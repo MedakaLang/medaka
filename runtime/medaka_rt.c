@@ -4994,8 +4994,17 @@ static int mdk_find_program(const char *name, char *file) {
   return 0;
 }
 
-/* The file a start by name runs, for a caller in another unit. */
-int mdk_program_file(const char *name, char *file) { return mdk_find_program(name, file); }
+/* The file a start by name runs, for a caller in another unit: what PATH
+ * gives, in the canonical form a judged program has. A relative or empty PATH
+ * entry gives a relative path, and the child changes directory before it
+ * executes, so the path is fixed here, from this program's directory. */
+int mdk_program_file(const char *name, char *file) {
+  char found[PATH_MAX];
+  if (!mdk_find_program(name, found)) return 0;
+  if (mdk_canon_path(found, 0, file)) return 1;
+  errno = ENOENT;
+  return 0;
+}
 
 /* The elements of an `Exec` authority as the file system reads them now.  One
  * with a `/` before any trailing `*` is a path, read as a file element is.  An
