@@ -13,7 +13,7 @@ module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
 `statFile` and `isSymlink` are primitives only. This module also has a
 `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
 what an entry is, and the composed operations `createNew`, `copyFile`,
-`editFile`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
+`editFile`, `editFiles`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
 `makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
 `walkFilesLenient`,
 `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
@@ -497,6 +497,32 @@ the modification time alone. The write is a plain `writeFile`, not a durable
 replace.
 
 `f` may perform effects of its own. It runs once, after the file is read.
+
+### `editFiles`
+
+```
+editFiles : List (String, String -> <e> Result String String) -> <FileRead, FileWrite | e> Result IoError Unit
+editFiles edits
+```
+
+Rewrites each file with the result of its function applied to its text,
+and writes none of them unless every function answers `Ok`.
+
+The files are read and their functions run in the order of the list. The
+first file that cannot be found or read ends the call with an error about
+its path, and the first function that answers `Err` with the error
+`editFile` gives for it; nothing has been written. A file that is in the
+list more than once, under one spelling of its path or several, has each
+later function applied to the text the earlier ones left. A second hard
+link to a file is not known for the same file.
+
+The files are then written in the order they first appear, each only if
+its text changed. A write that fails ends the call with its error, and
+the files written before it stay written.
+
+The paths are not in the type of this function as the path of `editFile`
+is in its own, so a policy that grants `FileRead` or `FileWrite` for some
+paths only refuses a program that calls it.
 
 ### `copyTree`
 

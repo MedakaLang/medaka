@@ -626,6 +626,22 @@ spliceAt i oldLen new s = stringConcat [
    of occurrences found follows. Occurrences are counted as
    `countOccurrences` counts them.
 
+   The message goes on to say where. For occurrences in a string of more
+   than one line it gives the lines they begin on, the first five when
+   there are more. For none, when the lines `old` begins with are lines of
+   `s`, it gives the line they are at and the first line of `old` that
+   differs from the line there, with 200 characters of each quoted.
+   Otherwise it quotes the line of `s` nearest the first line of `old`: the
+   first that holds it with the space around it taken off, or else the one
+   that begins with most of it, when that is at least half of it.
+
+   > replaceOnce "b\nx" "y" "a\nb\nc"
+   Err "expected 1 occurrence of `b…`, found 0; its first line is at line 2, and its line 2 differs at column 1:\n  wanted: \"x\"\n  found:  \"c\""
+   > replaceOnce " b" "y" "a\nb\nb"
+   Err "expected 1 occurrence of ` b`, found 0; the nearest is line 2: \"b\""
+   > replaceOnce "b" "y" "a\nb\nb"
+   Err "expected 1 occurrence of `b`, found 2, on lines 2 and 3"
+
    > replaceOnce "l" "L" "help"
    Ok "heLp"
    > replaceOnce "z" "Z" "hello"
@@ -636,9 +652,275 @@ spliceAt i oldLen new s = stringConcat [
    Err "expected 1 occurrence of ``, found 0" -}
 export
 replaceOnce : String -> String -> String -> Result String String
-replaceOnce old new s = match countOccurrences old s
-  1 => Ok (replaceFirst old new s)
-  n => Err "expected 1 occurrence of `\{quotedNeedle old}`, found \{n}"
+replaceOnce old new s = replaceExactly 1 old new s
+
+{- | The string with every occurrence of `old` replaced by `new`, provided
+   `old` occurs exactly `count` times.
+
+   `Err` when it occurs any other number of times, with the message
+   `replaceOnce` gives and `count` as the number expected. A `count` of `0`
+   asks that `old` be absent and answers the string as it is.
+
+   > replaceExactly 2 "l" "L" "hello"
+   Ok "heLLo"
+   > replaceExactly 2 "l" "L" "help"
+   Err "expected 2 occurrences of `l`, found 1"
+   > replaceExactly 0 "z" "Z" "hello"
+   Ok "hello" -}
+export
+replaceExactly : Int -> String -> String -> String -> Result String String
+replaceExactly count old new s =
+  let found = countOccurrences old s
+  if found == count then
+    Ok (replaceAll old new s)
+  else
+    Err (occurrenceError count old s found)
+
+{- | The string after every pair's replacement, made in order: each pair is
+   an `old` text and the `new` text that takes its place.
+
+   Each `old` must occur exactly once in the string as the pairs before it
+   left it. `Err` at the first that does not, with the message `replaceOnce`
+   gives after the pair's position in the list, counted from 1. A line number
+   in the message counts lines of the string as the earlier pairs left it.
+
+   > replaceEach [("a", "b"), ("c", "d")] "a c"
+   Ok "b d"
+   > replaceEach [("a", "c"), ("c", "d")] "a"
+   Ok "d"
+   > replaceEach [("a", "b"), ("z", "d")] "a c"
+   Err "replacement 2: expected 1 occurrence of `z`, found 0"
+   > replaceEach [] "a c"
+   Ok "a c" -}
+export
+replaceEach : List (String, String) -> String -> Result String String
+replaceEach pairs s = go 1 pairs s
+  where
+    go _ [] text = Ok text
+    go i ((old, new) :: rest) text = match replaceOnce old new text
+      Ok next => go (i + 1) rest next
+      Err why => Err "replacement \{i}: \{why}"
+
+{- | The string with `new` put straight after `anchor`, provided `anchor`
+   occurs exactly once.
+
+   `Err` as `replaceOnce` gives it, about `anchor`.
+
+   > insertAfter "a\n" "b\n" "a\nc\n"
+   Ok "a\nb\nc\n"
+   > insertAfter "z" "b" "abc"
+   Err "expected 1 occurrence of `z`, found 0" -}
+export
+insertAfter : String -> String -> String -> Result String String
+insertAfter anchor new s = replaceOnce anchor (anchor ++ new) s
+
+{- | The string with `new` put straight before `anchor`, provided `anchor`
+   occurs exactly once.
+
+   `Err` as `replaceOnce` gives it, about `anchor`.
+
+   > insertBefore "c\n" "b\n" "a\nc\n"
+   Ok "a\nb\nc\n"
+   > insertBefore "a" "b" "aa"
+   Err "expected 1 occurrence of `a`, found 2" -}
+export
+insertBefore : String -> String -> String -> Result String String
+insertBefore anchor new s = replaceOnce anchor (new ++ anchor) s
+
+-- What `replaceOnce` and its kin answer when `old` is in `s` a number of
+-- times other than the one wanted: the counts, then where the occurrences
+-- are, or where `old` nearly is when there is none.
+occurrenceError : Int -> String -> String -> Int -> String
+occurrenceError wanted old s found =
+  let noun = if wanted == 1 then "occurrence" else "occurrences"
+  "expected \{wanted} \{noun} of `\{quotedNeedle old}`, found \{found}\{whereabouts old s found}"
+
+-- Nothing for a string of one line, where a line number says nothing.
+whereabouts : String -> String -> Int -> String
+whereabouts old s found
+  | old == "" = ""
+  | found == 0 = nearMiss old s
+  | contains "\n" s = lineList (reversedList (occurrenceLines old s))
+  | otherwise = ""
+
+-- The lines occurrences of `old` begin on, each line once and the last
+-- first. Six at most, and one search for each, so that the cost does not grow
+-- with the number of occurrences.
+occurrenceLines : String -> String -> List Int
+occurrenceLines old s = go 0 []
+  where
+    go from seen = match indexOfFrom from old s
+      Some i if listLength seen < 6 =>
+        let past = i + stringLength old
+        -- An `old` of one line may be on this line again, so the search goes
+        -- on from the next line. One of several lines begins the next time on
+        -- a later line than this one did.
+        let next =
+          if contains "\n" old then Some past else indexOfFrom past "\n" s
+        match next
+          Some j => go j (lineOf i s :: seen)
+          None => lineOf i s :: seen
+      _ => seen
+
+lineList : List Int -> String
+lineList [only] = ", on line \{only}"
+lineList [a, b, c, d, e, _] = ", the first on lines \{commaAnd [a, b, c, d, e]}"
+lineList lines = ", on lines \{commaAnd lines}"
+
+commaAnd : List Int -> String
+commaAnd [] = ""
+commaAnd [a] = "\{a}"
+commaAnd [a, b] = "\{a} and \{b}"
+commaAnd (a :: rest) = "\{a}, \{commaAnd rest}"
+
+-- `string` imports only `core`, and its own `length` and `reverse` are of
+-- strings, so these three are not `list`'s.
+reversedList : List a -> List a
+reversedList xs = fold (acc x => x :: acc) [] xs
+
+listLength : List a -> Int
+listLength xs = fold (n _ => n + 1) 0 xs
+
+nthOr : a -> Int -> List a -> a
+nthOr fallback _ [] = fallback
+nthOr _ 0 (x :: _) = x
+nthOr fallback i (_ :: rest) = nthOr fallback (i - 1) rest
+
+-- The number of the line that holds position `i`, counted from 1.
+lineOf : Int -> String -> Int
+lineOf i s = 1 + countOccurrences "\n" (take i s)
+
+-- The line of `s` that holds position `i`, without its line feed.
+lineAt : Int -> String -> String
+lineAt i s =
+  let start = match lastIndexOf "\n" (take i s)
+    None => 0
+    Some j => j + 1
+  toLineFeed (drop start s)
+
+-- The text before the first line feed. A carriage return in front of it
+-- stays: a message that quotes the line then shows the line ending that an
+-- old text written with line feeds alone does not match.
+toLineFeed : String -> String
+toLineFeed s = match indexOf "\n" s
+  None => s
+  Some i => take i s
+
+-- The first position at which `text` begins a line of `s`.
+lineStartOf : String -> String -> Option Int
+lineStartOf text s =
+  if startsWith text s then Some 0 else map (+ 1) (indexOf "\n\{text}" s)
+
+-- Where a text that occurs nowhere nearly is. When the lines it begins with
+-- are lines of `s`, the place and the first line that differs; otherwise the
+-- line nearest its first line. Blank lines alone place nothing: they are in
+-- most texts.
+nearMiss : String -> String -> String
+nearMiss old s =
+  let lines = split "\n" old
+  let ends = reversedList (leadEnds 0 lines [0])
+  let lead k = take (nthOr 0 k ends) old
+  let most =
+    mostLeading (k => isSome (lineStartOf (lead k) s)) 0 (listLength ends - 1)
+  if trim (lead most) == "" then
+    nearestLine (trim (firstInked lines)) s
+  else
+    placed most (lead most) (nthOr "" most lines) s
+
+-- Where each line feed of an old text ends, counted from the text's start,
+-- the last first and after `acc`: element `k` from the far end is the length
+-- of its first `k` lines with their line feeds.
+leadEnds : Int -> List String -> List Int -> List Int
+leadEnds at (line :: rest@(_ :: _)) acc =
+  let end = at + stringLength line + 1
+  leadEnds end rest (end :: acc)
+leadEnds _ _ acc = acc
+
+-- The largest `k` from `lo` to `hi` that `present` holds of, given that it
+-- holds of `lo` and of every number below one it holds of. A search by
+-- halves: an old text of thousands of lines is looked for a dozen times.
+mostLeading : (Int -> Bool) -> Int -> Int -> Int
+mostLeading present lo hi =
+  if lo >= hi then
+    lo
+  else
+    let mid = (lo + hi + 1) / 2
+    if present mid then
+      mostLeading present mid hi
+    else
+      mostLeading present lo (mid - 1)
+
+-- What to say of an old text whose first `k` lines, `shared`, are lines of
+-- `s`, and whose next line, `wanted`, is not the line after them there.
+placed : Int -> String -> String -> String -> String
+placed k shared wanted s =
+  let first = if k == 1 then "line is" else "\{k} lines are"
+  let tail = "\{shared}\{wanted}"
+  if wanted /= "" && (s == tail || endsWith "\n\{tail}" s) then
+    let at = lineOf (stringLength s - stringLength tail) s
+    "; its first \{k + 1} lines are at line \{at}, where the string ends with no line feed"
+  else match lineStartOf shared s
+    None => ""
+    Some i =>
+      let found = toLineFeed (drop (i + stringLength shared) s)
+      let column = sharedPrefix wanted found
+      if wanted == found then
+        "; its first \{first} at line \{lineOf i s}, where the string ends"
+      else
+        "; its first \{first} at line \{lineOf i s}, and its line \{k + 1} differs at column \{column + 1}:\n  wanted: \{quoteAround column wanted}\n  found:  \{quoteAround column found}"
+
+-- A line as a message quotes it: 200 characters of it, from its start when
+-- `column` is in the first 160 and otherwise from 40 before the column.
+quoteAround : Int -> String -> String
+quoteAround column line =
+  if column < 160 then
+    debug (take 200 line)
+  else
+    debug "…\{stringSlice (column - 40) (column + 160) line}"
+
+firstInked : List String -> String
+firstInked [] = ""
+firstInked (l :: rest) = if trim l == "" then firstInked rest else l
+
+-- The line of `s` most like `inked`, a line with no space around it: the first
+-- that holds it, or else the one that begins with most of it, when that is
+-- half of it or more.
+nearestLine : String -> String -> String
+nearestLine "" _ = ""
+nearestLine inked s = match indexOf inked s
+  Some i => nearestIs (lineOf i s) (lineAt i s)
+  None => match likestStart (toChars inked) (split "\n" s) 1 (0, 0, "")
+    (shared, at, line) if shared * 2 >= stringLength inked => nearestIs at line
+    _ => ""
+
+nearestIs : Int -> String -> String
+nearestIs at line = "; the nearest is line \{at}: \{debug (take 200 line)}"
+
+-- The longest start any of the lines shares with `inked`, the space before
+-- the line aside; the number of the first line that has it, and the line.
+likestStart : Array Char ->
+  List String ->
+  Int ->
+  (Int, Int, String) ->
+  (Int, Int, String)
+likestStart _ [] _ best = best
+likestStart inked (line :: rest) at (best@(most, _, _)) =
+  let shared = sharedChars inked (toChars (trimLeft line))
+  let better = if shared > most then (shared, at, line) else best
+  likestStart inked rest (at + 1) better
+
+-- How many characters two strings begin with in common.
+sharedPrefix : String -> String -> Int
+sharedPrefix a b = sharedChars (toChars a) (toChars b)
+
+-- Compared as arrays: a character of a string is found by walking to it.
+sharedChars : Array Char -> Array Char -> Int
+sharedChars a b = go 0
+  where
+    n = min (arrayLength a) (arrayLength b)
+    go i
+      | i < n && arrayGetUnsafe i a == arrayGetUnsafe i b = go (i + 1)
+      | otherwise = i
 
 -- The needle as the `replaceOnce` message quotes it: its first line, cut at 60
 -- characters. The quote is a prefix of the needle, so it is shorter exactly

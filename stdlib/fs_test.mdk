@@ -4,8 +4,8 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), copyFile, copyTree, createNew, editFile, entryKind, errCode,
-  findProgram, fixtureFilesIn, glob, isDir, isFile, makeDirAll,
+  FileKind(..), copyFile, copyTree, createNew, editFile, editFiles, entryKind,
+  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, makeDirAll,
   makeDirAllDurably, readLines, replaceDurably, replaceDurablyBytes, stat,
   walkDir, walkFiles, walkFilesLenient, walkFilesLenientSkipping,
   walkFilesSkipping, walkTree
@@ -419,6 +419,65 @@ test "editFile runs a function that reads another file" = withScratchDir (dir =>
     () <- mapErr toHostText (editFile path appendOther)
     readFile path
   expectEqual (Ok "abcdef") outcome)
+
+-- # editFiles
+
+-- Two files `a.txt` and `b.txt` holding `a` and `b`, the result of `edits`
+-- on them, and their texts afterwards.
+editedPair : String ->
+  (String -> String -> List (String, String -> Result String String)) ->
+  <FileRead, FileWrite> Result String (Result String Unit, String, String)
+editedPair dir edits = do
+  let a = join dir "a.txt"
+  let b = join dir "b.txt"
+  () <- writeFile a "a"
+  () <- writeFile b "b"
+  let r = mapErr display (editFiles (edits a b))
+  ta <- readFile a
+  tb <- readFile b
+  Ok (r, ta, tb)
+
+test "editFiles writes every file when every function answers Ok" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Ok (), "a!", "b?"))
+      (editedPair dir (a b => [
+        (a, t => Ok (t ++ "!")),
+        (b, t => Ok (t ++ "?")),
+      ])))
+
+test "editFiles writes no file when a later function answers Err" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Err "\{join dir "b.txt"}: no", "a", "b"))
+      (editedPair dir (a b => [(a, t => Ok (t ++ "!")), (b, _ => Err "no")])))
+
+test "editFiles writes no file when a later file cannot be read" = withScratchDir
+  (dir =>
+    expectOkThen
+      ((r, ta, _) => expectAll [
+        expectEqual "a" ta,
+        expectErrContains "absent.txt" r,
+      ])
+      (editedPair dir (a _ => [
+        (a, t => Ok (t ++ "!")),
+        (join dir "absent.txt", Ok),
+      ])))
+
+test "editFiles gives a file's later function the text its earlier one left, under any spelling of the path" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Ok (), "a12", "b"))
+      (editedPair dir (a _ => [
+        (a, t => Ok (t ++ "1")),
+        (join dir "./a.txt", t => Ok (t ++ "2")),
+      ])))
+
+test "editFiles holds back the first edit of a file when a later one of the same file fails" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Err "\{join dir "a.txt"}: no", "a", "b"))
+      (editedPair dir (a _ => [(a, t => Ok (t ++ "1")), (a, _ => Err "no")])))
 
 test "editFile of a file that is not UTF-8 names the path once" = withScratchDir
   (dir =>

@@ -173,6 +173,7 @@ rejections = [
 interpreted : List String
 interpreted = [
   "edit_file",
+  "edit_many",
   "census",
   "json_report",
   "cheat",
@@ -211,7 +212,15 @@ onLinux body =
 
 -- Interpreted programs that must also agree when built.
 builtToo : List String
-builtToo = ["cheat", "census", "json_report", "edit_file", "rt_imports", "tie"]
+builtToo = [
+  "cheat",
+  "census",
+  "json_report",
+  "edit_file",
+  "edit_many",
+  "rt_imports",
+  "tie",
+]
 
 -- Every program the page shows whole, and every recorded output it shows.
 shownSources : List String
@@ -219,6 +228,7 @@ shownSources = [
   "hello_script",
   "draw",
   "edit_file",
+  "edit_many",
   "census",
   "run_compare",
   "time_limit",
@@ -248,6 +258,7 @@ shownOutputs = [
   "hello_script",
   "draw",
   "edit_file",
+  "edit_many",
   "census",
   "run_compare",
   "time_limit",

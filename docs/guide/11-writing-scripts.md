@@ -167,8 +167,73 @@ new line 2
 # end generated
 host = "localhost"
 Err "app.toml: expected 1 occurrence of `no such text`, found 0"
-Err "app.toml: expected 1 occurrence of `line`, found 2"
+Err "app.toml: expected 1 occurrence of `line`, found 2, on lines 4 and 5"
 ```
+
+A script usually makes several edits, often to several files. `replaceEach pairs
+text` makes each pair's replacement in turn, every `old` exactly once, and says
+which pair failed. `replaceExactly n old new text` is the asserted edit for a text
+that is there `n` times. `insertAfter anchor new text` and `insertBefore` put text
+beside an anchor that is there once. `editFiles` takes a list of paths, each with
+its function, and writes no file unless every function succeeded, so a script
+that fails halfway leaves nothing half-edited:
+
+```medaka
+import fs.{editFile, editFiles}
+import string.{insertAfter, replaceEach, replaceOnce}
+
+server : String
+server = r"""[server]
+port = 8080
+host = "localhost"
+"""
+
+client : String
+client = r"""[client]
+port = 8080
+retries = 3
+"""
+
+-- Each old text must be there exactly once when its turn comes.
+serverEdits : List (String, String)
+serverEdits = [
+  ("port = 8080", "port = 9090"),
+  (
+    r"""host = "localhost"
+""",
+    r"""host = "0.0.0.0"
+workers = 4
+""",
+  ),
+]
+
+main =
+  resultOrPanic "write" (writeFile "server.toml" server)
+  resultOrPanic "write" (writeFile "client.toml" client)
+  resultOrPanic "edit" (editFile "server.toml" (replaceEach serverEdits))
+  match editFiles [
+    ("server.toml", insertAfter "[server]\n" "name = \"main\"\n"),
+    ("client.toml", replaceOnce "port = 8080\nretries = 5\n" "port = 9090\n"),
+  ]
+    Ok () => println "both edited"
+    Err e => println (display e)
+  print (resultOrPanic "read" (readFile "server.toml"))
+```
+
+The old text for the second file has gone stale, so neither file changed. The
+message says how far the old text matched and quotes the line that differs:
+
+```medaka-expect
+client.toml: expected 1 occurrence of `port = 8080…`, found 0; its first line is at line 2, and its line 2 differs at column 11:
+  wanted: "retries = 5"
+  found:  "retries = 3"
+[server]
+port = 9090
+host = "0.0.0.0"
+workers = 4
+```
+
+A script that only reads and writes files needs no policy: `medaka run edit.mdk`.
 
 ### Count what is in a repository
 
@@ -754,7 +819,8 @@ either gives `` unbound variable `walkDir` `` with the help line `` add `import 
 Most of what scripts need is not in the prelude. Where the common names live:
 
 - `string`: `trim`, `padLeft`, `padRight`, `repeat`, `lines`, `split`, `join`,
-  `contains`, `replaceFirst`, `replaceAll`, `replaceOnce`, `chars`, and the
+  `contains`, `replaceFirst`, `replaceAll`, `replaceOnce`, `replaceEach`,
+  `insertAfter`, `chars`, and the
   questions about a string's characters: `all`, `any`, `find`, `countWhere`,
   `takeWhile`, `dropWhile`, `span`.
 - `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,

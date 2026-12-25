@@ -1,5 +1,5 @@
 # META
-source_lines=1484
+source_lines=1558
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, listing, walking and removing
@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
    `statFile` and `isSymlink` are primitives only. This module also has a
    `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
    what an entry is, and the composed operations `createNew`, `copyFile`,
-   `editFile`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
+   `editFile`, `editFiles`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
    `makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
    `walkFilesLenient`,
    `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
@@ -58,7 +58,7 @@ import fs_host as Host
 import io_error.{
   IoError, Kind(..), fromHostText, fromHostTextAt, new, newAt, toHostText
 }
-import list.{last, sort, sortOn}
+import list.{last, reverse, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
   contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines, startsWith,
@@ -461,6 +461,80 @@ editFile path f = do
   text <- readFile path
   edited <- mapErr (newAt path InvalidData) (f text)
   if edited == text then Ok () else writeFile path edited
+
+{- | Rewrites each file with the result of its function applied to its text,
+   and writes none of them unless every function answers `Ok`.
+
+   The files are read and their functions run in the order of the list. The
+   first file that cannot be found or read ends the call with an error about
+   its path, and the first function that answers `Err` with the error
+   `editFile` gives for it; nothing has been written. A file that is in the
+   list more than once, under one spelling of its path or several, has each
+   later function applied to the text the earlier ones left. A second hard
+   link to a file is not known for the same file.
+
+   The files are then written in the order they first appear, each only if
+   its text changed. A write that fails ends the call with its error, and
+   the files written before it stay written.
+
+   The paths are not in the type of this function as the path of `editFile`
+   is in its own, so a policy that grants `FileRead` or `FileWrite` for some
+   paths only refuses a program that calls it. -}
+export
+editFiles : List (String, String -> <e> Result String String) ->
+  <FileRead, FileWrite | e> Result IoError Unit
+editFiles edits = do
+  planned <- planEdits edits []
+  writeChanged planned
+
+-- A file being edited: the file itself, the path it was first given by, the
+-- text read and the text to write.
+data Planned = Planned {
+  file : String,
+  path : String,
+  before : String,
+  after : String,
+}
+
+-- The files of `edits` after their functions, newest first in `done`.
+planEdits : List (String, String -> <e> Result String String) ->
+  List Planned ->
+  <FileRead | e> Result IoError (List Planned)
+planEdits [] done = Ok (reverse done)
+planEdits ((path, f) :: rest) done = do
+  file <- canonicalizePath path
+  entry <- plannedFor file path done
+  after <- mapErr (newAt path InvalidData) (f entry.after)
+  planEdits rest (replacePlanned { entry | after = after } done)
+
+plannedFor : String ->
+  String ->
+  List Planned ->
+  <FileRead> Result IoError Planned
+plannedFor file path done = match find (p => p.file == file) done
+  Some entry => Ok entry
+  None =>
+    map
+      (text =>
+        Planned { file = file, path = path, before = text, after = text })
+      (readFile path)
+
+-- `done` with `entry` in the place of the one for its file, or in front.
+replacePlanned : Planned -> List Planned -> List Planned
+replacePlanned entry done =
+  if any (p => p.file == entry.file) done then
+    map (p => if p.file == entry.file then entry else p) done
+  else
+    entry :: done
+
+writeChanged : List Planned -> <FileWrite> Result IoError Unit
+writeChanged [] = Ok ()
+writeChanged (entry :: rest) = do
+  () <- if entry.after == entry.before then
+    Ok ()
+  else
+    writeFile entry.path entry.after
+  writeChanged rest
 
 {- | Copies the directory `src` to a new directory `dst`, every regular file
    and every directory under it, empty ones included. Other entries (named
@@ -1493,7 +1567,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseGroup ("file_mode") ((mem "ownerOnlyMode" false))))
 (DUse false (UseAlias ("fs_host") "Host"))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "join" false) (mem "matchGlob" false) (mem "segments" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "split" false) (mem "splitLines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
 (DTypeSig true "readFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
@@ -1572,6 +1646,19 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
 (DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "editFile" ((PVar "path") (PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "path"))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EVar "text")))) (ELam ((PVar "edited")) (EIf (EBinOp "==" (EVar "edited") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "edited"))))))))
+(DTypeSig true "editFiles" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "editFiles" ((PVar "edits")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planEdits") (EVar "edits")) (EListLit))) (ELam ((PVar "planned")) (EApp (EVar "writeChanged") (EVar "planned")))))
+(DData Private "Planned" () ((variant "Planned" (ConNamed (field "file" (TyCon "String")) (field "path" (TyCon "String")) (field "before" (TyCon "String")) (field "after" (TyCon "String"))))) ())
+(DTypeSig false "planEdits" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyEffect ("FileRead") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "Planned")))))))
+(DFunDef false "planEdits" ((PList) (PVar "done")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "done"))))
+(DFunDef false "planEdits" ((PCons (PTuple (PVar "path") (PVar "f")) (PVar "rest")) (PVar "done")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "canonicalizePath") (EVar "path"))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "plannedFor") (EVar "file")) (EVar "path")) (EVar "done"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EFieldAccess (EVar "entry") "after")))) (ELam ((PVar "after")) (EApp (EApp (EVar "planEdits") (EVar "rest")) (EApp (EApp (EVar "replacePlanned") (ERecordUpdate (EVar "entry") ((fa "after" (EVar "after"))))) (EVar "done"))))))))))
+(DTypeSig false "plannedFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Planned")))))))
+(DFunDef false "plannedFor" ((PVar "file") (PVar "path") (PVar "done")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "p")) (EBinOp "==" (EFieldAccess (EVar "p") "file") (EVar "file")))) (EVar "done")) (arm (PCon "Some" (PVar "entry")) () (EApp (EVar "Ok") (EVar "entry"))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PVar "text")) (ERecordCreate "Planned" ((fa "file" (EVar "file")) (fa "path" (EVar "path")) (fa "before" (EVar "text")) (fa "after" (EVar "text")))))) (EApp (EVar "readFile") (EVar "path"))))))
+(DTypeSig false "replacePlanned" (TyFun (TyCon "Planned") (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyApp (TyCon "List") (TyCon "Planned")))))
+(DFunDef false "replacePlanned" ((PVar "entry") (PVar "done")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EBinOp "==" (EFieldAccess (EVar "p") "file") (EFieldAccess (EVar "entry") "file")))) (EVar "done")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EIf (EBinOp "==" (EFieldAccess (EVar "p") "file") (EFieldAccess (EVar "entry") "file")) (EVar "entry") (EVar "p")))) (EVar "done")) (EBinOp "::" (EVar "entry") (EVar "done"))))
+(DTypeSig false "writeChanged" (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "writeChanged" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
+(DFunDef false "writeChanged" ((PCons (PVar "entry") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EFieldAccess (EVar "entry") "after") (EFieldAccess (EVar "entry") "before")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "entry") "path")) (EFieldAccess (EVar "entry") "after")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "writeChanged") (EVar "rest")))))))
 (DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "src"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "src"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeDirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files")))))))))))))))))
 (DTypeSig false "listedInParent" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Bool"))))
@@ -1728,7 +1815,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseGroup ("file_mode") ((mem "ownerOnlyMode" false))))
 (DUse false (UseAlias ("fs_host") "Host"))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "join" false) (mem "matchGlob" false) (mem "segments" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "split" false) (mem "splitLines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
 (DTypeSig true "readFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
@@ -1807,6 +1894,19 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "copyError" ((PVar "src") (PVar "dst") (PVar "e")) (EBlock (DoLet false false (PVar "read") (EApp (EVar "fromHostText") (EVar "e"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "src")) (EVar "e")) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dst"))) (ELit (LString ": ")))) (EFieldAccess (EVar "read") "message")) (EApp (EApp (EVar "fromHostTextAt") (EVar "dst")) (EVar "e")) (EVar "read"))))))
 (DTypeSig true "editFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "editFile" ((PVar "path") (PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "path"))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EVar "text")))) (ELam ((PVar "edited")) (EIf (EBinOp "==" (EVar "edited") (EVar "text")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "edited"))))))))
+(DTypeSig true "editFiles" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "editFiles" ((PVar "edits")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planEdits") (EVar "edits")) (EListLit))) (ELam ((PVar "planned")) (EApp (EVar "writeChanged") (EVar "planned")))))
+(DData Private "Planned" () ((variant "Planned" (ConNamed (field "file" (TyCon "String")) (field "path" (TyCon "String")) (field "before" (TyCon "String")) (field "after" (TyCon "String"))))) ())
+(DTypeSig false "planEdits" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyEffect ("FileRead") (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "Planned")))))))
+(DFunDef false "planEdits" ((PList) (PVar "done")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "done"))))
+(DFunDef false "planEdits" ((PCons (PTuple (PVar "path") (PVar "f")) (PVar "rest")) (PVar "done")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "canonicalizePath") (EVar "path"))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "plannedFor") (EVar "file")) (EVar "path")) (EVar "done"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "InvalidData"))) (EApp (EVar "f") (EFieldAccess (EVar "entry") "after")))) (ELam ((PVar "after")) (EApp (EApp (EVar "planEdits") (EVar "rest")) (EApp (EApp (EVar "replacePlanned") (ERecordUpdate (EVar "entry") ((fa "after" (EVar "after"))))) (EVar "done"))))))))))
+(DTypeSig false "plannedFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Planned")))))))
+(DFunDef false "plannedFor" ((PVar "file") (PVar "path") (PVar "done")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "p")) (EBinOp "==" (EFieldAccess (EVar "p") "file") (EVar "file")))) (EVar "done")) (arm (PCon "Some" (PVar "entry")) () (EApp (EVar "Ok") (EVar "entry"))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "text")) (ERecordCreate "Planned" ((fa "file" (EVar "file")) (fa "path" (EVar "path")) (fa "before" (EVar "text")) (fa "after" (EVar "text")))))) (EApp (EVar "readFile") (EVar "path"))))))
+(DTypeSig false "replacePlanned" (TyFun (TyCon "Planned") (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyApp (TyCon "List") (TyCon "Planned")))))
+(DFunDef false "replacePlanned" ((PVar "entry") (PVar "done")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EBinOp "==" (EFieldAccess (EVar "p") "file") (EFieldAccess (EVar "entry") "file")))) (EVar "done")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EIf (EBinOp "==" (EFieldAccess (EVar "p") "file") (EFieldAccess (EVar "entry") "file")) (EVar "entry") (EVar "p")))) (EVar "done")) (EBinOp "::" (EVar "entry") (EVar "done"))))
+(DTypeSig false "writeChanged" (TyFun (TyApp (TyCon "List") (TyCon "Planned")) (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "writeChanged" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
+(DFunDef false "writeChanged" ((PCons (PVar "entry") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "==" (EFieldAccess (EVar "entry") "after") (EFieldAccess (EVar "entry") "before")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "entry") "path")) (EFieldAccess (EVar "entry") "after")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "writeChanged") (EVar "rest")))))))
 (DTypeSig true "copyTree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "copyTree" ((PVar "src") (PVar "dst")) (EIf (EBinOp "||" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EBinOp "==" (EVar "dst") (ELit (LString "")))) (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "NotFound")) (ELit (LString "copyTree: empty path")))) (EIf (EBinOp "||" (EApp (EVar "fileExists") (EVar "dst")) (EApp (EVar "listedInParent") (EVar "dst"))) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "dst")) (EVar "AlreadyExists")) (ELit (LString "already exists")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stat") (EVar "src"))) (ELam ((PVar "st")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "isDir")) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "newAt") (EVar "src")) (EVar "NotADirectory")) (ELit (LString "not a directory")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "walkFilesTo") (EVar "FilesAndDirs")) (EUnOp "-" (ELit (LInt 1)))) (ELam (PWild) (EVar "False"))) (EVar "src"))) (ELam ((PVar "dirs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkFiles") (EVar "src"))) (ELam ((PVar "files")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makeDirAll") (EVar "dst"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "copyEntries") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "src")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "/"))) (EVar "src"))))) (ELit (LString "/")))) (EVar "dst")) (EBinOp "++" (EVar "dirs") (EVar "files")))))))))))))))))
 (DTypeSig false "listedInParent" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Bool"))))

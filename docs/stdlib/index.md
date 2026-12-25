@@ -707,6 +707,7 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`createNew`](fs.md#createnew): `(path : String) -> <FileWrite path> Result IoError Bool`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result IoError Unit`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> <e> Result String String) -> <FileRead path, FileWrite path | e> Result IoError Unit`
+- [`editFiles`](fs.md#editfiles): `List (String, String -> <e> Result String String) -> <FileRead, FileWrite | e> Result IoError Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result IoError Unit`
 - [`errCode`](fs.md#errcode): `String -> String`
 - [`replaceDurably`](fs.md#replacedurably): `String -> String -> String -> <FileRead, FileWrite> Result IoError Unit`
@@ -1934,6 +1935,10 @@ Operations on `String`.
 - [`capitalize`](string.md#capitalize): `String -> String`
 - [`replaceFirst`](string.md#replacefirst): `String -> String -> String -> String`
 - [`replaceOnce`](string.md#replaceonce): `String -> String -> String -> Result String String`
+- [`replaceExactly`](string.md#replaceexactly): `Int -> String -> String -> String -> Result String String`
+- [`replaceEach`](string.md#replaceeach): `List (String, String) -> String -> Result String String`
+- [`insertAfter`](string.md#insertafter): `String -> String -> String -> Result String String`
+- [`insertBefore`](string.md#insertbefore): `String -> String -> String -> Result String String`
 - [`cutBetween`](string.md#cutbetween): `String -> String -> String -> Result String (String, String, String)`
 - [`splitOnce`](string.md#splitonce): `String -> String -> Option (String, String)`
 - [`replaceAll`](string.md#replaceall): `String -> String -> String -> String`
