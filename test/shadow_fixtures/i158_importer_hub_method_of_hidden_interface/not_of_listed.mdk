@@ -1,0 +1,3 @@
+import iface_hop as K
+
+main = println (K.m 0)

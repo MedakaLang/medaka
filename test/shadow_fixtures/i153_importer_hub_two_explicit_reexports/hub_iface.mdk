@@ -1,0 +1,2 @@
+export import a.{I}
+export import b.{I}

@@ -1,0 +1,6 @@
+import hub.*
+
+pass : (Int -> <Audit> Int) -> Int -> <Audit> Int
+pass f x = runB f x
+
+main = println 1

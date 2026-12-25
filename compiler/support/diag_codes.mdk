@@ -105,6 +105,7 @@ public export data DiagCode =
   | RDuplicateDef
   | RDuplicateIfaceMethod
   | RDuplicateMethodValue
+  | RDuplicateReexport
   | RDuplicateSignature
   | REffectLabelNoMembers
   | RExternWithBody
@@ -324,6 +325,7 @@ codeText RDuplicateBinding = "R-DUPLICATE-BINDING"
 codeText RDuplicateDef = "R-DUPLICATE-DEF"
 codeText RDuplicateIfaceMethod = "R-DUPLICATE-IFACE-METHOD"
 codeText RDuplicateMethodValue = "R-DUPLICATE-METHOD-VALUE"
+codeText RDuplicateReexport = "R-DUPLICATE-REEXPORT"
 codeText RDuplicateSignature = "R-DUPLICATE-SIGNATURE"
 codeText REffectLabelNoMembers = "R-EFFECT-LABEL-NO-MEMBERS"
 codeText RExternWithBody = "R-EXTERN-WITH-BODY"
@@ -507,9 +509,9 @@ allDiagCodes = [
   RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
   RCannotDerive, RClauseArity, RDupBinder, RDupBinding, RDuplicateBinding,
   RDuplicateDef, RDuplicateIfaceMethod, RDuplicateMethodValue,
-  RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
-  RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
-  RImportOwnName, RInternalExtern, RMethodNotInInterface,
+  RDuplicateReexport, RDuplicateSignature, REffectLabelNoMembers,
+  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
+  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
   RMisplacedAuthorityBinder, RMisplacedContext, RModuleLoad,
   RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet, ROrPatternBinders,
   ROrPatternMisplaced, ROrphanSignature, RDefaultWithoutSignature,

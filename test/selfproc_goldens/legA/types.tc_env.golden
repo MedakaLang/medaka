@@ -25,6 +25,8 @@ builtinIfaceRef : GraphCtx -> BuiltinClass -> IfaceRef
 builtinParamKinds : TyConOrigin -> String -> Option (List Kind)
 candidatesUnder : Option HeadKey -> (Option HeadKey -> List KeyEntry) -> List KeyEntry
 carriedIfaceKeys : Map String (List (String, RegKey)) -> UsePath -> List (String, RegKey)
+carriedIfaceRows : Map String (List (String, List String)) -> List UsePath -> List (String, List String)
+carriedMethodNames : List (String, List String) -> Map String (List (String, List String)) -> List UsePath -> List String
 carriesKind : List (String, Kind) -> List String -> Bool
 ceAddRows : List CeRow -> ClassEnv -> ClassEnv
 ceInsertRow : CeRow -> ClassEnv -> ClassEnv
@@ -314,7 +316,6 @@ recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)
 reexportedIfaceMethods : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 reexportedIfaceMethodsOf : Map String (List (String, List String)) -> UsePath -> List (String, List String)
-reexportedMethodIdents : MethodEnv -> List Decl -> List (String, Ident)
 reexportedMethodIdentsOf : MethodEnv -> UsePath -> List (String, Ident)
 reexportedMethodNames : List (String, List String) -> Map String (List (String, List String)) -> List Decl -> List String
 reexportedMethodsOf : List (String, List String) -> Map String (List (String, List String)) -> UsePath -> List String
@@ -329,7 +330,6 @@ scopeOfReach : Map String Int -> Map String Unit -> ImplScope
 scopeRows : ImplScope -> List ImplRow -> List ImplRow
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 selectIfaceRows : UsePath -> List (String, List String) -> List (String, List String)
-siblingCarriedMethodNames : List (String, List String) -> Map String (List (String, List String)) -> List Decl -> List String
 superLookup : GraphCtx -> IfaceRef -> Option (List String, List Super)
 superParamKinds : (TyConOrigin -> String -> Option (List Kind)) -> String -> Super -> List Kind
 tabNameIndex : List (TabKey, a) -> Map String (List (TabKey, a))
@@ -340,7 +340,7 @@ takesPosition : Ty -> Bool
 tyHoldsAlias : List (TabKey, AliasDecl) -> Ty -> Bool
 tyTabKey : TyConOrigin -> String -> TabKey
 univReceiverTag : List Ty -> Option HeadKey
-unsettledReexports : ExportView -> MethodEnv -> List Decl -> List (String, Ident)
+unsettledReexports : ExportView -> List (String, Ident) -> List Decl -> List (String, Ident)
 useModuleId : Decl -> List String
 varArgNames : Ty -> List String
 varArgNamesIn : Ty -> List String

@@ -1,0 +1,5 @@
+import hub.{T(..), pick, ofT}
+
+main =
+  println (ofT (TA 0))
+  println (pick 0)

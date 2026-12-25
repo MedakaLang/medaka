@@ -1,0 +1,7 @@
+import hub_one.*
+
+name : T -> T
+name t = t
+
+main = match name (C 1)
+  C n => println (f n)

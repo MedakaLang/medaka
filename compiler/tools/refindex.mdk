@@ -117,7 +117,9 @@ import driver.loader.{
 }
 import frontend.import_qualifier.{qualifierAliases}
 import frontend.visibility.{
+  carriedRows,
   explicitOverWild,
+  importPathOf,
   useModId,
   useModuleIds,
   viewFor,
@@ -782,7 +784,7 @@ resolveIface w name = resolveIn w nsIface name
 --
 -- The interface name resolves through `nsIface` — the namespace the LANGUAGE
 -- keeps interfaces in — so it works under selective import, `as`-alias and
--- re-export chains (all threaded for `nsIface` by the import pass and `reExportNs`), and it
+-- re-export chains (all threaded for `nsIface` by the import pass and `reExportRows`), and it
 -- needs no import of the method name at all.  `resolveIface` yields
 -- `<mid>\t<ns>\t<name>`; the mid is its first component, and it is exactly the mid
 -- `memberDef` used when the interface's own declaration was recorded, so heads
@@ -2112,68 +2114,79 @@ addEntry ctx hidden mid ns name originKey =
   scope ctx (Member hidden mid ns name originKey)
 
 registerReExports : Ctx -> String -> List Decl -> Unit
-registerReExports ctx mid xs0 = go xs0
-  where
-    go [] = ()
-    go ((DUse True path _) :: rest) =
-      reExportPath ctx mid path
-      go rest
-    go ((DAttrib _ inner) :: rest) = go (inner :: rest)
-    go (_ :: rest) = go rest
+registerReExports ctx mid decls =
+  let rowsOf = reExportRows ctx mid
+  let slotOf = carriedSlot ctx
+  addExports
+    ctx
+    mid
+    (carriedRows slotOf (map slotOf << rowsOf) rowsOf (reExportPaths decls))
 
-reExportPath : Ctx -> String -> UsePath -> Unit
-reExportPath ctx mid (UseName ns) = splitUseName ns (reExportOne ctx mid)
-reExportPath ctx mid (UseGroup srcPath members) =
-  reExportMembers ctx mid (joinDotL srcPath) members
-reExportPath ctx mid (UseWild srcPath) = reExportWild ctx mid (joinDotL srcPath)
-reExportPath _ _ (UseAlias _ _) = ()
+addExports : Ctx -> String -> List (String, String, String) -> Unit
+addExports ctx mid rows =
+  each ((ns, name, key) => addExport ctx mid ns name key) rows
 
--- `import a.b.c` names the member `c` of module `a.b`, imported under its own name.
-splitUseName : List String -> (String -> String -> String -> Unit) -> Unit
-splitUseName ns k = match splitLastL ns
-  Some (pre, nm) => k (joinDotL pre) nm nm
-  None => ()
+reExportPaths : List Decl -> List UsePath
+reExportPaths decls =
+  filterMap
+    (d => match bareDecl d
+      DUse True path _ => Some path
+      _ => None)
+    decls
 
-reExportMembers : Ctx -> String -> String -> List UseMember -> Unit
-reExportMembers ctx mid srcMod members =
-  eachMember
-    (reExportOne ctx mid srcMod)
-    (reExportTyCtors ctx mid srcMod)
-    members
+-- The name a carried row settles: a value and a method share one namespace, and a
+-- type and an interface, both filed under `nsTy`, do not.
+carriedSlot : Ctx -> (String, String, String) -> String
+carriedSlot ctx (ns, name, key) =
+  let ifaceKey = mkKey (keyModId key) nsIface name
+  let space =
+    if ns == nsMethod then
+      nsVal
+    else if ns == nsTy && isSome (originIn ctx False ifaceKey) then
+      nsIface
+    else
+      ns
+  scopeSlot space name
 
--- one `{a, T(..)}` group: each member by name, and the constructors of `T(..)`.
-eachMember : (String -> String -> Unit) ->
-  (String -> Unit) ->
-  List UseMember ->
-  Unit
-eachMember one ctors xs0 = go xs0
-  where
-    go [] = ()
-    go (m :: rest) =
-      one (useMemberOrigin m) (useMemberLocal m)
-      whenAll m (_ => ctors (useMemberOrigin m))
-      go rest
+-- The rows `(namespace, name, origin key)` an `export import` of [path] carries, in
+-- every namespace its source exports the name under.  Only a `T(..)` member carries a
+-- constructor.
+reExportRows : Ctx -> String -> UsePath -> List (String, String, String)
+reExportRows ctx _ (UseName ns) = match splitLastL ns
+  Some (pre, nm) => exportedRows ctx (joinDotL pre) nm plainNamespaces
+  None => []
+reExportRows ctx mid (UseGroup srcPath members) =
+  flatMap (memberReExports ctx mid (joinDotL srcPath)) members
+reExportRows ctx _ (UseWild srcPath) =
+  let srcMod = joinDotL srcPath
+  surfaceRows ctx srcMod (membersIn ctx False srcMod) []
+reExportRows _ _ (UseAlias _ _) = []
 
--- run `act` in every namespace.
-forEachNs : (String -> Unit) -> Unit
-forEachNs act = forEachUnit namespaces act
+memberReExports : Ctx ->
+  String ->
+  String ->
+  UseMember ->
+  List (String, String, String)
+memberReExports ctx mid srcMod (UseMember o True _ _) =
+  exportedRows ctx srcMod o namespaces ++ typeCtorRows ctx mid srcMod o
+memberReExports ctx _ srcMod (UseMember o False _ _) =
+  exportedRows ctx srcMod o plainNamespaces
+
+exportedRows : Ctx ->
+  String ->
+  String ->
+  List String ->
+  List (String, String, String)
+exportedRows ctx srcMod o = filterMap (ns =>
+  map (key => (ns, o, key)) (originIn ctx False (mkKey srcMod ns o)))
 
 namespaces : List String
-namespaces = [nsVal, nsTy, nsCtor, nsIface, nsMethod, nsEffect]
+namespaces = nsCtor :: plainNamespaces
 
--- re-export the origin name `o` from `srcMod` under local `l` in `mid`, in every
--- namespace `srcMod` actually exports it under.
-reExportOne : Ctx -> String -> String -> String -> String -> Unit
-reExportOne ctx mid srcMod o l = forEachNs (reExportNs ctx mid srcMod o l)
-
-reExportNs : Ctx -> String -> String -> String -> String -> String -> Unit
-reExportNs ctx mid srcMod o l ns = match originIn ctx False (mkKey srcMod ns o)
-  Some originKey => addExport ctx mid ns l originKey
-  None => ()
-
-reExportWild : Ctx -> String -> String -> Unit
-reExportWild ctx mid srcMod =
-  addExportsGo ctx mid (surfaceRows ctx srcMod (membersIn ctx False srcMod) [])
+-- The namespaces a plain member or a dotted name binds: it brings no constructor
+-- (docs/spec/SYNTAX.md's import table).
+plainNamespaces : List String
+plainNamespaces = [nsVal, nsTy, nsIface, nsMethod, nsEffect]
 
 -- What a wildcard import of [mid] binds, from the rows it exports and, for its test
 -- sibling, the rows [hidden] it keeps to itself: its own declaration of a name settles
@@ -2203,14 +2216,6 @@ surfaceRows ctx mid exported hidden =
       else
         own ns)
   filter (kept False) exported ++ filter (kept True) hidden
-
-addExportsGo : Ctx -> String -> List (String, String, String) -> Unit
-addExportsGo ctx mid xs0 = go xs0
-  where
-    go [] = ()
-    go ((ns, name, originKey) :: rest) =
-      addExport ctx mid ns name originKey
-      go rest
 
 -- ── imports → this module's useEnv (all DUse, pub or not) ────────────────────
 -- Where one module's imports land.
@@ -2281,11 +2286,6 @@ importRows sc d = match importPathOf d
   Some path => importPathRows sc path
   None => []
 
-importPathOf : Decl -> Option UsePath
-importPathOf d = match bareDecl d
-  DUse _ path _ => Some path
-  _ => None
-
 importPathRows : ImportScope -> UsePath -> List (String, String, String)
 importPathRows sc (UseName ns) = match splitLastL ns
   Some (pre, nm) => importPlainRows sc (joinDotL pre) nm nm
@@ -2307,33 +2307,30 @@ importMemberRows sc srcMod m =
   let (own, ctors) = match m
     UseMember _ True _ _ => (
       importOneRows sc srcMod o (useMemberLocal m),
-      flatMap
-        (c => importNsRows sc srcMod c c nsCtor)
-        (tyCtorsOf sc.impCtx sc.impMe srcMod o),
+      typeCtorRows sc.impCtx sc.impMe srcMod o,
     )
     _ => (importPlainRows sc srcMod o (useMemberLocal m), [])
   own ++ ctors
 
-whenAll : UseMember -> (Unit -> Unit) -> Unit
-whenAll (UseMember _ True _ _) f = f ()
-whenAll _ _ = ()
-
-tyCtorsOf : Ctx -> String -> String -> String -> List String
-tyCtorsOf ctx me srcMod o =
-  if isNone (originFor ctx me srcMod nsTy o) then
-    []
-  else
+-- The constructors `o(..)` brings from [srcMod] as importer [me] reads it: those of the
+-- type the name denotes there, a constructor of another declaration under one of their
+-- spellings left out.
+typeCtorRows : Ctx ->
+  String ->
+  String ->
+  String ->
+  List (String, String, String)
+typeCtorRows ctx me srcMod o
+  | isNone (originFor ctx me srcMod nsTy o) = []
+  | otherwise =
     let slot = mkKey srcMod nsTy o
     let types = typesIn ctx slot
-    flatMap (ctorsIn ctx) (if any (== slot) types then [slot] else types)
-
-reExportTyCtors : Ctx -> String -> String -> String -> Unit
-reExportTyCtors ctx mid srcMod o = forEachUnit (tyCtorsOf
-  ctx
-  mid
-  srcMod
-  o) (c =>
-  reExportNs ctx mid srcMod c c nsCtor)
+    let named = if any (== slot) types then [slot] else types
+    let homes = map keyModId named
+    let rowOf c = do
+      key <- originFor ctx me srcMod nsCtor c
+      if elem (keyModId key) homes then Some (nsCtor, c, key) else None
+    filterMap rowOf (flatMap (ctorsIn ctx) named)
 
 forEachUnit : List a -> (a -> Unit) -> Unit
 forEachUnit [] _ = ()
@@ -2357,7 +2354,7 @@ importPlainRows : ImportScope ->
   String ->
   List (String, String, String)
 importPlainRows sc srcMod o l =
-  flatMap (importNsRows sc srcMod o l) (filter (/= nsCtor) namespaces)
+  flatMap (importNsRows sc srcMod o l) plainNamespaces
 
 importNsRows : ImportScope ->
   String ->
@@ -2409,8 +2406,9 @@ importWildRows sc srcMod =
 -- answered by `f`'s declaration too.
 walkImport : W -> Loc -> UsePath -> Unit
 walkImport _ _ (UseName [] | UseName [_]) = ()
-walkImport w loc (UseName ns) =
-  splitUseName ns (srcMod nm _ => recordImported w srcMod nm (endToken nm loc))
+walkImport w loc (UseName ns) = match splitLastL ns
+  Some (pre, nm) => recordImported w (joinDotL pre) nm (endToken nm loc)
+  None => ()
 walkImport w _ (UseGroup srcPath members) =
   each (recordImportMember w (joinDotL srcPath)) members
 walkImport _ _ (UseWild _) = ()
@@ -2482,7 +2480,7 @@ seedPrelude ctx mid src = match preludeParseMemo mid src
   None => ()
   Some (decls, _) =>
     let expSet = collectPreludeValues ctx mid decls
-    addExportsGo ctx mid (preludeDefEntries expSet mid decls)
+    addExports ctx mid (preludeDefEntries expSet mid decls)
     fillPrelude ctx
 
 -- prelude def entries WITHOUT recording (no defs/occ), keyed like real exports.

@@ -1,5 +1,5 @@
 # META
-source_lines=3533
+source_lines=3536
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -195,7 +195,8 @@ import types.invocation_basis.{recordInvocationView}
 import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
 import support.scc.{tarjanSCCs}
 import frontend.visibility.{
-  explicitOverWild, exportedValueNames, pubUsePaths, useModId, writtenImportsOf
+  carriedRows, explicitOverWild, exportedValueNames, namesWritten, pubUsePaths,
+  useModId, writtenImportsOf
 }
 import map as IdMap
 import types.effect_solver as EffectSolver
@@ -3202,7 +3203,9 @@ reexportSchemeOblEntries : List Decl ->
   List ((String, String), List VecObl) ->
   List (String, List VecObl)
 reexportSchemeOblEntries prog qual =
-  flatMap
+  carriedRows
+    fst
+    namesWritten
     (path => schemeOblEntriesFor (useModId path) path qual)
     (pubUsePaths prog)
 
@@ -3588,7 +3591,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "recordInvocationView" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "seedParamPolarityFixpointScoped" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "exportedValueNames" false) (mem "pubUsePaths" false) (mem "useModId" false) (mem "writtenImportsOf" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "carriedRows" false) (mem "explicitOverWild" false) (mem "exportedValueNames" false) (mem "namesWritten" false) (mem "pubUsePaths" false) (mem "useModId" false) (mem "writtenImportsOf" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -3819,7 +3822,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "attributeModuleSchemeObls" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))))))
 (DFunDef false "attributeModuleSchemeObls" ((PVar "mid") (PVar "prog") (PVar "qual") (PVar "entries")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "attributeSchemeOblsGo") (EVar "mid")) (EApp (EApp (EVar "namesToSet") (EApp (EVar "exportedValueNames") (EVar "prog"))) (EVar "omEmpty"))) (EVar "omEmpty")) (EVar "entries")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (ETuple (EVar "mid") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EVar "reexportSchemeOblEntries") (EVar "prog")) (EVar "qual")))))
 (DTypeSig false "reexportSchemeOblEntries" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl")))))))
-(DFunDef false "reexportSchemeOblEntries" ((PVar "prog") (PVar "qual")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "path")) (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")))) (EApp (EVar "pubUsePaths") (EVar "prog"))))
+(DFunDef false "reexportSchemeOblEntries" ((PVar "prog") (PVar "qual")) (EApp (EApp (EApp (EApp (EVar "carriedRows") (EVar "fst")) (EVar "namesWritten")) (ELam ((PVar "path")) (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")))) (EApp (EVar "pubUsePaths") (EVar "prog"))))
 (DTypeSig false "attributeSchemeOblsGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))))))
 (DFunDef false "attributeSchemeOblsGo" ((PVar "mid") (PVar "progNames") (PVar "seen0") (PVar "entries0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PVar "e") (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "progNames"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (ETuple (EVar "mid") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EApp (EVar "snd") (EVar "e"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "seen0")) (EVar "entries0"))))
 (DTypeSig false "attributeMethodModulePredicateSlots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))))
@@ -3923,7 +3926,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "recordInvocationView" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "seedParamPolarityFixpointScoped" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "exportedValueNames" false) (mem "pubUsePaths" false) (mem "useModId" false) (mem "writtenImportsOf" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "carriedRows" false) (mem "explicitOverWild" false) (mem "exportedValueNames" false) (mem "namesWritten" false) (mem "pubUsePaths" false) (mem "useModId" false) (mem "writtenImportsOf" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -4154,7 +4157,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "attributeModuleSchemeObls" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))))))
 (DFunDef false "attributeModuleSchemeObls" ((PVar "mid") (PVar "prog") (PVar "qual") (PVar "entries")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "attributeSchemeOblsGo") (EVar "mid")) (EApp (EApp (EVar "namesToSet") (EApp (EVar "exportedValueNames") (EVar "prog"))) (EVar "omEmpty"))) (EVar "omEmpty")) (EVar "entries")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (ETuple (EVar "mid") (EApp (EVar "fst") (EVar "e"))) (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EVar "reexportSchemeOblEntries") (EVar "prog")) (EVar "qual")))))
 (DTypeSig false "reexportSchemeOblEntries" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl")))))))
-(DFunDef false "reexportSchemeOblEntries" ((PVar "prog") (PVar "qual")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "path")) (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")))) (EApp (EVar "pubUsePaths") (EVar "prog"))))
+(DFunDef false "reexportSchemeOblEntries" ((PVar "prog") (PVar "qual")) (EApp (EApp (EApp (EApp (EVar "carriedRows") (EVar "fst")) (EVar "namesWritten")) (ELam ((PVar "path")) (EApp (EApp (EApp (EVar "schemeOblEntriesFor") (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")))) (EApp (EVar "pubUsePaths") (EVar "prog"))))
 (DTypeSig false "attributeSchemeOblsGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))))))
 (DFunDef false "attributeSchemeOblsGo" ((PVar "mid") (PVar "progNames") (PVar "seen0") (PVar "entries0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PVar "e") (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "progNames"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (ETuple (EVar "mid") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (EApp (EVar "snd") (EVar "e"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "e")))) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "seen0")) (EVar "entries0"))))
 (DTypeSig false "attributeMethodModulePredicateSlots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))))

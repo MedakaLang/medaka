@@ -1,5 +1,5 @@
 # META
-source_lines=3217
+source_lines=3263
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -141,7 +141,7 @@ import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.display_text.{displayText}
 import support.util.{utf8Len, startsWith, allList}
-import string.{stripCR, indexOf}
+import string.{stripCR, stripPrefix, indexOf}
 import int as Int
 import regex.{Regex, Match, compileOrPanic, escape, findAll, find}
 import frontend.desugar.{desugar}
@@ -1124,12 +1124,58 @@ completionFor : String ->
 completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
   match sourceCursor src params
     Some (line, col) =>
-      match completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+      let prefix = prefixBefore src line col
+      let qualifier = qualifierAt src line col
+      let envOf = completionEnvFor runtimeSrc coreSrc stdlibDir uri
+      let found = match qualifier
+        Some _ if prefix == "" =>
+          let named = withNameAt src line col
+          -- The buffer never held this text, so it is no source to fall back on.
+          let held = !projectCache
+          let env = envOf named (docsPut uri named docs)
+          projectCache := held
+          env
+        _ => envOf src docs
+      match found
         None => JNull
         Some (scope, env) =>
-          let prefix = prefixBefore src line col
-          jArray (filterCompletions scope prefix omEmpty env)
+          let offered = option env (q => qualifiedRows q env) qualifier
+          jArray (filterCompletions scope prefix omEmpty offered)
     _ => JNull
+
+-- The module qualifier written in front of the name that ends at the cursor, `H` at
+-- `H.` and at `H.gr`.
+qualifierAt : String -> Int -> Int -> Option String
+qualifierAt src line col = do
+  stop <- sourcePositionToOffset (indexSource src) (line + 1) col
+  let arr = stringToChars src
+  let dot = identStart arr stop - 1
+  if dot > 0 && arrayGetUnsafe dot arr == '.' then
+    let start = identStart arr dot
+    if start < dot && charIsUpper (arrayGetUnsafe start arr) then
+      Some (stringSlice start dot src)
+    else
+      None
+  else
+    None
+
+-- [src] with a name written at the cursor.  A qualifier with no name after it does not
+-- parse, and an import binds the qualifier its module's name gives it only where the
+-- file writes a name under it.
+withNameAt : String -> Int -> Int -> String
+withNameAt src line col =
+  match sourcePositionToOffset (indexSource src) (line + 1) col
+    None => src
+    Some at => stringConcat [
+      stringSlice 0 at src,
+      "x",
+      stringSlice at (stringLength src) src,
+    ]
+
+-- The names of [env] under qualifier [q], as they are written after `q.`.
+qualifiedRows : String -> List (String, HoverHit) -> List (String, HoverHit)
+qualifiedRows q =
+  filterMap ((name, hit) => map (n => (n, hit)) (stripPrefix "\{q}." name))
 
 -- Completion suggests names from the env directly, so for a project buffer the
 -- env must be the FULL visible set: the entry's own schemes + its locals + its
@@ -3253,7 +3299,7 @@ unit = ()
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "util") ((mem "utf8Len" false) (mem "startsWith" false) (mem "allList" false))))
-(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "indexOf" false))))
+(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "stripPrefix" false) (mem "indexOf" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "escape" false) (mem "findAll" false) (mem "find" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
@@ -3438,7 +3484,13 @@ unit = ()
 (DTypeSig false "jCompletionItem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Json"))))
 (DFunDef false "jCompletionItem" ((PVar "label") (PVar "detail")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "label")) (EApp (EVar "JString") (EVar "label"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JInt") (ELit (LInt 3)))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))
 (DTypeSig false "completionFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Json"))))))))))
-(DFunDef false "completionFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "src") (PVar "params") (PVar "docs")) (EMatch (EApp (EApp (EVar "sourceCursor") (EVar "src")) (EVar "params")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "completionEnvFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "src")) (EVar "docs")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PTuple (PVar "scope") (PVar "env"))) () (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EApp (EVar "prefixBefore") (EVar "src")) (EVar "line")) (EVar "col"))) (DoExpr (EApp (EVar "jArray") (EApp (EApp (EApp (EApp (EVar "filterCompletions") (EVar "scope")) (EVar "prefix")) (EVar "omEmpty")) (EVar "env")))))))) (arm PWild () (EVar "JNull"))))
+(DFunDef false "completionFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "src") (PVar "params") (PVar "docs")) (EMatch (EApp (EApp (EVar "sourceCursor") (EVar "src")) (EVar "params")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EApp (EVar "prefixBefore") (EVar "src")) (EVar "line")) (EVar "col"))) (DoLet false false (PVar "qualifier") (EApp (EApp (EApp (EVar "qualifierAt") (EVar "src")) (EVar "line")) (EVar "col"))) (DoLet false false (PVar "envOf") (EApp (EApp (EApp (EApp (EVar "completionEnvFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri"))) (DoLet false false (PVar "found") (EMatch (EVar "qualifier") (arm (PCon "Some" PWild) ((GBool (EBinOp "==" (EVar "prefix") (ELit (LString ""))))) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EVar "withNameAt") (EVar "src")) (EVar "line")) (EVar "col"))) (DoLet false false (PVar "held") (EUnOp "!" (EVar "projectCache"))) (DoLet false false (PVar "env") (EApp (EApp (EVar "envOf") (EVar "named")) (EApp (EApp (EApp (EVar "docsPut") (EVar "uri")) (EVar "named")) (EVar "docs")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "projectCache")) (EVar "held"))) (DoExpr (EVar "env")))) (arm PWild () (EApp (EApp (EVar "envOf") (EVar "src")) (EVar "docs"))))) (DoExpr (EMatch (EVar "found") (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PTuple (PVar "scope") (PVar "env"))) () (EBlock (DoLet false false (PVar "offered") (EApp (EApp (EApp (EVar "option") (EVar "env")) (ELam ((PVar "q")) (EApp (EApp (EVar "qualifiedRows") (EVar "q")) (EVar "env")))) (EVar "qualifier"))) (DoExpr (EApp (EVar "jArray") (EApp (EApp (EApp (EApp (EVar "filterCompletions") (EVar "scope")) (EVar "prefix")) (EVar "omEmpty")) (EVar "offered")))))))))) (arm PWild () (EVar "JNull"))))
+(DTypeSig false "qualifierAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "qualifierAt" ((PVar "src") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EApp (EVar "indexSource") (EVar "src"))) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EVar "col"))) (ELam ((PVar "stop")) (ELet false (PVar "arr") (EApp (EVar "stringToChars") (EVar "src")) (ELet false (PVar "dot") (EBinOp "-" (EApp (EApp (EVar "identStart") (EVar "arr")) (EVar "stop")) (ELit (LInt 1))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "dot") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "dot")) (EVar "arr")) (ELit (LChar ".")))) (EBlock (DoLet false false (PVar "start") (EApp (EApp (EVar "identStart") (EVar "arr")) (EVar "dot"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "start") (EVar "dot")) (EApp (EVar "charIsUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "start")) (EVar "arr")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "dot")) (EVar "src"))) (EVar "None")))) (EVar "None")))))))
+(DTypeSig false "withNameAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "withNameAt" ((PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EApp (EVar "indexSource") (EVar "src"))) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EVar "col")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "at")) () (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "src")) (ELit (LString "x")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "at")) (EApp (EVar "stringLength") (EVar "src"))) (EVar "src")))))))
+(DTypeSig false "qualifiedRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit"))))))
+(DFunDef false "qualifiedRows" ((PVar "q")) (EApp (EVar "filterMap") (ELam ((PTuple (PVar "name") (PVar "hit"))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "hit")))) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString ".")))) (EVar "name"))))))
 (DTypeSig false "completionEnvFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "TypeScope") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit")))))))))))))
 (DFunDef false "completionEnvFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "src") (PVar "docs")) (ELetGroup ((lgb "private" (clause () (EApp (EVar "corePrivateNames") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))))) (lgb "offered" (clause ((PVar "imported")) (EApp (EVar "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "imported")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "private"))))))))) (EIf (EApp (EVar "bufferHasImports") (EVar "src")) (EApp (EApp (EVar "map") (ELam ((PVar "env")) (ETuple (EFieldAccess (EVar "env") "heTypeScope") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "tagTier") (EVar "EnvHit")) (EFieldAccess (EVar "env") "heSchemes")) (EApp (EApp (EVar "tagTier") (EVar "LocalHit")) (EApp (EVar "localSchemes") (EFieldAccess (EVar "env") "heLocals")))) (EApp (EApp (EVar "tagTier") (EVar "SeedHit")) (EApp (EApp (EVar "offered") (EFieldAccess (EVar "env") "heImported")) (EFieldAccess (EVar "env") "heSeed"))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectEntryEnv") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "src")) (EVar "docs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (ELam ((PVar "env")) (ETuple (EFieldAccess (EVar "env") "heTypeScope") (EBinOp "++" (EApp (EApp (EVar "tagTier") (EVar "EnvHit")) (EFieldAccess (EVar "env") "heSchemes")) (EApp (EApp (EVar "tagTier") (EVar "EnvHit")) (EApp (EApp (EVar "offered") (EVar "omEmpty")) (EFieldAccess (EVar "env") "hePrelude"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "docEnvFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "uri")) (EVar "src")) (EVar "docs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "tagTier" (TyFun (TyFun (TyVar "s") (TyCon "HoverHit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "s"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit"))))))
@@ -3831,7 +3883,7 @@ unit = ()
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "util") ((mem "utf8Len" false) (mem "startsWith" false) (mem "allList" false))))
-(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "indexOf" false))))
+(DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "stripPrefix" false) (mem "indexOf" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "compileOrPanic" false) (mem "escape" false) (mem "findAll" false) (mem "find" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
@@ -4016,7 +4068,13 @@ unit = ()
 (DTypeSig false "jCompletionItem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Json"))))
 (DFunDef false "jCompletionItem" ((PVar "label") (PVar "detail")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "label")) (EApp (EVar "JString") (EVar "label"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JInt") (ELit (LInt 3)))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))
 (DTypeSig false "completionFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Json"))))))))))
-(DFunDef false "completionFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "src") (PVar "params") (PVar "docs")) (EMatch (EApp (EApp (EVar "sourceCursor") (EVar "src")) (EVar "params")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "completionEnvFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "src")) (EVar "docs")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PTuple (PVar "scope") (PVar "env"))) () (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EApp (EVar "prefixBefore") (EVar "src")) (EVar "line")) (EVar "col"))) (DoExpr (EApp (EVar "jArray") (EApp (EApp (EApp (EApp (EVar "filterCompletions") (EVar "scope")) (EVar "prefix")) (EVar "omEmpty")) (EVar "env")))))))) (arm PWild () (EVar "JNull"))))
+(DFunDef false "completionFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "src") (PVar "params") (PVar "docs")) (EMatch (EApp (EApp (EVar "sourceCursor") (EVar "src")) (EVar "params")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EBlock (DoLet false false (PVar "prefix") (EApp (EApp (EApp (EVar "prefixBefore") (EVar "src")) (EVar "line")) (EVar "col"))) (DoLet false false (PVar "qualifier") (EApp (EApp (EApp (EVar "qualifierAt") (EVar "src")) (EVar "line")) (EVar "col"))) (DoLet false false (PVar "envOf") (EApp (EApp (EApp (EApp (EVar "completionEnvFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri"))) (DoLet false false (PVar "found") (EMatch (EVar "qualifier") (arm (PCon "Some" PWild) ((GBool (EBinOp "==" (EVar "prefix") (ELit (LString ""))))) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EVar "withNameAt") (EVar "src")) (EVar "line")) (EVar "col"))) (DoLet false false (PVar "held") (EUnOp "!" (EVar "projectCache"))) (DoLet false false (PVar "env") (EApp (EApp (EVar "envOf") (EVar "named")) (EApp (EApp (EApp (EVar "docsPut") (EVar "uri")) (EVar "named")) (EVar "docs")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "projectCache")) (EVar "held"))) (DoExpr (EVar "env")))) (arm PWild () (EApp (EApp (EVar "envOf") (EVar "src")) (EVar "docs"))))) (DoExpr (EMatch (EVar "found") (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PTuple (PVar "scope") (PVar "env"))) () (EBlock (DoLet false false (PVar "offered") (EApp (EApp (EApp (EVar "option") (EVar "env")) (ELam ((PVar "q")) (EApp (EApp (EVar "qualifiedRows") (EVar "q")) (EVar "env")))) (EVar "qualifier"))) (DoExpr (EApp (EVar "jArray") (EApp (EApp (EApp (EApp (EVar "filterCompletions") (EVar "scope")) (EVar "prefix")) (EVar "omEmpty")) (EVar "offered")))))))))) (arm PWild () (EVar "JNull"))))
+(DTypeSig false "qualifierAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "qualifierAt" ((PVar "src") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EApp (EVar "indexSource") (EVar "src"))) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EVar "col"))) (ELam ((PVar "stop")) (ELet false (PVar "arr") (EApp (EVar "stringToChars") (EVar "src")) (ELet false (PVar "dot") (EBinOp "-" (EApp (EApp (EVar "identStart") (EVar "arr")) (EVar "stop")) (ELit (LInt 1))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "dot") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "dot")) (EVar "arr")) (ELit (LChar ".")))) (EBlock (DoLet false false (PVar "start") (EApp (EApp (EVar "identStart") (EVar "arr")) (EVar "dot"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "start") (EVar "dot")) (EApp (EVar "charIsUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "start")) (EVar "arr")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "dot")) (EVar "src"))) (EVar "None")))) (EVar "None")))))))
+(DTypeSig false "withNameAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "withNameAt" ((PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EApp (EVar "indexSource") (EVar "src"))) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EVar "col")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "at")) () (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "src")) (ELit (LString "x")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "at")) (EApp (EVar "stringLength") (EVar "src"))) (EVar "src")))))))
+(DTypeSig false "qualifiedRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit"))))))
+(DFunDef false "qualifiedRows" ((PVar "q")) (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "name") (PVar "hit"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "hit")))) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString ".")))) (EVar "name"))))))
 (DTypeSig false "completionEnvFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "TypeScope") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit")))))))))))))
 (DFunDef false "completionEnvFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "src") (PVar "docs")) (ELetGroup ((lgb "private" (clause () (EApp (EVar "corePrivateNames") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))))) (lgb "offered" (clause ((PVar "imported")) (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "imported")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "private"))))))))) (EIf (EApp (EVar "bufferHasImports") (EVar "src")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "env")) (ETuple (EFieldAccess (EVar "env") "heTypeScope") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "tagTier") (EVar "EnvHit")) (EFieldAccess (EVar "env") "heSchemes")) (EApp (EApp (EVar "tagTier") (EVar "LocalHit")) (EApp (EVar "localSchemes") (EFieldAccess (EVar "env") "heLocals")))) (EApp (EApp (EVar "tagTier") (EVar "SeedHit")) (EApp (EApp (EVar "offered") (EFieldAccess (EVar "env") "heImported")) (EFieldAccess (EVar "env") "heSeed"))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectEntryEnv") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "src")) (EVar "docs"))) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (ELam ((PVar "env")) (ETuple (EFieldAccess (EVar "env") "heTypeScope") (EBinOp "++" (EApp (EApp (EVar "tagTier") (EVar "EnvHit")) (EFieldAccess (EVar "env") "heSchemes")) (EApp (EApp (EVar "tagTier") (EVar "EnvHit")) (EApp (EApp (EVar "offered") (EVar "omEmpty")) (EFieldAccess (EVar "env") "hePrelude"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "docEnvFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "uri")) (EVar "src")) (EVar "docs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "tagTier" (TyFun (TyFun (TyVar "s") (TyCon "HoverHit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "s"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HoverHit"))))))

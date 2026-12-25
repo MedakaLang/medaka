@@ -136,6 +136,7 @@ import frontend.visibility.{
   hiddenCtors,
   valueDeclsByName,
   newtypeTypeOfCtor,
+  isLabelOnly,
   isNewtypeExport,
   bindsNonCtorExport,
   pubUsesLocated,
@@ -168,6 +169,8 @@ import frontend.import_qualifier.{moduleQualifier}
 import frontend.let_order.{orderLetGroup}
 import frontend.name_scope.{
   ImportedSurface(..),
+  ReexportClash(..),
+  reexportClashes,
   NameBinding(..),
   NameCollision(..),
   NameRung(..),
@@ -479,6 +482,9 @@ public export data ResError =
   -- own declaration of it when one has a span.  A wildcard import of the name
   -- is not an error: the module's own declaration answers.
   | ImportOwnName String (Option Loc) (Option OwnDecl)
+  -- Two `export import` members that carry two declarations under one name.
+  -- Fields: the name, the module each member reads it from, and the later member.
+  | DuplicateReexport String String String (Option Loc)
 
 -- Where a module declares a name: a function or value at the line of its
 -- first signature or clause, a type at its `data` line, a constructor at the
@@ -636,6 +642,7 @@ resErrorLoc (ReassignImmutable _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
 resErrorLoc (ImportOwnName _ l _) = l
+resErrorLoc (DuplicateReexport _ _ _ l) = l
 
 -- ── The name environment ──────────────────────────────────────────────────
 -- `values`/`types`/`ctors`/`imported`/`internalGuard` are membership-tested on
@@ -933,7 +940,7 @@ checkTypeGo at0 bound0 cur env x0 = go at0 bound0 x0
   where
     go _ bound (TyCon { tyConName = n, tyConLoc = loc }) =
       let errs =
-        if hasType env n || omHasKey n env.imported || isTupleCtorTyName n then
+        if hasType env n || isTupleCtorTyName n then
           -- in scope — but a cross-module duplicate TYPE name (≥2 explicitly-importing
           -- modules) is AMBIGUOUS at this use site (#1110); a type declared in THIS
           -- module answers over every import in the module's scope, so this only fires
@@ -1174,7 +1181,7 @@ checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args, constraintLoc = loc }) =
   (if contains iface env.interfaces then
       ambiguousIfaceErrors env iface loc
-    else if hasType env iface || omHasKey iface env.imported then
+    else if hasType env iface then
       [TypeAsInterface iface loc]
     else
       [UnknownInterface iface loc])
@@ -2181,7 +2188,7 @@ sugTypePool env = match !env.sugTypesMemo
   None =>
     storeSugPool
       env.sugTypesMemo
-      (sugPoolOf (layerKeys env.types env.preludeTypes ++ omKeys env.imported))
+      (sugPoolOf (layerKeys env.types env.preludeTypes))
 
 sugCtorPool : Env -> List SugCand
 sugCtorPool env = match !env.sugCtorsMemo
@@ -3854,6 +3861,8 @@ resErrorSexp (DuplicateInterfaceMethod m a b _) =
 resErrorSexp (DuplicateMethodValue n i _) =
   "(DuplicateMethodValue \{escStr n} \{escStr i})"
 resErrorSexp (ImportOwnName n _ _) = "(ImportOwnName \{escStr n})"
+resErrorSexp (DuplicateReexport n a b _) =
+  "(DuplicateReexport \{escStr n} \{escStr a} \{escStr b})"
 
 -- String key for an `Option Loc`, used only to distinguish dedup candidates
 -- (NOT a serialization contract like resErrorSexp): `None` collapses to a
@@ -4182,6 +4191,8 @@ ppResError (DuplicateMethodValue n i _) =
   "duplicate definition of `\{n}`: this module declares it as a method of interface `\{i}` and as a top-level binding; rename one of them"
 ppResError (ImportOwnName n _ own) =
   "`\{n}` is imported here and also declared in this module\{ownDeclText own}; rename one of them"
+ppResError (DuplicateReexport n a b _) =
+  "`\{n}` is re-exported here from `\{b}` and also from `\{a}`, and they are two declarations; re-export one of them"
 ppResError (ReassignImmutable n _) =
   "cannot reassign `\{n}`: bindings are immutable; shadow it with `let \{n} = ...`, or make it a `Ref` and write `\{n} := ...`"
 
@@ -4257,6 +4268,7 @@ resErrorCode (ReassignImmutable _ _) = RImmutableAssign
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
 resErrorCode (ImportOwnName _ _ _) = RImportOwnName
+resErrorCode (DuplicateReexport _ _ _ _) = RDuplicateReexport
 
 -- Two modules → "both `a` and `b`";
 -- otherwise a comma-separated list of backtick-quoted module names.
@@ -4413,8 +4425,7 @@ expandMemberErrs declarer exp (UseMember name False loc _)
 expandMemberErrs declarer exp (UseMember name True loc _)
   | isNewtypeExport name exp =
     [NewtypeCtorNotExported name exp.modId (Some loc)]
-  | contains name exp.expEffects =
-    [EffectLabelNoMembers name exp.modId (Some loc)]
+  | isLabelOnly name exp = [EffectLabelNoMembers name exp.modId (Some loc)]
   | otherwise = match typeCtorsOf name exp
     None if contains name exp.expTypes => match typeDeclOf declarer exp name
       Some (d, DeclNewtype) => [NewtypeCtorNotExported name d (Some loc)]
@@ -4952,12 +4963,13 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
   let impEffects = importedEffects known prog
   let impModValues = importedModuleValueSets known prog
   let valuesM = omFromNames (ownValues ++ adds.iaValues) omEmpty
-  let typesM = omFromNames (dataRecordNames prog ++ adds.iaTypes) omEmpty
   let ctorsM = omFromNames (ctorNames prog ++ adds.iaCtors) omEmpty
   -- `oneImport` gives `core` no adds at all; its alias/rename bindings come from the
   -- prelude scope instead, which is the only place this path holds core's surface.
   let coreAliased = whenL seed (coreAliasImports ps.psCoreExports prog)
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
+  let typesM =
+    omFromNames (dataRecordNames prog ++ adds.iaTypes ++ coreAliased) omEmpty
   let ownM = omFromNames ownValues omEmpty
   Env {
     values = valuesM,
@@ -5011,6 +5023,10 @@ importOwnNameErrors prog scope =
         [ImportOwnName c.ncName c.ncLoc (firstOwnDecl c.ncName prog)]
       _ => [])
     (scopeCollisions scope)
+
+duplicateReexport : ReexportClash -> ResError
+duplicateReexport c =
+  DuplicateReexport c.rcName c.rcFirst c.rcSecond (Some c.rcLoc)
 
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 firstOwnDecl _ [] = None
@@ -5146,6 +5162,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
   let importErrs =
     map (preludeNameImport ps.psNames) adds.iaErrors
       ++ importOwnNameErrors prog scope
+      ++ map duplicateReexport (reexportClashes (surfaceOfModule ps known) prog)
       ++ privilegedReexportErrors known seen subject prog
   let errors =
     if checked then

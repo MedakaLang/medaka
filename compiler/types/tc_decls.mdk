@@ -253,8 +253,8 @@ import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
-  ExportView(..), useModId, carriedPaths, directUnder, nsIfaceMethods, nsValues,
-  subjectOf, valueNamesUnder, viewFor
+  ExportView(..), useModId, carriedPaths, carriedRows, namesWritten,
+  directUnder, nsIfaceMethods, nsValues, subjectOf, valueNamesUnder, viewFor
 }
 import frontend.resolve.{stampGraphTyOrigins}
 import map.{Map}
@@ -2851,7 +2851,8 @@ moduleDefinersUnder view before mid decls =
 reexportDefiners : OrdMap (List (String, (String, String))) ->
   List UsePath ->
   List (String, (String, String))
-reexportDefiners before paths = flatMap (reexportDefinersOf before) paths
+reexportDefiners before =
+  carriedRows fst namesWritten (reexportDefinersOf before)
 
 -- What importer [importer] reads of [depId]'s export table: `graphPubDefiners`, or,
 -- when [importer] is [depId]'s test sibling, the rows of [depId]'s full view, so a

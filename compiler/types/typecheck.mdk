@@ -190,11 +190,13 @@ import types.entry_outcome.{
 import frontend.desugar.{mapProg}
 import frontend.exhaust.{OracleAcc, oracleAccEmpty, oracleAccExtend}
 import frontend.visibility.{
-  useModId,
-  pubUsePaths,
-  plainUsePaths,
-  nsAbstractData,
+  ExportView(..),
+  carriedPaths,
+  carriedRows,
   directIn,
+  namesWritten,
+  nsAbstractData,
+  useModId,
 }
 import types.value_main.{inMainBinding}
 import frontend.resolve.{
@@ -1108,24 +1110,13 @@ coreRenameScheme coreV m = match useMemberAlias m
 -- depEnv, so a plain `import core.{…}` still seeds nothing (its names are already in
 -- baseSeed — seeding them twice would only add duplicate assoc entries).
 --
--- [pathsOf] picks the use paths that bind: `pubUsePaths` for a module's own
--- re-exports, `plainUsePaths` for the plain imports its test sibling sees as the
--- module's own names (`frontend.visibility.FullView`).
+-- [path] is one of the use paths that carry (`frontend.visibility.carriedPaths`).
 reexportSeed : GraphCtx ->
-  List (String, a) ->
-  List Decl ->
-  List (String, List (String, a)) ->
-  (List Decl -> List UsePath) ->
-  List (String, a)
-reexportSeed gctx coreV decls depEnv pathsOf =
-  flatMap (reexportSeedOf gctx coreV depEnv) (pathsOf decls)
-
-reexportSeedOf : GraphCtx ->
   List (String, a) ->
   List (String, List (String, a)) ->
   UsePath ->
   List (String, a)
-reexportSeedOf gctx coreV depEnv path =
+reexportSeed gctx coreV depEnv path =
   let depId = useModId path
   let src = if depId == "core" then Some coreV else lookupAssoc depId depEnv
   match src
@@ -1190,14 +1181,19 @@ workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, 
           (own, priv, done3, Some policy, next)
         _ => (own, priv, (mid, extra) :: done, serve, next)
   -- First row wins: what a module declares, private or not, hides what it carries.
-  let carried = flatMap (reexportSeed prev.mcGraph plan.fpCoreV prog depEnv)
+  let carried view =
+    carriedRows
+      fst
+      namesWritten
+      (reexportSeed prev.mcGraph plan.fpCoreV depEnv)
+      (carriedPaths view prog)
   workModules
     plan
     serve2
     (
-      (mid, own ++ carried [pubUsePaths]) :: depEnv,
+      (mid, own ++ carried ExportedView) :: depEnv,
       if isSubject prev mid then
-        (mid, own ++ priv ++ carried [pubUsePaths, plainUsePaths]) :: fullEnv
+        (mid, own ++ priv ++ carried FullView) :: fullEnv
       else
         fullEnv,
     )

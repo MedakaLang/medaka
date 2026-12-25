@@ -1,0 +1,4 @@
+import hop.*
+import hop as H
+
+main = println (m 0 + H.m 0)

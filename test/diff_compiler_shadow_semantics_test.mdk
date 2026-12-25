@@ -1410,6 +1410,150 @@ table = [
     "L3: a second wildcard import settles nothing, so the bare `f` stays ambiguous"
     "`f` is bound to 2 declarations imported from `hub`"
     "R-AMBIGUOUS-OCCURRENCE",
+  accepts
+    "i152_importer_hub_explicit_over_wildcard_reexport/main.mdk"
+    "L10(a): a hub's explicit re-exports of a type, constructor, record, interface, label and value hide the ones its wildcard line brings, whose other names stay: 101, 100, 22, 7, 200, 200"
+    "101\n100\n22\n7\n200\n200\n",
+  accepts
+    "i152_importer_hub_explicit_over_wildcard_reexport/after.mdk"
+    "L10(a): the same with the explicit line written first; the order of a hub's lines takes no part"
+    "101\n100\n22\n7\n200\n200\n",
+  accepts
+    "i152_importer_hub_explicit_over_wildcard_reexport/two_hops.mdk"
+    "L10(a): what a hub's explicit re-export hides a later hop does not see"
+    "101\n100\n22\n7\n200\n200\n",
+  accepts
+    "i152_importer_hub_explicit_over_wildcard_reexport/qualified.mdk"
+    "L10(a,b): the same surface under an alias: 101, 100, 100, 7"
+    "101\n100\n100\n7\n",
+  accepts
+    "i152_importer_hub_explicit_over_wildcard_reexport/member.mdk"
+    "L10(a): `T(..)` and `pick` from that hub are a's: 100, 100"
+    "100\n100\n",
+  rejectsOne
+    "i152_importer_hub_explicit_over_wildcard_reexport/hidden_ctor.mdk"
+    "L10(a): `TB` stays on the surface without its type, so the refusal of the bare member names the declaring module"
+    "`TB` is a constructor of the type `T` of `b`, which `hub` does not export; write `import b.{T(..)}`"
+    "R-BARE-CTOR-IMPORT",
+  rejects
+    "i152_importer_hub_explicit_over_wildcard_reexport/other_label.mdk"
+    "L10(a): the hidden label keeps its identity, so a function of its module performs another `Audit` than the row of `pass` allows"
+    "two different effects share the name `Audit`",
+  accepts
+    "i152_importer_hub_explicit_over_wildcard_reexport/plain_beside_wildcard.mdk"
+    "L10(a), L3: a plain re-export of `T` beside the wildcard of its own module names one declaration, so the hub's `T(..)` keeps the constructors: 100"
+    "100\n",
+  rejectsOne
+    "i153_importer_hub_two_explicit_reexports/use_value.mdk"
+    "L10(a): a hub that names two values of one spelling is refused at the later member, used or not"
+    "hub_value.mdk:2:17: `f` is re-exported here from `b` and also from `a`, and they are two declarations"
+    "R-DUPLICATE-REEXPORT",
+  rejectsOne
+    "i153_importer_hub_two_explicit_reexports/use_type.mdk"
+    "L10(a): a hub that names two types, one by a dotted name, of one spelling is refused at the later member, used or not"
+    "hub_type.mdk:2:16: `T` is re-exported here from `b` and also from `a`, and they are two declarations"
+    "R-DUPLICATE-REEXPORT",
+  rejectsOne
+    "i153_importer_hub_two_explicit_reexports/use_ctor.mdk"
+    "L10(a): a hub that names two constructors two `T(..)` members bring of one spelling is refused at the later member, used or not"
+    "hub_ctor.mdk:2:17: `C` is re-exported here from `b` and also from `a`, and they are two declarations"
+    "R-DUPLICATE-REEXPORT",
+  rejectsOne
+    "i153_importer_hub_two_explicit_reexports/use_iface.mdk"
+    "L10(a): a hub that names two interfaces of one spelling is refused at the later member, used or not"
+    "hub_iface.mdk:2:17: `I` is re-exported here from `b` and also from `a`, and they are two declarations"
+    "R-DUPLICATE-REEXPORT",
+  rejectsOne
+    "i153_importer_hub_two_explicit_reexports/use_effect.mdk"
+    "L10(a): a hub that names two effect labels of one spelling is refused at the later member, used or not"
+    "hub_effect.mdk:2:17: `E` is re-exported here from `b` and also from `a`, and they are two declarations"
+    "R-DUPLICATE-REEXPORT",
+  accepts
+    "i153_importer_hub_two_explicit_reexports/main.mdk"
+    "L10(a), L3: two explicit re-exports of one declaration by two paths are one, over a wildcard that carries others: 101"
+    "101\n",
+  accepts
+    "i154_importer_written_alias_over_derived_qualifier/main.mdk"
+    "L10(b): `Thing.` is the module `as Thing` names, not the module `thing`, which derives it: 200, 101"
+    "200\n101\n",
+  accepts
+    "i154_importer_written_alias_over_derived_qualifier/after.mdk"
+    "L10(b): the same with the alias written first, in type and constructor positions too: 200, 100, 5"
+    "200\n100\n5\n",
+  accepts
+    "i154_importer_written_alias_over_derived_qualifier/bare.mdk"
+    "L10(b): a bare `import thing` derives its qualifier too: 200"
+    "200\n",
+  rejects
+    "i154_importer_written_alias_over_derived_qualifier/not_there.mdk"
+    "L10(b): a name the aliased module lacks is unbound, whatever the module `thing` exports"
+    "unbound variable `Thing.only`: module `panic` has no export `only`",
+  rejectsOne
+    "i154_importer_written_alias_over_derived_qualifier/two_written.mdk"
+    "L10(b): two written aliases of one spelling name both surfaces"
+    "`Thing.size` is bound through the alias `Thing`"
+    "R-AMBIGUOUS-OCCURRENCE",
+  rejectsOne
+    "i154_importer_written_alias_over_derived_qualifier/two_derived.mdk"
+    "L10(b): two derived qualifiers of one spelling name both surfaces"
+    "`Thing.size` is bound through the alias `Thing`"
+    "R-AMBIGUOUS-OCCURRENCE",
+  rejects
+    "i155_importer_hub_names_two_labels/main.mdk"
+    "L10(a): a hub that names a label its source carries from two modules exports both, so a row that writes it is ambiguous, whichever of them the body performs (b's)"
+    "ambiguous effect label: `E` is declared by both `b` and `c`",
+  rejects
+    "i155_importer_hub_names_two_labels/use_c.mdk"
+    "L10(a): a hub that names a label its source carries from two modules exports both, so a row that writes it is ambiguous, whichever of them the body performs (c's)"
+    "ambiguous effect label: `E` is declared by both `b` and `c`",
+  accepts
+    "i156_importer_constructor_names_no_type/main.mdk"
+    "NS1: the constructors `T`, `I` and `E` that `U(..)` brings name no type, interface or label, so the bare `T` and `I` are the wildcard's: 1, 202, 3"
+    "1\n202\n3\n",
+  accepts
+    "i156_importer_constructor_names_no_type/through_hub.mdk"
+    "L10(a): nor do they on a hub that re-exports `U(..)` beside that wildcard: 1, 202, 3"
+    "1\n202\n3\n",
+  rejectsOne
+    "i156_importer_constructor_names_no_type/type_not_named.mdk"
+    "NS1: `U(..)` brings no type but `U`"
+    "unknown type `T`"
+    "R-UNKNOWN-TYPE",
+  rejectsOne
+    "i156_importer_constructor_names_no_type/type_not_carried.mdk"
+    "L10(a): a hub that re-exports `U(..)` carries no type but `U`"
+    "unknown type `T`"
+    "R-UNKNOWN-TYPE",
+  rejects
+    "i156_importer_constructor_names_no_type/label.mdk"
+    "NS4: the constructor `E` does not name the label `E`, so two imported labels of that name stay ambiguous"
+    "ambiguous effect label: `E` is declared by both `a` and `q`",
+  accepts
+    "i156_importer_constructor_names_no_type/label_through_hub.mdk"
+    "L10(a): the hub's constructor `E` leaves the label `E` to the wildcard: 1"
+    "1\n",
+  accepts
+    "i157_importer_type_beside_label_of_one_name/main.mdk"
+    "L10(a): `T(..)` brings the constructors of the type `T` where the hub also exports a label `T`: 4"
+    "4\n",
+  rejectsOne
+    "i157_importer_type_beside_label_of_one_name/label_alone.mdk"
+    "NS4: a label alone has no members to bring"
+    "`T` is an effect label, not a type, and has no constructors"
+    "R-EFFECT-LABEL-NO-MEMBERS",
+  accepts
+    "i158_importer_hub_method_of_hidden_interface/main.mdk"
+    "L10(a): a listed interface hides the wildcard's of its name and leaves that one's method `m` on the surface: 2, 7"
+    "2\n7\n",
+  accepts
+    "i158_importer_hub_method_of_hidden_interface/two_hops.mdk"
+    "L10(a): so does a later hop, bare and through an alias: 4"
+    "4\n",
+  rejectsOne
+    "i158_importer_hub_method_of_hidden_interface/not_of_listed.mdk"
+    "L10(a): a hop that lists the interface carries the methods of the one it names, and `m` is another's"
+    "module `iface_hop` has no export `m`"
+    "R-UNBOUND",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

@@ -1237,6 +1237,32 @@ test "a module's own value hides a carried method's spelling at every later hop,
           [("pick", "h")],
         ),
         (
+          "a value a list names hides a method a wildcard brings",
+          "h",
+          ab
+            ++ [
+              ("v", value),
+              ("h", "export import a.*\nexport import v.{pick}\n"),
+            ],
+          [],
+        ),
+        (
+          "a method a list names hides another a wildcard brings",
+          "h",
+          ab ++ [("h", "export import a.*\nexport import b.{pick}\n")],
+          [("pick", "b")],
+        ),
+        (
+          "an interface a list names hides the wildcard's of that name at the next hop",
+          "k",
+          [("a", pickIface "Box"), ("b", pickIface "Box")]
+            ++ [
+              ("h", "export import a.*\nexport import b.{Box}\n"),
+              ("k", "export import h.{Box}\n"),
+            ],
+          [("pick", "b")],
+        ),
+        (
           "naming one of two interfaces carries its method alone",
           "h",
           ab ++ [both, ("h", "export import both.{Other}\n")],

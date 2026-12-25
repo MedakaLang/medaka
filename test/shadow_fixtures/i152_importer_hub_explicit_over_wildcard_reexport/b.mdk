@@ -1,0 +1,22 @@
+public export data T = TB Int | Shared Int
+
+public export data R = R { fb : Int }
+
+export interface Weigh a where
+  heft : a -> Int
+  pick : a -> Int
+
+export impl Weigh Int where
+  heft x = x + 200
+  pick x = x + 201
+
+export effect Audit
+
+export
+runB : (Int -> <Audit> Int) -> Int -> <Audit> Int
+runB f x = f x
+
+export
+bOfT : T -> Int
+bOfT (TB n) = n + 200
+bOfT (Shared n) = n + 202

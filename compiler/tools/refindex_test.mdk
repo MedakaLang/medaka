@@ -191,3 +191,59 @@ test "L10(a): a hub's own declaration answers a wildcard import of it over the o
           expectEqual [from "a" nsTy] (hubKeys nsTy [] [nsTy]),
         ),
       ])
+
+-- The origin keys `x` has in namespace [ns] of a scope built from `import hub.*`, where
+-- modules `a` and `b` each export every kind of `x` in [kinds] and `hub` holds the
+-- re-export lines [src].
+carriedKeys : String -> List String -> String -> List String
+carriedKeys ns kinds src =
+  let ctx = newCtx []
+  let export_ mid space = addExport ctx mid space "x" (mkKey mid space "x")
+  each (export_ "a") kinds
+  each (export_ "b") kinds
+  registerReExports ctx "hub" (parse src)
+  let env = hmNew ()
+  let clash = hmNew ()
+  let sc = ImportScope {
+    impCtx = ctx,
+    impMe = "main",
+    impEnv = env,
+    impAlias = hmNew (),
+    impClash = clash,
+    impTrack = False,
+  }
+  processImports sc (parse "import hub.*\n") []
+  let slot = scopeSlot ns "x"
+  sort (toList (hmGet slot env) ++ optionOr [] (hmGet slot clash))
+
+test "L10(a): a name a hub's list re-exports answers over the one its wildcard brings, on either side of it" =
+  let from mid ns = mkKey mid ns "x"
+  let wildFirst = "export import a.*\nexport import b.{x}\n"
+  let wildLast = "export import b.{x}\nexport import a.*\n"
+  expectEach
+    (flatMap
+        (ns => [
+          (
+            "\{ns}, wildcard first",
+            expectEqual [from "b" ns] (carriedKeys ns [ns] wildFirst),
+          ),
+          (
+            "\{ns}, wildcard last",
+            expectEqual [from "b" ns] (carriedKeys ns [ns] wildLast),
+          ),
+        ])
+        [nsVal, nsMethod, nsTy, nsEffect]
+      ++ [
+        (
+          "a plain member names no constructor",
+          expectEqual
+            [from "a" nsCtor]
+            (carriedKeys nsCtor [nsTy, nsCtor] wildFirst),
+        ),
+        (
+          "two wildcards bring both",
+          expectEqual
+            [from "a" nsTy, from "b" nsTy]
+            (carriedKeys nsTy [nsTy] "export import a.*\nexport import b.*\n"),
+        ),
+      ])

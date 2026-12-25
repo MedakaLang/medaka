@@ -1,0 +1,10 @@
+import panic as Thing
+import thing.*
+
+unmark : Thing.Mark -> Int
+unmark (Thing.Mark n) = n
+
+main =
+  println (Thing.size 0)
+  println (size 0)
+  println (unmark (Thing.Mark 5))

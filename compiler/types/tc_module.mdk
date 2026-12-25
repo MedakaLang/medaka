@@ -191,7 +191,8 @@ import types.invocation_basis.{recordInvocationView}
 import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
 import support.scc.{tarjanSCCs}
 import frontend.visibility.{
-  explicitOverWild, exportedValueNames, pubUsePaths, useModId, writtenImportsOf
+  carriedRows, explicitOverWild, exportedValueNames, namesWritten, pubUsePaths,
+  useModId, writtenImportsOf
 }
 import map as IdMap
 import types.effect_solver as EffectSolver
@@ -3198,7 +3199,9 @@ reexportSchemeOblEntries : List Decl ->
   List ((String, String), List VecObl) ->
   List (String, List VecObl)
 reexportSchemeOblEntries prog qual =
-  flatMap
+  carriedRows
+    fst
+    namesWritten
     (path => schemeOblEntriesFor (useModId path) path qual)
     (pubUsePaths prog)
 

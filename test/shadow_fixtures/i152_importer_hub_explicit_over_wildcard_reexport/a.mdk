@@ -1,0 +1,24 @@
+public export data T = TA Int | Shared Int
+
+public export data R = R { fa : Int }
+
+export interface Weigh a where
+  weigh : a -> Int
+
+export impl Weigh Int where
+  weigh x = x + 100
+
+export effect Audit
+
+export
+runA : (Int -> <Audit> Int) -> Int -> <Audit> Int
+runA f x = f x
+
+export
+pick : Int -> Int
+pick n = n + 100
+
+export
+ofT : T -> Int
+ofT (TA n) = n + 100
+ofT (Shared n) = n + 101

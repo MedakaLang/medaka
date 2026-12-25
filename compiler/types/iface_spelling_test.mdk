@@ -60,6 +60,17 @@ test "an interface is written by the name the module's imports give it" = expect
       expectEqual ("Q.Sized", None) (spelled imported [UseAlias ["b"] "Q"]),
     ),
     (
+      "through another alias, where an alias takes the module's own qualifier",
+      expectEqual
+        ("Q.Sized", None)
+        (spelled imported [
+          UseWild ["a"],
+          UseWild ["b"],
+          UseAlias ["panic"] "B",
+          UseAlias ["b"] "Q",
+        ]),
+    ),
+    (
       "beside the module's own",
       expectEqual
         ("B.Sized", None)
@@ -84,6 +95,12 @@ test "an interface no import names is written after the import that names it" = 
       expectEqual
         ("B.Sized", Some "import b")
         (spelled imported [UseWild ["a"]]),
+    ),
+    (
+      "the name and its module's qualifier are taken",
+      expectEqual
+        ("B2.Sized", Some "import b as B2")
+        (spelled imported [UseWild ["a"], UseAlias ["panic"] "B"]),
     ),
     (
       "its module's qualifier names two modules",

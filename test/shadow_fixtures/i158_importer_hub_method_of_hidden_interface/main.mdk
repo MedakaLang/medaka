@@ -1,0 +1,8 @@
+import hub as H
+
+useF : H.I a => a -> Int
+useF _ = 7
+
+main =
+  println (H.m 0)
+  println (useF 0)

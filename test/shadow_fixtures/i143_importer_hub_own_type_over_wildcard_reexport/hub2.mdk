@@ -1,2 +1,2 @@
 export import a.*
-export import hub.{T(..), fromHub}
+export import hub.*

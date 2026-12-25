@@ -75,7 +75,13 @@ import types.tc_types.{
 }
 import frontend.visibility.{
   ExportView(..),
+  carriedPaths,
+  carriedRows,
+  carriedUnder,
   directUnder,
+  isWildPath,
+  namesWritten,
+  settledNames,
   nsIfaceMethods,
   nsValues,
   plainUsePaths,
@@ -97,6 +103,7 @@ import support.ordmap.{
   omKeys,
   omLookup,
   omMapValues,
+  omSize,
   OrdMap,
 }
 import map as ScopeMap
@@ -1641,29 +1648,28 @@ withoutOwnValues decls rows =
 -- the interfaces of their own that the view shows, their re-exports, and under the
 -- full view what their plain imports bring.
 methodRowUnder : ExportView -> MethodEnv -> List Decl -> List (String, Ident)
-methodRowUnder ExportedView env decls =
-  declMethodIdentsUnder ExportedView decls
-    ++ unsettledReexports ExportedView env decls
-methodRowUnder FullView env decls =
-  declMethodIdentsUnder FullView decls
-    ++ unsettledReexports FullView env decls
-    ++ withoutOwnValues
-      decls
-      (flatMap (reexportedMethodIdentsOf env) (plainUsePaths decls))
+methodRowUnder view env decls =
+  let settled = settledNames namesWritten (carriedPaths view decls)
+  let carried = carriedUnder settled fst (reexportedMethodIdentsOf env)
+  let imported = match view
+    ExportedView => []
+    FullView => withoutOwnValues decls (carried (plainUsePaths decls))
+  declMethodIdentsUnder view decls
+    ++ unsettledReexports view (carried (pubUsePaths decls)) decls
+    ++ imported
 
--- The method identities [decls] re-export, less those spelled like a value it declares
+-- The method identities [carried] [decls] re-export, less those spelled like a value it declares
 -- under [view]: its own value settles the name, so no importer of the module reads the
 -- method by it (`docs/spec/SHADOW-SEMANTICS.md` L10(a); `ownSettled` in
 -- `compiler/frontend/visibility.mdk` states the rule for the export surface).
 unsettledReexports : ExportView ->
-  MethodEnv ->
+  List (String, Ident) ->
   List Decl ->
   List (String, Ident)
-unsettledReexports view env decls = match reexportedMethodIdents env decls
-  [] => []
-  carried =>
-    let own = omFromNames (directUnder view nsValues decls) omEmpty
-    filterList (r => not (omHasKey (fst r) own)) carried
+unsettledReexports _ [] _ = []
+unsettledReexports view carried decls =
+  let own = omFromNames (directUnder view nsValues decls) omEmpty
+  filterList (r => not (omHasKey (fst r) own)) carried
 
 -- The interfaces an importer of [decls] reads by name, each with its declaration's
 -- key: the public ones [decls] declares, then what it re-exports under a name it does
@@ -1673,7 +1679,8 @@ ifaceKeyRow : OrdMap (List (String, RegKey)) ->
   List (String, RegKey)
 ifaceKeyRow keys decls =
   let own = ownIfaceKeys decls
-  match flatMap (carriedIfaceKeys keys) (pubUsePaths decls)
+  let carriedFrom = carriedIfaceKeys keys
+  match carriedRows fst (map fst << carriedFrom) carriedFrom (pubUsePaths decls)
     [] => own
     carried =>
       let declared = omFromNames (map fst own) omEmpty
@@ -1707,13 +1714,9 @@ ifaceRowUnder : ExportView ->
   OrdMap (List (String, List String)) ->
   List Decl ->
   List (String, List String)
-ifaceRowUnder ExportedView ifaces decls =
-  directUnder ExportedView nsIfaceMethods decls
-    ++ reexportedIfaceMethods ifaces decls
-ifaceRowUnder FullView ifaces decls =
-  directUnder FullView nsIfaceMethods decls
-    ++ reexportedIfaceMethods ifaces decls
-    ++ flatMap (reexportedIfaceMethodsOf ifaces) (plainUsePaths decls)
+ifaceRowUnder view ifaces decls =
+  directUnder view nsIfaceMethods decls
+    ++ carriedIfaceRows ifaces (carriedPaths view decls)
 
 methodRowsInto : GraphCtx ->
   Int ->
@@ -3992,10 +3995,6 @@ ifaceMethodIdentPair origin (IfaceMethod mname _ _ _) =
 -- generality is kept (it costs one `filterList`, and it is the shape a future
 -- `export import … as …` would need) but it is dead today and must not be cited as
 -- behaviour.
-reexportedMethodIdents : MethodEnv -> List Decl -> List (String, Ident)
-reexportedMethodIdents env decls =
-  flatMap (reexportedMethodIdentsOf env) (pubUsePaths decls)
-
 reexportedMethodIdentsOf : MethodEnv -> UsePath -> List (String, Ident)
 reexportedMethodIdentsOf env path =
   let mid = useModId path
@@ -4124,17 +4123,17 @@ reexportedMethodNames : List (String, List String) ->
   List Decl ->
   List String
 reexportedMethodNames acc ifaces ds =
-  flatMap (reexportedMethodsOf acc ifaces) (pubUsePaths ds)
+  carriedMethodNames acc ifaces (carriedPaths ExportedView ds)
 
--- The method names a test subject's full view adds, by the same per-path rule: what
--- its sibling's alias of it carries beyond the exported view.
+-- `reexportedMethodNames` over the paths [paths]: those of a test subject's full view
+-- are what its sibling's alias of it carries.
 export
-siblingCarriedMethodNames : List (String, List String) ->
+carriedMethodNames : List (String, List String) ->
   OrdMap (List (String, List String)) ->
-  List Decl ->
+  List UsePath ->
   List String
-siblingCarriedMethodNames acc ifaces ds =
-  flatMap (reexportedMethodsOf acc ifaces) (plainUsePaths ds)
+carriedMethodNames acc ifaces =
+  carriedRows identity namesWritten (reexportedMethodsOf acc ifaces)
 
 reexportedMethodsOf : List (String, List String) ->
   OrdMap (List (String, List String)) ->
@@ -4208,8 +4207,29 @@ addIfaceRows mid decls ifaces =
 reexportedIfaceMethods : OrdMap (List (String, List String)) ->
   List Decl ->
   List (String, List String)
-reexportedIfaceMethods acc decls =
-  flatMap (reexportedIfaceMethodsOf acc) (pubUsePaths decls)
+reexportedIfaceMethods acc decls = carriedIfaceRows acc (pubUsePaths decls)
+
+-- The interface rows [paths] carry.  A list settles an interface when it writes its
+-- name; the row a listed method narrows settles nothing.  A wildcard's row of a settled
+-- name stays without the name: the methods are still on the surface (L10(a) settles each
+-- namespace by itself), and no later import reaches them through the interface.
+carriedIfaceRows : OrdMap (List (String, List String)) ->
+  List UsePath ->
+  List (String, List String)
+carriedIfaceRows acc paths =
+  let rowsOf = reexportedIfaceMethodsOf acc
+  let settles path =
+    let written = omFromNames (namesWritten path) omEmpty
+    filterList (n => omHasKey n written) (map fst (rowsOf path))
+  let settled = settledNames settles paths
+  let carriedBy path =
+    if isWildPath path && omSize settled > 0 then
+      map
+        (r => if omHasKey (fst r) settled then ("", snd r) else r)
+        (rowsOf path)
+    else
+      rowsOf path
+  flatMap carriedBy paths
 
 reexportedIfaceMethodsOf : OrdMap (List (String, List String)) ->
   UsePath ->

@@ -1,0 +1,3 @@
+import b.{T(..)}
+
+main = println 1

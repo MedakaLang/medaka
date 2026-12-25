@@ -47,7 +47,7 @@ import types.tc_env.{
   importedBindings, lookupBinding, lookupCtor, lookupIdxById,
   lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
   methodRowById, methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
-  originMethodName, qualKey, reexportedMethodNames, siblingCarriedMethodNames,
+  carriedMethodNames, originMethodName, qualKey, reexportedMethodNames,
   variantNamed, selectIfaceRows, lookupHeadRecord
 }
 import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
@@ -462,9 +462,7 @@ methodsPerMid siblings values = go
         omFromNames
           (carriedValueNames (values ()) (carriedPaths FullView decls))
           omEmpty
-      let carried =
-        reexportedMethodNames acc ifaces decls
-          ++ siblingCarriedMethodNames acc ifaces decls
+      let carried = carriedMethodNames acc ifaces (carriedPaths FullView decls)
       aliasMethodNames
         decls
         (declMethodNames decls

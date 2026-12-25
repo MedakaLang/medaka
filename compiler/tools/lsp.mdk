@@ -137,7 +137,7 @@ import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.display_text.{displayText}
 import support.util.{utf8Len, startsWith, allList}
-import string.{stripCR, indexOf}
+import string.{stripCR, stripPrefix, indexOf}
 import int as Int
 import regex.{Regex, Match, compileOrPanic, escape, findAll, find}
 import frontend.desugar.{desugar}
@@ -1120,12 +1120,58 @@ completionFor : String ->
 completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
   match sourceCursor src params
     Some (line, col) =>
-      match completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+      let prefix = prefixBefore src line col
+      let qualifier = qualifierAt src line col
+      let envOf = completionEnvFor runtimeSrc coreSrc stdlibDir uri
+      let found = match qualifier
+        Some _ if prefix == "" =>
+          let named = withNameAt src line col
+          -- The buffer never held this text, so it is no source to fall back on.
+          let held = !projectCache
+          let env = envOf named (docsPut uri named docs)
+          projectCache := held
+          env
+        _ => envOf src docs
+      match found
         None => JNull
         Some (scope, env) =>
-          let prefix = prefixBefore src line col
-          jArray (filterCompletions scope prefix omEmpty env)
+          let offered = option env (q => qualifiedRows q env) qualifier
+          jArray (filterCompletions scope prefix omEmpty offered)
     _ => JNull
+
+-- The module qualifier written in front of the name that ends at the cursor, `H` at
+-- `H.` and at `H.gr`.
+qualifierAt : String -> Int -> Int -> Option String
+qualifierAt src line col = do
+  stop <- sourcePositionToOffset (indexSource src) (line + 1) col
+  let arr = stringToChars src
+  let dot = identStart arr stop - 1
+  if dot > 0 && arrayGetUnsafe dot arr == '.' then
+    let start = identStart arr dot
+    if start < dot && charIsUpper (arrayGetUnsafe start arr) then
+      Some (stringSlice start dot src)
+    else
+      None
+  else
+    None
+
+-- [src] with a name written at the cursor.  A qualifier with no name after it does not
+-- parse, and an import binds the qualifier its module's name gives it only where the
+-- file writes a name under it.
+withNameAt : String -> Int -> Int -> String
+withNameAt src line col =
+  match sourcePositionToOffset (indexSource src) (line + 1) col
+    None => src
+    Some at => stringConcat [
+      stringSlice 0 at src,
+      "x",
+      stringSlice at (stringLength src) src,
+    ]
+
+-- The names of [env] under qualifier [q], as they are written after `q.`.
+qualifiedRows : String -> List (String, HoverHit) -> List (String, HoverHit)
+qualifiedRows q =
+  filterMap ((name, hit) => map (n => (n, hit)) (stripPrefix "\{q}." name))
 
 -- Completion suggests names from the env directly, so for a project buffer the
 -- env must be the FULL visible set: the entry's own schemes + its locals + its

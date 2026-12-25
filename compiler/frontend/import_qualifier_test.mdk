@@ -286,6 +286,42 @@ main = 1
     ),
   ]
 
+test "a qualifier an `as` writes is derived by no other import" = expectEach [
+  (
+    "the alias after the import",
+    binds
+      [("panic", "Map", 2, 0)]
+      """
+import map.{singleton}
+import panic as Map
+
+main = Map.f 1
+""",
+  ),
+  (
+    "the alias before the import",
+    binds
+      [("panic", "Map", 1, 0)]
+      """
+import panic as Map
+import map.*
+
+main = Map.f 1
+""",
+  ),
+  (
+    "another qualifier is untouched",
+    binds
+      [("panic", "Map", 1, 0), ("set", "Set", 2, 0)]
+      """
+import panic as Map
+import set.{member}
+
+main = Map.f Set.empty
+""",
+  ),
+]
+
 -- The derived qualifiers [src] writes.
 written : String -> Result String (List String)
 written src = match parseLocatedResult src
