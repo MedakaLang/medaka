@@ -1,0 +1,254 @@
+import frontend.ast.{Addr(..), Pat(..), Route(..), noBinderId, noDeclLoc}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CProgram(..),
+  MethodEvidence(..),
+  mkApp,
+  noDeclFacts,
+}
+import ir.core_opt_local_functions.{
+  closedKey, settleLocalFunctions, substituteRoute
+}
+import ir.core_opt_unfold_test.{bodyOf, expectKept, passCaseWith}
+import string.{contains}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
+-- Sibling test module for `compiler/ir/core_opt_local_functions.mdk`
+-- ([P-TEST-SIBLING]).  A source program is lowered over this prelude and its
+-- binding `f` read before and after the pass, with the interpreter's answer on
+-- each; a program no source spells is built by hand.
+
+prelude : String
+prelude =
+  """
+export interface Same a where
+  same : a -> a -> Bool
+impl Same Int where
+  same a b = a == b
+impl Same Float where
+  same a b = a == b
+export interface Order a requires Same a where
+  lt : a -> a -> Bool
+impl Order Int where
+  lt a b = a < b
+impl Order Float where
+  lt a b = a < b
+export applyTo : (Int -> Int) -> Int -> Int
+applyTo g x = g x
+"""
+
+settleCase : String -> (String, String, String, String)
+settleCase =
+  passCaseWith prelude (_ _ p => p) (_ _ p => settleLocalFunctions p) "f"
+
+-- The pass took every dictionary parameter of the locals of `f`, and the program
+-- answers [out] before and after.
+expectPinned : String -> String -> Expectation
+expectPinned out src =
+  let (before, after, outBefore, outAfter) = settleCase src
+  expectAll [
+    expectTrue (contains "(PVar \"$dict_" before),
+    expectFalse (contains "(PVar \"$dict_" after),
+    expectEqual out outBefore,
+    expectEqual out outAfter,
+  ]
+
+expectUntouched : String -> String -> Expectation
+expectUntouched out src =
+  let (before, _, _, _) = settleCase src
+  expectKept before out (settleCase src)
+
+test "a local used at one instance loses its dictionary, recursion and all" =
+  expectPinned
+    "5"
+    """
+f : Int -> Int
+f k = go 9 k
+  where
+    go hi lo = if lt lo hi then go lo hi else hi
+main = f 5
+"""
+
+test "a local used at two instances keeps its dictionary" =
+  expectUntouched
+    "1"
+    """
+f : Int -> Int
+f k = if less k 3 && less 1.5 2.5 then 1 else 0
+  where
+    less a b = lt a b
+main = f 2
+"""
+
+test "a member reached at two instances through its sibling keeps its dictionary" =
+  expectUntouched
+    "1"
+    """
+f : Int -> Int
+f k = if ping [()] k k && ping [] 1.5 2.5 then 1 else 0
+  where
+    ping [] a b = lt a b
+    ping (_ :: us) a b = pong us a b
+    pong us a b = if same a b then True else ping us a b
+main = f 2
+"""
+
+test "a local takes the dictionary its enclosing function was given" =
+  let (_, after, outBefore, outAfter) =
+    settleCase
+      """
+f : Order a => a -> a -> List a -> a
+f a b xs = go b xs
+  where
+    go m [] = m
+    go m (x :: rest) = if lt x m then go x rest else go m rest
+main = f 9 6 [7, 4, 5]
+"""
+  expectAll [
+    expectFalse (contains "(PVar \"$dict_" after),
+    expectTrue (contains "(CMethod \"lt\" \"core::Order\" 2 (RDict \"" after),
+    expectEqual "4" outBefore,
+    expectEqual "4" outAfter,
+  ]
+
+test "a super read through the dictionary is the instance's super" =
+  expectPinned
+    "5"
+    """
+f : Int -> Int
+f k = go k 5
+  where
+    go a b = if same a b then a else if lt a b then go b b else a
+main = f 4
+"""
+
+test "a local with no value parameter keeps its dictionary" =
+  let slot = RKey "core::Num|Int|" [] []
+  let value =
+    CLetGroup
+      [
+        CBind
+          "k"
+          [
+            CClause
+              [PVar "$dict_k" noDeclLoc noBinderId]
+              (methodOf "zero" (RDict "$dict_k")),
+          ]
+          noDeclLoc
+          noBinderId,
+      ]
+      (CDict "k" [slot])
+  let p = programOf value
+  expectEqual (bodyOf "f" p) (bodyOf "f" (settleLocalFunctions p))
+
+-- The dictionary the group's body passes is the enclosing function's, but a
+-- clause that reads the parameter binds a dictionary of the same name.
+test "a dictionary whose name an inner binder takes is not read in place" =
+  let given = "$dict_outer"
+  let own = "$dict_go"
+  let inner =
+    CLam [PVar given noDeclLoc noBinderId] (methodOf "zero" (RDict own))
+  let group =
+    CLetGroup
+      [
+        CBind
+          "go"
+          [CClause (map (x => PVar x noDeclLoc noBinderId) [own, "x"]) inner]
+          noDeclLoc
+          noBinderId,
+      ]
+      (mkApp (CDict "go" [RDict given]) [CVar "a" AGlobal])
+  let p = programOf group
+  expectEqual (bodyOf "f" p) (bodyOf "f" (settleLocalFunctions p))
+
+-- `f a = [body]`, over a dictionary the clause takes.
+programOf : CExpr -> CProgram
+programOf body =
+  CProgram
+    [
+      CBind
+        "f"
+        [
+          CClause
+            (map (x => PVar x noDeclLoc noBinderId) ["$dict_outer", "a"])
+            body,
+        ]
+        noDeclLoc
+        noBinderId,
+    ]
+    []
+    []
+    []
+    []
+    noDeclFacts
+
+methodOf : String -> Route -> CExpr
+methodOf name dispatch = CMethod name MethodEvidence {
+  meIface = "core::Num",
+  meArity = 0,
+  meDispatch = dispatch,
+  mePrereqs = [],
+  meContext = [],
+}
+
+test "a local passed on once is written as a lambda where it is passed" =
+  let (before, after, outBefore, outAfter) =
+    settleCase
+      """
+f : Int -> Int
+f k = applyTo step 4
+  where
+    step x = x + k
+main = f 3
+"""
+  expectAll [
+    expectTrue (contains "CLetGroup" before),
+    expectEqual
+      "(CApp (CVar \"applyTo\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"k\" AGlobal) \"Int\")) (CLit (LInt 4))) CallExact true)"
+      after,
+    expectEqual "7" outBefore,
+    expectEqual "7" outAfter,
+  ]
+
+test "a local passed on under a lambda is built once, where it is bound" =
+  expectUntouched
+    "12"
+    """
+f : Int -> Int
+f k = applyTo (y => applyTo step y) 4 + applyTo (z => z) 1
+  where
+    step x = x + k
+main = f 7
+"""
+
+test "a local passed on where its free name is rebound stays where it is bound" =
+  expectUntouched
+    "107"
+    """
+f : Int -> Int
+f k =
+  let step x = x + k
+  let k = 100
+  applyTo step k
+main = f 7
+"""
+
+test "a local that recurses, is called or is read twice stays a function" =
+  let srcs = [
+    "f : Int -> Int\nf k = applyTo go k\n  where\n    go x = if x > 9 then x else go (x + k)\nmain = f 4",
+    "f : Int -> Int\nf k = go 2\n  where\n    go x = x * k + 4\nmain = f 4",
+    "f : Int -> Int\nf k = applyTo go (applyTo go 4)\n  where\n    go x = x + k\nmain = f 4",
+  ]
+  expectAll (map (expectUntouched "12") srcs)
+
+test "a projection of a known instance names the super it lists" =
+  let parent = RKey "Same|Int|" [] []
+  let child = RKey "Order|Int|" [] [parent]
+  let stands d = if d == "$d" then Some child else None
+  let keyOf route = flatMap closedKey (substituteRoute stands route)
+  expectAll [
+    expectEqual (closedKey parent) (keyOf (RProj (RDict "$d") [0])),
+    expectEqual (closedKey child) (keyOf (RDictFwd "$d")),
+    expectEqual None (keyOf (RProj (RDict "$d") [1])),
+  ]

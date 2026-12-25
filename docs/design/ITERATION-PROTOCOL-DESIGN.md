@@ -101,9 +101,9 @@ Four facts about Medaka decide more of this than any precedent does. Each was pr
    at 10^6. The interpreter epic `MedakaLang/medaka#4811` (interpreter re-architecture)
    makes proper tail calls a guarantee on every engine (its D11), so the wall is
    transitional, but the library carries the chunked form until it falls.
-4. **Every per-element closure call stays a call.** A fold given a literal lambda is
-   not specialised (`MedakaLang/medaka#5451` (optimizer: static-argument
-   specialisation)). Val ruled on 2026-11-28 that this cost is the optimizer's, not the
+4. **Every per-element closure call of an adaptor chain stays a call.** A single fold
+   given a literal lambda is specialised in a native build; a chain of adaptors that each
+   hold a function is not. Val ruled on 2026-11-28 that this cost is the optimizer's, not the
    library's. Rust's iterators are free because monomorphisation and inlining remove
    the adaptors; nothing here does that yet, and no encoding below fuses.
 

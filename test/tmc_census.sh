@@ -146,14 +146,17 @@ run_arm() {
 
 # check_pins FIXTURE NAME PINFILE — enforce the fixture's `-- EXPECT-TMC:` pins against
 # the SHIPPING sets.  A pinned fn must appear (any mode; module-prefixed names
-# match on the `__<fn>` suffix) in BOTH backends' NAME.ship.*.tmc.  Returns 1 on any miss.
+# match on the `__<fn>` suffix) in BOTH backends' NAME.ship.*.tmc.  A copy the dictionary
+# specializer made of it counts (`$specialize$<n>:<fn><n>:<instance>...`): it takes the same
+# parameters, and Wasm drops the generic function when nothing else calls it.  Returns 1 on
+# any miss.
 check_pins() {
   pin_fx="$1"; pin_nm="$2"; pin_file="$3"; pin_rc=0
   pins="$(sed -n 's/^-- EXPECT-TMC: *//p' "$pin_fx")"
   [ -n "$pins" ] || return 0
   for fn in $pins; do
     for be in llvm wasm; do
-      if ! grep -Eq "(^|__)$fn " "$OUT/$pin_nm.ship.$be.tmc" 2>/dev/null; then
+      if ! grep -Eq "(^|__)$fn( |[0-9]+:)" "$OUT/$pin_nm.ship.$be.tmc" 2>/dev/null; then
         echo "PINFAIL $pin_nm: '$fn' missing from the $be SHIPPING TMC set" >> "$pin_file"
         pin_rc=1
       fi

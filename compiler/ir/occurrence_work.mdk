@@ -18,7 +18,7 @@ import ir.core_ir.{
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.util.{anyList}
-import types.route_key.{numFloatWord}
+import types.route_key.{numFloatWord, numIntWord}
 -- Whether evaluating an occurrence of a method or a constrained function runs
 -- code.  A definition with a value parameter is a function: naming it runs
 -- nothing.  A definition with none is a function of its dictionaries alone
@@ -129,14 +129,9 @@ bodyRuns _ _ _ = True
 -- [scope] is the local binders, each with its parameter count where it is a known
 -- function.  A method or constrained function whose definition takes no value
 -- parameter runs its body where it is named, so it is not one.  A
--- literal's `fromInt` is one only through the prelude's `Num` at `Float`, whose
--- conversion cannot fail: any other impl may panic (a range check), and delaying it
--- would move or drop the panic.  `Num Int`'s `fromInt` is not atomic here.  In
--- `emitPasses` both are already unfolded by `inline-trivial-calls` (`Num Int`'s
--- to its argument, `Num Float`'s to `intToFloat`), which runs before
--- `eta-saturate` reads this; `interpPasses` does not inline, so there a partial
--- application with such an argument stays unsaturated (a partial call) instead
--- of being eta-expanded.
+-- literal's `fromInt` is one only through the prelude's `Num` at `Int` and at
+-- `Float`, whose conversions cannot fail: any other impl may panic (a range
+-- check), and delaying it would move or drop the panic.
 export
 isAtomicArg : OccurrenceWork -> OrdMap (Option Int) -> CExpr -> Bool
 isAtomicArg work scope arg = go arg
@@ -150,5 +145,5 @@ isAtomicArg work scope arg = go arg
       Some arity => optionOr 0 arity > length routes
       None => not (occurrenceRuns work e)
     go (CApp (CMethod "fromInt" (MethodEvidence _ _ (RKey key _ _) _ _)) [CLit _] _) =
-      key == numFloatWord
+      key == numFloatWord || key == numIntWord
     go _ = False

@@ -115,21 +115,19 @@ splitComma s =
 -- nesting; a top-level comma (depth 0) splits.  Backward-compat: existing
 -- brace-free policies have depth 0 throughout ⇒ identical to the old split.
 splitCommaGo : Array Char -> Int -> Int -> Int -> Int -> List String
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-splitCommaGo cs n start i depth
-  | i >= n = [sliceStr cs start n]
-  | arrayGetUnsafe i cs == '"' =
-    splitCommaGo cs n start (afterQuote cs n (i + 1)) depth
-  | arrayGetUnsafe i cs == '{' = splitCommaGo cs n start (i + 1) (depth + 1)
-  | arrayGetUnsafe i cs == '}' = splitCommaGo cs n start (i + 1) (depth - 1)
-  | arrayGetUnsafe i cs == '[' && opensValue cs start i =
-    splitCommaGo cs n start (i + 1) (depth + 1)
-  | arrayGetUnsafe i cs == ']' && depth > 0 =
-    splitCommaGo cs n start (i + 1) (depth - 1)
-  | arrayGetUnsafe i cs == ',' && depth == 0 =
-    sliceStr cs start i :: splitCommaGo cs n (i + 1) (i + 1) depth
-  | otherwise = splitCommaGo cs n start (i + 1) depth
+splitCommaGo cs n start0 i0 depth0 = go start0 i0 depth0
+  where
+    go start i depth
+      | i >= n = [sliceStr cs start n]
+      | arrayGetUnsafe i cs == '"' = go start (afterQuote cs n (i + 1)) depth
+      | arrayGetUnsafe i cs == '{' = go start (i + 1) (depth + 1)
+      | arrayGetUnsafe i cs == '}' = go start (i + 1) (depth - 1)
+      | arrayGetUnsafe i cs == '[' && opensValue cs start i =
+        go start (i + 1) (depth + 1)
+      | arrayGetUnsafe i cs == ']' && depth > 0 = go start (i + 1) (depth - 1)
+      | arrayGetUnsafe i cs == ',' && depth == 0 =
+        sliceStr cs start i :: go (i + 1) (i + 1) depth
+      | otherwise = go start (i + 1) depth
 
 -- Whether the `[` at [i] opens an entry's value: nothing but spaces lies
 -- between it and the `=` before it.  Any other `[` is a character of a bare

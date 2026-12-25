@@ -259,12 +259,13 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 --   The LLVM emitter's output is inlined again by clang, so there P1 to P5 are
 --   the calls only this pass can settle; bytecode runs as emitted, and a call
 --   it keeps costs a frame every time it runs;
--- - P7: the callee is a function, not an impl entry (P5 judges those), and an
---   argument is a lambda the body passes to another call, itself or inside a
---   lambda it passes, so a loop it reaches can be copied for it
+-- - P7: an argument is a lambda the body passes to another call, itself or
+--   inside a lambda it passes, so a loop it reaches can be copied for it
 --   (`specializeStaticArgs`), as GHC's inliner favours a lambda argument.  A
 --   body that only calls the lambda gains one indirect call, which clang's
---   inlining can take as well;
+--   inlining can take as well.  An impl entry has to pass the lambda on when it
+--   is called: one that returns a closure over it, as a state monad's bind does,
+--   is judged by P5, whose block has the calls in that closure inlined;
 -- - P8: the call has a source location and the body can abort at a place that has
 --   none, as a library function's `panic` does.  The copy takes the call's
 --   location (`inheritCalls`), so the message names the call at no cost to a run
@@ -292,7 +293,7 @@ profitable inliner scope site call callee args =
     || settledByLiterals inliner.inFacts scope callee args
     || settlesDecision inliner.inFacts scope site callee args
     || inliner.inReach == EverySmallCall && callee.ceSize <= smallBodyBudget
-    || not callee.ceEntry && passesLambda callee args
+    || passesLambda inliner.inFacts callee args
     || inliner.inReach == ThroughWrappers
       && (callee.ceForwards || callee.ceUnwraps)
 
@@ -324,13 +325,24 @@ abortingExterns : List String
 abortingExterns =
   ["panic", "indexError", "indexErrorAt", "sliceError", "stringSliceBytes"]
 
-passesLambda : Callee -> List CExpr -> Bool
-passesLambda callee args =
+passesLambda : SimplifyFacts -> Callee -> List CExpr -> Bool
+passesLambda facts callee args =
+  let passes = if callee.ceEntry then passesNow facts else passesOn
   any
     (pair => match pair
-      (PVar v _ _, CLam _ _) => passesOn v callee.ceBody
+      (PVar v _ _, CLam _ _) => passes v callee.ceBody
       _ => False)
     (zip callee.ceParams args)
+
+-- [v] is an argument of a call that [body] makes in its own activation, or is
+-- read in a lambda that is an argument of a function so called.
+passesNow : SimplifyFacts -> String -> CExpr -> Bool
+passesNow _ _ (CLam _ _) = False
+passesNow facts v e =
+  not (buildsConstructor facts e) && passedHere v e
+    || (match coreChildren e
+      Some kids => any (passesNow facts v) kids
+      None => False)
 
 -- [v] is an argument of a call in [body], or is read in a lambda that is.
 passesOn : String -> CExpr -> Bool
@@ -1107,6 +1119,7 @@ fallsThrough facts scope callee args =
 -- `otherwise` is the prelude's `True`, and a callee body reads it as the
 -- top-level name, since `renameCapturingLocals` ran first, so the test always
 -- holds.
+export
 skipOtherwise : CExpr -> CExpr
 skipOtherwise e = rewriteExpr dropOtherwise e
 

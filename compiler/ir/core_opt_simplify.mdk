@@ -75,11 +75,12 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   occurs once and not inside a lambda: it is a value, so building it later
 --   changes nothing, and it is still built at most once;
 -- - (R7) a `match` on an `if`, a `match` or a block whose every result is such a
---   constructor is pushed into those results, each becoming the arm it selects,
---   when no selected arm reads a name bound on the way to its result and every
---   arm selected more than once is small enough to copy (GHC's case-of-case
---   with dupable alternatives; a larger arm would need a join point).  A `let` of such an `if` that the `match` then reads is
---   not rewritten: only the `if` written as the scrutinee is;
+--   constructor, or a top-level value R8 reads through, is pushed into those
+--   results, each becoming the arm it selects, when no selected arm reads a name
+--   bound on the way to its result and every arm selected more than once is
+--   small enough to copy (GHC's case-of-case with dupable alternatives; a larger
+--   arm would need a join point).  A `let` of such an `if` that the `match` then
+--   reads is not rewritten: only the `if` written as the scrutinee is;
 -- - (R8) a `match` on a name that a non-recursive `let`, or a top-level value,
 --   binds to a saturated constructor application becomes the arm its decision
 --   tree selects, with the fields read through the binding, as GHC's
@@ -389,7 +390,7 @@ step facts fires _ (CBlock stmts) =
 step facts fires scope (e@(CDecision scrut arms tree)) =
   match knownDecision facts scrut arms tree
     Some known => fired fires known
-    None => match caseOfCase facts arms tree scrut
+    None => match caseOfCase facts scope arms tree scrut
       Some out => fired fires out
       None =>
         optionOr
@@ -653,6 +654,24 @@ topLevelDecision facts scope (CVar x _) arms tree
     selectThrough bound scope arms tree
 topLevelDecision _ _ _ _ _ = None
 
+-- The index of the arm a decision on a top-level value selects, with its block.
+valueArm : SimplifyFacts ->
+  OrdMap Unit ->
+  CExpr ->
+  List CArm ->
+  CTree ->
+  Option (Int, CExpr)
+valueArm facts scope (CVar x _) arms tree
+  | not (omHasKey x scope) = do
+    bound <- omLookup x facts.values
+    out <- selectThrough bound scope arms tree
+    i <- selectedLeaf (boundCtor bound) tree
+    Some (i, out)
+valueArm _ _ _ _ _ = None
+
+boundCtor : Bound -> String
+boundCtor (Bound ctor _) = ctor
+
 -- The arm a decision on [bound] selects, as a block that binds each atom field
 -- by a `let` and reduces the arm's application of each lambda field.  [outer]
 -- holds the names that a binder between the value's binding and the decision
@@ -718,6 +737,7 @@ applyOnce _ _ _ _ = None
 -- replaced by [lam].  `None` when [x] is read or assigned anywhere else, the
 -- body assigns a name [lam] reads, or a binder at the read gives [x] or such a
 -- name another meaning.
+export
 placeOnce : String -> CExpr -> CExpr -> Option CExpr
 placeOnce x lam body =
   let free = freeNames [] lam
@@ -790,8 +810,13 @@ assignsIn _ _ = False
 -- The scrutinee's own tests, guards, failures and statements stay where they
 -- are, so everything runs in the order it did, and the arms no result selects
 -- are dropped unrun.
-caseOfCase : SimplifyFacts -> List CArm -> CTree -> CExpr -> Option CExpr
-caseOfCase facts arms tree scrut = withinCopyBudget arms (pushedRoot scrut)
+caseOfCase : SimplifyFacts ->
+  OrdMap Unit ->
+  List CArm ->
+  CTree ->
+  CExpr ->
+  Option CExpr
+caseOfCase facts scope arms tree scrut = withinCopyBudget arms (pushedRoot scrut)
   where
     pushedRoot e = if resultForm e then pushed [] e else None
     -- [e] with its results replaced, and the arms they select in result order;
@@ -808,7 +833,9 @@ caseOfCase facts arms tree scrut = withinCopyBudget arms (pushedRoot scrut)
       (CSExpr result) :: revLead => pushedBlock bound (reverseL revLead) result
       _ => None
     pushed bound leaf = do
-      (i, out) <- knownArm facts leaf arms tree
+      (i, out) <- orElse
+        (knownArm facts leaf arms tree)
+        (valueArm facts (omFromNames bound scope) leaf arms tree)
       if captures bound (get i arms) then None else Some (out, [i])
     pushedBlock bound lead result = do
       (result2, picked) <- pushed (bound ++ flatMap leadBinders lead) result

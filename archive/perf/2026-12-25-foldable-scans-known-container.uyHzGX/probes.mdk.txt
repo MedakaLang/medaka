@@ -1,0 +1,189 @@
+-- probe: any_l
+
+scan : Int -> List Int -> Int
+scan k xs = if any (x => x > k) xs then 1 else 0
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: any_a
+
+scan : Int -> Array Int -> Int
+scan k xs = if any (x => x > k) xs then 1 else 0
+
+loop : Int -> Array Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = arrayFromList [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: find_a
+
+scan : Int -> Array Int -> Int
+scan k xs = match find (x => x > k) xs
+  Some y => y
+  None => 0
+
+loop : Int -> Array Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = arrayFromList [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: elem_l
+
+scan : Int -> List Int -> Int
+scan k xs = if elem k xs then 1 else 0
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: count_l
+
+scan : Int -> List Int -> Int
+scan k xs = count (x => x > k) xs
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: until_l
+
+scan : Int -> List Int -> Int
+scan k xs = foldUntil (a x => if x > k then Break a else Continue (a + 1)) 0 xs
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: sum_a
+
+scan : Int -> Array Int -> Int
+scan k xs = sum xs - k
+
+loop : Int -> Array Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = arrayFromList [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: max_l
+
+scan : Int -> List Int -> Int
+scan k xs = optionOr k (maximum xs)
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: anyn_l
+
+scan : Int -> List Int -> Int
+scan k xs = if any (gtK k) xs then 1 else 0
+
+gtK : Int -> Int -> Bool
+gtK k x = x > k
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: clos_a
+import array
+pick : Int -> (Int -> Bool)
+pick 0 = (x => x > 100000)
+pick k = (x => x > 10000 + k)
+
+loop : Int -> Array Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + optionOr 0 (find (pick n) c))
+
+main =
+  let xs = arrayFromList [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: where
+
+countGo : Int -> List Int -> Int -> Int
+countGo key ks0 acc0 = go ks0 acc0
+  where
+    go [] acc = acc
+    go (k :: rest) acc = if k == key then go rest (acc + 1) else go rest (acc + 2)
+
+scan : Int -> List Int -> Int
+scan k xs = countGo k xs 0
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: top
+
+countTop : Int -> List Int -> Int -> Int
+countTop _ [] acc = acc
+countTop key (k :: rest) acc = if k == key then countTop key rest (acc + 1) else countTop key rest (acc + 2)
+
+scan : Int -> List Int -> Int
+scan k xs = countTop k xs 0
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+
+-- probe: hand_l
+
+handAny : Int -> List Int -> Bool
+handAny _ [] = False
+handAny k (x :: xs) = if x > k then True else handAny k xs
+
+scan : Int -> List Int -> Int
+scan k xs = if handAny k xs then 1 else 0
+
+loop : Int -> List Int -> Int -> Int
+loop 0 _ acc = acc
+loop n c acc = loop (n - 1) c (acc + scan (10000 + n) c)
+
+main =
+  let xs = [1..=10000]
+  println (loop 2000 xs 0)
+

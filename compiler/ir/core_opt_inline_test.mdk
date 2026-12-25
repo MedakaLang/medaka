@@ -811,6 +811,32 @@ f n = twiceWith (x => x + 2) n
 main = f 3
 """)
 
+test "P7: an entry that passes its lambda on to a loop is inlined" =
+  let (before, after, outBefore, outAfter) =
+    passCase
+      inlineThenSimplify
+      "f"
+      """
+interface Scan a where
+  scan : (Int -> Int) -> a -> Int
+sumWith : (Int -> Int) -> List Int -> Int
+sumWith _ [] = 0
+sumWith g (x :: xs) = g x + sumWith g xs
+data Bag = Bag (List Int)
+impl Scan Bag where
+  scan g (Bag xs) = sumWith g xs
+f : Int -> Bag -> Int
+f n b = scan (x => x + n) b
+main = f 1 (Bag [1, 2])
+"""
+  expectAll [
+    expectTrue (contains "CMethod \"scan\"" before),
+    expectFalse (contains "CMethod \"scan\"" after),
+    expectTrue (contains "(CVar \"sumWith\" AGlobal) ((CLam" after),
+    expectEqual "5" outBefore,
+    expectEqual "5" outAfter,
+  ]
+
 test "an entry over the node budget keeps its call" =
   expectKept
     "(CApp (CMethod \"big\" \"passcase::Big\" 1 (RKey \"passcase::Big|Int|\") () ()) ((CVar \"n\" AGlobal)) CallExact true)"

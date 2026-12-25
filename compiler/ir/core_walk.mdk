@@ -562,3 +562,11 @@ readsFallthrough body = foldExpr (acc e => acc || isFallthrough e) False body
 isFallthrough : CExpr -> Bool
 isFallthrough (CVar x _) = x == fallthroughName
 isFallthrough _ = False
+
+-- The head of nested applications, with the arguments of all of them in order.
+export
+spineOf : CExpr -> (CExpr, List CExpr)
+spineOf (CApp f args _) =
+  let (hd, inner) = spineOf f
+  (hd, inner ++ args)
+spineOf e = (e, [])

@@ -318,7 +318,8 @@ refNew : String
 refNew = "(CApp (CVar \"Ref\" AGlobal) (\{lit 0}) CallDynamic false)"
 
 readRef : String
-readRef = "(CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1)"
+readRef =
+  "(CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1)"
 
 -- `r := !r * 10 + d` as a statement.
 setDigit : Int -> String
@@ -1036,6 +1037,47 @@ f n = match (if n > 10 then Sm n else Nn)
   Nn => 0
 main = f 40
 """)
+
+-- `nn` is a value a unit's library spells once and names in every scan.
+test "R7 source: a result that is a top-level constructor selects its arm" =
+  expectCase
+    "(CDecision (CIf \{bigN} (CApp (CVar \"Sm\" AGlobal) (\{n1}) CallExact false) (CVar \"nn\" AGlobal)) ((arm (PCon \"Sm\" (PVar \"x\")) () (CBinPrim \"+\" (CVar \"x\" AGlobal) \{lit 1} \"Int\")) (arm (PCon \"Nn\") () \{lit 0})) (CTSwitch ((CTBranch (HCon \"Sm\" 1) (CTLeaf 0)) (CTBranch (HCon \"Nn\" 0) (CTLeaf 1))) CTFail))"
+    "(CIf \{bigN} (CBlock (CSExpr (CBinPrim \"+\" \{n1} \{lit 1} \"Int\"))) (CBlock (CSExpr \{lit 0})))"
+    "41"
+    (passCase
+      simplify
+      "f"
+      """
+data Opt = Sm Int | Nn
+nn : Opt
+nn = Nn
+f : Int -> Int
+f n = match (if n > 10 then Sm n else nn)
+  Sm x => x + 1
+  Nn => 0
+main = f 40
+""")
+
+test "R7 source: a parameter spelling a top-level constructor keeps the decision" =
+  let (before, after, outBefore, outAfter) =
+    passCase
+      simplify
+      "f"
+      """
+data Opt = Sm Int | Nn
+nn : Opt
+nn = Nn
+f : Int -> Opt -> Int
+f n nn = match (if n > 10 then Sm n else nn)
+  Sm x => x + 1
+  Nn => 0
+main = f 4 (Sm 6)
+"""
+  expectAll [
+    expectEqual before after,
+    expectEqual "7" outBefore,
+    expectEqual "7" outAfter,
+  ]
 
 bigN : String
 bigN = "(CBinPrim \">\" \{n1} \{lit 10} \"Int\")"

@@ -1,5 +1,5 @@
 # META
-source_lines=2211
+source_lines=2206
 stages=DESUGAR,MARK
 # SOURCE
 {- | Regular expressions, matched in linear time.
@@ -543,21 +543,16 @@ expandRepeat greedy node lo hi =
     catRepeat node lo (optChain greedy node (hi - lo))
 
 catRepeat : Node -> Int -> Node -> Node
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-catRepeat node n rest =
-  if n <= 0 then rest else NCat node (catRepeat node (n - 1) rest)
+catRepeat node n rest = go n
+  where
+    go k = if k <= 0 then rest else NCat node (go (k - 1))
 
 -- `a{2,4}` is `a a (a (a)?)?`, nested rather than a flat run of options, so
 -- a greedy bound takes as many copies as it can and a lazy one as few.
 optChain : Bool -> Node -> Int -> Node
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-optChain greedy node k =
-  if k <= 0 then
-    NEmpty
-  else
-    NOpt greedy (NCat node (optChain greedy node (k - 1)))
+optChain greedy node k = go k
+  where
+    go n = if n <= 0 then NEmpty else NOpt greedy (NCat node (go (n - 1)))
 
 parseAtom : PState -> Node
 parseAtom st =
@@ -2370,9 +2365,9 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "expandRepeat" (TyFun (TyCon "Bool") (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Node"))))))
 (DFunDef false "expandRepeat" ((PVar "greedy") (PVar "node") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<" (EVar "hi") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "catRepeat") (EVar "node")) (EVar "lo")) (EApp (EApp (EVar "NStar") (EVar "greedy")) (EVar "node"))) (EApp (EApp (EApp (EVar "catRepeat") (EVar "node")) (EVar "lo")) (EApp (EApp (EApp (EVar "optChain") (EVar "greedy")) (EVar "node")) (EBinOp "-" (EVar "hi") (EVar "lo"))))))
 (DTypeSig false "catRepeat" (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyFun (TyCon "Node") (TyCon "Node")))))
-(DFunDef false "catRepeat" ((PVar "node") (PVar "n") (PVar "rest")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "rest") (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EApp (EApp (EVar "catRepeat") (EVar "node")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))))
+(DFunDef false "catRepeat" ((PVar "node") (PVar "n") (PVar "rest")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EVar "rest") (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "n"))))
 (DTypeSig false "optChain" (TyFun (TyCon "Bool") (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyCon "Node")))))
-(DFunDef false "optChain" ((PVar "greedy") (PVar "node") (PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EVar "NEmpty") (EApp (EApp (EVar "NOpt") (EVar "greedy")) (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EApp (EApp (EVar "optChain") (EVar "greedy")) (EVar "node")) (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))
+(DFunDef false "optChain" ((PVar "greedy") (PVar "node") (PVar "k")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "NEmpty") (EApp (EApp (EVar "NOpt") (EVar "greedy")) (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k"))))
 (DTypeSig false "parseAtom" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseAtom" ((PVar "st")) (EIf (EApp (EVar "atEnd") (EVar "st")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends where an expression was expected")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cur") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EApp (EVar "parseGroup") (EVar "st")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "["))) (EApp (EVar "parseSet") (EVar "st")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "."))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "NAny") (EFieldAccess (EVar "st") "dotAll")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "^"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "NAssert") (EVar "asStart")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "$"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "NAssert") (EVar "asEnd")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "parseEscape") (EVar "st")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "*"))) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "?")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "repetition operator with nothing to repeat")))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EVar "NEmpty"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "litNode") (EVar "st")) (EApp (EVar "charCode") (EVar "c"))))))))))))))))
 (DTypeSig false "litNode" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyCon "Node"))))
@@ -2758,9 +2753,9 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "expandRepeat" (TyFun (TyCon "Bool") (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Node"))))))
 (DFunDef false "expandRepeat" ((PVar "greedy") (PVar "node") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<" (EVar "hi") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "catRepeat") (EVar "node")) (EVar "lo")) (EApp (EApp (EVar "NStar") (EVar "greedy")) (EVar "node"))) (EApp (EApp (EApp (EVar "catRepeat") (EVar "node")) (EVar "lo")) (EApp (EApp (EApp (EVar "optChain") (EVar "greedy")) (EVar "node")) (EBinOp "-" (EVar "hi") (EVar "lo"))))))
 (DTypeSig false "catRepeat" (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyFun (TyCon "Node") (TyCon "Node")))))
-(DFunDef false "catRepeat" ((PVar "node") (PVar "n") (PVar "rest")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "rest") (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EApp (EApp (EVar "catRepeat") (EVar "node")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))))
+(DFunDef false "catRepeat" ((PVar "node") (PVar "n") (PVar "rest")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EVar "rest") (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "n"))))
 (DTypeSig false "optChain" (TyFun (TyCon "Bool") (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyCon "Node")))))
-(DFunDef false "optChain" ((PVar "greedy") (PVar "node") (PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EVar "NEmpty") (EApp (EApp (EVar "NOpt") (EVar "greedy")) (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EApp (EApp (EVar "optChain") (EVar "greedy")) (EVar "node")) (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))
+(DFunDef false "optChain" ((PVar "greedy") (PVar "node") (PVar "k")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "NEmpty") (EApp (EApp (EVar "NOpt") (EVar "greedy")) (EApp (EApp (EVar "NCat") (EVar "node")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k"))))
 (DTypeSig false "parseAtom" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseAtom" ((PVar "st")) (EIf (EApp (EVar "atEnd") (EVar "st")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern ends where an expression was expected")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cur") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EApp (EVar "parseGroup") (EVar "st")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "["))) (EApp (EVar "parseSet") (EVar "st")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "."))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "NAny") (EFieldAccess (EVar "st") "dotAll")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "^"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "NAssert") (EVar "asStart")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "$"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "NAssert") (EVar "asEnd")))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "parseEscape") (EVar "st")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "*"))) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "?")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "repetition operator with nothing to repeat")))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EVar "NEmpty"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "litNode") (EVar "st")) (EApp (EVar "charCode") (EVar "c"))))))))))))))))
 (DTypeSig false "litNode" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyCon "Node"))))
