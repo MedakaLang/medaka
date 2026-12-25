@@ -1,5 +1,5 @@
 # META
-source_lines=2407
+source_lines=2410
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
@@ -125,7 +125,7 @@ import tools.lint_cmd.{
   dropQuadParse,
 }
 import frontend.ast.{Decl, Loc(..)}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarStamped}
 import frontend.parser.{
   Positions,
   parseResult,
@@ -151,7 +151,7 @@ import tools.lint.{
   StdlibIndex,
 }
 import driver.loader.{targetSearchRoots}
-import tools.target_parse.{TestTarget(..)}
+import tools.target_parse.{TestTarget(..), singleRootId}
 import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
@@ -2121,6 +2121,8 @@ testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
   let outcome = match parseResult tsrc
     Err err => Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
     Ok decls =>
+      let roots = targetSearchRoots stdlibDir path
+      let moduleId = singleRootId roots path
       runTestGradedReport
         TestOptions {
           engines = engines,
@@ -2132,8 +2134,9 @@ testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
         TestTarget {
           path = path,
           source = tsrc,
-          decls = desugar decls,
-          roots = targetSearchRoots stdlibDir path,
+          decls = desugarStamped moduleId "" decls,
+          roots = roots,
+          moduleId = moduleId,
         }
   testReportJson path engines outcome
 
@@ -2445,7 +2448,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "lsp") ((mem "typeAtPoint" false) (mem "typeAtPointsWithIndex" false) (mem "uriOfPath" false) (mem "responseMsg" false) (mem "errorMsg" false) (mem "fieldOr" false) (mem "fieldStr" false) (mem "methodOf" false) (mem "unit" false))))
 (DUse false (UseGroup ("tools" "lint_cmd") ((mem "dropInactiveInternalProject" false) (mem "internalDisabledFor" false) (mem "quadSummaries" false) (mem "quadToSrc" false) (mem "dropQuadParse" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" false) (mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false))))
@@ -2453,7 +2456,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "allProjectRules" false) (mem "lintFileDiagTripleParsed" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false) (mem "applySuppressionsMulti" false) (mem "applyFindingDeny" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "singleRootId" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "emptyInputRef" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
@@ -2722,7 +2725,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "testReply" (TyFun (TyCon "Json") (TyCon "ToolReply")))
 (DFunDef false "testReply" ((PVar "report")) (EApp (EVar "succeeded") (EApp (EVar "TestReport") (EVar "report"))))
 (DTypeSig false "testFileReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json"))))))))))
-(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EVar "desugar") (EVar "decls"))) (fa "roots" (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
+(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))) (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EApp (EApp (EVar "desugarStamped") (EVar "moduleId")) (ELit (LString ""))) (EVar "decls"))) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
 (DTypeSig false "handleToolsCall" (TyFun (TyCon "TraceContext") (TyFun (TyCon "String") (TyFun (TyCon "McpSession") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))))
 (DFunDef false "handleToolsCall" ((PVar "trace") (PVar "requestId") (PVar "session") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "idJson") (PVar "params") (PVar "stalenessCheck") (PVar "serverVersion")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "name"))) (EVar "params")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (ELit (LString "unknown")))) (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32602)))) (ELit (LString "tools/call: missing 'name'")))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "safeName") (EIf (EApp (EVar "isKnownTool") (EVar "name")) (EVar "name") (ELit (LString "unknown")))) (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (EVar "safeName"))) (DoLet false false (PVar "args") (EApp (EApp (EVar "fieldOr") (ELit (LString "arguments"))) (EVar "params"))) (DoExpr (EApp (EApp (EApp (EVar "logMcpCall") (ELit (LString "tools/call"))) (EVar "name")) (EApp (EVar "render") (EVar "args")))) (DoExpr (EApp (EApp (EVar "selectToolProfile") (EVar "stdlibDir")) (EVar "args"))) (DoExpr (EIf (EApp (EVar "identityRequested") (EVar "params")) (EApp (EVar "listenForEmitters") (ELit LUnit)) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "callTool") (EFieldAccess (EVar "session") "syntaxState")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "name")) (EVar "args")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32601)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "Unknown tool: ")) (EVar "name"))))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "reply")) () (EBlock (DoLet false false (PVar "sources") (EApp (EVar "stalenessCheck") (ELit LUnit))) (DoLet false false (PVar "augmented") (EBinOp "|>" (EApp (EApp (EApp (EApp (EApp (EVar "noticedResult") (EUnOp "!" (EFieldAccess (EVar "session") "style"))) (EApp (EVar "identityRequested") (EVar "params"))) (EVar "sources")) (EApp (EVar "stalePreludeNotice") (ELit LUnit))) (EVar "reply")) (EApp (EApp (EApp (EApp (EVar "attachIdentity") (EVar "params")) (EVar "serverVersion")) (EVar "stdlibDir")) (EVar "sources")))) (DoLet false false (PVar "response") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "augmented"))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (EApp (EVar "traceOutcome") (EVar "reply"))) (EApp (EVar "responseWireSize") (EVar "response"))))))))))))
 (DTypeSig false "responseWireSize" (TyFun (TyCon "Json") (TyCon "Int")))
@@ -2777,7 +2780,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "lsp") ((mem "typeAtPoint" false) (mem "typeAtPointsWithIndex" false) (mem "uriOfPath" false) (mem "responseMsg" false) (mem "errorMsg" false) (mem "fieldOr" false) (mem "fieldStr" false) (mem "methodOf" false) (mem "unit" false))))
 (DUse false (UseGroup ("tools" "lint_cmd") ((mem "dropInactiveInternalProject" false) (mem "internalDisabledFor" false) (mem "quadSummaries" false) (mem "quadToSrc" false) (mem "dropQuadParse" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" false) (mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false) (mem "formattedParseFault" false))))
@@ -2785,7 +2788,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "allProjectRules" false) (mem "lintFileDiagTripleParsed" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false) (mem "applySuppressionsMulti" false) (mem "applyFindingDeny" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "singleRootId" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "emptyInputRef" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
@@ -3054,7 +3057,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "testReply" (TyFun (TyCon "Json") (TyCon "ToolReply")))
 (DFunDef false "testReply" ((PVar "report")) (EApp (EVar "succeeded") (EApp (EVar "TestReport") (EVar "report"))))
 (DTypeSig false "testFileReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json"))))))))))
-(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EVar "desugar") (EVar "decls"))) (fa "roots" (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
+(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))) (DoLet false false (PVar "moduleId") (EApp (EApp (EVar "singleRootId") (EVar "roots")) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EApp (EApp (EVar "desugarStamped") (EVar "moduleId")) (ELit (LString ""))) (EVar "decls"))) (fa "roots" (EVar "roots")) (fa "moduleId" (EVar "moduleId")))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
 (DTypeSig false "handleToolsCall" (TyFun (TyCon "TraceContext") (TyFun (TyCon "String") (TyFun (TyCon "McpSession") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))))
 (DFunDef false "handleToolsCall" ((PVar "trace") (PVar "requestId") (PVar "session") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "idJson") (PVar "params") (PVar "stalenessCheck") (PVar "serverVersion")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "name"))) (EVar "params")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (ELit (LString "unknown")))) (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32602)))) (ELit (LString "tools/call: missing 'name'")))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "safeName") (EIf (EApp (EVar "isKnownTool") (EVar "name")) (EVar "name") (ELit (LString "unknown")))) (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (EVar "safeName"))) (DoLet false false (PVar "args") (EApp (EApp (EVar "fieldOr") (ELit (LString "arguments"))) (EVar "params"))) (DoExpr (EApp (EApp (EApp (EVar "logMcpCall") (ELit (LString "tools/call"))) (EVar "name")) (EApp (EVar "render") (EVar "args")))) (DoExpr (EApp (EApp (EVar "selectToolProfile") (EVar "stdlibDir")) (EVar "args"))) (DoExpr (EIf (EApp (EVar "identityRequested") (EVar "params")) (EApp (EVar "listenForEmitters") (ELit LUnit)) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "callTool") (EFieldAccess (EVar "session") "syntaxState")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "name")) (EVar "args")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32601)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "Unknown tool: ")) (EVar "name"))))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "reply")) () (EBlock (DoLet false false (PVar "sources") (EApp (EVar "stalenessCheck") (ELit LUnit))) (DoLet false false (PVar "augmented") (EBinOp "|>" (EApp (EApp (EApp (EApp (EApp (EVar "noticedResult") (EUnOp "!" (EFieldAccess (EVar "session") "style"))) (EApp (EVar "identityRequested") (EVar "params"))) (EVar "sources")) (EApp (EVar "stalePreludeNotice") (ELit LUnit))) (EVar "reply")) (EApp (EApp (EApp (EApp (EVar "attachIdentity") (EVar "params")) (EVar "serverVersion")) (EVar "stdlibDir")) (EVar "sources")))) (DoLet false false (PVar "response") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "augmented"))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (EApp (EVar "traceOutcome") (EVar "reply"))) (EApp (EVar "responseWireSize") (EVar "response"))))))))))))
 (DTypeSig false "responseWireSize" (TyFun (TyCon "Json") (TyCon "Int")))

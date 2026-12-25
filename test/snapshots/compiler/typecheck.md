@@ -1,5 +1,5 @@
 # META
-source_lines=3048
+source_lines=3039
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -80,7 +80,6 @@ import frontend.ast.{
   qualifiedLocal,
   TabKey(..),
   lookupTab,
-  programIsCore,
 }
 import types.repr.{
   Tyvar(..),
@@ -245,6 +244,7 @@ import support.util.{
   isNonEmptyL,
   dedup,
   lenKey,
+  preludeModuleId,
   sortUniqS,
 }
 -- Stage A-2 unit A-2.2 (#1111): the head-tycon projections below return a key
@@ -2670,21 +2670,12 @@ entryReportOut inputs valueMain preludeKey resolved =
 checkModulesEntryFullReportKGraph : DriveArgs ->
   ((TcReport, DriveOutputs), GraphCtx)
 checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKey keyed runtimeDecls coreDecls0 modules0) =
-  -- The single-file front door loads stdlib/core.mdk twice: once as its prelude and
-  -- once as the singleton `__user__` module.  Resolve already owns the syntactic
-  -- self-test that prevents double-seeding core.  Apply that same authority before
-  -- identity stamping, so one declaration graph is not stamped once as `core` and
-  -- again as `__user__`.  `None` also prevents the empty prelude pass from sharing a
-  -- memo key with the separately loaded declarations we deliberately dropped.
-  -- Partial lookalikes remain ordinary because `programIsCore` requires BOTH halves.
-  let (effectivePreludeKey, effectiveCoreDecls0, effectiveModules0) =
-    match modules0
-      [(_, prog)] =>
-        if programIsCore prog then
-          (None, [], [("core", prog)])
-        else
-          (preludeKey, coreDecls0, modules0)
-      _ => (preludeKey, coreDecls0, modules0)
+  -- A drive of the prelude alone has no other prelude beside it, so its declarations
+  -- are not stamped twice.  `None` keeps its empty prelude pass from sharing a memo
+  -- key with the declarations dropped here.
+  let (effectivePreludeKey, effectiveCoreDecls0) = match modules0
+    [(mid, _)] if mid == preludeModuleId => (None, [])
+    _ => (preludeKey, coreDecls0)
   let g =
     driveGraphK
       GOutDiags
@@ -2696,7 +2687,7 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKe
         keyed
         runtimeDecls
         effectiveCoreDecls0
-        effectiveModules0)
+        modules0)
   ((g.gdReport, g.gdOutputs), g.gdGraph)
 
 -- `checkModulesEntryReport` beside the outputs of its drive.
@@ -3053,7 +3044,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "invocationViewOf" false) (mem "seatInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -3076,7 +3067,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "joinNl" false) (mem "filterList" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lenKey" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "joinNl" false) (mem "filterList" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lenKey" false) (mem "preludeModuleId" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "identKey" false) (mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "implRouteKeyWord" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "InstId" true) (mem "MethodDisposition" true) (mem "DispositionTable" false) (mem "InstanceShape" true) (mem "buildDispositionTableWithShapes" false) (mem "validateDispositionTable" false))))
@@ -3356,7 +3347,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "entryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "entryReportOut" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkModulesEntryFullReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkModulesEntryFullReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
-(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
+(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0")) (EMatch (EVar "modules0") (arm (PList (PTuple (PVar "mid") PWild)) ((GBool (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")))) (ETuple (EVar "None") (EListLit))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "modules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
 (DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoExpr (ETuple (EApp (EVar "entryReportFromDiags") (EVar "report")) (EVar "outputs")))))
 (DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
@@ -3418,7 +3409,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "invocationViewOf" false) (mem "seatInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -3441,7 +3432,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "joinNl" false) (mem "filterList" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lenKey" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "joinNl" false) (mem "filterList" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lenKey" false) (mem "preludeModuleId" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "identKey" false) (mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "implRouteKeyWord" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "InstId" true) (mem "MethodDisposition" true) (mem "DispositionTable" false) (mem "InstanceShape" true) (mem "buildDispositionTableWithShapes" false) (mem "validateDispositionTable" false))))
@@ -3721,7 +3712,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "entryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "entryReportOut" ((PVar "inputs") (PVar "valueMain") (PVar "preludeKey") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "checkModulesEntryFullReportKGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "None")) (EVar "resolved")))))
 (DTypeSig false "checkModulesEntryFullReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
-(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
+(DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0")) (EMatch (EVar "modules0") (arm (PList (PTuple (PVar "mid") PWild)) ((GBool (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")))) (ETuple (EVar "None") (EListLit))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "modules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
 (DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoExpr (ETuple (EApp (EVar "entryReportFromDiags") (EVar "report")) (EVar "outputs")))))
 (DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))

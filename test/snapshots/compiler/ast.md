@@ -1,5 +1,5 @@
 # META
-source_lines=3374
+source_lines=3358
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -2567,22 +2567,6 @@ declAttrs : Decl -> List Attr
 declAttrs (DAttrib attrs d) = attrs ++ declAttrs d
 declAttrs _ = []
 
--- The prelude is the unique program declaring both the `Ordering` data type
--- and the `Foldable` interface.
-export
-programIsCore : List Decl -> Bool
-programIsCore prog = hasOrdering prog && hasFoldable prog
-
-hasOrdering : List Decl -> Bool
-hasOrdering [] = False
-hasOrdering ((DData { dataName = "Ordering" }) :: _) = True
-hasOrdering (_ :: rest) = hasOrdering rest
-
-hasFoldable : List Decl -> Bool
-hasFoldable [] = False
-hasFoldable ((DInterface { name = "Foldable", ... }) :: _) = True
-hasFoldable (_ :: rest) = hasFoldable rest
-
 -- [extra] appended to the decls of the LAST of [mods], the entry: the loader
 -- returns modules dependency-first.  The position, not a recomputed module id,
 -- because a key recomputed from the target path and roots can differ from the
@@ -3904,16 +3888,6 @@ unopMethod _ = None
 (DTypeSig true "declAttrs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Attr"))))
 (DFunDef false "declAttrs" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EBinOp "++" (EVar "attrs") (EApp (EVar "declAttrs") (EVar "d"))))
 (DFunDef false "declAttrs" (PWild) (EListLit))
-(DTypeSig true "programIsCore" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "programIsCore" ((PVar "prog")) (EBinOp "&&" (EApp (EVar "hasOrdering") (EVar "prog")) (EApp (EVar "hasFoldable") (EVar "prog"))))
-(DTypeSig false "hasOrdering" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "hasOrdering" ((PList)) (EVar "False"))
-(DFunDef false "hasOrdering" ((PCons (PRec "DData" ((rf "dataName" (PLit (LString "Ordering")))) false) PWild)) (EVar "True"))
-(DFunDef false "hasOrdering" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasOrdering") (EVar "rest")))
-(DTypeSig false "hasFoldable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "hasFoldable" ((PList)) (EVar "False"))
-(DFunDef false "hasFoldable" ((PCons (PRec "DInterface" ((rf "name" (PLit (LString "Foldable")))) true) PWild)) (EVar "True"))
-(DFunDef false "hasFoldable" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasFoldable") (EVar "rest")))
 (DTypeSig true "injectIntoLast" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "injectIntoLast" (PWild (PList)) (EListLit))
 (DFunDef false "injectIntoLast" ((PVar "extra") (PList (PTuple (PVar "mid") (PVar "decls")))) (EListLit (ETuple (EVar "mid") (EBinOp "++" (EVar "decls") (EVar "extra")))))
@@ -4666,16 +4640,6 @@ unopMethod _ = None
 (DTypeSig true "declAttrs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Attr"))))
 (DFunDef false "declAttrs" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EBinOp "++" (EVar "attrs") (EApp (EVar "declAttrs") (EVar "d"))))
 (DFunDef false "declAttrs" (PWild) (EListLit))
-(DTypeSig true "programIsCore" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "programIsCore" ((PVar "prog")) (EBinOp "&&" (EApp (EVar "hasOrdering") (EVar "prog")) (EApp (EVar "hasFoldable") (EVar "prog"))))
-(DTypeSig false "hasOrdering" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "hasOrdering" ((PList)) (EVar "False"))
-(DFunDef false "hasOrdering" ((PCons (PRec "DData" ((rf "dataName" (PLit (LString "Ordering")))) false) PWild)) (EVar "True"))
-(DFunDef false "hasOrdering" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasOrdering") (EVar "rest")))
-(DTypeSig false "hasFoldable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "hasFoldable" ((PList)) (EVar "False"))
-(DFunDef false "hasFoldable" ((PCons (PRec "DInterface" ((rf "name" (PLit (LString "Foldable")))) true) PWild)) (EVar "True"))
-(DFunDef false "hasFoldable" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasFoldable") (EVar "rest")))
 (DTypeSig true "injectIntoLast" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "injectIntoLast" (PWild (PList)) (EListLit))
 (DFunDef false "injectIntoLast" ((PVar "extra") (PList (PTuple (PVar "mid") (PVar "decls")))) (EListLit (ETuple (EVar "mid") (EBinOp "++" (EVar "decls") (EVar "extra")))))

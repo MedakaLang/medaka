@@ -1,5 +1,5 @@
 # META
-source_lines=2372
+source_lines=2392
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -48,6 +48,7 @@ import types.tc_state.{dictParamName, interners}
 import types.tc_env.{
   builtinClassOfMethod,
   builtinClassName,
+  builtinIfaceRef,
   builtinClassOrigin,
   declTopFnNames,
   importerReachIndex,
@@ -61,10 +62,12 @@ import types.tc_unify.{lookupQualPayload}
 import types.tc_decls.{importerDefiners, methodDictArityOf}
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve_entail.{
-  entail, implDictRoutesForRow, rowRouteKey, selectedCallSupers
+  builtinOperandHead, entail, implDictRoutesForRow, rowRouteKey,
+  selectedCallSupers
 }
 import types.tc_solve.{
   admittedSelection,
+  builtinClassPresent,
   exactReturnRoutes,
   isLocalAbsName,
   methodReturnAmbiguousWithoutGiven,
@@ -531,9 +534,9 @@ resolveArithSite dref m = match !dref
   _ => ()
 
 -- A thin adapter over `entail` (EKOp kind).  `entail`'s ladder IS this
--- resolver's ladder: assum = the given that states the operator's class at the operand → RDict; inst = stampOpRouteVal (builtin head →
--- RNone; else RKey with the element reqs PACKED in, so `snd` is empty and no separate
--- implRef exists); fallback = RNone.  Op-site route cells are minted `RNone`-seeded
+-- resolver's ladder: assum = the given that states the operator's class at the operand → RDict; inst = RNone at a
+-- builtin head, else RKey with the element reqs PACKED in, so `snd` is empty and no
+-- separate implRef exists; fallback = RNone.  Op-site route cells are minted `RNone`-seeded
 -- (`mintOpSite`), and the mark pass mints each site once, so the two do-nothing arms
 -- (builtin-inst, fallback) both yield RNone and the RNone guard preserves that seed.
 export
@@ -546,9 +549,26 @@ resolveOpSite : SiteCtx ->
   ScopeId ->
   Unit
 resolveOpSite sx isBinop method tagRef operandMono encl scope =
-  match fst (entail sx method operandMono encl scope (EKOp isBinop))
+  let kind = operatorGoalKind sx.sxModule.mcGraph isBinop method operandMono
+  match fst (entail sx method operandMono encl scope kind)
     RNone => ()
     route => tagRef := route
+
+-- The goal an operator site of [method] poses at the operand type [m].  Its instance is
+-- one of the operator's built-in class, whichever interface the module's scope binds the
+-- method's name to, so the class goes with the goal wherever an instance is to be selected.
+operatorGoalKind : GraphCtx -> Bool -> String -> Mono -> EntailKind
+operatorGoalKind gctx isBinop method m = match (
+  builtinOperandHead isBinop SKOp method m,
+  builtinClassOfMethod method,
+)
+  (None, Some c) if builtinClassPresent
+    gctx
+    c => EKPredicateOp isBinop ClassPredicate {
+    predicateInterface = builtinIfaceRef gctx c,
+    predicateArguments = [m],
+  }
+  _ => EKOp isBinop
 
 export
 resolvePredicateOpSite : SiteCtx ->
@@ -2380,13 +2400,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "AdmittedAnswer" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodPredicateSlot" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "importerReachIndex" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "importerReachIndex" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasConstraintEntries" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "lookupQualPayload" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "importerDefiners" false) (mem "methodDictArityOf" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false) (mem "exactReturnRoutes" false) (mem "isLocalAbsName" false) (mem "methodReturnAmbiguousWithoutGiven" false) (mem "methodReturnArgs" false) (mem "methodReturnResolutionValid" false) (mem "noteMethodReturnTrace" false) (mem "numericReturnRoute" false) (mem "slotRoutes" false) (mem "routesOfMonosTopV" false) (mem "solveExactReturnOnce" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false) (mem "builtinClassPresent" false) (mem "exactReturnRoutes" false) (mem "isLocalAbsName" false) (mem "methodReturnAmbiguousWithoutGiven" false) (mem "methodReturnArgs" false) (mem "methodReturnResolutionValid" false) (mem "noteMethodReturnTrace" false) (mem "numericReturnRoute" false) (mem "slotRoutes" false) (mem "routesOfMonosTopV" false) (mem "solveExactReturnOnce" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
@@ -2465,7 +2485,9 @@ sigPredicateSlot (iface, _) =
 (DTypeSig true "resolveArithSite" (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyCon "Unit"))))
 (DFunDef false "resolveArithSite" ((PVar "dref") (PVar "m")) (EMatch (EUnOp "!" (EVar "dref")) (arm (PCon "RNone") () (EMatch (EApp (EVar "arithmeticTag") (EVar "m")) (arm (PCon "Some" (PVar "tag")) () (EApp (EApp (EVar "$setRef") (EVar "dref")) (EApp (EVar "RScalar") (EVar "tag")))) (arm (PCon "None") () (ELit LUnit)))) (arm PWild () (ELit LUnit))))
 (DTypeSig true "resolveOpSite" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))))
-(DFunDef false "resolveOpSite" ((PVar "sx") (PVar "isBinop") (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "encl") (PVar "scope")) (EMatch (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "entail") (EVar "sx")) (EVar "method")) (EVar "operandMono")) (EVar "encl")) (EVar "scope")) (EApp (EVar "EKOp") (EVar "isBinop")))) (arm (PCon "RNone") () (ELit LUnit)) (arm (PVar "route") () (EApp (EApp (EVar "$setRef") (EVar "tagRef")) (EVar "route")))))
+(DFunDef false "resolveOpSite" ((PVar "sx") (PVar "isBinop") (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "encl") (PVar "scope")) (EBlock (DoLet false false (PVar "kind") (EApp (EApp (EApp (EApp (EVar "operatorGoalKind") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isBinop")) (EVar "method")) (EVar "operandMono"))) (DoExpr (EMatch (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "entail") (EVar "sx")) (EVar "method")) (EVar "operandMono")) (EVar "encl")) (EVar "scope")) (EVar "kind"))) (arm (PCon "RNone") () (ELit LUnit)) (arm (PVar "route") () (EApp (EApp (EVar "$setRef") (EVar "tagRef")) (EVar "route")))))))
+(DTypeSig false "operatorGoalKind" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "EntailKind"))))))
+(DFunDef false "operatorGoalKind" ((PVar "gctx") (PVar "isBinop") (PVar "method") (PVar "m")) (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "builtinOperandHead") (EVar "isBinop")) (EVar "SKOp")) (EVar "method")) (EVar "m")) (EApp (EVar "builtinClassOfMethod") (EVar "method"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "c"))) ((GBool (EApp (EApp (EVar "builtinClassPresent") (EVar "gctx")) (EVar "c")))) (EApp (EApp (EVar "EKPredicateOp") (EVar "isBinop")) (ERecordCreate "ClassPredicate" ((fa "predicateInterface" (EApp (EApp (EVar "builtinIfaceRef") (EVar "gctx")) (EVar "c"))) (fa "predicateArguments" (EListLit (EVar "m"))))))) (arm PWild () (EApp (EVar "EKOp") (EVar "isBinop")))))
 (DTypeSig true "resolvePredicateOpSite" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyFun (TyCon "ClassPredicate") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))))))
 (DFunDef false "resolvePredicateOpSite" ((PVar "sx") (PVar "isBinop") (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "predicate") (PVar "encl") (PVar "scope")) (EMatch (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "entail") (EVar "sx")) (EVar "method")) (EVar "operandMono")) (EVar "encl")) (EVar "scope")) (EApp (EApp (EVar "EKPredicateOp") (EVar "isBinop")) (EVar "predicate")))) (arm (PCon "RNone") () (ELit LUnit)) (arm (PVar "route") () (EApp (EApp (EVar "$setRef") (EVar "tagRef")) (EVar "route")))))
 (DTypeSig true "resolveMethodDicts" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "List") (TyCon "PendingMethodDict")) (TyCon "Unit"))))
@@ -2806,13 +2828,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "AdmittedAnswer" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodPredicateSlot" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "importerReachIndex" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "importerReachIndex" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasConstraintEntries" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "lookupQualPayload" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "importerDefiners" false) (mem "methodDictArityOf" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false) (mem "exactReturnRoutes" false) (mem "isLocalAbsName" false) (mem "methodReturnAmbiguousWithoutGiven" false) (mem "methodReturnArgs" false) (mem "methodReturnResolutionValid" false) (mem "noteMethodReturnTrace" false) (mem "numericReturnRoute" false) (mem "slotRoutes" false) (mem "routesOfMonosTopV" false) (mem "solveExactReturnOnce" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false) (mem "builtinClassPresent" false) (mem "exactReturnRoutes" false) (mem "isLocalAbsName" false) (mem "methodReturnAmbiguousWithoutGiven" false) (mem "methodReturnArgs" false) (mem "methodReturnResolutionValid" false) (mem "noteMethodReturnTrace" false) (mem "numericReturnRoute" false) (mem "slotRoutes" false) (mem "routesOfMonosTopV" false) (mem "solveExactReturnOnce" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
@@ -2891,7 +2913,9 @@ sigPredicateSlot (iface, _) =
 (DTypeSig true "resolveArithSite" (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyCon "Unit"))))
 (DFunDef false "resolveArithSite" ((PVar "dref") (PVar "m")) (EMatch (EUnOp "!" (EVar "dref")) (arm (PCon "RNone") () (EMatch (EApp (EVar "arithmeticTag") (EVar "m")) (arm (PCon "Some" (PVar "tag")) () (EApp (EApp (EVar "$setRef") (EVar "dref")) (EApp (EVar "RScalar") (EVar "tag")))) (arm (PCon "None") () (ELit LUnit)))) (arm PWild () (ELit LUnit))))
 (DTypeSig true "resolveOpSite" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))))
-(DFunDef false "resolveOpSite" ((PVar "sx") (PVar "isBinop") (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "encl") (PVar "scope")) (EMatch (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "entail") (EVar "sx")) (EVar "method")) (EVar "operandMono")) (EVar "encl")) (EVar "scope")) (EApp (EVar "EKOp") (EVar "isBinop")))) (arm (PCon "RNone") () (ELit LUnit)) (arm (PVar "route") () (EApp (EApp (EVar "$setRef") (EVar "tagRef")) (EVar "route")))))
+(DFunDef false "resolveOpSite" ((PVar "sx") (PVar "isBinop") (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "encl") (PVar "scope")) (EBlock (DoLet false false (PVar "kind") (EApp (EApp (EApp (EApp (EVar "operatorGoalKind") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isBinop")) (EVar "method")) (EVar "operandMono"))) (DoExpr (EMatch (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "entail") (EVar "sx")) (EVar "method")) (EVar "operandMono")) (EVar "encl")) (EVar "scope")) (EVar "kind"))) (arm (PCon "RNone") () (ELit LUnit)) (arm (PVar "route") () (EApp (EApp (EVar "$setRef") (EVar "tagRef")) (EVar "route")))))))
+(DTypeSig false "operatorGoalKind" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "EntailKind"))))))
+(DFunDef false "operatorGoalKind" ((PVar "gctx") (PVar "isBinop") (PVar "method") (PVar "m")) (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "builtinOperandHead") (EVar "isBinop")) (EVar "SKOp")) (EVar "method")) (EVar "m")) (EApp (EVar "builtinClassOfMethod") (EVar "method"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "c"))) ((GBool (EApp (EApp (EVar "builtinClassPresent") (EVar "gctx")) (EVar "c")))) (EApp (EApp (EVar "EKPredicateOp") (EVar "isBinop")) (ERecordCreate "ClassPredicate" ((fa "predicateInterface" (EApp (EApp (EVar "builtinIfaceRef") (EVar "gctx")) (EVar "c"))) (fa "predicateArguments" (EListLit (EVar "m"))))))) (arm PWild () (EApp (EVar "EKOp") (EVar "isBinop")))))
 (DTypeSig true "resolvePredicateOpSite" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyFun (TyCon "ClassPredicate") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))))))
 (DFunDef false "resolvePredicateOpSite" ((PVar "sx") (PVar "isBinop") (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "predicate") (PVar "encl") (PVar "scope")) (EMatch (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "entail") (EVar "sx")) (EVar "method")) (EVar "operandMono")) (EVar "encl")) (EVar "scope")) (EApp (EApp (EVar "EKPredicateOp") (EVar "isBinop")) (EVar "predicate")))) (arm (PCon "RNone") () (ELit LUnit)) (arm (PVar "route") () (EApp (EApp (EVar "$setRef") (EVar "tagRef")) (EVar "route")))))
 (DTypeSig true "resolveMethodDicts" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "List") (TyCon "PendingMethodDict")) (TyCon "Unit"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=140
+source_lines=143
 stages=DESUGAR,MARK
 # SOURCE
 -- Composed self-hosted front-end LOGIC — wires the stage ports into one
@@ -30,7 +30,7 @@ stages=DESUGAR,MARK
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
 import frontend.resolve.{
   userModuleId,
@@ -126,7 +126,10 @@ checkHasErrors rsrc csrc tsrc =
     _ :: _ => True
     [] =>
       let resolved =
-        resolveFile (openWalk runtimeP (desugar coreP)) userModuleId desugared
+        resolveFile
+          (openWalk runtimeP (desugarPrelude coreP))
+          userModuleId
+          desugared
       isNonEmptyL (resolvedErrors resolved)
         || checkOneErrorsWithRuntime defaultDriveInputs resolved
 
@@ -146,7 +149,7 @@ checkModulesReport report = entryReportFromDiags report
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarPrelude" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinNonEmpty" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "resErrorText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
@@ -163,14 +166,14 @@ checkModulesReport report = entryReportFromDiags report
 (DTypeSig false "cleanReport" (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))
 (DFunDef false "cleanReport" ((PVar "resolved") (PVar "runtimeP") (PVar "coreP") (PVar "raw")) (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "schemes") (EApp (EApp (EVar "checkOneToLinesWithRuntimeK") (EVar "defaultDriveInputs")) (EVar "resolved"))) (DoExpr (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EVar "schemes")))))
 (DTypeSig true "checkHasErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugar") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
+(DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugarPrelude") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
 (DTypeSig true "checkModulesReport" (TyFun (TyCon "TcReport") (TyCon "String")))
 (DFunDef false "checkModulesReport" ((PVar "report")) (EApp (EVar "entryReportFromDiags") (EVar "report")))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarPrelude" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinNonEmpty" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "resErrorText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
@@ -187,6 +190,6 @@ checkModulesReport report = entryReportFromDiags report
 (DTypeSig false "cleanReport" (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))
 (DFunDef false "cleanReport" ((PVar "resolved") (PVar "runtimeP") (PVar "coreP") (PVar "raw")) (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "schemes") (EApp (EApp (EVar "checkOneToLinesWithRuntimeK") (EVar "defaultDriveInputs")) (EVar "resolved"))) (DoExpr (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EVar "schemes")))))
 (DTypeSig true "checkHasErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugar") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
+(DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugarPrelude") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
 (DTypeSig true "checkModulesReport" (TyFun (TyCon "TcReport") (TyCon "String")))
 (DFunDef false "checkModulesReport" ((PVar "report")) (EApp (EVar "entryReportFromDiags") (EVar "report")))

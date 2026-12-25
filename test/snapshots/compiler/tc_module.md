@@ -1,5 +1,5 @@
 # META
-source_lines=3535
+source_lines=3529
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -94,7 +94,7 @@ import types.tc_scope.{
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
-  monoUnboundIds, schemeMono, tconBuiltin, tconUnresolved, unquantifiedAuthIds
+  monoUnboundIds, schemeMono, tconBuiltin, testExpectation, unquantifiedAuthIds
 }
 import support.util.{
   allList,
@@ -1111,19 +1111,13 @@ childScope mctx parent owner =
     owner
 
 -- A `test` body has type `Expectation` and a `prop` body, over its parameters, `Bool`.
--- #1110: `Expectation` is declared by `stdlib/test.mdk`, a user-space module the
--- checker has no declaration of in view, so its head is `tconUnresolved`: §8 I6.2's
--- program-global identity is the language's own types' alone.
+-- `Expectation` is the library's, which the module that declares it tells apart from a
+-- program's own type of the name (`testExpectation`).
 inferTestBodies : TcEnv -> List Decl -> Unit
 inferTestBodies env prog = each go prog
   where
     go (DTest _ name _ body) =
-      inferClosedBody
-        env
-        (TestOwner name)
-        []
-        body
-        (tconUnresolved "Expectation")
+      inferClosedBody env (TestOwner name) [] body testExpectation
     go _ = ()
 
 inferPropBodies : TcEnv -> List Decl -> Unit
@@ -3557,7 +3551,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_env") ((mem "ordinaryEnvBinding" false) (mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "seedNumLitFromIntAnchor" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "unquantifiedAuthIds" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "unquantifiedAuthIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false))))
@@ -3641,7 +3635,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "childScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "ScopeOwner") (TyCon "ScopeId")))))
 (DFunDef false "childScope" ((PVar "mctx") (PVar "parent") (PVar "owner")) (EBlock (DoLet false false (PVar "store") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EVar "store")) (EApp (EVar "Some") (EVar "parent"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EVar "store")) (EVar "parent")) "sfModuleId")) (EVar "owner")))))
 (DTypeSig false "inferTestBodies" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "inferTestBodies" ((PVar "env") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferClosedBody") (EVar "env")) (EApp (EVar "TestOwner") (EVar "name"))) (EListLit)) (EVar "body")) (EApp (EVar "tconUnresolved") (ELit (LString "Expectation"))))) (clause (PWild) (ELit LUnit)))) (EApp (EApp (EVar "each") (EVar "go")) (EVar "prog"))))
+(DFunDef false "inferTestBodies" ((PVar "env") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferClosedBody") (EVar "env")) (EApp (EVar "TestOwner") (EVar "name"))) (EListLit)) (EVar "body")) (EVar "testExpectation"))) (clause (PWild) (ELit LUnit)))) (EApp (EApp (EVar "each") (EVar "go")) (EVar "prog"))))
 (DTypeSig false "inferPropBodies" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "inferPropBodies" ((PVar "env") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferClosedBody") (EVar "env")) (EApp (EVar "PropOwner") (EVar "name"))) (EVar "params")) (EVar "body")) (EApp (EVar "tconBuiltin") (ELit (LString "Bool"))))) (clause (PWild) (ELit LUnit)))) (EApp (EApp (EVar "each") (EVar "go")) (EVar "prog"))))
 (DTypeSig false "inferClosedBody" (TyFun (TyCon "TcEnv") (TyFun (TyCon "ScopeOwner") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit")))))))
@@ -3890,7 +3884,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_env") ((mem "ordinaryEnvBinding" false) (mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "seedNumLitFromIntAnchor" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "unquantifiedAuthIds" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "unquantifiedAuthIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false))))
@@ -3974,7 +3968,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "childScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "ScopeOwner") (TyCon "ScopeId")))))
 (DFunDef false "childScope" ((PVar "mctx") (PVar "parent") (PVar "owner")) (EBlock (DoLet false false (PVar "store") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EVar "store")) (EApp (EVar "Some") (EVar "parent"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EVar "store")) (EVar "parent")) "sfModuleId")) (EVar "owner")))))
 (DTypeSig false "inferTestBodies" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "inferTestBodies" ((PVar "env") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferClosedBody") (EVar "env")) (EApp (EVar "TestOwner") (EVar "name"))) (EListLit)) (EVar "body")) (EApp (EVar "tconUnresolved") (ELit (LString "Expectation"))))) (clause (PWild) (ELit LUnit)))) (EApp (EApp (EDictApp "each") (EVar "go")) (EVar "prog"))))
+(DFunDef false "inferTestBodies" ((PVar "env") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferClosedBody") (EVar "env")) (EApp (EVar "TestOwner") (EVar "name"))) (EListLit)) (EVar "body")) (EVar "testExpectation"))) (clause (PWild) (ELit LUnit)))) (EApp (EApp (EDictApp "each") (EVar "go")) (EVar "prog"))))
 (DTypeSig false "inferPropBodies" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "inferPropBodies" ((PVar "env") (PVar "prog")) (ELetGroup ((lgb "go" (clause ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferClosedBody") (EVar "env")) (EApp (EVar "PropOwner") (EVar "name"))) (EVar "params")) (EVar "body")) (EApp (EVar "tconBuiltin") (ELit (LString "Bool"))))) (clause (PWild) (ELit LUnit)))) (EApp (EApp (EDictApp "each") (EVar "go")) (EVar "prog"))))
 (DTypeSig false "inferClosedBody" (TyFun (TyCon "TcEnv") (TyFun (TyCon "ScopeOwner") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit")))))))

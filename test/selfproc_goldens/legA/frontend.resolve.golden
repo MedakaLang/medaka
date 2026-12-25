@@ -32,9 +32,9 @@ bestOfPool : SugQuery -> List SugCand -> Option String
 binderPlaces : Pat -> List (String, Option Loc)
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
 bitsAtMost : Int -> Int -> Bool
-buildEnv : NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
-buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
-buildErrors : NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
+buildEnv : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
+buildEnvMM : String -> NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
+buildErrors : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
 buildFieldOwnerIndex : List (String, (String, String)) -> Map String (List (String, String))
 builtInEffects : List String
 builtinNames : BuiltinNames
@@ -96,7 +96,6 @@ contextPhrase : List String -> String
 contextPlaceWord : ContextPlace -> String
 contigGo : Int -> Map String Int -> List Decl -> List ResError
 contiguityErrors : List Decl -> List ResError
-copiesPrelude : List String -> List Decl -> Bool
 coreAliasImports : ModuleExports -> List Decl -> List String
 coreAliasNames : ModuleExports -> UsePath -> List String
 coreMemberName : ModuleExports -> UseMember -> List String
@@ -128,7 +127,7 @@ dupValClause : Decl -> Option (String, Bool, Expr)
 dupValGo : Option String -> Bool -> List Decl -> List ResError
 dupValueBindingErrors : List Decl -> List ResError
 duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
-duplicateErrors : List Decl -> List Decl -> List ResError
+duplicateErrors : String -> List Decl -> List Decl -> List ResError
 duplicateReexport : ReexportClash -> ResError
 dvbName : ResError -> String
 emptyAdds : ImportAdds
@@ -143,6 +142,7 @@ fieldBinderPlaces : RecPatField -> List (String, Option Loc)
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldOwnerIndexOver : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
 fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
+fileDriveName : String -> String
 fileModule : InternalGuard -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
 fileOfModuleErrors : List (String, String) -> (String, List ResError) -> (String, List ResError)
 fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
@@ -180,7 +180,7 @@ ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> Li
 implArityErrors : List ImplMethod -> List ResError
 implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
 implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
-importChoices : String -> List String -> String
+importChoices : String -> List String -> Option String
 importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List ResError
 importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
 importNamesIn : Ns -> Map String ModuleExports -> UsePath -> List String
@@ -207,6 +207,7 @@ internalGuardFor : Bool -> TrustClass -> InternalGuard
 internalRemedy : TrustClass -> String
 isBareVarPat : Pat -> Bool
 isHaskellAliasPair : String -> String -> Bool
+isImportSpelling : String -> Bool
 isImportedModuleName : Env -> String -> Bool
 isLabelledTerm : EffParamTy -> Bool
 isModId : String -> (String, List String) -> Bool
@@ -377,6 +378,7 @@ signedMember : IfaceMethod -> Option String
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
 spannedLine : Loc -> Option Int
+spellImports : (String -> String) -> ResError -> ResError
 splitDotted : String -> (String, String)
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 splitMemberErrors : Decl -> List ResError

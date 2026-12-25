@@ -2,7 +2,7 @@
 source_lines=108
 stages=DESUGAR,MARK
 # SOURCE
--- Source-keyed memoization of `desugar (parsePrelude src)`.
+-- Source-keyed memoization of `desugarPrelude (parsePrelude src)`.
 --
 -- `parse_cache.mdk` memoizes the prelude PARSE by source string; re-running
 -- `desugar` on the (memoized) parse result at every call site would pay desugar
@@ -31,7 +31,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Decl}
 import frontend.parse_cache.{parsePrelude, takeFirstN}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarPrelude}
 import support.util.{lookupAssoc, dropAssoc}
 
 desugarCacheLimit : Int
@@ -79,7 +79,7 @@ registerPreludeDecls src decode = match lookupAssoc src !desugarCacheRef
     desugarCacheRef :=
       takeFirstN desugarCacheLimit ((src, Pending decode) :: !desugarCacheRef)
 
--- `desugar (parsePrelude src)`, memoized by source string.
+-- `desugarPrelude (parsePrelude src)`, memoized by source string.
 export
 desugaredPrelude : String -> List Decl
 desugaredPrelude src = snd (desugaredPreludeEntry src)
@@ -109,11 +109,11 @@ desugaredPreludeEntry src = match lookupAssoc src !desugarCacheRef
 
 -- `src` parsed and desugared now, and entered under a new generation.
 mintFresh : String -> (Int, List Decl)
-mintFresh src = noteDesugaredPrelude src (desugar (parsePrelude src))
+mintFresh src = noteDesugaredPrelude src (desugarPrelude (parsePrelude src))
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false) (mem "takeFirstN" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarPrelude" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "dropAssoc" false))))
 (DTypeSig false "desugarCacheLimit" (TyCon "Int"))
 (DFunDef false "desugarCacheLimit" () (ELit (LInt 4)))
@@ -135,11 +135,11 @@ mintFresh src = noteDesugaredPrelude src (desugar (parsePrelude src))
 (DTypeSig false "desugaredPreludeEntry" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "desugaredPreludeEntry" ((PVar "src")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" (PCon "Minted" (PVar "gen") (PVar "decls"))) () (ETuple (EVar "gen") (EVar "decls"))) (arm (PCon "Some" (PCon "Pending" (PVar "decode"))) () (EMatch (EApp (EVar "decode") (ELit LUnit)) (arm (PCon "Some" (PVar "decls")) () (EApp (EApp (EVar "noteDesugaredPrelude") (EVar "src")) (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "mintFresh") (EVar "src"))))) (arm (PCon "None") () (EApp (EVar "mintFresh") (EVar "src")))))
 (DTypeSig false "mintFresh" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "mintFresh" ((PVar "src")) (EApp (EApp (EVar "noteDesugaredPrelude") (EVar "src")) (EApp (EVar "desugar") (EApp (EVar "parsePrelude") (EVar "src")))))
+(DFunDef false "mintFresh" ((PVar "src")) (EApp (EApp (EVar "noteDesugaredPrelude") (EVar "src")) (EApp (EVar "desugarPrelude") (EApp (EVar "parsePrelude") (EVar "src")))))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false) (mem "takeFirstN" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarPrelude" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "dropAssoc" false))))
 (DTypeSig false "desugarCacheLimit" (TyCon "Int"))
 (DFunDef false "desugarCacheLimit" () (ELit (LInt 4)))
@@ -161,4 +161,4 @@ mintFresh src = noteDesugaredPrelude src (desugar (parsePrelude src))
 (DTypeSig false "desugaredPreludeEntry" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "desugaredPreludeEntry" ((PVar "src")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" (PCon "Minted" (PVar "gen") (PVar "decls"))) () (ETuple (EVar "gen") (EVar "decls"))) (arm (PCon "Some" (PCon "Pending" (PVar "decode"))) () (EMatch (EApp (EVar "decode") (ELit LUnit)) (arm (PCon "Some" (PVar "decls")) () (EApp (EApp (EVar "noteDesugaredPrelude") (EVar "src")) (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "mintFresh") (EVar "src"))))) (arm (PCon "None") () (EApp (EVar "mintFresh") (EVar "src")))))
 (DTypeSig false "mintFresh" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "mintFresh" ((PVar "src")) (EApp (EApp (EVar "noteDesugaredPrelude") (EVar "src")) (EApp (EVar "desugar") (EApp (EVar "parsePrelude") (EVar "src")))))
+(DFunDef false "mintFresh" ((PVar "src")) (EApp (EApp (EVar "noteDesugaredPrelude") (EVar "src")) (EApp (EVar "desugarPrelude") (EApp (EVar "parsePrelude") (EVar "src")))))
