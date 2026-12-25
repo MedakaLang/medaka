@@ -131,7 +131,7 @@ evalOneFacts : ProgramFacts -> List Decl -> (String, List Decl) -> <e> List (Str
 evalOneOutputFacts : ProgramFacts -> List Decl -> (String, List Decl) -> String
 evalOneRootEnvFacts : ProgramFacts -> List (String, Value e) -> List Decl -> (String, List Decl) -> <e> List (String, Value e)
 evalOr : EvalEnv (Value e) -> Value e -> Expr -> <e> Value e
-evalOrArm : Loc -> EvalEnv (Value e) -> Value e -> List (Pat, List Guard) -> Expr -> List Arm -> <e> Value e
+evalOrArm : Loc -> EvalEnv (Value e) -> Value e -> List Pat -> List Guard -> Expr -> List Arm -> <e> Value e
 evalOutputWithFacts : ProgramFacts -> List Decl -> List Decl -> String
 evalRange : Value e -> Value e -> Bool -> (List Int -> Value e) -> Value e
 evalRecLet : EvalEnv (Value e) -> String -> Expr -> Expr -> <e> Value e
@@ -569,6 +569,7 @@ rootFullEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Val
 rootFullEvalEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Value e)) -> EvalEnv (Value e)
 rootLocals : List (ModInfo (Value e)) -> <e> List (String, Value e)
 routeTag : EvalEnv (Value e) -> Route -> <e> String
+runGuardBind : EvalEnv (Value e) -> List Pat -> Value e -> List Guard -> <e> Option (EvalEnv (Value e))
 runGuards : EvalEnv (Value e) -> List Guard -> <e> Option (EvalEnv (Value e))
 runInit : Map String (Ref (Value e), Unit -> <e> Value e) -> String -> <e> Unit
 runInits : List (String, (Ref (Value e), Unit -> <e> Value e)) -> List String -> <e> Unit
