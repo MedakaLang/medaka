@@ -135,6 +135,10 @@ BASE_RECORD_DIR="$ROOT/.medaka/base-record"
 UNIT_BASE="${MEDAKA_UNIT_BASE-$BASE_RECORD_DIR}"
 BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
 BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
+# `main` when the builder is of sources the merge queue tested (builder_sources_on_main
+# held in the build that kept it, or the box's cache gave it); absent otherwise. Read
+# by builder_kin in other trees (test/lib/builder_share.sh).
+BUILDER_SOURCES_STAMP="$BUILDER_DIR/sources"
 # THE BUILDER'S GENERATION. A one-stage build is as fast as its builder is: the unit
 # store's keys, the program record and the front end's stores are the builder's, not
 # this tree's. A change that makes a compiler build faster therefore reaches a tree
@@ -893,7 +897,7 @@ builder_take() {
   _bt_ok=0
   rm -rf "$_bt"
   mkdir -p "$_bt" "$PKG_KEEP_DIR" || return 1
-  rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP"
+  rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_SOURCES_STAMP"
   if cache_get "$BUILDER_KEY" "$_bt/entry.tar" "$BUILDER_STAMP" \
      && tar -xf "$_bt/entry.tar" -C "$_bt" medaka_emitter package.o key 2>/dev/null \
      && [ -s "$_bt/medaka_emitter" ] && [ -s "$_bt/package.o" ]; then
@@ -908,6 +912,7 @@ builder_take() {
       && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
       && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
       && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _bt_ok=1
+    [ "$_bt_ok" != 1 ] || printf 'main\n' > "$BUILDER_SOURCES_STAMP"
     # The record that came with it, for this tree's first emission by it.
     _bt_pair="$(tar -tf "$_bt/entry.tar" 2>/dev/null | grep '^base-[0-9a-f]*\.rec$\|^base-[0-9a-f]*\.ll$' | tr '\n' ' ')"
     if [ "$_bt_ok" = 1 ] && [ -n "$_bt_pair" ] && mkdir -p "$_bt/pair" \
@@ -1162,6 +1167,53 @@ codegen_unvouched() {
   [ "$BUILDER_SAME_PASSES" != "1" ] || [ "$(cat "$PKG_KEEP_RUNTIME" 2>/dev/null)" != "$FP_RUNTIME" ]
 }
 
+# builder_from_kin: install the builder of a worktree on this tree's line of work
+# (builder_kin, test/lib/builder_share.sh, which states who counts and why), with the
+# package that tree keeps and the pair of its last emission. The other tree may be
+# building: its script removes a builder's stamps before it replaces the builder and
+# writes them after, and does the same with the package's key, so what is copied
+# stands only when the stamps read the same before and after the copy.
+builder_from_kin() {
+  [ "${MEDAKA_BUILDER_KIN:-1}" != "0" ] || return 1
+  _fk="$(builder_kin "$ROOT" "$BUILDER_GENERATION" "$FP_CODEGEN")" || return 1
+  [ -n "$_fk" ] || return 1
+  _fk_from="$_fk/.medaka"
+  _fk_tmp="$BUILDER_DIR/kin.$$"
+  rm -rf "$_fk_tmp"
+  mkdir -p "$_fk_tmp/pair" "$PKG_KEEP_DIR" || return 1
+  _fk_ok=0
+  _fk_s1="$(cat "$_fk_from/builder/codegen.srcstamp" "$_fk_from/builder/generation" "$_fk_from/builder/backend.srcstamp" 2>/dev/null)"
+  _fk_k1="$(cat "$_fk_from/package/key" "$_fk_from/package/runtime" 2>/dev/null)"
+  if [ -n "$_fk_s1" ] && cp "$_fk_from/builder/medaka_emitter" "$_fk_tmp/medaka_emitter" 2>/dev/null \
+     && cp "$_fk_from/package/package.o" "$_fk_tmp/package.o" 2>/dev/null \
+     && [ "$(cat "$_fk_from/builder/codegen.srcstamp" "$_fk_from/builder/generation" "$_fk_from/builder/backend.srcstamp" 2>/dev/null)" = "$_fk_s1" ] \
+     && [ -s "$_fk_tmp/package.o" ] && grep -q MEDAKA_EMITTER_MODE "$_fk_tmp/medaka_emitter" 2>/dev/null; then
+    cp "$_fk_from/base-record"/base-*.rec "$_fk_from/base-record"/base-*.ll "$_fk_tmp/pair/" 2>/dev/null || rm -f "$_fk_tmp/pair"/base-*
+    rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_GENERATION_STAMP" "$BUILDER_SOURCES_STAMP" \
+      "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME"
+    if mv "$_fk_tmp/package.o" "$PKG_KEEP_DIR/package.o" \
+       && chmod +x "$_fk_tmp/medaka_emitter" && mv "$_fk_tmp/medaka_emitter" "$BUILDER"; then
+      # The key says what the package was emitted from, so it is kept only when it
+      # was the same before and after the object was copied.
+      if [ -n "$_fk_k1" ] && [ "$(cat "$_fk_from/package/key" "$_fk_from/package/runtime" 2>/dev/null)" = "$_fk_k1" ]; then
+        cp "$_fk_from/package/key" "$PKG_KEEP_DIR/key" 2>/dev/null \
+          && cp "$_fk_from/package/runtime" "$PKG_KEEP_RUNTIME" 2>/dev/null \
+          || rm -f "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME"
+      fi
+      if ls "$_fk_tmp/pair"/base-*.rec >/dev/null 2>&1; then
+        rm -rf "$BASE_RECORD_DIR"
+        mv "$_fk_tmp/pair" "$BASE_RECORD_DIR" 2>/dev/null || true
+      fi
+      [ "$(cat "$_fk_from/builder/sources" 2>/dev/null)" != "main" ] || printf 'main\n' > "$BUILDER_SOURCES_STAMP"
+      cp "$_fk_from/builder/backend.srcstamp" "$BUILDER_BACKEND_STAMP" 2>/dev/null \
+        && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
+        && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _fk_ok=1
+    fi
+  fi
+  rm -rf "$_fk_tmp"
+  [ "$_fk_ok" = 1 ]
+}
+
 # A tree with no builder for its code generator takes the box's (see BUILDER_KEY).
 # Not when two stages were asked for, and not in CI, which keeps no builder.
 if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] \
@@ -1173,6 +1225,17 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z
     BUILDER_OLD=0
     echo "builder: taken from the build cache ($BUILDER_KEY), a medaka built from a tested commit of main with this tree's code generator."
     build_said "the builder came from the cache"
+  fi
+fi
+# ...and when the box has none, the one of a worktree on the same line of work.
+if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] \
+   && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
+   && { [ "$BUILDER_SAME_PASSES" != "1" ] || [ "$BUILDER_OLD" = "1" ]; }; then
+  if builder_from_kin; then
+    BUILDER_SAME_PASSES=1
+    BUILDER_OLD=0
+    echo "builder: taken from the worktree $_fk, which is on this tree's line of work and whose builder has this tree's code generator."
+    build_said "the builder came from a worktree"
   fi
 fi
 
@@ -2208,6 +2271,23 @@ note_line() {
 # emissions look when the store holds no record of their own (MEDAKA_UNIT_BASE).
 # The pair is a shortcut the emitter checks before it plans from it: nothing here
 # fails a build, and a pair that is lost costs one emission of the whole program.
+# pair_keep: leave the pair of this build's last emission in the tree, where its
+# own emissions look when their record is gone and where builder_from_kin in another
+# tree finds it.
+pair_keep() {
+  [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${CI:-}" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] || return 0
+  ls "$UNIT_DIR"/base-*.rec >/dev/null 2>&1 || return 0
+  _pkp="$BASE_RECORD_DIR.new.$$"
+  rm -rf "$_pkp"
+  if mkdir -p "$_pkp" && cp "$UNIT_DIR"/base-*.rec "$UNIT_DIR"/base-*.ll "$_pkp/" 2>/dev/null; then
+    rm -rf "$BASE_RECORD_DIR"
+    mv "$_pkp" "$BASE_RECORD_DIR" 2>/dev/null || rm -rf "$_pkp"
+  else
+    rm -rf "$_pkp"
+  fi
+  return 0
+}
+
 # record_store KEY: keep the pair the last emission left, under the binary's key.
 record_store() {
   [ -n "$CACHE_DIR" ] && [ -n "$1" ] || return 0
@@ -2949,7 +3029,8 @@ fi
 if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
    && [ "$CLI_FP" = "$FP_COMPILER" ] \
    && grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
-  mkdir -p "$BUILDER_DIR" && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_GENERATION_STAMP" \
+  mkdir -p "$BUILDER_DIR" \
+    && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_GENERATION_STAMP" "$BUILDER_SOURCES_STAMP" \
     && cp "$OUT" "$BUILDER.new.$$" && mv "$BUILDER.new.$$" "$BUILDER" \
     && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
     && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
@@ -2957,10 +3038,14 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
     && echo "builder: $OUT is kept as the builder of the one-stage builds after this one."
   # ...and of other trees with this code generator, when its sources are main's
   # (see BUILDER_KEY).
-  if builder_sources_on_main "$ROOT"; then builder_put; fi
+  if builder_sources_on_main "$ROOT"; then
+    [ ! -s "$BUILDER_STAMP" ] || printf 'main\n' > "$BUILDER_SOURCES_STAMP"
+    builder_put
+  fi
 fi
 
 pcg_evict_objects
+pair_keep
 [ "$ONE_STAGE" = "1" ] && module_store_evict
 [ "$UNITS" = "1" ] && unit_store_evict
 

@@ -686,6 +686,91 @@ share_at "$side"; share_case no "a commit that reached main only inside a merged
 share_at "$m2"; git -C "$SHARE" update-ref -d refs/remotes/origin/main; share_case no "a repository with no origin/main"
 cd "$WORK" || exit 1
 
+# ── Whose builder a tree may take (builder_kin, test/lib/builder_share.sh) ────────
+#
+# A tree with no builder takes the one of a worktree on its own line of work. Every
+# case below that must be refused is a builder that would compile a tree whose work
+# it is no part of, or one that cannot compile it in one stage.
+#
+#   M0 ── M1(origin/main)
+#          ├── W1 ── W2     the branch the asking tree is on
+#          └── S1           another branch
+KIN="$WORK/kin"
+kin_setup() {
+  mkdir -p "$KIN/repo" && cd "$KIN/repo" || return 1
+  git init -q . || return 1
+  git symbolic-ref HEAD refs/heads/main || return 1
+  git config user.email preflight@test.invalid || return 1
+  git config user.name preflight || return 1
+  git config commit.gpgsign false || return 1
+  echo m0 >a.txt && git add . && git commit -qm M0 || return 1
+  echo m1 >>a.txt && git commit -qam M1 || return 1
+  k_m1="$(git rev-parse HEAD)"
+  git update-ref refs/remotes/origin/main "$k_m1" || return 1
+  git checkout -q -b work || return 1
+  echo w1 >>a.txt && git commit -qam W1 || return 1
+  k_w1="$(git rev-parse HEAD)"
+  echo w2 >>a.txt && git commit -qam W2 || return 1
+  k_w2="$(git rev-parse HEAD)"
+  git checkout -q -b side "$k_m1" || return 1
+  echo s1 >b.txt && git add . && git commit -qm S1 || return 1
+  k_s1="$(git rev-parse HEAD)"
+  git checkout -q --detach "$k_m1" || return 1
+  git worktree add -q --detach "$KIN/asks" "$k_w2" || return 1
+  git worktree add -q --detach "$KIN/p" "$k_w2" || return 1
+  git worktree add -q --detach "$KIN/q" "$k_w1" || return 1
+}
+kin_setup || {
+  echo "FAIL: could not build the repo for the kin cases, so they did not run."
+  exit 1
+}
+# kin_builder TREE GENERATION CODEGEN [SOURCES]: give TREE a builder with those stamps.
+kin_builder() {
+  rm -rf "$KIN/$1/.medaka"
+  mkdir -p "$KIN/$1/.medaka/builder" "$KIN/$1/.medaka/package" || return 1
+  printf '#!/bin/sh\n' >"$KIN/$1/.medaka/builder/medaka_emitter" && chmod +x "$KIN/$1/.medaka/builder/medaka_emitter"
+  printf '%s\n' "$2" >"$KIN/$1/.medaka/builder/generation"
+  printf '%s\n' "$3" >"$KIN/$1/.medaka/builder/codegen.srcstamp"
+  echo o >"$KIN/$1/.medaka/package/package.o"
+  [ -z "${4:-}" ] || printf '%s\n' "$4" >"$KIN/$1/.medaka/builder/sources"
+}
+kin_none() { rm -rf "$KIN/$1/.medaka"; }
+kin_at() { git -C "$KIN/$1" checkout -q --detach "$2"; }
+# kin_case WANT LABEL: builder_kin for $KIN/asks, generation 5, code generator cg,
+# prints the tree named WANT (p, q or repo), or nothing when WANT is none.
+kin_case() {
+  _kc="$(builder_kin "$KIN/asks" 5 cg)"
+  _kc_rc=$?
+  case "$1" in
+    none) [ -z "$_kc" ] && [ "$_kc_rc" != 0 ] || fail "builder kin: $2: answered '$_kc', should be none" ;;
+    *) [ -n "$_kc" ] && [ "$_kc_rc" = 0 ] && [ "$_kc" -ef "$KIN/$1" ] || fail "builder kin: $2: answered '$_kc', should be $1" ;;
+  esac
+}
+
+kin_case none "no worktree has a builder"
+kin_builder p 5 cg; kin_case p "a worktree at the same branch commit"
+kin_builder asks 5 cg; kin_none p; kin_case none "the asking tree's own builder is not an answer"
+kin_none asks
+kin_builder p 4 cg; kin_case none "a builder of another generation"
+kin_builder p 5 other; kin_case none "a builder with another code generator"
+kin_builder p 5 cg; rm -f "$KIN/p/.medaka/package/package.o"; kin_case none "a builder with no kept package"
+kin_builder p 5 cg; chmod -x "$KIN/p/.medaka/builder/medaka_emitter"; kin_case none "a builder that is not executable"
+kin_none p
+kin_builder q 5 cg; kin_case q "a worktree at an earlier commit of the branch"
+kin_builder p 5 cg; kin_case p "the nearer of two worktrees on the branch"
+kin_none p; kin_none q
+kin_at asks "$k_w1"; kin_at p "$k_w2"; kin_builder p 5 cg; kin_case p "a worktree at a later commit of the branch"
+kin_none p
+kin_at asks "$k_w2"; kin_at p "$k_s1"; kin_builder p 5 cg; kin_case none "a worktree on another branch"
+kin_at p "$k_m1"; kin_builder p 5 cg; kin_case none "a worktree at a commit of main, its builder of its own edits"
+kin_builder p 5 cg main; kin_case p "a worktree at a commit of main, its builder of main's sources"
+kin_at asks "$k_m1"; kin_builder p 5 cg; kin_case none "two trees at one commit of main, a builder of one's own edits"
+kin_builder p 5 cg main; kin_case p "two trees at one commit of main, a builder of main's sources"
+kin_at p "$k_w1"; kin_builder p 5 cg; kin_case none "the asking tree on main, the other on a branch off it"
+kin_at asks "$k_w2"; kin_at p "$k_w2"; kin_builder p 5 cg
+git -C "$KIN/repo" update-ref -d refs/remotes/origin/main; kin_case none "a repository with no origin/main"
+cd "$WORK" || exit 1
+
 # ── When the stdlib's interface files are left alone (test/lib/interface_stamp.sh) ──
 #
 # A build that skips the write vouches for files it did not make. Every case that
