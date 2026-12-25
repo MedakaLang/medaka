@@ -106,9 +106,9 @@ static int worker(const char *marker, int stream_mode) {
     r = mdk_process_check_start(ticket);
     if (!ok(r)) { event("check_start_error", 1, 0); return 78; }
     long long row = field(r, 1); int kind = field(row, 1) >> 1;
-    if (kind == 1) { process = field(field(row, 2), 1); break; }
+    if (kind == 1) { process = field(row, 2); break; }
     if (kind == 2) {
-      long long error = field(field(row, 3), 1);
+      long long error = field(row, 3);
       event("launch_failed", field(error, 1) >> 1, field(error, 2) >> 1);
       event("owner_roots_after_failure", mdk_process_test_roots(), 0);
       return 77;
@@ -120,8 +120,8 @@ static int worker(const char *marker, int stream_mode) {
   for (int i = 0; i < 10000; ++i) {
     r = mdk_process_poll_exit(process);
     if (!ok(r)) { event("cleanup_incomplete_process", 1, 0); return 78; }
-    if (!(field(r, 1) & 1)) {
-      long long status = field(field(r, 1), 1);
+    if (field(r, 1) != mdk_none()) {
+      long long status = field(r, 1);
       event("worker_exit", field(status, 2) >> 1, field(status, 1) >> 1);
       event("worker_disposed", ok(mdk_process_dispose(process)), 0);
       event("owner_roots_after_dispose", mdk_process_test_roots(), 0);

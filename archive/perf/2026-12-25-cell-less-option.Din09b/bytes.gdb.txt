@@ -1,0 +1,10 @@
+set pagination off
+set confirm off
+handle SIGPWR nostop noprint pass
+handle SIGXCPU nostop noprint pass
+handle SIGUSR1 nostop noprint pass
+break exit
+run
+printf "TOTAL_BYTES %lu\n", (unsigned long)GC_get_total_bytes()
+kill
+quit

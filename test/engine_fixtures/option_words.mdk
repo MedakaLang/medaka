@@ -1,0 +1,167 @@
+-- Every engine agrees on `Option` values whatever the payload is, an `Option`
+-- included.  Natively an `Option` has no cell (compiler/RUNTIME-DESIGN.md §8.8):
+-- `Some x` is the word of `x` unless `x` is `None` or a `Some` of it, so the
+-- cases below are the ones where a `Some` and its payload could be confused.
+import map as M
+
+data Colour = Red | Green | Blue deriving (Eq, Ord, Debug, Display)
+
+data Shelf = Shelf {
+  label : Option String,
+  slots : List (Option Int),
+} deriving (Eq, Debug, Display)
+
+-- generic code builds and reads a `Some` without knowing its payload's type
+wrap : a -> Option a
+wrap x = Some x
+
+unwrapOr : a -> Option a -> a
+unwrapOr d None = d
+unwrapOr _ (Some x) = x
+
+isAbsent : Option a -> Bool
+isAbsent None = True
+isAbsent (Some _) = False
+
+depth : Option (Option (Option Int)) -> Int
+depth None = 0
+depth (Some None) = 1
+depth (Some (Some None)) = 2
+depth (Some (Some (Some n))) = 3 + n
+
+nest : Int -> Option (Option (Option Int))
+nest 0 = None
+nest 1 = Some None
+nest 2 = Some (Some None)
+nest n = Some (Some (Some n))
+
+-- closed data the native backend lays out when the program is compiled
+table : List (Option (Option Int))
+table = [Some (Some 1), Some None, None, Some (Some 0)]
+
+orPattern : Option Int -> String
+orPattern (Some 1 | Some 2) = "small"
+orPattern (Some _) = "other"
+orPattern None = "none"
+
+asPattern : Option (Option Int) -> (Bool, Option (Option Int))
+asPattern (whole@(Some inner)) = (isAbsent inner, whole)
+asPattern whole = (False, whole)
+
+guarded : Option String -> Int
+guarded o
+  | (Some s) <- o, s == "seven" = 7
+  | (Some _) <- o = 1
+  | otherwise = 0
+
+-- every element present, or nothing
+collect : List (Option a) -> Option (List a)
+collect [] = Some []
+collect (None :: _) = None
+collect ((Some x) :: rest) = match collect rest
+  Some xs => Some (x :: xs)
+  None => None
+
+addBoth : Option Int -> Option Int -> Option Int
+addBoth x y = do
+  a <- x
+  b <- y
+  pure (a + b)
+
+level : Option (Option Int) -> Int
+level o = match o
+  Some (Some n) => n
+  Some None => -1
+  None => -2
+
+firstPresent : List (Option a) -> Option a
+firstPresent [] = None
+firstPresent ((Some x) :: _) = Some x
+firstPresent (None :: rest) = firstPresent rest
+
+main =
+  println (map depth [None, Some None, Some (Some None), Some (Some (Some 4))])
+  println (map (n => depth (nest n)) [0, 1, 2, 3, 9])
+  println (map nest [0, 1, 2, 3])
+  println table
+  println (map (unwrapOr (Some (-1))) table)
+  println (map isAbsent [wrap None, None, wrap (wrap None)] : List Bool)
+  println (
+    isAbsent (wrap (None : Option Int)),
+    isAbsent (unwrapOr None (wrap (None : Option Int))),
+  )
+  println (unwrapOr None (wrap (wrap (None : Option Int))))
+  -- a map tells a key bound to `None` from a key that is not there
+  let m : M.Map Int (Option String) = M.fromList [(1, None), (2, Some "two")]
+  println (M.get 1 m, M.get 2 m, M.get 3 m)
+  println (map (k => isAbsent (M.get k m)) [1, 2, 3])
+  -- payloads that are immediates, cells and functions
+  println (Some (), Some True, Some False, Some 'x')
+  println (Some (-5), Some 2.5, Some "s", Some Red)
+  println (
+    Some [] : Option (List Int),
+    Some [1, 2],
+    Some (1, "a"),
+    Some (Ok 1 : Result String Int),
+  )
+  println (map (unwrapOr Blue) [Some Red, None, Some Green])
+  println (map (f => f 3) (map (unwrapOr (x => x)) [Some (x => x + 1), None]))
+  println
+    (Shelf { label = None, slots = [None, Some 1] }
+      == Shelf { label = None, slots = [None, Some 1] })
+  println Shelf { label = Some "a", slots = [] }
+  -- equality and order look through every level
+  let nn : Option (Option Int) = Some None
+  let n0 : Option (Option Int) = None
+  println (
+    nn == Some None,
+    nn == n0,
+    nn /= n0,
+    Some (Some 1) == Some (Some 1),
+    Some (Some 1) == nn,
+  )
+  println (
+    compare n0 nn,
+    compare nn (Some (Some 0)),
+    compare (Some (Some 0)) (Some (Some 1)),
+    compare nn nn,
+  )
+  println (debug nn, debug n0, debug (Some (Some (Some "x"))))
+  -- pattern forms
+  println (map orPattern [Some 1, Some 2, Some 3, None])
+  println (map asPattern [Some None, Some (Some 5), None])
+  println (map guarded [Some "seven", Some "x", None])
+  println (map level table)
+  -- a constructor as a function, and externs that answer with an `Option`
+  println (map Some [None, Some 1], map wrap (map Some [0, 1]))
+  println (
+    Some (stringToInt "42"),
+    Some (stringToInt "x"),
+    map stringToInt ["7", "", "-3"],
+  )
+  println (
+    collect [Some 1, Some 2, Some 3],
+    collect [Some 1, None],
+    collect ([] : List (Option Int)),
+  )
+  println
+    (
+      collect [Some None, Some (Some 2)],
+      firstPresent [None, Some None, Some (Some 1)],
+    )
+  -- interface methods at `Option`
+  println (
+    map (+ 1) (Some 1),
+    map (map (map (+ 1))) [Some (Some 1), Some None, None],
+  )
+  println
+    (addBoth (Some 1) (Some 2), addBoth (Some 1) None, addBoth None (Some 2))
+  -- stored and read back through a mutable cell and an array
+  let r = Ref (Some None : Option (Option Int))
+  let before = !r
+  r := None
+  let middle = !r
+  r := Some (Some 3)
+  println (before, middle, !r)
+  let arr : Array (Option (Option Int)) = [|None, Some None, Some (Some 2)|]
+  println (arr[0], arr[1], arr[2])

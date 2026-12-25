@@ -18,6 +18,7 @@ int mdk_vm_leaf_instruction(const mdk_vm_program *program, const unsigned char *
     case MDK_BC_DROP: case MDK_BC_DUP: case MDK_BC_GLOBAL_GET: case MDK_BC_CELL_GET:
     case MDK_BC_CONSTRUCTOR: case MDK_BC_TUPLE: case MDK_BC_CONS: case MDK_BC_NIL:
     case MDK_BC_FIELD_GET: case MDK_BC_JUMP: case MDK_BC_BRANCH_FALSE: case MDK_BC_SWITCH_HEADER:
+    case MDK_BC_SOME_PAYLOAD:
     case MDK_BC_TEST_TAG: case MDK_BC_TEST_TUPLE: case MDK_BC_TEST_CONS: case MDK_BC_TEST_NIL:
     case MDK_BC_TEST_UNIT: case MDK_BC_NOT: case MDK_BC_RETURN:
     /* The run gives up here, and the trap is raised by an execution. */
@@ -163,6 +164,10 @@ int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *functi
         top[-1] = value; pc += 5;
         continue;
       }
+      case MDK_BC_SOME_PAYLOAD:
+        if (!mdk_vm_some_payload(top[-1], &value)) return 0;
+        top[-1] = value; pc += 1;
+        continue;
       case MDK_BC_CONS:
         value = mdk_vm_make_cell(MDK_TAG_CONS, 2, top - 2);
         if (!value) return 0;
@@ -197,7 +202,8 @@ int mdk_vm_leaf_run(const mdk_vm_program *program, const mdk_vm_function *functi
       }
       case MDK_BC_RETURN:
         value = top[-1];
-        if (!(value & 1) && !mdk_vm_cell(value, 1) && !mdk_vm_dictionary(program, value)) return 0;
+        if (!(value & 1) && !mdk_vm_option_word(value) && !mdk_vm_cell(value, 1) &&
+            !mdk_vm_dictionary(program, value)) return 0;
         caller->root->steps += steps;
         mdk_vm_stack_peak(stack, stack->word_count + 1 + (size_t)(peak - words), stack->frame_count + 1);
         GC_reachable_here((void *)(uintptr_t)closure);

@@ -1,0 +1,30 @@
+build1 exit=0
+build2 exit=0
+make: Leaving directory '/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/wt-co'
+-rwxr-xr-x 1 root root 28915232 Dec 25 09:18 /var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/wt-co/medaka
+-rwxr-xr-x 1 root root 11613784 Dec 25 09:18 /var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/wt-co/medaka_emitter
+ 09:18:49 up 69 days,  9:07,  7 users,  load average: 14.59, 10.70, 10.52
+check cobase TOTAL_BYTES 8949017200
+emit cobase TOTAL_BYTES 23226471600
+check co TOTAL_BYTES 8413582688
+emit co TOTAL_BYTES 22358007872
+check cobase run 1 exit=0 out=dc62e17e15 collections=12 maxrss_kb 2258444 cycles 43.65 G  instructions 54.04 G  cpu 14.49 s
+check co run 1 exit=0 out=dc62e17e15 collections=12 maxrss_kb 2130640 cycles 46.77 G  instructions 52.65 G  cpu 15.30 s
+check cobase run 2 exit=0 out=dc62e17e15 collections=12 maxrss_kb 2258364 cycles 53.66 G  instructions 54.04 G  cpu 17.45 s
+check co run 2 exit=0 out=dc62e17e15 collections=12 maxrss_kb 2130720 cycles 47.39 G  instructions 52.65 G  cpu 15.79 s
+check cobase run 3 exit=0 out=dc62e17e15 collections=12 maxrss_kb 2258416 cycles 51.81 G  instructions 54.04 G  cpu 17.14 s
+check co run 3 exit=0 out=dc62e17e15 collections=12 maxrss_kb 2130576 cycles 45.31 G  instructions 52.65 G  cpu 14.90 s
+emit cobase run 1 exit=0 bytes_out=143592900 collections=20 maxrss_kb 4410000 cycles 175.67 G  instructions 148.10 G  cpu 56.91 s
+emit co run 1 exit=0 bytes_out=141697525 collections=20 maxrss_kb 4303852 cycles 163.68 G  instructions 145.11 G  cpu 52.80 s
+emit cobase run 2 exit=0 bytes_out=143592900 collections=20 maxrss_kb 4471100 cycles 179.33 G  instructions 150.45 G  cpu 58.55 s
+emit co run 2 exit=0 bytes_out=141697525 collections=20 maxrss_kb 4300208 cycles 159.70 G  instructions 144.97 G  cpu 52.14 s
+vm cobase run 1 exit=0 out=2400001400000 instructions 6.444 G  cpu 0.63 s
+vm co run 1 exit=0 out=2400001400000 instructions 5.408 G  cpu 0.46 s
+vm cobase run 2 exit=0 out=2400001400000 instructions 6.444 G  cpu 0.51 s
+vm co run 2 exit=0 out=2400001400000 instructions 5.408 G  cpu 0.41 s
+build cobase exit=0
+native cobase exit=0 out=2400001400000 instructions 0.291 G  cpu 0.02 s
+native cobase TOTAL_BYTES 64008944
+build co exit=0
+native co exit=0 out=2400001400000 instructions 0.116 G  cpu 0.01 s
+native co TOTAL_BYTES 6976

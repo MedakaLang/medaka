@@ -383,7 +383,12 @@ keep their program and globals alive after the external program handle is destro
 
 Built-in constructor references resolve only exact canonical `core` identities,
 ordinals and arities from the native ABI roster. Nullary constructors use tagged
-headers; boxed constructors share the native header/payload layout. Constructor
+headers; boxed constructors share the native header/payload layout. `Some` and
+`None` are the exception: an `Option` has no cell
+(`compiler/RUNTIME-DESIGN.md` §8.8), so `CONSTRUCTOR` gives the words of
+`mdk_some` and `mdk_none`, `TEST_TAG` and `SWITCH_HEADER` compare with the `None`
+word, and a payload is read with `SOME_PAYLOAD`, never `FIELD_GET`. A word does
+not say whether it is an `Option`, so those tests are trusted to typing. Constructor
 constants cannot be used as ordinary literal values. Match-switch keys resolve to
 unique headers and sorted lookup tables, and every destination is checked even
 in unreachable code. Deduplicated CFG destinations share an input-size validation

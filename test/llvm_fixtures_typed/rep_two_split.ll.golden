@@ -1,4 +1,4 @@
-; mdk-abi-version 4
+; mdk-abi-version 5
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -291,7 +291,7 @@ declare void @mdk_enable_run_stdout_flush(i64)
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_4
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_5
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   notail call void @mdk_gc_barriers_emitted()
   %t1 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e626f78(i64 431412285014017)
@@ -320,7 +320,7 @@ intovf16:
   notail call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
 intok16:
-  %t19 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6f70744f72(i64 562958543355907)
+  %t19 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6f70744f72(i64 2)
   %t20 = sub i64 %t19, 1
   %t21 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t14, i64 %t20)
   %t22 = extractvalue { i64, i1 } %t21, 0
@@ -332,7 +332,7 @@ intovf24:
   notail call void @mdk_int_overflow(i64 0, i64 %t25, i64 %t26)
   unreachable
 intok24:
-  %t27 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6f70744f72(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..1 to i64))
+  %t27 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6f70744f72(i64 7)
   %t28 = sub i64 201, 1
   %t29 = ashr i64 %t27, 1
   %t30 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t29, i64 %t28)
@@ -369,7 +369,7 @@ intovf49:
   notail call void @mdk_int_overflow(i64 0, i64 %t50, i64 %t51)
   unreachable
 intok49:
-  %t52 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..4 to i64))
+  %t52 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..3 to i64))
   %t53 = sub i64 2001, 1
   %t54 = ashr i64 %t52, 1
   %t55 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t54, i64 %t53)
@@ -394,7 +394,7 @@ intovf66:
   notail call void @mdk_int_overflow(i64 0, i64 %t67, i64 %t68)
   unreachable
 intok66:
-  %t69 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7265734f72(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..5 to i64))
+  %t69 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7265734f72(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..4 to i64))
   %t70 = sub i64 200001, 1
   %t71 = ashr i64 %t69, 1
   %t72 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t71, i64 %t70)
@@ -419,7 +419,7 @@ intovf83:
   notail call void @mdk_int_overflow(i64 0, i64 %t84, i64 %t85)
   unreachable
 intok83:
-  %t86 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7265734f72(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..6 to i64))
+  %t86 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7265734f72(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..5 to i64))
   %t87 = sub i64 2000001, 1
   %t88 = ashr i64 %t86, 1
   %t89 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t88, i64 %t87)
@@ -497,45 +497,37 @@ decend1:
 define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f6f70744f72(i64 %arg0) {
 entry:
   %t0 = alloca i64
-  %t3 = icmp eq i64 %arg0, 562958543355907
-  %t4 = and i64 %arg0, 1
-  %t5 = icmp eq i64 %t4, 0
-  %t6 = inttoptr i64 %arg0 to ptr
-  %t7 = select i1 %t5, ptr %t6, ptr @mdk_disc_none
-  %t8 = load i64, ptr %t7
-  %t9 = select i1 %t3, i64 281479271677953, i64 %t8
-  %t10 = icmp eq i64 %t9, 281479271677953
-  br i1 %t10, label %conyes11, label %connext11
-conyes11:
+  %t3 = icmp eq i64 %arg0, 2
+  %t4 = zext i1 %t3 to i64
+  %t5 = icmp eq i64 %t4, 1
+  br i1 %t5, label %conyes6, label %connext6
+conyes6:
   store i64 1, ptr %t0
   br label %decend1
-connext11:
+connext6:
   br label %clause2
 clause2:
-  %t12 = icmp eq i64 %arg0, 562958543355907
-  %t13 = and i64 %arg0, 1
-  %t14 = icmp eq i64 %t13, 0
-  %t15 = inttoptr i64 %arg0 to ptr
-  %t16 = select i1 %t14, ptr %t15, ptr @mdk_disc_none
-  %t17 = load i64, ptr %t16
-  %t18 = select i1 %t12, i64 281479271677953, i64 %t17
-  %t19 = icmp eq i64 %t18, 281479271677952
-  br i1 %t19, label %conyes20, label %connext20
-conyes20:
-  %t21 = inttoptr i64 %arg0 to ptr
-  %t22 = getelementptr i8, ptr %t21, i64 8
-  %t23 = load i64, ptr %t22
-  %t24 = inttoptr i64 %arg0 to ptr
-  %t25 = getelementptr i8, ptr %t24, i64 8
-  %t26 = load i64, ptr %t25
-  store i64 %t26, ptr %t0
+  %t7 = icmp eq i64 %arg0, 2
+  %t8 = zext i1 %t7 to i64
+  %t9 = icmp eq i64 %t8, 0
+  br i1 %t9, label %conyes10, label %connext10
+conyes10:
+  %t11 = and i64 %arg0, 7
+  %t12 = icmp eq i64 %t11, 2
+  %t13 = add i64 %arg0, -8
+  %t14 = select i1 %t12, i64 %t13, i64 %arg0
+  %t15 = and i64 %arg0, 7
+  %t16 = icmp eq i64 %t15, 2
+  %t17 = add i64 %arg0, -8
+  %t18 = select i1 %t16, i64 %t17, i64 %arg0
+  store i64 %t18, ptr %t0
   br label %decend1
-connext20:
+connext10:
   notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
-  %t27 = load i64, ptr %t0
-  ret i64 %t27
+  %t19 = load i64, ptr %t0
+  ret i64 %t19
 }
 
 ; mdk-module module.5f5f757365725f5f
@@ -662,20 +654,18 @@ decend1:
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_4 = external constant i64
+@mdk_runtime_abi_5 = external constant i64
 ; mdk-module program
-@mdk_program_abi_4 = constant i64 4
+@mdk_program_abi_5 = constant i64 5
 ; mdk-module program
 @mdk.gen.datacell.70726f6772616d..0 = internal constant [2 x i64] [i64 215706142507009, i64 15]
 ; mdk-module program
-@mdk.gen.datacell.70726f6772616d..1 = internal constant [2 x i64] [i64 281479271677952, i64 7]
+@mdk.gen.datacell.70726f6772616d..1 = internal constant [3 x i64] [i64 281474976710656, i64 9, i64 562949953421315]
 ; mdk-module program
-@mdk.gen.datacell.70726f6772616d..2 = internal constant [3 x i64] [i64 281474976710656, i64 9, i64 562949953421315]
+@mdk.gen.datacell.70726f6772616d..2 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..1 to i64)]
 ; mdk-module program
-@mdk.gen.datacell.70726f6772616d..3 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..2 to i64)]
+@mdk.gen.datacell.70726f6772616d..3 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..2 to i64)]
 ; mdk-module program
-@mdk.gen.datacell.70726f6772616d..4 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..3 to i64)]
+@mdk.gen.datacell.70726f6772616d..4 = internal constant [2 x i64] [i64 281483566645248, i64 11]
 ; mdk-module program
-@mdk.gen.datacell.70726f6772616d..5 = internal constant [2 x i64] [i64 281483566645248, i64 11]
-; mdk-module program
-@mdk.gen.datacell.70726f6772616d..6 = internal constant [2 x i64] [i64 281483566645249, i64 5]
+@mdk.gen.datacell.70726f6772616d..5 = internal constant [2 x i64] [i64 281483566645249, i64 5]

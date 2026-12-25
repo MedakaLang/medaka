@@ -79,7 +79,8 @@ static const char *input_index(mdk_vm_export_index *index, const mdk_vm_session 
       reason = "invalid session input binding";
       break;
     }
-    if (!(input->value & 1) && !mdk_vm_cell(input->value, 1) && !mdk_vm_dictionary(source, input->value)) {
+    if (!(input->value & 1) && !mdk_vm_option_word(input->value) && !mdk_vm_cell(input->value, 1) &&
+        !mdk_vm_dictionary(source, input->value)) {
       reason = "session input is not a value";
       break;
     }

@@ -157,7 +157,7 @@ BUILDER_SOURCES_STAMP="$BUILDER_DIR/sources"
 # only a tree with no builder of its own gains from does not need one: such a tree
 # takes the box's builder, and main moves the code generator's sources, and with them
 # BUILDER_KEY, about once an hour.
-BUILDER_GENERATION=5
+BUILDER_GENERATION=6
 BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
 # The stdlib package object of the last build and the key it was emitted under: a
 # one-stage link needs a package before the binary that emits this tree's exists.

@@ -43,11 +43,12 @@ static int err_kind(long long r) {
 }
 static int err_errno(long long r) { return (int)(field(field(r, 1), 2) >> 1); }
 static long long ok_value(long long r) { CHECK(is_ok(r)); return field(r, 1); }
-static int is_none(long long r) { return ok_value(r) == (MDK_TAG_NONE << 1 | 1); }
+static int is_none(long long r) { return ok_value(r) == mdk_none(); }
 static long long some_value(long long r) {
   long long o = ok_value(r);
-  CHECK(!(o & 1) && field(o, 0) == MDK_TAG_SOME);
-  return field(o, 1);
+  /* A `Some` has no cell: the word is its payload's. */
+  CHECK(o != mdk_none());
+  return o;
 }
 static int fd_count(void) { int n = 0; for (int i = 0; i < 256; ++i) if (fcntl(i, F_GETFD) >= 0) ++n; return n; }
 static int same_file(int a, int b) {

@@ -101,6 +101,12 @@ reserveCtorSet whole state mid facts plan identities = go empty rows
     go types ((name, owner) :: rest) =
       if isRuntime owner name then
         go types rest
+      else if name == "Some" || name == "None" then
+        -- `fieldRead` and the VM know a `Some` by its name
+        Err
+          (EmitFault
+            name
+            "a type other than `Option` declares an `Option` constructor name")
       else do
         let identify =
           if whole then programConstructorIdentity else constructorIdentity
@@ -156,6 +162,14 @@ constructorInfo state name = match M.get name !state.constructors
     let info = (constant, fact.arity)
     let _ = state.constructors := M.insert name info !state.constructors
     Some info
+
+-- The instruction that reads field `ordinal` of a value matched as constructor
+-- `name`. A `Some` has no cell (compiler/RUNTIME-DESIGN.md §8.8), so its payload
+-- is not a field of one.
+export
+fieldRead : String -> Int -> (Int, List Int)
+fieldRead "Some" _ = (119, [])
+fieldRead _ ordinal = (16, [ordinal])
 
 -- A constructor used as a value has an ordinary bytecode function entry. The
 -- wrapper is created once on demand, so unused constructors add no code.

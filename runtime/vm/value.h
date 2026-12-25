@@ -2,7 +2,14 @@
 #define MEDAKA_VM_VALUE_H
 
 #include "stack.h"
+#include "../medaka_abi.h"
 #include <stdint.h>
+
+/* Whether `value` is a word of an `Option` that names no cell and no immediate:
+   `None`, or a `Some` of such a word (compiler/RUNTIME-DESIGN.md §8.8). */
+static inline int mdk_vm_option_word(mdk_vm_word value) {
+  return value > 0 && MDK_IS_OPTION_WORD(value);
+}
 
 mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word, size_t minimum_words);
 /* The same, with the words of the cell's block. */

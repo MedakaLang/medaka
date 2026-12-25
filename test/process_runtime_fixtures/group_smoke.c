@@ -55,7 +55,7 @@ static int dies(pid_t pid) {
 static long long wait_exit(long long p) {
   for (int i=0;i<10000;++i) {
     long long r=mdk_process_poll_exit(p); CHECK(field(r,0)==MDK_TAG_OK);
-    long long o=field(r,1); if (!(o&1)) return field(o,1); usleep(1000);
+    long long o=field(r,1); if (o!=mdk_none()) return o; usleep(1000);
   }
   CHECK(0); return 0;
 }
