@@ -781,12 +781,18 @@ emitter_key_for() {
   printf 'emitter-%s-%s-%s-gc%s-%s' "$(cache_tag "$FP_FULL")" "$(cache_tag "${EMITTER_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$FP_TOOLCHAIN"
 }
 EMITTER_KEY="$(emitter_key_for "$PCG_MODE")"
-cli_key_for() {
-  printf 'medaka-%s-%s-%s-%s-gc%s-%s-%s' "$(cache_tag "$FP_COMPILER")" \
+# cli_recipe_for: what ./medaka's behaviour comes from. cli_key_for adds the commit
+# and the date the binary carries and prints for --version.
+cli_recipe_for() {
+  printf 'medaka-%s-%s-%s-%s-gc%s' "$(cache_tag "$FP_COMPILER")" \
     "$(printf '%s\n' "$FP_RUNTIME" "$FP_TOOLCHAIN" | hash_stream | cut -d' ' -f1)" \
-    "$(cache_tag "${CLI_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$(cache_tag "$BUILD_COMMIT")" "$(cache_tag "$BUILD_DATE")"
+    "$(cache_tag "${CLI_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK"
+}
+cli_key_for() {
+  printf '%s-%s-%s' "$(cli_recipe_for "$1")" "$(cache_tag "$BUILD_COMMIT")" "$(cache_tag "$BUILD_DATE")"
 }
 CLI_KEY="$(cli_key_for "$PCG_MODE")"
+CLI_RECIPE="$(cli_recipe_for "$PCG_MODE")"
 # A one-stage ./medaka is the same compiler in other machine code. It is stored under
 # a key of its own, so a two-stage build is never served one; a one-stage build takes
 # either.
@@ -1648,6 +1654,7 @@ STORE_CUTOFF="${MEDAKA_STORE_CUTOFF:-$UNITS}"
 # same sources links, so the build cache keeps the two apart.
 if [ "$UNITS" = "1" ]; then
   CLI_KEY="${CLI_KEY:+$CLI_KEY-units}"
+  CLI_RECIPE="$CLI_RECIPE-units"
   CLI_KEY_ONE="${CLI_KEY_ONE:+$CLI_KEY_ONE-units}"
   # A switch that changes what a unit hands on changes the binary, and no cache
   # name holds it: such a build reads no cache entry and writes none.
@@ -1820,7 +1827,10 @@ unit_store_evict() {
 # Every build ends by writing them (see the end of the script), which checks the
 # whole stdlib. Two things keep that off the build's critical path where they can:
 #
-#   * The set a binary writes from given sources is kept in the build cache
+#   * The files are left alone when a binary made as this one wrote them from these
+#     sources (iface_maker): a tree linked again for a new commit, a new day or an
+#     evicted cache entry has another binary and the same files.
+#   * The set such a binary writes from given sources is kept in the build cache
 #     (iface_key and its neighbours in test/lib/interface_stamp.sh), so a build that
 #     restores a cached binary restores its set too.
 #   * A one-stage build that links has a second job for the new binary, the package
@@ -1830,11 +1840,23 @@ IFACE_PID=""
 # Sets kept. One is some 5 MB, and only a restored binary asks for its set.
 IFACE_CACHE_MAX=12
 
+# iface_maker BINARY: one word for what made BINARY, beside its sources. A binary the
+# build cache has a name for is named by that name less the commit and the date,
+# which no interface file holds: two links that differ in nothing else write the
+# same files. A binary the cache has no name for (CLI_KEY is empty: a source moved,
+# a switch no name holds, a link in another mode than the one asked for) is named
+# by its bytes.
+iface_maker() {
+  if [ -n "$CLI_KEY" ]; then printf '%s\n' "$CLI_RECIPE"
+  else hash_stream < "$1" 2>/dev/null | cut -d' ' -f1
+  fi
+}
+
 # iface_make BINARY SOURCES LOG: the stdlib's interface files as BINARY writes them
 # from SOURCES: the cached set, or else written by BINARY and then cached. LOG gets
 # what the write printed, and LOG.how says which of the two it was.
 iface_make() {
-  _im_key="$(iface_key "$CACHE_DIR" "$1" "$2")"
+  _im_key="$(iface_key "$CACHE_DIR" "$(iface_maker "$1")" "$2")"
   if iface_restore "$CACHE_DIR" "$_im_key" "$ROOT/stdlib"; then
     echo "restored from the build cache ($_im_key)" > "$3.how"
     return 0
@@ -1851,7 +1873,7 @@ iface_begin() {
   [ "$CLI_STAMP_APPLIES" = "1" ] || return 0
   _ib_sources=""
   [ "${CLI_FP:-}" = "$FP_COMPILER" ] && _ib_sources="$FP_COMPILER"
-  iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$1" "$_ib_sources" && return 0
+  iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$(iface_maker "$1")" "$_ib_sources" && return 0
   rm -f "$IFACE_STAMP"
   iface_make "$1" "$_ib_sources" "$WORK/iface.out" &
   IFACE_PID=$!
@@ -2739,9 +2761,10 @@ fi
 # fails the build, its diagnostic naming it.
 #
 # The write is skipped when it would rewrite what is there (iface_fresh,
-# test/lib/interface_stamp.sh): this binary wrote the files from these sources and
-# nothing below stdlib/ changed since. Otherwise iface_make takes the set from the
-# build cache when this binary's is there, and writes it when not.
+# test/lib/interface_stamp.sh): a binary made as this one (iface_maker) wrote the
+# files from these sources and nothing below stdlib/ changed since. Otherwise
+# iface_make takes the set from the build cache when such a binary's is there, and
+# writes it when not.
 #
 # A one-stage build that linked began that with the linked binary, beside its
 # package emit (iface_begin): then it is waited for here, and $OUT is that binary.
@@ -2751,17 +2774,20 @@ IFACE_RAN=0
 if [ -n "$IFACE_PID" ]; then
   IFACE_RAN=1
   wait "$IFACE_PID" || IFACE_RAN=2
-elif [ "$CLI_STAMP_APPLIES" = "1" ] && ! iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"; then
+elif [ "$CLI_STAMP_APPLIES" = "1" ] && ! iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$(iface_maker "$OUT")" "$IFACE_SOURCES"; then
   IFACE_RAN=1
   rm -f "$IFACE_STAMP"
   iface_make "$OUT" "$IFACE_SOURCES" "$WORK/iface.out" || IFACE_RAN=2
+elif [ "$CLI_STAMP_APPLIES" = "1" ] && [ -n "${LINK_B_T0:-}" ]; then
+  # Said only by a build that linked: the binary is new and the files are not.
+  echo "stdlib interface files: kept (a binary made as this one wrote them from these sources)."
 fi
 if [ "$IFACE_RAN" = "2" ]; then
   echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
   cat "$WORK/iface.out"; exit 1
 fi
 if [ "$IFACE_RAN" = "1" ]; then
-  iface_stamp "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"
+  iface_stamp "$IFACE_STAMP" "$ROOT/stdlib" "$(iface_maker "$OUT")" "$IFACE_SOURCES"
   echo "stdlib interface files: $(cat "$WORK/iface.out.how" 2>/dev/null)."
 fi
 

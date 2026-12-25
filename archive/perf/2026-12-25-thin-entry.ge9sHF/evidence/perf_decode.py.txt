@@ -1,0 +1,16 @@
+import sys, re, binascii
+def dehex(h):
+    try: return binascii.unhexlify(h).decode('utf-8', 'replace')
+    except Exception: return None
+def core(name):
+    m = re.match(r'^m([0-9a-f]+)__(.*)$', name)
+    if m:
+        mod = dehex(m.group(1))
+        if mod: return mod + '.' + m.group(2)
+    return name
+for line in sys.stdin:
+    m = re.search(r'mdk\.user\.([0-9a-f]+)', line)
+    if m:
+        d = dehex(m.group(1))
+        if d: line = line.replace(m.group(0), core(d)[:110])
+    sys.stdout.write(line)

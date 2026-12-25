@@ -1,0 +1,11 @@
+#!/bin/sh
+# ifw_time.sh LABEL [VAR=VALUE ...]: instructions, CPU-seconds and wall of `interface write --stdlib`
+# on a scratch copy of the stdlib, by the worktree's ./medaka (or BIN).
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+BIN=${BIN:-/root/medaka/.claude/worktrees/silly-noodling-ullman/medaka}
+label=$1; shift
+cd $S/ifw || exit 1
+env MEDAKA_ROOT=$S/ifw "$@" perf stat -x, -e instructions:u,task-clock -o $S/ifw/stat.$label \
+  systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 $BIN interface write --stdlib > $S/ifw/out.$label 2>&1
+rc=$?
+awk -F, -v l="$label" -v rc=$rc '/instructions/ {i=$1/1e9} /task-clock/ {c=$1/1000} END {printf "%-14s rc=%s %.2f G instr, %.2f CPU-s\n", l, rc, i, c}' $S/ifw/stat.$label

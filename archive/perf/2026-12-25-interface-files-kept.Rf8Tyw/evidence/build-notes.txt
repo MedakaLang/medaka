@@ -1,0 +1,71 @@
+silly-noodling-ullman	35	units: support.util, tools.emit_units changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invo
+silly-noodling-ullman	10	units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read 
+silly-noodling-ullman	7	units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read w
+silly-noodling-ullman	6	units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read w
+silly-noodling-ullman	46	
+silly-noodling-ullman	1	units: no module changed since the last emission|
+silly-noodling-ullman	2	units: no module changed since the last emission|
+silly-noodling-ullman	35	units: tools.emit_units changed since the last emission, and no other unit is lowered again|
+silly-noodling-ullman	12	units: tools.emit_units changed since the last emission, and no other unit is lowered again|
+silly-noodling-ullman	25	units: 19 of 466 have another key than at the last emission; another source: backend.llvm_preamble, backend.llvm_emit, tools.refindex, 
+silly-noodling-ullman	0	units: no module changed since the last emission|
+silly-noodling-ullman	56	units: the whole program is emitted: 20 modules changed, and a part starts from at most 6|units: 363 of 466 have another key than at th
+silly-noodling-ullman	16	units: the whole program is emitted: tools.emit_units changed in more than function bodies and signatures|units: 2 of 466 have another 
+silly-noodling-ullman	13	units: tools.emit_units changed since the last emission, and no other unit is lowered again|
+silly-noodling-ullman	13	units: tools.emit_units changed since the last emission, and no other unit is lowered again|
+fluttering-tickling-kay	29	
+smooth-orbiting-wombat	47	
+silly-noodling-ullman	44	
+fluttering-tickling-kay	2	units: no module changed since the last emission|
+silly-noodling-ullman	12	units: frontend.observed_decls, tools.emit_units changed since the last emission, and no other unit is lowered again|
+fluttering-tickling-kay	61	units: the whole program is emitted: 18 modules changed, and a part starts from at most 6|units: 253 of 468 have another key than at 
+fluttering-tickling-kay	1	units: no module changed since the last emission|
+fluttering-tickling-kay	1	units: no module changed since the last emission|
+smooth-orbiting-wombat	22	
+silly-noodling-ullman	32	units: tools.emit_units changed since the last emission, and no other unit is lowered again|
+silly-noodling-ullman	1	units: no module changed since the last emission|
+silly-noodling-ullman	47	units: the whole program is emitted: its modules are not those of the last emission; new: ir.match_decision, support.display_text; gone
+silly-noodling-ullman	3	units: no module changed since the last emission|
+silly-noodling-ullman	2	units: no module changed since the last emission|
+silly-noodling-ullman	49	units: the whole program is emitted: its modules are not in the order of the last emission|
+silly-noodling-ullman	3	units: types.tc_diag_text changed since the last emission, and no other unit is lowered again|
+silly-noodling-ullman	2	units: no module changed since the last emission|
+silly-noodling-ullman	4	units: types.tc_diag_text changed since the last emission, and no other unit is lowered again|
+smooth-orbiting-wombat	40	
+smooth-orbiting-wombat	1	units: no module changed since the last emission|
+silly-noodling-ullman	23	
+silly-noodling-ullman	14	units: driver.medaka_cli changed since the last emission, and no other unit is lowered again|
+silly-noodling-ullman	16	units: driver.medaka_cli changed since the last emission, and no other unit is lowered again|
+agent-a6fac95b2ffaf6e39	2	units: no module changed since the last emission|
+silly-noodling-ullman	18	units: the whole program is emitted: its modules are not in the order of the last emission|
+<scratch>/wt-o	56	
+silly-noodling-ullman	13	units: the whole program is emitted: the entry driver.medaka_cli changed|
+silly-noodling-ullman	15	units: the whole program is emitted: the entry driver.medaka_cli changed|
+smooth-orbiting-wombat	31	units: the whole program is emitted: tools.mcp changed in more than function bodies and signatures|units: 6 of 468 have another key th
+silly-noodling-ullman	15	units: the whole program is emitted: the entry driver.medaka_cli changed|
+fluttering-tickling-kay	57	
+fluttering-tickling-kay	2	units: no module changed since the last emission|
+agent-a6fac95b2ffaf6e39	2	units: no module changed since the last emission|
+smooth-orbiting-wombat	23	units: the whole program is emitted: tools.agent_rename hands every unit that sees it something else|units: 6 of 468 have another key 
+fluttering-tickling-kay	2	units: no module changed since the last emission|
+agent-afb8a07f64c77c0d6	67	units: the whole program is emitted: 36 modules changed, and a part starts from at most 6|units: 362 of 468 have another key than at 
+<scratch>/wt-o	52	units: the whole program is emitted: types.effect_authority hands every unit that sees it something else|units: 295 of 468 have another key th
+<scratch>/wt-o	2	units: types.effect_solver changed since the last emission, and no other unit is lowered again|
+fluttering-tickling-kay	44	
+agent-afb8a07f64c77c0d6	9	units: frontend.resolve, types.tc_unify, types.tc_infer changed since the last emission, and no other unit is lowered again|
+fluttering-tickling-kay	1	units: no module changed since the last emission|
+fluttering-tickling-kay	1	units: no module changed since the last emission|
+silly-noodling-ullman	2	units: no module changed since the last emission|
+silly-noodling-ullman	25	units: the whole program is emitted: the entry driver.medaka_cli changed|
+agent-afb8a07f64c77c0d6	69	units: the whole program is emitted: types.tc_pat hands every unit that sees it something else|units: 139 of 468 have another key tha
+fluttering-tickling-kay	22	
+silly-noodling-ullman	22	units: the whole program is emitted: the entry driver.medaka_cli changed|
+agent-a3989121e215c280b	20	units: types.effect_param_decode, types.tc_decls_types changed since the last emission, and no other unit is lowered again|
+agent-afb8a07f64c77c0d6	39	units: the whole program is emitted: the entry driver.medaka_cli read what frontend.parser tells otherwise|units: 13 of 468 have anot
+smooth-orbiting-wombat	16	units: tools.mcp_summary, tools.mcp changed since the last emission, and no other unit is lowered again|
+agent-afb8a07f64c77c0d6	7	units: types.tc_pat, types.tc_infer changed since the last emission, and no other unit is lowered again|
+silly-noodling-ullman	1	units: no module changed since the last emission|
+silly-noodling-ullman	2	units: no module changed since the last emission|
+silly-noodling-ullman	1	units: no module changed since the last emission|
+fluttering-tickling-kay	2	units: no module changed since the last emission|
+agent-afb8a07f64c77c0d6	5	units: types.tc_pat changed since the last emission, and no other unit is lowered again|

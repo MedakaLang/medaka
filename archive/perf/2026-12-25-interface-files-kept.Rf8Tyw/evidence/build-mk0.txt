@@ -1,0 +1,20 @@
+   0.0 make: Entering directory '<tree>'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   2.0 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STA
+   2.0   build cache: no entry for medaka-d8589de105715dfefefe0b9e4e7a142f095ff28ef22cd3fae37b0c12c007a608-676ac039608a6ed95a353719ca91b83a8c02f02312c6156a4c
+   2.0   build cache: no entry for medaka-d8589de105715dfefefe0b9e4e7a142f095ff28ef22cd3fae37b0c12c007a608-676ac039608a6ed95a353719ca91b83a8c02f02312c6156a4c
+   2.0 stage B: builder -> medaka_cli.ll ...
+   3.1 units: no module changed since the last emission
+   3.8 stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from).
+   3.8 stage B: thinlto-mod-auto-hot codegen (3 jobs, /usr/local/bin) -> <tree>/medaka ...
+   5.5   codegen: 468 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+   5.6 stage B: link done (thinlto-mod-auto-hot, 468 partitions, 2s).
+   5.6 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 4s for emit + link).
+   5.7   build cache: stored medaka-d8589de105715dfefefe0b9e4e7a142f095ff28ef22cd3fae37b0c12c007a608-676ac039608a6ed95a353719ca91b83a8c02f02312c6156a4c929068
+   5.8   build cache: evicted emitter-bc8e5d979aa3f1a559d6d6556fce84ed89bf59099b82a44c8d0bc92e534c5420--O2-thinlto-mod-auto-hot-gcstatic1096418063-fca78fb4df
+  16.2 stdlib interface files: written by <tree>/medaka.
+  16.7 
+  16.7 BUILT <tree>/medaka
+  16.7 make: Leaving directory '<tree>'
+  16.7 exit 0
