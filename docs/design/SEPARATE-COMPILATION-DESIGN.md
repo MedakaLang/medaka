@@ -392,13 +392,23 @@ the same modules (`partPlanOf`):
   recorded identity and the recorded interface digests of what it sees (`emitPart`). If
   each changed unit imports what it did, declares the types it did, has the interface
   digest it had, and tells nothing otherwise under a name that another unit or the entry
-  read (`movesNoKey`, from the reads the store keeps beside each recorded unit), no other
+  read (from the reads the store keeps beside each recorded unit), no other
   unit's key has moved and the entry reads nothing that changed: the process writes the
   manifest with the new keys and the new record, and the emitter prints the recorded
   entry.
-- **Anything else** (a changed surface, a changed interface, a body, a row or a
-  signature told otherwise that another unit read, an error, more than six
-  modules, a new or missing module, a changed entry or prelude): the emitter goes on
+- **A unit that is kept read what a changed one tells otherwise** (a body, a row or a
+  signature). Its key is another one, and only lowering it gives that key. The attempt
+  leaves the names of those units (`readersOf`) and ends, and the emitter makes the
+  attempt again with them in the part: each is lowered from its recorded source under
+  the conditions above, and may in turn tell something otherwise that a further unit
+  read. A part grows that way to at most sixteen units over three attempts. On the
+  compiler's own units (2026-12-24), an edit to the body of a small function of
+  `compiler/support/util.mdk` that four units call took 52.6 G instructions through the
+  whole emission and takes 23.7 G this way.
+
+- **Anything else** (a changed surface, a changed interface, something the entry read
+  told otherwise, a part that would grow past sixteen units, an error, more than six
+  changed modules, a new or missing module, a changed entry or prelude): the emitter goes on
   as it did before the record existed. The attempt wrote nothing but units, each under
   the key of what it was lowered from, and its output went nowhere, so the whole
   emission reports whatever there is to report and finds those units in the store.

@@ -1,0 +1,54 @@
+warm/warm rc=0 | 
+nochange/stat rc=0 3.86 G 1.0 s | units: no module changed since the last emission
+== n1 a new exported function in a hub
+n1/stat rc=0 5.61 G 1.6 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+n1.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== n9 a new exported function in a stdlib module nearly every module sees (list)
+n9/stat rc=0 5.08 G 1.5 s | units: list changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+n9.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== n2 an exported function's signature gains a constraint (maxI, which five units call)
+n2/stat rc=0 54.38 G 15.4 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  units lowered: 6
+n2.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== n8 a new exported function of a name many modules bind (acc)
+n8/stat rc=0 190.68 G 56.7 s | 
+  units lowered: 149
+n8.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== n4 a new exported value in a hub
+n4/stat rc=0 5.61 G 1.4 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+n4.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e9 two small functions change places (maxI, minI)
+Traceback (most recent call last):
+  File "<stdin>", line 4, in <module>
+AssertionError
+  EDIT NOT APPLIED
+e9/stat rc=0 3.86 G 1.0 s | units: no module changed since the last emission
+  units lowered: 0
+e9.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== c1 a chain over the same stores: a new export by the record, then an edit that needs the whole
+c1a/stat rc=0 5.61 G 1.7 s | units: support.util changed since the last emission, and no other unit is lowered again
+c1b/cont rc=0 35.57 G 10.3 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+c1.full/full rc=0 | 
+  c1b: same as from nothing: 460 units and the entry
+== c2 on from there: a second new export, whose body calls the first
+c2a/cont rc=0 5.62 G 1.5 s | units: support.util changed since the last emission, and no other unit is lowered again
+c2.full/full rc=0 | 
+  c2a: same as from nothing: 460 units and the entry
+== c3 on from there: a leaf comes to call the first export (tools/fmt)
+75:import support.util.{
+c3a/cont rc=0 10.92 G 2.9 s | units: tools.fmt changed since the last emission, and no other unit is lowered again
+c3.full/full rc=0 | 
+  c3a: same as from nothing: 460 units and the entry
+== c4 back at the base sources over the same stores
+c4/cont rc=0 22.53 G 6.1 s | units: support.util, tools.fmt changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gat
+  back at the base keys
+ 14:50:42 up 68 days, 14:39,  7 users,  load average: 10.17, 11.97, 15.13

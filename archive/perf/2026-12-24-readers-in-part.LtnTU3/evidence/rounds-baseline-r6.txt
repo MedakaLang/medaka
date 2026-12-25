@@ -1,0 +1,14 @@
+warm/warm rc=0 | 
+== v1 the body of an exported value no other module names (fallthroughExternDecl)
+v1/stat rc=0 47.90 G 13.6 s | 
+  units lowered: 6
+== v2 the body of an exported value five modules name (testFileSuffix)
+v2/stat rc=0 48.37 G 13.4 s | 
+  units lowered: 5
+== v3 a new exported value with a signature
+v3/stat rc=0 5.60 G 1.6 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== v4 a value's body stops being a value (a call)
+v4/stat rc=0 48.37 G 12.6 s | 
+  units lowered: 5
+ 15:12:54 up 68 days, 15:01,  7 users,  load average: 9.84, 8.39, 10.05
