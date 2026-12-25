@@ -990,7 +990,11 @@ the same way. `ρ` is unified with the head of an instance `I` when
 5. the commit binds no variable of the type of a member of the group. `ρ` is then a
    predicate of the member's scheme, which a use can answer with a predicate in its own
    scope (`test/dict_fixtures/determine-prerequisite-quantified.mdk`). Where the member
-   does not generalize, `ρ` is determined once every group of its module has closed.
+   does not generalize, `ρ` is determined once every group of its module has closed. A
+   variable that some member's type lacks and that no goal joins to that type (§4.1 G5)
+   has no use to answer for it, so the group owns it here as it does in a posed goal
+   (`test/dict_fixtures/determine-prerequisite-partner-variable.mdk`,
+   `test/dict_fixtures/determine-prerequisite-partner-ambiguous.mdk`).
 
 The posed goals are then swept again, since the commit can leave one of them a single
 candidate. With `impl Cv a a` and `impl Conv k a b requires Cv a b`, the goal
@@ -1059,7 +1063,12 @@ the call with `T-AMBIGUOUS-INSTANCE`
 `test/dict_fixtures/undetermined-constrained-head-counts.mdk`), unless one of
 them matches the goal as it stands and is ⊑ every other: min⊑ selects it, and no
 binding of the goal's variables can make another instance more specific
-(`test/dict_fixtures/undetermined-comparable-overlap-min.mdk`). The candidates
+(`test/dict_fixtures/undetermined-comparable-overlap-min.mdk`). The instance a verdict
+reaches is the evidence of the goal, and is held to the goal's rows and authorities,
+whether a call, a method's own occurrence or a prerequisite posed it
+(`test/dict_fixtures/undetermined-overlap-min-evidence.mdk`,
+`test/dict_fixtures/undetermined-overlap-no-min-method.mdk`,
+`test/effect_param_fixtures/verdict_settled_goal_reject.mdk`). The candidates
 counted are those joint consistency keeps; when a sibling refutes every one, the
 goals have no type that satisfies them together, and the goal is counted by its
 candidates alone (`verdictCandidates`). `c (Box s)`, with `S` answered only at

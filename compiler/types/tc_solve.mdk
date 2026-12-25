@@ -1678,8 +1678,12 @@ determinePrerequisite mctx rigidIds windows ends o =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let ids = dedupI (flatMap monoUnboundIds args)
   let held = withDeclaredVars mctx rigidIds args
-  let settles cand =
-    siblingsStayReachable mctx held windows ids (snd cand) && ends ()
+  -- PERF: [ends] walks the whole context below the goal, and each prerequisite of one
+  -- deep type asks.  An instance the goal takes as it stands binds nothing to weigh.
+  let settles (_, subst) =
+    let bound = filterList (i => isSome (lookupAssocI i subst)) ids
+    isEmptyL bound
+      || siblingsStayReachable mctx held windows bound subst && ends ()
   not (posedByLocalUses mctx.mcGraph ids)
     && commitSoleCandidate
       mctx
@@ -1692,7 +1696,7 @@ determinePrerequisite mctx rigidIds windows ends o =
           [cand] if settles cand => [cand]
           _ => [])
 
--- Whether every goal of [windows] on a variable of [ids] that [subst] binds has an
+-- Whether every goal of [windows] on a variable of [bound], those [subst] binds, has an
 -- instance, or a predicate in scope, it can still become.
 siblingsStayReachable : ModuleCtx ->
   OrdMap Unit ->
@@ -1700,9 +1704,8 @@ siblingsStayReachable : ModuleCtx ->
   List Int ->
   List (Int, Mono) ->
   Bool
-siblingsStayReachable mctx rigidIds windows ids subst =
+siblingsStayReachable mctx rigidIds windows bound subst =
   let scratch = Ref subst
-  let bound = filterList (i => isSome (lookupAssocI i subst)) ids
   let reachable s =
     let after = map (cohApply scratch) (uOblArgs mctx.mcGraph s)
     isNonEmptyL
@@ -1773,8 +1776,9 @@ vectorUnifies mctx held args vector scratch =
   listLen vector == listLen args
     && cohOverlapGo scratch (rigidSigPairs mctx.mcGraph held (zip args vector))
 
--- Files a commit's instance under the variable heading the committed goal, the
--- one `determinedGoalInstance` reads when selection by head finds nothing.
+-- Files the instance a commit or a verdict gave a goal under the variable heading the
+-- goal, the one `determinedGoalInstance` reads when selection by head finds nothing.
+export
 fileDeterminedRow : ModuleCtx -> ImplRow -> List Mono -> Unit
 fileDeterminedRow _mctx _ [] = ()
 fileDeterminedRow mctx row (first :: rest) = match normalize first

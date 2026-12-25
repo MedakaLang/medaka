@@ -5491,6 +5491,50 @@ table = [
     codes = [],
   },
   Row {
+    entry = "determine-prerequisite-partner-variable.mdk",
+    label =
+      "§3 \"Through a prerequisite\", clause 5: a group owns the variable of a prerequisite that some member's type lacks",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "option nm\noption nm\nlist 4\n5\n",
+    codes = [],
+  },
+  Row {
+    entry = "determine-prerequisite-partner-ambiguous.mdk",
+    label =
+      "§3 \"Through a prerequisite\", clause 5: a prerequisite on a variable some member's type lacks is ambiguous under two instances",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "undetermined-overlap-min-evidence.mdk",
+    label =
+      "§3: the ⊑-minimum a verdict reaches is the evidence of a method's own goal and of a prerequisite",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "same\nsame\nsame\nany\n",
+    codes = [],
+  },
+  Row {
+    entry = "undetermined-overlap-no-min-method.mdk",
+    label =
+      "§3: a method's own goal over variables with no ⊑-minimum is ambiguous",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
     entry = "determine-prerequisite-ambiguous.mdk",
     label =
       "§3 \"Through a prerequisite\", clause 1: a prerequisite two instances unify with is ambiguous, and is not reported as having none",
@@ -7301,7 +7345,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 650
+tableRows = 654
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
