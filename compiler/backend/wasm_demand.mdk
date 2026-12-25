@@ -1122,6 +1122,7 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
       ]
       || isNonEmptyL hostKeys
       || isNonEmptyL js
+      || any bindCallsMethod groups
   let roots = need emptyHelpers "ioRuntimeLines"
   let roots =
     if refMode then sourceRoots source str clos hostKeys js roots else roots
