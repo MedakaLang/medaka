@@ -1,5 +1,5 @@
 # META
-source_lines=1073
+source_lines=1074
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted comment-preserving formatter — `formatParsed`, the driver over
@@ -480,11 +480,12 @@ takeGroupFor idx ((i, cs) :: rest) =
   if i == idx then (cs, rest) else ([], (i, cs) :: rest)
 
 -- Render each comment in `cs` as its own line, indented to match `ln`'s own
--- leading whitespace.
+-- leading whitespace, or to the fields' when `ln` closes them.
 standaloneLinesFor : String -> List Comment -> List String
 standaloneLinesFor ln cs =
   let ind = leadingSpaces ln
-  map (c => ind ++ commentText c) cs
+  let inside = if stringSlice 0 1 (trimLeft ln) == "}" then "  " else ""
+  map (c => ind ++ inside ++ commentText c) cs
 
 leadingSpaceCount : String -> Int
 leadingSpaceCount s = leadingSpaceCountGo (stringToChars s) 0 (stringLength s)
@@ -1192,7 +1193,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "takeGroupFor" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "takeGroupFor" ((PVar "idx") (PCons (PTuple (PVar "i") (PVar "cs")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "i") (EVar "idx")) (ETuple (EVar "cs") (EVar "rest")) (ETuple (EListLit) (EBinOp "::" (ETuple (EVar "i") (EVar "cs")) (EVar "rest")))))
 (DTypeSig false "standaloneLinesFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "standaloneLinesFor" ((PVar "ln") (PVar "cs")) (EBlock (DoLet false false (PVar "ind") (EApp (EVar "leadingSpaces") (EVar "ln"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EBinOp "++" (EVar "ind") (EApp (EVar "commentText") (EVar "c"))))) (EVar "cs")))))
+(DFunDef false "standaloneLinesFor" ((PVar "ln") (PVar "cs")) (EBlock (DoLet false false (PVar "ind") (EApp (EVar "leadingSpaces") (EVar "ln"))) (DoLet false false (PVar "inside") (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EApp (EVar "trimLeft") (EVar "ln"))) (ELit (LString "}"))) (ELit (LString "  ")) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EBinOp "++" (EBinOp "++" (EVar "ind") (EVar "inside")) (EApp (EVar "commentText") (EVar "c"))))) (EVar "cs")))))
 (DTypeSig false "leadingSpaceCount" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "leadingSpaceCount" ((PVar "s")) (EApp (EApp (EApp (EVar "leadingSpaceCountGo") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))))
 (DTypeSig false "leadingSpaceCountGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -1424,7 +1425,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "takeGroupFor" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "takeGroupFor" ((PVar "idx") (PCons (PTuple (PVar "i") (PVar "cs")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "i") (EVar "idx")) (ETuple (EVar "cs") (EVar "rest")) (ETuple (EListLit) (EBinOp "::" (ETuple (EVar "i") (EVar "cs")) (EVar "rest")))))
 (DTypeSig false "standaloneLinesFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "standaloneLinesFor" ((PVar "ln") (PVar "cs")) (EBlock (DoLet false false (PVar "ind") (EApp (EVar "leadingSpaces") (EVar "ln"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EBinOp "++" (EVar "ind") (EApp (EVar "commentText") (EVar "c"))))) (EVar "cs")))))
+(DFunDef false "standaloneLinesFor" ((PVar "ln") (PVar "cs")) (EBlock (DoLet false false (PVar "ind") (EApp (EVar "leadingSpaces") (EVar "ln"))) (DoLet false false (PVar "inside") (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EApp (EVar "trimLeft") (EVar "ln"))) (ELit (LString "}"))) (ELit (LString "  ")) (ELit (LString "")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EBinOp "++" (EBinOp "++" (EVar "ind") (EVar "inside")) (EApp (EVar "commentText") (EVar "c"))))) (EVar "cs")))))
 (DTypeSig false "leadingSpaceCount" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "leadingSpaceCount" ((PVar "s")) (EApp (EApp (EApp (EVar "leadingSpaceCountGo") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))))
 (DTypeSig false "leadingSpaceCountGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))

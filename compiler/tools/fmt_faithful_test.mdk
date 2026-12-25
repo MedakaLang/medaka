@@ -9,42 +9,58 @@ moved : String -> String -> String -> Bool -> (String, Expectation)
 moved about source formatted kept =
   (about, expectEqual kept (commentsKept source formatted))
 
-test "a comment is kept beside the code it was written beside" = expectEach [
-  moved "spacing alone" "f = 1 -- why\n" "f = 1  -- why\n" True,
-  moved
-    "a new line around it"
-    "f x = g x -- why\n"
-    "f x =\n  g x  -- why\n"
-    True,
-  moved
-    "another token before it"
-    "f = 1 {- a -} + 2\n"
-    "f = 1 + {- a -} 2\n"
-    False,
-  moved
-    "one of two like tokens"
-    "f = x {- a -} + x + x\n"
-    "f = x + x {- a -} + x\n"
-    False,
-  moved "a comment lost" "f = 1 -- why\n" "f = 1\n" False,
-  moved "a comment twice" "f = 1 -- why\n" "f = 1 -- why -- why\n" False,
-  moved
-    "alone above another line"
-    "f =\n  -- why\n  g x\n"
-    "f =\n  g\n    -- why\n    x\n"
-    False,
-  moved "alone below its declaration" "f = 1 -- why\n" "f = 1\n-- why\n" False,
-  moved
-    "into an argument's brackets"
-    "f = g {- a -} (1 + 2)\n"
-    "f = g ({- a -} 1 + 2)\n"
-    False,
-  moved
-    "a comma and brackets the formatter adds"
-    "f = [\n  a -- why\n]\n"
-    "f = [\n  a,  -- why\n]\n"
-    True,
-]
+test "a comment is kept beside the code it was written beside" = expectEach
+  [
+    moved "spacing alone" "f = 1 -- why\n" "f = 1  -- why\n" True,
+    moved
+      "a new line around it"
+      "f x = g x -- why\n"
+      "f x =\n  g x  -- why\n"
+      True,
+    moved
+      "another token before it"
+      "f = 1 {- a -} + 2\n"
+      "f = 1 + {- a -} 2\n"
+      False,
+    moved
+      "one of two like tokens"
+      "f = x {- a -} + x + x\n"
+      "f = x + x {- a -} + x\n"
+      False,
+    moved "a comment lost" "f = 1 -- why\n" "f = 1\n" False,
+    moved "a comment twice" "f = 1 -- why\n" "f = 1 -- why -- why\n" False,
+    moved
+      "alone above another line"
+      "f =\n  -- why\n  g x\n"
+      "f =\n  g\n    -- why\n    x\n"
+      False,
+    moved
+      "alone below its declaration"
+      "f = 1 -- why\n"
+      "f = 1\n-- why\n"
+      False,
+    moved
+      "into an argument's brackets"
+      "f = g {- a -} (1 + 2)\n"
+      "f = g ({- a -} 1 + 2)\n"
+      False,
+    -- `()` is code, so a comment before it is not one that ends the declaration.
+    moved
+      "before a final unit"
+      "f x =\n  g x\n  -- why\n  ()\n"
+      "f x =\n  g x\n  -- why\n  ()\n"
+      True,
+    moved
+      "from before a unit to after it"
+      "f = g {- a -} ()\n"
+      "f = g () {- a -}\n"
+      False,
+    moved
+      "a comma and brackets the formatter adds"
+      "f = [\n  a -- why\n]\n"
+      "f = [\n  a,  -- why\n]\n"
+      True,
+  ]
 
 -- Whether [formatted] has the declarations of [source].
 reads : Bool -> String -> String -> Expectation
@@ -62,6 +78,17 @@ test "a program is the same when only its layout differs" = expectEach [
   (
     "brackets that group",
     reads False "f = a - (b - c)\n" "f = a - b - c\n",
+  ),
+  (
+    "a parameter's kind",
+    reads False "data P (f : Type -> Type) = P\n" "data P f = P\n",
+  ),
+  (
+    "a parameter's kind written twice alike",
+    reads
+      True
+      "data P (f : Type -> Type) = P\n"
+      "data P (f : Type -> Type) =\n  P\n",
   ),
   ("text that does not parse", reads False "f = 1\n" "f = (\n"),
 ]

@@ -1,7 +1,7 @@
 -- compiler/tools/fmt_faithful.mdk — whether formatted text still says what its source
 -- says: the same declarations, with every comment beside the code it was beside.
 
-import frontend.ast.{Decl}
+import frontend.ast.{Decl(..), KindAnn, bareDecl, kindAnnSource}
 import frontend.lexer.{
   Comment, Token(..), collectComments, commentCol, commentLine, commentText,
   tokenToString, tokenizeWithOffsetPairs
@@ -10,7 +10,7 @@ import frontend.parser.{parseResultPairs}
 import char.{isSpace}
 import hash_map as HM
 import ir.sexp.{programToSexp}
-import list.{zip}
+import list.{reverse, zip}
 import string.{trim}
 import support.source_index.{SourceIndex, indexSource, sourcePositionToOffset}
 
@@ -20,13 +20,33 @@ sameProgram : List Decl -> String -> Bool
 sameProgram decls text =
   let (toks, pairs) = tokenizeWithOffsetPairs text
   match parseResultPairs text toks pairs
-    Ok again => programToSexp again == programToSexp decls
+    Ok again =>
+      programToSexp again == programToSexp decls
+        && map kindsOf again == map kindsOf decls
     Err _ => False
 
 -- Are two declarations one, places aside?
 export
 sameDecl : Decl -> Decl -> Bool
-sameDecl a b = programToSexp [a] == programToSexp [b]
+sameDecl a b = programToSexp [a] == programToSexp [b] && kindsOf a == kindsOf b
+
+-- The kinds a declaration writes for its parameters and its constructors' own type
+-- variables, which `programToSexp` leaves out.
+kindsOf : Decl -> List String
+kindsOf d = match bareDecl d
+  DData { dataParamKinds, dataCtorBinders, ... } =>
+    map paramKind dataParamKinds ++ flatMap (map binderKind) dataCtorBinders
+  DNewtype { newtypeParamKinds, newtypeCtorBinders, ... } =>
+    map paramKind newtypeParamKinds ++ map binderKind newtypeCtorBinders
+  DTypeAlias { tyAliasParamKinds, ... } => map paramKind tyAliasParamKinds
+  DInterface { typaramKinds, ... } => map paramKind typaramKinds
+  _ => []
+
+paramKind : Option KindAnn -> String
+paramKind kind = option "" kindAnnSource kind
+
+binderKind : (String, KindAnn) -> String
+binderKind (name, kind) = "\{name} : \{kindAnnSource kind}"
 
 -- A code token as a comment's neighbour: the token, and how many equal to it come before
 -- it, so that one of two like tokens is told from the other.
@@ -89,8 +109,7 @@ placedComments : String -> List Placed
 placedComments source =
   let index = indexSource source
   let (toks, pairs) = tokenizeWithOffsetPairs source
-  let isCode (tok, _) = not (isPunctuation tok)
-  let code = numbered (filter isCode (zip toks pairs))
+  let code = numbered (codeTokens (zip toks pairs))
   placeAll source Edge Edge code (map (located index) (collectComments source))
 
 -- A comment with the offsets of its line and of its own start.
@@ -99,6 +118,16 @@ located index c =
   let offsetOf col =
     optionOr 0 (sourcePositionToOffset index (commentLine c) col)
   (offsetOf 0, offsetOf (commentCol c), commentText c)
+
+-- The tokens a comment can stand beside.  `()` is a value, so its brackets count.
+codeTokens : List (Token, (Int, Int)) -> List (Token, (Int, Int))
+codeTokens toks0 = go toks0 []
+  where
+    go ((TLParen, p) :: (TRParen, q) :: rest) acc =
+      go rest ((TRParen, q) :: (TLParen, p) :: acc)
+    go (tok :: rest) acc =
+      go rest (if isPunctuation (fst tok) then acc else tok :: acc)
+    go [] acc = reverse acc
 
 -- Tokens the formatter adds, drops and moves.
 isPunctuation : Token -> Bool

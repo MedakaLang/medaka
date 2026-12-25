@@ -66,6 +66,7 @@ import frontend.ast.{
   LetBind(..),
   Expr(..),
   UseMember(..),
+  useMemberLoc,
   UsePath(..),
   PropParam(..),
   MethodDefault(..),
@@ -1503,7 +1504,8 @@ printExprRaw _ (e@(ELetGroup bindings body)) = match letBlockPieces e
 printExprRaw _ (EIf c t e) = printIf c t e
 printExprRaw _ (EBinOp op l r rf) = printBinOp (EBinOp op l r rf)
 printExprRaw _ (EUnOp op e _) =
-  if op == "-" && startsWithMinus e || op == "!" && isTightDerefArg e then
+  -- `f !-1` reads as a subtraction from `f`.
+  if startsWithMinus e || op == "!" && isTightDerefArg e then
     Cat (text op) (Cat (text "(") (Cat (printExpr precUnary e) (text ")")))
   else
     Cat (text op) (printExpr precUnary e)
@@ -1537,9 +1539,7 @@ printExprRaw loc (ESetLit n es) =
 printExprRaw loc (ETuple es) =
   delimitedPieces "(" ")" (literalForced loc) (map exprPiece es)
 printExprRaw _ (EIndex e i) =
-  Cat
-    (printExpr precPostfix e)
-    (Cat (text "[") (Cat (printExpr precTop i) (text "]")))
+  Cat (indexedDoc e) (Cat (text "[") (Cat (printExpr precTop i) (text "]")))
 printExprRaw _ (EMatch sc arms) = match ifLetParts (EMatch sc arms)
   Some parts => bracketedWhenBroken (ifLetDoc parts)
   None => printMatch sc arms
@@ -1611,6 +1611,23 @@ printExprRaw _ (ELoc l e) = printExprRaw (Some l) e
 -- Desugar's `do` marker: a native property body is printed after desugaring,
 -- so the marker is met here and prints as the lowered expression it wraps.
 printExprRaw loc (EDoOrigin _ e) = printExprRaw loc e
+
+-- What an index follows.  A `[` right after a `}` opens a list, not an index.
+indexedDoc : Expr -> Doc
+indexedDoc e =
+  if endsWithBrace e then
+    Cat (text "(") (Cat (printExpr precTop e) (text ")"))
+  else
+    printExpr precPostfix e
+
+endsWithBrace : Expr -> Bool
+endsWithBrace e = match stripLocE e
+  ERecordCreate _ _ _ => True
+  ERecordUpdate _ _ _ => True
+  EVariantUpdate _ _ _ _ => True
+  EMapLit _ _ => True
+  ESetLit _ _ => True
+  _ => False
 
 -- The base of an update is read as a brace item is (`setElemPiece`), except that an
 -- annotation needs no parentheses, and `|` follows it on its last line.
@@ -2650,16 +2667,21 @@ clausePiece name (FunClause pats rhs) = match clauseSpan (FunClause pats rhs)
 printUsePath : UsePath -> Bool -> Doc
 printUsePath (UseName names) _ = text (joinWith "." names)
 printUsePath (UseGroup names members) forced =
-  let items = map useMemberDoc members
+  let pieces = map (m => pieceAt (useMemberLoc m) (_ => useMemberDoc m)) members
+  -- The list's closing brace is on the declaration's last line.
+  let close = fst !declBoundRef - 1
   let body =
-    if forced then
-      delimitedPieces "{" "}" True (map (d => Piece 0 0 0 0 (_ => d)) items)
+    if forced || anyCommented pieces then
+      withinBrackets close (_ => delimitedPieces "{" "}" forced pieces)
     else
-      filledDocs "{" "}" items
+      filledDocs "{" "}" (map useMemberDoc members)
   Cat (text (joinWith "." names)) (Cat (text ".") body)
 printUsePath (UseWild names) _ = Cat (text (joinWith "." names)) (text ".*")
 printUsePath (UseAlias names alias) _ =
   Cat (text (joinWith "." names)) (Cat (text " as ") (text alias))
+
+pieceAt : Loc -> (Unit -> Doc) -> Piece
+pieceAt (Loc _ s sc en ec) doc = Piece s sc en ec doc
 
 useMemberDoc : UseMember -> Doc
 useMemberDoc (UseMember n allCtors _ alias) =
