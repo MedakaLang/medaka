@@ -875,12 +875,26 @@ part that is text with no type of its own (a literal, an append, a plain
 each by the text it shows. A part that has a type already (`one` for
 `one : String @"cfg/*"`), or none yet (a parameter no annotation types, a
 method's result), keeps it, and the value's type then meets the declared one as
-any value's does. The type a new value is written against is a signature's
-result, an annotation, a field's type, the parameter it is passed to, and the
-type of the `if`, `match`, `let` or block it ends. A value that exists already
-is judged by the type it has: `let xs = ["cfg/a"]` followed by `takes xs`
-passes a `List String`, and a function's result (`singleton "cfg/a"`,
-`xs ++ ["cfg/a"]`) is the function's, so each is the whole domain at a bound.
+any value's does. Only a part that builds a value itself is read against its
+slot; a lambda is read as it is anywhere, so `[p => len p, plainLen]` is a list
+of `String -> Int` that meets `List (String @"cfg/*" -> Int)`, and a lambda
+that returns a literal (`[_ => "cfg/a"]` at `List (Int -> String @"cfg/*")`)
+returns a plain `String`. Where the bound of a slot is still being inferred
+(`pairUp one ["etc/x"]` for `pairUp : a -> List a -> List a`), a literal adds
+its text to it, as a literal passed directly does.
+
+The type a new value is written against is a signature's result, an
+annotation, a field's type, the parameter it is passed to, and the type of the
+`if`, `match`, `let` or block it ends. A value that exists already is judged by
+the type it has: `let xs = ["cfg/a"]` followed by `takes xs` passes a
+`List String`, and a function's result (`singleton "cfg/a"`, `xs ++ ["cfg/a"]`,
+`Ref ["cfg/a"]`) is the function's, so each is the whole domain at a bound. The
+same holds where the slot is not written at the value: a record literal whose
+field has the record's type parameter (`Rec { x = "cfg/a" }` at
+`Rec (String @"cfg/*")`), a constructor applied to fewer arguments than it
+takes, a part under a type-constructor variable (`Hk ["cfg/a"] "cfg/b"` at
+`Hk List (String @"cfg/*")`), and a value passed by `|>`. Name the bounded
+value first (`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
 
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to

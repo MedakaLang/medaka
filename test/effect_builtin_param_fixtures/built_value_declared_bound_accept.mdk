@@ -94,5 +94,23 @@ viaOpt () =
   let pass = x => takeOpt (Some x)
   pass "cfg/a"
 
+-- A part that builds nothing is read as it is anywhere, so a lambda beside a
+-- named function joins at the function's type, and the list of functions then
+-- meets the declared one.
+plainLen : String -> Int
+plainLen s = stringLength s
+
+handlers : List (String @FileRead "cfg/*" -> Int)
+handlers = [p => stringLength p, plainLen, _ => 0]
+
+shows : List (String @FileRead "cfg/*" -> String)
+shows = [display, p => "\{p}"]
+
+optional : List (Option (String @FileRead "cfg/*" -> Int))
+optional = [Some (_ => 1), Some plainLen]
+
+named : List (String, String @FileRead "cfg/*" -> Int)
+named = [("len", p => stringLength p), ("plain", plainLen)]
+
 main : <Stdout> Unit
 main = println (arguments True + length hosts + length (consed []))

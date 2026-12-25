@@ -1826,7 +1826,7 @@ inferExpected env (EBinOp "::" h t (OpPlace decl ev)) expected =
   let list = TApp (tconBuiltin "List") elem
   if builtAt env list expected then
     let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
-    let ht = partInto env h elem (inferExpected env h elem)
+    let ht = inferPart env h elem
     let tt = inferExpected env t list
     binopOf env ev "::" h t dref ht tt
   else
@@ -1884,8 +1884,7 @@ inferTupleAt env es slots =
 
 checkedEach : TcEnv -> List Expr -> List Mono -> List (Option Loc, Mono)
 checkedEach env (e :: es) (slot :: slots) =
-  let value = partInto env e slot (inferExpected env e slot)
-  (exprLoc e, value) :: checkedEach env es slots
+  (exprLoc e, inferPart env e slot) :: checkedEach env es slots
 checkedEach _env _ _ = []
 
 -- A part that shows text and has no type for it (a literal, an append) is held
@@ -1893,6 +1892,16 @@ checkedEach _env _ _ = []
 -- type.  A part that has a type already, or none yet, keeps it, and the new
 -- value's type flows into the declared one as it does when the parts are read
 -- first.
+-- A part of a new value at its slot.  Only a part that builds a value itself is
+-- read against the slot, which gives its own parts theirs; any other part is
+-- read as it is anywhere (a lambda's parameters stay its own to infer, so a
+-- lambda beside a named function still joins at the function's type).
+inferPart : TcEnv -> Expr -> Mono -> Mono
+inferPart env e slot =
+  let actual =
+    if endsIn buildsValue e then inferExpected env e slot else infer env e
+  partInto env e slot actual
+
 partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 partInto env e slot actual = match normalize actual
   TQual _ _ | TVar _ => actual
@@ -1961,8 +1970,8 @@ builtArgument : TcEnv ->
 builtArgument env built expected (appSoFar, ft) x =
   let dom = funDomain env.teDyn.dcModule (normalize ft)
   let xt = match parameterSlot dom built expected
-    Some slot => partInto env x slot (inferExpected env x slot)
-    None => argumentAgainst env x dom
+    Some slot if isNone (lamUnderLoc x) => inferPart env x slot
+    _ => argumentAgainst env x dom
   (EApp appSoFar x, inferCall env appSoFar x ft xt)
 
 -- The type [expected] gives a constructor's parameter [dom], when [dom] is
