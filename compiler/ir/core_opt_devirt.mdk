@@ -15,8 +15,11 @@ import ir.core_ir.{
 }
 import ir.core_walk.{rewriteProgram}
 import list.{reverse}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omMapValues}
-import support.util.{dedupBy}
+import map.{values}
+import support.ordmap.{
+  OrdMap, omEmpty, omHasKey, omInsert, omLookup, omMapValues
+}
+import support.util.{dedupBy, lenKey}
 -- Core IR devirtualization of a method with one implementation, as GHC resolves
 -- a class method whose instance is known.  A method occurrence whose evidence is a
 -- runtime dictionary (a given, a forwarded given or a projection out of one)
@@ -40,12 +43,10 @@ import support.util.{dedupBy}
 export
 directSoleImpl : List CImplEntry -> CProgram -> CProgram
 directSoleImpl declared (prog@(CProgram _ _ _ impls _ _)) =
-  rewriteProgram
-    (devirtSite (entriesByMethod declared) (entriesByMethod impls))
-    prog
+  rewriteProgram (devirtSite (soleEntries declared) (soleEntries impls)) prog
 
-devirtSite : OrdMap (List CImplEntry) ->
-  OrdMap (List CImplEntry) ->
+devirtSite : OrdMap (Option CImplEntry) ->
+  OrdMap (Option CImplEntry) ->
   CExpr ->
   CExpr
 devirtSite declared kept (CMethod name ev)
@@ -57,28 +58,44 @@ devirtSite _ _ e = e
 
 -- The instance key of the one entry [ev] can reach, when it needs nothing from a
 -- dictionary.
-soleEntry : OrdMap (List CImplEntry) ->
+soleEntry : OrdMap (Option CImplEntry) ->
   String ->
   MethodEvidence ->
   Option String
-soleEntry table name ev =
-  match (narrowedEntries
-    (optionOr [] (omLookup name table))
-    ev.meIface
-    ev.meArity)
-    [ent] =>
-      if leadingDictParams (fst (entryParts ent)) <= 0 then
-        Some (entryKey ent)
-      else
-        None
-    _ => None
+soleEntry table name ev = do
+  found <- omLookup (siteKey name ev.meIface ev.meArity) table
+  ent <- found
+  if leadingDictParams (fst (entryParts ent)) <= 0 then
+    Some (entryKey ent)
+  else
+    None
 
--- The entries a site of interface [iface] (`""`: any) at [arity] can reach.
-narrowedEntries : List CImplEntry -> String -> Int -> List CImplEntry
-narrowedEntries entries iface arity =
-  filter
-    (ent => entryDeclaredArity ent == arity)
-    (filter (ent => iface == "" || entryIface ent == iface) entries)
+-- What a site of method [name] at interface [iface] (`""`: any) and [arity] can
+-- reach is keyed by.
+siteKey : String -> String -> Int -> String
+siteKey name iface arity = "\{lenKey name}\{lenKey iface}\{intToString arity}"
+
+-- For each kind of site, the one entry it can reach, `None` for more than one.
+soleEntries : List CImplEntry -> OrdMap (Option CImplEntry)
+soleEntries impls =
+  fold
+    (acc ents => fold noteEntry acc ents)
+    omEmpty
+    (values (entriesByMethod impls))
+
+noteEntry : OrdMap (Option CImplEntry) ->
+  CImplEntry ->
+  OrdMap (Option CImplEntry)
+noteEntry acc ent =
+  let name = entryMethod ent
+  let arity = entryDeclaredArity ent
+  let note key m = omInsert key (if omHasKey key m then None else Some ent) m
+  let named =
+    if entryIface ent == "" then
+      acc
+    else
+      note (siteKey name (entryIface ent) arity) acc
+  note (siteKey name "" arity) named
 
 -- Each method's entries in program order, with literal duplicates (the same
 -- tag, key and interface reached by more than one re-export) collapsed to their

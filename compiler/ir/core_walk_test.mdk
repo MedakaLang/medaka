@@ -41,6 +41,7 @@ import ir.core_walk.{
   bindPats,
   clauseBody,
   foldExpr,
+  freeNames,
   nodeCount,
   patBinders,
   patBinderIds,
@@ -574,3 +575,21 @@ test "a block statement binder is renamed for the statements after it" =
       (CBlock [CSExpr (v "k"), CSLet False (pv "k2") (v "k"), CSExpr (v "k2")]))
     (renamedK
       (CBlock [CSExpr (v "k"), CSLet False (pv "k") (v "k"), CSExpr (v "k")]))
+
+test "freeNames lists the reads no binder of the term binds, the last first" =
+  let read x = CVar x AGlobal
+  let var x = PVar x noDeclLoc noBinderId
+  expectAll
+    [
+      expectEqual
+        ["y", "x", "x"]
+        (freeNames
+          []
+          (CTuple [read "x", read "x", CLam [var "x"] (read "x"), read "y"])),
+      expectEqual ["y"] (freeNames ["x"] (CTuple [read "x", read "y"])),
+      -- The right-hand side of a plain `let` is outside the binder's scope.
+      expectEqual
+        ["x"]
+        (freeNames [] (CLet False (var "x") (read "x") (read "x"))),
+      expectEqual [] (freeNames [] (CLet True (var "x") (read "x") (read "x"))),
+    ]

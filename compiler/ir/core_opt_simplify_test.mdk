@@ -1,9 +1,9 @@
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNotEqual, expectTrue}
 import types.runtime_types.{BinderTypeTable}
 import frontend.ast.{
   TyConOrigin(..), Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc
 }
-import ir.constructor_facts.{planConstructors}
+import ir.constructor_facts.{ConstructorFacts, planConstructors}
 import ir.core_ir.{
   CArm(..),
   CExpr(..),
@@ -18,9 +18,16 @@ import ir.core_ir.{
   noDeclFacts,
 }
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_held.{newStore}
 import ir.core_opt_simplify.{
-  SimplifyFacts(..), coreOtherwise, simplifyExpr, simplifyProgram
+  SimplifyFacts(..),
+  coreOtherwise,
+  placeLambdas,
+  simplifyBody,
+  simplifyExpr,
+  simplifyProgram,
 }
+import list.{take}
 import ir.core_opt_unfold.{inlineTrivialCalls}
 import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
 import support.ordmap.{omEmpty}
@@ -345,32 +352,32 @@ simplified e = sexpOf (simplifyExpr testFacts omEmpty e)
 
 -- Facts over a program that declares `Some`, `None`, `Pair` and `Lo`/`Mid`/`Hi`.
 testFacts : SimplifyFacts
-testFacts =
-  SimplifyFacts
-    None
-    (planConstructors
-      (CProgram
-        []
-        [
-          ("Some", 1),
-          ("None", 0),
-          ("Pair", 2),
-          ("Lo", 0),
-          ("Mid", 0),
-          ("Hi", 0),
-        ]
-        [
-          ("Some", "Option"),
-          ("None", "Option"),
-          ("Pair", "Pair"),
-          ("Lo", "Band"),
-          ("Mid", "Band"),
-          ("Hi", "Band"),
-        ]
-        []
-        []
-        noDeclFacts))
-    omEmpty
+testFacts = SimplifyFacts None testCtors omEmpty (newStore testCtors)
+
+testCtors : ConstructorFacts
+testCtors =
+  planConstructors
+    (CProgram
+      []
+      [
+        ("Some", 1),
+        ("None", 0),
+        ("Pair", 2),
+        ("Lo", 0),
+        ("Mid", 0),
+        ("Hi", 0),
+      ]
+      [
+        ("Some", "Option"),
+        ("None", "Option"),
+        ("Pair", "Pair"),
+        ("Lo", "Band"),
+        ("Mid", "Band"),
+        ("Hi", "Band"),
+      ]
+      []
+      []
+      noDeclFacts)
 
 test "R1: a read under a rebinding of the name is another variable" =
   expectEqual
@@ -1604,3 +1611,135 @@ main = match f (B 5)
   B n => 0 - n
   C => 0
 """)
+
+-- ── R6 over a block of many lambdas ───────────────────────────────────────
+
+lamOf : String -> CExpr -> CExpr
+lamOf x body = CLam [pvar x] body
+
+letStmt : String -> CExpr -> CStmt
+letStmt x rhs = CSLet False (pvar x) rhs
+
+int : Int -> CExpr
+int n = CLit (LInt n)
+
+-- Four lambda `let`s and [last]: enough of them for `placeLambdas`.
+fourLambdas : CExpr -> List CStmt
+fourLambdas last = [
+  letStmt "f0" (lamOf "x" (CTuple [name "x", name "m"])),
+  letStmt "f1" (lamOf "x" (CTuple [name "x", int 1])),
+  letStmt "f2" (lamOf "x" (CTuple [name "x", int 2])),
+  letStmt "f3" (lamOf "x" (CTuple [name "x", int 3])),
+  CSExpr last,
+]
+
+apply1 : String -> String -> CExpr
+apply1 f x = mkApp (name f) [name x]
+
+pairBlock : String -> CExpr -> CExpr
+pairBlock x y = CBlock [CSExpr (CTuple [name x, y])]
+
+test "R6: many lambdas of one block are placed at their one read each" =
+  expectEqual
+    (sexpOf
+      (CBlock [
+        letStmt "f3" (lamOf "x" (CTuple [name "x", int 3])),
+        CSExpr
+          (CTuple [
+            pairBlock "a" (name "m"),
+            lamOf "z" (pairBlock "z" (int 1)),
+            lamOf "x" (CTuple [name "x", int 2]),
+            apply1 "f3" "a",
+            apply1 "f3" "b",
+          ]),
+      ]))
+    (simplified
+      (CBlock
+        (fourLambdas
+          (CTuple [
+            apply1 "f0" "a",
+            lamOf "z" (apply1 "f1" "z"),
+            name "f2",
+            apply1 "f3" "a",
+            apply1 "f3" "b",
+          ]))))
+
+test "R6: a lambda of a large block whose read a binder captures keeps its let" =
+  expectEqual
+    (sexpOf
+      (CBlock [
+        letStmt "f0" (lamOf "x" (CTuple [name "x", name "m"])),
+        CSExpr
+          (CTuple [
+            lamOf "m" (apply1 "f0" "m"),
+            pairBlock "a" (int 1),
+            pairBlock "a" (int 2),
+            pairBlock "a" (int 3),
+          ]),
+      ]))
+    (simplified
+      (CBlock
+        (fourLambdas
+          (CTuple [
+            lamOf "m" (apply1 "f0" "m"),
+            apply1 "f1" "a",
+            apply1 "f2" "a",
+            apply1 "f3" "a",
+          ]))))
+
+test "R6: a later let of a name a lambda reads captures it" =
+  let kept = letStmt "f0" (lamOf "x" (CTuple [name "x", name "m"]))
+  let last =
+    CTuple [apply1 "f0" "a", name "m", apply1 "f1" "a", name "f2", name "f3"]
+  expectEqual
+    (sexpOf
+      (CBlock [
+        kept,
+        letStmt "m" (apply1 "g" "a"),
+        CSExpr
+          (CTuple [
+            apply1 "f0" "a",
+            name "m",
+            pairBlock "a" (int 1),
+            lamOf "x" (CTuple [name "x", int 2]),
+            lamOf "x" (CTuple [name "x", int 3]),
+          ]),
+      ]))
+    (simplified
+      (CBlock
+        (take 4 (fourLambdas last)
+          ++ [letStmt "m" (apply1 "g" "a"), CSExpr last])))
+
+test "a block that assigns takes its lambdas in turn" =
+  let last =
+    CTuple [apply1 "f0" "a", apply1 "f1" "a", apply1 "f2" "a", apply1 "f3" "a"]
+  expectTrue
+    (isNone (placeLambdas testFacts (CSAssign "m" (int 0) :: fourLambdas last)))
+
+-- ── a large body ──────────────────────────────────────────────────────────
+
+-- `match (if c then Some a<n> else None) { None => out; Some x<n> => ... }`
+-- [n] times over, each in the arm before, and a use of every `x`.
+binds : Int -> CExpr -> CExpr
+binds 0 last = last
+binds n last =
+  CDecision
+    (CIf (name "c") (mkApp (name "Some") [name "a\{n}"]) (name "None"))
+    [
+      someArm
+        (pvar "x\{n}")
+        (letVar
+          "g\{n}"
+          (lamOf "y" (CTuple [name "y", name "x\{n}"]))
+          (CTuple [apply1 "g\{n}" "x\{n}", binds (n - 1) last])),
+      noneArm (name "out"),
+    ]
+    optionTree
+
+test "a body whose parts are held simplifies as it does with none held" =
+  let e = binds 60 (CList (map (n => name "x\{n}") [1..=60]))
+  let plain = simplified e
+  expectAll [
+    expectNotEqual plain (sexpOf e),
+    expectEqual plain (sexpOf (simplifyBody testFacts omEmpty e)),
+  ]

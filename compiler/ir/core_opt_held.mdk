@@ -1,0 +1,400 @@
+import frontend.ast.{Addr(..)}
+import ir.constructor_facts.{ConstructorFacts, declaredCtorArity}
+import ir.core_ir.{CArm(..), CExpr(..), CStmt(..)}
+import ir.core_walk.{
+  foldExpr,
+  foldExprScoped,
+  mapChildren,
+  nodeCount,
+  readName,
+  rewriteExpr,
+  rewriteExprScoped,
+}
+import list.{unsnoc}
+import map.{Map, empty, foldWithKey, get, insert, size}
+import support.ordmap.{
+  OrdMap, omDelete, omEmpty, omHasKey, omInsert, omKeys, omLookup, omSize
+}
+-- Held terms: large subterms a rewriting pass sets aside, each with a summary of
+-- what the rules ask about it, so that a rule at an enclosing node costs what
+-- lies between that node and the held terms below it, not the whole subterm.
+--
+-- A held term stands in its parent as a variable no source can spell (its frame
+-- is negative), and the store has its body, which may hold terms in turn.  It
+-- stands only where few rules look at the root of an expression: the body of a
+-- lambda or an arm, a branch of an `if`, the last statement of a block.  A rule
+-- that looks there, or moves the expression elsewhere, opens it first
+-- (`opened`).  A rewrite of a name's reads enters just the held terms that read
+-- the name (`rewriteInto`).  A term with an assignment in it is never held.
+--
+-- A held term is the term it stands for: a pass expands every one before its
+-- result leaves it (`withHeld`), and that result is the one the pass has with
+-- none held.
+
+-- A held term.  [heReads] counts the occurrences that read each name, bound in
+-- the term or not, and [heFree] holds the names it reads and does not bind.
+-- [heDecides] holds the variables a decision in it is on, bound in it or not.
+public export data Held = Held {
+  heBody : CExpr,
+  heReads : OrdMap Int,
+  heFree : OrdMap Unit,
+  heSize : Int,
+  heAllocs : Int,
+  heHasIf : Bool,
+  heDecides : OrdMap Unit,
+  heStepped : Ref (Option CExpr),
+  heTidied : Ref (Option CExpr),
+}
+
+-- The terms held, and the fewest nodes a term is held at; at 0 none is.
+export data Store = Store {
+  terms : Ref (Map Int Held),
+  least : Ref Int,
+  ctors : Option ConstructorFacts,
+}
+
+-- The nodes a term is held at, and those of a body worth holding terms of.  In
+-- a smaller body the walks the summaries save cost less than the summaries.
+heldNodes : Int
+heldNodes = 32
+
+heldFrom : Int
+heldFrom = 600
+
+export
+newStore : ConstructorFacts -> Store
+newStore ctors = Store (Ref empty) (Ref 0) (Some ctors)
+
+-- The store of a rewrite that holds nothing.
+export
+noStore : Unit -> Store
+noStore _ = Store (Ref empty) (Ref 0) None
+
+-- [run ()] for a pass over [body], with terms held when it is large.
+export
+withHeld : Store -> CExpr -> (Unit -> CExpr) -> CExpr
+withHeld st body run =
+  if nodeCount body < heldFrom then
+    run ()
+  else
+    st.least := heldNodes
+    let out = expanded st (run ())
+    st.least := 0
+    st.terms := empty
+    out
+
+-- Whether the pass holds terms of the body it is at.
+export
+holds : Store -> Bool
+holds st = !st.least > 0
+
+expanded : Store -> CExpr -> CExpr
+expanded st e = match heldAt st e
+  Some h => expanded st h.heBody
+  None => mapChildren (expanded st) e
+
+-- The held term [e] stands for.
+export
+heldAt : Store -> CExpr -> Option Held
+heldAt st (CVar _ (ALocal frame k))
+  | frame < 0 = get k !st.terms
+heldAt _ _ = None
+
+-- [e], or the body of the held term it stands for.
+export
+opened : Store -> CExpr -> CExpr
+opened st e = match heldAt st e
+  Some h => h.heBody
+  None => e
+
+-- ── holding ───────────────────────────────────────────────────────────────
+
+-- [e] held, when it is large enough and assigns nothing.
+export
+hold : Store -> CExpr -> CExpr
+hold _ (e@(CVar _ _)) = e
+hold _ (e@(CLit _)) = e
+hold st e =
+  if not (holds st) || nodeCount e < !st.least || assignsHere e then
+    e
+  else
+    let k = size !st.terms
+    st.terms := insert k (summary st e) !st.terms
+    CVar "$held" (ALocal (-1) k)
+
+assignsHere : CExpr -> Bool
+assignsHere e = foldExpr (acc n => acc || isAssigning n) False e
+
+isAssigning : CExpr -> Bool
+isAssigning (CBlock stmts) = any assigns stmts
+isAssigning _ = False
+
+export
+assigns : CStmt -> Bool
+assigns (CSAssign _ _) = True
+assigns _ = False
+
+-- [e] with the expressions directly in it held, where a held term may stand.
+export
+holdParts : Store -> CExpr -> CExpr
+holdParts st e
+  | not (holds st) = e
+  | otherwise = match e
+    CLam pats body => CLam pats (hold st body)
+    CIf cond yes no => CIf cond (hold st yes) (hold st no)
+    CDecision scrut arms tree => CDecision scrut (map (holdArm st) arms) tree
+    CBlock stmts => match unsnoc stmts
+      Some (lead, CSExpr last) if not (isEmpty lead) =>
+        let kept = hold st last
+        if isSome (heldAt st kept) then CBlock (lead ++ [CSExpr kept]) else e
+      _ => e
+    _ => e
+
+holdArm : Store -> CArm -> CArm
+holdArm st (CArm pat guards body) = CArm pat guards (hold st body)
+holdArm _ alt = alt
+
+-- `holdParts` at every node of [e], the innermost first.
+export
+holdAll : Store -> CExpr -> CExpr
+holdAll st e = if holds st then rewriteExpr (holdParts st) e else e
+
+summary : Store -> CExpr -> Held
+summary st e =
+  let reads = Ref omEmpty
+  let free = Ref omEmpty
+  let nodes = Ref 0
+  let allocs = Ref 0
+  let hasIf = Ref False
+  let decides = Ref omEmpty
+  let note scope _ node = match heldAt st node
+    Some h =>
+      reads := addCounts !reads h.heReads
+      free := joined !free (without scope h.heFree)
+      nodes := !nodes + h.heSize
+      allocs := !allocs + h.heAllocs
+      hasIf := !hasIf || h.heHasIf
+      decides := joined !decides h.heDecides
+    None =>
+      nodes := !nodes + 1
+      allocs := !allocs + allocates st.ctors node
+      match node
+        CIf _ _ _ => hasIf := True
+        CDecision (CVar x _) _ _ => decides := omInsert x () !decides
+        _ => ()
+      match readName node
+        Some x =>
+          reads := omInsert x (1 + optionOr 0 (omLookup x !reads)) !reads
+          if not (omHasKey x scope) then free := omInsert x () !free
+        None => ()
+  foldExprScoped note omEmpty () e
+  Held {
+    heBody = e,
+    heReads = !reads,
+    heFree = !free,
+    heSize = !nodes,
+    heAllocs = !allocs,
+    heHasIf = !hasIf,
+    heDecides = !decides,
+    heStepped = Ref None,
+    heTidied = Ref None,
+  }
+
+-- The smaller map is folded into the larger, so a chain of held terms costs
+-- what each link adds.
+addCounts : OrdMap Int -> OrdMap Int -> OrdMap Int
+addCounts one two
+  | omSize one < omSize two = foldWithKey addCount two one
+  | otherwise = foldWithKey addCount one two
+
+addCount : OrdMap Int -> String -> Int -> OrdMap Int
+addCount m x n = omInsert x (n + optionOr 0 (omLookup x m)) m
+
+joined : OrdMap Unit -> OrdMap Unit -> OrdMap Unit
+joined one two
+  | omSize one < omSize two = foldWithKey (m x _ => omInsert x () m) two one
+  | otherwise = foldWithKey (m x _ => omInsert x () m) one two
+
+-- [names] without the names [scope] binds.
+without : OrdMap Unit -> OrdMap Unit -> OrdMap Unit
+without scope names =
+  foldWithKey (m x _ => if omHasKey x m then omDelete x m else m) names scope
+
+-- ── what the rules ask ────────────────────────────────────────────────────
+
+-- How many nodes of [e] read or assign [x], shadowed or not.
+export
+readCount : Store -> String -> CExpr -> Int
+readCount st x e = foldExpr (n node => n + readsAt st x node) 0 e
+
+readsAt : Store -> String -> CExpr -> Int
+readsAt st x node = match heldAt st node
+  Some h => optionOr 0 (omLookup x h.heReads)
+  None => if touches [x] node then 1 else 0
+
+export
+readsName : String -> Held -> Bool
+readsName x h = omHasKey x h.heReads
+
+-- The term reads one of the names [keyed] has a row for.
+export
+readsKeyOf : OrdMap a -> Held -> Bool
+readsKeyOf keyed h
+  | omSize keyed < omSize h.heReads =
+    any (x => omHasKey x h.heReads) (omKeys keyed)
+  | otherwise = any (x => omHasKey x keyed) (omKeys h.heReads)
+
+-- [e] reads or assigns one of [names] anywhere, shadowed or not.  A method or
+-- constrained-function occurrence reads its name from the scope.
+export
+mentions : Store -> List String -> CExpr -> Bool
+mentions _ [] _ = False
+mentions st names e = foldExpr (acc n => acc || mentionsAt st names n) False e
+
+mentionsAt : Store -> List String -> CExpr -> Bool
+mentionsAt st names node = match heldAt st node
+  Some h => any (x => readsName x h) names
+  None => touches names node
+
+export
+touches : List String -> CExpr -> Bool
+touches names (CVar x _) = elem x names
+touches names (CMethod x _) = elem x names
+touches names (CDict x _) = elem x names
+touches names (CBlock stmts) = any (assignsTo names) stmts
+touches _ _ = False
+
+export
+assignsTo : List String -> CStmt -> Bool
+assignsTo names (CSAssign x _) = elem x names
+assignsTo _ _ = False
+
+-- Whether [e] holds a decision on a variable spelled [x], shadowed or not.
+export
+decidesOn : Store -> String -> CExpr -> Bool
+decidesOn st x e = foldExpr (acc node => acc || decidesAt st x node) False e
+
+decidesAt : Store -> String -> CExpr -> Bool
+decidesAt _ x (CDecision (CVar y _) _ _) = x == y
+decidesAt st x node = match heldAt st node
+  Some h => omHasKey x h.heDecides
+  None => False
+
+-- The variables `decidesOn` answers `True` for.
+export
+decidedIn : Store -> CExpr -> OrdMap Unit
+decidedIn st e =
+  foldExpr
+    (acc node => match node
+      CDecision (CVar x _) _ _ => omInsert x () acc
+      _ => match heldAt st node
+        Some h => joined acc h.heDecides
+        None => acc)
+    omEmpty
+    e
+
+-- The names [e] reads that no binder of its own binds.
+export
+freeIn : Store -> CExpr -> List String
+freeIn st e =
+  foldExprScoped
+    (scope acc node => match heldAt st node
+      Some h => omKeys (without scope h.heFree) ++ acc
+      None => match readName node
+        Some x if not (omHasKey x scope) => x :: acc
+        _ => acc)
+    omEmpty
+    []
+    e
+
+-- `nodeCount` of the term [e] stands for.
+export
+sizeOf : Store -> CExpr -> Int
+sizeOf st e =
+  foldExpr
+    (n node => match heldAt st node
+      Some h => n + h.heSize
+      None => n + 1)
+    0
+    e
+
+-- The closures and constructor cells [e] builds: a lambda, a saturated
+-- constructor application, a tuple and a record.
+export
+allocations : Store -> CExpr -> Int
+allocations st e =
+  foldExpr
+    (n node => match heldAt st node
+      Some h => n + h.heAllocs
+      None => n + allocates st.ctors node)
+    0
+    e
+
+allocates : Option ConstructorFacts -> CExpr -> Int
+allocates _ (CLam _ _) = 1
+allocates _ (CTuple _) = 1
+allocates _ (CRecord _ _) = 1
+allocates (Some ctors) (CApp (CVar c _) args _) =
+  if declaredCtorArity ctors c == Some (length args) then 1 else 0
+allocates _ _ = 0
+
+export
+hasIf : Store -> CExpr -> Bool
+hasIf st e = foldExpr (acc n => acc || hasIfAt st n) False e
+
+hasIfAt : Store -> CExpr -> Bool
+hasIfAt _ (CIf _ _ _) = True
+hasIfAt st node = match heldAt st node
+  Some h => h.heHasIf
+  None => False
+
+-- ── rewriting ─────────────────────────────────────────────────────────────
+
+-- `rewriteExprScoped` over the term [e0] stands for, when [f] leaves a held
+-- term that [enters] answers `False` for as it is: such a term is passed over,
+-- and every other one is rewritten and held again.  [f] sees no node that
+-- stands for one.
+export
+rewriteInto : Store ->
+  (Held -> Bool) ->
+  (OrdMap Unit -> CExpr -> CExpr) ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+rewriteInto st enters f scope0 e0 = go scope0 e0
+  where
+    go scope e = rewriteExprScoped at scope e
+    at scope e = match heldAt st e
+      Some h => if enters h then hold st (go scope h.heBody) else e
+      None => f scope e
+
+-- The held term [e] after one walk of a pass, [walk], which counts what it
+-- changes; [e] itself when that is nothing.  [memo] keeps the result, so the
+-- term is walked once however many enclosing terms the pass is run on: a walk of
+-- an enclosing term takes each term held in it through one walk too, and gives
+-- what it would with none held.
+export
+walkHeld : Store ->
+  (Held -> Ref (Option CExpr)) ->
+  (Ref Int -> CExpr -> CExpr) ->
+  Ref Int ->
+  CExpr ->
+  CExpr
+walkHeld st memo walk changes e = match heldAt st e
+  None => e
+  Some h =>
+    let kept = memo h
+    let out = match !kept
+      Some known => known
+      None =>
+        let own = Ref 0
+        let walked = walk own h.heBody
+        let result = if !own == 0 then e else hold st (holdAll st walked)
+        kept := Some result
+        result
+    if not (sameHeld e out) then changes := !changes + 1
+    out
+
+sameHeld : CExpr -> CExpr -> Bool
+sameHeld (CVar _ (ALocal f1 k1)) (CVar _ (ALocal f2 k2)) = f1 == f2 && k1 == k2
+sameHeld _ _ = False

@@ -27,7 +27,8 @@ import ir.core_walk.{
   foldExpr,
   rewriteExpr,
 }
-import list.{reverse}
+import list.{get, indexed, reverse}
+import map.{entries}
 import support.scc.{tarjanSCCs}
 import support.ordmap.{
   OrdMap,
@@ -106,7 +107,15 @@ data Shape = Shape { arity : Int, ndict : Int }
 
 -- How a call of a member must look: its argument count, counted without the
 -- member's own dictionaries, and whether a `CDict` heads it.
-data CallShape = CallShape { argCount : Int, wantsDict : Bool }
+-- [passed] are the captures the lifted call takes, [runId] names the member's
+-- run by its first member, and [runUses] counts the run's occurrences.
+data CallShape = CallShape {
+  argCount : Int,
+  wantsDict : Bool,
+  passed : List String,
+  runId : String,
+  runUses : Ref Uses,
+}
 
 -- The variable an application is headed by, and whether a `CDict` heads it.
 data Head = Head { headVar : String, viaDict : Bool }
@@ -145,13 +154,9 @@ admittedAt : CBind -> Ctx -> Bool -> CExpr -> Bool
 admittedAt b c found (CLetGroup binds body) =
   found
     || elem (bindName b) (bindNames binds)
-      && isSome
-        (admit
-          (omFromNames (bindNames binds) c.bound)
-          omEmpty
-          (runContaining (bindName b) binds)
-          binds
-          body)
+      && omHasKey
+        (bindName b)
+        (admit (omFromNames (bindNames binds) c.bound) omEmpty binds body)
 admittedAt _ _ found _ = found
 
 withLiftedOrigins : List (CBind, String) -> DeclFacts -> DeclFacts
@@ -170,59 +175,108 @@ withLiftedOrigins lifted facts = match facts.factSymbolOrigins
 
 -- ── admission ─────────────────────────────────────────────────────────────
 
--- The captures of [run], members of the group [binds] over [body] that
--- reference one another, if they are lifted together; [scope] holds the locals
--- bound at the group, its members included.
-admit : OrdMap a ->
-  OrdMap Unit ->
-  List CBind ->
-  List CBind ->
-  CExpr ->
-  Option (List String)
-admit scope copied run binds body = do
-  shapes <- allShapes run
-  let members = bindNames run
-  let free = freeNames (flatMap bindClauses run)
+-- The captures of each member of the group [binds] over [body] that is lifted;
+-- [scope] holds the locals bound at the group, its members included.  Members
+-- that reference one another are lifted together, with the captures of them all.
+-- One walk of the group judges the calls of every run.
+admit : OrdMap a -> OrdMap Unit -> List CBind -> CExpr -> OrdMap (List String)
+admit scope copied binds body =
+  let members = omFromNames (bindNames binds) omEmpty
+  let read = map (b => (b, freeNames (bindClauses b))) binds
+  let candidates = filterMap (candidate scope copied) (runsOf members read)
+  let calls = omFromPairs (flatMap runCalls candidates) omEmpty
+  if not (isEmpty candidates) then noteCalls calls binds body
+  omFromPairs
+    (flatMap
+      (run =>
+        if liftsRun !run.ruUses then
+          map (b => (bindName b, run.ruCaptures)) run.ruMembers
+        else
+          [])
+      candidates)
+    omEmpty
+
+-- A run the lift takes when its calls allow it.
+data Run = Run {
+  ruMembers : List CBind,
+  ruCaptures : List String,
+  ruUses : Ref Uses,
+}
+
+-- [run], each member with the names it reads, unless its own shape refuses it.
+candidate : OrdMap a -> OrdMap Unit -> List (CBind, OrdMap Bool) -> Option Run
+candidate scope copied run = do
+  let binds = map fst run
+  shapes <- allShapes binds
+  let members = bindNames binds
+  let free = fold readBoth omEmpty (map snd run)
   let captures =
     filter (x => not (elem x members) && omHasKey x scope) (omKeys free)
-  let calls =
-    omFromPairs
-      (filterMap
-        (b =>
-          map
-            (sh => (bindName b, CallShape (sh.arity - sh.ndict) (sh.ndict > 0)))
-            (shapeOf b))
-        run)
-      omEmpty
   if any (x => omHasKey x copied) members
     || any (sh => sh.arity + length captures > liftArityCap) shapes
-    || any (x => omLookup x free == Some True) captures
-    || not (callsOnly calls captures binds body) then
+    || any (x => omLookup x free == Some True) captures then
     None
   else
-    Some captures
+    Some (Run binds captures (Ref (Uses 0 0 False)))
 
--- The members of [binds] grouped by reference cycle: the strongly connected
--- components of "reads the other's name".
-runsOf : List CBind -> List (List CBind)
-runsOf binds =
-  let names = bindNames binds
+-- The names either of two members reads, `True` for one that either reads as the
+-- head of a `CDict`.
+readBoth : OrdMap Bool -> OrdMap Bool -> OrdMap Bool
+readBoth one two =
+  fold
+    (acc (x, dictHead) =>
+      omInsert x (dictHead || omLookup x acc == Some True) acc)
+    one
+    (entries two)
+
+runCalls : Run -> List (String, CallShape)
+runCalls run =
+  filterMap
+    (b =>
+      map
+        (sh => (
+          bindName b,
+          CallShape {
+            argCount = sh.arity - sh.ndict,
+            wantsDict = sh.ndict > 0,
+            passed = run.ruCaptures,
+            runId = optionOr "" (get 0 (bindNames run.ruMembers)),
+            runUses = run.ruUses,
+          },
+        ))
+        (shapeOf b))
+    run.ruMembers
+
+-- The members of a group, each with the names it reads, grouped by reference
+-- cycle: the strongly connected components of "reads the other's name".
+runsOf : OrdMap Unit ->
+  List (CBind, OrdMap Bool) ->
+  List (List (CBind, OrdMap Bool))
+runsOf members read =
   let edges =
     omFromPairs
       (map
-        (b => (
+        ((b, free) => (
           bindName b,
-          filter (x => elem x names) (omKeys (freeNames (bindClauses b))),
+          filter (x => omHasKey x members) (omKeys free),
         ))
-        binds)
+        read)
       omEmpty
-  map
-    (comp => filter (b => elem (bindName b) comp) binds)
-    (tarjanSCCs names edges)
-
-runContaining : String -> List CBind -> List CBind
-runContaining name binds =
-  optionOr [] (find (run => elem name (bindNames run)) (runsOf binds))
+  let comps = tarjanSCCs (map ((b, _) => bindName b) read) edges
+  let compOf =
+    omFromPairs
+      (flatMap ((i, comp) => map (x => (x, i)) comp) (indexed comps))
+      omEmpty
+  let byComp =
+    fold
+      (acc (row@(b, _)) => match omLookup (bindName b) compOf
+        Some i =>
+          let key = intToString i
+          omInsert key (row :: optionOr [] (omLookup key acc)) acc
+        None => acc)
+      omEmpty
+      (reverse read)
+  filterMap ((i, _) => omLookup (intToString i) byComp) (indexed comps)
 
 -- The clause arity of [b] and how many of its leading parameters are its own
 -- dictionaries, if its clauses share one arity and a call can name an argument.
@@ -278,56 +332,62 @@ noteName c dictHead acc x =
 -- whether one occurrence refuses the lift outright.
 data Uses = Uses { calls : Int, vars : Int, refused : Bool }
 
--- Every occurrence of a member of [calls] in [body] and in the clauses of
--- [binds] is a call of its argument count that the lift may rewrite.  [calls]
--- maps each run member to that count and to whether a `CDict` heads the call.
--- The clauses of a function outside the run count as a function of their own,
--- so an occurrence there refuses.
-callsOnly : OrdMap CallShape -> List String -> List CBind -> CExpr -> Bool
-callsOnly calls captures binds body =
-  let note = noteUse calls captures
-  let inMembers =
-    fold
-      (acc (CBind member clauses _ _) =>
-        fold
-          (u (CClause pats clauseBody) =>
-            foldScoped
-              note
-              { rootCtx |
-                bound = bindPats pats omEmpty,
-                inFunction = not (omHasKey member calls),
-              }
-              u
-              clauseBody)
-          acc
-          clauses)
-      Uses { calls = 0, vars = 0, refused = False }
-      binds
-  let uses = foldScoped note rootCtx inMembers body
-  not uses.refused && uses.vars == uses.calls
+liftsRun : Uses -> Bool
+liftsRun uses = not uses.refused && uses.vars == uses.calls
 
-noteUse : OrdMap CallShape -> List String -> Ctx -> Uses -> CExpr -> Uses
-noteUse calls _ c u (CVar x _) = noteVar calls c u x
-noteUse calls _ c u (CDict x _) = noteVar calls c u x
-noteUse calls captures c u (CApp h args _) = match headName h
+-- Count every occurrence of a member of [calls] in [body] and in the clauses of
+-- [binds] with its run.  The clauses of a function outside the run count as a
+-- function of their own, so an occurrence there refuses.
+noteCalls : OrdMap CallShape -> List CBind -> CExpr -> Unit
+noteCalls calls binds body =
+  each
+    ((CBind member clauses _ _) =>
+      each
+        ((CClause pats clauseBody) =>
+          foldScoped
+            (c _ e => noteUse calls (Some member) c e)
+            { rootCtx | bound = bindPats pats omEmpty }
+            ()
+            clauseBody)
+        clauses)
+    binds
+  foldScoped (c _ e => noteUse calls None c e) rootCtx () body
+
+-- One node of the clauses of [member], or of the group's body.
+noteUse : OrdMap CallShape -> Option String -> Ctx -> CExpr -> Unit
+noteUse calls _ c (CVar x _) = noteVar calls c x
+noteUse calls _ c (CDict x _) = noteVar calls c x
+noteUse calls member c (CApp h args _) = match headName h
   Some head => match omLookup head.headVar calls
     Some call =>
+      let u = !call.runUses
       if head.viaDict == call.wantsDict
         && length args == call.argCount
         && not c.underLambda
         && not c.inFunction
-        && not (any (y => omHasKey y c.bound) captures) then
-        { u | calls = u.calls + 1 }
+        && inRun calls member call
+        && not (any (y => omHasKey y c.bound) call.passed) then
+        call.runUses := { u | calls = u.calls + 1 }
       else
-        { u | refused = True }
-    None => u
-  None => u
-noteUse _ _ _ u _ = u
+        call.runUses := { u | refused = True }
+    None => ()
+  None => ()
+noteUse _ _ _ _ = ()
 
-noteVar : OrdMap CallShape -> Ctx -> Uses -> String -> Uses
-noteVar calls c u x = match omLookup x calls
-  Some _ => { u | vars = u.vars + 1, refused = u.refused || omHasKey x c.bound }
-  None => u
+-- The clauses walked are the group's body or a member of the run of [call].
+inRun : OrdMap CallShape -> Option String -> CallShape -> Bool
+inRun _ None _ = True
+inRun calls (Some member) call = match omLookup member calls
+  Some own => own.runId == call.runId
+  None => False
+
+noteVar : OrdMap CallShape -> Ctx -> String -> Unit
+noteVar calls c x = match omLookup x calls
+  Some call =>
+    let u = !call.runUses
+    call.runUses :=
+      { u | vars = u.vars + 1, refused = u.refused || omHasKey x c.bound }
+  None => ()
 
 headName : CExpr -> Option Head
 headName (CVar x _) = Some (Head x False)
@@ -503,14 +563,7 @@ liftImpl lf (CImplEntry n score arity (CImplDefault iface tag key sym ps pats bo
 liftGroup : Lifter -> OrdMap Pat -> List CBind -> CExpr -> CExpr
 liftGroup lf s binds body =
   let inner = omFromPairs (map memberParam binds) s
-  let admitted =
-    omFromPairs
-      (flatMap
-        (run => match admit inner lf.copied run binds body
-          Some captures => map (b => (bindName b, captures)) run
-          None => [])
-        (runsOf binds))
-      omEmpty
+  let admitted = admit inner lf.copied binds body
   let lifts =
     filterMap
       (b =>

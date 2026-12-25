@@ -1,7 +1,7 @@
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
 -- rewrite, a pre-order fold, and the pattern-binder collector.
 --
--- Every `CExpr` constructor is named in `mapChildren` and `foldChildren`, and
+-- Every `CExpr` constructor is named in `mapChildren` and `foldKids`, and
 -- neither ends in a catch-all, so a constructor added to `ir/core_ir.mdk` cannot
 -- be skipped silently.  The walk visits the expressions a node holds: guard
 -- expressions, arm bodies, let-group clause bodies, block statements and record
@@ -66,10 +66,22 @@ export
 rewriteProgramScoped : (OrdMap Unit -> CExpr -> CExpr) -> CProgram -> CProgram
 rewriteProgramScoped f = mapProgram (scopedBind f omEmpty) (scopedImpl f)
 
+-- A program with [f] on every clause body and impl entry body, given the names
+-- the body's parameters bind.
+export
+mapBodies : (OrdMap Unit -> CExpr -> CExpr) -> CProgram -> CProgram
+mapBodies f =
+  mapProgram
+    (mapBindClauses ((CClause pats body) =>
+      CClause pats (f (bindPats pats omEmpty) body)))
+    (mapImplBody (pats body => f (bindPats pats omEmpty) body))
+
 -- Fold [f] over every node, a node before its children, children left to right.
 export
 foldExpr : (a -> CExpr -> a) -> a -> CExpr -> a
-foldExpr f acc e = foldChildren f (f acc e) e
+foldExpr f acc0 e0 = go acc0 e0
+  where
+    go acc e = foldKids go (f acc e) e
 
 -- The number of nodes `foldExpr` visits in [e].
 export
@@ -175,68 +187,58 @@ mapStmt g (CSAssign x e) = CSAssign x (g e)
 mapField : (CExpr -> CExpr) -> CField -> CField
 mapField g (CField k o e) = CField k o (g e)
 
--- Fold [f] over the immediate sub-expressions of a node and everything below
--- them, in the order `mapChildren` rebuilds them.  No list of children is
--- built: the optimizer passes count and search bodies with this walk.
-foldChildren : (a -> CExpr -> a) -> a -> CExpr -> a
-foldChildren _ acc (CLit _) = acc
-foldChildren _ acc (CVar _ _) = acc
-foldChildren f acc (CApp h args _) = foldExprs f (foldExpr f acc h) args
-foldChildren f acc (CLam _ body) = foldExpr f acc body
-foldChildren f acc (CLet _ _ rhs body) = foldExpr f (foldExpr f acc rhs) body
-foldChildren f acc (CLetGroup binds body) =
-  foldExpr f (fold (foldBindBodies f) acc binds) body
-foldChildren f acc (CMatch scrut arms) =
-  fold (foldArm f) (foldExpr f acc scrut) arms
-foldChildren f acc (CDecision scrut arms _) =
-  fold (foldArm f) (foldExpr f acc scrut) arms
-foldChildren f acc (CIf c t e) = foldExpr f (foldExpr f (foldExpr f acc c) t) e
-foldChildren f acc (CBinPrim _ l r _ _) = foldExpr f (foldExpr f acc l) r
-foldChildren f acc (CUnOp _ x _ _) = foldExpr f acc x
-foldChildren f acc (CTuple es) = foldExprs f acc es
-foldChildren f acc (CList es) = foldExprs f acc es
-foldChildren f acc (CRecord _ fields) =
-  fold (acc' field => foldExpr f acc' (fieldExpr field)) acc fields
-foldChildren f acc (CFieldAccess x _ _ _) = foldExpr f acc x
-foldChildren f acc (CRecordUpdate _ base fields) =
-  fold
-    (acc' field => foldExpr f acc' (fieldExpr field))
-    (foldExpr f acc base)
-    fields
-foldChildren f acc (CVariantUpdate _ base fields) =
-  fold
-    (acc' field => foldExpr f acc' (fieldExpr field))
-    (foldExpr f acc base)
-    fields
-foldChildren f acc (CArray es) = foldExprs f acc es
-foldChildren f acc (CRangeList lo hi _) = foldExpr f (foldExpr f acc lo) hi
-foldChildren f acc (CRangeArray lo hi _) = foldExpr f (foldExpr f acc lo) hi
-foldChildren f acc (CBlock stmts) =
-  fold (acc' stmt => foldExpr f acc' (stmtExpr stmt)) acc stmts
-foldChildren _ acc (CMethod _ _) = acc
-foldChildren _ acc (CDict _ _) = acc
-foldChildren f acc (CStatic e) = foldExpr f acc e
+-- Fold [g] over the immediate sub-expressions of a node, in the order
+-- `mapChildren` rebuilds them.  No list of children is built: the optimizer
+-- passes count and search bodies with this walk.
+export
+foldKids : (a -> CExpr -> a) -> a -> CExpr -> a
+foldKids _ acc (CLit _) = acc
+foldKids _ acc (CVar _ _) = acc
+foldKids g acc (CApp h args _) = foldEach g (g acc h) args
+foldKids g acc (CLam _ body) = g acc body
+foldKids g acc (CLet _ _ rhs body) = g (g acc rhs) body
+foldKids g acc (CLetGroup binds body) =
+  g (fold (foldBindBodies g) acc binds) body
+foldKids g acc (CMatch scrut arms) = fold (foldArm g) (g acc scrut) arms
+foldKids g acc (CDecision scrut arms _) = fold (foldArm g) (g acc scrut) arms
+foldKids g acc (CIf c t e) = g (g (g acc c) t) e
+foldKids g acc (CBinPrim _ l r _ _) = g (g acc l) r
+foldKids g acc (CUnOp _ x _ _) = g acc x
+foldKids g acc (CTuple es) = foldEach g acc es
+foldKids g acc (CList es) = foldEach g acc es
+foldKids g acc (CRecord _ fields) =
+  fold (acc' field => g acc' (fieldExpr field)) acc fields
+foldKids g acc (CFieldAccess x _ _ _) = g acc x
+foldKids g acc (CRecordUpdate _ base fields) =
+  fold (acc' field => g acc' (fieldExpr field)) (g acc base) fields
+foldKids g acc (CVariantUpdate _ base fields) =
+  fold (acc' field => g acc' (fieldExpr field)) (g acc base) fields
+foldKids g acc (CArray es) = foldEach g acc es
+foldKids g acc (CRangeList lo hi _) = g (g acc lo) hi
+foldKids g acc (CRangeArray lo hi _) = g (g acc lo) hi
+foldKids g acc (CBlock stmts) =
+  fold (acc' stmt => g acc' (stmtExpr stmt)) acc stmts
+foldKids _ acc (CMethod _ _) = acc
+foldKids _ acc (CDict _ _) = acc
+foldKids g acc (CStatic e) = g acc e
 
-foldExprs : (a -> CExpr -> a) -> a -> List CExpr -> a
-foldExprs f acc0 es0 = go acc0 es0
+foldEach : (a -> CExpr -> a) -> a -> List CExpr -> a
+foldEach g acc0 es0 = go acc0 es0
   where
     go acc [] = acc
-    go acc (e :: es) = go (foldExpr f acc e) es
+    go acc (e :: es) = go (g acc e) es
 
 -- `foldExpr` over the body of each clause of a binding.
 export
 foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
-foldBindBodies f acc (CBind _ clauses _ _) =
-  fold (acc' clause => foldExpr f acc' (clauseBody clause)) acc clauses
+foldBindBodies g acc (CBind _ clauses _ _) =
+  fold (acc' clause => g acc' (clauseBody clause)) acc clauses
 
 foldArm : (a -> CExpr -> a) -> a -> CArm -> a
-foldArm f acc (CArm _ guards body) =
-  foldExpr
-    f
-    (fold (acc' guard => foldExpr f acc' (guardExpr guard)) acc guards)
-    body
-foldArm f acc (CArmAlt _ guards _) =
-  fold (acc' guard => foldExpr f acc' (guardExpr guard)) acc guards
+foldArm g acc (CArm _ guards body) =
+  g (fold (acc' guard => g acc' (guardExpr guard)) acc guards) body
+foldArm g acc (CArmAlt _ guards _) =
+  fold (acc' guard => g acc' (guardExpr guard)) acc guards
 
 export
 clauseBody : CClause -> CExpr
@@ -287,27 +289,108 @@ bindPat (PVar x _ _) scope = omInsert x () scope
 bindPat PWild scope = scope
 bindPat p scope = omFromNames (patBinders p) scope
 
--- The names [body] reads that no binder of its own binds, [params] excepted.  A
--- method or constrained-function occurrence reads its name too.
+-- The names [body] reads that no binder of its own binds, [params] excepted, the
+-- last read first.  A method or constrained-function occurrence reads its name
+-- too.
 export
 freeNames : List String -> CExpr -> List String
 freeNames params body =
-  let seen = Ref []
-  let _ = rewriteExprScoped (noteFree seen) (omFromNames params omEmpty) body
-  !seen
+  foldExprScoped
+    (scope seen e => match readName e
+      Some x if not (omHasKey x scope) => x :: seen
+      _ => seen)
+    (omFromNames params omEmpty)
+    []
+    body
 
-noteFree : Ref (List String) -> OrdMap Unit -> CExpr -> CExpr
-noteFree seen scope e = match readName e
-  Some x if not (omHasKey x scope) =>
-    seen := x :: !seen
-    e
-  _ => e
-
+-- The name a variable, method or constrained-function occurrence reads.
+export
 readName : CExpr -> Option String
 readName (CVar x _) = Some x
 readName (CMethod x _) = Some x
 readName (CDict x _) = Some x
 readName _ = None
+
+-- `foldExpr` with the names bound by the binders between the root and the node
+-- added to [scope], by the rules of `rewriteExprScoped`.
+export
+foldExprScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  CExpr ->
+  a
+foldExprScoped f s acc e = foldKidsScoped f s (f s acc e) e
+
+foldKidsScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  CExpr ->
+  a
+foldKidsScoped f s acc (CLam pats body) =
+  foldExprScoped f (bindPats pats s) acc body
+foldKidsScoped f s acc (CLet isRec pat rhs body) =
+  let inner = bindPat pat s
+  foldExprScoped
+    f
+    inner
+    (foldExprScoped f (if isRec then inner else s) acc rhs)
+    body
+foldKidsScoped f s acc (CLetGroup binds body) =
+  let inner = omFromNames (bindNames binds) s
+  let clauses = flatMap ((CBind _ cs _ _) => cs) binds
+  foldExprScoped
+    f
+    inner
+    (fold
+      (acc' (CClause pats rhs) =>
+        foldExprScoped f (bindPats pats inner) acc' rhs)
+      acc
+      clauses)
+    body
+foldKidsScoped f s acc (CMatch scrut arms) =
+  fold (foldArmScoped f s) (foldExprScoped f s acc scrut) arms
+foldKidsScoped f s acc (CDecision scrut arms _) =
+  fold (foldArmScoped f s) (foldExprScoped f s acc scrut) arms
+foldKidsScoped f s acc (CBlock stmts) = foldStmtsScoped f s acc stmts
+foldKidsScoped f s acc e = foldKids (foldExprScoped f s) acc e
+
+foldArmScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  CArm ->
+  a
+foldArmScoped f s acc (CArm pat guards body) =
+  let (acc2, inner) = foldGuardsScoped f (bindPat pat s) acc guards
+  foldExprScoped f inner acc2 body
+foldArmScoped f s acc (CArmAlt pat guards _) =
+  fst (foldGuardsScoped f (bindPat pat s) acc guards)
+
+foldGuardsScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  List CGuard ->
+  (a, OrdMap Unit)
+foldGuardsScoped _ s acc [] = (acc, s)
+foldGuardsScoped f s acc ((CGBool e) :: rest) =
+  foldGuardsScoped f s (foldExprScoped f s acc e) rest
+foldGuardsScoped f s acc ((CGBind p e) :: rest) =
+  foldGuardsScoped f (bindPat p s) (foldExprScoped f s acc e) rest
+
+foldStmtsScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  List CStmt ->
+  a
+foldStmtsScoped _ _ acc [] = acc
+foldStmtsScoped f s acc ((CSLet isRec pat e) :: rest) =
+  let inner = bindPat pat s
+  foldStmtsScoped
+    f
+    inner
+    (foldExprScoped f (if isRec then inner else s) acc e)
+    rest
+foldStmtsScoped f s acc (stmt :: rest) =
+  foldStmtsScoped f s (foldExprScoped f s acc (stmtExpr stmt)) rest
 
 scopedBind : (OrdMap Unit -> CExpr -> CExpr) -> OrdMap Unit -> CBind -> CBind
 scopedBind f s = mapBindClauses (scopedClause f s)
