@@ -101,7 +101,7 @@
 ; Wildcard
 "_" @variable.builtin
 
-; ── Effect annotations: <IO> or <IO, Mut> ────────────────────────────
+; ── Effect annotations: <IO> or <IO, FileRead> ────────────────────────────
 (effect_type (upper) @type.builtin)
 
 ; ── Impl disambiguation: @Name ───────────────────────────────────────

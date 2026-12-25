@@ -33,7 +33,7 @@
         "settings": { "foreground": "#9CDCFE", "fontStyle": "italic" }
       },
       {
-        "comment": "Effect annotations  (<IO>, <Mut> …)",
+        "comment": "Effect annotations  (<IO>, <FileRead> …)",
         "scope": "storage.modifier.effect.medaka",
         "settings": { "foreground": "#F7C948" }
       }
