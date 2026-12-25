@@ -1,0 +1,81 @@
+-- The twins of `built_value_declared_bound_accept.mdk` with a part outside
+-- its slot: each is refused at the part, which the message names.
+one : String @FileRead "cfg/*"
+one = "cfg/one"
+
+wide : String @FileRead "*"
+wide = "etc/w"
+
+data Wrap a = Wrap a
+
+data Roots = Roots { roots : List (String @FileRead "cfg/*"), name : String }
+
+takeList : List (String @FileRead "cfg/*") -> Int
+takeList xs = length xs
+
+listed : List (String @FileRead "cfg/*")
+listed = [one, "etc/x"]
+
+optional : Option (String @"cfg/*")
+optional = Some "etc/x"
+
+paired : (String @"cfg/*", Int)
+paired = ("etc/x", 1)
+
+nested : List (Option (String @FileRead "cfg/*"))
+nested = [Some "cfg/a", Some "etc/x"]
+
+climbing : List (String @FileRead "cfg/*")
+climbing = ["cfg/../etc/x"]
+
+unseen : String -> List (String @FileRead "cfg/*")
+unseen n = ["cfg/a", n]
+
+wider : List (String @FileRead "cfg/*")
+wider = [wide]
+
+wrapped : Wrap (String @FileRead "cfg/*")
+wrapped = Wrap "etc/x"
+
+programs : List (String @Exec "git")
+programs = ["rm"]
+
+consed : List (String @FileRead "cfg/*") -> List (String @FileRead "cfg/*")
+consed xs = "etc/b" :: xs
+
+branches : Bool -> List (String @FileRead "cfg/*")
+branches c = if c then ["cfg/a"] else ["etc/b"]
+
+arms : Bool -> String -> Option (String @FileRead "cfg/*")
+arms c n = match c
+  True => Some "cfg/a"
+  False => Some n
+
+field : Roots
+field = Roots { roots = ["etc/a"], name = "n" }
+
+updated : Roots -> Roots
+updated r = { r | roots = ["etc/b"] }
+
+under : (d : String @FileRead*) -> List (String @d)
+under d = [d ++ "/../x"]
+
+arguments : Bool -> Int
+arguments c =
+  takeList ["cfg/a", "etc/x"] + takeList (if c then ["etc/a"] else [])
+
+takeOpt : Option (String @FileRead "cfg/*") -> Int
+takeOpt _ = 1
+
+viaList : String -> Int
+viaList n =
+  let pass = x => takeList [x]
+  pass n
+
+viaOpt : Unit -> Int
+viaOpt () =
+  let pass = x => takeOpt (Some x)
+  pass "etc/x"
+
+main : <Stdout> Unit
+main = println (arguments True)

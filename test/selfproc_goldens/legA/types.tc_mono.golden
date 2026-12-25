@@ -192,6 +192,7 @@ sigCellsOf : Map String Unit -> List (Ref Tyvar) -> List (Ref Tyvar)
 sigRigidBindings : Map String Unit -> List (Ref Tyvar) -> List (Int, Mono)
 sigStandIn : Ref Tyvar -> String
 sigTvarIds : List Mono -> List Int
+slotFor : Int -> Mono -> Mono -> Option Mono
 spineArgs : Mono -> List Mono
 spineHead : Mono -> Mono
 spineHeadMono : Mono -> Mono
