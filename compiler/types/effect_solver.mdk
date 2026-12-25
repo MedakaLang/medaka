@@ -8,7 +8,8 @@ import types.effect_authority.{
   renderAuthority, renderAuthorityWith, Authority(..), Authvar(..), authvarId,
   authvarLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars,
   authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
-  markAuthvarPattern, authOrder, authTop, authvarDomain
+  markAuthvarPattern, authOrder, authTop, authvarDomain, pathReadingUnmet,
+  authPathBeyond
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -264,13 +265,27 @@ recordAuthorityFrom : SummarySolver c ->
   Authority ->
   Unit
 recordAuthorityFrom solver origin exact context lower upper =
+  recordAuthorityAt solver None origin exact context lower upper
+
+-- [label]: the row label the two authorities are atoms of, when the
+-- obligation is between two index rows' atoms and so compares as a row does.
+export
+recordAuthorityAt : SummarySolver c ->
+  Option String ->
+  Option String ->
+  Bool ->
+  c ->
+  Authority ->
+  Authority ->
+  Unit
+recordAuthorityAt solver label origin exact context lower upper =
   let scope = currentScope solver
   scope.essAuthorities :=
     AuthWanted {
         awLower = lower,
         awUpper = upper,
         awContext = context,
-        awLabel = None,
+        awLabel = label,
         awExact = exact,
         awResidualOf = origin,
       }
@@ -1246,7 +1261,7 @@ lowerBoundsOf owned fixed w = match authNorm w.awUpper
             lbLower = lower,
             lbJoined = True,
           })
-          (filter settled (authBeyond w.awLower (AJoin (filter settled ms))))
+          (filter settled (beyondFor w (AJoin (filter settled ms))))
       _ => []
   _ => []
 
@@ -1567,7 +1582,7 @@ keptResidual outside eligible w =
   let cells = lowerVars ++ upperVars
   let isKept c = M.has (authvarId c) eligible || outside c
   match filterMap (c => M.get (authvarId c) eligible) cells
-    members :: _ if not (authSubN lo hi) && allList isKept cells =>
+    members :: _ if not (proven w lo hi) && allList isKept cells =>
       let kept = AuthWanted {
         awLower = lo,
         awUpper = hi,
@@ -1592,7 +1607,7 @@ decideAuthorities solver scope rigid outward binder wanteds =
       (w =>
         let (lo, lowerVars) = authNormVars w.awLower
         let (hi, upperVars) = authNormVars w.awUpper
-        if authSubN lo hi then
+        if proven w lo hi then
           []
         else
           let cells = lowerVars ++ upperVars
@@ -1621,7 +1636,7 @@ decideAuthorities solver scope rigid outward binder wanteds =
                     :: parent.essAuthorities.value
                 []
               else
-                [authorityFailure w lo hi]
+                [unprovenFailure w lo hi]
             _ =>
               if transferable then
                 solver.essRoot :=
@@ -1636,7 +1651,7 @@ decideAuthorities solver scope rigid outward binder wanteds =
                     :: solver.essRoot.value
                 []
               else
-                [authorityFailure w lo hi])
+                [unprovenFailure w lo hi])
       wanteds)
 
 -- One obligation, one report: the same `lower ⊑ upper` pair recorded from two
@@ -1698,8 +1713,34 @@ closeRootAuthorities solver rigid exported widen =
       (w =>
         let lo = authNorm w.awLower
         let hi = authNorm w.awUpper
-        if authSubN lo hi then [] else [authorityFailure w lo hi])
+        if proven w lo hi then [] else [unprovenFailure w lo hi])
       wanteds)
+
+-- Whether [lo] is proven within [hi] for the obligation [w]: in its label's
+-- order for a row's atom, and in both orders for a value, which a text bound
+-- holds only when it holds it as a path too (`pathReadingUnmet`).  Each half
+-- of an index equality is held as a value is: two text sets can cover each
+-- other and differ in what they hold as paths.  The bound is read as it
+-- stands solved, so one that was a variable when the obligation was recorded
+-- is held the same way.
+proven : AuthWanted c -> Authority -> Authority -> Bool
+proven w lo hi =
+  authSubN lo hi && (isSome w.awLabel || isNone (pathReadingUnmet lo hi))
+
+-- What [w]'s lower side has beyond [bound], for a variable beside it to
+-- cover: what the bound does not hold in the obligation's order (`proven`).
+beyondFor : AuthWanted c -> Authority -> List Authority
+beyondFor w bound = match w.awLabel
+  Some _ => authBeyond w.awLower bound
+  None => authBeyond w.awLower bound ++ authPathBeyond w.awLower bound
+
+-- The failure of an obligation that is not `proven`.  One the text order admits
+-- is reported against the bound as a path reads it, which is the reading it
+-- fails; an index equality names the two indices as they are written.
+unprovenFailure : AuthWanted c -> Authority -> Authority -> SummaryFailure c
+unprovenFailure w lo hi = match (w.awLabel, w.awExact, pathReadingUnmet lo hi)
+  (None, False, Some asPath) => authorityFailure w lo asPath
+  _ => authorityFailure w lo hi
 
 -- [relations] less those the outermost scope leaves to the module root: each
 -- names a flexible row made before the scope opened, or lowered below it, which

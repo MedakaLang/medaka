@@ -1,0 +1,18 @@
+-- A suffix the checker can see takes a value out of a pattern when it makes a
+-- path of a program name, or holds a `..`.
+u : String @Exec "usr*"
+u = "usrz"
+
+slashed : String @Exec "usr*"
+slashed = u ++ "/x"
+
+under : (d : String @Exec*) -> String @d
+under d = d ++ "/x"
+
+dir : String @FileRead "a/*"
+dir = "a/x"
+
+climbed : String @FileRead "a/*"
+climbed = dir ++ "/../../b"
+
+main = println slashed

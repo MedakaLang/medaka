@@ -1,0 +1,32 @@
+-- A join keeps `"a/../x"` beside the pattern `"a/*"` that begins it: read as a
+-- path the first climbs out of `a`, so the joined value is not within
+-- `"a/*"` at a path label or in a text bound.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+pop : String @"a/../x"
+pop = "a/../x"
+
+ok : String @"a/*"
+ok = "a/y"
+
+pick b = if b then pop else ok
+
+atPath : String @FileRead "a/*"
+atPath = pick True
+
+atText : String @"a/*"
+atText = pick True
+
+both = [pop, ok]
+
+readBoth : Unit -> <FileRead "a/*", Stdout> Unit
+readBoth _ = each rf both
+
+viaCell : Unit -> <FileRead "a/*", Stdout> Unit
+viaCell _ =
+  let cell = Ref ok
+  cell := pop
+  rf cell.value
+
+main = println "unreached"

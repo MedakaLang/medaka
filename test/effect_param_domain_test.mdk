@@ -11,7 +11,7 @@ import compiler_cli_test_support.{
   expectVerbExitStartsWithAndContains,
   fixtureIn,
 }
-import test.{Expectation, expectAll}
+import test.{Expectation, expectAll, expectEach}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_param_fixtures" name
@@ -249,6 +249,26 @@ test "An impl head writes no authority index at any depth" = expectCheckReject
     "impl_head_nested_index_reject.mdk:22:20: impl head `Dir \"c/*\"` writes an `Authority` index",
     "impl_head_nested_index_reject.mdk:25:20: impl head `Ev {\"HOME\"}` writes an `Authority` index",
     "impl_head_nested_index_reject.mdk:28:17: impl head `Dir \"d/*\"` writes an `Authority` index",
+  ]
+
+test "A method selected by its result judges its super instances' contexts" = expectEach
+  [
+    (
+      "a super instance whose context holds",
+      expectCheckAccept (fixture "return_method_super_context_accept.mdk"),
+    ),
+    (
+      "a super instance that needs an instance at another effect row",
+      expectCheckReject (fixture "return_method_super_row_reject.mdk") [
+        "return_method_super_row_reject.mdk:35:18: `impl Rank Int (Unit -> <Stdout> Int)` is the instance for `Rank Int (Unit -> Int)`, and an instance holds only at the effect rows its head writes",
+      ],
+    ),
+    (
+      "a super instance that needs an instance at an authority",
+      expectCheckReject (fixture "return_method_super_qualifier_reject.mdk") [
+        "return_method_super_qualifier_reject.mdk:25:13: `impl Rank Int String` is the instance for `Rank Int (String @FileRead \"a/*\")`, and an instance holds only at the type its head writes, which carries no authority",
+      ],
+    ),
   ]
 
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes

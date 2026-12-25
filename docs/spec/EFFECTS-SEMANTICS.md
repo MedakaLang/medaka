@@ -365,7 +365,11 @@ is a path, compared in the normal form above: `"/usr/bin/../sbin/x"` is not
 within `"/usr/bin/*"`, and `"/usr/bin/./env"` is. One without is a *name*, which
 the runtime looks up in `PATH`. `"git"` admits that name, and `"git*"` the names
 that begin with `git`. A name and a path are never compared, since what `PATH`
-gives is a runtime fact, so only `*` and the whole domain admit both. `"./git"`
+gives is a runtime fact, so only `*` and the whole domain admit both. A suffix
+with a `/` makes a path of a name: appended to a name pattern where the checker
+can see it (`tool ++ "/x"` for `tool : String @Exec "usr*"`), the result is the
+whole domain, and in a part the abstraction cannot see (`"git-" ++ name`) the
+runtime judges the file that would run. `"./git"`
 is therefore not `"git"`: it is the file `git` in the working directory. Its
 normal form drops the `.` as every path's does, and its rendering keeps `./` in
 front of a relative path that has no other `/`, in a row, a manifest and a
@@ -808,7 +812,21 @@ patterns of `L`'s domain only (§2.3), so whatever it stands for admits every
 right extension of a value within it: `α(p ++ x) = κ` for `p : String @κ`
 with `κ` pattern-ranging. A left extension, `x ++ p`, is still the left operand's extension. The
 enforcement that makes this sound is that no instantiation of `κ` is ever
-an exact element (§4.1).
+an exact element (§4.1). A suffix written at the append that no pattern
+admits takes a pattern, written or a variable's, to the whole domain: one that
+holds a `..` component, which climbs out of any directory, and at a program
+label one with a `/`, since the pattern may be a name's. The component may be
+at either end of the suffix (`dir ++ "/../x"`, and `dir ++ ".."` since the
+value may end in a `/`), and consecutive literal suffixes are one suffix, so
+`(dir ++ "/.") ++ "./x"` holds one too. A `.` at the edge of a suffix is not
+taken to close a `..` with the value's own last component:
+`"a/" ++ name ++ "." ++ ext` is within `"a/*"`, and a value that itself ends
+in `/.` is a spelling the pattern does not record. The rule is the same in the
+text order, where it costs a row precision it did not need:
+`put (key ++ "/../x")` is charged `<Store>` whole though a row of `Store`
+compares text, because the appended value has one authority and may be read
+where a path is taken. A suffix that is not a literal at the append (a name
+bound to one, a parameter, a branch) is a part the checker does not see.
 
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to
@@ -870,7 +888,21 @@ qualifier names none, the literal's shape gives the domain: a string is a
 Prefix pattern and a set is a Set element. Such a string pattern is text. It may
 be read at a label whose authorities are paths as well as at one whose are text,
 so a value lies within it only when it does in both orders:
-`"/usr/bin/../sbin/x"` is not within `"/usr/bin/*"`. A label before the literal
+`"/usr/bin/../sbin/x"` is not within `"/usr/bin/*"`. The same holds of every
+value in a text bound, whoever wrote the bound: an inferred one (a join keeps
+`"a/../x"` beside the `"a/*"` that begins it and does not hold it as a path),
+one a variable was solved to, one that holds a variable beside its text
+(`String @(p | "a/*")` holds `"a/../x"` only where `p` does), and the index of
+a text label's type (`Db "a/*"` for
+`data Db (p : Authority Store) = Db (String @p)` does not hold `Db "a/../x"`,
+and is not the index `Db ("a/*" | "a/../x")`, for the checker and for the
+match of an instance head or a given alike). A pattern-ranging variable
+(`d : String @Store*`) is solved to the least pattern that holds its values in
+both orders, which for `"k/../x"` is the whole label. A row of a text label is
+not a value and compares text alone (§2.3), wherever two rows are compared:
+in a function type, under an instance's repeated variable or a given, and as
+an index (`Act <Store "a/*", Store "a/../x">` is `Act <Store "a/*">`). A label
+before the literal
 reads it in that label's domain, as the label's own atom would:
 `String @FileRead "cfg/*"` is bounded by the path authority `<FileRead "cfg/*">`
 names, and `String @Exec "git"` by the program name. The label must take a
