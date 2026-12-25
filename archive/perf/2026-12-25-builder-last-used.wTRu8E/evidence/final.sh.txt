@@ -1,0 +1,17 @@
+#!/bin/sh
+# The final script: a tree at main's sources (G) and two edited trees (H new rule, I main's rule).
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; P=$S/probetree
+cd $S/bn
+git -C $P worktree add -q --detach $S/bn/wG HEAD
+env MEDAKA_BUILDER_KIN=0 /usr/bin/time -o $S/bn/wG.time -f "%e s wall %U user %S sys" /var/tmp/medaka-build-slots/run.sh make -C $S/bn/wG medaka > $S/bn/wG.log 2>&1
+echo "wG (main's sources) rc=$? $(cat $S/bn/wG.time)"; tail -1 /var/tmp/medaka-scratch/medaka-build-notes | cut -f2,4 | cut -c1-260
+grep -c "another code generator" $S/bn/wG.log
+for pair in "wI MEDAKA_BUILDER_LAST=0 1" "wH MEDAKA_BUILDER_LAST=1 2" "wJ MEDAKA_BUILDER_LAST=1 3" "wK MEDAKA_BUILDER_LAST=0 4"; do
+  set -- $pair
+  git -C $P worktree add -q --detach $S/bn/$1 HEAD
+  # A comment of its own in the code generator: another code generator, the same IR.
+  printf '\n-- measured: comment %s in the code generator.\n' "$3" >> $S/bn/$1/compiler/backend/llvm_emit.mdk
+  env MEDAKA_BUILDER_KIN=0 $2 /usr/bin/time -o $S/bn/$1.time -f "%e s wall %U user %S sys" /var/tmp/medaka-build-slots/run.sh make -C $S/bn/$1 medaka > $S/bn/$1.log 2>&1
+  echo "$1 ($2) rc=$? $(cat $S/bn/$1.time)"; tail -1 /var/tmp/medaka-scratch/medaka-build-notes | cut -f2,4 | cut -c1-260
+done
+cut -d' ' -f1-3 /proc/loadavg

@@ -1,0 +1,57 @@
+# today's stdlib package as each binary prints it (pkg_emit of test/build_native_medaka.sh)
+  423708 7f60fa0eb9c547a7.package
+  423600 cf02f93c31d0ee67.package
+  423600 main.package
+ 1270908 total
+
+## builder 7f60 against main's binary: 284 differing lines; the first:
+17274,17332c17274,17276
+<   %t76 = notail call tailcc i64 @mdk.user.6d36313732363737335f5f697342756e646c65(i64 %arg0, i64 %arg1)
+<   %t77 = ashr i64 %t76, 1
+<   %t78 = icmp ne i64 %t77, 0
+<   br i1 %t78, label %then79, label %else79
+< then79:
+<   %t80 = musttail call tailcc i64 @mdk.user.6d36313732363737335f5f7363616e42756e646c65(i64 %arg0, i64 %arg1, i64 %arg2)
+<   ret i64 %t80
+< else79:
+<   %t81 = notail call tailcc i64 @mdk.user.6d36313732363737335f5f73706c69744571(i64 %arg1)
+<   %t82 = icmp eq i64 %t81, 562958543355907
+<   %t83 = and i64 %t81, 1
+<   %t84 = icmp eq i64 %t83, 0
+<   %t85 = inttoptr i64 %t81 to ptr
+<   %t86 = select i1 %t84, ptr %t85, ptr @mdk_disc_none
+<   %t87 = load i64, ptr %t86
+<   %t88 = select i1 %t82, i64 281479271677953, i64 %t87
+<   %t89 = icmp eq i64 %t88, 281479271677952
+<   br i1 %t89, label %conyes90, label %connext90
+< conyes90:
+<   %t91 = inttoptr i64 %t81 to ptr
+<   %t92 = getelementptr i8, ptr %t91, i64 8
+<   %t93 = load i64, ptr %t92
+<   %t94 = and i64 %t93, 1
+
+## builder cf02 against main's binary: 42 differing lines; with the digest in each static-argument copy's name hidden: 12, all of them:
+198401c198401
+< ; tmc: $static$3299053963ee44eb$map trmc
+---
+> ; tmc: $static$bf30e18092e36318$map trmc
+201291c201291
+< ; tmc: $static$29db3817620aed42$m6c697374__zipWith3 trmc
+---
+> ; tmc: $static$055dc83a25ad3607$m6c697374__zipWith3 trmc
+205172c205172
+< ; tmc: $static$ea1c641a6d9699e3$map trmc
+---
+> ; tmc: $static$0801389718071a82$map trmc
+205275c205275
+< ; tmc: $static$233d398136cca279$map trmc
+---
+> ; tmc: $static$e6d0829ff496531a$map trmc
+205378c205378
+< ; tmc: $static$bf5e35bcac13b062$map trmc
+---
+> ; tmc: $static$e7f6a4e163815ca8$map trmc
+205481c205481
+< ; tmc: $static$5a357d159eef9a87$map trmc
+---
+> ; tmc: $static$31bbf53730ed4aa1$map trmc

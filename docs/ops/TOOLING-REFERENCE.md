@@ -54,7 +54,11 @@ build after an edit emits from a record too. A tree with
 no builder takes one from the build cache when a build of `main`'s sources
 stored it, and the record of that build's emission with it; failing that, the
 builder of a worktree on its own line of work (`builder_kin` in
-`test/lib/builder_share.sh`; `MEDAKA_BUILDER_KIN=0` switches that off). How fast a one-stage build is depends on its builder, so a change
+`test/lib/builder_share.sh`; `MEDAKA_BUILDER_KIN=0` switches that off); failing that
+too, an edited tree takes the stored builder the box used last, which has another
+code generator, and its build stands in one stage when that builder and the new
+binary print the same stdlib package (`MEDAKA_BUILDER_LAST=0` switches that off).
+How fast a one-stage build is depends on its builder, so a change
 that makes the compiler build faster raises `BUILDER_GENERATION` in
 `test/build_native_medaka.sh`: a tree's next build then replaces its builder,
 from the cache or with one two-stage build. A cold tree

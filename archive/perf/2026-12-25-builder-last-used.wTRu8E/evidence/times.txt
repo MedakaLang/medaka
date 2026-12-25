@@ -1,0 +1,12 @@
+# tree<TAB>/usr/bin/time of the whole `run.sh make medaka` command; build-lines.txt has the seconds each build itself took
+wA	90.67 s wall 123.76 user 11.00 sys
+wB	65.32 s wall 40.08 user 9.25 sys (37 s of build; the rest is the wait for a build slot)
+wE	201.96 s wall 341.38 user 17.24 sys
+wF	202.28 s wall 345.78 user 20.17 sys
+wG	26.05 s wall 29.45 user 6.46 sys
+wH	23.67 s wall 33.53 user 6.38 sys
+wI	99.13 s wall 130.73 user 11.27 sys
+wJ	167.42 s wall 37.63 user 7.10 sys (29 s of build; the rest is the wait for a build slot)
+wK	94.10 s wall 134.50 user 10.88 sys
+r-7f60fa0eb9c547a7	154.66 s wall 216.03 user 16.32 sys
+r-cf02f93c31d0ee67	61.67 s wall 76.95 user 12.50 sys
