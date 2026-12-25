@@ -441,9 +441,9 @@ long long mdk_static_cell_bytes(const void *address) {
     const struct mdk_static_segment *head;
     GC_hidden_pointer key;
     long long bytes;
-  } recent[16];
+  } recent[64];
   uintptr_t key = (uintptr_t)address;
-  struct static_cell_lookup *row = &recent[((key >> 3) ^ (key >> 7)) & 15];
+  struct static_cell_lookup *row = &recent[((key >> 3) ^ (key >> 9)) & 63];
   const struct mdk_static_segment *head =
       atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
   if (head && head->next) head = mdk_merged_static_segments();
@@ -1426,8 +1426,8 @@ static inline void mdk_move_words(mdk_i64 *to, const mdk_i64 *from, mdk_i64 coun
   }
 }
 
-MDK_HOT_CALLEE mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
-                                      struct mdk_apply_transfer *transfer) {
+static __attribute__((noinline)) mdk_i64 mdk_apply_general(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                                                           struct mdk_apply_transfer *transfer) {
   mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
   mdk_i64 *owned = NULL;
   for (;;) {
@@ -1483,6 +1483,17 @@ MDK_HOT_CALLEE mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *a
     argc -= arity;
     if (arity) argv += arity;
   }
+}
+
+/* An exact call that cannot be handed back needs no buffer, so it leaves no C
+   frame under the callee: a callback that recurses through library code goes
+   deeper for it. */
+MDK_HOT_CALLEE mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                                      struct mdk_apply_transfer *transfer) {
+  const mdk_i64 *cell = (const mdk_i64 *)cw;
+  if (cell[0] == argc && !(transfer && cell[MDK_CLOSURE_CODE_SLOT]))
+    return ((mdk_i64 (*)(mdk_i64, const mdk_i64 *))cell[MDK_CLOSURE_VECTOR_SLOT])(cw, argv);
+  return mdk_apply_general(cw, argc, argv, transfer);
 }
 
 mdk_i64 mdk_apply_tail(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
@@ -1857,6 +1868,7 @@ static void mdk_recover_resume(void) {
   mdk_recover_taking = 0;
   while (taker->size && taker->text[taker->size - 1] == '\n') --taker->size;
   taker->text[taker->size] = 0;
+  if (taker->unwind) taker->unwind(taker->unwind_to);
   longjmp(taker->resume, 1);
 }
 
@@ -4428,6 +4440,9 @@ void mdk_args_scope_leave(struct mdk_args_scope *storage) {
   mdk_active_args = storage->parent;
 }
 int mdk_args_scope_active(void) { return mdk_active_args != NULL; }
+int mdk_args_scope_holds(long long arguments) {
+  return mdk_active_args && mdk_active_args->arguments == arguments;
+}
 
 static int    mdk_argc = 0;
 static char **mdk_argv = 0;
@@ -6203,6 +6218,8 @@ void mdk_recover_enter(struct mdk_recover_scope *scope) {
   scope->abort_scope = mdk_active_abort_scope;
   scope->arguments = mdk_active_args;
   scope->file_bounds = mdk_file_bounds;
+  scope->unwind = NULL;
+  scope->unwind_to = NULL;
   scope->size = 0;
   mdk_active_recover = scope;
 }

@@ -73,6 +73,10 @@ struct mdk_recover_scope {
   struct mdk_abort_scope *abort_scope;
   struct mdk_args_scope *arguments;
   struct mdk_file_bound *file_bounds;
+  /* Called with `unwind_to` before the jump, while the C frames it leaves
+     behind still hold what they held. NULL calls nothing. */
+  void (*unwind)(void *);
+  void *unwind_to;
   size_t size;
   char text[2048];
 };
@@ -253,5 +257,6 @@ struct mdk_args_scope {
 void mdk_args_scope_enter(struct mdk_args_scope *storage, long long arguments);
 void mdk_args_scope_leave(struct mdk_args_scope *storage);
 int mdk_args_scope_active(void);
+int mdk_args_scope_holds(long long arguments);
 
 #endif

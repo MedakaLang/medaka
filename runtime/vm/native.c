@@ -120,7 +120,7 @@ mdk_vm_word mdk_vm_enter_native(mdk_vm_word closure, const mdk_vm_word *argument
   mdk_vm_result result = {0};
   mdk_vm_fault fault;
   int ok = mdk_vm_apply_resolved(program, MDK_VM_NATIVE_FRAME, closure, arguments, arity,
-                                 (mdk_vm_limits){64000000, 4000000, 0}, &result, &fault);
+                                 (mdk_vm_limits){MDK_VM_LANGUAGE_WORDS, MDK_VM_LANGUAGE_FRAMES, 0}, &result, &fault);
   if (program->arguments) mdk_args_scope_leave(&scope);
   if (!ok) mdk_panic_source(mdk_runtime_string(fault.reason), NULL);
   mdk_vm_word value = result.value;

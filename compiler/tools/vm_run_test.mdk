@@ -1067,6 +1067,21 @@ test "VM runtime diagnostics retain exact source locations" = expectAll [
     3
     2
     "[E-INDEX-OOB]: index 9 out of bounds",
+  locatedTrapCase
+    """
+    read : (List Int -> Int -> Int) -> Int -> Int
+    read stringSliceBytes n =
+      let r = stringSliceBytes [1, 2] n
+      r + 1
+
+    pick : Int -> List Int -> Int -> Int
+    pick k = if k > 0 then index else (_ _ => 0)
+
+    main = println (read (pick 1) 7)
+    """
+    3
+    10
+    "[E-INDEX-OOB]: index 7 out of bounds",
 ]
 
 test "VM located index sites survive imported polymorphic functions" = withScratchDir

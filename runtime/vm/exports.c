@@ -12,11 +12,12 @@ static int compare_exports(const void *left, const void *right) {
 
 /* Most ordinary native closures have no adapter. An absent bit rules out the
    key; a present bit still requires an exact match in the sorted rows. */
-typedef struct { uint64_t bits[4]; } adapter_filter;
+enum { FILTER_BITS = 2048 };
+typedef struct { uint64_t bits[FILTER_BITS / 64]; } adapter_filter;
 
 static unsigned adapter_bit(mdk_vm_word key) {
   uint64_t address = (uint64_t)key;
-  return (unsigned)((address >> 4) ^ (address >> 12) ^ (address >> 20)) & 255;
+  return (unsigned)((address >> 4) ^ (address >> 12) ^ (address >> 20)) & (FILTER_BITS - 1);
 }
 
 static void filter_add(adapter_filter *filter, mdk_vm_word key) {

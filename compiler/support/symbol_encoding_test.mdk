@@ -1,4 +1,4 @@
-import support.symbol_encoding.{encodeComponent, encodePair}
+import support.symbol_encoding.{encodeComponent, encodePair, isSymbolSpelling}
 import string.{endsWith, startsWith}
 import test.{expectAll, expectEqual, expectNotEqual, expectTrue}
 
@@ -29,4 +29,19 @@ test "pairs encode only the module component and retain the raw name" = expectAl
     expectTrue
       (startsWith ("m" ++ encodeComponent "é" ++ "__") (encodePair "é" "tail")),
     expectTrue (endsWith "naïve" (encodePair "é" "naïve")),
+  ]
+
+test "every pair is spelled like a symbol, and an ordinary name is not" = expectAll
+  [
+    expectEqual
+      [True, True, True, True]
+      (map isSymbolSpelling [
+        encodePair "core" "f",
+        encodePair "" "f",
+        encodePair "é.b" "x__y",
+        "max__x",
+      ]),
+    expectEqual
+      [False, False, False, False]
+      (map isSymbolSpelling ["map", "a__f", "$extern$r5:panic", ""]),
   ]

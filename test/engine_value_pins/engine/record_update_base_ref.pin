@@ -1,0 +1,4 @@
+Outer { left = Inner { b = 70, d = 1 }, right = Inner { b = 1, d = 6 } }
+Outer { left = Inner { b = 7, d = 7 }, right = Inner { b = 7, d = 7 } }
+Outer { left = Inner { b = 7, d = 80 }, right = Inner { b = 90, d = 7 } }
+Inner { b = 0, d = 9 }

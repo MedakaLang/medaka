@@ -1,0 +1,7 @@
+import hash_map
+
+main =
+  let words = map (i => "word\{debug (i % 5000)}") [1..=1000000]
+  let m = HashMap.new ()
+  let _ = each (w => HashMap.insertWithInPlace (a b => a + b) w 1 m) words
+  println (HashMap.size m)

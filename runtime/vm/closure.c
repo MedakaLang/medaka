@@ -23,9 +23,36 @@ mdk_vm_word mdk_vm_closure_new(const mdk_vm_program *program, uint32_t target,
   return (mdk_vm_word)(uintptr_t)cell;
 }
 
+mdk_vm_word mdk_vm_closure_of(const mdk_vm_program *program, mdk_vm_reference *ref,
+                              const mdk_vm_word *captures) {
+  mdk_vm_word known = __atomic_load_n(&ref->native, __ATOMIC_ACQUIRE);
+  if (known) return known;
+  mdk_vm_word closure = mdk_vm_closure_new(program, ref->function, captures);
+  if (!program->functions[ref->function].captures)
+    __atomic_store_n(&ref->native, closure, __ATOMIC_RELEASE);
+  return closure;
+}
+
+/* Closures proven since the last collection. A closure is not written once it
+   is built, and its block is neither freed nor reused before a collection, as
+   `value.c` says of the sizes it keeps; a library loop calls the same one for
+   every element. The addresses are hidden, so a row keeps no closure alive. */
+enum { PROVEN = 16 };
+static _Thread_local struct { GC_hidden_pointer closure; GC_word collection; } proven[PROVEN];
+
 int mdk_vm_closure_target(mdk_vm_word value, const mdk_vm_program *current,
                           const mdk_vm_program **owner, uint32_t *target) {
-  mdk_vm_word *cell = mdk_vm_heap_cell(value, MDK_VM_CAPTURE_START);
+  GC_hidden_pointer hidden = GC_HIDE_POINTER((void *)(uintptr_t)value);
+  GC_word collection = GC_get_gc_no();
+  unsigned row = (unsigned)(((uintptr_t)value >> 4) ^ ((uintptr_t)value >> 8)) & (PROVEN - 1);
+  if (proven[row].closure == hidden && proven[row].collection == collection) {
+    const mdk_vm_word *known = (const mdk_vm_word *)(uintptr_t)value;
+    *owner = (const mdk_vm_program *)(uintptr_t)known[MDK_CLOSURE_CAPTURE_START];
+    *target = (uint32_t)known[MDK_CLOSURE_CAPTURE_START + 1];
+    return 1;
+  }
+  size_t words;
+  mdk_vm_word *cell = mdk_vm_heap_cell_words(value, MDK_VM_CAPTURE_START, &words);
   if (!cell || cell[MDK_CLOSURE_CODE_SLOT] != 0 ||
       cell[MDK_CLOSURE_VECTOR_SLOT] != (mdk_vm_word)(uintptr_t)mdk_vm_enter_closure) return 0;
   mdk_vm_word stored_owner = cell[MDK_CLOSURE_CAPTURE_START];
@@ -38,8 +65,10 @@ int mdk_vm_closure_target(mdk_vm_word value, const mdk_vm_program *current,
       (uint64_t)index >= program->function_count) return 0;
   const mdk_vm_function *function = program->functions + index;
   if (cell[0] != function->arguments ||
-      (function->captures && function->captures > mdk_vm_storage_words(value) - MDK_VM_CAPTURE_START)) return 0;
+      (function->captures && function->captures > words - MDK_VM_CAPTURE_START)) return 0;
   *owner = program;
   *target = (uint32_t)index;
+  proven[row].closure = hidden;
+  proven[row].collection = collection;
   return 1;
 }

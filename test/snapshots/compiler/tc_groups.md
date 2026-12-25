@@ -1,5 +1,5 @@
 # META
-source_lines=2432
+source_lines=2431
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -284,8 +284,7 @@ isNonexpansive env e = isSyntacticValue (isDeclaredCtorHead env) e
 --
 -- `ctorHeadShaped` is a pure FAST PATH in front of the lookup: an ordinary
 -- function-application head, the overwhelmingly common `let` RHS, fails on a
--- character read instead of an `OrdMap` probe.  It accepts the emit path's mangled
--- spelling (`<mid>__<Ctor>`, `types/private_mangle.mdk`) too, so it never narrows.
+-- character read instead of an `OrdMap` probe.
 isDeclaredCtorHead : TcEnv -> Option Ident -> String -> Bool
 isDeclaredCtorHead env ident name =
   name /= "Ref"

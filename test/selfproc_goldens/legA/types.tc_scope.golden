@@ -58,7 +58,6 @@ memberAliasKeys : GraphCtx -> String -> UsePath -> Loc -> List (String, String, 
 memberAliasMethodKeys : GraphCtx -> String -> String -> Loc -> UseMember -> List (String, String, String, Ident, Loc)
 memberAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
 memberSchemeOblEntry : String -> List ((String, String), List VecObl) -> UseMember -> List (String, List VecObl)
-memberSuffix : String -> String
 methodAdmissionHere : ModuleCtx -> String -> Option (List IfaceRef)
 methodAdmittedHere : ModuleCtx -> String -> List IfaceRef
 methodAliasedScope : GraphCtx -> String -> List Decl -> String -> List MethodRow -> MethodScope
@@ -94,7 +93,7 @@ resolveMemberRows : (String, String) -> List (String, a) -> List (String, a)
 schemeOblEntriesFor : String -> UsePath -> List ((String, String), List VecObl) -> List (String, List VecObl)
 seedExplicitOverWild : (List Decl -> a -> List (String, (Option String, b))) -> List Decl -> a -> List (String, (Option String, b))
 seedFromBindings : List (String, Scheme) -> List (String, ExportBinding) -> Map String (Option String) -> ModuleSeed
-seededRow : (String, (Bool, Option a)) -> List a
+seededRow : (String, Option a) -> List a
 sortIfaceRefs : List IfaceRef -> List IfaceRef
 sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef
 sortInsertIfaceRef : IfaceRef -> List IfaceRef -> List IfaceRef

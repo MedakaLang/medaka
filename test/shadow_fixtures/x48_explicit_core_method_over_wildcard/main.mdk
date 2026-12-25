@@ -1,0 +1,13 @@
+-- L2, L3: the method `core` declares, imported by name, answers over the one a wildcard
+-- brings, in either order; alone the wildcard's answers over the prelude's.
+import lib.*
+import core.{isEmpty}
+import wild.{wildcard}
+
+empties : List (List Int) -> List Bool
+empties xs = map isEmpty xs
+
+main =
+  println (isEmpty [1])
+  println (empties [[], [2]])
+  println wildcard

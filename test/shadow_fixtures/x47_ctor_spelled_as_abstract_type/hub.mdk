@@ -1,0 +1,4 @@
+-- The own `Crate` is abstract; the re-exported constructor `Crate` is `base`'s.
+export import base.*
+
+export data Crate = Crate String

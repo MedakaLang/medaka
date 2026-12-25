@@ -1,11 +1,11 @@
 # META
-source_lines=3178
+source_lines=3053
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
 -- interface continuation, serving, import seeding, publication, value-main judgment,
 -- configuration and the verb-facing API; the alias seeding and restore, driver steps
--- (`aliasSchemes`, `aliasSchemeEntry`, `coreAliasSchemes`, `deAliasMethodMembers`,
+-- (`aliasSchemes`, `coreAliasSchemes`, `deAliasMethodMembers`,
 -- `resolveAliasMethodSpellings`; the method-alias rewrite before inference is
 -- `renameAliasedMethods` in `types/tc_scope.mdk`); and the `export import types.publish` facade.
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
@@ -215,7 +215,6 @@ import frontend.resolve.{
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
 -- difference from the guard-coverage pass is the ctor oracle (here it comes from
 -- the typechecked program's data decls + the inferred scrutinee type).
-import types.private_mangle.{mangledName}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -335,7 +334,6 @@ import types.tc_state.{
 import types.tc_env.{
   aliasOwnAt,
   aliasUniverseAt,
-  boundNames,
   ceLookupAt,
   ceRowMethodNames,
   ceRowRequired,
@@ -896,128 +894,15 @@ ambiguousImportBinding mctx _ =
 -- `import m as A` binds EVERY value m exports under `A.name` — so it enumerates the
 -- dependency's schemes rather than a fixed member list.
 --
--- Same golden/mangled split as above: on the emit path the reference is already
--- `<definer>__name`, so the key must stay mangled; on the golden path the reference is
--- the flat `A.name` that desugar produced, so bind it under that.
---
--- #1337/#1427/#1472: the mangle test asks the LOADED MODULE-ID SET, not just the module
--- the importer spelled.  A key reached through `export import` is mangled for its
--- DEFINER, not for the re-exporter `m` that the importer named — so a spelled-mid-only
--- prefix test answered False for it and re-bound `lib_plain__g` as `A.lib_plain__g`,
--- while types/private_mangle (which chases re-exports to the definer) had already
--- rewritten the body's reference to the bare `lib_plain__g`.  The lookup then missed:
--- for a constrained callee that reaches inferDictAt's panic and `build` fails outright
--- (#1427); for an unconstrained one the enclosing prelude call's dict route resolves to
--- nothing, the emitter writes a null dict operand, and the BINARY segfaults (#1472).
---
--- Conservatism (the property this rests on): a BARE key — one no loaded module exports
--- under that exact name with that module's own mangle prefix — is still re-bound under
--- the alias.  That population is exactly the interface METHODS (exportedValueNames admits
--- them; private_mangle's rename map, built from unitDefNames/pubFnNames, never renames
--- them), which is the occurrence-carrier question #1276/#1386 own — deliberately NOT
--- moved here.  The only keys whose binding changes are those a DIFFERENT loaded module
--- actually exports under its mangled name, i.e. precisely the re-exported ones, i.e.
--- precisely the defect.
---
--- 🚨 THE TEST IS AN IDENTITY TEST, NOT A STRING-SHAPE TEST (RUN-XMOD-039 F2), and it
--- must stay one.  A first version asked only "does `k` carry SOME loaded module's mangle
--- prefix?" — a pure spelling question — and that regressed a program base accepted: with
--- a module `lib.plain` loaded, an unrelated module's ordinary exported binding literally
--- named `lib_plain__g` was misread as already-mangled and rejected `Unbound variable:
--- O.lib_plain__g` at exit 1.  That surface is UNBOUNDED AND GROWS WITH THE MODULE GRAPH
--- (every module `a.b` makes `a_b__x` a landmine), and a sprint whose thesis is "identity
--- must not be derived from spelling" cannot decide identity by spelling, even in a guard.
--- ⚠️ So do NOT repair a future false positive here by TIGHTENING THE PREFIX PATTERN — a
--- narrower heuristic has a smaller unbounded surface, not a bounded one.  The conjunct
--- below is what bounds it: `k` must be a name the candidate module ACTUALLY EXPORTS, so
--- a false positive now requires two modules to genuinely export the same symbol rather
--- than one identifier to merely look like a mangled one.
-aliasSchemes : List (String, List (String, a)) ->
-  String ->
-  List (String, a) ->
-  List (String, a)
-aliasSchemes deps alias depSchemes =
-  let prefixed = map (dep => (mangledName (fst dep) "", snd dep)) deps
-  map (aliasSchemeEntry prefixed alias) depSchemes
+-- The reference is the flat `A.name` that desugar produced.
+aliasSchemes : String -> List (String, a) -> List (String, a)
+aliasSchemes alias = map ((k, s) => (qualifiedLocal alias k, s))
 
-aliasSchemeEntry : List (String, List (String, a)) ->
-  String ->
-  (String, a) ->
-  (String, a)
-aliasSchemeEntry pres alias (k, s) =
-  if isMangledExportOfAny pres k then (k, s) else (qualifiedLocal alias k, s)
-
-isMangledFor : String -> String -> Bool
-isMangledFor pre k =
-  let lp = stringLength pre
-  lp <= stringLength k && stringSlice 0 lp k == pre
-
--- Each pair is a loaded module's mangle prefix and that module's public schemes.
--- is `k` a symbol some loaded module ACTUALLY EXPORTS under that module's own mangled
--- name?  Both halves are load-bearing and the ORDER is deliberate: the cheap spelling
--- test gates the assoc lookup, so the scan below runs only for the rare key that already
--- looks mangled.  Short-circuiting and monomorphic on purpose (a dict-passed `any` over
--- a closure is the measured anti-pattern here).
---
--- 🚨 THE HONEST RESIDUAL, RECORDED SO THE NEXT READER DOES NOT HAVE TO RE-DERIVE IT
--- (RUN-XMOD-042).  This is "SHAPE **AND** ACTUALLY-EXPORTED", **not** pure identity, and
--- the distinction matters if you are auditing it against the sprint's own thesis that
--- identity must not be derived from spelling.  `isMangledFor` is still a string test; it
--- has simply stopped being the *whole* decision.  What the `isSome (lookupAssoc k pubV)`
--- conjunct buys is that the surface becomes BOUNDED BY THE PROGRAM'S REAL EXPORT SET: a
--- false positive now needs a GENUINE SYMBOL COLLISION -- module `m` must actually export
--- something named exactly `k`, where `k` also carries `m`'s mangle prefix -- instead of
--- merely a similar-LOOKING name.  Before the conjunct, the surface grew with the module
--- graph (every module `a.b` made `a_b__x` a landmine, which is what regressed `core__foo`
--- and `lib_plain__g`); now it does not grow with the graph at all.
---
--- ⚠️ WHY NOT DROP THE SHAPE HALF AND MAKE IT PURE IDENTITY?  Because that is measurably
--- WRONG here, not merely purer: a re-exported interface METHOD key is also a key of its
--- declaring module's `pubV`, so "is `k` a key of some other loaded module?" alone answers
--- True for methods and would re-bind them -- moving the bare-key population that
--- #1276/#1386 own and that this slice must not touch.  The shape half is precisely what
--- holds methods out (a bare method name carries no `<mid>__` prefix).  So the two halves
--- are not redundant and neither may be removed on tidiness grounds.
---
--- ⚠️ The residual's true root is one level down and is NOT fixed here: private_mangle's
--- `(module, name) -> symbol` encoding is not injective -- a module `lib.plain` and a
--- module literally named lib_plain both yield `lib_plain__g`.  That is the common root
--- of both regressions above and is bigger than this function; do not try to repair it by
--- editing this test.
-isMangledExportOfAny : List (String, List (String, a)) -> String -> Bool
-isMangledExportOfAny [] _ = False
-isMangledExportOfAny ((p, pubV) :: rest) k =
-  isMangledFor p k && isSome (lookupAssoc k pubV) || isMangledExportOfAny rest k
-
--- the (key, scheme) pairs a single `import` form brings into scope, resolving each
--- member to its (possibly mangled) key in the dependency's schemes.  `deps` is the
--- loaded dependency environment — module id PLUS that module's public schemes, because
--- the alias arm's test needs the exported NAMES, not just the ids (see aliasSchemes).
--- The non-alias arms ignore it — their resolution is definer-agnostic by construction
--- (a `__<name>` SUFFIX test, and the wildcard form performs no mangle test at all).
---
--- Passing `depEnv` WHOLE is also what supplies the spelled `depId` itself: both callers
--- reach this only through a successful `lookupAssoc depId depEnv`, so the spelled module
--- is in the list by construction and needs no separate term.
---
--- `"core"` is deliberately not in the module-id list and must not be added back
--- (RUN-XMOD-039).  It was, briefly.  The argument for it reads well — `reexportSeed`'s
--- own comment records core as the one source NOT in depEnv, and private_mangle *does*
--- mangle core's exports to `core__<name>` — but it was DERIVED, never witnessed: a
--- `export import core.{…}` reached through an alias is green on every verb with or
--- without the term, because core's names are seeded via `baseSeed` and resolve before
--- the alias binding is ever consulted.  Meanwhile the term has a MEASURED cost: it made
--- `mangledName "core" "" == "core__"` a live prefix, so an ordinary user binding named
--- `core__foo` reached through an alias import was misread as already-mangled and left
--- un-rebound — `Unbound variable: O.core__foo`, exit 1, on a program that compiled and
--- printed correctly before.  Zero measured benefit, measured cost.
-importFormSchemes : List (String, List (String, a)) ->
-  UsePath ->
-  List (String, a) ->
-  List (String, a)
-importFormSchemes deps (UseAlias _ alias) depSchemes =
-  aliasSchemes deps alias depSchemes
-importFormSchemes _ path depSchemes = importFormRows path depSchemes
+-- The (key, scheme) pairs a single `import` form brings into scope out of the public
+-- schemes of the module it names.
+importFormSchemes : UsePath -> List (String, a) -> List (String, a)
+importFormSchemes (UseAlias _ alias) depSchemes = aliasSchemes alias depSchemes
+importFormSchemes path depSchemes = importFormRows path depSchemes
 
 -- ── import aliasing of an interface/impl METHOD ─────────────────────────────────
 -- The rewrite before inference is `renameAliasedMethods`
@@ -1107,9 +992,8 @@ keepsMember _ _ = True
 -- (`importSupplierKey`), the same identity the resolver's value ambiguity check
 -- keys on (`frontend/name_scope.mdk`), so `moduleSeedFor` can refuse to pick a winner
 -- by import order for a name the resolver has already rejected, and still
--- accept one declaration reached through two imports. A row the form admits
--- without binding its name (a mangled twin) carries no supplier, and core is exempt
--- there as it is in the resolver.
+-- accept one declaration reached through two imports. Core's rows carry none:
+-- core is exempt there as it is in the resolver.
 -- The key is looked up by local name, so one member list binding a local twice
 -- (`import m.{a as b, b}`) gives both rows one key and the first row wins here;
 -- the resolver rejects that occurrence by declaration all the same.
@@ -1132,7 +1016,6 @@ importSeed gctx mid coreV xs0 depEnv = go xs0
         Some depSchemes =>
           -- An alias renames every row, in order, so a row is keyed before that.
           let aliased = isAliasPath path
-          let bound = if aliased then None else boundNames path
           let selected rows = if aliased then rows else importFormRows path rows
           let decls =
             omFromPairs
@@ -1142,12 +1025,8 @@ importSeed gctx mid coreV xs0 depEnv = go xs0
             identKeysByName
               omEmpty
               (selected (importerMethodRows gctx mid depId))
-          let keyOf name =
-            if bindsName bound name then
-              Some (importSupplierKey depId decls methods name)
-            else
-              None
-          let rows = importFormSchemes depEnv path depSchemes
+          let keyOf name = Some (importSupplierKey depId decls methods name)
+          let rows = importFormSchemes path depSchemes
           zipWith
               (keyed row => suppliedBy (keyOf (fst keyed)) row)
               (if aliased then depSchemes else rows)
@@ -1195,10 +1074,6 @@ containsPair _ [] = False
 containsPair (a, b) ((x, y) :: rest) =
   a == x && b == y || containsPair (a, b) rest
 
-bindsName : Option (OrdMap Unit) -> String -> Bool
-bindsName None _ = True
-bindsName (Some names) name = omHasKey name names
-
 -- the schemes a `core` use-path binds under a spelling the prelude did not supply.
 coreAliasSchemes : UsePath -> List (String, a) -> List (String, a)
 coreAliasSchemes (UseAlias _ a) coreV = map (coreQualScheme a) coreV
@@ -1220,7 +1095,7 @@ coreRenameScheme coreV m = match useMemberAlias m
 -- into the typecheck seed: walk the export-flagged DUse decls and, for each, pick the
 -- re-exported member names out of the SOURCE dependency's public schemes already in
 -- depEnv — the exact member resolution importSeed uses (importFormSchemes /
--- resolveMemberRows), so it works on both golden and mangled emit paths.  Schemes
+-- resolveMemberRows).  Schemes
 -- come from depEnv by IDENTITY (the definer's original schemes, never re-generalized),
 -- which preserves the original-definer constraint ids (D2 diamond-safety).  ONLY
 -- `DUse True` is threaded, so a plain `import` never leaks the importer's names
@@ -1260,7 +1135,7 @@ reexportSeedOf gctx coreV depEnv path =
   match src
     None => []
     Some depSchemes =>
-      importFormSchemes depEnv path depSchemes
+      importFormSchemes path depSchemes
         ++ ifaceNamedMethodRows gctx coreV depEnv path
 
 foldModules : FoldPlan e acc ->
@@ -3204,7 +3079,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "plainUsePaths" false) (mem "nsAbstractData" false) (mem "directIn" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "joinNl" false) (mem "filterList" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lenKey" false) (mem "sortUniqS" false))))
@@ -3219,7 +3093,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "heldPreludeEvCounter" false) (mem "preludeElabFor" false) (mem "withShippedRows" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "boundNames" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
@@ -3308,18 +3182,11 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "ambiguousImportsGo" ((PCons (PTuple (PVar "name") (PTuple (PCon "Some" (PVar "mid")) PWild)) (PVar "rest")) (PVar "firstMid") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "firstMid")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "mid")) (EVar "firstMid"))) (EVar "acc"))) (arm (PCon "Some" (PVar "seen")) () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EVar "firstMid")) (EIf (EBinOp "==" (EVar "seen") (EVar "mid")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "acc")))))))
 (DTypeSig false "ambiguousImportBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "ExportBinding"))))
 (DFunDef false "ambiguousImportBinding" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "ambiguousImportTyvarId")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (DoExpr (ERecordCreate "ExportBinding" ((fa "xbScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (EVar "ambiguousImportTyvarId"))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EVar "TVar") (EVar "cell")))) (fa "xbStandalone" (EVar "None")) (fa "xbExtern" (EVar "False")) (fa "xbDictionary" (EVar "False")))))))
-(DTypeSig false "aliasSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EBlock (DoLet false false (PVar "prefixed") (EApp (EApp (EVar "map") (ELam ((PVar "dep")) (ETuple (EApp (EApp (EVar "mangledName") (EApp (EVar "fst") (EVar "dep"))) (ELit (LString ""))) (EApp (EVar "snd") (EVar "dep"))))) (EVar "deps"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "prefixed")) (EVar "alias"))) (EVar "depSchemes")))))
-(DTypeSig false "aliasSchemeEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyVar "a")) (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "aliasSchemeEntry" ((PVar "pres") (PVar "alias") (PTuple (PVar "k") (PVar "s"))) (EIf (EApp (EApp (EVar "isMangledExportOfAny") (EVar "pres")) (EVar "k")) (ETuple (EVar "k") (EVar "s")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s"))))
-(DTypeSig false "isMangledFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMangledFor" ((PVar "pre") (PVar "k")) (EBlock (DoLet false false (PVar "lp") (EApp (EVar "stringLength") (EVar "pre"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (EVar "lp") (EApp (EVar "stringLength") (EVar "k"))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "lp")) (EVar "k")) (EVar "pre"))))))
-(DTypeSig false "isMangledExportOfAny" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMangledExportOfAny" ((PList) PWild) (EVar "False"))
-(DFunDef false "isMangledExportOfAny" ((PCons (PTuple (PVar "p") (PVar "pubV")) (PVar "rest")) (PVar "k")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMangledFor") (EVar "p")) (EVar "k")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "k")) (EVar "pubV")))) (EApp (EApp (EVar "isMangledExportOfAny") (EVar "rest")) (EVar "k"))))
-(DTypeSig false "importFormSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "importFormSchemes" ((PVar "deps") (PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EApp (EVar "aliasSchemes") (EVar "deps")) (EVar "alias")) (EVar "depSchemes")))
-(DFunDef false "importFormSchemes" (PWild (PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))
+(DTypeSig false "aliasSchemes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
+(DFunDef false "aliasSchemes" ((PVar "alias")) (EApp (EVar "map") (ELam ((PTuple (PVar "k") (PVar "s"))) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s")))))
+(DTypeSig false "importFormSchemes" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
+(DFunDef false "importFormSchemes" ((PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EVar "aliasSchemes") (EVar "alias")) (EVar "depSchemes")))
+(DFunDef false "importFormSchemes" ((PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
@@ -3335,7 +3202,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "keepsMember" ((PVar "rows") (PCon "UseMember" (PVar "n") PWild PWild (PCon "Some" (PVar "local")))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows"))))
 (DFunDef false "keepsMember" (PWild PWild) (EVar "True"))
 (DTypeSig false "importSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a"))))))))))
-(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "aliased") (EApp (EVar "isAliasPath") (EVar "path"))) (DoLet false false (PVar "bound") (EIf (EVar "aliased") (EVar "None") (EApp (EVar "boundNames") (EVar "path")))) (DoLet false true (PVar "selected") (ELam ((PVar "rows")) (EIf (EVar "aliased") (EVar "rows") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "rows"))))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (DoLet false true (PVar "keyOf") (ELam ((PVar "name")) (EIf (EApp (EApp (EVar "bindsName") (EVar "bound")) (EVar "name")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EVar "name"))) (EVar "None")))) (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "keyed") (PVar "row")) (EApp (EApp (EVar "suppliedBy") (EApp (EVar "keyOf") (EApp (EVar "fst") (EVar "keyed")))) (EVar "row")))) (EIf (EVar "aliased") (EVar "depSchemes") (EVar "rows"))) (EVar "rows")) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "aliased") (EApp (EVar "isAliasPath") (EVar "path"))) (DoLet false true (PVar "selected") (ELam ((PVar "rows")) (EIf (EVar "aliased") (EVar "rows") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "rows"))))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (DoLet false true (PVar "keyOf") (ELam ((PVar "name")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EVar "name"))))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "importFormSchemes") (EVar "path")) (EVar "depSchemes"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "keyed") (PVar "row")) (EApp (EApp (EVar "suppliedBy") (EApp (EVar "keyOf") (EApp (EVar "fst") (EVar "keyed")))) (EVar "row")))) (EIf (EVar "aliased") (EVar "depSchemes") (EVar "rows"))) (EVar "rows")) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "importSupplierKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importSupplierKey" ((PVar "depId") (PVar "decls") (PVar "methods") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "defMid") (PVar "origin"))) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "identKey")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "defMid"))) (EVar "origin"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "methods")) (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "sortUniqS") (EVar "keys")))) (arm (PCon "None") () (EApp (EVar "lenKey") (EVar "depId")))))))
 (DTypeSig false "identKeysByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -3349,9 +3216,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "containsPair" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "containsPair" (PWild (PList)) (EVar "False"))
 (DFunDef false "containsPair" ((PTuple (PVar "a") (PVar "b")) (PCons (PTuple (PVar "x") (PVar "y")) (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "x")) (EBinOp "==" (EVar "b") (EVar "y"))) (EApp (EApp (EVar "containsPair") (ETuple (EVar "a") (EVar "b"))) (EVar "rest"))))
-(DTypeSig false "bindsName" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "bindsName" ((PCon "None") PWild) (EVar "True"))
-(DFunDef false "bindsName" ((PCon "Some" (PVar "names")) (PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "names")))
 (DTypeSig false "coreAliasSchemes" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "coreAliasSchemes" ((PCon "UseAlias" PWild (PVar "a")) (PVar "coreV")) (EApp (EApp (EVar "map") (EApp (EVar "coreQualScheme") (EVar "a"))) (EVar "coreV")))
 (DFunDef false "coreAliasSchemes" ((PCon "UseGroup" PWild (PVar "ms")) (PVar "coreV")) (EApp (EApp (EVar "flatMap") (EApp (EVar "coreRenameScheme") (EVar "coreV"))) (EVar "ms")))
@@ -3363,7 +3227,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "reexportSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))))
 (DFunDef false "reexportSeed" ((PVar "gctx") (PVar "coreV") (PVar "decls") (PVar "depEnv") (PVar "pathsOf")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "reexportSeedOf") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv"))) (EApp (EVar "pathsOf") (EVar "decls"))))
 (DTypeSig false "reexportSeedOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "reexportSeedOf" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EBinOp "++" (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes")) (EApp (EApp (EApp (EApp (EVar "ifaceNamedMethodRows") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv")) (EVar "path"))))))))
+(DFunDef false "reexportSeedOf" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EBinOp "++" (EApp (EApp (EVar "importFormSchemes") (EVar "path")) (EVar "depSchemes")) (EApp (EApp (EApp (EApp (EVar "ifaceNamedMethodRows") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv")) (EVar "path"))))))))
 (DTypeSig false "foldModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyVar "acc") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyVar "acc") (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx"))))))))))
 (DFunDef false "foldModules" ((PVar "plan") (PVar "serve") (PVar "base") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "prev") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "done") (PVar "served") (PVar "last")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve")) (ETuple (EListLit) (EListLit))) (EVar "oracleAcc")) (EVar "priorIfaces")) (EListLit)) (EVar "prev")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "collectModules") (EFieldAccess (EVar "plan") "fpCollect")) (EVar "base")) (EVar "done")) (EVar "served") (EVar "last")))))
 (DTypeSig false "workModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))) (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx")))))))))))
@@ -3582,7 +3446,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "plainUsePaths" false) (mem "nsAbstractData" false) (mem "directIn" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "joinNl" false) (mem "filterList" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "lenKey" false) (mem "sortUniqS" false))))
@@ -3597,7 +3460,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "heldPreludeEvCounter" false) (mem "preludeElabFor" false) (mem "withShippedRows" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "boundNames" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
@@ -3686,18 +3549,11 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "ambiguousImportsGo" ((PCons (PTuple (PVar "name") (PTuple (PCon "Some" (PVar "mid")) PWild)) (PVar "rest")) (PVar "firstMid") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "firstMid")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "mid")) (EVar "firstMid"))) (EVar "acc"))) (arm (PCon "Some" (PVar "seen")) () (EApp (EApp (EApp (EVar "ambiguousImportsGo") (EVar "rest")) (EVar "firstMid")) (EIf (EBinOp "==" (EVar "seen") (EVar "mid")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "acc")))))))
 (DTypeSig false "ambiguousImportBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "ExportBinding"))))
 (DFunDef false "ambiguousImportBinding" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "ambiguousImportTyvarId")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (DoExpr (ERecordCreate "ExportBinding" ((fa "xbScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit (EVar "ambiguousImportTyvarId"))) (EListLit)) (EListLit)) (EListLit)) (EVar "pureRow")) (EApp (EVar "TVar") (EVar "cell")))) (fa "xbStandalone" (EVar "None")) (fa "xbExtern" (EVar "False")) (fa "xbDictionary" (EVar "False")))))))
-(DTypeSig false "aliasSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "aliasSchemes" ((PVar "deps") (PVar "alias") (PVar "depSchemes")) (EBlock (DoLet false false (PVar "prefixed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "dep")) (ETuple (EApp (EApp (EVar "mangledName") (EApp (EVar "fst") (EVar "dep"))) (ELit (LString ""))) (EApp (EVar "snd") (EVar "dep"))))) (EVar "deps"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "aliasSchemeEntry") (EVar "prefixed")) (EVar "alias"))) (EVar "depSchemes")))))
-(DTypeSig false "aliasSchemeEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyVar "a")) (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "aliasSchemeEntry" ((PVar "pres") (PVar "alias") (PTuple (PVar "k") (PVar "s"))) (EIf (EApp (EApp (EVar "isMangledExportOfAny") (EVar "pres")) (EVar "k")) (ETuple (EVar "k") (EVar "s")) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s"))))
-(DTypeSig false "isMangledFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMangledFor" ((PVar "pre") (PVar "k")) (EBlock (DoLet false false (PVar "lp") (EApp (EVar "stringLength") (EVar "pre"))) (DoExpr (EBinOp "&&" (EBinOp "<=" (EVar "lp") (EApp (EVar "stringLength") (EVar "k"))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "lp")) (EVar "k")) (EVar "pre"))))))
-(DTypeSig false "isMangledExportOfAny" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMangledExportOfAny" ((PList) PWild) (EVar "False"))
-(DFunDef false "isMangledExportOfAny" ((PCons (PTuple (PVar "p") (PVar "pubV")) (PVar "rest")) (PVar "k")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "isMangledFor") (EVar "p")) (EVar "k")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "k")) (EVar "pubV")))) (EApp (EApp (EVar "isMangledExportOfAny") (EVar "rest")) (EVar "k"))))
-(DTypeSig false "importFormSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "importFormSchemes" ((PVar "deps") (PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EApp (EVar "aliasSchemes") (EVar "deps")) (EVar "alias")) (EVar "depSchemes")))
-(DFunDef false "importFormSchemes" (PWild (PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))
+(DTypeSig false "aliasSchemes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
+(DFunDef false "aliasSchemes" ((PVar "alias")) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "k") (PVar "s"))) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "alias")) (EVar "k")) (EVar "s")))))
+(DTypeSig false "importFormSchemes" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
+(DFunDef false "importFormSchemes" ((PCon "UseAlias" PWild (PVar "alias")) (PVar "depSchemes")) (EApp (EApp (EVar "aliasSchemes") (EVar "alias")) (EVar "depSchemes")))
+(DFunDef false "importFormSchemes" ((PVar "path") (PVar "depSchemes")) (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "depSchemes")))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
@@ -3713,7 +3569,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "keepsMember" ((PVar "rows") (PCon "UseMember" (PVar "n") PWild PWild (PCon "Some" (PVar "local")))) (EApp (EVar "not") (EApp (EApp (EVar "containsPair") (ETuple (EVar "local") (EVar "n"))) (EVar "rows"))))
 (DFunDef false "keepsMember" (PWild PWild) (EVar "True"))
 (DTypeSig false "importSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a"))))))))))
-(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "aliased") (EApp (EVar "isAliasPath") (EVar "path"))) (DoLet false false (PVar "bound") (EIf (EVar "aliased") (EVar "None") (EApp (EVar "boundNames") (EVar "path")))) (DoLet false true (PVar "selected") (ELam ((PVar "rows")) (EIf (EVar "aliased") (EVar "rows") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "rows"))))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (DoLet false true (PVar "keyOf") (ELam ((PVar "name")) (EIf (EApp (EApp (EVar "bindsName") (EVar "bound")) (EVar "name")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EVar "name"))) (EVar "None")))) (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "keyed") (PVar "row")) (EApp (EApp (EVar "suppliedBy") (EApp (EVar "keyOf") (EApp (EVar "fst") (EVar "keyed")))) (EVar "row")))) (EIf (EVar "aliased") (EVar "depSchemes") (EVar "rows"))) (EVar "rows")) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "importSeed" ((PVar "gctx") (PVar "mid") (PVar "coreV") (PVar "xs0") (PVar "depEnv")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "suppliedBy") (EVar "None"))) (EApp (EApp (EVar "coreAliasSchemes") (EVar "path")) (EVar "coreV"))) (EApp (EVar "go") (EVar "rest"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "depSchemes")) () (EBlock (DoLet false false (PVar "aliased") (EApp (EVar "isAliasPath") (EVar "path"))) (DoLet false true (PVar "selected") (ELam ((PVar "rows")) (EIf (EVar "aliased") (EVar "rows") (EApp (EApp (EVar "importFormRows") (EVar "path")) (EVar "rows"))))) (DoLet false false (PVar "decls") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerDefiners") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (EVar "omEmpty"))) (DoLet false false (PVar "methods") (EApp (EApp (EVar "identKeysByName") (EVar "omEmpty")) (EApp (EVar "selected") (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "mid")) (EVar "depId"))))) (DoLet false true (PVar "keyOf") (ELam ((PVar "name")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "importSupplierKey") (EVar "depId")) (EVar "decls")) (EVar "methods")) (EVar "name"))))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "importFormSchemes") (EVar "path")) (EVar "depSchemes"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "keyed") (PVar "row")) (EApp (EApp (EVar "suppliedBy") (EApp (EVar "keyOf") (EApp (EVar "fst") (EVar "keyed")))) (EVar "row")))) (EIf (EVar "aliased") (EVar "depSchemes") (EVar "rows"))) (EVar "rows")) (EApp (EVar "go") (EVar "rest"))))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "importSupplierKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importSupplierKey" ((PVar "depId") (PVar "decls") (PVar "methods") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "defMid") (PVar "origin"))) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "identKey")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "defMid"))) (EVar "origin"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "methods")) (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "sortUniqS") (EVar "keys")))) (arm (PCon "None") () (EApp (EVar "lenKey") (EVar "depId")))))))
 (DTypeSig false "identKeysByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -3727,9 +3583,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "containsPair" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "containsPair" (PWild (PList)) (EVar "False"))
 (DFunDef false "containsPair" ((PTuple (PVar "a") (PVar "b")) (PCons (PTuple (PVar "x") (PVar "y")) (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "x")) (EBinOp "==" (EVar "b") (EVar "y"))) (EApp (EApp (EVar "containsPair") (ETuple (EVar "a") (EVar "b"))) (EVar "rest"))))
-(DTypeSig false "bindsName" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "bindsName" ((PCon "None") PWild) (EVar "True"))
-(DFunDef false "bindsName" ((PCon "Some" (PVar "names")) (PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "names")))
 (DTypeSig false "coreAliasSchemes" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "coreAliasSchemes" ((PCon "UseAlias" PWild (PVar "a")) (PVar "coreV")) (EApp (EApp (EMethodRef "map") (EApp (EVar "coreQualScheme") (EVar "a"))) (EVar "coreV")))
 (DFunDef false "coreAliasSchemes" ((PCon "UseGroup" PWild (PVar "ms")) (PVar "coreV")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "coreRenameScheme") (EVar "coreV"))) (EVar "ms")))
@@ -3741,7 +3594,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "reexportSeed" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))))
 (DFunDef false "reexportSeed" ((PVar "gctx") (PVar "coreV") (PVar "decls") (PVar "depEnv") (PVar "pathsOf")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "reexportSeedOf") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv"))) (EApp (EVar "pathsOf") (EVar "decls"))))
 (DTypeSig false "reexportSeedOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "reexportSeedOf" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EBinOp "++" (EApp (EApp (EApp (EVar "importFormSchemes") (EVar "depEnv")) (EVar "path")) (EVar "depSchemes")) (EApp (EApp (EApp (EApp (EVar "ifaceNamedMethodRows") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv")) (EVar "path"))))))))
+(DFunDef false "reexportSeedOf" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "depId") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "depId") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "depId")) (EVar "depEnv")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "depSchemes")) () (EBinOp "++" (EApp (EApp (EVar "importFormSchemes") (EVar "path")) (EVar "depSchemes")) (EApp (EApp (EApp (EApp (EVar "ifaceNamedMethodRows") (EVar "gctx")) (EVar "coreV")) (EVar "depEnv")) (EVar "path"))))))))
 (DTypeSig false "foldModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyVar "acc") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyVar "acc") (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx"))))))))))
 (DFunDef false "foldModules" ((PVar "plan") (PVar "serve") (PVar "base") (PVar "oracleAcc") (PVar "priorIfaces") (PVar "prev") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "done") (PVar "served") (PVar "last")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "workModules") (EVar "plan")) (EVar "serve")) (ETuple (EListLit) (EListLit))) (EVar "oracleAcc")) (EVar "priorIfaces")) (EListLit)) (EVar "prev")) (EVar "modules"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "collectModules") (EFieldAccess (EVar "plan") "fpCollect")) (EVar "base")) (EVar "done")) (EVar "served") (EVar "last")))))
 (DTypeSig false "workModules" (TyFun (TyApp (TyApp (TyCon "FoldPlan") (TyVar "e")) (TyVar "acc")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))) (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "e"))) (TyApp (TyCon "Option") (TyApp (TyCon "ModuleServe") (TyVar "e"))) (TyCon "ModuleCtx")))))))))))

@@ -9498,7 +9498,7 @@ externArity e name = match omLookup name e.externFacts
 -- emit the captureless extern-eta forwarder `@mdk_etaN(i64 %clos, %arg…) {
 -- <inline applied-extern body over %arg0..%arg(N-1)>; ret }` into the side buffer
 -- (same swap discipline as emitEtaDefine).  The body is produced by calling
--- emitExternApplied with synthetic `__eta_argK__` CVars bound to the `%argK`
+-- emitExternApplied with synthetic `$eta_argK` CVars bound to the `%argK`
 -- regs — reuses the EXACT applied-form codegen, guaranteeing value/applied
 -- consistency across all families.
 emitExternEtaDefine : Emit -> String -> String -> Int -> Unit
@@ -9552,7 +9552,7 @@ emitFfiEtaDefine e lamName name arity =
   endDefine e scope
   bufRef e := saved
 
--- env binding `__eta_argK__ -> (%argK, LTInt)` for K in [i, arity) — so the
+-- env binding `$eta_argK -> (%argK, LTInt)` for K in [i, arity) — so the
 -- replayed applied-form emitter resolves each synthetic arg to its `%argK` reg.
 etaArgEnv : Int -> Int -> OrdMap (String, LTy)
 etaArgEnv n i =
@@ -9560,17 +9560,17 @@ etaArgEnv n i =
     omEmpty
   else
     omInsert
-      ("__eta_arg" ++ intToString i ++ "__")
+      (etaArgName i)
       ("%arg" ++ intToString i, LTInt)
       (etaArgEnv n (i + 1))
 
--- the synthetic argument exprs `CVar "__eta_argK__" AGlobal` for K in [i, arity).
+-- the synthetic argument exprs `CVar "$eta_argK" AGlobal` for K in [i, arity).
 etaArgVars : Int -> Int -> List CExpr
 etaArgVars n i =
-  if i >= n then
-    []
-  else
-    CVar ("__eta_arg" ++ intToString i ++ "__") AGlobal :: etaArgVars n (i + 1)
+  if i >= n then [] else CVar (etaArgName i) AGlobal :: etaArgVars n (i + 1)
+
+etaArgName : Int -> String
+etaArgName i = "$eta_arg" ++ intToString i
 
 -- the eta-define's `%arg0..%arg(n-1)` parameter OPERAND words (as raw register
 -- strings), for an eta body that consumes operands directly (emitMethodArgDispatch)

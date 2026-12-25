@@ -4,17 +4,16 @@
 #include "stack.h"
 #include "../medaka_runtime.h"
 
-/* An execution keeps strong references to boxes it allocated. A hit therefore
-   proves the cell's address and capacity even across a collection. The slots
-   mean nothing until `live` is set: an execution starts with `live` clear and
-   the first box clears them, so one that boxes no U64 never pays for it. */
+/* Strong references to boxes this thread allocated. A hit therefore proves the
+   cell's address and capacity even across a collection. All zero at first. */
 enum { MDK_VM_U64_CACHE_SLOTS = 32 };
 typedef struct {
-  int live;
   mdk_vm_word boxes[MDK_VM_U64_CACHE_SLOTS];
   mdk_vm_word zero_one[2];
 } mdk_vm_u64_cache;
 
+/* The thread's own, or NULL when none is had; every reader takes NULL. */
+mdk_vm_u64_cache *mdk_vm_u64_recent(void);
 mdk_vm_word mdk_vm_box_u64(mdk_vm_u64_cache *, uint64_t);
 int mdk_vm_u64_bits(const mdk_vm_u64_cache *, mdk_vm_word, uint64_t *);
 int mdk_vm_number_fits(unsigned kind, uint64_t bits);

@@ -1,0 +1,49 @@
+-- Callbacks that build, read and compare values without a call, among them
+-- ones that trap, capture, call back in and recurse through two libraries.
+import list.{sortBy}
+import map
+import u64
+
+data Shape = Circle Int | Box Int Int | Dot
+
+data Point = Point { px : Int, py : Int }
+
+area : Shape -> Int
+area s = match s
+  Circle r => r * r * 3
+  Box a b => a * b
+  Dot => 0
+
+nest : Int -> Int -> Int
+nest n x =
+  if n == 0 then
+    x
+  else
+    fold
+      (acc m => Map.foldWithKey (a k v => a + k * v + nest (n - 1) v) acc m)
+      x
+      (map (k => Map.fromList [(k, k + 1), (k + 1, x)]) [1, 2])
+
+main =
+  let k = 7
+  println (debug (map (x => x + k) [1, 2, 3]))
+  println (debug (map area [Circle 2, Box 3 4, Dot]))
+  println (debug (map (x => (x, x * 2)) [1, 2]))
+  println (debug (map (x => Some [x]) [1, 2]))
+  println
+    (debug
+      (map
+        (p => p.px - p.py)
+        [Point { px = 9, py = 4 }, Point { px = 1, py = 8 }]))
+  println (debug (filter (s => s == "b" || s < "a") ["a", "b", "A"]))
+  println (debug (map (x => x * 1.5 < 2.0) [1.0, 2.0]))
+  println (debug (map (x => (x : U64) * 3 + 0xFFFFFFFFFFFFFFF0) [1, 2, 9]))
+  println (debug (sortBy (a b => compare b a) [3, 1, 2]))
+  println
+    (debug
+      (map
+        (x => fold (a b => a - b) x (filter (y => y > 1) [1, 2, 3]))
+        [10, 20]))
+  println (debug (map (f => f 5) (map (x => y => x * y) [1, 2, 3])))
+  println (nest 1 1)
+  println (debug (map (x => 100 / (x - 3)) [1, 2, 3]))
