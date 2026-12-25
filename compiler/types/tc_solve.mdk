@@ -1550,9 +1550,7 @@ determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
         enterLevel mctx ()
         let heads = freshRowHeads mctx row
         exitLevel mctx ()
-        -- The head comes first, so its variables are bound to the goal's and a goal
-        -- variable the head only names stays the one its siblings are filed under.
-        commitImprovement (dynFor mctx) hvConstant (zip heads args)
+        commitImprovement (dynFor mctx) hvConstant (zip args heads)
         fileDeterminedRow mctx row args
         let nowIds = dedupI (flatMap monoUnboundIds args)
         let boundIds = filterList (id => not (containsI id nowIds)) oldIds

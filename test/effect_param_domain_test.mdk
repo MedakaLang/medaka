@@ -337,6 +337,19 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a group member's own goal at its instance's rows and authority",
       expectCheckAccept (fixture "group_call_goal_accept.mdk"),
     ),
+    (
+      "a use of a group member whose goal is on its partner's variable is held to the instance it reaches",
+      expectCheckReject (fixture "group_partner_goal_reject.mdk") [
+        "group_partner_goal_reject.mdk:24:19: `impl Conv a b b` is the instance for `Conv c (Bool, Unit -> <Stdout> Int) (Bool, Unit -> Int)`",
+        "group_partner_goal_reject.mdk:31:9: `impl Conv a b b` is the instance for `Conv c (d, Unit -> <Stdout> Int) (d, Unit -> Int)`",
+        "group_partner_goal_reject.mdk:35:12: `impl Conv a b b` is the instance for `Conv c (Char, Unit -> <Stdout> Int) (Char, Unit -> Int)`",
+        "group_partner_goal_reject.mdk:58:11: `impl Conv a b b` is the instance for `Conv c (Char, List String) (Char, List (String @FileRead \"a/*\"))`",
+      ],
+    ),
+    (
+      "the same uses at the instance's own rows and authority",
+      expectCheckAccept (fixture "group_partner_goal_accept.mdk"),
+    ),
   ]
 
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes
