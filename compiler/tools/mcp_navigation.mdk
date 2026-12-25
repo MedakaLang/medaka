@@ -826,14 +826,17 @@ counted 1 one _ = "1 \{one}"
 counted n _ many = "\{intToString n} \{many}"
 
 -- [readers] decides the uses of a field's name that the index cannot: `None` where it
--- decides nothing.
+-- decides nothing.  [mentions] gives the places where a comment or a string holds a
+-- name: those that write it as a name, how many more have the word, and the number of
+-- files with its text when they were too many to read for it.
 export
 referencesReply : (Snapshot -> Target -> <IO> Option (List Site)) ->
+  (Snapshot -> String -> (List Site, Int, Int)) ->
   Session ->
   String ->
   Json ->
   <IO> Result String Json
-referencesReply readers session stdlibDir args = do
+referencesReply readers mentions session stdlibDir args = do
   subject <- subjectOf "medaka_find" session stdlibDir args
   let answer snap target =
     let found =
@@ -849,7 +852,17 @@ referencesReply readers session stdlibDir args = do
           length possible - length read,
         )
         None => (found, 0)
-    referencesOf snap (limitOf 1000 100000 args) target decided elsewhere
+    -- A local is named in its own declaration, which the answer has whole.
+    let mentioned = match target
+      OfSymbol s => mentions snap s.syName
+      OfLocal _ _ => ([], 0, 0)
+    referencesOf
+      snap
+      (limitOf 1000 100000 args)
+      target
+      decided
+      elsewhere
+      mentioned
   Ok (match subject
     BySymbol snap symbol => answer snap (OfSymbol symbol)
     Undecided snap name symbols => undecided snap name symbols
@@ -862,9 +875,17 @@ referencesReply readers session stdlibDir args = do
         AtName name => overColumns place name at)
 
 -- [elsewhere] counts the places with a field of the name that a check found to be
--- another record's.
-referencesOf : Snapshot -> Int -> Target -> References -> Int -> Json
-referencesOf snap limit target found elsewhere =
+-- another record's.  [named] are the places where a comment or a string writes the
+-- name, and [worded] counts the other places of comments and strings with the word;
+-- [unread] files have its text and were not read for it.
+referencesOf : Snapshot ->
+  Int ->
+  Target ->
+  References ->
+  Int ->
+  (List Site, Int, Int) ->
+  Json
+referencesOf snap limit target found elsewhere (named, worded, unread) =
   let sites =
     mergeSites (mergeSites found.rfSites found.rfOperators) found.rfImports
   let total = length sites
@@ -922,10 +943,27 @@ referencesOf snap limit target found elsewhere =
     OfSymbol s if s.syLibrary =>
       [("libraryDeclaration", location snap documentUri s.sySite)]
     _ => []
+  let mentioned =
+    if unread > 0 then
+      [("mentions", jObject [("unreadFiles", JInt unread)])]
+    else if isEmpty named && worded == 0 then
+      []
+    else
+      [
+        (
+          "mentions",
+          jObject [
+            ("named", jArray (locations snap (take mostMentions named))),
+            ("namedCount", JInt (length named)),
+            ("others", JInt worded),
+          ],
+        ),
+      ]
   if isEmpty missing
     && isEmpty decided
     && isEmpty unused
-    && isEmpty declared then
+    && isEmpty declared
+    && isEmpty mentioned then
     rows
   else
     jObject
@@ -933,7 +971,12 @@ referencesOf snap limit target found elsewhere =
         ++ declared
         ++ unused
         ++ decided
+        ++ mentioned
         ++ (if isEmpty missing then [] else [("incomplete", jObject missing)]))
+
+-- The places of comments and strings one answer lists.
+mostMentions : Int
+mostMentions = 40
 
 -- A use the index knows of but cannot point at, by the lines of its declaration.
 unplacedRow : (Site, Int) -> Json

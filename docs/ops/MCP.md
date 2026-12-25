@@ -272,6 +272,17 @@ are on disk at the call. What a name means is the reference index's answer
   | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
   | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
 
+- **An answer that lacks no use says so**: `No other use is in the project's code.`
+  follows the count. The code includes the expressions of doctests. A comment or a
+  string that holds the name is text and no use, and it is what a search by text would
+  add, so the answer has it too, after the uses and in the member `mentions`: the
+  places that write the name as one (`named`, `namedCount`: between backticks, brackets
+  or the quotes of a string, and every place for a name no sentence has as a word, such
+  as `joinWith`), and a count of the other places with the word (`others`). Telling a
+  comment from code takes a file's tokens, so for a name whose text more than 40 files
+  have, comments and strings are not read and the answer says how many files have it
+  (`unreadFiles`). A document with `mentions` is the object `{"locations", "mentions"}`
+  where it would have been the array of locations alone.
 - **The uses of a record field are decided by a check.** Where a file reaches two
   fields of one name, the index cannot say which a `r.name` reads. `medaka_find`
   then asks the compiler, as `medaka_rename` does: it checks the project with the

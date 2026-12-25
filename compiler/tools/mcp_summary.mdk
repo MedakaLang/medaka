@@ -389,13 +389,53 @@ referencesLines doc =
     Some place =>
       "A name of the library, declared at \{locationText place}. The library's own files are not listed."
         :: option [] (text => ["  \{text}"]) (textField "text" place)
+  -- Said of an answer that lacks nothing, so that no search by text is made to
+  -- see whether it does.
+  let whole =
+    if isSome (get "incomplete" doc) then
+      ""
+    else
+      " No other use is in the project's code."
   match textField "unused" doc
     Some subject =>
-      declared ++ ("No file of the project uses \{subject}." :: elsewhere)
+      declared
+        ++ ("No file of the project uses \{subject}." :: elsewhere)
+        ++ mentionLines doc
     None =>
       declared
-        ++ ("\{counted (length locations) "reference"} in \{counted (length runs) "file"}, each at the line:col it starts."
+        ++ ("\{counted (length locations) "reference"} in \{counted (length runs) "file"}, each at the line:col it starts.\{whole}"
           :: flatMap referenceLines runs ++ elsewhere)
+        ++ mentionLines doc
+
+-- The comments and strings that hold the name: text, which is no use of it.
+mentionLines : Json -> List String
+mentionLines doc = match get "mentions" doc
+  None => []
+  Some held if (Some n) <- intField "unreadFiles" held => [
+    "Comments and strings were not searched for the name: \{intToString n} files have its text, too many for one call to read them for it.",
+  ]
+  Some held =>
+    let named = items "named" held
+    let total = countField "namedCount" held
+    let more =
+      if total > length named then
+        ["  and \{intToString (total - length named)} more"]
+      else
+        []
+    let written = match total
+      0 => []
+      _ =>
+        "Comments and strings write the name in \{counted total "place"}, where no binder says what it names:"
+          :: flatMap
+              referenceLines
+              (groupBy (a b => textField "uri" a == textField "uri" b) named)
+            ++ more
+    let worded = match countField "others" held
+      0 => []
+      n => [
+        "\{counted n (if total == 0 then "place" else "more place")} of comments and strings \{if n == 1 then "has" else "have"} the word, as a sentence may.",
+      ]
+    written ++ worded
 
 implementationsLines : Json -> List String
 implementationsLines doc = match textField "note" doc
