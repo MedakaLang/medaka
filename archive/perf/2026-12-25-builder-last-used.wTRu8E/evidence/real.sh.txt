@@ -1,0 +1,15 @@
+#!/bin/sh
+# Real pairs: a new edited tree at today's main, with only an earlier main's builder in the cache.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; P=$S/probetree
+C=/var/tmp/medaka-scratch/medaka-build-cache
+for b in 7f60fa0eb9c547a7 cf02f93c31d0ee67; do
+  w=$S/bn/r-$b; c=$S/bn/cache-$b
+  mkdir -p $c
+  for f in $C/builder-g5-$b*-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8.bin $C/builder-g5-$b*-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8.sha; do cp "$f" $c/; done
+  git -C $P worktree add -q --detach $w HEAD
+  printf '\nmeasuredPair : Int -> Int\nmeasuredPair n = n + 77\n' >> $w/compiler/tools/add_cmd.mdk
+  cd $S/bn
+  env MEDAKA_BUILDER_KIN=0 MEDAKA_BUILD_CACHE_DIR=$c /usr/bin/time -o $w.time -f "%e s wall %U user %S sys" /var/tmp/medaka-build-slots/run.sh make -C $w medaka > $w.log 2>&1
+  echo "builder $b rc=$? $(cat $w.time)"; tail -1 /var/tmp/medaka-scratch/medaka-build-notes | cut -f2,4 | cut -c1-330
+done
+cut -d' ' -f1-3 /proc/loadavg

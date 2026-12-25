@@ -1,0 +1,13 @@
+#!/bin/sh
+# A fresh tree whose code generator prints other IR: main's rule (E) against the new one (F).
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; P=$S/probetree
+git -C $P worktree add -q --detach $S/bn/wE HEAD
+git -C $P worktree add -q --detach $S/bn/wF HEAD
+sed -i '11439s/"; tmc: /"; tmc:   /' $S/bn/wE/compiler/backend/llvm_emit.mdk
+sed -i '11439s/"; tmc: /"; tmc:    /' $S/bn/wF/compiler/backend/llvm_emit.mdk
+cd $S/bn
+env MEDAKA_BUILDER_KIN=0 MEDAKA_BUILDER_EARLIER=0 /usr/bin/time -o $S/bn/wE.time -f "%e s wall %U user %S sys" /var/tmp/medaka-build-slots/run.sh make -C $S/bn/wE medaka > $S/bn/wE.log 2>&1
+echo "wE (main's rule) rc=$? $(cat $S/bn/wE.time)"; tail -1 /var/tmp/medaka-scratch/medaka-build-notes | cut -f2,4 | cut -c1-300
+env MEDAKA_BUILDER_KIN=0 /usr/bin/time -o $S/bn/wF.time -f "%e s wall %U user %S sys" /var/tmp/medaka-build-slots/run.sh make -C $S/bn/wF medaka > $S/bn/wF.log 2>&1
+echo "wF (new rule) rc=$? $(cat $S/bn/wF.time)"; tail -1 /var/tmp/medaka-scratch/medaka-build-notes | cut -f2,4 | cut -c1-330
+cut -d' ' -f1-3 /proc/loadavg

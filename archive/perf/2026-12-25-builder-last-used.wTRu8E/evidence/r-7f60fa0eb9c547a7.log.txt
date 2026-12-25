@@ -1,0 +1,37 @@
+make: Entering directory '/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7'
+sh test/build_native_medaka.sh
+build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8)
+bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+  build cache: no entry for emitter-4a730614cb678e21e4e0d469ece1971168959fc827026261ec3dd1e57a697a75--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8 yet — building for real.
+builder: taken from the build cache (builder-g5-7f60fa0eb9c547a7400bd11821a108e08605c9f0701b61434d728440b8e00250--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8), a medaka built from a tested commit of main with another code generator than this tree's.
+stage A: not taken — /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/.medaka/builder/medaka_emitter compiles this tree, and its code generator is an earlier one: one stage stands if both print the same stdlib package (MEDAKA_TWO_STAGE=1 for two).
+  build cache: no entry for medaka-5e439677ad4b63344880a71886dc13adb9a9af2db0aa16b42c78b2a0a9c3f703-eacc9b4609bdf2f21dd0b351cb5a18acd8ed2ad349b6e9aa726f5788c0caee79--O2-thinlto-mod-auto-hot-gcstatic3349172981-7af585605-dirty-2026-12-25-units yet — building for real.
+  build cache: no entry for medaka-5e439677ad4b63344880a71886dc13adb9a9af2db0aa16b42c78b2a0a9c3f703-eacc9b4609bdf2f21dd0b351cb5a18acd8ed2ad349b6e9aa726f5788c0caee79--O2-thinlto-mod-auto-hot-gcstatic3349172981-7af585605-dirty-2026-12-25-one-units yet — building for real.
+stage B: builder -> medaka_cli.ll ...
+stage B: package: linking the last build's; the new binary emits this tree's below.
+stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/medaka ...
+  codegen: 474 units and the entry; 177 lowered, 11 compiled, the entry compiled, in 6s; ThinLTO link 22s.
+stage B: link done (thinlto-mod-auto-hot, 474 partitions, 28s).
+stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again with two stages.
+build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8)
+  build cache: no entry for emitter-4a730614cb678e21e4e0d469ece1971168959fc827026261ec3dd1e57a697a75--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8 yet — building for real.
+cold start: no /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/medaka_emitter; the first emitter is a stored builder (builder-g5-7f60fa0eb9c547a7400bd11821a108e08605c9f0701b61434d728440b8e00250--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8), and stage A rebuilds it from this tree's source.
+stage A: emitter provenance unknown (fresh bootstrap, or copied in from another tree) — rebuilding from current source ...
+stage A: /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at a time ...
+units: no module changed since the last emission
+  codegen: 474 units and the entry; 0 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.
+stage A: /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/medaka_emitter is this tree's source as the builder compiled it (thinlto-mod-auto-hot, 3s for emit + link).
+  build cache: no entry for medaka-5e439677ad4b63344880a71886dc13adb9a9af2db0aa16b42c78b2a0a9c3f703-eacc9b4609bdf2f21dd0b351cb5a18acd8ed2ad349b6e9aa726f5788c0caee79--O2-thinlto-mod-auto-hot-gcstatic3349172981-7af585605-dirty-2026-12-25-units yet — building for real.
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: medaka_emitter -> medaka_cli.ll ...
+stage B: package: hit (20897174 bytes of IR; emit 7s, hit 2s).
+stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/medaka ...
+  codegen: 474 units and the entry; 474 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.
+stage B: link done (thinlto-mod-auto-hot, 474 partitions, 2s).
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/medaka (thinlto-mod-auto-hot, 66s for emit + link).
+  build cache: stored medaka-5e439677ad4b63344880a71886dc13adb9a9af2db0aa16b42c78b2a0a9c3f703-eacc9b4609bdf2f21dd0b351cb5a18acd8ed2ad349b6e9aa726f5788c0caee79--O2-thinlto-mod-auto-hot-gcstatic3349172981-7af585605-dirty-2026-12-25-units.
+stdlib interface files: restored from the build cache (iface-25f2059a4e4d88416e22299c35569997396919fea85ad00dad6b50990aa6f1df).
+builder: /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/medaka is kept as the builder of the one-stage builds after this one.
+
+BUILT /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7/medaka
+make: Leaving directory '/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/r-7f60fa0eb9c547a7'
