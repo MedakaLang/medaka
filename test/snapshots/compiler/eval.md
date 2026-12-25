@@ -1,5 +1,5 @@
 # META
-source_lines=6135
+source_lines=6170
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1044,9 +1044,33 @@ apply f x =
 applyDispatch : Value e -> Value e -> <e> Value e
 applyDispatch f x = match applyOpt f x
   Some v => v
-  None =>
-    markFunSite f
-    runtimePanic ENonexhaustiveMatch "non-exhaustive match"
+  None => optionOrElse (_ => refuseSaturated f) (refusingRest f)
+
+refuseSaturated : Value e -> <e> Value e
+refuseSaturated f =
+  markFunSite f
+  runtimePanic ENonexhaustiveMatch "non-exhaustive match"
+
+-- What [f] is after an argument every clause of it refused, when it takes more:
+-- a function of the rest that refuses the last one.  A clause is tried when the
+-- function has all its arguments, so the miss is not raised before they are.
+refusingRest : Value e -> Option (Value e)
+refusingRest (VClosure env (_ :: ps@(_ :: _)) body site) =
+  Some (VClosure env (refusingLast ps) body site)
+refusingRest (VClosureF env (_ :: ps@(_ :: _)) f) =
+  Some (VClosureF env (refusingLast ps) f)
+refusingRest (VMulti (v :: _)) = refusingRest v
+refusingRest (VTypedImpl t key pos seen inner) =
+  map (reTag t key pos (seen + 1)) (refusingRest inner)
+-- A value with no parameters left, or none written in Medaka.
+-- lint-disable-next-line rule-walker-wildcard
+refusingRest _ = None
+
+-- As many parameters as [ps], the last one a pattern nothing matches.
+refusingLast : List Pat -> List Pat
+refusingLast [] = []
+refusingLast [_] = [POr []]
+refusingLast (_ :: ps) = PWild :: refusingLast ps
 
 applyOpt : Value e -> Value e -> <e> Option (Value e)
 applyOpt (VClosure env pats body site) arg = applyClosure env pats body site arg
@@ -2235,12 +2259,23 @@ runGuards env ((GBool g) :: qs) = match eval env g
   VCon "True" [] => runGuards env qs
   _ => None
 runGuards env ((GBind p e) :: qs) =
-  let v = eval env e
-  -- The guards after a bind run under each alternative that matches, until they pass.
-  let under =
-    alt =>
-      andThen (matchPat alt v) (binds => runGuards (extendEnv env binds) qs)
-  findMap under (orCandidates p)
+  runGuardBind env (orCandidates p) (eval env e) qs
+
+-- A guard bind over the value [v]: the guards after it run under each alternative
+-- that matches, until they pass.
+runGuardBind : EvalEnv (Value e) ->
+  List Pat ->
+  Value e ->
+  List Guard ->
+  <e> Option (EvalEnv (Value e))
+runGuardBind env ps0 v qs = go ps0
+  where
+    go [] = None
+    go (p :: ps) = match matchPat p v
+      Some b => match runGuards (extendEnv env b) qs
+        None => go ps
+        passed => passed
+      None => go ps
 
 evalIf : EvalEnv (Value e) -> Value e -> Expr -> Expr -> <e> Value e
 evalIf env (VBool True) t _ = eval env t
@@ -6500,7 +6535,19 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "apply" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "apply" ((PVar "f") (PVar "x")) (EBlock (DoLet false false (PVar "d") (EBinOp "+" (EUnOp "!" (EVar "evalDepthRef")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "evalDepthRef")) (EVar "d"))) (DoLet false false PWild (EIf (EBinOp ">" (EVar "d") (EVar "evalDepthLimit")) (EApp (EApp (EVar "runtimePanic") (EVar "EStackOverflow")) (EBinOp "++" (EBinOp "++" (ELit (LString "recursion too deep: evaluator call depth exceeded ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "evalDepthLimit")))) (ELit (LString "; try `medaka run --engine=vm` or build a native binary with `medaka build`")))) (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EApp (EVar "applyDispatch") (EVar "f")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "evalDepthRef")) (EBinOp "-" (EVar "d") (ELit (LInt 1))))) (DoExpr (EVar "r"))))
 (DTypeSig false "applyDispatch" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "applyDispatch" ((PVar "f") (PVar "x")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "f")) (EVar "x")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "markFunSite") (EVar "f"))) (DoExpr (EApp (EApp (EVar "runtimePanic") (EVar "ENonexhaustiveMatch")) (ELit (LString "non-exhaustive match"))))))))
+(DFunDef false "applyDispatch" ((PVar "f") (PVar "x")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "f")) (EVar "x")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "refuseSaturated") (EVar "f")))) (EApp (EVar "refusingRest") (EVar "f"))))))
+(DTypeSig false "refuseSaturated" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
+(DFunDef false "refuseSaturated" ((PVar "f")) (EBlock (DoExpr (EApp (EVar "markFunSite") (EVar "f"))) (DoExpr (EApp (EApp (EVar "runtimePanic") (EVar "ENonexhaustiveMatch")) (ELit (LString "non-exhaustive match"))))))
+(DTypeSig false "refusingRest" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))
+(DFunDef false "refusingRest" ((PCon "VClosure" (PVar "env") (PCons PWild (PAs "ps" (PCons PWild PWild))) (PVar "body") (PVar "site"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "VClosure") (EVar "env")) (EApp (EVar "refusingLast") (EVar "ps"))) (EVar "body")) (EVar "site"))))
+(DFunDef false "refusingRest" ((PCon "VClosureF" (PVar "env") (PCons PWild (PAs "ps" (PCons PWild PWild))) (PVar "f"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EApp (EVar "refusingLast") (EVar "ps"))) (EVar "f"))))
+(DFunDef false "refusingRest" ((PCon "VMulti" (PCons (PVar "v") PWild))) (EApp (EVar "refusingRest") (EVar "v")))
+(DFunDef false "refusingRest" ((PCon "VTypedImpl" (PVar "t") (PVar "key") (PVar "pos") (PVar "seen") (PVar "inner"))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "reTag") (EVar "t")) (EVar "key")) (EVar "pos")) (EBinOp "+" (EVar "seen") (ELit (LInt 1))))) (EApp (EVar "refusingRest") (EVar "inner"))))
+(DFunDef false "refusingRest" (PWild) (EVar "None"))
+(DTypeSig false "refusingLast" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat"))))
+(DFunDef false "refusingLast" ((PList)) (EListLit))
+(DFunDef false "refusingLast" ((PList PWild)) (EListLit (EApp (EVar "POr") (EListLit))))
+(DFunDef false "refusingLast" ((PCons PWild (PVar "ps"))) (EBinOp "::" (EVar "PWild") (EApp (EVar "refusingLast") (EVar "ps"))))
 (DTypeSig false "applyOpt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "applyOpt" ((PCon "VClosure" (PVar "env") (PVar "pats") (PVar "body") (PVar "site")) (PVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "applyClosure") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "site")) (EVar "arg")))
 (DFunDef false "applyOpt" ((PCon "VClosureF" (PVar "env") (PVar "pats") (PVar "f")) (PVar "arg")) (EApp (EApp (EApp (EApp (EVar "applyClosureF") (EVar "env")) (EVar "pats")) (EVar "f")) (EVar "arg")))
@@ -6897,7 +6944,9 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "runGuards" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "runGuards" ((PVar "env") (PList)) (EApp (EVar "Some") (EVar "env")))
 (DFunDef false "runGuards" ((PVar "env") (PCons (PCon "GBool" (PVar "g")) (PVar "qs"))) (EMatch (EApp (EApp (EVar "eval") (EVar "env")) (EVar "g")) (arm (PCon "VBool" (PCon "True")) () (EApp (EApp (EVar "runGuards") (EVar "env")) (EVar "qs"))) (arm (PCon "VCon" (PLit (LString "True")) (PList)) () (EApp (EApp (EVar "runGuards") (EVar "env")) (EVar "qs"))) (arm PWild () (EVar "None"))))
-(DFunDef false "runGuards" ((PVar "env") (PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))) (DoLet false false (PVar "under") (ELam ((PVar "alt")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "matchPat") (EVar "alt")) (EVar "v"))) (ELam ((PVar "binds")) (EApp (EApp (EVar "runGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "qs")))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "under")) (EApp (EVar "orCandidates") (EVar "p"))))))
+(DFunDef false "runGuards" ((PVar "env") (PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EApp (EApp (EApp (EApp (EVar "runGuardBind") (EVar "env")) (EApp (EVar "orCandidates") (EVar "p"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))) (EVar "qs")))
+(DTypeSig false "runGuardBind" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "runGuardBind" ((PVar "env") (PVar "ps0") (PVar "v") (PVar "qs")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "p") (PVar "ps"))) (EMatch (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "v")) (arm (PCon "Some" (PVar "b")) () (EMatch (EApp (EApp (EVar "runGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "b"))) (EVar "qs")) (arm (PCon "None") () (EApp (EVar "go") (EVar "ps"))) (arm (PVar "passed") () (EVar "passed")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "ps"))))))) (EApp (EVar "go") (EVar "ps0"))))
 (DTypeSig false "evalIf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "evalIf" ((PVar "env") (PCon "VBool" (PCon "True")) (PVar "t") PWild) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "t")))
 (DFunDef false "evalIf" ((PVar "env") (PCon "VCon" (PLit (LString "True")) (PList)) (PVar "t") PWild) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "t")))
@@ -8485,7 +8534,19 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "apply" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "apply" ((PVar "f") (PVar "x")) (EBlock (DoLet false false (PVar "d") (EBinOp "+" (EUnOp "!" (EVar "evalDepthRef")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "evalDepthRef")) (EVar "d"))) (DoLet false false PWild (EIf (EBinOp ">" (EVar "d") (EVar "evalDepthLimit")) (EApp (EApp (EVar "runtimePanic") (EVar "EStackOverflow")) (EBinOp "++" (EBinOp "++" (ELit (LString "recursion too deep: evaluator call depth exceeded ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "evalDepthLimit")))) (ELit (LString "; try `medaka run --engine=vm` or build a native binary with `medaka build`")))) (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EApp (EVar "applyDispatch") (EVar "f")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "evalDepthRef")) (EBinOp "-" (EVar "d") (ELit (LInt 1))))) (DoExpr (EVar "r"))))
 (DTypeSig false "applyDispatch" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "applyDispatch" ((PVar "f") (PVar "x")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "f")) (EVar "x")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "markFunSite") (EVar "f"))) (DoExpr (EApp (EApp (EVar "runtimePanic") (EVar "ENonexhaustiveMatch")) (ELit (LString "non-exhaustive match"))))))))
+(DFunDef false "applyDispatch" ((PVar "f") (PVar "x")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "f")) (EVar "x")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "refuseSaturated") (EVar "f")))) (EApp (EVar "refusingRest") (EVar "f"))))))
+(DTypeSig false "refuseSaturated" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
+(DFunDef false "refuseSaturated" ((PVar "f")) (EBlock (DoExpr (EApp (EVar "markFunSite") (EVar "f"))) (DoExpr (EApp (EApp (EVar "runtimePanic") (EVar "ENonexhaustiveMatch")) (ELit (LString "non-exhaustive match"))))))
+(DTypeSig false "refusingRest" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))
+(DFunDef false "refusingRest" ((PCon "VClosure" (PVar "env") (PCons PWild (PAs "ps" (PCons PWild PWild))) (PVar "body") (PVar "site"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "VClosure") (EVar "env")) (EApp (EVar "refusingLast") (EVar "ps"))) (EVar "body")) (EVar "site"))))
+(DFunDef false "refusingRest" ((PCon "VClosureF" (PVar "env") (PCons PWild (PAs "ps" (PCons PWild PWild))) (PVar "f"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EApp (EVar "refusingLast") (EVar "ps"))) (EVar "f"))))
+(DFunDef false "refusingRest" ((PCon "VMulti" (PCons (PVar "v") PWild))) (EApp (EVar "refusingRest") (EVar "v")))
+(DFunDef false "refusingRest" ((PCon "VTypedImpl" (PVar "t") (PVar "key") (PVar "pos") (PVar "seen") (PVar "inner"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "reTag") (EVar "t")) (EVar "key")) (EVar "pos")) (EBinOp "+" (EVar "seen") (ELit (LInt 1))))) (EApp (EVar "refusingRest") (EVar "inner"))))
+(DFunDef false "refusingRest" (PWild) (EVar "None"))
+(DTypeSig false "refusingLast" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat"))))
+(DFunDef false "refusingLast" ((PList)) (EListLit))
+(DFunDef false "refusingLast" ((PList PWild)) (EListLit (EApp (EVar "POr") (EListLit))))
+(DFunDef false "refusingLast" ((PCons PWild (PVar "ps"))) (EBinOp "::" (EVar "PWild") (EApp (EVar "refusingLast") (EVar "ps"))))
 (DTypeSig false "applyOpt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "applyOpt" ((PCon "VClosure" (PVar "env") (PVar "pats") (PVar "body") (PVar "site")) (PVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "applyClosure") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "site")) (EVar "arg")))
 (DFunDef false "applyOpt" ((PCon "VClosureF" (PVar "env") (PVar "pats") (PVar "f")) (PVar "arg")) (EApp (EApp (EApp (EApp (EVar "applyClosureF") (EVar "env")) (EVar "pats")) (EVar "f")) (EVar "arg")))
@@ -8882,7 +8943,9 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "runGuards" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "runGuards" ((PVar "env") (PList)) (EApp (EVar "Some") (EVar "env")))
 (DFunDef false "runGuards" ((PVar "env") (PCons (PCon "GBool" (PVar "g")) (PVar "qs"))) (EMatch (EApp (EApp (EVar "eval") (EVar "env")) (EVar "g")) (arm (PCon "VBool" (PCon "True")) () (EApp (EApp (EVar "runGuards") (EVar "env")) (EVar "qs"))) (arm (PCon "VCon" (PLit (LString "True")) (PList)) () (EApp (EApp (EVar "runGuards") (EVar "env")) (EVar "qs"))) (arm PWild () (EVar "None"))))
-(DFunDef false "runGuards" ((PVar "env") (PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))) (DoLet false false (PVar "under") (ELam ((PVar "alt")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "matchPat") (EVar "alt")) (EVar "v"))) (ELam ((PVar "binds")) (EApp (EApp (EVar "runGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "qs")))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "under")) (EApp (EVar "orCandidates") (EVar "p"))))))
+(DFunDef false "runGuards" ((PVar "env") (PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EApp (EApp (EApp (EApp (EVar "runGuardBind") (EVar "env")) (EApp (EVar "orCandidates") (EVar "p"))) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))) (EVar "qs")))
+(DTypeSig false "runGuardBind" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "runGuardBind" ((PVar "env") (PVar "ps0") (PVar "v") (PVar "qs")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "p") (PVar "ps"))) (EMatch (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "v")) (arm (PCon "Some" (PVar "b")) () (EMatch (EApp (EApp (EVar "runGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "b"))) (EVar "qs")) (arm (PCon "None") () (EApp (EVar "go") (EVar "ps"))) (arm (PVar "passed") () (EVar "passed")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "ps"))))))) (EApp (EVar "go") (EVar "ps0"))))
 (DTypeSig false "evalIf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "evalIf" ((PVar "env") (PCon "VBool" (PCon "True")) (PVar "t") PWild) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "t")))
 (DFunDef false "evalIf" ((PVar "env") (PCon "VCon" (PLit (LString "True")) (PList)) (PVar "t") PWild) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "t")))

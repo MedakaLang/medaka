@@ -552,7 +552,10 @@ receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
 recordCreateVals : String -> List String -> List (String, Value e) -> List (Value e)
 recordCreateValue : String -> List (String, Value e) -> Value e
 reexport : ModExports (Value e) -> List (String, ModExports (Value e)) -> UsePath -> List (String, Ref (Value e))
+refuseSaturated : Value e -> <e> Value e
 refusedCopy : Value <IO> -> String -> <IO> Value <IO>
+refusingLast : List Pat -> List Pat
+refusingRest : Value e -> Option (Value e)
 renderValue : (Bool -> String) -> Value e -> String
 reportIfUndecidable : String -> List (Value e) -> Unit
 requireMethodRoute : String -> String -> Route -> Route
@@ -569,6 +572,7 @@ rootFullEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Val
 rootFullEvalEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Value e)) -> EvalEnv (Value e)
 rootLocals : List (ModInfo (Value e)) -> <e> List (String, Value e)
 routeTag : EvalEnv (Value e) -> Route -> <e> String
+runGuardBind : EvalEnv (Value e) -> List Pat -> Value e -> List Guard -> <e> Option (EvalEnv (Value e))
 runGuards : EvalEnv (Value e) -> List Guard -> <e> Option (EvalEnv (Value e))
 runInit : Map String (Ref (Value e), Unit -> <e> Value e) -> String -> <e> Unit
 runInits : List (String, (Ref (Value e), Unit -> <e> Value e)) -> List String -> <e> Unit

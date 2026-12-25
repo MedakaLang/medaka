@@ -1,3 +1,4 @@
+allConditions : List Guard -> Option (List Expr)
 andAll : List Expr -> Expr
 andLeft : Expr -> List Expr -> Expr
 annotCheck : String -> Loc -> Ty -> Expr
@@ -30,6 +31,7 @@ concatLeft : Expr -> List Expr -> Expr
 concatLists : List (List a) -> List a
 concatMapDecl : (Decl -> List Decl) -> List Decl -> List Decl
 concatStrings : List Expr -> Expr
+condition : Guard -> Option Expr
 copiesBase : Expr -> List FieldAssign -> Bool
 dataDerivers : String -> List String -> List (Option KindAnn) -> List Variant -> List (String, Unit -> Decl)
 declDeriveErrors : Decl -> List (String, Option Loc)
@@ -81,8 +83,6 @@ genVarsGo : String -> Int -> Int -> List String
 genericArm : Variant -> Arm
 genericRFields : List Field -> List String -> List Expr
 genericRep : String -> ConPayload -> List String -> Expr
-guardBindNames : List Guard -> List String
-guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
 guardHasAnnot : Guard -> Bool
 guardsAnnotsOut : List Guard -> Int -> List Guard
 guardsToCore : List GuardArm -> Expr
@@ -113,7 +113,6 @@ lowerSugar : Expr -> Expr
 mapDecl : (Expr -> Expr) -> Decl -> Decl
 mapExpr : (Expr -> Expr) -> Expr -> Expr
 mapProg : (Expr -> Expr) -> List Decl -> List Decl
-mentionsAny : List String -> Expr -> Bool
 mergeIfaceDecl : Decl -> Decl
 mergeIfaceDefaults : List Decl -> List Decl
 mergeIfaceMethods : List IfaceMethod -> List IfaceMethod

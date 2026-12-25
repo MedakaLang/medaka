@@ -1,0 +1,14 @@
+-- `panic` at a function type, applied to the argument that function takes.  All
+-- the arguments of an application are evaluated before the call.
+seen : Int -> Int -> <Stdout> Int
+seen label n =
+  println label
+  n
+
+pick : Bool -> Int -> <Stdout> Int
+pick known n =
+  if known then n + 1 else (panic "no function" : Int -> Int) n
+
+main =
+  println (pick True 1)
+  println ((panic "stopped" : Int -> Int -> Int) (seen 7 3) (seen 8 4))

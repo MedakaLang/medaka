@@ -1,0 +1,22 @@
+-- The clauses of a function are tried once all its arguments are there: a
+-- partial application whose argument no clause takes is still a value.
+interface Pick a where
+  pick : a -> Int -> Int
+
+impl Pick Int where
+  pick 3 _ = 3
+  pick 4 n = n
+
+only : Int -> Option Int -> Int
+only 3 (Some 5) = 3
+only 4 _ = 1
+
+main =
+  let f = only 0
+  println "function"
+  let g = pick 0
+  println "method"
+  let held = [f, only 4]
+  println (length held)
+  println (only 4 None + pick 4 6)
+  println (map (h => 1) (Some g))
