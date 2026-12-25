@@ -5,7 +5,7 @@
 -- a type's constructors are numbered in declaration order (`(k field...)`, or
 -- the bare `k` for a constructor with no fields); a type with one constructor
 -- is just its fields in a list; a placeholder `Loc` is `z`; an `EvId` or
--- `BinderId` of module `""` is its bare ordinal; a `Bool` is `t` or `f`; a
+-- `BinderId` of module `""` and an `EvId` of the prelude are bare ordinals; a `Bool` is `t` or `f`; a
 -- `Float` is the two 32-bit halves of its IEEE 754 bits as a pair, so NaN
 -- payloads and signed zeros survive.
 --
@@ -111,7 +111,9 @@ sexpLoc (Loc "" 1 0 1 0) = SAtom "z"
 sexpLoc (Loc f a b c d) =
   SList [SAtom f, sexpInt a, sexpInt b, sexpInt c, sexpInt d]
 
+-- A bare ordinal is one of the prelude's sites, or, when negative, no site.
 sexpEvId : EvId -> SExp
+sexpEvId (EvId "core" n) = sexpInt n
 sexpEvId (EvId "" n) = sexpInt n
 sexpEvId (EvId m n) = SList [SAtom m, sexpInt n]
 
@@ -243,7 +245,8 @@ readEvId cur =
     cursorClose cur
     EvId m n
   else
-    EvId "" (readInt cur)
+    let n = readInt cur
+    if n < 0 then unminted else EvId "core" n
 
 readOpPlace : SexpCursor -> OpPlace
 readOpPlace cur =

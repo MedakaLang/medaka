@@ -92,9 +92,7 @@ import types.tc_state.{
   wPush,
   currentScopeStore,
 }
-import types.tc_env.{
-  appliedKinds, declTopFnNames, domainHasPatterns, qualKey, tyTabKey
-}
+import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
 import types.tc_diag.{
   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
@@ -214,6 +212,7 @@ import support.util.{
   orElseOpt,
   reverseL,
   splitOnChar,
+  preludeModuleId,
 }
 import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
@@ -2698,7 +2697,7 @@ qualPredicateSlots gctx src origin =
     gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value)
     Some slots => Some slots
     None =>
-      if src == "" && isPreludeDictName gctx origin then
+      if src == preludeModuleId && isPreludeDictName gctx origin then
         panic
           "internal error: the prelude function '\{origin}' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary"
       else
@@ -2748,12 +2747,10 @@ export
 qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualConstraintKey mctx name =
   map
-    (src =>
-      qualKey
-        src
-        (optionOr
-          name
-          (omLookup name mctx.mcCells.currentImportOriginsRef.value)))
+    (src => (
+      src,
+      optionOr name (omLookup name mctx.mcCells.currentImportOriginsRef.value),
+    ))
     (omLookup name mctx.mcCells.currentImportDefinersRef.value)
 
 -- first-match lookup in a `(definer module, exported name)`-keyed qual table.

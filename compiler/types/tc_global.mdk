@@ -1058,20 +1058,17 @@ cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (
 -- F-3d, on these same two paths — so narrowing it here would be an unrelated
 -- behaviour change riding this one, and one that moves error goldens.
 -- The answer depends on the sweep, not on the shape of the module ids: the
--- per-module sweep's rows carry real module ids, so an intra-module pair arrives
--- as `(m, m)` with `m /= ""`, and a blank-id test would drop every intra-module
--- `W-INCOMPARABLE-IMPLS` (a diagnostic-only loss no value golden can see).
+-- per-module sweep's intra-module pair arrives as `(m, m)`, and a test of the ids
+-- would drop it.
 --
 -- The sweep tag says outright what the mid shapes were being read to infer:
 --   * `CohSweepOwn` — the per-module sweep.  Its input is ONE module's own rows, so
 --     every pair it sees is intra-module BY CONSTRUCTION and it owns all of them.
 --     It answers `True` unconditionally.
 --   * `CohSweepGlobal` — the whole-graph sweep.  It owns only the pair that SPANS two
---     modules; the intra-module ones already belong to the sweep above.  The `"" ""`
---     arm answers `True` for a degenerate global input in which both ids are blank.
+--     modules; the intra-module ones already belong to the sweep above.
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohSoftInScope CohSweepOwn _ _ = True
-cohSoftInScope (CohSweepGlobal _) "" "" = True
 cohSoftInScope (CohSweepGlobal _) mid1 mid2 = cohIsCrossModule mid1 mid2
 
 -- Whether an incomparable pair sits in two modules neither of which imports the
@@ -1133,8 +1130,7 @@ cohKeepFirst : Option a -> Option a -> Option a
 cohKeepFirst (Some x) _ = Some x
 cohKeepFirst None y = y
 
--- HARD wording.  When the two impls come from DIFFERENT modules (mid1 /= mid2, both
--- non-empty), the message names BOTH owning modules (the cross-module global-
+-- HARD wording.  When the two impls come from DIFFERENT modules (mid1 /= mid2), the message names BOTH owning modules (the cross-module global-
 -- coherence case, D3/WS-2 — which is exactly the duplicate-instance class).
 cohHardMsg : CohImpl -> List Mono -> List Mono -> String -> String -> String
 cohHardMsg e1 xs ys mid1 mid2
@@ -1149,7 +1145,7 @@ cohPairsPrelude : String -> String -> Bool
 cohPairsPrelude mid1 mid2 = mid1 == preludeModuleId || mid2 == preludeModuleId
 
 cohIsCrossModule : String -> String -> Bool
-cohIsCrossModule mid1 mid2 = mid1 /= "" && mid2 /= "" && mid1 /= mid2
+cohIsCrossModule mid1 mid2 = mid1 /= mid2
 
 -- SOFT wording (`W-INCOMPARABLE-IMPLS`).  Carries the "Warning: " prefix the
 -- `matchWarnings` channel's text renderers expect and `stripWarnPrefix` removes for

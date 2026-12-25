@@ -49,7 +49,6 @@ declEnvOverlayIndex : List DeclEnvModule -> Map String (List OverlayHit)
 declEnvOwnerModules : List DeclEnvModule -> Map String (List String) -> Map String (List String)
 declEnvReachGo : Map String (List String) -> List DeclEnvModule -> Map String (Map String Unit) -> Map String (Map String Unit)
 declEnvReachIndex : List DeclEnvModule -> Map String (Map String Unit)
-declEnvReachSeed : String -> Map String Unit
 declEnvRowAtomEntries : GraphCtx -> List (TabKey, List Polarity) -> List Decl -> List (TabKey, List (Option (List Atom)))
 declEnvRowAtomsChain : GraphCtx -> Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))) -> List DeclEnvModule -> (Map String (List (TabKey, List (Option (List Atom)))), Map String (Map String (List (TabKey, List (Option (List Atom)))))) -> (Map String (List (TabKey, List (Option (List Atom)))), Map String (Map String (List (TabKey, List (Option (List Atom))))))
 declEnvRowAtomsEntries : GraphCtx -> Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))) -> Int -> DeclEnvModule -> List (TabKey, List (Option (List Atom)))

@@ -91,7 +91,7 @@ why (Err (WrongFormat v)) = "format \{v}"
 why (Err (Malformed e)) = "\{e.sePath}: \{e.seWhat}"
 why (Err (StaleKey c)) = "stale \{c}"
 
--- The highest ordinal of module `""` among [rows].
+-- The highest ordinal of core among [rows].
 topRow : List EvEntry -> Int
 topRow rows = fold (acc (EvEntry (EvId _ i) _) => max acc i) 0 rows
 
@@ -128,7 +128,7 @@ test "the real core value round-trips byte for byte and keeps what it holds" =
             "every referenced evidence row is below the counter"
             (expectTrue
               (all
-                ((EvEntry (EvId m i) _) => m == "" && i < pe.peEvCounter)
+                ((EvEntry (EvId m i) _) => m == "core" && i < pe.peEvCounter)
                 back.peEvidence)),
           labelFail
             "binders"
@@ -260,7 +260,7 @@ test "counters that do not describe the rows are refused, each naming its class"
             (expectEqual
               "counters/evidence: an evidence row is at or above the evidence counter"
               (askWith { pe |
-                peEvidence = EvEntry (EvId "" (top + 1)) v :: pe.peEvidence,
+                peEvidence = EvEntry (EvId "core" (top + 1)) v :: pe.peEvidence,
                 peEvCounter = top + 1,
               })),
           labelFail
@@ -335,8 +335,8 @@ test "a counter lowered under a recomputed digest passes the header read and fai
       ]
 
 test "a saved tree retains its evidence and validates its counters when the process already holds the same ordinal" =
-  let row = EvEntry (EvId "" 2) (EvHead "Point")
-  let trees = [bodyOf (EFieldAccess var "x" (EvId "" 2))]
+  let row = EvEntry (EvId "core" 2) (EvHead "Point")
+  let trees = [bodyOf (EFieldAccess var "x" (EvId "core" 2))]
   setPreludeEvidence 3 [row]
   let pe = preludeElabOf trees [row] []
   let bad = { pe | peEvCounter = 0, peEvidence = [] }
@@ -382,7 +382,7 @@ test "the process cache hits only on its own generation" =
   ]
 
 test "a value whose rows do not fit its counter is not held" =
-  let row = EvEntry (EvId "" 5) (EvHead "T")
+  let row = EvEntry (EvId "core" 5) (EvHead "T")
   let bad = PreludeElab {
     peDecls = [],
     peEvidence = [row],
@@ -454,7 +454,7 @@ binding : Expr
 binding = ELam [boundVar] var
 
 ev : EvId
-ev = EvId "" 0
+ev = EvId "core" 0
 
 bodyOf : Expr -> Decl
 bodyOf e = DFunDef False "f" [] e noDeclLoc noBinderId

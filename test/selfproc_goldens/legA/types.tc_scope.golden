@@ -46,7 +46,6 @@ insertRecordPop : ModuleCtx -> List Decl -> SpellingPop RecordInfo -> SpellingPo
 insertRecordRow : ModuleCtx -> String -> TyConOrigin -> String -> SpellingPop RecordInfo -> SpellingPop RecordInfo
 insertRecordVariants : ModuleCtx -> String -> TyConOrigin -> List Variant -> SpellingPop RecordInfo -> SpellingPop RecordInfo
 isAliasRowName : List Decl -> String -> Bool
-isPreludeMid : String -> Bool
 memberAliasCands : GraphCtx -> String -> List Decl -> List (String, String, Ident)
 memberAliasEntry : String -> List ((String, String), a) -> UseMember -> List (String, a)
 memberAliasKeys : GraphCtx -> String -> UsePath -> List (String, String, Ident)

@@ -38,10 +38,9 @@ import types.tc_decls.{declEnvModulesFrom}
 import types.tc_env.{declEnvModule, methodEnvGo}
 import types.tc_scope.{
   aliasMethodSpellings, aliasQualifiedMethodEntries, ifaceSortKey,
-  importFormRows, isPreludeMid, memberAliasCands, methodAdmissionHere,
-  methodAdmittedHere, methodIfaceHere, methodVisibleHere,
-  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousAliasUse,
-  resolveMemberRows, sortIfaceRefs
+  importFormRows, memberAliasCands, methodAdmissionHere, methodAdmittedHere,
+  methodIfaceHere, methodVisibleHere, nameableIfaceMethodSet, nameableIfaceRows,
+  reportAmbiguousAliasUse, resolveMemberRows, sortIfaceRefs
 }
 import types.tc_test_support.{placeholderMarkSets}
 import types.tc_state.{
@@ -631,13 +630,6 @@ import mb as A
       []
       (occurrenceCodes "B.mth" (withAliasKeys [("A.mth", mixed)] (readTwo src))),
   ]
-
-test "only the empty module id and core are the implicit prelude" = expectAll [
-  expectTrue (isPreludeMid "core"),
-  expectTrue (isPreludeMid ""),
-  expectFalse (isPreludeMid "map"),
-  expectFalse (isPreludeMid "core2"),
-]
 
 -- ── the nameable interface-method set ─────────────────────────────────────
 

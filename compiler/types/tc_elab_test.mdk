@@ -383,7 +383,7 @@ litBodyAt (f, route) body = bodyOver [EvEntry site0 (EvLit f route)] body
 
 -- A method occurrence of [name] as the pass mints it, its cell erased.
 methodAt : String -> Expr
-methodAt name = EMethodAt name (Local noBinderId) (EvId "" 0)
+methodAt name = EMethodAt name (Local noBinderId) (EvId "core" 0)
 
 -- [e] as text, a method occurrence by its method name alone, so a minted cell compares by
 -- what the pass rewrote the node to.
@@ -684,11 +684,6 @@ test "a dictionary use of a local name that abstracted over something stays a di
 -- The qualified arity rows the tests thread: a (module, name) key and a distinguishing payload.
 qualRows : List ((String, String), Int)
 qualRows = [(("m", "f"), 1), (("other", "f"), 2), (("other", "h"), 3)]
-
-test "with no module id the incoming table is returned untouched" =
-  expectEqual
-    [("f", 9), ("h", 8)]
-    (selfDeclArities "" [plainF] qualRows [("f", 9), ("h", 8)])
 
 test "a name the module declares takes this module's own row in place of the incoming one" =
   expectEqual
@@ -1447,8 +1442,8 @@ evModulesFor mid = do
 test "core's dict-passed evidence is minted under core whatever program is entered, and a user module's under its own id" =
   match (evModulesFor "alpha", evModulesFor "beta")
     (Ok (ca, ua), Ok (cb, ub)) => expectAll [
-      expectEqual [""] ca,
-      expectEqual [""] cb,
+      expectEqual ["core"] ca,
+      expectEqual ["core"] cb,
       expectEqual ["alpha"] ua,
       expectEqual ["beta"] ub,
     ]
@@ -1535,10 +1530,9 @@ test "a file-read bound wraps only its own declaration's body, not main" = expec
   "f"
   [("main", joinNl (pathReader "f" ++ ["main = println 1"]))]
 
-test "the self-declaration mask holds the names the module declares, and nothing for a module without an id" =
+test "the self-declaration mask holds the names the module declares" =
   let prog = desugar (parse "f = 1\ng x = x\n")
   expectAll [
-    expectEqual ["f", "g"] (omKeys (selfDeclMask "m" prog)),
-    expectFalse (omHasKey "h" (selfDeclMask "m" prog)),
-    expectEqual [] (omKeys (selfDeclMask "" prog)),
+    expectEqual ["f", "g"] (omKeys (selfDeclMask prog)),
+    expectFalse (omHasKey "h" (selfDeclMask prog)),
   ]

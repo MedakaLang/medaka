@@ -1,5 +1,5 @@
 # META
-source_lines=2287
+source_lines=2290
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -9,7 +9,7 @@ stages=DESUGAR,MARK
 -- a type's constructors are numbered in declaration order (`(k field...)`, or
 -- the bare `k` for a constructor with no fields); a type with one constructor
 -- is just its fields in a list; a placeholder `Loc` is `z`; an `EvId` or
--- `BinderId` of module `""` is its bare ordinal; a `Bool` is `t` or `f`; a
+-- `BinderId` of module `""` and an `EvId` of the prelude are bare ordinals; a `Bool` is `t` or `f`; a
 -- `Float` is the two 32-bit halves of its IEEE 754 bits as a pair, so NaN
 -- payloads and signed zeros survive.
 --
@@ -115,7 +115,9 @@ sexpLoc (Loc "" 1 0 1 0) = SAtom "z"
 sexpLoc (Loc f a b c d) =
   SList [SAtom f, sexpInt a, sexpInt b, sexpInt c, sexpInt d]
 
+-- A bare ordinal is one of the prelude's sites, or, when negative, no site.
 sexpEvId : EvId -> SExp
+sexpEvId (EvId "core" n) = sexpInt n
 sexpEvId (EvId "" n) = sexpInt n
 sexpEvId (EvId m n) = SList [SAtom m, sexpInt n]
 
@@ -247,7 +249,8 @@ readEvId cur =
     cursorClose cur
     EvId m n
   else
-    EvId "" (readInt cur)
+    let n = readInt cur
+    if n < 0 then unminted else EvId "core" n
 
 readOpPlace : SexpCursor -> OpPlace
 readOpPlace cur =
@@ -2330,6 +2333,7 @@ readDeclTagged t cur
 (DFunDef false "sexpLoc" ((PCon "Loc" (PLit (LString "")) (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EVar "SAtom") (ELit (LString "z"))))
 (DFunDef false "sexpLoc" ((PCon "Loc" (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "f")) (EApp (EVar "sexpInt") (EVar "a")) (EApp (EVar "sexpInt") (EVar "b")) (EApp (EVar "sexpInt") (EVar "c")) (EApp (EVar "sexpInt") (EVar "d")))))
 (DTypeSig false "sexpEvId" (TyFun (TyCon "EvId") (TyCon "SExp")))
+(DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "core")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PVar "m") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "m")) (EApp (EVar "sexpInt") (EVar "n")))))
 (DTypeSig false "sexpOpPlace" (TyFun (TyCon "OpPlace") (TyCon "SExp")))
@@ -2382,7 +2386,7 @@ readDeclTagged t cur
 (DTypeSig false "readLoc" (TyFun (TyCon "SexpCursor") (TyCon "Loc")))
 (DFunDef false "readLoc" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "f") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "b") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "c") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "d") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "a")) (EVar "b")) (EVar "c")) (EVar "d")))) (EIf (EApp (EVar "isPlaceholderChar") (EApp (EVar "cursorChar") (EVar "cur"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltLoc")))))
 (DTypeSig false "readEvId" (TyFun (TyCon "SexpCursor") (TyCon "EvId")))
-(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EApp (EApp (EVar "EvId") (ELit (LString ""))) (EApp (EVar "readInt") (EVar "cur")))))
+(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EVar "unminted") (EApp (EApp (EVar "EvId") (ELit (LString "core"))) (EVar "n")))))))
 (DTypeSig false "readOpPlace" (TyFun (TyCon "SexpCursor") (TyCon "OpPlace")))
 (DFunDef false "readOpPlace" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "at") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "ev") (EApp (EVar "readEvId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "OpPlace") (EVar "at")) (EVar "ev")))))
 (DTypeSig true "readBinderId" (TyFun (TyCon "SexpCursor") (TyCon "BinderId")))
@@ -3108,6 +3112,7 @@ readDeclTagged t cur
 (DFunDef false "sexpLoc" ((PCon "Loc" (PLit (LString "")) (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EVar "SAtom") (ELit (LString "z"))))
 (DFunDef false "sexpLoc" ((PCon "Loc" (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "f")) (EApp (EVar "sexpInt") (EVar "a")) (EApp (EVar "sexpInt") (EVar "b")) (EApp (EVar "sexpInt") (EVar "c")) (EApp (EVar "sexpInt") (EVar "d")))))
 (DTypeSig false "sexpEvId" (TyFun (TyCon "EvId") (TyCon "SExp")))
+(DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "core")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PVar "m") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "m")) (EApp (EVar "sexpInt") (EVar "n")))))
 (DTypeSig false "sexpOpPlace" (TyFun (TyCon "OpPlace") (TyCon "SExp")))
@@ -3160,7 +3165,7 @@ readDeclTagged t cur
 (DTypeSig false "readLoc" (TyFun (TyCon "SexpCursor") (TyCon "Loc")))
 (DFunDef false "readLoc" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "f") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "b") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "c") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "d") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "a")) (EVar "b")) (EVar "c")) (EVar "d")))) (EIf (EApp (EVar "isPlaceholderChar") (EApp (EVar "cursorChar") (EVar "cur"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltLoc")))))
 (DTypeSig false "readEvId" (TyFun (TyCon "SexpCursor") (TyCon "EvId")))
-(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EApp (EApp (EVar "EvId") (ELit (LString ""))) (EApp (EVar "readInt") (EVar "cur")))))
+(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EVar "unminted") (EApp (EApp (EVar "EvId") (ELit (LString "core"))) (EVar "n")))))))
 (DTypeSig false "readOpPlace" (TyFun (TyCon "SexpCursor") (TyCon "OpPlace")))
 (DFunDef false "readOpPlace" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "at") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "ev") (EApp (EVar "readEvId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "OpPlace") (EVar "at")) (EVar "ev")))))
 (DTypeSig true "readBinderId" (TyFun (TyCon "SexpCursor") (TyCon "BinderId")))

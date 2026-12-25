@@ -1,5 +1,5 @@
 # META
-source_lines=3369
+source_lines=3368
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1700,8 +1700,7 @@ public export data EvId = EvId String Int
 
 -- The id of a site no mark pass has visited.  The parser, desugar and every node
 -- built after inference carry it; the typechecker's mark pass replaces it with a
--- minted id.  It is recognised by its negative ordinal alone (`isUnminted`), never
--- by its module half, because the prelude's real ids carry `""` too.
+-- minted id.  It is recognised by its negative ordinal alone (`isUnminted`).
 export
 unminted : EvId
 unminted = EvId "" (0 - 1)

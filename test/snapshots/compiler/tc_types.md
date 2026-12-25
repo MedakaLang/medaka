@@ -1,5 +1,5 @@
 # META
-source_lines=3962
+source_lines=3948
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -344,11 +344,7 @@ public export data Obligation = Obligation {
 -- accessor exists.
 --
 -- ORDINALS.  The prelude is 0; then each module of the loader's dependency-first
--- list, in that order.  The prelude is indexed under BOTH `"core"` — the spelling
--- the export index `meExports` keys it under — and `""`, which
--- is the `mid` both drivers actually pass for the core pass (`checkModuleFull` →
--- `checkModuleFullImpl ""`; `elabModuleStamp ""`), so `declEnvsOrdOf` cannot miss on
--- either spelling.
+-- list, in that order.
 --
 -- A-3.2+ will add fields to `DeclEnvs`, so read this before you do.  The one
 -- interior comment on each record below is LOAD-BEARING against #829 (REOPENED),
@@ -2339,8 +2335,7 @@ public export data ModuleCells = ModuleCells {
   matchWarnings : Ref (List TcDiag),
   sigNameSetRef : Ref (OrdMap Unit),
   sigTyMapRef : Ref (OrdMap Ty),
-  -- #2544 (M4): the module whose body `checkBodyImpl` is inferring (`""` for the
-  -- prelude).  Read by `recordTypeError` to tag each residual diagnostic with its
+  -- #2544 (M4): the module whose body `checkBodyImpl` is inferring.  Read by `recordTypeError` to tag each residual diagnostic with its
   -- module, since a `Loc` carries no file on the elaborate path and the graph's
   -- residual would otherwise be unattributable.
   currentModuleRef : Ref String,
@@ -2955,9 +2950,7 @@ public export data MethodTemplateGivenResult =
 -- a user impl, reduced to what coherence needs: iface + head-arg monos (fresh
 -- vars).
 -- CohImpl iface head-tys ownerModuleId headLoc.  The 3rd field is the id of the
--- module that PHYSICALLY declares this impl ("" for the single-file / entry path, so
--- its goldens stay byte-identical — only the global cross-module check threads a real
--- module id and uses it to name BOTH modules in a conflict).  The 4th is the span of
+-- module that PHYSICALLY declares this impl, which names BOTH modules in a cross-module conflict.  The 4th is the span of
 -- the impl's head type constructor (#414), so a conflict can point AT an impl instead
 -- of fabricating a file-start caret; `None` for a synthesized impl with no source
 -- span (e.g. desugar's `deriving` lowering, which builds `tyConUnresolved tyName None`).
@@ -3061,12 +3054,7 @@ public export data CohScan =
   CohScan (Option (String, Option Loc)) (Option (String, Option Loc))
 
 -- Which sweep is running, threaded as a value instead of inferred from
--- the shape of the module ids.  `cohSoftInScope` used to answer "am I the per-module
--- sweep?" by testing `mid1 == "" && mid2 == ""`, which was only ever a PROXY: the
--- per-module input was built by a helper that stamped `""` because it had no
--- module id to stamp.  The proxy is correct exactly while that holds and silently
--- wrong the moment the per-module sweep is fed rows that carry a real id — which is
--- what pointing it at `IE` does.  See `cohSoftInScope` for the failure it prevents.
+-- the module ids, which say nothing about it (`cohSoftInScope`).
 -- The whole-graph sweep carries `deReach` (module id to its transitive imports):
 -- an incomparable pair is an error there when neither module reaches the other
 -- (DICT-SEMANTICS §8 I5.4).
@@ -3786,16 +3774,14 @@ public export data DrainFinding = DrainFinding {
 -- `elaborateModules` alike — solving is not optional, so both drivers mark, and
 -- they must mark the same tree the same way.
 --
--- `msMarkRpNames` (the unsplit set: return-position + method-constrained methods +
--- the graph-wide standalone shadows) is what CORE is marked with; the split halves
--- `msMarkSharedNames`/`msGraphShadowNames` let `moduleMarkCtx` scope the
--- shadow component per user module (#1354).  `msArgNames` is the arg-dispatch NAME
+-- `msMarkSharedNames` holds the return-position and method-constrained methods,
+-- `msGraphShadowNames` the graph-wide standalone shadows; `moduleMarkCtx` scopes each
+-- to the module it marks.  `msArgNames` is the arg-dispatch NAME
 -- set (names only — the indices are answered by the identity-keyed
 -- `argDispatchIdxByIdRef`, written here so a marked tree can be inferred by
 -- whichever driver marked it). `msPreludeDictNames` holds the dictionary functions
 -- available from the implicit prelude.
 public export data MarkSets = MarkSets {
-  msMarkRpNames : List String,
   msMarkSharedNames : List String,
   msGraphShadowNames : List String,
   msArgNames : List String,
@@ -4251,7 +4237,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "StampStep" () ((variant "SSNumlitFloats" (ConPos)) (variant "SSReturnSites" (ConPos)) (variant "SSBinopSites" (ConPos)) (variant "SSUnopSites" (ConPos)) (variant "SSArithSites" (ConPos)) (variant "SSArgStamps" (ConPos)) (variant "SSRecDictApps" (ConPos)) (variant "SSDictApps" (ConPos)) (variant "SSMethodDicts" (ConPos))) ())
 (DData Public "StampCtx" () ((variant "StampCtx" (ConNamed (field "scModule" (TyCon "String")) (field "scModuleCtx" (TyCon "ModuleCtx")) (field "scRpNames" (TyApp (TyCon "List") (TyCon "String"))) (field "scGoals" (TyApp (TyCon "List") (TyCon "Obligation"))) (field "scNumlits" (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route"))))) (field "scLiveLocs" (TyApp (TyCon "List") (TyCon "String"))) (field "scInit" (TyApp (TyCon "Option") (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))))) ())
 (DData Public "DrainFinding" () ((variant "DrainFinding" (ConNamed (field "dfModule" (TyCon "String")) (field "dfDiag" (TyCon "TcDiag")) (field "dfVerdict" (TyCon "Bool")) (field "dfLive" (TyCon "Bool"))))) ())
-(DData Public "MarkSets" () ((variant "MarkSets" (ConNamed (field "msMarkRpNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msMarkSharedNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msGraphShadowNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msArgNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msPreludeDictNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "msAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "msReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "msNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "msDeclared" (TyFun (TyCon "Ident") (TyCon "Bool")))))) ())
+(DData Public "MarkSets" () ((variant "MarkSets" (ConNamed (field "msMarkSharedNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msGraphShadowNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msArgNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msPreludeDictNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "msAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "msReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "msNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "msDeclared" (TyFun (TyCon "Ident") (TyCon "Bool")))))) ())
 (DData Public "AliasKeyBinding" () ((variant "AliasKeyValue" (ConPos)) (variant "AliasKeyMethod" (ConPos (TyCon "Ident"))) (variant "AliasKeyAmbiguous" (ConPos (TyApp (TyCon "List") (TyCon "Ident")) (TyApp (TyCon "List") (TyCon "String")))) (variant "AliasKeyUnknown" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "AliasKeyBinding")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "AliasKeyValue") (PCon "AliasKeyValue")) () (EVar "True")) (arm (PTuple (PCon "AliasKeyMethod" (PVar "$der$a0")) (PCon "AliasKeyMethod" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "AliasKeyAmbiguous" (PVar "$der$a0") (PVar "$der$a1")) (PCon "AliasKeyAmbiguous" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "AliasKeyUnknown") (PCon "AliasKeyUnknown")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "AliasKeyBinding")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "AliasKeyValue") () (ELit (LString "AliasKeyValue"))) (arm (PCon "AliasKeyMethod" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "AliasKeyMethod ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "AliasKeyAmbiguous" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "AliasKeyAmbiguous ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "AliasKeyUnknown") () (ELit (LString "AliasKeyUnknown")))))))
@@ -4556,7 +4542,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "StampStep" () ((variant "SSNumlitFloats" (ConPos)) (variant "SSReturnSites" (ConPos)) (variant "SSBinopSites" (ConPos)) (variant "SSUnopSites" (ConPos)) (variant "SSArithSites" (ConPos)) (variant "SSArgStamps" (ConPos)) (variant "SSRecDictApps" (ConPos)) (variant "SSDictApps" (ConPos)) (variant "SSMethodDicts" (ConPos))) ())
 (DData Public "StampCtx" () ((variant "StampCtx" (ConNamed (field "scModule" (TyCon "String")) (field "scModuleCtx" (TyCon "ModuleCtx")) (field "scRpNames" (TyApp (TyCon "List") (TyCon "String"))) (field "scGoals" (TyApp (TyCon "List") (TyCon "Obligation"))) (field "scNumlits" (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route"))))) (field "scLiveLocs" (TyApp (TyCon "List") (TyCon "String"))) (field "scInit" (TyApp (TyCon "Option") (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))))) ())
 (DData Public "DrainFinding" () ((variant "DrainFinding" (ConNamed (field "dfModule" (TyCon "String")) (field "dfDiag" (TyCon "TcDiag")) (field "dfVerdict" (TyCon "Bool")) (field "dfLive" (TyCon "Bool"))))) ())
-(DData Public "MarkSets" () ((variant "MarkSets" (ConNamed (field "msMarkRpNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msMarkSharedNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msGraphShadowNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msArgNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msPreludeDictNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "msAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "msReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "msNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "msDeclared" (TyFun (TyCon "Ident") (TyCon "Bool")))))) ())
+(DData Public "MarkSets" () ((variant "MarkSets" (ConNamed (field "msMarkSharedNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msGraphShadowNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msArgNames" (TyApp (TyCon "List") (TyCon "String"))) (field "msPreludeDictNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "msScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "msAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "msReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "msNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "msDeclared" (TyFun (TyCon "Ident") (TyCon "Bool")))))) ())
 (DData Public "AliasKeyBinding" () ((variant "AliasKeyValue" (ConPos)) (variant "AliasKeyMethod" (ConPos (TyCon "Ident"))) (variant "AliasKeyAmbiguous" (ConPos (TyApp (TyCon "List") (TyCon "Ident")) (TyApp (TyCon "List") (TyCon "String")))) (variant "AliasKeyUnknown" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "AliasKeyBinding")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "AliasKeyValue") (PCon "AliasKeyValue")) () (EVar "True")) (arm (PTuple (PCon "AliasKeyMethod" (PVar "$der$a0")) (PCon "AliasKeyMethod" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "AliasKeyAmbiguous" (PVar "$der$a0") (PVar "$der$a1")) (PCon "AliasKeyAmbiguous" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "AliasKeyUnknown") (PCon "AliasKeyUnknown")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "AliasKeyBinding")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "AliasKeyValue") () (ELit (LString "AliasKeyValue"))) (arm (PCon "AliasKeyMethod" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "AliasKeyMethod ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "AliasKeyAmbiguous" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "AliasKeyAmbiguous ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "AliasKeyUnknown") () (ELit (LString "AliasKeyUnknown")))))))

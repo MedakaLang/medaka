@@ -108,7 +108,6 @@ noPreludeFacts = PreludeMarkFacts {
 export
 placeholderMarkSets : MarkSets
 placeholderMarkSets = MarkSets {
-  msMarkRpNames = [],
   msMarkSharedNames = [],
   msGraphShadowNames = [],
   msArgNames = [],

@@ -86,11 +86,6 @@ test "a headless impl is legal only beside its interface" =
       implPlacement (UserModule "other") local [TyVar "a"],
     ]
 
-test "the prelude spelled empty is the prelude" =
-  expectEqual
-    PlacedByIface
-    (implPlacement (StdlibModule "") display [builtin "Int"])
-
 test "a stdlib module may implement for a stdlib-homed builtin" =
   expectEqual
     [

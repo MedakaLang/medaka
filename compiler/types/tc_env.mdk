@@ -131,6 +131,7 @@ import support.util.{
   reverseL,
   selfBinding,
   zipL,
+  preludeModuleId,
 }
 import types.registry.{
   HeadKey(..), headKeyTag, mregAppendK, mregLookupK, regInsertK, Registry,
@@ -397,7 +398,7 @@ ifaceTabKey o n = tabKeyOf NsIface o n
 export
 emptyDeclEnvAcc : DeclEnvAcc
 emptyDeclEnvAcc = DeclEnvAcc {
-  daOrdIndex = omInsert "" 0 omEmpty,
+  daOrdIndex = omEmpty,
   daDefiners = omEmpty,
   daAmbig = omEmpty,
   daData = emptyDataEnv,
@@ -405,7 +406,7 @@ emptyDeclEnvAcc = DeclEnvAcc {
   daIfaces = emptyClassEnv,
   daMethods = emptyMethodEnv,
   daSeeds = emptyDeclEnvSeedAcc,
-  daPolarity = (([], omEmpty), omInsert "" ([], omEmpty) omEmpty),
+  daPolarity = (([], omEmpty), omEmpty),
   daOwnerModules = omEmpty,
 }
 
@@ -475,8 +476,8 @@ declEnvVisibleAt cur entryOrd = entryOrd <= cur
 -- FAIL-CLOSED deliberately: at `-1` `declEnvVisibleAt` rejects every entry, so a
 -- reader arriving with an unknown module id LOSES declarations and produces a
 -- reject (loud), instead of gaining the whole graph early and producing a silent
--- accept.  `buildDeclEnvs` registers the prelude's `""` spelling, so the miss is
--- unreachable from the two drivers that exist today.
+-- accept.  `buildDeclEnvs` gives the prelude and every module a row, so the miss
+-- is unreachable from a drive.
 --
 -- "FAIL-CLOSED" IS A claim about the reader, not about this function, and since
 -- There are readers of the opposite polarity.  The argument above holds
@@ -1611,7 +1612,7 @@ methodEnvGo gctx (m :: rest) env =
     meIfaceKeys =
       omInsert m.demId (ifaceKeyRow env.meIfaceKeys m.demDecls) env.meIfaceKeys,
     meCoreIfaceSet =
-      if m.demId == "core" then
+      if m.demId == preludeModuleId then
         namesToSet (flatMap snd ifaceRow) omEmpty
       else
         env.meCoreIfaceSet,
@@ -3923,19 +3924,6 @@ importedBindings (UseAlias _ _) = Some []
 memberBinding : UseMember -> (String, String)
 memberBinding m = (useMemberOrigin m, useMemberLocal m)
 
--- The key a fn-side qual table files `origin` under when module `mid` defines it.  The
--- prelude is checked with the empty module id, so its qual rows carry `""` (single-file
--- check and the frozen prelude interface share that sentinel), while import paths,
--- definer rows and export tables name it `core`.  Every other module has one id.  Any
--- module id may be passed, and a reader that matches a qual row against a module id it
--- holds forms the key here; comparing a held id with a row's module directly misses
--- every prelude row reached by name.  `methodDictArityAtOrigin` still compares an
--- interface origin directly (#5224), so a prelude interface's method row misses there
--- and the bare arity table answers.
-export
-qualKey : String -> String -> (String, String)
-qualKey mid origin = (if mid == "core" then "" else mid, origin)
-
 -- ── the method-IDENTITY rows a module carries (`meExports`) ──
 -- `mid → [(name the row carries this method under, the Ident of the interface
 -- declaration it means)]`, folded dependency-first by `methodEnvGo` so an
@@ -4106,7 +4094,7 @@ declaredRow coreV depEnv (local, Ident _ origin name) =
   let table =
     identOriginFold
       None
-      (m => if m == "core" then Some coreV else lookupAssoc m depEnv)
+      (m => if m == preludeModuleId then Some coreV else lookupAssoc m depEnv)
       origin
   match table
     None => []
@@ -4359,7 +4347,7 @@ variantNamed n ((Variant cn _) :: rest) = cn == n || variantNamed n rest
 --
 -- Empty when the envelope is (Flat / loader-less drivers), exactly as before: a miss
 -- answers `[]`, which is the fail-closed-on-absent-identity discipline the whole seam
--- takes (`selfDeclArities` for `mid == ""`).
+-- takes.
 export
 graphPubDefiners : GraphCtx -> String -> List (String, (String, String))
 graphPubDefiners gctx mid = definersIn gctx.declEnvsRef.value.deDefiners mid
@@ -4514,10 +4502,8 @@ builtinIfaceRef gctx c =
 -- existence reads (`ieImplExistsForHead`).  Derive the set, do not trust a list:
 -- `grep -n bodyImplEnvRef compiler/types/typecheck.mdk`.
 --
--- One flat program is ONE scope, so every row takes ordinal 0 and mid `""` — there
--- is no loader module id on this path (the prelude prefix carries `core` *origins*
--- on its decls, but no module id), and `""` is the same spelling `declEnvOrdIndex`
--- already seeds ordinal 0 with.  `InstRef`'s `seq` still runs across the whole
+-- One flat program is ONE scope, so every row takes ordinal 0 and [mid], the
+-- id the caller gives that scope.  `InstRef`'s `seq` still runs across the whole
 -- program, so identities stay unique within the compile, exactly as on Module.
 -- Consequence, stated rather than left to be found: `instRefMid` cannot
 -- distinguish a prelude impl from a user impl on FLAT.  B-2's route naming must not
@@ -4541,9 +4527,9 @@ builtinIfaceRef gctx c =
 -- The env keeps its default scope, which admits every row: a path with no import
 -- graph has nothing to scope.
 export
-buildFlatImplEnv : List Decl -> ImplEnv
-buildFlatImplEnv prog =
-  let rows = implRowsOf "" 0 0 (implDeclFacts prog)
+buildFlatImplEnv : String -> List Decl -> ImplEnv
+buildFlatImplEnv mid prog =
+  let rows = implRowsOf mid 0 0 (implDeclFacts prog)
   let indexed = ieIndexRows rows emptyImplEnv
   ieSeatRows rows indexed
 
@@ -4556,9 +4542,9 @@ ieIndexRows [] env = env
 ieIndexRows (r :: rest) env = ieIndexRows rest (ieFileRow r env)
 
 export
-buildImplUniverse : List Decl -> ImplUniverse
-buildImplUniverse prog =
-  let env = buildFlatImplEnv prog
+buildImplUniverse : String -> List Decl -> ImplUniverse
+buildImplUniverse mid prog =
+  let env = buildFlatImplEnv mid prog
   ImplUniverse ScopeAll env.ieConcrete env.ieHeadless
 
 -- Immutable observer for the method-row preparation contract.  It projects every live

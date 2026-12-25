@@ -47,8 +47,8 @@ import types.tc_env.{
   importedBindings, lookupBinding, lookupCtor, lookupIdxById,
   lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
   methodRowById, methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
-  carriedMethodNames, originMethodName, qualKey, reexportedMethodNames,
-  variantNamed, selectIfaceRows, lookupHeadRecord
+  carriedMethodNames, originMethodName, reexportedMethodNames, variantNamed,
+  selectIfaceRows, lookupHeadRecord
 }
 import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
 import types.tc_diag_text.{
@@ -89,6 +89,7 @@ import support.util.{
   listLen,
   lookupAssoc,
   reverseL,
+  preludeModuleId,
 }
 import types.registry.{HeadKey(..), Registry, SpellingPop, spInsert}
 import support.ordmap.{
@@ -1368,7 +1369,7 @@ wildSchemeOblEntry : String ->
   ((String, String), List VecObl) ->
   List (String, List VecObl)
 wildSchemeOblEntry mid ((defMid, n), obs)
-  | qualKey mid n == (defMid, n) = [(n, obs)]
+  | mid == defMid = [(n, obs)]
   | otherwise = []
 
 memberSchemeOblEntry : String ->
@@ -1377,7 +1378,7 @@ memberSchemeOblEntry : String ->
   List (String, List VecObl)
 memberSchemeOblEntry mid qual m =
   let local = useMemberLocal m
-  let key = qualKey mid (useMemberOrigin m)
+  let key = (mid, useMemberOrigin m)
   map (e => (local, snd e)) (filterList (e => fst e == key) qual)
 
 -- B-2.2-f (#1113): the payload is `a`, not `List a`.  The declared-prefix sidecar's
@@ -1437,12 +1438,11 @@ aliasEntriesFor : (String -> List (String, (String, String))) ->
 -- No direct-match fallback: like the wildcard tier of `useDefinerRows`, this arm
 -- can't enumerate without the graph — safe here because `aliasConstraintEntries`
 -- runs only in `Module` mode, where the envelope always exists.
--- The prelude has no import-graph node, so `graphPubDefiners` cannot enumerate it; it
--- also re-exports nothing, so the definer key on its own rows is already final and the
--- `qualKey` match `schemeOblEntriesFor` uses is exact here for the same reason it is
--- inexact for a re-exporting module.
+-- The prelude re-exports nothing, so the rows it defines are the answer.  One pass over
+-- [qual] finds them; its export table lists hundreds of names, mostly unconstrained, and
+-- desugar gives most modules an alias of it.
 aliasEntriesFor defs mid (UseAlias _ a) qual
-  | isPreludeMid mid = flatMap (moduleAliasEntry mid a) qual
+  | mid == preludeModuleId = flatMap (moduleAliasEntry mid a) qual
   | otherwise = flatMap (graphAliasEntry a qual) (defs mid)
 -- `import m.{x as y}` → `y` carries `x`'s dict arity.
 aliasEntriesFor _defs mid (UseGroup _ ms) qual =
@@ -1454,7 +1454,7 @@ aliasEntriesFor _defs _ _ _ = []
 -- caller — including `schemeOblEntriesFor`'s — instantiates `a := List X` unchanged.
 moduleAliasEntry : String -> String -> ((String, String), a) -> List (String, a)
 moduleAliasEntry mid a ((defMid, n), ids)
-  | qualKey mid n == (defMid, n) = [(qualifiedLocal a n, ids)]
+  | mid == defMid = [(qualifiedLocal a n, ids)]
   | otherwise = []
 
 memberAliasEntry : String ->
@@ -1464,7 +1464,7 @@ memberAliasEntry : String ->
 memberAliasEntry mid qual m = match useMemberAlias m
   None => []
   Some local =>
-    let key = qualKey mid (useMemberOrigin m)
+    let key = (mid, useMemberOrigin m)
     map (e => (local, snd e)) (filter (e => fst e == key) qual)
 
 -- one row of `graphPubDefiners mid`: `(localName, (defMid, origin))` — a name `mid`
@@ -1476,7 +1476,7 @@ graphAliasEntry : String ->
   (String, (String, String)) ->
   List (String, a)
 graphAliasEntry a qual (localName, (defMid, origin)) =
-  let key = qualKey defMid origin
+  let key = (defMid, origin)
   map
     (e => (qualifiedLocal a localName, snd e))
     (filterList (e => fst e == key) qual)
@@ -1584,14 +1584,6 @@ importedIfaceRows idx ((DUse _ path _) :: rest) =
       Some src => selectIfaceRows path src)
     ++ importedIfaceRows idx rest
 importedIfaceRows idx (_ :: rest) = importedIfaceRows idx rest
-
--- True for either spelling of the prelude's module id.  The export index
--- `meExports` keys the prelude under "core", but the `mid` the core
--- pass receives is "" on both output selections, so a test of one spelling alone never
--- fires on either.
-export
-isPreludeMid : String -> Bool
-isPreludeMid mid = mid == "core" || mid == ""
 
 -- The bare method names of every interface NAMEABLE in module [importer], whose
 -- declarations are [prog]: the implicit prelude (`core`'s row), this module's own
