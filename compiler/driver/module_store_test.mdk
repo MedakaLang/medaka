@@ -620,7 +620,7 @@ storedCompilers store = match listDir "\{store}/checked"
         Err _ => None
         Ok text =>
           map
-            ((_, after) => S.takeWhile (c => c /= ')') after)
+            ((_, after) => S.takeWhile (/= ')') after)
             (S.splitOnce "(compiler " text))
       names
 

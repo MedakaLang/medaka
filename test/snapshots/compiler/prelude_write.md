@@ -1,5 +1,5 @@
 # META
-source_lines=114
+source_lines=109
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/prelude_write.mdk: what a writer of saved files shares:
@@ -54,7 +54,7 @@ export
 writeAllAtomically : List (String, String) -> <IO> Result String Unit
 writeAllAtomically [] = Ok ()
 writeAllAtomically (files@((first, _) :: _)) =
-  match stagingDir first stagingTries
+  match stagingDir first 0 stagingTries
     Err e => Err "cannot make a staging directory beside `\{first}`: \{e}"
     Ok dir =>
       let staged =
@@ -74,33 +74,28 @@ writeAllAtomically (files@((first, _) :: _)) =
         (removeDir dir)
       map (_ => ()) result
 
--- How many staging directories this process has named.
-stageSerial : Ref Int
-stageSerial = Ref 0
-
--- The names tried before a staging directory is given up: one is taken only by
--- what a writer of this process id left behind when it was killed.
+-- The names tried before a staging directory is given up.  A name is taken
+-- only by what a writer of this process id left behind when it was killed, or
+-- by a writer of this id in another process namespace.
 stagingTries : Int
 stagingTries = 16
 
--- A new directory beside [first], named by this process and a serial of its
--- own.  `makeDir` fails on a name that is there, so a directory it made belongs
--- to this call alone, whatever another process, or one of this id in another
--- process namespace, names its own.  No process is started for it: a compiler
--- writes hundreds of files a run, from a heap of gigabytes.
-stagingDir : String -> Int -> <IO> Result String String
-stagingDir first tries =
-  let serial = !stageSerial
-  stageSerial := serial + 1
-  let dir =
-    "\{first}.new.\{intToString (processIdRaw ())}.\{intToString serial}"
+-- A new directory beside [first], named by this process and the first of
+-- [tries] numbers from [n] that is free.  `makeDir` fails on a name that is
+-- there, so a directory it made belongs to this call alone; the caller removes
+-- it, so the next call of this process finds the name free again.  No process
+-- is started for it: a compiler writes hundreds of files a run, from a heap of
+-- gigabytes.
+stagingDir : String -> Int -> Int -> <IO> Result String String
+stagingDir first n tries =
+  let dir = "\{first}.new.\{intToString (processIdRaw ())}.\{intToString n}"
   match makeDir dir
     Ok _ => Ok dir
     Err e =>
       if tries <= 1 then
         Err (hostTextAt dir e)
       else
-        stagingDir first (tries - 1)
+        stagingDir first (n + 1) (tries - 1)
 
 -- One text on its way to its target through a staging file.
 data Staged = Staged { stStaging : String, stTarget : String, stText : String }
@@ -130,13 +125,11 @@ moveFile st = match rename st.stStaging st.stTarget
 (DFunDef false "elaborateCore" ((PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PTuple PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "defaultDriveInputs")) (EVar "False")) (EVar "None")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc")))) (EListLit)))) (DoExpr (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "the elaboration left no checked program")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EFieldAccess (EVar "c") "cpTrees") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "the elaboration left no trees")))) (arm (PCon "Some" (PTuple (PVar "trees") PWild)) () (EIf (EFieldAccess (EVar "outputs") "doHadTypeErrors") (EApp (EVar "Err") (ELit (LString "the elaboration had type errors"))) (EMatch (EApp (EVar "binderSpan") (EVar "trees")) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "the trees' binder ordinals are not one contiguous run")))) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "preludeElabOf") (EVar "trees")) (EFieldAccess (EVar "c") "cpEvidence")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EFieldAccess (EVar "c") "cpBinders")))))))))))))))
 (DTypeSig true "writeAllAtomically" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "writeAllAtomically" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
-(DFunDef false "writeAllAtomically" ((PAs "files" (PCons (PTuple (PVar "first") PWild) PWild))) (EMatch (EApp (EApp (EVar "stagingDir") (EVar "first")) (EVar "stagingTries")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot make a staging directory beside `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "staged") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ERecordCreate "Staged" ((fa "stStaging" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EVar "baseName") (EApp (EVar "fst") (EVar "f"))))) (fa "stTarget" (EApp (EVar "fst") (EVar "f"))) (fa "stText" (EApp (EVar "snd") (EVar "f"))))))) (EVar "files"))) (DoLet false false (PVar "result") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "stageFile")) (EVar "staged"))) (ELam (PWild) (EApp (EApp (EVar "traverse") (EVar "moveFile")) (EVar "staged"))))) (DoLet false false PWild (EApp (EApp (EVar "map") (ELam ((PVar "st")) (EApp (EVar "removeFile") (EFieldAccess (EVar "st") "stStaging")))) (EVar "staged"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staging dir after the moves; every staging file was removed above, so it is non-empty only when one of those removals failed"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EApp (EVar "map") (ELam (PWild) (ELit LUnit))) (EVar "result")))))))
-(DTypeSig false "stageSerial" (TyApp (TyCon "Ref") (TyCon "Int")))
-(DFunDef false "stageSerial" () (EApp (EVar "Ref") (ELit (LInt 0))))
+(DFunDef false "writeAllAtomically" ((PAs "files" (PCons (PTuple (PVar "first") PWild) PWild))) (EMatch (EApp (EApp (EApp (EVar "stagingDir") (EVar "first")) (ELit (LInt 0))) (EVar "stagingTries")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot make a staging directory beside `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "staged") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ERecordCreate "Staged" ((fa "stStaging" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EVar "baseName") (EApp (EVar "fst") (EVar "f"))))) (fa "stTarget" (EApp (EVar "fst") (EVar "f"))) (fa "stText" (EApp (EVar "snd") (EVar "f"))))))) (EVar "files"))) (DoLet false false (PVar "result") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "stageFile")) (EVar "staged"))) (ELam (PWild) (EApp (EApp (EVar "traverse") (EVar "moveFile")) (EVar "staged"))))) (DoLet false false PWild (EApp (EApp (EVar "map") (ELam ((PVar "st")) (EApp (EVar "removeFile") (EFieldAccess (EVar "st") "stStaging")))) (EVar "staged"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staging dir after the moves; every staging file was removed above, so it is non-empty only when one of those removals failed"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EApp (EVar "map") (ELam (PWild) (ELit LUnit))) (EVar "result")))))))
 (DTypeSig false "stagingTries" (TyCon "Int"))
 (DFunDef false "stagingTries" () (ELit (LInt 16)))
-(DTypeSig false "stagingDir" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "stagingDir" ((PVar "first") (PVar "tries")) (EBlock (DoLet false false (PVar "serial") (EUnOp "!" (EVar "stageSerial"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "stageSerial")) (EBinOp "+" (EVar "serial") (ELit (LInt 1))))) (DoLet false false (PVar "dir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ".new."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "processIdRaw") (ELit LUnit))))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "serial")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EVar "makeDir") (EVar "dir")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "<=" (EVar "tries") (ELit (LInt 1))) (EApp (EVar "Err") (EApp (EApp (EVar "hostTextAt") (EVar "dir")) (EVar "e"))) (EApp (EApp (EVar "stagingDir") (EVar "first")) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))
+(DTypeSig false "stagingDir" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "stagingDir" ((PVar "first") (PVar "n") (PVar "tries")) (EBlock (DoLet false false (PVar "dir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ".new."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "processIdRaw") (ELit LUnit))))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EVar "makeDir") (EVar "dir")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "<=" (EVar "tries") (ELit (LInt 1))) (EApp (EVar "Err") (EApp (EApp (EVar "hostTextAt") (EVar "dir")) (EVar "e"))) (EApp (EApp (EApp (EVar "stagingDir") (EVar "first")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))
 (DData Private "Staged" () ((variant "Staged" (ConNamed (field "stStaging" (TyCon "String")) (field "stTarget" (TyCon "String")) (field "stText" (TyCon "String"))))) ())
 (DTypeSig false "stageFile" (TyFun (TyCon "Staged") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "stageFile" ((PVar "st")) (EMatch (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "st") "stStaging")) (EFieldAccess (EVar "st") "stText")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stStaging"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "st") "stStaging")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))
@@ -156,13 +149,11 @@ moveFile st = match rename st.stStaging st.stTarget
 (DFunDef false "elaborateCore" ((PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PTuple PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "defaultDriveInputs")) (EVar "False")) (EVar "None")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc")))) (EListLit)))) (DoExpr (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "the elaboration left no checked program")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EFieldAccess (EVar "c") "cpTrees") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "the elaboration left no trees")))) (arm (PCon "Some" (PTuple (PVar "trees") PWild)) () (EIf (EFieldAccess (EVar "outputs") "doHadTypeErrors") (EApp (EVar "Err") (ELit (LString "the elaboration had type errors"))) (EMatch (EApp (EVar "binderSpan") (EVar "trees")) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "the trees' binder ordinals are not one contiguous run")))) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "preludeElabOf") (EVar "trees")) (EFieldAccess (EVar "c") "cpEvidence")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EFieldAccess (EVar "c") "cpBinders")))))))))))))))
 (DTypeSig true "writeAllAtomically" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "writeAllAtomically" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
-(DFunDef false "writeAllAtomically" ((PAs "files" (PCons (PTuple (PVar "first") PWild) PWild))) (EMatch (EApp (EApp (EVar "stagingDir") (EVar "first")) (EVar "stagingTries")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot make a staging directory beside `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "staged") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ERecordCreate "Staged" ((fa "stStaging" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EVar "baseName") (EApp (EVar "fst") (EVar "f"))))) (fa "stTarget" (EApp (EVar "fst") (EVar "f"))) (fa "stText" (EApp (EVar "snd") (EVar "f"))))))) (EVar "files"))) (DoLet false false (PVar "result") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "stageFile")) (EVar "staged"))) (ELam (PWild) (EApp (EApp (EMethodRef "traverse") (EVar "moveFile")) (EVar "staged"))))) (DoLet false false PWild (EApp (EApp (EMethodRef "map") (ELam ((PVar "st")) (EApp (EVar "removeFile") (EFieldAccess (EVar "st") "stStaging")))) (EVar "staged"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staging dir after the moves; every staging file was removed above, so it is non-empty only when one of those removals failed"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit LUnit))) (EVar "result")))))))
-(DTypeSig false "stageSerial" (TyApp (TyCon "Ref") (TyCon "Int")))
-(DFunDef false "stageSerial" () (EApp (EVar "Ref") (ELit (LInt 0))))
+(DFunDef false "writeAllAtomically" ((PAs "files" (PCons (PTuple (PVar "first") PWild) PWild))) (EMatch (EApp (EApp (EApp (EVar "stagingDir") (EVar "first")) (ELit (LInt 0))) (EVar "stagingTries")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot make a staging directory beside `")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "staged") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ERecordCreate "Staged" ((fa "stStaging" (EApp (EApp (EVar "joinPath") (EVar "dir")) (EApp (EVar "baseName") (EApp (EVar "fst") (EVar "f"))))) (fa "stTarget" (EApp (EVar "fst") (EVar "f"))) (fa "stText" (EApp (EVar "snd") (EVar "f"))))))) (EVar "files"))) (DoLet false false (PVar "result") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "stageFile")) (EVar "staged"))) (ELam (PWild) (EApp (EApp (EMethodRef "traverse") (EVar "moveFile")) (EVar "staged"))))) (DoLet false false PWild (EApp (EApp (EMethodRef "map") (ELam ((PVar "st")) (EApp (EVar "removeFile") (EFieldAccess (EVar "st") "stStaging")))) (EVar "staged"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the staging dir after the moves; every staging file was removed above, so it is non-empty only when one of those removals failed"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit LUnit))) (EVar "result")))))))
 (DTypeSig false "stagingTries" (TyCon "Int"))
 (DFunDef false "stagingTries" () (ELit (LInt 16)))
-(DTypeSig false "stagingDir" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DFunDef false "stagingDir" ((PVar "first") (PVar "tries")) (EBlock (DoLet false false (PVar "serial") (EUnOp "!" (EVar "stageSerial"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "stageSerial")) (EBinOp "+" (EVar "serial") (ELit (LInt 1))))) (DoLet false false (PVar "dir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ".new."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "processIdRaw") (ELit LUnit))))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "serial")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EVar "makeDir") (EVar "dir")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "<=" (EVar "tries") (ELit (LInt 1))) (EApp (EVar "Err") (EApp (EApp (EVar "hostTextAt") (EVar "dir")) (EVar "e"))) (EApp (EApp (EVar "stagingDir") (EVar "first")) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))
+(DTypeSig false "stagingDir" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DFunDef false "stagingDir" ((PVar "first") (PVar "n") (PVar "tries")) (EBlock (DoLet false false (PVar "dir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ".new."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "processIdRaw") (ELit LUnit))))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EVar "makeDir") (EVar "dir")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "<=" (EVar "tries") (ELit (LInt 1))) (EApp (EVar "Err") (EApp (EApp (EVar "hostTextAt") (EVar "dir")) (EVar "e"))) (EApp (EApp (EApp (EVar "stagingDir") (EVar "first")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EBinOp "-" (EVar "tries") (ELit (LInt 1))))))))))
 (DData Private "Staged" () ((variant "Staged" (ConNamed (field "stStaging" (TyCon "String")) (field "stTarget" (TyCon "String")) (field "stText" (TyCon "String"))))) ())
 (DTypeSig false "stageFile" (TyFun (TyCon "Staged") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "stageFile" ((PVar "st")) (EMatch (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "st") "stStaging")) (EFieldAccess (EVar "st") "stText")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stStaging"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "st") "stStaging")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))

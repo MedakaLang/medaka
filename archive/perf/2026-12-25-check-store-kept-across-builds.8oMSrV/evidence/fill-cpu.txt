@@ -1,0 +1,22 @@
+perf stat of one whole-compiler check over an empty named store, children included.
+base = main 1c06ecb11 (probetree), new = this change (maintree); arms alternate; load 11-14.
+
+instructions (two pairs):
+base: instructions:u=67058007229  instructions:k=5203359992  task-clock=26830.97
+new:  instructions:u=67006186353  instructions:k=4740901114  task-clock=24376.15
+base: instructions:u=67057713974  instructions:k=5210543144  task-clock=23401.62
+new:  instructions:u=67008815368  instructions:k=4746116554  task-clock=21221.23
+
+task-clock (ms), page faults, cycles (four pairs):
+base: task-clock=24999.43  page-faults=684927  cycles=79563143301   load=13.92
+new:  task-clock=23315.87  page-faults=651988  cycles=74292219215   load=12.46
+base: task-clock=23135.26  page-faults=685577  cycles=74399496544   load=11.31
+new:  task-clock=23139.83  page-faults=653512  cycles=73513144194   load=10.97
+base: task-clock=22592.41  page-faults=685309  cycles=73366571343   load=12.54
+new:  task-clock=22031.51  page-faults=653769  cycles=71111195450   load=12.79
+base: task-clock=23770.12  page-faults=685278  cycles=75300172578   load=13.22
+new:  task-clock=22037.02  page-faults=653687  cycles=70728093987   load=12.15
+
+strace -f -c -w of the same fill:
+base: wait4=433 (1.53s) clone3=446 (0.77s) execve=434 (0.29s) mkdir=433 (0.07s)
+new:  clone3=13 (0.00s) execve=1 (0.00s)

@@ -389,8 +389,8 @@ persistModule join recorded seeded writable (m, key, base) =
 --   checked/<key>/m.mdki    the module's `FileKey`
 -- with the file `observedPath` names beside it.  The key holds the module's id,
 -- which is no file name when the module is another package's, and names the
--- compiler by the part of its sources a check runs (`checkMadeBy`), so the
--- store outlives a build that changed none of them.  The files hold
+-- compiler by the part of its sources a check is made by (`checkMadeBy`), so
+-- the store outlives a build that changed none of them.  The files hold
 -- no tree, and no emitter drive reads them.  A write that leaves more than
 -- `versionLimit` module versions removes the oldest (`trimChecked`).  A store
 -- that cannot be written leaves the check as it is without one, and only a
@@ -439,10 +439,11 @@ checkStoreOfEnv () =
       (checkMaker (buildFingerprint ()))
 
 -- What a checked module's file is made by: the check route and all it imports,
--- and the text of the two modules that hand that route its arguments, the entry
+-- the text of the two modules that hand that route its arguments, the entry
 -- for a check and the writer of the stdlib's files, which a stored module was
--- checked against.  A compiler built again from sources that agree on these
--- reads the files the one before it wrote.
+-- checked against, and the code generator, whose output the checker of a
+-- compiler that compiles itself is.  A compiler built again from sources that
+-- agree on these reads the files the one before it wrote.
 export
 checkMadeBy : MadeBy
 checkMadeBy = MadeBy {
@@ -455,6 +456,7 @@ checkMadeBy = MadeBy {
     "compiler/driver/medaka_cli.mdk",
     "compiler/tools/interface_cmd.mdk",
   ],
+  mbTrees = ["compiler/ir/", "compiler/backend/"],
   mbRecord = "check-maker",
   mbLabel = "check",
 }

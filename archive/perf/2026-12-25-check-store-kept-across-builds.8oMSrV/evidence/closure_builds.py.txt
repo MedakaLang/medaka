@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Of the builds the notes record with the units that changed, how many changed no
+module of the check route's import closure.
+usage: closure_builds.py <tree> <notes> <root.mdk>..."""
+import os, re, sys
+tree, notes, roots = sys.argv[1], sys.argv[2], sys.argv[3:]
+imp = re.compile(r'^(?:export\s+)?import\s+([a-z_][\w.]*)', re.M)
+def find(mod):
+    parts = mod.split('.')
+    for base in ('compiler', 'stdlib'):
+        for k in (len(parts), len(parts) - 1):
+            if k <= 0: continue
+            p = os.path.join(base, *parts[:k]) + '.mdk'
+            if os.path.exists(os.path.join(tree, p)): return p
+    return None
+seen = set(); todo = list(roots) + ['stdlib/core.mdk', 'stdlib/runtime.mdk']
+while todo:
+    f = todo.pop()
+    if f in seen: continue
+    seen.add(f)
+    for m in imp.findall(open(os.path.join(tree, f)).read()):
+        p = find(m)
+        if p and p not in seen: todo.append(p)
+mods = set()
+for f in seen:
+    rel = f[len('compiler/'):] if f.startswith('compiler/') else f[len('stdlib/'):]
+    mods.add(rel[:-4].replace('/', '.'))
+extra = set(os.environ.get("EXTRA", "").split())
+per = {}
+total = inside = whole = 0
+for line in open(notes, errors='replace'):
+    cols = line.rstrip('\n').split('\t')
+    if len(cols) < 4 or not cols[3].startswith('units: '): continue
+    m = re.match(r'units: (.*?) changed since the last emission', cols[3])
+    if not m:
+        whole += 1; continue
+    changed = [u.strip() for u in m.group(1).split(',')]
+    total += 1
+    tree_ = cols[2].rstrip('/').split('/')[-1]
+    row = per.setdefault(tree_, [0, 0]); row[0] += 1
+    if any(u in mods or u in extra for u in changed): inside += 1; row[1] += 1
+print(f'{total} builds name the units that changed; {inside} changed a module of the closure ({100*inside//max(1,total)}%), {total-inside} did not; {whole} other unit lines')
+for t, (n, i) in sorted(per.items(), key=lambda kv: -kv[1][0])[:12]:
+    print(f'   {t}: {n} builds, {n - i} keep the closure')

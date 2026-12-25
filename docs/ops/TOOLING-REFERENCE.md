@@ -182,9 +182,10 @@ module, does not check it again. The store lives in `check/` under the same
 directory as the run cache, as two files per version of a module. A version is
 found by a hash of:
 
-- the part of the `medaka` binary's sources that a check runs: the checker,
-  the front end, the loader and the store itself, about 175 files of the
-  compiler and the library, and no code generator, linter or formatter. A
+- the part of the `medaka` binary's sources that a check is made by: the
+  checker, the front end, the loader and the store itself, and the code
+  generator that compiles them, 266 of the 617 files of the compiler and
+  the library, and no linter, formatter, test runner or language server. A
   compiler built again after an edit elsewhere reads what the one before it
   wrote; an edit to one of those files starts every module again;
 - the module's own text;

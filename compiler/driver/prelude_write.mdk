@@ -50,7 +50,7 @@ export
 writeAllAtomically : List (String, String) -> <IO> Result String Unit
 writeAllAtomically [] = Ok ()
 writeAllAtomically (files@((first, _) :: _)) =
-  match stagingDir first stagingTries
+  match stagingDir first 0 stagingTries
     Err e => Err "cannot make a staging directory beside `\{first}`: \{e}"
     Ok dir =>
       let staged =
@@ -70,33 +70,28 @@ writeAllAtomically (files@((first, _) :: _)) =
         (removeDir dir)
       map (_ => ()) result
 
--- How many staging directories this process has named.
-stageSerial : Ref Int
-stageSerial = Ref 0
-
--- The names tried before a staging directory is given up: one is taken only by
--- what a writer of this process id left behind when it was killed.
+-- The names tried before a staging directory is given up.  A name is taken
+-- only by what a writer of this process id left behind when it was killed, or
+-- by a writer of this id in another process namespace.
 stagingTries : Int
 stagingTries = 16
 
--- A new directory beside [first], named by this process and a serial of its
--- own.  `makeDir` fails on a name that is there, so a directory it made belongs
--- to this call alone, whatever another process, or one of this id in another
--- process namespace, names its own.  No process is started for it: a compiler
--- writes hundreds of files a run, from a heap of gigabytes.
-stagingDir : String -> Int -> <IO> Result String String
-stagingDir first tries =
-  let serial = !stageSerial
-  stageSerial := serial + 1
-  let dir =
-    "\{first}.new.\{intToString (processIdRaw ())}.\{intToString serial}"
+-- A new directory beside [first], named by this process and the first of
+-- [tries] numbers from [n] that is free.  `makeDir` fails on a name that is
+-- there, so a directory it made belongs to this call alone; the caller removes
+-- it, so the next call of this process finds the name free again.  No process
+-- is started for it: a compiler writes hundreds of files a run, from a heap of
+-- gigabytes.
+stagingDir : String -> Int -> Int -> <IO> Result String String
+stagingDir first n tries =
+  let dir = "\{first}.new.\{intToString (processIdRaw ())}.\{intToString n}"
   match makeDir dir
     Ok _ => Ok dir
     Err e =>
       if tries <= 1 then
         Err (hostTextAt dir e)
       else
-        stagingDir first (tries - 1)
+        stagingDir first (n + 1) (tries - 1)
 
 -- One text on its way to its target through a staging file.
 data Staged = Staged { stStaging : String, stTarget : String, stText : String }

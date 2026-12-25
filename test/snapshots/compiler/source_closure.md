@@ -1,5 +1,5 @@
 # META
-source_lines=267
+source_lines=275
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/source_closure.mdk — a digest of the part of a compiler's
@@ -33,12 +33,15 @@ import support.path.{dirOf, joinPath}
 import support.util.{dedup, envOr}
 
 -- What a store's entries are made by: the modules [mbRoots] and all they import,
--- and the text alone of each of [mbLeaves], a module that hands the others their
--- arguments and imports much that makes no entry.  [mbRecord] names the record
--- under `.medaka`, and [mbLabel] is the word a maker of this kind starts with.
+-- the text alone of each of [mbLeaves], a module that hands the others their
+-- arguments and imports much that makes no entry, and every source under each
+-- directory of [mbTrees], each written with its closing `/`.  [mbRecord] names
+-- the record under `.medaka`, and [mbLabel] is the word a maker of this kind
+-- starts with.
 public export data MadeBy = MadeBy {
   mbRoots : List String,
   mbLeaves : List String,
+  mbTrees : List String,
   mbRecord : String,
   mbLabel : String,
 }
@@ -207,18 +210,23 @@ fingerprintOf texts =
   sha256Hex (join "" (map ((path, text) => "\{path}\n\{text}") (sort texts)))
 
 -- The digest of what an entry of [made] is made by among [texts]: the path and
--- text of each file `closureOf` reaches, and of each leaf.
+-- text of each file `closureOf` reaches, of each leaf, and of each file under a
+-- tree.
 export
 closureDigest : MadeBy -> List (String, String) -> String
 closureDigest made texts =
   let byPath = hmNew ()
   each ((path, text) => hmSet path text byPath) texts
+  let under =
+    filter
+      (path => any (tree => startsWith tree path) made.mbTrees)
+      (map fst texts)
   sha256Hex
     (join
       "\n"
       (map
         (path => "\{path} \{sha256Hex (optionOr "" (hmGet path byPath))}")
-        (sort (dedup (made.mbLeaves ++ closureOf made byPath)))))
+        (sort (dedup (made.mbLeaves ++ under ++ closureOf made byPath)))))
 
 -- The files [made]'s roots reach by their imports among the sources [byPath],
 -- sorted.  An import is read off its line, and each module it could name is taken
@@ -279,7 +287,7 @@ dropLast (x :: rest) = x :: dropLast rest
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "envOr" false))))
-(DData Public "MadeBy" () ((variant "MadeBy" (ConNamed (field "mbRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "mbLeaves" (TyApp (TyCon "List") (TyCon "String"))) (field "mbRecord" (TyCon "String")) (field "mbLabel" (TyCon "String"))))) ())
+(DData Public "MadeBy" () ((variant "MadeBy" (ConNamed (field "mbRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "mbLeaves" (TyApp (TyCon "List") (TyCon "String"))) (field "mbTrees" (TyApp (TyCon "List") (TyCon "String"))) (field "mbRecord" (TyCon "String")) (field "mbLabel" (TyCon "String"))))) ())
 (DTypeSig false "preludeFiles" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "preludeFiles" () (EListLit (ELit (LString "stdlib/core.mdk")) (ELit (LString "stdlib/runtime.mdk"))))
 (DTypeSig false "searchRoots" (TyApp (TyCon "List") (TyCon "String")))
@@ -317,7 +325,7 @@ dropLast (x :: rest) = x :: dropLast rest
 (DTypeSig true "fingerprintOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "fingerprintOf" ((PVar "texts")) (EApp (EVar "sha256Hex") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString ""))))) (EApp (EVar "sort") (EVar "texts"))))))
 (DTypeSig true "closureDigest" (TyFun (TyCon "MadeBy") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))
-(DFunDef false "closureDigest" ((PVar "made") (PVar "texts")) (EBlock (DoLet false false (PVar "byPath") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "text")) (EVar "byPath")))) (EVar "texts"))) (DoExpr (EApp (EVar "sha256Hex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "sha256Hex") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byPath")))))) (ELit (LString ""))))) (EApp (EVar "sort") (EApp (EVar "dedup") (EBinOp "++" (EFieldAccess (EVar "made") "mbLeaves") (EApp (EApp (EVar "closureOf") (EVar "made")) (EVar "byPath")))))))))))
+(DFunDef false "closureDigest" ((PVar "made") (PVar "texts")) (EBlock (DoLet false false (PVar "byPath") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "text")) (EVar "byPath")))) (EVar "texts"))) (DoLet false false (PVar "under") (EApp (EApp (EVar "filter") (ELam ((PVar "path")) (EApp (EApp (EVar "any") (ELam ((PVar "tree")) (EApp (EApp (EVar "startsWith") (EVar "tree")) (EVar "path")))) (EFieldAccess (EVar "made") "mbTrees")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "texts")))) (DoExpr (EApp (EVar "sha256Hex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "sha256Hex") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byPath")))))) (ELit (LString ""))))) (EApp (EVar "sort") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "made") "mbLeaves") (EVar "under")) (EApp (EApp (EVar "closureOf") (EVar "made")) (EVar "byPath")))))))))))
 (DTypeSig true "closureOf" (TyFun (TyCon "MadeBy") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "closureOf" ((PVar "made") (PVar "byPath")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EVar "visit") (EVar "byPath")) (EVar "seen"))) (EBinOp "++" (EFieldAccess (EVar "made") "mbRoots") (EVar "preludeFiles")))) (DoExpr (EApp (EVar "sort") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "hmEntries") (EVar "seen")))))))
 (DTypeSig false "visit" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Unit")))))
@@ -340,7 +348,7 @@ dropLast (x :: rest) = x :: dropLast rest
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "envOr" false))))
-(DData Public "MadeBy" () ((variant "MadeBy" (ConNamed (field "mbRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "mbLeaves" (TyApp (TyCon "List") (TyCon "String"))) (field "mbRecord" (TyCon "String")) (field "mbLabel" (TyCon "String"))))) ())
+(DData Public "MadeBy" () ((variant "MadeBy" (ConNamed (field "mbRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "mbLeaves" (TyApp (TyCon "List") (TyCon "String"))) (field "mbTrees" (TyApp (TyCon "List") (TyCon "String"))) (field "mbRecord" (TyCon "String")) (field "mbLabel" (TyCon "String"))))) ())
 (DTypeSig false "preludeFiles" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "preludeFiles" () (EListLit (ELit (LString "stdlib/core.mdk")) (ELit (LString "stdlib/runtime.mdk"))))
 (DTypeSig false "searchRoots" (TyApp (TyCon "List") (TyCon "String")))
@@ -378,7 +386,7 @@ dropLast (x :: rest) = x :: dropLast rest
 (DTypeSig true "fingerprintOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "fingerprintOf" ((PVar "texts")) (EApp (EVar "sha256Hex") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString ""))))) (EApp (EVar "sort") (EVar "texts"))))))
 (DTypeSig true "closureDigest" (TyFun (TyCon "MadeBy") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))
-(DFunDef false "closureDigest" ((PVar "made") (PVar "texts")) (EBlock (DoLet false false (PVar "byPath") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "text")) (EVar "byPath")))) (EVar "texts"))) (DoExpr (EApp (EVar "sha256Hex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "sha256Hex") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byPath")))))) (ELit (LString ""))))) (EApp (EVar "sort") (EApp (EVar "dedup") (EBinOp "++" (EFieldAccess (EVar "made") "mbLeaves") (EApp (EApp (EVar "closureOf") (EVar "made")) (EVar "byPath")))))))))))
+(DFunDef false "closureDigest" ((PVar "made") (PVar "texts")) (EBlock (DoLet false false (PVar "byPath") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "path") (PVar "text"))) (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "text")) (EVar "byPath")))) (EVar "texts"))) (DoLet false false (PVar "under") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EApp (EApp (EDictApp "any") (ELam ((PVar "tree")) (EApp (EApp (EVar "startsWith") (EVar "tree")) (EVar "path")))) (EFieldAccess (EVar "made") "mbTrees")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "texts")))) (DoExpr (EApp (EVar "sha256Hex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "sha256Hex") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byPath")))))) (ELit (LString ""))))) (EApp (EVar "sort") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "made") "mbLeaves") (EVar "under")) (EApp (EApp (EVar "closureOf") (EVar "made")) (EVar "byPath")))))))))))
 (DTypeSig true "closureOf" (TyFun (TyCon "MadeBy") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "closureOf" ((PVar "made") (PVar "byPath")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EVar "visit") (EVar "byPath")) (EVar "seen"))) (EBinOp "++" (EFieldAccess (EVar "made") "mbRoots") (EVar "preludeFiles")))) (DoExpr (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "hmEntries") (EVar "seen")))))))
 (DTypeSig false "visit" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Unit")))))

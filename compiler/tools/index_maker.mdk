@@ -14,6 +14,7 @@ indexMadeBy : MadeBy
 indexMadeBy = MadeBy {
   mbRoots = ["compiler/tools/agent_symbols.mdk"],
   mbLeaves = [],
+  mbTrees = [],
   mbRecord = "index-maker",
   mbLabel = "index",
 }
@@ -28,9 +29,6 @@ makerOf baked = Closure.makerOf indexMadeBy baked
 export
 makerIn : String -> String -> <IO> String
 makerIn baked root = Closure.makerIn indexMadeBy baked root
-
-recordPath : String -> String
-recordPath root = Closure.recordPath indexMadeBy root
 
 -- The digest of what an entry is made by among [texts].
 export

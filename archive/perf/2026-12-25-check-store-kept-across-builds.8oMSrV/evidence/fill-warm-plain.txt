@@ -1,0 +1,23 @@
+base fill  16.97 s 19.90 user 1.60 sys 2626064 KB
+base warm  5.53 s 5.69 user 0.92 sys 1417540 KB
+base plain 13.67 s 16.16 user 1.23 sys 2260620 KB
+new fill  17.77 s 20.88 user 1.68 sys 2629704 KB
+new warm  5.80 s 5.98 user 0.99 sys 1417988 KB
+new plain 14.37 s 16.91 user 1.35 sys 2263128 KB
+load 10.42 9.81 10.17
+base fill  21.46 s 24.39 user 1.74 sys 2626488 KB
+base warm  5.91 s 5.92 user 0.83 sys 1418020 KB
+base plain 15.87 s 17.87 user 1.24 sys 2260000 KB
+new fill  20.61 s 23.81 user 1.60 sys 2629620 KB
+new warm  6.65 s 6.96 user 0.96 sys 1417884 KB
+new plain 15.59 s 18.51 user 1.29 sys 2263432 KB
+load 11.74 10.63 10.44
+base fill  20.36 s 22.94 user 1.53 sys 2627444 KB
+base warm  6.20 s 6.21 user 0.93 sys 1417696 KB
+base plain 16.95 s 17.75 user 1.41 sys 2259604 KB
+new fill  19.87 s 21.84 user 1.45 sys 2629664 KB
+new warm  6.26 s 6.01 user 0.87 sys 1417684 KB
+new plain 16.96 s 18.14 user 1.48 sys 2257708 KB
+load 20.41 13.36 11.40
+base fill syscalls: wait4=433 (1.53s) clone3=446 (0.77s) execve=434 (0.29s) mkdir=433 (0.07s) 
+new fill syscalls: clone3=13 (0.00s) execve=1 (0.00s) 

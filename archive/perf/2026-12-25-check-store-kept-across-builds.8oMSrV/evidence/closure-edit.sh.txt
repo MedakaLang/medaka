@@ -1,0 +1,19 @@
+#!/bin/sh
+# A closure edit drops the store; returning to the first sources finds it again.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; M=$S/maintree; ST=$S/chk/keepstore
+cd $M || exit 1
+cp $S/chk/keep/add_cmd.mdk.orig compiler/tools/add_cmd.mdk
+cp compiler/support/path.mdk $S/chk/keep/path.mdk.orig
+printf '\n-- A function no caller has, for a measurement.\nprobeUnusedPath : Int -> Int\nprobeUnusedPath n = n + 41\n' >> compiler/support/path.mdk
+/var/tmp/medaka-build-slots/run.sh make -C $M medaka > $S/chk/keeps_build6.out 2>&1; echo "build(closure edit) rc=$?"
+cut -c1-150 .medaka/check-maker
+ls $ST/checked | wc -l
+( /usr/bin/time -f "closure edit: %e s %U user" env MEDAKA_CHECK_STORE=$ST MEDAKA_STAGE_COUNTS=1 ./medaka check compiler/driver/medaka_cli.mdk > $S/chk/keeps_neg.out 2> $S/chk/keeps_neg.err ); grep "typecheck.module\|closure edit" $S/chk/keeps_neg.err
+ls $ST/checked | wc -l
+cp $S/chk/keep/path.mdk.orig compiler/support/path.mdk
+/var/tmp/medaka-build-slots/run.sh make -C $M medaka > $S/chk/keeps_build7.out 2>&1; echo "build(restored) rc=$?"
+cut -c1-150 .medaka/check-maker
+( /usr/bin/time -f "restored: %e s %U user" env MEDAKA_CHECK_STORE=$ST MEDAKA_STAGE_COUNTS=1 ./medaka check compiler/driver/medaka_cli.mdk > $S/chk/keeps_back.out 2> $S/chk/keeps_back.err ); grep "typecheck.module\|restored" $S/chk/keeps_back.err
+MEDAKA_NO_CHECK_STORE=1 ./medaka check compiler/driver/medaka_cli.mdk > $S/chk/keeps_plain.out 2> $S/chk/keeps_plain.err
+cmp $S/chk/keeps_back.out $S/chk/keeps_plain.out && echo "served output == plain output"
+git -C $M status --short | head

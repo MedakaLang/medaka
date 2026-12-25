@@ -1,5 +1,5 @@
 # META
-source_lines=43
+source_lines=41
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_maker.mdk — which compiler made an entry of the symbol index.
@@ -18,6 +18,7 @@ indexMadeBy : MadeBy
 indexMadeBy = MadeBy {
   mbRoots = ["compiler/tools/agent_symbols.mdk"],
   mbLeaves = [],
+  mbTrees = [],
   mbRecord = "index-maker",
   mbLabel = "index",
 }
@@ -33,9 +34,6 @@ export
 makerIn : String -> String -> <IO> String
 makerIn baked root = Closure.makerIn indexMadeBy baked root
 
-recordPath : String -> String
-recordPath root = Closure.recordPath indexMadeBy root
-
 -- The digest of what an entry is made by among [texts].
 export
 indexDigest : List (String, String) -> String
@@ -50,13 +48,11 @@ closureOf byPath = Closure.closureOf indexMadeBy byPath
 (DUse false (UseAlias ("driver" "source_closure") "Closure"))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false))))
 (DTypeSig true "indexMadeBy" (TyCon "MadeBy"))
-(DFunDef false "indexMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/tools/agent_symbols.mdk")))) (fa "mbLeaves" (EListLit)) (fa "mbRecord" (ELit (LString "index-maker"))) (fa "mbLabel" (ELit (LString "index"))))))
+(DFunDef false "indexMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/tools/agent_symbols.mdk")))) (fa "mbLeaves" (EListLit)) (fa "mbTrees" (EListLit)) (fa "mbRecord" (ELit (LString "index-maker"))) (fa "mbLabel" (ELit (LString "index"))))))
 (DTypeSig true "makerOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "makerOf" ((PVar "baked")) (EApp (EApp (EVar "Closure.makerOf") (EVar "indexMadeBy")) (EVar "baked")))
 (DTypeSig true "makerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "makerIn" ((PVar "baked") (PVar "root")) (EApp (EApp (EApp (EVar "Closure.makerIn") (EVar "indexMadeBy")) (EVar "baked")) (EVar "root")))
-(DTypeSig false "recordPath" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "recordPath" ((PVar "root")) (EApp (EApp (EVar "Closure.recordPath") (EVar "indexMadeBy")) (EVar "root")))
 (DTypeSig true "indexDigest" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "indexDigest" ((PVar "texts")) (EApp (EApp (EVar "Closure.closureDigest") (EVar "indexMadeBy")) (EVar "texts")))
 (DTypeSig true "closureOf" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -66,13 +62,11 @@ closureOf byPath = Closure.closureOf indexMadeBy byPath
 (DUse false (UseAlias ("driver" "source_closure") "Closure"))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false))))
 (DTypeSig true "indexMadeBy" (TyCon "MadeBy"))
-(DFunDef false "indexMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/tools/agent_symbols.mdk")))) (fa "mbLeaves" (EListLit)) (fa "mbRecord" (ELit (LString "index-maker"))) (fa "mbLabel" (ELit (LString "index"))))))
+(DFunDef false "indexMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/tools/agent_symbols.mdk")))) (fa "mbLeaves" (EListLit)) (fa "mbTrees" (EListLit)) (fa "mbRecord" (ELit (LString "index-maker"))) (fa "mbLabel" (ELit (LString "index"))))))
 (DTypeSig true "makerOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "makerOf" ((PVar "baked")) (EApp (EApp (EVar "Closure.makerOf") (EVar "indexMadeBy")) (EVar "baked")))
 (DTypeSig true "makerIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "makerIn" ((PVar "baked") (PVar "root")) (EApp (EApp (EApp (EVar "Closure.makerIn") (EVar "indexMadeBy")) (EVar "baked")) (EVar "root")))
-(DTypeSig false "recordPath" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "recordPath" ((PVar "root")) (EApp (EApp (EVar "Closure.recordPath") (EVar "indexMadeBy")) (EVar "root")))
 (DTypeSig true "indexDigest" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "indexDigest" ((PVar "texts")) (EApp (EApp (EVar "Closure.closureDigest") (EVar "indexMadeBy")) (EVar "texts")))
 (DTypeSig true "closureOf" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
