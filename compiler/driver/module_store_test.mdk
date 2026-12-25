@@ -932,7 +932,7 @@ test "the store of a check is the directory named, else `check` under the cache 
     expectEqual (Ok "") (askedDir None None "id"),
     expectEqual (Ok "") (askedDir None (Some "/c") ""),
     expectErrContains
-      "must be an absolute directory"
+      "MEDAKA_CHECK_STORE must be an absolute directory"
       (askedDir (Some "named") None "id"),
   ]
 

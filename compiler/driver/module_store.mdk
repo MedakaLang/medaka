@@ -94,11 +94,18 @@ public export data ModuleStore = ModuleStore {
 -- whose files could not be told from another unstamped compiler's.
 export
 storeAsked : Option String -> String -> Result String (Option ModuleStore)
-storeAsked None _ = Ok None
-storeAsked (Some "") _ = Ok None
-storeAsked (Some dir) compiler
+storeAsked = storeNamedBy moduleStoreEnv
+
+-- `storeAsked` of the value of the environment variable [variable].
+storeNamedBy : String ->
+  Option String ->
+  String ->
+  Result String (Option ModuleStore)
+storeNamedBy _ None _ = Ok None
+storeNamedBy _ (Some "") _ = Ok None
+storeNamedBy variable (Some dir) compiler
   | not (S.startsWith "/" dir) =
-    Err "error: \{moduleStoreEnv} must be an absolute directory, not `\{dir}`"
+    Err "error: \{variable} must be an absolute directory, not `\{dir}`"
   | compiler == "" = Ok None
   | otherwise = Ok (Some ModuleStore { stDir = dir, stCompiler = compiler })
 
@@ -401,9 +408,10 @@ checkStoreAsked : Option String ->
   String ->
   Result String (Option ModuleStore)
 checkStoreAsked (Some dir) _ compiler
-  | dir /= "" = storeAsked (Some dir) compiler
+  | dir /= "" = storeNamedBy checkStoreEnv (Some dir) compiler
 checkStoreAsked _ (Some root) compiler
-  | S.startsWith "/" root = storeAsked (Some (joinPath root "check")) compiler
+  | S.startsWith "/" root =
+    storeNamedBy checkStoreEnv (Some (joinPath root "check")) compiler
 checkStoreAsked _ _ _ = Ok None
 
 export
