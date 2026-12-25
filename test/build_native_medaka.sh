@@ -40,7 +40,13 @@
 #           same partitioned link, with no package, provenance object or cache.
 # Exit:   0 on success; 2 if clang/libgc absent (opt-in skip); 1 on any failure.
 set -u
-BUILD_T0="$(date +%s)"
+# A build that starts again with two stages (see THE CODE GENERATOR IN ONE STAGE)
+# hands its first second and what it had to say to the script it becomes.
+BUILD_T0="${MEDAKA_BUILD_STARTED:-$(date +%s)}"
+BUILD_SAID="${MEDAKA_BUILD_SAID:-}"
+BUILD_AGAIN=0
+[ -z "$BUILD_SAID" ] || BUILD_AGAIN=1
+unset MEDAKA_BUILD_STARTED MEDAKA_BUILD_SAID
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # pcg_partition() lives in test/lib/pcg_partition.sh so
@@ -751,7 +757,6 @@ CACHE_DIR="${MEDAKA_BUILD_CACHE_DIR-$MEDAKA_SCRATCH/medaka-build-cache}"
 # build_said TEXT: add TEXT to the line this build leaves in the box's notes when it
 # ends (build_line): how many stages it took and why, what the cache gave it, and how
 # long each part ran. BUILD_T0 is the script's first second.
-BUILD_SAID=""
 build_said() { BUILD_SAID="$BUILD_SAID$1; "; }
 if [ "$HASH_KIND" = cksum ] && [ -n "$CACHE_DIR" ]; then
   echo "build cache: disabled (no sha256sum or shasum; the cksum floor is too weak to key cached binaries)."
@@ -1148,6 +1153,7 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
   else
     ONE_STAGE=1
   fi
+elif [ "$BUILD_AGAIN" = "1" ]; then :
 elif [ "$MEDAKA_TWO_STAGE" = "1" ] || [ "$FORCE_EMITTER_REBUILD" = "1" ]; then build_said "two stages: asked for"
 elif [ ! -x "$BUILDER" ]; then build_said "two stages: no builder"
 elif [ ! -s "$PKG_KEEP_DIR/package.o" ]; then build_said "two stages: no kept package"
@@ -2751,7 +2757,8 @@ else
       iface_drop
       rm -f "$OUT_NEW"
       rm -rf "$WORK"
-      exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
+      build_said "started again with two stages after $(( $(date +%s) - BUILD_T0 ))s: the builder prints another stdlib package"
+      exec env MEDAKA_TWO_STAGE=1 MEDAKA_BUILD_STARTED="$BUILD_T0" MEDAKA_BUILD_SAID="$BUILD_SAID" sh "$ROOT/test/build_native_medaka.sh"
     fi
     if [ "$_pb_rc" != 0 ]; then
       iface_drop
