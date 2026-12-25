@@ -1,5 +1,5 @@
 # META
-source_lines=4530
+source_lines=4545
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -2537,6 +2537,21 @@ export
 tabNameLookup : OrdMap (List (TabKey, v)) -> TabKey -> Option v
 tabNameLookup index key =
   lookupTab key (optionOr [] (omLookup (tabKeyName key) index))
+
+-- The declared kinds of the data type [key] where it is written applied to
+-- [args], no more of them than it has parameters.  A partial application
+-- (`Lz <Stdout>` where a `Type -> Type` is wanted) has its arguments read at
+-- their parameters' kinds as a saturated one has; every reader of a written
+-- application asks here, so none reads a row or an authority slot the others
+-- took for a type.
+export
+appliedKinds : OrdMap (List (TabKey, List Kind)) ->
+  TabKey ->
+  List a ->
+  Option (List Kind)
+appliedKinds index key args = match tabNameLookup index key
+  Some kinds if listLen args <= listLen kinds => Some kinds
+  _ => None
 
 paramKindsFrom : List (String, Kind) ->
   List String ->
@@ -5076,6 +5091,8 @@ methodRowSameNameView rows =
 (DFunDef false "tabNameIndexOnto" ((PVar "rows") (PVar "index0")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "index") (PVar "row")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "tabKeyName") (EApp (EVar "fst") (EVar "row")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "row") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "index"))))) (EVar "index")))))) (EVar "index0")) (EApp (EVar "reverseL") (EVar "rows"))))
 (DTypeSig true "tabNameLookup" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v")))) (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyVar "v")))))
 (DFunDef false "tabNameLookup" ((PVar "index") (PVar "key")) (EApp (EApp (EVar "lookupTab") (EVar "key")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "tabKeyName") (EVar "key"))) (EVar "index")))))
+(DTypeSig true "appliedKinds" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))))
+(DFunDef false "appliedKinds" ((PVar "index") (PVar "key") (PVar "args")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EVar "index")) (EVar "key")) (arm (PCon "Some" (PVar "kinds")) ((GBool (EBinOp "<=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "kinds"))))) (EApp (EVar "Some") (EVar "kinds"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "paramKindsFrom" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "paramKindsFrom" ((PVar "ev") (PCons PWild (PVar "ps")) (PCons (PCon "Some" (PVar "k")) (PVar "ds"))) (EBinOp "::" (EVar "k") (EApp (EApp (EApp (EVar "paramKindsFrom") (EVar "ev")) (EVar "ps")) (EVar "ds"))))
 (DFunDef false "paramKindsFrom" ((PVar "ev") (PCons (PVar "p") (PVar "ps")) (PCons (PCon "None") (PVar "ds"))) (EBinOp "::" (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "ev"))) (EApp (EApp (EApp (EVar "paramKindsFrom") (EVar "ev")) (EVar "ps")) (EVar "ds"))))
@@ -5978,6 +5995,8 @@ methodRowSameNameView rows =
 (DFunDef false "tabNameIndexOnto" ((PVar "rows") (PVar "index0")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "index") (PVar "row")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "tabKeyName") (EApp (EVar "fst") (EVar "row")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "row") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EMethodRef "index"))))) (EMethodRef "index")))))) (EVar "index0")) (EApp (EVar "reverseL") (EVar "rows"))))
 (DTypeSig true "tabNameLookup" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v")))) (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyVar "v")))))
 (DFunDef false "tabNameLookup" ((PVar "index") (PVar "key")) (EApp (EApp (EVar "lookupTab") (EVar "key")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "tabKeyName") (EVar "key"))) (EMethodRef "index")))))
+(DTypeSig true "appliedKinds" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))))
+(DFunDef false "appliedKinds" ((PVar "index") (PVar "key") (PVar "args")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EMethodRef "index")) (EVar "key")) (arm (PCon "Some" (PVar "kinds")) ((GBool (EBinOp "<=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "kinds"))))) (EApp (EVar "Some") (EVar "kinds"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "paramKindsFrom" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "paramKindsFrom" ((PVar "ev") (PCons PWild (PVar "ps")) (PCons (PCon "Some" (PVar "k")) (PVar "ds"))) (EBinOp "::" (EVar "k") (EApp (EApp (EApp (EVar "paramKindsFrom") (EVar "ev")) (EVar "ps")) (EVar "ds"))))
 (DFunDef false "paramKindsFrom" ((PVar "ev") (PCons (PVar "p") (PVar "ps")) (PCons (PCon "None") (PVar "ds"))) (EBinOp "::" (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "ev"))) (EApp (EApp (EApp (EVar "paramKindsFrom") (EVar "ev")) (EVar "ps")) (EVar "ds"))))

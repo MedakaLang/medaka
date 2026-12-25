@@ -915,12 +915,23 @@ main = println "x"
 """,
       ),
     ]
-  let boxed = [
-    (
-      "main.mdk",
-      "data Box (e : Effect) a = Box a\n\nmk : a -> Box <Stdout> a\nmk a = Box a\n\nimpl Mappable (Box e) where\n  map f (Box a) = mk (f a)\n\nmain = println \"x\"\n",
-    ),
-  ]
+  let boxed =
+    row => [
+      (
+        "main.mdk",
+        """
+data Box (e : Effect) a = Box a
+
+mk : a -> Box <Stdout> a
+mk a = Box a
+
+impl Mappable (Box \{row}) where
+  map f (Box a) = mk (f a)
+
+main = println "x"
+""",
+      ),
+    ]
   expectEach [
     (
       "a type",
@@ -933,11 +944,12 @@ main = println "x"
         (sized "String"),
     ),
     (
-      "a row of a type applied in part, which no head can write",
-      checks boxed [
-        "error: main.mdk:7:18: impl of `map` for `Mappable` fixes the instance-head type variable `e`, but the impl is declared for every type in their place, and `impl Mappable (Box <Stdout>)` is not a head an impl can write; make the body parametric in `e`",
+      "a row of a type applied in part",
+      checks (boxed "e") [
+        "error: main.mdk:7:18: effect rows e and <Stdout> cannot be made equal: <Stdout> is closed, so it has no room for the effect variable of e; write the open row in the type of the function that makes it, as a signature or, for a local function, as an annotation on its lambda, `f = ((x => ...) : A -> F e B)`",
       ],
     ),
+    ("the head that writes the row", checks (boxed "<Stdout>") []),
   ]
 
 test "a call written f(a, b) is one error with the call to write" =

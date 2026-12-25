@@ -6,6 +6,7 @@ checkGradedImplHeadDecl : ModuleCtx -> KindScope -> ClassEnv -> Int -> Decl -> U
 checkGradedImplHeadKinds : ModuleCtx -> String -> String -> Option Loc -> Int -> List Kind -> List Kind -> Unit
 checkGradedImplHeads : ModuleCtx -> KindScope -> ClassEnv -> Int -> List Decl -> Unit
 checkGradedImplTys : ModuleCtx -> ClassEnv -> Int -> TyConOrigin -> String -> Int -> List Ty -> Unit
+checkHeadIndexSlots : ModuleCtx -> TyConOrigin -> String -> List Ty -> Unit
 checkHeadVarsEscaped : ModuleCtx -> IfaceRef -> List (String, Mono) -> SigVars -> Unit
 checkImplCompletenessMap : ModuleCtx -> ClassEnv -> Int -> List Decl -> Unit
 checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -> List PredicateSlot -> (IfaceRef, List Mono, Option Loc) -> Unit
@@ -100,7 +101,6 @@ inferRequiresImpl : TcEnv -> List String -> ClassEnv -> Int -> IfaceRef -> List 
 inferUserImplBodies : TcEnv -> List Decl -> ClassEnv -> Int -> List Decl -> Unit
 instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List (String, List Kind) -> MethodBodyInstance
 instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars
-isRowMono : Mono -> Bool
 locatedImpls : Option Loc -> List Decl -> List (Option Loc, Decl)
 methodBodyContext : ModuleCtx -> MethodBodyKind -> Ty -> MethodBodyInstance -> List PredicateSlot
 methodBodyGivens : ModuleCtx -> IfaceRef -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> List PredicateSlot
@@ -127,10 +127,8 @@ reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (If
 requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
 requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
-rowInPartialType : ModuleCtx -> Mono -> Bool
 scopeImplMethods : ModuleCtx -> IfaceRef -> ScopeId -> List ImplMethod -> List ScopedImplMethod
 slotKindsFor : List Kind -> List Ty -> List (Option Kind, Ty)
-spineArgs : Mono -> List Mono
 substParams : List String -> List (String, Ty) -> List Ty
 superHeadCovers : List Ty -> List Ty -> Bool
 superHeadStep : Ty -> Ty -> MStep String Ty Ty

@@ -856,9 +856,6 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     `isOptionOf` (`compiler/types/tc_diag_text.mdk`): whether one side of a refused
 #     mismatch is the prelude's `Option` of the other. A READER of the origin that
 #     words a hint; it decides nothing about acceptance.
-#   `TCon n o =>`  — `rowInPartialType` (`compiler/types/tc_global.mdk`): reads the
-#     origin to look up how many arguments the type takes, for the words of a
-#     T-IMPL-TOO-SPECIFIC already raised.
 #   `noteOrigin` and `qualifiedLabel` (`compiler/types/type_spelling.mdk`): which
 #     type names a message must qualify, and the qualified spelling.
 #   `sameTyConHead n o "String" OriginBuiltin` (`compiler/types/effect_infer.mdk`):
@@ -887,7 +884,6 @@ Ok (z, TCon name origin)
 runtimeTypeOf isCell (TCon n o) = headRuntimeType isCell n o
 appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
 monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]
-TCon n o =>
 (TCon n o, args) =>
 TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>

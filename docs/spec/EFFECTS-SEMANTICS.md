@@ -1476,6 +1476,13 @@ as an effect tail; a row or authority cannot be substituted for an ordinary
 value type. A declared but unused `Effect` parameter is legal: a phantom index
 does not itself store or discharge a computation.
 
+A type applied to fewer arguments than it takes, where a constructor is
+expected, reads each argument it writes at its parameter's kind, as the
+saturated application does: in `Wrap (Later <Stdout>) Int` the row is the index
+of `Later`, held as it is in `Later <Stdout> Int`, and `impl I (Later <Stdout>)`
+is the instance at that row alone. A variable of an effect-indexed kind applied
+in part is read the same way, `Wrap (m e) a` under `(m : Effect -> Type -> Type)`.
+
 Effect and authority index slots are invariant. `F φ₁ a` and `F φ₂ a`
 require equal indices, not merely `φ₁ ≤ φ₂`; a flexible index variable
 takes the other side as its solution outright, as a substitution. Two effect
@@ -1495,7 +1502,8 @@ is `Store ("a" | q)` and the bounds of `κ` cover only `q`, the two share `Store
 `ρ` must hold `Store "a"`, not the whole atom. An impl head
 abstracts over an authority index — `impl I (Handle p)` covers every index,
 since an instance is chosen by the type's head and the index is erased — so a
-written term in an impl head's `Authority` slot is refused. This remains true when ordinary
+written term in an `Authority` slot is refused anywhere in an impl head, under
+another type as at its top (`impl I (List (Handle "cfg/*"))`). This remains true when ordinary
 type parameters have inferred variance. For example, covariantly widening the
 index of `Sink e = Sink ((Unit →^e Unit) → Int)` would manufacture a pure
 consumer of an effectful callback.

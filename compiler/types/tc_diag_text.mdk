@@ -1631,17 +1631,10 @@ implSubject iface mname = "impl of `\{mname}` for `\{iface}`"
 defaultSubject : String -> String -> String
 defaultSubject iface mname = "default body of `\{mname}` in `\{iface}`"
 
--- [writable] is false where the narrower head has no spelling: a row is not written in
--- a type an impl head applies to fewer arguments than it takes.
 export
-narrowsImplHeadMsg : String -> List String -> String -> Bool -> String
-narrowsImplHeadMsg subject narrowed head writable =
-  let fault =
-    "\{subject} fixes the instance-head type \{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every type in their place"
-  if writable then
-    "\{fault}; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
-  else
-    "\{fault}, and `\{head}` is not a head an impl can write; make the body parametric in \{quotedNames narrowed}"
+narrowsImplHeadMsg : String -> List String -> String -> String
+narrowsImplHeadMsg subject narrowed head =
+  "\{subject} fixes the instance-head type \{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every type in their place; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
 
 export
 indexEagerMsg : String -> String -> String

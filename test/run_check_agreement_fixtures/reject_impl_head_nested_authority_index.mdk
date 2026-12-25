@@ -1,0 +1,20 @@
+-- An impl head writes an authority index under another type.  An instance is
+-- chosen by its head's type constructors with every index erased, so this one
+-- would answer for `List (Dir "b/*" Int)` too and hand its strings out as
+-- `Dir "a/*"`.
+-- Expected diagnostic: `impl head `Dir "a/*"` writes an `Authority` index`.
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+interface Relabel t where
+  relabel : t -> Dir "a/*" Int
+
+impl Relabel (List (Dir "a/*" Int)) where
+  relabel xs = match xs
+    (Dir s _) :: _ => Dir s 0
+    [] => Dir "a/none" 0
+
+got : Dir "a/*" Int
+got = relabel [Dir "b/secret" 1]
+
+main = match got
+  Dir s _ => println s
