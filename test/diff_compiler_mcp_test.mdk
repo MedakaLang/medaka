@@ -27,7 +27,8 @@ import test_process.{
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
-  expectNotEqual, expectTextContainsAll, expectFalse, expectTrue, fail, pass
+  expectNotEqual, expectTextContainsAll, expectTextStartsWithAndContains,
+  expectFalse, expectTrue, fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
@@ -2413,7 +2414,12 @@ instructionsRun dir =
           Some said => expectAll [
             expectTrue (stringLength said > 0),
             expectTrue (stringLength said <= 4096),
-            expectTextContainsAll ["medaka_check", "medaka_rename"] said,
+            expectTextContainsAll
+              [
+                "medaka_check", "medaka_find", "medaka_rename",
+                "medaka_explain", "medaka_test", "grep", "INCOMPLETE"
+              ]
+              said,
           ]
         _ => fail "expected one answer: \{out}"
 
@@ -3289,6 +3295,79 @@ unparsedRun dir =
 
 test "mcp medaka_check with fix and lint on a file that does not parse reports the parse error once" =
   withScratchDir unparsedRun
+
+-- A file that does not parse may hold a use, an import or an error that no answer
+-- has, so each answer says so before what it found.
+gapsFirstRun : String -> <Exec, IO, FileRead> Expectation
+gapsFirstRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/shapes.mdk"
+      "export\narea : Int -> Int -> Int\narea w h = w * h\n\nexport\nspare : Int\nspare = 1\n"
+    _ <- writeOk
+      "\{dir}/main.mdk"
+      "import shapes.{area}\n\nmain = println (area 2 3)\n"
+    _ <- writeOk
+      "\{dir}/broken.mdk"
+      "import shapes.{area, spare}\n\nwide = (area spare\n"
+    sessionAnswers dir [
+      ("medaka_find", jObject [("name", JString "area")]),
+      (
+        "medaka_find",
+        jObject [("file", JString "shapes.mdk"), ("what", JString "uses")],
+      ),
+      ("medaka_find", jObject [("query", JString "area")]),
+      ("medaka_check", jObject [("paths", jArray [JString "shapes.mdk"])]),
+      ("medaka_check", jObject [("paths", jArray [JString "broken.mdk"])]),
+    ]
+  let unread =
+    "INCOMPLETE: nothing is known of what is in files that do not parse: ./broken.mdk"
+  match staged
+    Err e => fail e
+    Ok [uses, exports, search, checked, checkedBroken] => expectEach [
+      (
+        "the uses of a name",
+        expectTextStartsWithAndContains
+          unread
+          ["4 references in 2 files"]
+          (resultText uses),
+      ),
+      (
+        "the uses of a file's exports",
+        expectTextStartsWithAndContains
+          unread
+          ["Used by no other file (1):\n  spare"]
+          (resultText exports),
+      ),
+      (
+        "a search",
+        expectTextStartsWithAndContains
+          unread
+          ["1 symbol found"]
+          (resultText search),
+      ),
+      (
+        "a check of a file it may depend on",
+        expectTextStartsWithAndContains
+          "INCOMPLETE: these files of the project do not parse, so whether they depend on the change is not known, and no check read them: "
+          ["broken.mdk", "the 1 file that depends on it", "no errors"]
+          (resultText checked),
+      ),
+      (
+        "a check that read the file has its error and no such line",
+        expectAll [
+          expectTextContainsAll
+            ["broken.mdk:3:18", "P-PARSE"]
+            (resultText checkedBroken),
+          expectFalse (contains "INCOMPLETE" (resultText checkedBroken)),
+        ],
+      ),
+    ]
+    Ok _ => fail "expected five answers"
+
+test "mcp answers say what a file that does not parse leaves out before what they found" =
+  withScratchDir gapsFirstRun
 
 -- `medaka check --changed` takes `--since` and nothing else, and `--since` is its own.
 changedFlagRow : List String -> String -> <Exec, IO, FileRead> Expectation

@@ -814,6 +814,158 @@ guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
+# .claude/hooks/check-after-edit.py — the check of a `.mdk` file after an edit
+# ---------------------------------------------------------------------------
+
+# Two throwaway checkouts whose `medaka` is a stub. It logs when it starts and
+# ends, finds an error in a file that holds BAD, and does what the files beside
+# it ask: `slow` waits, `touch` changes the file under the check, `long` says more.
+EDIT="$ROOT/.claude/hooks/check-after-edit.py"
+EC="$WORK/edit-check"
+mkdir -p "$EC/one/.git" "$EC/one/src" "$EC/two/.git" "$EC/bare/.git" "$EC/state"
+cat >"$EC/one/medaka" <<'STUB'
+#!/bin/sh
+here="$(cd "$(dirname "$0")" && pwd)"
+echo "start $2" >>"$here/../log"
+[ ! -f "$here/slow" ] || sleep 2
+[ ! -f "$here/touch" ] || echo "-- later" >>"$2"
+code=0
+if grep -q BAD "$2"; then
+  echo "warning: this ./medaka was built from compiler source that differs from compiler; rebuild with \`make medaka\`" >&2
+  echo "error: $2:1:0: unbound variable \`BAD\`" >&2
+  [ ! -f "$here/long" ] || awk 'BEGIN { for (i = 0; i < 400; i++) print "  | a line of the report, number " i }' >&2
+  code=1
+fi
+echo "end $2" >>"$here/../log"
+exit $code
+STUB
+chmod +x "$EC/one/medaka"
+cp "$EC/one/medaka" "$EC/two/medaka"
+echo 'ok = 1' >"$EC/one/src/good.mdk"
+echo 'x = BAD' >"$EC/one/src/bad.mdk"
+echo 'x = BAD' >"$EC/one/src/changing.mdk"
+echo 'ok = 1' >"$EC/two/good.mdk"
+echo 'x = BAD' >"$EC/bare/bad.mdk"
+echo 'x = BAD' >"$EC/one/notes.txt"
+
+# edited <file> <out>: the hook as Claude Code runs it after an edit of <file>.
+# What it says goes to <out>, and its exit code is the function's.
+edited() {
+  python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Edit", "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[1]}}))' "$1" "$EC" \
+    | MEDAKA_EDIT_CHECK_DIR="$EC/state" MEDAKA_EDIT_CHECK_SLOTS="${SLOTS:-2}" CLAUDE_PROJECT_DIR="$EC" python3 "$EDIT" >"$2" 2>&1
+}
+# edit_check <name> <expect_exit> <expect_log> <file> [needle...]
+edit_check() {
+  name="$1"; want="$2"; want_log="$3"; file="$4"; shift 4
+  : >"$EC/log"
+  set +e
+  edited "$file" "$EC/said"
+  rc=$?
+  set -e
+  ok=1
+  [ "$rc" = "$want" ] || ok=0
+  [ "$(tr '\n' ';' <"$EC/log")" = "$want_log" ] || ok=0
+  # A hook that has nothing to report says nothing at all.
+  [ "$want" != 0 ] || [ ! -s "$EC/said" ] || ok=0
+  for needle in "$@"; do
+    grep -qF -- "$needle" "$EC/said" || ok=0
+  done
+  if [ "$ok" = 1 ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "FAIL: check-after-edit: $name (exit $rc, want $want)" >&2
+    sed 's/^/    | /' "$EC/said" "$EC/log" >&2
+  fi
+}
+# started <file>: waits until the stub has begun to check <file>.
+started() {
+  tries=0
+  until grep -qF "start $1" "$EC/log" || [ "$tries" -ge 100 ]; do
+    tries=$((tries + 1))
+    sleep 0.1
+  done
+}
+
+edit_check "a file that checks says nothing" 0 "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;" "$EC/one/src/good.mdk"
+edit_check "an error is handed to the model, the place from the checkout" 2 "start $EC/one/src/bad.mdk;end $EC/one/src/bad.mdk;" "$EC/one/src/bad.mdk" \
+  "medaka check after the edit of src/bad.mdk: 1 error." 'error: src/bad.mdk:1:0: unbound variable `BAD`' "were not checked"
+if grep -q "was built from compiler source" "$EC/said"; then
+  fail=$((fail + 1)); echo "FAIL: check-after-edit: the report repeats that the compiler is older than its sources" >&2
+else
+  pass=$((pass + 1))
+fi
+edit_check "a file that is not Medaka source is not checked" 0 "" "$EC/one/notes.txt"
+edit_check "a checkout with no compiler built says nothing" 0 "" "$EC/bare/bad.mdk"
+MEDAKA_NO_EDIT_CHECK=1 edit_check "the environment turns it off" 0 "" "$EC/one/src/bad.mdk"
+touch "$EC/one/touch"
+edit_check "a file that changed under the check is not reported" 0 "start $EC/one/src/changing.mdk;end $EC/one/src/changing.mdk;" "$EC/one/src/changing.mdk"
+rm "$EC/one/touch"
+touch "$EC/one/long"
+edit_check "a long report is cut, and says how to read the rest" 2 "start $EC/one/src/bad.mdk;end $EC/one/src/bad.mdk;" "$EC/one/src/bad.mdk" \
+  'more lines: `medaka check src/bad.mdk` prints them all]'
+if [ "$(wc -c <"$EC/said")" -lt 7000 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: check-after-edit: a long report was handed on whole" >&2
+fi
+rm "$EC/one/long"
+
+# The repository's settings run it after an Edit and after a Write.
+if python3 -c 'import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]["PostToolUse"]
+wired = [h for group in hooks for h in group["hooks"] if set(group["matcher"].split("|")) >= {"Edit", "Write"} and "check-after-edit.py" in h.get("command", "")]
+sys.exit(0 if wired else 1)' "$ROOT/.claude/settings.json"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: check-after-edit: .claude/settings.json does not run it after Edit and Write" >&2
+fi
+
+# An edit that follows takes over: the first check is stopped and says nothing,
+# and the second covers the files of both.
+: >"$EC/log"
+touch "$EC/one/slow"
+(set +e; edited "$EC/one/src/bad.mdk" "$EC/first.said"; echo "$?" >"$EC/first.rc") &
+first=$!
+started "$EC/one/src/bad.mdk"
+rm "$EC/one/slow"
+set +e
+edited "$EC/one/src/good.mdk" "$EC/second.said"
+second_rc=$?
+wait "$first"
+set -e
+if [ "$(cat "$EC/first.rc")" = 0 ] && [ ! -s "$EC/first.said" ] && [ "$second_rc" = 2 ] \
+  && grep -qF "medaka check after the edit of src/good.mdk (checked with src/bad.mdk, edited before it): 1 error." "$EC/second.said" \
+  && [ "$(grep -c "end $EC/one/src/bad.mdk" "$EC/log")" = 1 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: check-after-edit: an edit that follows takes over (first $(cat "$EC/first.rc"), second $second_rc)" >&2
+  sed 's/^/    | /' "$EC/first.said" "$EC/second.said" "$EC/log" >&2
+fi
+# Reported once: the next edit elsewhere does not check the file again.
+edit_check "a file reported is not checked with the next edit" 0 "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;" "$EC/one/src/good.mdk"
+
+# One slot: a check in another checkout waits for the one under way.
+: >"$EC/log"
+touch "$EC/one/slow"
+(SLOTS=1 edited "$EC/one/src/good.mdk" "$EC/first.said") &
+first=$!
+started "$EC/one/src/good.mdk"
+set +e
+SLOTS=1 edited "$EC/two/good.mdk" "$EC/second.said"
+wait "$first"
+set -e
+rm "$EC/one/slow"
+if [ "$(tr '\n' ';' <"$EC/log")" = "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;start $EC/two/good.mdk;end $EC/two/good.mdk;" ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: check-after-edit: with one slot, two checks ran at a time" >&2
+  sed 's/^/    | /' "$EC/log" >&2
+fi
+
+# ---------------------------------------------------------------------------
 # scripts/sprint-resync.sh — a run that reports success has re-derived and pushed
 # ---------------------------------------------------------------------------
 
