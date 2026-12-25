@@ -1,0 +1,33 @@
+-- gcsum.mdk <label> <GC_PRINT_STATS log>: one row for a run's collections.
+import fs.{readLines}
+import io.{eprintln}
+import list.{head, drop, last}
+import regex as R
+import string.{contains, startsWith}
+
+numbers : R.Regex -> String -> List Int
+numbers digits line = flatMap (m => optionOr [] (map (n => [n]) (stringToInt m.text))) (R.findAll digits line)
+
+nth : Int -> List Int -> Int
+nth i xs = optionOr 0 (head (drop i xs))
+
+main =
+  let label = optionOr "?" (head (args ()))
+  let file = optionOr "" (head (drop 1 (args ())))
+  match readLines file
+    Err e =>
+      eprintln "cannot read \{file}: \{display e}"
+      exit 2
+    Ok ls =>
+      let digits = R.compileOrPanic "[0-9]+"
+      let collections = filter (startsWith "GC #") ls
+      let fulls = filter (contains "Full mark for collection") ls
+      let marks = filter (startsWith "World-stopped marking took") ls
+      let markNs = sum (map (l => let ns = numbers digits l in nth 0 ns * 1000000 + nth 1 ns) marks)
+      let uses = map (numbers digits) (filter (startsWith "In-use heap:") ls)
+      let pointerSum = sum (map (nth 1) uses)
+      let pointerPeak = optionOr 0 (maximum (map (nth 1) uses))
+      let otherPeak = optionOr 0 (maximum (map (nth 2) uses))
+      let dirty = sum (map (l => nth 0 (numbers digits l)) (filter (startsWith "Marked from") ls))
+      let heap = optionOr 0 (map (l => nth 2 (numbers digits l)) (last collections))
+      println "\{label} collections=\{length collections} full_marks=\{length fulls} mark_ms=\{markNs / 1000000} pointer_kib_sum=\{pointerSum} pointer_kib_peak=\{pointerPeak} other_kib_peak=\{otherPeak} dirty_pages=\{dirty} heap_kib_last=\{heap}"
