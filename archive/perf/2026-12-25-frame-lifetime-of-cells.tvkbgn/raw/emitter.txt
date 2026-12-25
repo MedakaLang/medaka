@@ -1,0 +1,117 @@
+cells born 737126156 (26.74 GB); freed by counting 713083926 ( 96.7%)
+activations 3558404540: by call  53.1%, by loop tail call  29.8%, by other direct tail call  15.5%, by indirect tail call   1.5%
+max depth 40944; tail calls whose callee never entered 0; cells born outside any frame 0
+
+Dead before the allocating frame ended, share of ALL cells born (and of bytes):
+  strict     17.2% of cells   18.4% of bytes   (127003593 cells)
+  direct     19.4% of cells   20.5% of bytes   (143216876 cells)
+  indirect   19.9% of cells   21.0% of bytes   (146499611 cells)
+  logical    22.8% of cells   24.1% of bytes   (168330806 cells)
+
+By kind, share of all cells born.  Columns: cells freed of this kind; in frame under each reading;
+strict reading: dead 1 / 2 / 3 / 4+ frames up.
+  kind           freed |  strict  direct   indir logical |    1 up    2 up    3 up   4+ up
+  atomic          7.4% |    2.7%    2.8%    2.8%    2.8% |    2.3%    0.9%    0.5%    1.0%
+  ref             0.8% |    0.2%    0.2%    0.2%    0.3% |    0.4%    0.1%    0.2%    0.1%
+  tuple          12.4% |    6.3%    6.4%    6.4%    6.6% |    3.5%    0.9%    0.9%    0.9%
+  pap             0.5% |    0.0%    0.0%    0.0%    0.0% |    0.5%    0.0%    0.0%    0.0%
+  closure         6.8% |    3.8%    4.4%    4.8%    5.3% |    2.3%    0.6%    0.0%    0.0%
+  array           0.2% |    0.1%    0.1%    0.1%    0.1% |    0.0%    0.0%    0.0%    0.0%
+  cons           28.5% |    2.8%    3.7%    3.7%    5.6% |   11.7%    4.3%    3.6%    6.2%
+  some            7.2% |    0.5%    0.5%    0.5%    0.8% |    4.6%    1.5%    0.2%    0.3%
+  ok_err          0.4% |    0.0%    0.0%    0.0%    0.0% |    0.3%    0.1%    0.0%    0.0%
+  constructor    32.5% |    0.7%    1.3%    1.3%    1.4% |    4.5%    4.6%    3.1%   19.5%
+
+An optimised build allocates 688633920 cells: LLVM deletes 48492236 (  6.6%) of the 737126156 the IR writes.
+Dead before the allocating frame ended AND still allocated by an optimised build, share of its cells:
+  strict     11.7%  (80575414 cells; at most  11.8% if the deleted cells were one-up cells where they could be;  17.2% before the correction)
+  direct     14.1%  (96787264 cells; at most  14.2% if the deleted cells were one-up cells where they could be;  19.4% before the correction)
+  indirect   14.5%  (100069301 cells; at most  14.7% if the deleted cells were one-up cells where they could be;  19.9% before the correction)
+  logical    17.7%  (121900460 cells; at most  17.8% if the deleted cells were one-up cells where they could be;  22.8% before the correction)
+Dead one frame up, still allocated:  31.9% of its cells ( 30.1% before)
+Every table below is of cells an optimised build still allocates; shares are of its 688633920 cells.
+
+Functions whose cells most often die inside their own frame (strict): cells in frame, share of all born, of the function's own
+     8614532   1.3% 100.0%  backend.llvm_emit.runStrictEmissionBridges
+     5156543   0.7%  50.0%  support.util.lenKey
+     4907190   0.7%  75.0%  hex.encodeAs
+     4587967   0.7% 100.0%  ir.core_walk.rewriteExpr
+     4474603   0.6%  19.3%  ir.core_walk.mapChildrenScoped
+     2045037   0.3%  75.0%  types.registry.regKeyRender
+     1798857   0.3%  50.0%  backend.llvm_emit.freshReg
+     1691253   0.2%  50.0%  types.repr.tupleHeadTagTc
+     1527969   0.2% 100.0%  types.tc_infer.applicationRow
+     1215592   0.2%   6.4%  backend.llvm_text_coverage.scan
+     1176676   0.2%  21.2%  ir.core_ir.mapExprBinders
+     1067557   0.2%  32.2%  ir.extern_lower.walkExpr
+
+Lost to loop tail calls (in frame only under the logical reading): cells, share of all born, of the function's own
+     8312613   1.2%  44.1%  backend.llvm_text_coverage.scan
+     1134160   0.2%  72.0%  ir.core_opt_inline.coreSizeGo
+      796470   0.1%  95.9%  go$ir.dce$0$lb$34245deb796bf972
+      755437   0.1% 100.0%  types.typecheck.containsPair
+      683034   0.1% 100.0%  types.tc_mono.matchTyMonos
+      657323   0.1%  36.4%  types.effect_authority.collect
+      626827   0.1%  97.1%  ir.core_walk.foldChildren
+      586595   0.1%  68.3%  core.each
+      573536   0.1%  15.0%  types.effect_rows.rowFlatGo
+      557837   0.1%  44.5%  go$frontend.parse_engine$0$lb
+      503126   0.1%  32.9%  backend.llvm_emit.spliceGo
+      488808   0.1% 100.0%  frontend.resolved_check.walk
+
+Recovered by making a direct non-loop tail call an ordinary call: cells, share of all born, of the function's own
+     2917929   0.4% 100.0%  types.effect_rows.rowFlat
+     1009375   0.1%  55.0%  types.tc_solve.occurrenceDispatchMonos
+      989323   0.1%  95.2%  types.tc_elab.grantExprInner
+      660293   0.1%  95.3%  types.tc_infer.occurrenceSchemes
+      591339   0.1% 100.0%  $worker$m66726f6e74656e642e706172736572__parseAtom
+      558361   0.1%  83.2%  types.registry.headKeyTag
+      550560   0.1% 100.0%  support.util.splitOnChar
+      479688   0.1% 100.0%  types.effect_rows.rowFlatMembers
+      312544   0.0%  50.0%  types.tc_mono.matchTyMono
+      307018   0.0%  99.7%  types.evidence_complete.holeKindsWith
+      287143   0.0% 100.0%  frontend.exhaust.ctorKey
+      285119   0.0% 100.0%  $worker$m66726f6e74656e642e706172736572__parsePatAtom
+
+Recovered if indirect tail calls kept the frame too: cells, share of all born, of the function's own
+      272154   0.0%  31.7%  core.each
+      269070   0.0% 100.0%  frontend.desugar.mapExpr
+      216894   0.0% 100.0%  types.tc_unify.rowFreeEffvars
+      201743   0.0% 100.0%  types.tc_solve_givens.givensOnChain
+      160368   0.0%  90.7%  backend.llvm_emit.emitTree
+      139479   0.0%  50.0%  $worker$m66726f6e74656e642e706172736572__parseTyAtomRaw
+      129808   0.0%  97.7%  types.tc_env.kindUses
+      112721   0.0%  16.8%  types.registry.headKeyTag
+      102955   0.0%  48.7%  $worker$m66726f6e74656e642e706172736572__parsePatAtomRaw
+       77077   0.0% 100.0%  module.74797065732e74635f67726f757073..63 [gen.lambda]
+       71391   0.0% 100.0%  ir.core_ir_lower.lowerDeclImpl
+       65335   0.0% 100.0%  $worker$m66726f6e74656e642e706172736572__parseFunOrSig
+
+Dead one frame up (returned to the caller and dropped there): cells, share of all born, of the function's own
+    11350272   1.6%  63.3%  $specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|
+     8857130   1.3%  43.6%  list.reverseOnto
+     8312613   1.2%  44.1%  backend.llvm_text_coverage.scan
+     5973402   0.9% 100.0%  support.ordmap.unitPairs
+     5150903   0.7%  49.9%  support.util.lenKey
+     4901268   0.7%  29.6%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [gen.lambda]
+     4609851   0.7%  48.2%  frontend.ast.tabKeyOf
+     3850218   0.6% 100.0%  frontend.ast.identOriginOf
+     3812178   0.6% 100.0%  types.effect_rows.rowFlatGo
+     3460302   0.5% 100.0%  mdk.tailapply.3
+     2997322   0.4% 100.0%  $static$b0420423c81c3519$map
+     2917929   0.4% 100.0%  types.effect_rows.rowFlat
+
+Largest allocators: cells born, share of all born, share of own cells dead in frame (strict)
+    37575862   5.5%   0.0%  map.balanceR
+    27180316   3.9%   0.0%  map.balanceL
+    24485078   3.6%   0.0%  mdk.impl.4c697374.6d6170
+    23156199   3.4%  19.3%  ir.core_walk.mapChildrenScoped
+    20326627   3.0%   0.0%  list.reverseOnto
+    18851949   2.7%   6.4%  backend.llvm_text_coverage.scan
+    17938705   2.6%   0.0%  $specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|
+    16557556   2.4%   0.0%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [gen.lambda]
+    13285092   1.9%   0.0%  map.singleton
+    10866301   1.6%   0.0%  map.bin
+    10313086   1.5%  50.0%  support.util.lenKey
+     9573562   1.4%   0.0%  frontend.ast.tabKeyOf
+

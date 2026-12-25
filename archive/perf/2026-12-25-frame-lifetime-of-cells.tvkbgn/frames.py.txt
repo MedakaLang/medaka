@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Insert activation hooks into Medaka's LLVM IR, after instrument.py's `rc` pass.
+
+A measurement tool, not part of any build.  With the shadow counts of
+runtime/medaka_shadow_rc.c it answers: when a cell died, was the activation
+that allocated it still running?  That share is the ceiling of any scheme that
+keeps cells on the stack.
+
+  frames.py IN OUT NAMES      insert the hooks; NAMES gets one `id name` line a function
+
+Every defined function gets
+  entry        %frm.tok = call i64 @mdk_frm_enter(i64 ID, ptr @self)
+  each ret     call void @mdk_frm_exit(i64 %frm.tok)
+  each musttail call, before it, in place of the ret's hook
+               call void @mdk_frm_tail(i64 %frm.tok, i64 CLASS, ptr CALLEE)
+
+CLASS says what a compiler that wanted to keep the caller's frame could do:
+  1  a direct tail call inside a cycle of direct tail calls (a loop): the frame
+     has to go, or the stack grows with the iteration count
+  2  any other direct tail call: it could be made an ordinary call
+  3  a tail call through a code pointer: unknown
+"""
+
+import re
+import sys
+
+RE_DEFINE = re.compile(r'^define [^@]*(@[-\w.$"]+)\(')
+RE_MUSTTAIL = re.compile(r'^\s*(?:%[-\w.$]+ = )?musttail call [^@%(]*([@%][-\w.$"]+)\(')
+RE_RET = re.compile(r'^\s*ret\b')
+RE_LABEL = re.compile(r'^[-\w.$]+:')
+
+
+def sccs(nodes, edges):
+    """Tarjan, iterative.  Returns node -> component id, and the set of
+    components that hold a cycle (more than one node, or a self edge)."""
+    index = {}
+    low = {}
+    on = set()
+    stack = []
+    comp = {}
+    cyclic = set()
+    counter = 0
+    ncomp = 0
+    for root in nodes:
+        if root in index:
+            continue
+        work = [(root, iter(edges.get(root, ())))]
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on.add(root)
+        while work:
+            v, it = work[-1]
+            advanced = False
+            for w in it:
+                if w not in index:
+                    index[w] = low[w] = counter
+                    counter += 1
+                    stack.append(w)
+                    on.add(w)
+                    work.append((w, iter(edges.get(w, ()))))
+                    advanced = True
+                    break
+                if w in on:
+                    low[v] = min(low[v], index[w])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                u = work[-1][0]
+                low[u] = min(low[u], low[v])
+            if low[v] == index[v]:
+                members = []
+                while True:
+                    w = stack.pop()
+                    on.discard(w)
+                    comp[w] = ncomp
+                    members.append(w)
+                    if w == v:
+                        break
+                if len(members) > 1 or v in edges.get(v, ()):
+                    cyclic.add(ncomp)
+                ncomp += 1
+    return comp, cyclic
+
+
+def main(argv):
+    inp, out, names = argv[1], argv[2], argv[3]
+    lines = open(inp).read().split('\n')
+    defined = []
+    edges = {}
+    current = None
+    for line in lines:
+        m = RE_DEFINE.match(line)
+        if m:
+            current = m.group(1)
+            defined.append(current)
+            continue
+        if line == '}':
+            current = None
+            continue
+        if current:
+            m = RE_MUSTTAIL.match(line)
+            if m and m.group(1).startswith('@'):
+                edges.setdefault(current, set()).add(m.group(1))
+    known = set(defined)
+    for f in edges:
+        edges[f] &= known
+    comp, cyclic = sccs(defined, edges)
+    ids = {f: i + 1 for i, f in enumerate(defined)}
+    with open(names, 'w') as nf:
+        for f in defined:
+            nf.write('%d %s\n' % (ids[f], f))
+
+    res = []
+    current = None
+    want_entry = False
+    counts = {1: 0, 2: 0, 3: 0, 'ret': 0, 'extern': 0}
+    n = len(lines)
+    i = 0
+    while i < n:
+        line = lines[i]
+        m = RE_DEFINE.match(line)
+        if m:
+            current = m.group(1)
+            want_entry = True
+            res.append(line)
+            i += 1
+            continue
+        if line == '}':
+            current = None
+            res.append(line)
+            i += 1
+            continue
+        if current is None:
+            res.append(line)
+            i += 1
+            continue
+        if want_entry:
+            if RE_LABEL.match(line):
+                res.append(line)
+                i += 1
+                continue
+            res.append('  %%frm.tok = call i64 @mdk_frm_enter(i64 %d, ptr %s)' % (ids[current], current))
+            want_entry = False
+        m = RE_MUSTTAIL.match(line)
+        if m:
+            callee = m.group(1)
+            if callee.startswith('%'):
+                cls = 3
+            elif callee not in known:
+                cls = 0
+            elif comp[callee] == comp[current] and comp[current] in cyclic:
+                cls = 1
+            else:
+                cls = 2
+            if cls:
+                counts[cls] += 1
+                res.append('  call void @mdk_frm_tail(i64 %%frm.tok, i64 %d, ptr %s)' % (cls, callee))
+            else:
+                counts['extern'] += 1
+                res.append('  call void @mdk_frm_exit(i64 %frm.tok)')
+            res.append(line)
+            i += 1
+            # the `ret` that must follow a musttail call (a bitcast may sit between)
+            while i < n and not RE_RET.match(lines[i]):
+                res.append(lines[i])
+                i += 1
+            res.append(lines[i])
+            i += 1
+            continue
+        if RE_RET.match(line):
+            counts['ret'] += 1
+            res.append('  call void @mdk_frm_exit(i64 %frm.tok)')
+        res.append(line)
+        i += 1
+    res.append('declare i64 @mdk_frm_enter(i64, ptr)')
+    res.append('declare void @mdk_frm_exit(i64)')
+    res.append('declare void @mdk_frm_tail(i64, i64, ptr)')
+    res.append('')
+    open(out, 'w').write('\n'.join(res))
+    sys.stderr.write('functions %d, rets %d, tail calls: loop %d, direct %d, indirect %d, to the runtime %d\n'
+                     % (len(defined), counts['ret'], counts[1], counts[2], counts[3], counts['extern']))
+
+
+if __name__ == '__main__':
+    main(sys.argv)

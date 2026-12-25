@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Tabulate a frame-lifetime report of runtime/medaka_shadow_rc.c.
+
+  frmtab.py REPORT FRAMES NAMES [TOP [PLAIN_REPORT PLAIN_FRAMES]]
+
+REPORT is the shadow-count report (for the number of cells born), FRAMES the
+file MEDAKA_SRC_FRAMES named, NAMES what frames.py wrote.
+
+The counted program keeps every allocation its IR writes, since each cell is
+handed to a count operation.  An optimised build deletes the ones LLVM proves
+unused.  PLAIN_REPORT and PLAIN_FRAMES come from the same IR with the frame
+hooks only, built -O2: its births a function are what a real build allocates
+there.  With them every table after the first is of cells a real build still
+allocates: a function's deleted cells are taken from its in-frame cells first,
+then from its one-frame-up cells (the other order is printed as a bound).
+"""
+
+import re
+import sys
+
+NOTIONS = ['strict', 'direct', 'indirect', 'logical']
+KINDS = ['atomic', 'ref', 'tuple', 'pap', 'closure', 'array', 'cons', 'some', 'ok_err', 'constructor']
+
+
+def unhex(h):
+    try:
+        return bytes.fromhex(h).decode('utf-8', 'replace')
+    except ValueError:
+        return h
+
+
+def pretty(sym):
+    """@mdk.user.<hex of m<hex module>__name>  ->  module.name"""
+    s = sym.lstrip('@').strip('"')
+    own = s.endswith('.own')
+    if own:
+        s = s[:-4]
+    m = re.match(r'^mdk\.([\w.]+?)\.([0-9a-f]{8,})((?:\.\.[\w.]+)?)$', s)
+    if not m:
+        return s
+    family, body, tail = m.group(1), unhex(m.group(2)), m.group(3)
+    mm = re.match(r'^m([0-9a-f]*)__(.*)$', body)
+    if mm:
+        body = unhex(mm.group(1)) + '.' + mm.group(2)
+    else:
+        mm = re.match(r'^\$static\$[0-9a-f]+\$m([0-9a-f]*)__(.*)$', body)
+        if mm:
+            body = unhex(mm.group(1)) + '.' + mm.group(2) + ' [static]'
+    label = body + tail
+    if family != 'user':
+        label += ' [' + family + ']'
+    return label
+
+
+def pct(a, b):
+    return '%5.1f%%' % (100.0 * a / b) if b else '    -'
+
+
+def main(argv):
+    rep, frames, names = argv[1], argv[2], argv[3]
+    top = int(argv[4]) if len(argv) > 4 else 15
+    born_cells = born_bytes = 0
+    for line in open(rep):
+        k, _, v = line.partition(' ')
+        if k.startswith('born.cells.'):
+            born_cells += int(v)
+        elif k.startswith('born.bytes.'):
+            born_bytes += int(v)
+    name = {}
+    for line in open(names):
+        i, _, n = line.rstrip('\n').partition(' ')
+        name[int(i)] = n
+    cells = {}
+    byts = {}
+    fns = []
+    misc = {}
+    for line in open(frames):
+        p = line.split()
+        if p[0].startswith('frames.cells.'):
+            _, _, n, k = p[0].split('.')
+            cells[(n, k)] = [int(x) for x in p[1:]]
+        elif p[0].startswith('frames.bytes.'):
+            _, _, n, k = p[0].split('.')
+            byts[(n, k)] = [int(x) for x in p[1:]]
+        elif p[0] == 'frames.fn':
+            v = [int(x) for x in p[1:]]
+            fns.append(v)
+        else:
+            misc[p[0]] = int(p[1])
+
+    plain = None
+    if len(argv) > 6:
+        plain = {}
+        pc = 0
+        for line in open(argv[5]):
+            k, _, v = line.partition(' ')
+            if k.startswith('born.cells.'):
+                pc += int(v)
+        for line in open(argv[6]):
+            p = line.split()
+            if p[0] == 'frames.fn':
+                plain[int(p[1])] = int(p[2])
+    print('cells born %d (%.2f GB); freed by counting %d (%s)' % (
+        born_cells, born_bytes / 1e9, sum(sum(cells[('strict', k)]) for k in KINDS),
+        pct(sum(sum(cells[('strict', k)]) for k in KINDS), born_cells)))
+    e = [misc.get('frames.enters.' + x, 0) for x in ('call', 'loop', 'direct', 'indirect')]
+    print('activations %d: by call %s, by loop tail call %s, by other direct tail call %s, by indirect tail call %s'
+          % (sum(e), pct(e[0], sum(e)), pct(e[1], sum(e)), pct(e[2], sum(e)), pct(e[3], sum(e))))
+    print('max depth %d; tail calls whose callee never entered %d; cells born outside any frame %d'
+          % (misc.get('frames.max_depth', 0), misc.get('frames.tail_not_entered', 0),
+             misc.get('frames.born_outside', 0)))
+    print()
+    print('Dead before the allocating frame ended, share of ALL cells born (and of bytes):')
+    for n in NOTIONS:
+        c = sum(cells[(n, k)][0] for k in KINDS)
+        b = sum(byts[(n, k)][0] for k in KINDS)
+        print('  %-9s %s of cells  %s of bytes   (%d cells)' % (n, pct(c, born_cells), pct(b, born_bytes), c))
+    print()
+    print('By kind, share of all cells born.  Columns: cells freed of this kind; in frame under each reading;')
+    print('strict reading: dead 1 / 2 / 3 / 4+ frames up.')
+    print('  %-12s %7s | %7s %7s %7s %7s | %7s %7s %7s %7s' % (
+        'kind', 'freed', 'strict', 'direct', 'indir', 'logical', '1 up', '2 up', '3 up', '4+ up'))
+    for k in KINDS:
+        tot = sum(cells[('strict', k)])
+        row = [pct(tot, born_cells)]
+        row += [pct(cells[(n, k)][0], born_cells) for n in NOTIONS]
+        row += [pct(cells[('strict', k)][i], born_cells) for i in (1, 2, 3, 4)]
+        print('  %-12s %7s | %7s %7s %7s %7s | %7s %7s %7s %7s' % tuple([k] + row))
+    print()
+
+    # fn rows: id born born_bytes died level1 in0 inb0 in1 inb1 in2 inb2 in3 inb3
+    if plain is not None:
+        raw = [sum(v[5 + 2 * n] for v in fns) for n in range(4)]
+        other = [0, 0, 0, 0]
+        l1_before = sum(v[4] for v in fns)
+        for v in fns:
+            gone = max(0, v[1] - plain.get(v[0], 0))
+            for n in range(4):
+                # bound: deleted cells taken from the one-up cells first
+                other[n] += max(0, v[5 + 2 * n] - max(0, gone - v[4]))
+            rest = max(0, gone - v[5])
+            for n in range(4):
+                v[5 + 2 * n] = max(0, v[5 + 2 * n] - gone)
+            v[4] = max(0, v[4] - rest)
+            v[1] = plain.get(v[0], 0)
+        print('An optimised build allocates %d cells: LLVM deletes %d (%s) of the %d the IR writes.' % (
+            pc, born_cells - pc, pct(born_cells - pc, born_cells), born_cells))
+        print('Dead before the allocating frame ended AND still allocated by an optimised build, share of its cells:')
+        for n in range(4):
+            c = sum(v[5 + 2 * n] for v in fns)
+            print('  %-9s %s  (%d cells; at most %s if the deleted cells were one-up cells where they could be; %s before the correction)'
+                  % (NOTIONS[n], pct(c, pc), c, pct(other[n], pc), pct(raw[n], born_cells)))
+        print('Dead one frame up, still allocated: %s of its cells (%s before)' % (
+            pct(sum(v[4] for v in fns), pc), pct(l1_before, born_cells)))
+        print('Every table below is of cells an optimised build still allocates; shares are of its %d cells.' % pc)
+        print()
+        born_cells = pc
+    def show(title, key, fmt):
+        print(title)
+        for v in sorted(fns, key=key, reverse=True)[:top]:
+            if key(v) <= 0:
+                break
+            print('  ' + fmt(v) + '  ' + pretty(name.get(v[0], '?')))
+        print()
+
+    show('Functions whose cells most often die inside their own frame (strict): cells in frame, share of all born, of the function\'s own',
+         lambda v: v[5],
+         lambda v: '%10d %s %s' % (v[5], pct(v[5], born_cells), pct(v[5], v[1])))
+    show('Lost to loop tail calls (in frame only under the logical reading): cells, share of all born, of the function\'s own',
+         lambda v: v[11] - v[9],
+         lambda v: '%10d %s %s' % (v[11] - v[9], pct(v[11] - v[9], born_cells), pct(v[11] - v[9], v[1])))
+    show('Recovered by making a direct non-loop tail call an ordinary call: cells, share of all born, of the function\'s own',
+         lambda v: v[7] - v[5],
+         lambda v: '%10d %s %s' % (v[7] - v[5], pct(v[7] - v[5], born_cells), pct(v[7] - v[5], v[1])))
+    show('Recovered if indirect tail calls kept the frame too: cells, share of all born, of the function\'s own',
+         lambda v: v[9] - v[7],
+         lambda v: '%10d %s %s' % (v[9] - v[7], pct(v[9] - v[7], born_cells), pct(v[9] - v[7], v[1])))
+    show('Dead one frame up (returned to the caller and dropped there): cells, share of all born, of the function\'s own',
+         lambda v: v[4],
+         lambda v: '%10d %s %s' % (v[4], pct(v[4], born_cells), pct(v[4], v[1])))
+    show('Largest allocators: cells born, share of all born, share of own cells dead in frame (strict)',
+         lambda v: v[1],
+         lambda v: '%10d %s %s' % (v[1], pct(v[1], born_cells), pct(v[5], v[1])))
+
+
+if __name__ == '__main__':
+    main(sys.argv)

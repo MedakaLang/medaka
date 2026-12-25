@@ -1,0 +1,10 @@
+#!/bin/sh
+# frmlink.sh DIR NAME [extra C]: frames pass over DIR/rc_owned.ll, link DIR/NAME (clang ${SRC_OPT:--O1}).
+set -e
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+D="$1"; N="$2"; shift 2
+python3 "$W/scripts/shadow_rc/frames.py" "$D/rc_owned.ll" "$D/rc_frm.ll" "$D/frm.names"
+opt-21 -passes=verify -disable-output "$D/rc_frm.ll"
+SRC_OPT="${SRC_OPT:--O1}" "$S/srclink.sh" "$D/rc_frm.ll" "$D/$N" "$@"
+echo "built $D/$N"

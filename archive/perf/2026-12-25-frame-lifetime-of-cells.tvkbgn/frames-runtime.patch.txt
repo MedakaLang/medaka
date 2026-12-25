@@ -1,0 +1,255 @@
+diff --git a/runtime/medaka_shadow_rc.c b/runtime/medaka_shadow_rc.c
+index 43b467797..a74e18781 100644
+--- a/runtime/medaka_shadow_rc.c
++++ b/runtime/medaka_shadow_rc.c
+@@ -193,6 +193,215 @@ static void src_leak_site(uint64_t a, int kind) {
+   src_leak_sites[h].cells++;
+ }
+ 
++
++/* ---- Activations (scripts/shadow_rc/frames.py) -----------------------------
++ *
++ * Which activation allocated a cell, and was it still running when the cell
++ * died?  A cell that died first could have lived in that activation's frame.
++ *
++ * A tail call ends the caller's frame, so the answer depends on what a
++ * compiler would do with tail calls.  Four readings, each a stamp per frame
++ * that a tail-entered callee inherits or not:
++ *   0  strict      every tail call ends the frame
++ *   1  direct      a direct tail call outside a loop becomes an ordinary call
++ *   2  indirect    so does a tail call through a code pointer
++ *   3  logical     no tail call ends a frame (loops included: an upper bound
++ *                  no stack scheme reaches, since the frame would grow)
++ * Stamps rise with depth in every reading, so the deepest frame still there
++ * from before a cell was allocated is found by bisection. */
++#define FRM_NOTIONS 4
++#define FRM_LEVELS 6 /* frames above the allocating one that were gone: 0..3, 4+; 5 = unknown */
++enum { FK_ATOMIC, FK_REF, FK_TUPLE, FK_PAP, FK_CLOSURE, FK_ARRAY, FK_CONS, FK_SOME, FK_RESULT,
++       FK_CTOR, FK_KINDS };
++static const char *const frm_kind_names[FK_KINDS] = {"atomic", "ref", "tuple", "pap", "closure",
++                                                     "array", "cons", "some", "ok_err", "constructor"};
++static const char *const frm_notion_names[FRM_NOTIONS] = {"strict", "direct", "indirect", "logical"};
++struct frm { uint64_t o[FRM_NOTIONS]; uint64_t fn; };
++static struct frm *frm_stack;
++static size_t frm_cap;
++static uint64_t frm_depth, frm_clock, frm_max_depth;
++static struct { uint64_t cls, depth; void *callee; uint64_t o[FRM_NOTIONS]; } frm_pending;
++static uint64_t *frm_when[SRC_REGIONS]; /* a granule: clock << 24 | depth + 1 */
++static uint32_t *frm_who[SRC_REGIONS];
++#define FRM_FNS ((size_t)1 << 18)
++static struct frm_fn {
++  uint64_t born, born_bytes, in[FRM_NOTIONS], in_bytes[FRM_NOTIONS], level1, died;
++} *frm_fns;
++static struct {
++  uint64_t cells[FRM_NOTIONS][FK_KINDS][FRM_LEVELS], bytes[FRM_NOTIONS][FK_KINDS][FRM_LEVELS];
++  uint64_t enters[4], missed, no_frame, deep;
++} F;
++
++static void *frm_map(size_t bytes) {
++  void *m = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
++                 -1, 0);
++  if (m == MAP_FAILED) abort();
++  return m;
++}
++
++static inline void frm_slots(uint64_t a, uint64_t **when, uint32_t **who) {
++  uint64_t r = a >> 32;
++  if (r >= SRC_REGIONS) abort();
++  if (!frm_when[r]) {
++    frm_when[r] = frm_map((size_t)1 << 31);
++    frm_who[r] = frm_map((size_t)1 << 30);
++  }
++  size_t g = (a & 0xffffffffu) >> 4;
++  *when = frm_when[r] + g;
++  *who = frm_who[r] + g;
++}
++
++uint64_t mdk_frm_enter(uint64_t fn, void *self) {
++  uint64_t d = frm_depth;
++  if (d >= frm_cap) {
++    frm_cap = frm_cap ? frm_cap * 2 : 1 << 16;
++    frm_stack = realloc(frm_stack, frm_cap * sizeof *frm_stack);
++    if (!frm_stack) abort();
++  }
++  struct frm *f = &frm_stack[d];
++  uint64_t t = ++frm_clock;
++  uint64_t cls = 0;
++  if (frm_pending.cls) {
++    if (frm_pending.depth == d && frm_pending.callee == self) cls = frm_pending.cls;
++    else F.missed++;
++    frm_pending.cls = 0;
++  }
++  f->fn = fn;
++  f->o[0] = t;
++  f->o[1] = cls == 2 ? frm_pending.o[1] : t;
++  f->o[2] = cls == 2 || cls == 3 ? frm_pending.o[2] : t;
++  f->o[3] = cls ? frm_pending.o[3] : t;
++  F.enters[cls]++;
++  frm_depth = d + 1;
++  if (frm_depth > frm_max_depth) frm_max_depth = frm_depth;
++  return d;
++}
++
++void mdk_frm_exit(uint64_t tok) {
++  if (frm_pending.cls) {
++    F.missed++;
++    frm_pending.cls = 0;
++  }
++  frm_depth = tok;
++}
++
++void mdk_frm_tail(uint64_t tok, uint64_t cls, void *callee) {
++  if (frm_pending.cls) F.missed++;
++  frm_pending.cls = cls;
++  frm_pending.depth = tok;
++  frm_pending.callee = callee;
++  memcpy(frm_pending.o, frm_stack[tok].o, sizeof frm_pending.o);
++  frm_depth = tok;
++}
++
++static inline void frm_born(uint64_t a, size_t bytes) {
++  uint64_t *when;
++  uint32_t *who;
++  frm_slots(a, &when, &who);
++  if (!frm_depth) {
++    *when = 0;
++    F.no_frame++;
++    return;
++  }
++  uint64_t d = frm_depth - 1;
++  if (d + 1 >= ((uint64_t)1 << 24)) {
++    *when = 0;
++    F.deep++;
++    return;
++  }
++  uint64_t fn = frm_stack[d].fn;
++  *when = (frm_clock << 24) | (d + 1);
++  *who = (uint32_t)fn;
++  if (fn < FRM_FNS) {
++    frm_fns[fn].born++;
++    frm_fns[fn].born_bytes += bytes;
++  }
++}
++
++static int frm_kind(uint64_t a, int atomic, size_t size) {
++  if (atomic) return FK_ATOMIC;
++  const uint64_t *w = (const uint64_t *)a;
++  uint64_t h = w[0];
++  if (h == (uint64_t)MDK_REF_TAG) return FK_REF;
++  if (h == (uint64_t)MDK_TUPLE_TAG) return FK_TUPLE;
++  if (h == (uint64_t)MDK_PAP_HEADER) return FK_PAP;
++  if (h == (uint64_t)MDK_TAG_CONS) return FK_CONS;
++  if (h == (uint64_t)MDK_TAG_SOME) return FK_SOME;
++  if (h == (uint64_t)MDK_TAG_OK || h == (uint64_t)MDK_TAG_ERR) return FK_RESULT;
++  if (h >= (uint64_t)MDK_TAG_SHIFT) return FK_CTOR;
++  if (size >= 24 && w[1] && !(w[1] & 1) && !GC_base((void *)w[1])) return FK_CLOSURE;
++  return FK_ARRAY;
++}
++
++static void frm_died(uint64_t a, size_t size, int atomic) {
++  uint64_t *when;
++  uint32_t *who;
++  frm_slots(a, &when, &who);
++  int kind = frm_kind(a, atomic, size);
++  uint64_t rec = *when;
++  if (!rec) {
++    for (int n = 0; n < FRM_NOTIONS; n++) {
++      F.cells[n][kind][5]++;
++      F.bytes[n][kind][5] += size;
++    }
++    return;
++  }
++  uint64_t c = rec >> 24, d = (rec & 0xffffff) - 1;
++  struct frm_fn *fn = *who < FRM_FNS ? &frm_fns[*who] : NULL;
++  if (fn) fn->died++;
++  for (int n = 0; n < FRM_NOTIONS; n++) {
++    long lo = 0, hi = frm_depth ? (long)(d < frm_depth - 1 ? d : frm_depth - 1) : -1, j = -1;
++    while (lo <= hi) {
++      long mid = lo + (hi - lo) / 2;
++      if (frm_stack[mid].o[n] <= c) {
++        j = mid;
++        lo = mid + 1;
++      } else {
++        hi = mid - 1;
++      }
++    }
++    uint64_t level = (uint64_t)((long)d - j);
++    int b = level > 4 ? 4 : (int)level;
++    F.cells[n][kind][b]++;
++    F.bytes[n][kind][b] += size;
++    if (fn && level == 0) {
++      fn->in[n]++;
++      fn->in_bytes[n] += size;
++    }
++    if (fn && n == 0 && level == 1) fn->level1++;
++  }
++}
++
++static void frm_report(FILE *f) {
++  fprintf(f, "frames.enters.call %llu\nframes.enters.loop %llu\nframes.enters.direct %llu\n"
++             "frames.enters.indirect %llu\n",
++          (unsigned long long)F.enters[0], (unsigned long long)F.enters[1],
++          (unsigned long long)F.enters[2], (unsigned long long)F.enters[3]);
++  fprintf(f, "frames.tail_not_entered %llu\nframes.max_depth %llu\nframes.final_depth %llu\n"
++             "frames.born_outside %llu\nframes.born_too_deep %llu\n",
++          (unsigned long long)F.missed, (unsigned long long)frm_max_depth,
++          (unsigned long long)frm_depth, (unsigned long long)F.no_frame,
++          (unsigned long long)F.deep);
++  for (int n = 0; n < FRM_NOTIONS; n++)
++    for (int k = 0; k < FK_KINDS; k++) {
++      fprintf(f, "frames.cells.%s.%s", frm_notion_names[n], frm_kind_names[k]);
++      for (int b = 0; b < FRM_LEVELS; b++) fprintf(f, " %llu", (unsigned long long)F.cells[n][k][b]);
++      fprintf(f, "\nframes.bytes.%s.%s", frm_notion_names[n], frm_kind_names[k]);
++      for (int b = 0; b < FRM_LEVELS; b++) fprintf(f, " %llu", (unsigned long long)F.bytes[n][k][b]);
++      fputc('\n', f);
++    }
++  for (size_t i = 0; i < FRM_FNS; i++) {
++    const struct frm_fn *x = &frm_fns[i];
++    if (!x->born) continue;
++    fprintf(f, "frames.fn %zu %llu %llu %llu %llu", i, (unsigned long long)x->born,
++            (unsigned long long)x->born_bytes, (unsigned long long)x->died,
++            (unsigned long long)x->level1);
++    for (int n = 0; n < FRM_NOTIONS; n++)
++      fprintf(f, " %llu %llu", (unsigned long long)x->in[n], (unsigned long long)x->in_bytes[n]);
++    fputc('\n', f);
++  }
++}
++
+ __attribute__((noinline)) void mdk_src_born(void *p, long long n, int atomic) {
+   uint64_t a = (uint64_t)p;
+   if (!p) return;
+@@ -222,6 +431,7 @@ __attribute__((noinline)) void mdk_src_born(void *p, long long n, int atomic) {
+   }
+   S.born_cells[atomic != 0]++;
+   S.born_bytes[atomic != 0] += granules * 16;
++  frm_born(a, granules * 16);
+   src_note_live((long long)(granules * 16));
+ }
+ 
+@@ -286,6 +496,7 @@ static size_t src_free(uint64_t a, uint64_t skip, unsigned long long *by) {
+     size_t size = GC_size((void *)v);
+     int atomic = (*e & SRC_ATOMIC) != 0;
+     *e = (uint32_t)(SRC_MANAGED | SRC_DEAD | (atomic ? SRC_ATOMIC : 0));
++    frm_died(v, size, atomic);
+     S.freed_cells++;
+     S.freed_bytes += size;
+     src_note_live(-(long long)size);
+@@ -899,6 +1110,11 @@ static void src_report(void) {
+                 src_leak_names[src_leak_sites[i].kind], src_leak_sites[i].cells);
+     fclose(f);
+   }
++  const char *frames = getenv("MEDAKA_SRC_FRAMES");
++  if (frames && *frames && (f = fopen(frames, "w"))) {
++    frm_report(f);
++    fclose(f);
++  }
+   const char *sites = getenv("MEDAKA_SRC_SITES");
+   if (src_sites && sites && (f = fopen(sites, "w"))) {
+     for (size_t i = 0; i < SRC_SITES; i++)
+@@ -920,5 +1136,6 @@ __attribute__((constructor)) static void src_init(void) {
+   if (a && *a && src_born_sites) src_history_file = fopen(a, "w");
+   a = getenv("MEDAKA_SRC_NOSCAN");
+   if (!(a && *a == '1')) GC_set_on_collection_event(src_on_collection);
++  frm_fns = calloc(FRM_FNS, sizeof *frm_fns);
+   atexit(src_report);
+ }
