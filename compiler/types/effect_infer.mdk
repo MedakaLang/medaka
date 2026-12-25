@@ -2,7 +2,8 @@
 -- them; inference allowances and signature constraints belong to the checker.
 import types.effect_rows.{EffRow(..), Effvar, collectRows}
 import types.effect_domain.{
-  Param(..), canonParam, productPrimaryLift, domainKey, orderKey
+  Param(..), canonParam, productPrimaryLift, domainKey, orderKey, closesDots,
+  hasSlash
 }
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authAppend, authWidenValue,
@@ -14,7 +15,7 @@ import frontend.ast.{
   DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
   preludeQualified
 }
-import support.util.{listLen, reverseL, mapOption}
+import support.util.{listLen, reverseL, mapOption, anyList, sortUniqS}
 import list.{take}
 import map.{Map}
 import map as IdMap
@@ -308,9 +309,95 @@ concatAuthority (top@(PPrefix _ | PPath _ | PProgram _ | PProduct _)) env lets a
   match exactString env lets b
     Some s =>
       let (base, run) = literalRun env lets a s
-      mapOption (authAppend run) (alphaSyntax top env lets base)
-    None => mapOption authExtend (alphaSyntax top env lets a)
+      if anyList
+        (t => closesDots t run False)
+        (visibleEnds EndTail env lets base) then
+        Some (authTop top)
+      else
+        mapOption (authAppend run) (alphaSyntax top env lets base)
+    None =>
+      let tails = visibleEnds EndTail env lets a
+      let heads = visibleEnds EndHead env lets b
+      if anyList (h => anyList (t => closesDots t h True) tails) heads then
+        Some (authTop top)
+      else do
+        q <- alphaSyntax top env lets a
+        joinBranches (map (h => Some (authExtend (authAppend h q))) heads)
 concatAuthority _ _ _ _ _ = None
+
+-- Which end of a string `visibleEnds` reads.
+data End = EndTail | EndHead
+
+-- What the abstraction sees of a string's end: the literal texts [e0] is seen
+-- to end in (`EndTail`) or to begin with (`EndHead`), one for each branch it
+-- may take, read through the forms `alphaSyntax` reads through; `""` where
+-- nothing is seen.  An append is judged on what its two operands show of the
+-- place they meet, so a `..` the program writes in two halves is seen
+-- whatever stands between the halves: an annotation, a `let`, a branch, a
+-- parenthesis.  A tail is read back to its last `/` only: a `..` further left
+-- is for the append that wrote it.  A head is read as far as it is seen,
+-- since the whole of it is appended.  The walk is bounded in depth and in the
+-- branches it keeps, so a long chain of appends costs each append a constant.
+visibleEnds : End ->
+  AlphaEnv ->
+  List (String, AlphaBinder) ->
+  Expr ->
+  List String
+visibleEnds end env lets0 e0 = go 12 lets0 e0
+  where
+    go _ _ (ELit (LString s)) = [s]
+    go 0 _ _ = [""]
+    go n lets (ELoc _ e) = go n lets e
+    go n lets (EDoOrigin _ e) = go n lets e
+    go n lets (EAnnot e _) = go n lets e
+    go n lets (EHeadAnnot e _) = go n lets e
+    go n lets (EBinOp op a b _)
+      | op == "++" = match end
+        EndTail => match exactString env lets b
+          Some s => if hasSlash s then [s] else map (++ s) (go (n - 1) lets a)
+          None => go (n - 1) lets b
+        EndHead => match exactString env lets a
+          Some s => map (s ++ _) (go (n - 1) lets b)
+          None => go (n - 1) lets a
+    go n lets (EApp f x)
+      | displayHead env lets f = go n lets x
+    go n lets (EVar x) = named n lets x
+    go n lets (ERef x _) = named n lets x
+    go n lets (EVarAt x _) = named n lets x
+    go n lets (EDictAt x _ _) = named n lets x
+    go n lets (EIf _ t f) = someEnds (go (n - 1) lets t ++ go (n - 1) lets f)
+    go n lets (EMatch _ arms) = someEnds (flatMap (arm n lets) arms)
+    go n lets (ELet _ _ (PVar x _ _) e1 e2) =
+      go (n - 1) ((x, ALet e1) :: lets) e2
+    go n lets (ELet _ _ pat _ e2) =
+      go (n - 1) (shadowed (patBoundNames pat) lets) e2
+    go n lets (ELetGroup binds body) =
+      go
+        (n - 1)
+        (collectBinds binds (shadowed (flatMap letBindName binds) lets))
+        body
+    go n lets (EBlock stmts) = block n lets stmts
+    go _ _ (ELit _ | ELam _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EApp _ _ | EBinOp _ _ _ _ | EFieldAccess _ _ _) =
+      [""]
+    named n lets x = match letInScope x lets
+      Some (ALet rhs, older) => go (n - 1) older rhs
+      _ => [""]
+    arm n lets (Arm pat guards rhs) =
+      go
+        (n - 1)
+        (shadowed (flatMap guardBoundNames guards ++ patBoundNames pat) lets)
+        rhs
+    block n lets [DoExpr e] = go (n - 1) lets e
+    block n lets (s :: rest@(_ :: _)) = block n (stmtScope s lets) rest
+    block _ _ _ = [""]
+
+-- The ends of a value that branches, each once.  Past four the value is one
+-- the checker does not see: an end left out would be a claim that the value
+-- has one of the others.
+someEnds : List String -> List String
+someEnds xs =
+  let ends = sortUniqS xs
+  if listLen ends > 4 then [""] else ends
 
 -- The operand a run of literal suffixes is appended to, and the run joined:
 -- `(x ++ "/.") ++ "./b"` is `x` and `"/../b"`.  A suffix is judged as the

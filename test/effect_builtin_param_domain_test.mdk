@@ -1226,6 +1226,24 @@ test "a text element is held to a path or a program bound wherever the two meet"
       ],
     ),
     (
+      "a `..` written in two halves is seen whatever stands between them",
+      expectCheckReject (fixture "order_append_seen_ends_reject.mdk") [
+        "order_append_seen_ends_reject.mdk:7:17: `annotated` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:10:20: `interpolated` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:13:16: `nested` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:16:17: `rightward` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:21:5: `leftBound` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:26:5: `rightBound` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:32:5: `bothBound` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:35:18: `branched` reaches the whole domain where only d is admitted",
+        "order_append_seen_ends_reject.mdk:38:16: `chosen` reaches the whole domain where only d is admitted",
+      ],
+    ),
+    (
+      "a `.` that is part of a name is not half a `..`",
+      expectCheckAccept (fixture "order_append_seen_ends_accept.mdk"),
+    ),
+    (
       "an instance and a given compare indices in both orders",
       expectCheckReject (fixture "order_text_index_instance_reject.mdk") [
         "order_text_index_instance_reject.mdk:20:13: no impl of Conv for (Db (\"a/*\" | \"a/../x\")) (Db \"a/*\")",

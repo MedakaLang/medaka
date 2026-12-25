@@ -1,6 +1,7 @@
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEach, expectEqual}
 import types.effect_infer.{
-  AlphaEnv(..), captureEffects, noOuterLets, recordEffect, alphaOf
+  AlphaBinder(..), AlphaEnv(..), captureEffects, noOuterLets, recordEffect,
+  alphaOf
 }
 import types.effect_rows.{
   EffRow(..), Effvar(..), effrowLabels, atomBuiltin, renderAtoms
@@ -10,7 +11,7 @@ import types.effect_authority.{Authority(..), authIsTop}
 import types.repr.{noTypeNames, Mono(..), ppAuthority}
 import frontend.ast.{
   noBinderId, Arm(..), EvId(..), Expr(..), Lit(..), Pat(..), DoStmt(..),
-  Loc(..), TyConOrigin(..), unwrittenOp, preludeQualified
+  Loc(..), Ty(..), TyConOrigin(..), unwrittenOp, preludeQualified
 }
 import support.util.{listLen}
 
@@ -234,3 +235,151 @@ test "a name an argument binds again does not read the outer binder's type" =
           Arm (PTuple [PVar "s" at noBinderId, PWild]) [] root,
         ])),
   ]
+
+-- α of [e] at a path label, in the scope of the lets [lets], innermost first.
+alphaPathIn : List (String, AlphaBinder) -> Expr -> String
+alphaPathIn lets e =
+  let q =
+    alphaOf
+      (PPath None)
+      AlphaEnv {
+        aeVarType = qualifiedNames,
+        aeFieldType = fieldTypeIn,
+        aeDisplayIsPrelude = True,
+        aeStringsOnly = False,
+        aeOuter = noOuterLets,
+      }
+      lets
+      e
+      (TCon "String" OriginBuiltin)
+  if authIsTop q then "top" else ppAuthority (Ref noTypeNames) (Ref 0) q
+
+test "a `..` whose halves stand on the two sides of an append is seen" =
+  let dir = EVar "dir"
+  let stem = cat dir (str "/.")
+  expectEach [
+    (
+      "an annotation",
+      expectEqual
+        "top"
+        (alphaPathIn [] (cat (EAnnot stem stringTy) (str "./b"))),
+    ),
+    (
+      "an interpolated part",
+      expectEqual "top" (alphaPathIn [] (cat (part stem) (str "./b"))),
+    ),
+    (
+      "a let on the left",
+      expectEqual
+        "top"
+        (alphaPathIn [("stem", ALet stem)] (cat (EVar "stem") (str "./b"))),
+    ),
+    (
+      "a let on the right",
+      expectEqual
+        "top"
+        (alphaPathIn [("up", ALet (str "/../b"))] (cat dir (EVar "up"))),
+    ),
+    (
+      "a let on each side",
+      expectEqual
+        "top"
+        (alphaPathIn
+          [("up", ALet (str "./b")), ("stem", ALet stem)]
+          (cat (EVar "stem") (EVar "up"))),
+    ),
+    (
+      "a right operand that is an append",
+      expectEqual
+        "top"
+        (alphaPathIn [] (cat stem (cat (str "./") (EVar "leaf")))),
+    ),
+    (
+      "a branch",
+      expectEqual
+        "top"
+        (alphaPathIn [] (cat (EIf (EVar "c") stem dir) (str "./b"))),
+    ),
+    (
+      "a chosen suffix",
+      expectEqual
+        "top"
+        (alphaPathIn [] (cat dir (EIf (EVar "c") (str "/../b") (str "/x")))),
+    ),
+  ]
+
+test "a `.` that is part of a name is not half a `..`" =
+  let dir = EVar "dir"
+  expectEach [
+    (
+      "an extension",
+      expectEqual
+        "\"data/*\""
+        (alphaPathIn
+          []
+          (cat
+            (cat (cat dir (str "/")) (EVar "leaf"))
+            (cat (str ".") (EVar "ext")))),
+    ),
+    (
+      "a hidden file",
+      expectEqual
+        "\"data/*\""
+        (alphaPathIn [] (cat (cat dir (str "/.")) (EVar "leaf"))),
+    ),
+    (
+      "a name that ends in a dot",
+      expectEqual
+        "\"data/*\""
+        (alphaPathIn
+          [("stem", ALet (cat dir (str "/v1.")))]
+          (cat (EVar "stem") (cat (str "./") (EVar "leaf")))),
+    ),
+    (
+      "a name bound again",
+      expectEqual
+        "\"data/*\""
+        (alphaPathIn
+          [("up", AOpaque), ("up", ALet (str "/../b"))]
+          (cat dir (EVar "up"))),
+    ),
+  ]
+
+test "a right operand seen to begin with a text extends the left by it" = expectEach
+  [
+    (
+      "an append",
+      expectEqual
+        "\"a/b/*\""
+        (alphaPathIn [] (cat (str "a/") (cat (str "b/") (EVar "leaf")))),
+    ),
+    (
+      "two branches",
+      expectEqual
+        "(\"a/b*\" | \"a/c*\")"
+        (alphaPathIn
+          []
+          (cat
+            (str "a/")
+            (cat (EIf (EVar "c") (str "b") (str "c")) (EVar "leaf")))),
+    ),
+    (
+      "more branches than are kept",
+      expectEqual
+        "\"a/*\""
+        (alphaPathIn
+          []
+          (cat
+            (str "a/")
+            (cat
+              (EIf
+                (EVar "c")
+                (EIf (EVar "c") (str "b") (str "c"))
+                (EIf (EVar "c") (str "d") (EIf (EVar "c") (str "e") (str "f"))))
+              (EVar "leaf")))),
+    ),
+  ]
+
+stringTy : Ty
+stringTy =
+  TyCon { tyConName = "String", tyConLoc = None, tyConOrigin = OriginBuiltin }

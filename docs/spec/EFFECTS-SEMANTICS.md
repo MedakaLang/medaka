@@ -825,8 +825,23 @@ in `/.` is a spelling the pattern does not record. The rule is the same in the
 text order, where it costs a row precision it did not need:
 `put (key ++ "/../x")` is charged `<Store>` whole though a row of `Store`
 compares text, because the appended value has one authority and may be read
-where a path is taken. A suffix that is not a literal at the append (a name
-bound to one, a parameter, a branch) is a part the checker does not see.
+where a path is taken.
+
+**An append is judged on what its operands show of the place they meet.** The
+checker reads the literal text an operand is seen to end in, or to begin with,
+through the forms it reads a value through: a parenthesis, an annotation, an
+interpolated part, another append, a `let` of the same body, and the branches
+of an `if` or a `match` (four ends at most; a value with more is not seen). A
+`..` whose halves stand on the two sides is therefore one the append holds,
+whatever is between them: `((dir ++ "/.") : String) ++ "./x"`,
+`let stem = dir ++ "/."` followed by `stem ++ "./x"`, and `dir ++ up` where
+`up` is bound to `"/../x"` each take a pattern to the whole domain, as
+`dir ++ "/../x"` does. A right operand seen to begin with a text extends the
+left operand by that text first, so `"a/" ++ ("b/" ++ name)` is within
+`"a/b/*"`. A `.` that a `/` does not set apart is part of a name on either
+side: `stem ++ "./x"` with `stem` bound to `dir ++ "/v1."` is within `dir`.
+What the checker does not see stays the runtime's to judge: a parameter, a
+function's result, a field, a name bound outside the body.
 
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to

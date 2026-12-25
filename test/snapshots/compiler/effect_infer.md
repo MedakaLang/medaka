@@ -1,12 +1,13 @@
 # META
-source_lines=494
+source_lines=581
 stages=DESUGAR,MARK
 # SOURCE
 -- Scoped effect collection. A capture observes performed rows without solving
 -- them; inference allowances and signature constraints belong to the checker.
 import types.effect_rows.{EffRow(..), Effvar, collectRows}
 import types.effect_domain.{
-  Param(..), canonParam, productPrimaryLift, domainKey, orderKey
+  Param(..), canonParam, productPrimaryLift, domainKey, orderKey, closesDots,
+  hasSlash
 }
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authAppend, authWidenValue,
@@ -18,7 +19,7 @@ import frontend.ast.{
   DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
   preludeQualified
 }
-import support.util.{listLen, reverseL, mapOption}
+import support.util.{listLen, reverseL, mapOption, anyList, sortUniqS}
 import list.{take}
 import map.{Map}
 import map as IdMap
@@ -312,9 +313,95 @@ concatAuthority (top@(PPrefix _ | PPath _ | PProgram _ | PProduct _)) env lets a
   match exactString env lets b
     Some s =>
       let (base, run) = literalRun env lets a s
-      mapOption (authAppend run) (alphaSyntax top env lets base)
-    None => mapOption authExtend (alphaSyntax top env lets a)
+      if anyList
+        (t => closesDots t run False)
+        (visibleEnds EndTail env lets base) then
+        Some (authTop top)
+      else
+        mapOption (authAppend run) (alphaSyntax top env lets base)
+    None =>
+      let tails = visibleEnds EndTail env lets a
+      let heads = visibleEnds EndHead env lets b
+      if anyList (h => anyList (t => closesDots t h True) tails) heads then
+        Some (authTop top)
+      else do
+        q <- alphaSyntax top env lets a
+        joinBranches (map (h => Some (authExtend (authAppend h q))) heads)
 concatAuthority _ _ _ _ _ = None
+
+-- Which end of a string `visibleEnds` reads.
+data End = EndTail | EndHead
+
+-- What the abstraction sees of a string's end: the literal texts [e0] is seen
+-- to end in (`EndTail`) or to begin with (`EndHead`), one for each branch it
+-- may take, read through the forms `alphaSyntax` reads through; `""` where
+-- nothing is seen.  An append is judged on what its two operands show of the
+-- place they meet, so a `..` the program writes in two halves is seen
+-- whatever stands between the halves: an annotation, a `let`, a branch, a
+-- parenthesis.  A tail is read back to its last `/` only: a `..` further left
+-- is for the append that wrote it.  A head is read as far as it is seen,
+-- since the whole of it is appended.  The walk is bounded in depth and in the
+-- branches it keeps, so a long chain of appends costs each append a constant.
+visibleEnds : End ->
+  AlphaEnv ->
+  List (String, AlphaBinder) ->
+  Expr ->
+  List String
+visibleEnds end env lets0 e0 = go 12 lets0 e0
+  where
+    go _ _ (ELit (LString s)) = [s]
+    go 0 _ _ = [""]
+    go n lets (ELoc _ e) = go n lets e
+    go n lets (EDoOrigin _ e) = go n lets e
+    go n lets (EAnnot e _) = go n lets e
+    go n lets (EHeadAnnot e _) = go n lets e
+    go n lets (EBinOp op a b _)
+      | op == "++" = match end
+        EndTail => match exactString env lets b
+          Some s => if hasSlash s then [s] else map (++ s) (go (n - 1) lets a)
+          None => go (n - 1) lets b
+        EndHead => match exactString env lets a
+          Some s => map (s ++ _) (go (n - 1) lets b)
+          None => go (n - 1) lets a
+    go n lets (EApp f x)
+      | displayHead env lets f = go n lets x
+    go n lets (EVar x) = named n lets x
+    go n lets (ERef x _) = named n lets x
+    go n lets (EVarAt x _) = named n lets x
+    go n lets (EDictAt x _ _) = named n lets x
+    go n lets (EIf _ t f) = someEnds (go (n - 1) lets t ++ go (n - 1) lets f)
+    go n lets (EMatch _ arms) = someEnds (flatMap (arm n lets) arms)
+    go n lets (ELet _ _ (PVar x _ _) e1 e2) =
+      go (n - 1) ((x, ALet e1) :: lets) e2
+    go n lets (ELet _ _ pat _ e2) =
+      go (n - 1) (shadowed (patBoundNames pat) lets) e2
+    go n lets (ELetGroup binds body) =
+      go
+        (n - 1)
+        (collectBinds binds (shadowed (flatMap letBindName binds) lets))
+        body
+    go n lets (EBlock stmts) = block n lets stmts
+    go _ _ (ELit _ | ELam _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EApp _ _ | EBinOp _ _ _ _ | EFieldAccess _ _ _) =
+      [""]
+    named n lets x = match letInScope x lets
+      Some (ALet rhs, older) => go (n - 1) older rhs
+      _ => [""]
+    arm n lets (Arm pat guards rhs) =
+      go
+        (n - 1)
+        (shadowed (flatMap guardBoundNames guards ++ patBoundNames pat) lets)
+        rhs
+    block n lets [DoExpr e] = go (n - 1) lets e
+    block n lets (s :: rest@(_ :: _)) = block n (stmtScope s lets) rest
+    block _ _ _ = [""]
+
+-- The ends of a value that branches, each once.  Past four the value is one
+-- the checker does not see: an end left out would be a claim that the value
+-- has one of the others.
+someEnds : List String -> List String
+someEnds xs =
+  let ends = sortUniqS xs
+  if listLen ends > 4 then [""] else ends
 
 -- The operand a run of literal suffixes is appended to, and the run joined:
 -- `(x ++ "/.") ++ "./b"` is `x` and `"/../b"`.  A suffix is judged as the
@@ -499,11 +586,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false) (mem "closesDots" false) (mem "hasSlash" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authAppend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "anyList" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -583,8 +670,13 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "literalAuthority" ((PCon "PProduct" (PVar "schema")) (PVar "s")) (EApp (EVar "AConst") (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "s"))))
 (DFunDef false "literalAuthority" ((PVar "top") PWild) (EApp (EVar "authTop") (EVar "top")))
 (DTypeSig false "concatAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Authority"))))))))
-(DFunDef false "concatAuthority" ((PAs "top" (POr (PCon "PPrefix" PWild) (PCon "PPath" PWild) (PCon "PProgram" PWild) (PCon "PProduct" PWild))) (PVar "env") (PVar "lets") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PTuple (PVar "base") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "literalRun") (EVar "env")) (EVar "lets")) (EVar "a")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "mapOption") (EApp (EVar "authAppend") (EVar "run"))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "base")))))) (arm (PCon "None") () (EApp (EApp (EVar "mapOption") (EVar "authExtend")) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "a"))))))
+(DFunDef false "concatAuthority" ((PAs "top" (POr (PCon "PPrefix" PWild) (PCon "PPath" PWild) (PCon "PProgram" PWild) (PCon "PProduct" PWild))) (PVar "env") (PVar "lets") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PTuple (PVar "base") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "literalRun") (EVar "env")) (EVar "lets")) (EVar "a")) (EVar "s"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "closesDots") (EVar "t")) (EVar "run")) (EVar "False")))) (EApp (EApp (EApp (EApp (EVar "visibleEnds") (EVar "EndTail")) (EVar "env")) (EVar "lets")) (EVar "base"))) (EApp (EVar "Some") (EApp (EVar "authTop") (EVar "top"))) (EApp (EApp (EVar "mapOption") (EApp (EVar "authAppend") (EVar "run"))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "base"))))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "tails") (EApp (EApp (EApp (EApp (EVar "visibleEnds") (EVar "EndTail")) (EVar "env")) (EVar "lets")) (EVar "a"))) (DoLet false false (PVar "heads") (EApp (EApp (EApp (EApp (EVar "visibleEnds") (EVar "EndHead")) (EVar "env")) (EVar "lets")) (EVar "b"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "anyList") (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "closesDots") (EVar "t")) (EVar "h")) (EVar "True")))) (EVar "tails")))) (EVar "heads")) (EApp (EVar "Some") (EApp (EVar "authTop") (EVar "top"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "a"))) (ELam ((PVar "q")) (EApp (EVar "joinBranches") (EApp (EApp (EVar "map") (ELam ((PVar "h")) (EApp (EVar "Some") (EApp (EVar "authExtend") (EApp (EApp (EVar "authAppend") (EVar "h")) (EVar "q")))))) (EVar "heads")))))))))))
 (DFunDef false "concatAuthority" (PWild PWild PWild PWild PWild) (EVar "None"))
+(DData Private "End" () ((variant "EndTail" (ConPos)) (variant "EndHead" (ConPos))) ())
+(DTypeSig false "visibleEnds" (TyFun (TyCon "End") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "visibleEnds" ((PVar "end") (PVar "env") (PVar "lets0") (PVar "e0")) (ELetGroup ((lgb "go" (clause (PWild PWild (PCon "ELit" (PCon "LString" (PVar "s")))) (EListLit (EVar "s"))) (clause ((PLit (LInt 0)) PWild PWild) (EListLit (ELit (LString "")))) (clause ((PVar "n") (PVar "lets") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild)) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EMatch (EVar "end") (arm (PCon "EndTail") () (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EIf (EApp (EVar "hasSlash") (EVar "s")) (EListLit (EVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (EVar "s")))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "a"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "b"))))) (arm (PCon "EndHead") () (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "a")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "s") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "b")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "a")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "n") (PVar "lets") (PCon "EApp" (PVar "f") (PVar "x"))) (EIf (EApp (EApp (EApp (EVar "displayHead") (EVar "env")) (EVar "lets")) (EVar "f")) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "x")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "n") (PVar "lets") (PCon "EVar" (PVar "x"))) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "EVarAt" (PVar "x") PWild)) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "EDictAt" (PVar "x") PWild PWild)) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "EIf" PWild (PVar "t") (PVar "f"))) (EApp (EVar "someEnds") (EBinOp "++" (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "t")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "f"))))) (clause ((PVar "n") (PVar "lets") (PCon "EMatch" PWild (PVar "arms"))) (EApp (EVar "someEnds") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "arm") (EVar "n")) (EVar "lets"))) (EVar "arms")))) (clause ((PVar "n") (PVar "lets") (PCon "ELet" PWild PWild (PCon "PVar" (PVar "x") PWild PWild) (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (ETuple (EVar "x") (EApp (EVar "ALet") (EVar "e1"))) (EVar "lets"))) (EVar "e2"))) (clause ((PVar "n") (PVar "lets") (PCon "ELet" PWild PWild (PVar "pat") PWild (PVar "e2"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shadowed") (EApp (EVar "patBoundNames") (EVar "pat"))) (EVar "lets"))) (EVar "e2"))) (clause ((PVar "n") (PVar "lets") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "collectBinds") (EVar "binds")) (EApp (EApp (EVar "shadowed") (EApp (EApp (EVar "flatMap") (EVar "letBindName")) (EVar "binds"))) (EVar "lets")))) (EVar "body"))) (clause ((PVar "n") (PVar "lets") (PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "block") (EVar "n")) (EVar "lets")) (EVar "stmts"))) (clause (PWild PWild (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "EApp" PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild))) (EListLit (ELit (LString ""))))) (lgb "named" (clause ((PVar "n") (PVar "lets") (PVar "x")) (EMatch (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets")) (arm (PCon "Some" (PTuple (PCon "ALet" (PVar "rhs")) (PVar "older"))) () (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "older")) (EVar "rhs"))) (arm PWild () (EListLit (ELit (LString ""))))))) (lgb "arm" (clause ((PVar "n") (PVar "lets") (PCon "Arm" (PVar "pat") (PVar "guards") (PVar "rhs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shadowed") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "guardBoundNames")) (EVar "guards")) (EApp (EVar "patBoundNames") (EVar "pat")))) (EVar "lets"))) (EVar "rhs")))) (lgb "block" (clause ((PVar "n") (PVar "lets") (PList (PCon "DoExpr" (PVar "e")))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCons (PVar "s") (PAs "rest" (PCons PWild PWild)))) (EApp (EApp (EApp (EVar "block") (EVar "n")) (EApp (EApp (EVar "stmtScope") (EVar "s")) (EVar "lets"))) (EVar "rest"))) (clause (PWild PWild PWild) (EListLit (ELit (LString "")))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 12))) (EVar "lets0")) (EVar "e0"))))
+(DTypeSig false "someEnds" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "someEnds" ((PVar "xs")) (EBlock (DoLet false false (PVar "ends") (EApp (EVar "sortUniqS") (EVar "xs"))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ends")) (ELit (LInt 4))) (EListLit (ELit (LString ""))) (EVar "ends")))))
 (DTypeSig false "literalRun" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyTuple (TyCon "Expr") (TyCon "String")))))))
 (DFunDef false "literalRun" ((PVar "env") (PVar "lets") (PVar "e0") (PVar "run0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "e")) (PVar "run")) (EApp (EApp (EVar "go") (EVar "e")) (EVar "run"))) (clause ((PAs "e" (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild)) (PVar "run")) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EVar "go") (EVar "a")) (EBinOp "++" (EVar "s") (EVar "run")))) (arm (PCon "None") () (ETuple (EVar "e") (EVar "run")))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "e") (PVar "run")) (ETuple (EVar "e") (EVar "run"))))) (EApp (EApp (EVar "go") (EVar "e0")) (EVar "run0"))))
 (DTypeSig false "exactString" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -628,11 +720,11 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false) (mem "closesDots" false) (mem "hasSlash" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authAppend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "anyList" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -712,8 +804,13 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DFunDef false "literalAuthority" ((PCon "PProduct" (PVar "schema")) (PVar "s")) (EApp (EVar "AConst") (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "s"))))
 (DFunDef false "literalAuthority" ((PVar "top") PWild) (EApp (EVar "authTop") (EVar "top")))
 (DTypeSig false "concatAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Authority"))))))))
-(DFunDef false "concatAuthority" ((PAs "top" (POr (PCon "PPrefix" PWild) (PCon "PPath" PWild) (PCon "PProgram" PWild) (PCon "PProduct" PWild))) (PVar "env") (PVar "lets") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PTuple (PVar "base") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "literalRun") (EVar "env")) (EVar "lets")) (EVar "a")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "mapOption") (EApp (EVar "authAppend") (EVar "run"))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "base")))))) (arm (PCon "None") () (EApp (EApp (EVar "mapOption") (EVar "authExtend")) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "a"))))))
+(DFunDef false "concatAuthority" ((PAs "top" (POr (PCon "PPrefix" PWild) (PCon "PPath" PWild) (PCon "PProgram" PWild) (PCon "PProduct" PWild))) (PVar "env") (PVar "lets") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PTuple (PVar "base") (PVar "run")) (EApp (EApp (EApp (EApp (EVar "literalRun") (EVar "env")) (EVar "lets")) (EVar "a")) (EVar "s"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "closesDots") (EVar "t")) (EVar "run")) (EVar "False")))) (EApp (EApp (EApp (EApp (EVar "visibleEnds") (EVar "EndTail")) (EVar "env")) (EVar "lets")) (EVar "base"))) (EApp (EVar "Some") (EApp (EVar "authTop") (EVar "top"))) (EApp (EApp (EVar "mapOption") (EApp (EVar "authAppend") (EVar "run"))) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "base"))))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "tails") (EApp (EApp (EApp (EApp (EVar "visibleEnds") (EVar "EndTail")) (EVar "env")) (EVar "lets")) (EVar "a"))) (DoLet false false (PVar "heads") (EApp (EApp (EApp (EApp (EVar "visibleEnds") (EVar "EndHead")) (EVar "env")) (EVar "lets")) (EVar "b"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "anyList") (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "closesDots") (EVar "t")) (EVar "h")) (EVar "True")))) (EVar "tails")))) (EVar "heads")) (EApp (EVar "Some") (EApp (EVar "authTop") (EVar "top"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "a"))) (ELam ((PVar "q")) (EApp (EVar "joinBranches") (EApp (EApp (EMethodRef "map") (ELam ((PVar "h")) (EApp (EVar "Some") (EApp (EVar "authExtend") (EApp (EApp (EVar "authAppend") (EVar "h")) (EVar "q")))))) (EVar "heads")))))))))))
 (DFunDef false "concatAuthority" (PWild PWild PWild PWild PWild) (EVar "None"))
+(DData Private "End" () ((variant "EndTail" (ConPos)) (variant "EndHead" (ConPos))) ())
+(DTypeSig false "visibleEnds" (TyFun (TyCon "End") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "visibleEnds" ((PVar "end") (PVar "env") (PVar "lets0") (PVar "e0")) (ELetGroup ((lgb "go" (clause (PWild PWild (PCon "ELit" (PCon "LString" (PVar "s")))) (EListLit (EVar "s"))) (clause ((PLit (LInt 0)) PWild PWild) (EListLit (ELit (LString "")))) (clause ((PVar "n") (PVar "lets") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild)) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EMatch (EVar "end") (arm (PCon "EndTail") () (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EIf (EApp (EVar "hasSlash") (EVar "s")) (EListLit (EVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (EVar "s")))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "a"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "b"))))) (arm (PCon "EndHead") () (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "a")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "s") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "b")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "a")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "n") (PVar "lets") (PCon "EApp" (PVar "f") (PVar "x"))) (EIf (EApp (EApp (EApp (EVar "displayHead") (EVar "env")) (EVar "lets")) (EVar "f")) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "lets")) (EVar "x")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "n") (PVar "lets") (PCon "EVar" (PVar "x"))) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "EVarAt" (PVar "x") PWild)) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "EDictAt" (PVar "x") PWild PWild)) (EApp (EApp (EApp (EVar "named") (EVar "n")) (EVar "lets")) (EVar "x"))) (clause ((PVar "n") (PVar "lets") (PCon "EIf" PWild (PVar "t") (PVar "f"))) (EApp (EVar "someEnds") (EBinOp "++" (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "t")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "f"))))) (clause ((PVar "n") (PVar "lets") (PCon "EMatch" PWild (PVar "arms"))) (EApp (EVar "someEnds") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "arm") (EVar "n")) (EVar "lets"))) (EVar "arms")))) (clause ((PVar "n") (PVar "lets") (PCon "ELet" PWild PWild (PCon "PVar" (PVar "x") PWild PWild) (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (ETuple (EVar "x") (EApp (EVar "ALet") (EVar "e1"))) (EVar "lets"))) (EVar "e2"))) (clause ((PVar "n") (PVar "lets") (PCon "ELet" PWild PWild (PVar "pat") PWild (PVar "e2"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shadowed") (EApp (EVar "patBoundNames") (EVar "pat"))) (EVar "lets"))) (EVar "e2"))) (clause ((PVar "n") (PVar "lets") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "collectBinds") (EVar "binds")) (EApp (EApp (EVar "shadowed") (EApp (EApp (EDictApp "flatMap") (EVar "letBindName")) (EVar "binds"))) (EVar "lets")))) (EVar "body"))) (clause ((PVar "n") (PVar "lets") (PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "block") (EVar "n")) (EVar "lets")) (EVar "stmts"))) (clause (PWild PWild (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "EApp" PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild))) (EListLit (ELit (LString ""))))) (lgb "named" (clause ((PVar "n") (PVar "lets") (PVar "x")) (EMatch (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets")) (arm (PCon "Some" (PTuple (PCon "ALet" (PVar "rhs")) (PVar "older"))) () (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "older")) (EVar "rhs"))) (arm PWild () (EListLit (ELit (LString ""))))))) (lgb "arm" (clause ((PVar "n") (PVar "lets") (PCon "Arm" (PVar "pat") (PVar "guards") (PVar "rhs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shadowed") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "guardBoundNames")) (EVar "guards")) (EApp (EVar "patBoundNames") (EVar "pat")))) (EVar "lets"))) (EVar "rhs")))) (lgb "block" (clause ((PVar "n") (PVar "lets") (PList (PCon "DoExpr" (PVar "e")))) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "lets")) (EVar "e"))) (clause ((PVar "n") (PVar "lets") (PCons (PVar "s") (PAs "rest" (PCons PWild PWild)))) (EApp (EApp (EApp (EVar "block") (EVar "n")) (EApp (EApp (EVar "stmtScope") (EVar "s")) (EVar "lets"))) (EVar "rest"))) (clause (PWild PWild PWild) (EListLit (ELit (LString "")))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 12))) (EVar "lets0")) (EVar "e0"))))
+(DTypeSig false "someEnds" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "someEnds" ((PVar "xs")) (EBlock (DoLet false false (PVar "ends") (EApp (EVar "sortUniqS") (EVar "xs"))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ends")) (ELit (LInt 4))) (EListLit (ELit (LString ""))) (EVar "ends")))))
 (DTypeSig false "literalRun" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyTuple (TyCon "Expr") (TyCon "String")))))))
 (DFunDef false "literalRun" ((PVar "env") (PVar "lets") (PVar "e0") (PVar "run0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "e")) (PVar "run")) (EApp (EApp (EVar "go") (EVar "e")) (EVar "run"))) (clause ((PAs "e" (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild)) (PVar "run")) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "b")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EVar "go") (EVar "a")) (EBinOp "++" (EVar "s") (EVar "run")))) (arm (PCon "None") () (ETuple (EVar "e") (EVar "run")))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "e") (PVar "run")) (ETuple (EVar "e") (EVar "run"))))) (EApp (EApp (EVar "go") (EVar "e0")) (EVar "run0"))))
 (DTypeSig false "exactString" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))))
