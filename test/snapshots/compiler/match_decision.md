@@ -1,5 +1,5 @@
 # META
-source_lines=210
+source_lines=277
 stages=DESUGAR,MARK
 # SOURCE
 -- A compiled match apart from the matrix its tree is made from
@@ -11,6 +11,8 @@ import frontend.ast.{
   noDeclLoc
 }
 import ir.core_ir.{CArm(..), CExpr(..), CTBranch(..), CTree(..), FailSite(..)}
+import ir.core_walk.{foldKids, guardBinders, patBinders}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.util.{listLen, reverseL}
 
 -- [t] with every miss leaf raising [site].
@@ -59,8 +61,8 @@ firstBranchFailSite ((CTBranch _ t) :: rest) = match treeFailSiteOpt t
 -- the arms after it.  A value reaches that arm when no earlier arm takes it, guards
 -- included, which is when the arms after the cut are to be tried, so the first arm
 -- that matches is the same one.  An engine emits an arm's body once however many
--- leaves select it, so the parts add up and are not multiplied.  The scrutinee is
--- evaluated once: a part reads it from variables.
+-- leaves select it (`sharedArms`), so the parts add up and are not multiplied.  The
+-- scrutinee is evaluated once: a part reads it from variables.
 
 -- The decision of [arms] over [scrut].  [within] is the tree of some arms when it
 -- takes no more than so many nodes, and [whole] is their tree whatever it takes.
@@ -212,10 +214,77 @@ export
 eraseByteGuard : Guard -> Guard
 eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
 eraseByteGuard g = g
+
+-- ── arms that several leaves select ─────────────────────────────────────────
+
+-- The arms, by index, whose body an emitter writes once and has each leaf branch to:
+-- those a candidate names, and those that more than one leaf selects and whose body is
+-- not small.  A copy at each leaf would multiply the body by its leaves, and a match
+-- inside it once more.
+export
+sharedArms : List CArm -> CTree -> OrdMap Unit
+sharedArms arms tree =
+  let leaves = leafCounts tree omEmpty
+  let note (acc, i) arm =
+    let next = match arm
+      CArmAlt _ _ owner => omInsert (intToString owner) () acc
+      CArm pat guards body =>
+        let count = optionOr 0 (omLookup (intToString i) leaves)
+        if count > 1
+          && isWorthSharing count body
+          && listLen (patBinders pat ++ flatMap guardBinders guards)
+            <= sharedBinderCap then
+          omInsert (intToString i) () acc
+        else
+          acc
+    (next, i + 1)
+  fst (fold note (omEmpty, 0) arms)
+
+-- How many leaves select each arm, by index.
+leafCounts : CTree -> OrdMap Int -> OrdMap Int
+leafCounts (CTFail _) acc = acc
+leafCounts (CTLeaf i) acc = countLeaf i acc
+leafCounts (CTGuard i t) acc = leafCounts t (countLeaf i acc)
+leafCounts (CTDrop t) acc = leafCounts t acc
+leafCounts (CTSwitch branches t) acc =
+  leafCounts
+    t
+    (fold (acc2 (CTBranch _ sub) => leafCounts sub acc2) acc branches)
+
+countLeaf : Int -> OrdMap Int -> OrdMap Int
+countLeaf i acc =
+  let key = intToString i
+  omInsert key (1 + optionOr 0 (omLookup key acc)) acc
+
+-- The most variables an arm shares its body under.  A leaf hands them all over, and a
+-- Wasm block has at most 1,000 results.
+sharedBinderCap : Int
+sharedBinderCap = 100
+
+-- Whether [count] copies of [body] take more than one copy and a branch from each
+-- leaf.  A body of a few nodes is no larger than the branch, and a call or a constant
+-- where it is needed runs a jump sooner.
+isWorthSharing : Int -> CExpr -> Bool
+isWorthSharing count body =
+  let nodes = sharedCopyNodes - nodesLeft sharedCopyNodes body
+  nodes >= sharedBodyNodes && nodes * (count - 1) >= sharedCopyNodes
+
+sharedBodyNodes : Int
+sharedBodyNodes = 8
+
+sharedCopyNodes : Int
+sharedCopyNodes = 32
+
+-- What is left of [budget] after one for each node of [e]; the walk stops at none.
+nodesLeft : Int -> CExpr -> Int
+nodesLeft budget e =
+  if budget <= 0 then 0 else foldKids nodesLeft (budget - 1) e
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "foldKids" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
 (DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
 (DFunDef false "withFailSite" ((PVar "site") (PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EVar "site")))
@@ -294,10 +363,32 @@ eraseByteGuard g = g
 (DTypeSig true "eraseByteGuard" (TyFun (TyCon "Guard") (TyCon "Guard")))
 (DFunDef false "eraseByteGuard" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "eraseBytePat") (EVar "p"))) (EVar "e")))
 (DFunDef false "eraseByteGuard" ((PVar "g")) (EVar "g"))
+(DTypeSig true "sharedArms" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "sharedArms" ((PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "leaves") (EApp (EApp (EVar "leafCounts") (EVar "tree")) (EVar "omEmpty"))) (DoLet false true (PVar "note") (ELam ((PTuple (PVar "acc") (PVar "i"))) (ELam ((PVar "arm")) (EBlock (DoLet false false (PVar "next") (EMatch (EVar "arm") (arm (PCon "CArmAlt" PWild PWild (PVar "owner")) () (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "owner"))) (ELit LUnit)) (EVar "acc"))) (arm (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) () (EBlock (DoLet false false (PVar "count") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "leaves")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "count") (ELit (LInt 1))) (EApp (EApp (EVar "isWorthSharing") (EVar "count")) (EVar "body"))) (EBinOp "<=" (EApp (EVar "listLen") (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EVar "flatMap") (EVar "guardBinders")) (EVar "guards")))) (EVar "sharedBinderCap"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (ELit LUnit)) (EVar "acc")) (EVar "acc"))))))) (DoExpr (ETuple (EVar "next") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EVar "fold") (EVar "note")) (ETuple (EVar "omEmpty") (ELit (LInt 0)))) (EVar "arms"))))))
+(DTypeSig false "leafCounts" (TyFun (TyCon "CTree") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
+(DFunDef false "leafCounts" ((PCon "CTFail" PWild) (PVar "acc")) (EVar "acc"))
+(DFunDef false "leafCounts" ((PCon "CTLeaf" (PVar "i")) (PVar "acc")) (EApp (EApp (EVar "countLeaf") (EVar "i")) (EVar "acc")))
+(DFunDef false "leafCounts" ((PCon "CTGuard" (PVar "i") (PVar "t")) (PVar "acc")) (EApp (EApp (EVar "leafCounts") (EVar "t")) (EApp (EApp (EVar "countLeaf") (EVar "i")) (EVar "acc"))))
+(DFunDef false "leafCounts" ((PCon "CTDrop" (PVar "t")) (PVar "acc")) (EApp (EApp (EVar "leafCounts") (EVar "t")) (EVar "acc")))
+(DFunDef false "leafCounts" ((PCon "CTSwitch" (PVar "branches") (PVar "t")) (PVar "acc")) (EApp (EApp (EVar "leafCounts") (EVar "t")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc2") (PCon "CTBranch" PWild (PVar "sub"))) (EApp (EApp (EVar "leafCounts") (EVar "sub")) (EVar "acc2")))) (EVar "acc")) (EVar "branches"))))
+(DTypeSig false "countLeaf" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
+(DFunDef false "countLeaf" ((PVar "i") (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "intToString") (EVar "i"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc")))))
+(DTypeSig false "sharedBinderCap" (TyCon "Int"))
+(DFunDef false "sharedBinderCap" () (ELit (LInt 100)))
+(DTypeSig false "isWorthSharing" (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "isWorthSharing" ((PVar "count") (PVar "body")) (EBlock (DoLet false false (PVar "nodes") (EBinOp "-" (EVar "sharedCopyNodes") (EApp (EApp (EVar "nodesLeft") (EVar "sharedCopyNodes")) (EVar "body")))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "nodes") (EVar "sharedBodyNodes")) (EBinOp ">=" (EBinOp "*" (EVar "nodes") (EBinOp "-" (EVar "count") (ELit (LInt 1)))) (EVar "sharedCopyNodes"))))))
+(DTypeSig false "sharedBodyNodes" (TyCon "Int"))
+(DFunDef false "sharedBodyNodes" () (ELit (LInt 8)))
+(DTypeSig false "sharedCopyNodes" (TyCon "Int"))
+(DFunDef false "sharedCopyNodes" () (ELit (LInt 32)))
+(DTypeSig false "nodesLeft" (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Int"))))
+(DFunDef false "nodesLeft" ((PVar "budget") (PVar "e")) (EIf (EBinOp "<=" (EVar "budget") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EApp (EVar "foldKids") (EVar "nodesLeft")) (EBinOp "-" (EVar "budget") (ELit (LInt 1)))) (EVar "e"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "foldKids" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
 (DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
 (DFunDef false "withFailSite" ((PVar "site") (PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EVar "site")))
@@ -376,3 +467,23 @@ eraseByteGuard g = g
 (DTypeSig true "eraseByteGuard" (TyFun (TyCon "Guard") (TyCon "Guard")))
 (DFunDef false "eraseByteGuard" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "eraseBytePat") (EVar "p"))) (EVar "e")))
 (DFunDef false "eraseByteGuard" ((PVar "g")) (EVar "g"))
+(DTypeSig true "sharedArms" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "sharedArms" ((PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "leaves") (EApp (EApp (EVar "leafCounts") (EVar "tree")) (EVar "omEmpty"))) (DoLet false true (PVar "note") (ELam ((PTuple (PVar "acc") (PVar "i"))) (ELam ((PVar "arm")) (EBlock (DoLet false false (PVar "next") (EMatch (EVar "arm") (arm (PCon "CArmAlt" PWild PWild (PVar "owner")) () (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "owner"))) (ELit LUnit)) (EVar "acc"))) (arm (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) () (EBlock (DoLet false false (PVar "count") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "leaves")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EDictApp "count") (ELit (LInt 1))) (EApp (EApp (EVar "isWorthSharing") (EDictApp "count")) (EVar "body"))) (EBinOp "<=" (EApp (EVar "listLen") (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EDictApp "flatMap") (EVar "guardBinders")) (EVar "guards")))) (EVar "sharedBinderCap"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (ELit LUnit)) (EVar "acc")) (EVar "acc"))))))) (DoExpr (ETuple (EVar "next") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EMethodRef "fold") (EVar "note")) (ETuple (EVar "omEmpty") (ELit (LInt 0)))) (EVar "arms"))))))
+(DTypeSig false "leafCounts" (TyFun (TyCon "CTree") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
+(DFunDef false "leafCounts" ((PCon "CTFail" PWild) (PVar "acc")) (EVar "acc"))
+(DFunDef false "leafCounts" ((PCon "CTLeaf" (PVar "i")) (PVar "acc")) (EApp (EApp (EVar "countLeaf") (EVar "i")) (EVar "acc")))
+(DFunDef false "leafCounts" ((PCon "CTGuard" (PVar "i") (PVar "t")) (PVar "acc")) (EApp (EApp (EVar "leafCounts") (EVar "t")) (EApp (EApp (EVar "countLeaf") (EVar "i")) (EVar "acc"))))
+(DFunDef false "leafCounts" ((PCon "CTDrop" (PVar "t")) (PVar "acc")) (EApp (EApp (EVar "leafCounts") (EVar "t")) (EVar "acc")))
+(DFunDef false "leafCounts" ((PCon "CTSwitch" (PVar "branches") (PVar "t")) (PVar "acc")) (EApp (EApp (EVar "leafCounts") (EVar "t")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc2") (PCon "CTBranch" PWild (PVar "sub"))) (EApp (EApp (EVar "leafCounts") (EMethodRef "sub")) (EVar "acc2")))) (EVar "acc")) (EVar "branches"))))
+(DTypeSig false "countLeaf" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
+(DFunDef false "countLeaf" ((PVar "i") (PVar "acc")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "intToString") (EVar "i"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc")))))
+(DTypeSig false "sharedBinderCap" (TyCon "Int"))
+(DFunDef false "sharedBinderCap" () (ELit (LInt 100)))
+(DTypeSig false "isWorthSharing" (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "isWorthSharing" ((PVar "count") (PVar "body")) (EBlock (DoLet false false (PVar "nodes") (EBinOp "-" (EVar "sharedCopyNodes") (EApp (EApp (EVar "nodesLeft") (EVar "sharedCopyNodes")) (EVar "body")))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "nodes") (EVar "sharedBodyNodes")) (EBinOp ">=" (EBinOp "*" (EVar "nodes") (EBinOp "-" (EDictApp "count") (ELit (LInt 1)))) (EVar "sharedCopyNodes"))))))
+(DTypeSig false "sharedBodyNodes" (TyCon "Int"))
+(DFunDef false "sharedBodyNodes" () (ELit (LInt 8)))
+(DTypeSig false "sharedCopyNodes" (TyCon "Int"))
+(DFunDef false "sharedCopyNodes" () (ELit (LInt 32)))
+(DTypeSig false "nodesLeft" (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Int"))))
+(DFunDef false "nodesLeft" ((PVar "budget") (PVar "e")) (EIf (EBinOp "<=" (EVar "budget") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EApp (EVar "foldKids") (EVar "nodesLeft")) (EBinOp "-" (EVar "budget") (ELit (LInt 1)))) (EVar "e"))))

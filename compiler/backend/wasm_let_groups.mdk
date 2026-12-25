@@ -1,0 +1,81 @@
+-- What the closures of a `where`/`let` group hold on the Wasm backend, decided for the
+-- whole group before any of it is emitted (`wasm_emit.bindLgFunctions`).
+
+import ir.core_ir.{CBind(..)}
+import ir.core_walk.{bindName}
+import ir.let_group.{byCycle}
+import list.{partition, reverse}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
+}
+import backend.trmc_analysis.{clauseArityOf}
+
+-- A name a closure's `$env` holds.  A [late] one is a function of the same cycle whose
+-- closure is built after this one, so its slot is filled once they all exist.
+public export data LgCapture = LgCapture { name : String, late : Bool }
+
+-- One function of a group.  Its body reads its [captures] from the `$env`, its own name
+-- when it [readsSelf], and the [constants], siblings whose closures are module globals,
+-- each with its arity.
+public export data LgMember = LgMember {
+  bind : CBind,
+  captures : List LgCapture,
+  readsSelf : Bool,
+  constants : List (String, Int),
+}
+
+-- The functions that reach one another, and whether their closures are constants.
+public export data LgCycle = LgCycle {
+  members : List LgMember,
+  constant : Bool,
+}
+
+-- The functions of a group in the order their closures are built.  Each comes with the
+-- names it reads, once each, and [isLocal] says which other names are locals where the
+-- group stands.
+export
+planLgCycles : (String -> Bool) -> List (CBind, List String) -> List LgCycle
+planLgCycles isLocal rows =
+  let arities =
+    omFromPairs (map ((b, _) => (bindName b, arityOf b)) rows) omEmpty
+  let step (done, constants) cycle =
+    let planned = planCycle isLocal arities constants cycle
+    let more =
+      if planned.constant then
+        omFromNames (map ((b, _) => bindName b) cycle) constants
+      else
+        constants
+    (planned :: done, more)
+  let (cycles, _) = fold step ([], omEmpty) (byCycle identity rows)
+  reverse cycles
+
+arityOf : CBind -> Int
+arityOf (CBind _ clauses _ _) = clauseArityOf clauses
+
+-- One cycle, given the arity of every function of the group and the names of the
+-- constant ones planned before it.
+planCycle : (String -> Bool) ->
+  OrdMap Int ->
+  OrdMap Unit ->
+  List (CBind, List String) ->
+  LgCycle
+planCycle isLocal arities constants cycle =
+  let inCycle = omFromNames (map ((b, _) => bindName b) cycle) omEmpty
+  let isHeld b x = x /= bindName b && (omHasKey x arities || isLocal x)
+  let held = map ((b, reads) => (b, reads, filter (isHeld b) reads)) cycle
+  let isConstant x = omHasKey x constants || omHasKey x inCycle
+  let constant = all ((_, _, names) => all isConstant names) held
+  let inGlobal x = constant || omHasKey x constants
+  let member (built, done) (b, reads, names) =
+    let (global, own) = partition inGlobal names
+    let late x = omHasKey x inCycle && not (omHasKey x built)
+    let planned = LgMember {
+      bind = b,
+      captures = map (x => LgCapture { name = x, late = late x }) own,
+      readsSelf = elem (bindName b) reads,
+      constants =
+        filterMap (x => map (arity => (x, arity)) (omLookup x arities)) global,
+    }
+    (omInsert (bindName b) () built, planned :: done)
+  let (_, planned) = fold member (omEmpty, []) held
+  LgCycle { members = reverse planned, constant = constant }

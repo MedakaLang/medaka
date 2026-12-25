@@ -249,7 +249,7 @@ inlang-types:
 ## The unit-rows codec and binder renumbering; no entry imports the module or
 ## its sibling.
 inlang-ir-core-tests:
-	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk compiler/ir/core_codec_test.mdk compiler/ir/unit_rows_test.mdk compiler/ir/core_locs_test.mdk
+	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/match_decision_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk compiler/ir/core_codec_test.mdk compiler/ir/unit_rows_test.mdk compiler/ir/core_locs_test.mdk
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:
@@ -411,9 +411,12 @@ inlang-backend-global-plan-test:
 ## String-literal segments of wasm_emit.mdk: one `(data $strseg_N)` per distinct
 ## payload, shared by every site that spells the same bytes.
 ##
+## The plan of a group of local functions (backend/wasm_let_groups.mdk), and the
+## size of the emitted text of groups, matches and conditions, linear in each.
+##
 ## The edge loader text of wasm_loader.mdk; no entry imports the sibling.
 inlang-backend-wasm-emit-tests:
-	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
+	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_emit_size_test.mdk compiler/backend/wasm_let_groups_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
 
 ## The Wasm physical-identity registry (backend/wasm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.

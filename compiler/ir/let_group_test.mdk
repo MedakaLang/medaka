@@ -4,7 +4,8 @@ import ir.core_ir_eval.{cevalMainOf}
 import ir.core_ir_lower.{lowerTypedProgramWith}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_unfold_test.{elaboratedWith}
-import ir.let_group.{nestLetGroup}
+import ir.core_walk.{bindName}
+import ir.let_group.{byCycle, nestLetGroup}
 import support.util.{setRefName}
 import test.{Expectation, expectAll, expectEqual}
 import types.extern_source.{runtimeExternSymbol}
@@ -141,3 +142,20 @@ f x = helper 3
     b = Box helper
 main = f 7
 """)
+
+-- The cycles of a group given as its functions with the names each reads.
+cyclesOf : List (String, List String) -> List (List String)
+cyclesOf rows =
+  map
+    (map ((b, _) => bindName b))
+    (byCycle (reads => reads) (map ((x, reads) => (fn x body, reads)) rows))
+
+test "a cycle comes after the ones it reads and keeps the order of the group" =
+  expectEqual
+    [["d"], ["b", "c"], ["a"]]
+    (cyclesOf [
+      ("a", ["b", "x"]),
+      ("b", ["c"]),
+      ("c", ["d", "b"]),
+      ("d", ["d"]),
+    ])

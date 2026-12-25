@@ -22,6 +22,7 @@ import backend.llvm_symbol_names as LN
 import ir.core_locs.{mapEntryLocs}
 import support.symbol_encoding.{encodeComponent, encodePair, hashName}
 import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
+import ir.match_decision.{sharedArms}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -10151,16 +10152,17 @@ emitGuardedArm e env roots arms occs pat guards body share fail slot endL ftL rt
   emit e (failL ++ ":")
   emitTree e env roots arms occs slot endL ftL rty fail
 
--- ── or-pattern arms: one shared body block ─────────────────────────────────
--- An or-pattern arm reaches the tree as several candidate arms (`CArm` then
--- `CArmAlt`s naming it), each with leaves of its own.  A leaf of a candidate
--- binds its own variables, then branches to the arm's one join block through an
--- edge block of its own; the join block takes each variable as a `phi` over
--- those edges and emits the body once.  The join blocks are emitted after the
--- whole tree, when every edge is known.  A tree with no candidate arm keeps no
--- scope, so its IR does not change.
+-- ── one body block for an arm of several leaves ────────────────────────────
+-- Several leaves can select one arm: an or-pattern arm reaches the tree as several
+-- candidate arms (`CArm` then `CArmAlt`s naming it), and an arm with a wildcard over
+-- a column an earlier arm tests has a leaf under each head of it.  A leaf of a
+-- shared arm (`sharedArms`) binds its own variables, then branches to the arm's one
+-- join block through an edge block of its own; the join block takes each variable as
+-- a `phi` over those edges and emits the body once.  The join blocks are emitted
+-- after the whole tree, when every edge is known.  A tree with no shared arm keeps
+-- no scope.
 data OrScope = OrScope {
-  -- the arms some candidate shares the body of
+  -- the arms whose body is shared
   osOwners : OrdMap Unit,
   -- the join blocks opened so far, in the order they opened
   osJoins : List OrJoin,
@@ -10212,7 +10214,7 @@ emitTreeShared : Emit ->
   Unit
 emitTreeShared e env roots arms occs slot endL ftL rty tree =
   let saved = !e.orScope
-  let owners = altOwners arms omEmpty
+  let owners = sharedArms arms tree
   let scope = OrScope { osOwners = owners, osJoins = [] }
   e.orScope := if omSize owners == 0 then None else Some scope
   emitTree e env roots arms occs slot endL ftL rty tree
@@ -10221,12 +10223,6 @@ emitTreeShared e env roots arms occs slot endL ftL rty tree =
     None => []
   e.orScope := saved
   each (emitOrJoin e slot endL rty) joins
-
-altOwners : List CArm -> OrdMap Unit -> OrdMap Unit
-altOwners [] acc = acc
-altOwners ((CArmAlt _ _ owner) :: rest) acc =
-  altOwners rest (omInsert (intToString owner) () acc)
-altOwners (_ :: rest) acc = altOwners rest acc
 
 -- A shared arm's leaf: [env2] is the tree's [env] with the candidate's
 -- variables bound.  Branch to the owner's join block through a fresh edge block.

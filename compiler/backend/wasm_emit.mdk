@@ -24,7 +24,12 @@ import backend.wasm_demand as WD
 import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
-import ir.core_walk.{armChildren, guardBinders, patBinders}
+import ir.core_walk.{armChildren, bindName, guardBinders, patBinders}
+import ir.let_group.{isValue}
+import ir.match_decision.{sharedArms}
+import backend.wasm_let_groups.{
+  LgCapture(..), LgCycle(..), LgMember(..), planLgCycles
+}
 -- ── Value initialisation ────────────────────────────────────────────
 -- Strict: one `$f.init.<module>` per module with a value stores that module's values
 -- in `GlobalInitPlan.moduleOrder`; the module's `start` function calls them in module
@@ -266,7 +271,7 @@ import ir.core_ir.{
   siteSentinelName,
   ifaceWordOfKey,
 }
-import list.{range, replicate, get, zip}
+import list.{get, indexed, partition, range, replicate, zip}
 import map.{values}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
@@ -1589,10 +1594,9 @@ symbolDefectsW emit =
 -- is also reachable through ordinary code paths.
 --
 -- SOUND because a `$clos` struct is never mutated after construction on any path: its
--- three fields are IMMUTABLE in the type (`$clos` declares no `mut` field), so unlike
--- LLVM there is not even a back-patch to reason about.  The knot for a mutually- or
--- self-recursive let-group is tied by RECONSTRUCTION inside each lifted member's
--- prologue (`emitLgLifted`'s `memberRebuilds`), which this does not touch.
+-- three fields are IMMUTABLE in the type (`$clos` declares no `mut` field).  Filling the
+-- slots of a let-group's cycle writes an `$env` array, and only the array of a closure
+-- built at that use site (`installLgCycle`): a hoisted one has an empty array.
 --
 -- Deduped by initializer TEXT: two references to the same capture-free closure share
 -- one global.  That is observationally safe here for the same reason it is in LLVM —
@@ -8672,22 +8676,16 @@ emitDecisionTail prog env arity scrut arms tree =
   let st = emitRefExpr prog env 0 scrut
   let scrutL = scratchLocal 0
   let occ0 = ["local.get $" ++ scrutL]
-  let shared = orArms "$ort" arms
+  let shared = orArms "$ort" arms tree
   let progT = progWithOrBlocks shared prog
   let treeCode = emitTreeTail progT env arity 1 occ0 [occ0] arms tree
   st
     ++ ["local.set $" ++ scrutL]
-    ++ fold (inner a => orBlockTail prog env arity a inner) treeCode shared
-
--- A tail tree's code wrapped in the block of the shared arm [a], the arm's body
--- after the block.  Every path out of the tree but a candidate's branch returns
--- or branches further out, so nothing falls into the body.
-orBlockTail : Prog -> Env -> Int -> OrArm -> List String -> List String
-orBlockTail prog env arity a inner =
-  orBlockOpen a
-    ++ indent (inner ++ ["unreachable"])
-    ++ orBlockClose a
-    ++ emitRefTail prog (orBodyEnv env a) arity a.oaBody
+    ++ withOrBodies
+      ["unreachable"]
+      (a => emitRefTail prog (orBodyEnv env a) arity a.oaBody)
+      treeCode
+      shared
 
 -- the decision tree, with arm LEAVES emitted in tail position.  Structurally mirrors
 -- emitTreeRef but: leaves → emitRefTail (return_call / value+return), and switches do
@@ -8821,10 +8819,8 @@ emitConSwitchTail prog env arity d root foc rest arms branches dft =
       d
       nOrd
 
--- the br_table tower in tail position: no `$swd` result block — each ordinal slot's
--- body tail-emits its arm (return_call / return), and the default subtree follows the
--- innermost `end`.  The table targets `$sw<sd>_k` slots; the default slot is the last
--- `end`'s fall-through into the default subtree.
+-- the tower of `emitConSwitchRef` in tail position: each slot's body tail-emits its
+-- arm (return_call / return), and the default subtree follows the outermost `end`.
 emitBrTableTowerTail : Prog ->
   Env ->
   Int ->
@@ -8840,86 +8836,16 @@ emitBrTableTowerTail : Prog ->
   Int ->
   List String
 emitBrTableTowerTail prog env arity d root svRead rest arms branches dft ty sd nOrd =
-  let labels = map (labelBranch WN.WSwitchTail sd) (range 0 nOrd)
-  let dftLabel = labelName WN.WSwitchTail sd
-  let tableInstr = "br_table \{joinWith " " labels} \{dftLabel}"
-  let opens =
-    ["block " ++ dftLabel]
-      ++ map (k => "block " ++ labelBranch WN.WSwitchTail sd k) (range 0 nOrd)
-  let pick = discrimReadOf prog svRead ty ++ [tableInstr]
-  opens
-    ++ pick
-    ++ towerBodiesTail
-      prog
-      env
-      arity
-      d
-      root
-      svRead
-      rest
-      arms
-      branches
-      dft
-      ty
-      sd
-      (nOrd - 1)
-
-towerBodiesTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
-  CTree ->
-  String ->
-  Int ->
-  Int ->
-  List String
-towerBodiesTail prog env arity d root sr rest arms brs dft ty sd k0 = go k0
-  where
-    go k =
-      if k < 0 then
-        ["end"] ++ emitTreeTail prog env arity d root rest arms dft
-      else
-        ["end"]
-          ++ emitOrdinalSlotTail prog env arity d root sr rest arms brs ty sd k
-          ++ go (k - 1)
-
-emitOrdinalSlotTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
-  String ->
-  Int ->
-  Int ->
-  List String
-emitOrdinalSlotTail prog env arity d root svRead rest arms branches _ty sd k =
-  match branchForOrdinal branches k
-    Some (CTBranch h sub) =>
-      -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
-      -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
-      -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
-      let cs = headCtorStructName prog h
-      let a = snd (conHeadInfoUnsafe prog h)
-      let fieldOccs =
-        map
-          (i =>
-            svRead
-              ++ [
-                "ref.cast (ref $" ++ typeNameW prog cs ++ ")",
-                "struct.get $\{typeNameW prog cs} \{intToString (i + 1)}",
-              ])
-          (range 0 a)
-      emitTreeTail prog env arity d root (fieldOccs ++ rest) arms sub
-    None => ["br " ++ labelName WN.WSwitchTail sd]
+  let slots = conSwitchSlots branches nOrd
+  let slotBody (_, CTBranch h sub) =
+    let fields = switchFieldOccs prog svRead h
+    emitTreeTail prog env arity d root (fields ++ rest) arms sub
+  match conSwitchOpen prog WN.WSwitchTail svRead ty sd nOrd slots
+    None => flatMap slotBody slots
+    Some open =>
+      open
+        ++ conSwitchBodies (map slotBody slots)
+        ++ emitTreeTail prog env arity d root rest arms dft
 
 -- `idt` (trailing) is the chain's own INDENT depth — see emitLitSwitchRef (#381).
 emitLitSwitchTail : Prog ->
@@ -9133,44 +9059,29 @@ argLoadPosition i = [
 ]
 
 -- ── W9: CLetGroup (where / local letrec functions) ───────────────────────────
--- A `where`/`let`-group of (possibly mutually-recursive, multi-clause) LOCAL
--- functions, lambda-lifted to top-level functions.  Strategy (the wasm peer of
--- llvm_emit.emitKnotRun):
---   * groupCaps = the free vars across ALL bindings' clause bodies, minus every
---     binding's own params and minus the group's own names, kept to those visible
---     in the enclosing env.  This single capture set is shared by every member.
---   * each binding `name` is lifted to `$mdk_lgN_<name>` whose $env carries
---     groupCaps.  Its prologue (a) loads groupCaps from $env, (b) REBUILDS every
---     group member's closure (ref.func + arity + an $argarr of groupCaps) into a
---     local — so a member body referencing itself or a sibling resolves to a fresh
---     closure with the same captures (the knot is tied by reconstruction, no cyclic
---     heap value needed), (c) loads its own params from $args, then emits the
---     clause chain.
---   * the USE site (the group body) rebuilds the same closures into locals from the
---     enclosing env, then emits the body — so the body sees each group name bound.
--- A zero-binding group is just its body.
+-- The LOCAL functions of a `where`/`let` group, lambda-lifted to top-level functions
+-- `$mdk_lg<gid>_<name>`.  `backend/wasm_let_groups.mdk` decides what each closure holds:
+--   * a member's `$env` holds what the member itself reads, siblings included, never
+--     what another member reads, so a group's text grows with its references;
+--   * the members install one reference cycle at a time, a cycle after those it reads.
+--     A sibling of an earlier cycle is an ordinary captured value.  One of the same
+--     cycle that has no closure yet leaves a null slot in the `$env`, which is filled
+--     once the cycle's closures all exist (`$argarr` is mutable, `$clos` is not);
+--   * a member that reads itself takes the closure it was called through;
+--   * a cycle that captures nothing but constant closures is constant too: each member
+--     is one hoisted module global (`wConstClos`), and a sibling that reads it loads the
+--     global in its own prologue.
 --
--- P1 — a NULLARY VALUE binding (`base = 10`, i.e. `CBind n [CClause [] rhs]`) is NOT a
--- local function and must NOT be lifted.  Lifting every member of the group
--- uniformly binds `base` in `where base = 10 …` to an arity-0 CLOSURE that is never
--- forced, and a sibling's `x + base` then runs $mdk_unbox_int over a `$clos` → the module
--- validates and traps `illegal cast` at instantiate (test/llvm_fixtures/where_sibling_ref).
--- llvm_emit's emitLetGroup has always had the dedicated nullary-value arm; ref-mode
--- didn't.  Fix: evaluate a value binding's rhs at the use site into its local, and hand
--- the value to the lifted members as an ordinary CAPTURE (it joins groupCaps, so each
--- member loads it from $env exactly like any enclosing free var).  Values are computed
--- before the closures because the closures capture them, so a value that names a sibling
--- function cannot be tied here and is refused; `ir/let_group.mdk` puts such a value in a
--- group inside the function's, so the lowering produces none.
--- #314: a block-statement function-`let` (`let go i = … go …`) — a single
--- self-recursive LOCAL function that the CBlock emitters (emitBlockTail /
--- emitBlockRef) would otherwise lower as a plain `CLam` capture, leaving the
--- self-call `go` unbound in the lifted body (build-fail; eval worked because it
--- binds the name first).  Reuse the W9 letgroup machinery for a ONE-member group:
--- lift `$mdk_lgN_go` (its prologue rebuilds `go`'s own closure into a local, so the
--- self-call resolves), then at the use site rebuild `go`'s closure into local `$go`.
--- Returns the use-site rebuild instrs; the caller binds `go` (`envBind`) for the rest
--- of the block.  Peer of the native emitter's `emitRecLam` route in emitBlock.
+-- A nullary VALUE binding (`base = 10`, i.e. `CBind n [CClause [] rhs]`) is not a local
+-- function: lifted, it would be an arity-0 closure nothing forces.  Its rhs is evaluated
+-- at the use site into its local, before the closures that may capture it.  A value that
+-- names a sibling function cannot be tied here and is refused; `ir/let_group.mdk` puts
+-- such a value in a group inside the function's, so the lowering produces none.
+
+-- #314: a block-statement function-`let` (`let go i = … go …`) is a group of one
+-- function.  Returns the instructions that bind `go`'s local; the caller binds `go`
+-- (`envBind`) for the rest of the block.  Peer of the native emitter's `emitRecLam`
+-- route in emitBlock.
 emitSelfRecLocalBind : Prog ->
   Env ->
   String ->
@@ -9180,17 +9091,7 @@ emitSelfRecLocalBind : Prog ->
   List String
 emitSelfRecLocalBind prog env x bid pats body =
   let gid = freshLamId (progEmit prog)
-  let bind = CBind x [CClause pats body] noDeclLoc bid
-  let groupCaps =
-    filterList
-      (c => envHas c env)
-      (dedupKeep (filterList (notIn [x]) (freeVarsOfBind bind)))
-  let groupEnv = envBind x bid (envRestrict groupCaps env)
-  emitLgLifted prog gid [x] groupCaps groupEnv [bind] bind
-  -- one-member group: `useSiteRebuilds`'s later-sibling guard is vacuous here, so a
-  -- capture-free `go` reaches the hoisted-global branch.  Self-reference is not a
-  -- forward reference — the knot is tied inside the lifted prologue, not here.
-  useSiteRebuilds prog gid groupCaps [bind]
+  bindLgFunctions prog env gid [CBind x [CClause pats body] noDeclLoc bid]
 
 -- A let-group: its members, then `body` emitted by `emitBody` with every member
 -- bound (the let-group contract).
@@ -9203,94 +9104,83 @@ emitLetGroupWith : Prog ->
   List String
 emitLetGroupWith prog env d emitBody binds body =
   let gid = freshLamId (progEmit prog)
-  let valBinds = filterList isLgValBind binds
-  let fnBinds = filterList (b => not (isLgValBind b)) binds
-  let valNames = map lgBindName valBinds
-  let names = map lgBindName fnBinds
-  let allParams = flatMap lgBindParams fnBinds
-  let valFree = dedupKeep (flatMap freeVarsOfBind valBinds)
-  if anyOfList names valFree then
+  let (valBinds, fnBinds) = partition isValue binds
+  let names = omFromNames (map bindName fnBinds) omEmpty
+  if anyList (x => omHasKey x names) (flatMap freeVarsOfBind valBinds) then
     gapLP
       prog
       "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"
   else
-    let freeCaps =
-      filterList
-        (c => envHas c env)
-        (dedupKeep
-          (filterList
-            (notIn (names ++ valNames ++ allParams))
-            (flatMap freeVarsOfBind binds)))
-    -- the group's value bindings are shared by every member, so they ride along as caps.
-    let groupCaps = freeCaps ++ valNames
-    -- emit each lifted top-level fn (drained into the module like other lifted lams).
-    let groupEnv = envBindGroups binds (envRestrict freeCaps env)
-    forEachU
-      (b => emitLgLifted prog gid names groupCaps groupEnv fnBinds b)
-      fnBinds
-    -- at the use site: compute the value bindings into their locals (each visible to the
-    -- next), rebuild every FUNCTION member's closure, then emit the body with all bound.
     let valInit = emitLgValBinds prog env d valBinds
-    let rebuilds = useSiteRebuilds prog gid groupCaps fnBinds
-    valInit ++ rebuilds ++ emitBody (envBindGroups binds env) body
+    let fnInit = bindLgFunctions prog (envBindGroups valBinds env) gid fnBinds
+    valInit ++ fnInit ++ emitBody (envBindGroups binds env) body
 
--- S-4: the USE-SITE closure rebuilds for a let-group.  A member whose group capture
--- set is EMPTY and which does not FORWARD-reference a later sibling builds a `$clos`
--- out of nothing but constants, so it reads one hoisted module global (wConstClos)
--- instead of rebuilding the struct on every entry to the enclosing function.
---
--- The forward-reference guard is the direct analogue of the LLVM emitter's routing
--- (`emitLetGroup` sends a binding that reads a later one to `emitLetGroupKnot`, and only the
--- non-forward-referencing arm reaches the `emitGroupBind` hoist).  Self-recursion is
--- NOT a forward reference and stays eligible — the capture-free `where go … = … go …`
--- worker is exactly the shape this is for.  On THIS backend the guard is conservative
--- rather than load-bearing: `groupCaps` never contains a sibling's name (siblings are
--- subtracted when it is computed) and every `$clos` field is immutable, so the wasm
--- knot is tied by RECONSTRUCTION inside `emitLgLifted`'s prologue — which this never
--- touches — and not by patching the use-site struct.
-useSiteRebuilds : Prog -> Int -> List String -> List CBind -> List String
-useSiteRebuilds prog gid groupCaps xs0 = go xs0
-  where
-    go [] = []
-    go (b :: rest) =
-      let laterNames = map lgBindName rest
-      let hoistable =
-        listLen groupCaps == 0 && not (anyOfList laterNames (freeVarsOfBind b))
-      let here =
-        if hoistable then
-          constLgClosure prog gid b
-        else
-          rebuildLgClosure prog gid groupCaps b
-      here ++ go rest
+-- Lift the functions of group [gid] and bind each one's closure to its local.
+bindLgFunctions : Prog -> Env -> Int -> List CBind -> List String
+bindLgFunctions prog env gid binds =
+  let cycles =
+    planLgCycles
+      (x => envHas x env)
+      (map (b => (b, dedupKeep (freeVarsOfBind b))) binds)
+  let bound = envBindGroups binds env
+  forEachU
+    (cycle => forEachU (emitLgLifted prog gid bound) cycle.members)
+    cycles
+  flatMap (installLgCycle prog gid) cycles
 
--- S-4 (prologue half): the member-closure rebuilds a LIFTED member runs on every
--- entry, including a tail self-call's re-entry.  Its hoist condition is weaker than
--- the use site's: this materializes the group's ENTIRE member set before any body
--- line runs, so there is no later sibling to forward-reference — a member naming any
--- other member finds it in a local whichever order the rebuilds emitted in.  What is
--- left is the condition that makes a `$clos` constant at all, an empty `groupCaps`,
--- which is a property of the GROUP — so the group hoists whole or not at all.
-liftedMemberRebuilds : Prog -> Int -> List String -> List CBind -> List String
-liftedMemberRebuilds prog gid groupCaps binds =
-  if listLen groupCaps == 0 then
-    flatMap (b => constLgClosure prog gid b) binds
+-- Build the closures of one cycle, each into its member's local.
+installLgCycle : Prog -> Int -> LgCycle -> List String
+installLgCycle prog gid cycle =
+  if cycle.constant then
+    flatMap
+      (m => constLgClosure prog gid (bindName m.bind) (lgArity m))
+      cycle.members
   else
-    flatMap (b => rebuildLgClosure prog gid groupCaps b) binds
+    flatMap (buildLgClosure prog gid) cycle.members
+      ++ flatMap fillLgSlots cycle.members
 
--- the hoisted-global form of rebuildLgClosure: same lifted code function, same arity,
--- an empty env — read from one module global and stored into the member's local.
-constLgClosure : Prog -> Int -> CBind -> List String
-constLgClosure prog gid (CBind name clauses _ _) =
-  wConstClos
-      prog
-      ("$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid))
-      (clauseArityOf clauses)
-    ++ ["local.set $" ++ gname name]
+-- a constant member's closure, read from its global into the member's local
+constLgClosure : Prog -> Int -> String -> Int -> List String
+constLgClosure prog gid name arity =
+  wConstClos prog (lgSymbol gid name) arity ++ ["local.set $" ++ gname name]
 
--- P1: a CLetGroup member that is a nullary VALUE binding, not a local function.
-isLgValBind : CBind -> Bool
-isLgValBind (CBind _ [CClause [] _] _ _) = True
-isLgValBind _ = False
+-- one member's closure, a null in each slot whose sibling has no closure yet
+buildLgClosure : Prog -> Int -> LgMember -> List String
+buildLgClosure prog gid m =
+  let name = bindName m.bind
+  [
+      refFuncW prog (lgSymbol gid name),
+      "i32.const " ++ intToString (lgArity m),
+    ]
+    ++ map
+      (c => if c.late then "ref.null eq" else "local.get $" ++ gname c.name)
+      m.captures
+    ++ [
+      "array.new_fixed $argarr " ++ intToString (listLen m.captures),
+      "struct.new $clos",
+      "local.set $" ++ gname name,
+    ]
+
+-- the null slots of [m]'s closure, filled now that every sibling has one
+fillLgSlots : LgMember -> List String
+fillLgSlots m =
+  flatMap
+    ((i, c) =>
+      if c.late then
+        [
+          "local.get $" ++ gname (bindName m.bind),
+          "ref.cast (ref $clos)",
+          "struct.get $clos $env",
+          "i32.const " ++ intToString i,
+          "local.get $" ++ gname c.name,
+          "array.set $argarr",
+        ]
+      else
+        [])
+    (indexed m.captures)
+
+lgSymbol : Int -> String -> String
+lgSymbol gid name = "$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid)
 
 -- P1: evaluate each value binding's rhs into its local, threading the bound names
 -- through the env so a later value binding can reference an earlier one.
@@ -9304,56 +9194,57 @@ emitLgValBinds prog env0 d xs0 = go env0 xs0
         ++ go (envBind name bid env) rest
     go env (_ :: rest) = go env rest
 
--- P1: does any name in `xs` occur in `ys`?
-anyOfList : List String -> List String -> Bool
-anyOfList xs ys = anyList (x => contains x ys) xs
-
--- params of a CLetGroup binding (the first clause's pattern arity → synthetic names).
-lgBindParams : CBind -> List String
-lgBindParams (CBind _ clauses _ _) = synthParams (clauseArityOf clauses)
-
--- the lifted member function `$mdk_lg<gid>_<name>`: $env = groupCaps; prologue loads
--- caps, rebuilds every member closure into its local, loads own params, emits clauses.
-emitLgLifted : Prog ->
-  Int ->
-  List String ->
-  List String ->
-  Env ->
-  List CBind ->
-  CBind ->
-  Unit
-emitLgLifted prog gid names groupCaps groupEnv binds (CBind name clauses bindLoc _) =
+-- the lifted member function: `$env` = the member's captures.  The prologue loads them,
+-- takes the member's own closure and the constant siblings it reads, loads its params,
+-- then emits the clauses.
+emitLgLifted : Prog -> Int -> Env -> LgMember -> Unit
+emitLgLifted prog gid groupEnv m =
+  let (CBind name clauses bindLoc _) = m.bind
   let memberProg =
     progForBinding
       ("lg:" ++ name)
       bindLoc
       (sitePackedW (progEmit prog) bindLoc)
       prog
-  let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid)
+  let lamName = lgSymbol gid name
   noteFuncRef prog lamName
-  let arity = clauseArityOf clauses
-  -- synthetic names: this member also declares its group captures and sibling
-  -- names as locals, so a source-named param could collide with either.
+  let arity = lgArity m
+  let captured = map (c => c.name) m.captures
+  let siblings = (if m.readsSelf then [name] else []) ++ map fst m.constants
+  -- synthetic names: this member also declares its captures and sibling names as
+  -- locals, so a source-named param could collide with either.
   let params = synthWParams arity
-  let capPrologue = flatMap capLoadAt (zipIdx groupCaps 0)
-  let memberRebuilds = liftedMemberRebuilds prog gid groupCaps binds
+  let capPrologue = flatMap capLoadAt (zipIdx captured 0)
+  let selfPrologue =
+    if m.readsSelf then
+      [
+        "local.get \{syntheticLocalName WN.WSelfClosure 0}",
+        "local.set $" ++ gname name,
+      ]
+    else
+      []
+  let constPrologue =
+    flatMap ((x, xArity) => constLgClosure prog gid x xArity) m.constants
   let argPrologue = flatMap argLoadPosition (range 0 arity)
   -- a lifted letgroup member is an independent function: clear any live TMC /
   -- dispatch-group context so its body doesn't leak `$__tmc_*`/`$tmcloop` references
   -- (see emitLamDefine — same hazard when lifted under a live trmc context).
   let bodyLines =
-    emitClausesRefEnv memberProg groupEnv name params arity clauses
-  let memberLocals = names
+    emitClausesRefEnv
+      memberProg
+      (envRestrict (captured ++ siblings) groupEnv)
+      name
+      params
+      arity
+      clauses
   let bodyLocals =
-    filterList
-      (notIn (groupCaps ++ memberLocals))
-      (dedupKeep (clauseLocals clauses))
+    filterList (notIn (captured ++ siblings)) (dedupKeep (clauseLocals clauses))
   let scratch = scratchLocals (clausesMaxDepth clauses)
   let localLines =
     ["(local \{syntheticLocalName WN.WSelfClosure 0} (ref $clos))"]
-      ++ map (n => "(local $" ++ gname n ++ " (ref eq))") memberLocals
+      ++ map (n => "(local $" ++ gname n ++ " (ref eq))") siblings
       ++ map wParamLocal params
-      ++ map localDeclRef (groupCaps ++ bodyLocals)
+      ++ map localDeclRef (captured ++ bodyLocals)
       ++ map syntheticDecl scratch
       ++ [guardDecl]
       ++ w7LocalDecls memberProg (clausesMaxDepth clauses)
@@ -9368,36 +9259,28 @@ emitLgLifted prog gid names groupCaps groupEnv binds (CBind name clauses bindLoc
       ]
       ++ map ("  " ++ _) localLines
       ++ indent
-        (setup ++ capPrologue ++ memberRebuilds ++ argPrologue ++ bodyLines)
+        (setup
+          ++ capPrologue
+          ++ selfPrologue
+          ++ constPrologue
+          ++ argPrologue
+          ++ bodyLines)
       ++ ["  )"]
   addLifted prog lamName codeShapeW def
 
--- rebuild ONE member's closure value (ref.func + arity + $argarr of groupCaps) and
--- bind it to its local `$<name>`.  Used BOTH at the use site and inside each lifted
--- member's prologue; groupCaps must be bound as locals in either context.
-rebuildLgClosure : Prog -> Int -> List String -> CBind -> List String
-rebuildLgClosure prog gid groupCaps (CBind name clauses _ _) =
-  let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid)
-  let arity = clauseArityOf clauses
-  let capInstrs = flatMap (c => ["local.get $" ++ gname c]) groupCaps
-  [refFuncW prog lamName, "i32.const " ++ intToString arity]
-    ++ capInstrs
-    ++ [
-      "array.new_fixed $argarr " ++ intToString (listLen groupCaps),
-      "struct.new $clos",
-      "local.set $" ++ gname name,
-    ]
+lgArity : LgMember -> Int
+lgArity m = clauseArityOf (lgClauses m.bind)
+
+lgClauses : CBind -> List CClause
+lgClauses (CBind _ clauses _ _) = clauses
 
 zipIdx : List String -> Int -> List (String, Int)
 zipIdx [] _ = []
 zipIdx (x :: xs) i = (x, i) :: zipIdx xs (i + 1)
 
-lgBindName : CBind -> String
-lgBindName (CBind n _ _ _) = n
-
 -- the names the clauses of a let-group binding read and do not bind
 freeVarsOfBind : CBind -> List String
-freeVarsOfBind (CBind _ clauses _ _) = freeVarsClauses omEmpty clauses
+freeVarsOfBind b = freeVarsClauses omEmpty (lgClauses b)
 
 -- ── ADT construction (§3.4) ──────────────────────────────────────────────────
 -- A NULLARY ctor → an `i31ref` carrying its PER-TYPE dense ordinal (the same value
@@ -9755,10 +9638,10 @@ emitDecisionRef prog env d scrut arms tree =
     ++ indent (emitTreeShared prog env (d + 1) decLabel occ0 arms tree)
     ++ ["end"]
 
--- The tree, wrapped in one block per arm an or-pattern candidate shares the body
--- of.  A candidate's leaf binds the arm's variables and branches out of the
--- arm's block, and the body follows the block's `end`, emitted once.  A tree
--- with no candidate arm is emitted unwrapped.
+-- The tree, wrapped in one block per arm whose body several leaves share.  Such a
+-- leaf binds the arm's variables and branches out of the arm's block, and the body
+-- follows the block's `end`, emitted once.  A tree with no shared arm is emitted
+-- unwrapped.
 emitTreeShared : Prog ->
   Env ->
   Int ->
@@ -9768,28 +9651,31 @@ emitTreeShared : Prog ->
   CTree ->
   List String
 emitTreeShared prog env d decLabel occ0 arms tree =
-  let shared = orArms ("$or" ++ intToString d) arms
+  let shared = orArms ("$or" ++ intToString d) arms tree
   let progT = progWithOrBlocks shared prog
   let treeCode = emitTreeRef progT env d decLabel occ0 [occ0] arms tree
-  if isEmptyL shared then
+  withOrBodies
+    ["br " ++ decLabel]
+    (a => emitRefExpr prog (orBodyEnv env a) d a.oaBody)
     treeCode
-  else
-    fold
-      (inner a => orBlockRef prog env d decLabel a inner)
-      (treeCode ++ ["br " ++ decLabel])
-      shared
+    shared
 
--- [inner] wrapped in the block of the shared arm [a], the arm's body after the
--- block.
-orBlockRef : Prog -> Env -> Int -> String -> OrArm -> List String -> List String
-orBlockRef prog env d decLabel a inner =
-  orBlockOpen a
-    ++ indent inner
-    ++ orBlockClose a
-    ++ emitRefExpr prog (orBodyEnv env a) d a.oaBody
-    ++ ["br " ++ decLabel]
+-- [tree] in the blocks of the arms [shared], the first arm's innermost, and each arm's
+-- body after the `end` of its block.  [leave] ends the tree and each body, so none
+-- falls into the next.  The blocks open side by side: nesting the text of one in the
+-- next would copy the tree once for each arm.
+withOrBodies : List String ->
+  (OrArm -> List String) ->
+  List String ->
+  List OrArm ->
+  List String
+withOrBodies _ _ tree [] = tree
+withOrBodies leave bodyOf tree shared =
+  flatMap orBlockOpen (reverseL shared)
+    ++ indent (tree ++ leave)
+    ++ flatMap (a => orBlockClose a ++ bodyOf a ++ leave) shared
 
--- An arm some or-pattern candidate shares the body of: its index, its block's
+-- An arm whose body several leaves share (`sharedArms`): its index, its block's
 -- label, the variables a candidate's leaf carries out of the block, in order,
 -- and the arm's pattern, guards and body.  The variables leave the block as its
 -- results rather than as locals set inside it, because a non-nullable local
@@ -9803,16 +9689,12 @@ data OrArm = OrArm {
   oaBody : CExpr,
 }
 
--- The arms of [arms] some `CArmAlt` candidate shares the body of, in arm order,
--- their blocks named under [prefix].
-orArms : String -> List CArm -> List OrArm
-orArms prefix arms =
-  let owners = fold orOwnerStep omEmpty arms
+-- The arms of [arms] whose body is emitted once behind a block, in arm order, their
+-- blocks named under [prefix].
+orArms : String -> List CArm -> CTree -> List OrArm
+orArms prefix arms tree =
+  let owners = sharedArms arms tree
   if omSize owners == 0 then [] else orArmsFrom prefix owners 0 arms
-
-orOwnerStep : OrdMap Unit -> CArm -> OrdMap Unit
-orOwnerStep seen (CArmAlt _ _ owner) = omInsert (intToString owner) () seen
-orOwnerStep seen _ = seen
 
 orArmsFrom : String -> OrdMap Unit -> Int -> List CArm -> List OrArm
 orArmsFrom prefix owners i0 arms = go i0 arms
@@ -9866,7 +9748,7 @@ leafArm prog arms i = match get i arms
 orBlockOf : Prog -> Int -> Option OrArm
 orBlockOf prog i = omLookup (intToString i) (progFnCtx prog).orBlocks
 
--- A candidate's leaf, its variables bound: carry them out of the shared block.
+-- A shared arm's leaf, its variables bound: carry them out of the shared block.
 orBlockExit : OrArm -> List String
 orBlockExit a =
   map (x => "local.get $" ++ gname x) a.oaVars ++ ["br " ++ a.oaLabel]
@@ -10103,18 +9985,23 @@ discrimReadOf prog svRead ty =
       ++ ["end"]
 
 -- build the br_table tower (the standard switch idiom).  Labels are suffixed by the
--- SWITCH depth `sd` so nested switches don't collide.  Structure for nOrd cases:
+-- SWITCH depth `sd` so nested switches don't collide.  Only an ordinal that has a
+-- branch gets a block; the table sends every other one to the default.  Structure for
+-- branches at the ordinals i < … < j:
 --
---   block $swd<sd> (result (ref eq))
---     block $sw<sd>_{n-1} … block $sw<sd>_0
---       <discriminant i32>  br_table $sw<sd>_0 … $sw<sd>_{n-1} $swd<sd>
---     end           ;; end $sw<sd>_0 — fall through = ordinal 0 selected
---     <arm 0>  br decLabel
---     end           ;; end $sw<sd>_1
---     <arm 1>  br decLabel
+--   block $swd<sd>
+--     block $sw<sd>_i … block $sw<sd>_j
+--       <discriminant i32>  br_table <a label for each ordinal> $swd<sd>
+--     end           ;; end $sw<sd>_j — fall through = ordinal j selected
+--     <arm j>  br decLabel
 --     …
+--     end           ;; end $sw<sd>_i
+--     <arm i>  br decLabel
 --   end             ;; end $swd<sd>
 --   <default subtree>          (falls through with its value on the stack)
+--
+-- One branch is a test of the discriminant instead of a table, and the branch of a
+-- type's only constructor needs neither a test nor a default.
 emitBrTableTower : Prog ->
   Env ->
   Int ->
@@ -10130,90 +10017,89 @@ emitBrTableTower : Prog ->
   Int ->
   List String
 emitBrTableTower prog env d decLabel root svRead rest arms branches dft ty sd nOrd =
-  let labels = map (labelBranch WN.WSwitch sd) (range 0 nOrd)
-  let tableInstr = "br_table \{joinWith " " labels} \{labelName WN.WSwitch sd}"
-  let opens =
-    ["block " ++ labelName WN.WSwitch sd]
-      ++ map (k => "block " ++ labelBranch WN.WSwitch sd k) (range 0 nOrd)
-  let pick = discrimReadOf prog svRead ty ++ [tableInstr]
-  opens
-    ++ pick
-    ++ towerBodies
-      prog
-      env
-      d
-      decLabel
-      root
-      svRead
-      rest
-      arms
-      branches
-      dft
-      ty
-      sd
-      (nOrd - 1)
+  let slots = conSwitchSlots branches nOrd
+  let slotBody (_, CTBranch h sub) =
+    let fields = switchFieldOccs prog svRead h
+    emitTreeRef prog env d decLabel root (fields ++ rest) arms sub
+  match conSwitchOpen prog WN.WSwitch svRead ty sd nOrd slots
+    None => flatMap slotBody slots
+    Some open =>
+      open
+        ++ conSwitchBodies (map slotBody slots)
+        ++ emitTreeRef prog env d decLabel root rest arms dft
 
--- emit, innermost-first (ordinal n-1 down to 0): `end` of $sw<sd>_k then ordinal k's
--- arm; finally `end` of $swd<sd> then the default subtree (yields the block value).
-towerBodies : Prog ->
-  Env ->
-  Int ->
-  String ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
-  CTree ->
-  String ->
-  Int ->
-  Int ->
-  List String
-towerBodies prog env d decLabel root sr rest arms brs dft ty sd k0 = go k0
-  where
-    go k =
-      if k < 0 then
-        ["end"] ++ emitTreeRef prog env d decLabel root rest arms dft
-      else
-        ["end"]
-          ++ emitOrdinalSlot prog env d decLabel root sr rest arms brs ty sd k
-          ++ go (k - 1)
+-- The ordinals of a switch that have a branch, highest first, each with its branch.
+conSwitchSlots : OrdMap CTBranch -> Int -> List (Int, CTBranch)
+conSwitchSlots branches nOrd =
+  reverseL
+    (filterMap
+      (k => map (b => (k, b)) (branchForOrdinal branches k))
+      (range 0 nOrd))
 
--- ordinal k's arm: the branch whose head has ordinal k.  Present → extract its
--- fields (ref.cast to the ctor struct + struct.get i+1) as new leading occurrences,
--- emit its subtree.  Absent → fall to $swd<sd> (the default).
-emitOrdinalSlot : Prog ->
-  Env ->
-  Int ->
-  String ->
+-- The blocks of a switch over a type of [nOrd] constructors, opened, and the branch on
+-- the discriminant; None where the branch taken is known.
+conSwitchOpen : Prog ->
+  WN.WasmGeneratedFamily ->
   List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
   String ->
   Int ->
   Int ->
-  List String
-emitOrdinalSlot prog env d decLabel root svRead rest arms branches _ty sd k =
-  match branchForOrdinal branches k
-    Some (CTBranch h sub) =>
-      -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
-      -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
-      -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
-      let cs = headCtorStructName prog h
-      let a = snd (conHeadInfoUnsafe prog h)
-      let fieldOccs =
+  List (Int, CTBranch) ->
+  Option (List String)
+conSwitchOpen prog family svRead ty sd nOrd slots =
+  let dftLabel = labelName family sd
+  let discriminant = discrimReadOf prog svRead ty
+  match slots
+    [_] if nOrd == 1 => None
+    [(k, _)] =>
+      let differs =
+        if k == 0 then [] else ["i32.const " ++ intToString k, "i32.ne"]
+      Some
+        (["block " ++ dftLabel]
+          ++ discriminant
+          ++ differs
+          ++ ["br_if " ++ dftLabel])
+    _ =>
+      let label = (k, _) => labelBranch family sd k
+      let bySlot =
+        omFromPairs
+          (map (slot => (intToString (fst slot), label slot)) slots)
+          omEmpty
+      let targets =
         map
-          (i =>
-            svRead
-              ++ [
-                "ref.cast (ref $" ++ typeNameW prog cs ++ ")",
-                "struct.get $\{typeNameW prog cs} \{intToString (i + 1)}",
-              ])
-          (range 0 a)
-      emitTreeRef prog env d decLabel root (fieldOccs ++ rest) arms sub
-    None => ["br " ++ labelName WN.WSwitch sd]
+          (k => optionOr dftLabel (omLookup (intToString k) bySlot))
+          (range 0 nOrd)
+      Some
+        (["block " ++ dftLabel]
+          ++ map (slot => "block " ++ label slot) (reverseL slots)
+          ++ discriminant
+          ++ ["br_table \{joinWith " " targets} \{dftLabel}"])
+
+-- The bodies of the slots, highest ordinal first, each after the `end` of its block,
+-- then the `end` before the default.  A single slot has no block of its own.
+conSwitchBodies : List (List String) -> List String
+conSwitchBodies [body] = body ++ ["end"]
+conSwitchBodies bodies = flatMap ("end" :: _) bodies ++ ["end"]
+
+-- The occurrences a branch adds: the fields of the value in [svRead], cast to the
+-- constructor [h] tests.
+switchFieldOccs : Prog -> List String -> CHead -> List (List String)
+switchFieldOccs prog svRead h =
+  -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
+  -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
+  -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
+  --
+  -- `typeNameW` records a use of the type, which a constructor with no fields need not
+  -- have in the module.
+  let field =
+    i =>
+      let struct = typeNameW prog (headCtorStructName prog h)
+      svRead
+        ++ [
+          "ref.cast (ref $\{struct})",
+          "struct.get $\{struct} \{intToString (i + 1)}",
+        ]
+  map field (range 0 (snd (conHeadInfoUnsafe prog h)))
 
 -- the literal switch: compare the focus i31 Int against each branch's constant via
 -- an if/else chain.  The focus is re-read per comparison through `foc`.
@@ -10423,9 +10309,6 @@ collectFnNames groups = map bindName (filterList isFnBind groups)
 collectValNames : List CBind -> List String
 collectValNames groups = map bindName (filterList isValBind groups)
 
-bindName : CBind -> String
-bindName (CBind n _ _ _) = n
-
 findMain : Prog -> List CBind -> Option CExpr
 findMain _ [] = None
 findMain _ ((CBind "main" [CClause [] body] _ _) :: _) = Some body
@@ -10490,7 +10373,7 @@ collectExprLocals (CMatch scrut arms) =
 -- locals in their own lifted fn), but a nullary VALUE member's rhs is emitted INLINE at
 -- the use site — so its locals must be declared HERE, in the enclosing function.
 collectExprLocals (CLetGroup binds body) =
-  map lgBindName binds
+  map bindName binds
     ++ flatMap collectLgValLocals binds
     ++ collectExprLocals body
 -- a method dispatched on a projected super dictionary reads it through a local
@@ -11099,8 +10982,20 @@ allDigitsGo cs i =
   else
     False
 
+-- One level of indentation.  A line already `indentCap` wide keeps its width, so the
+-- text of a deep nest grows with its lines and not with their depth as well.
 indent : List String -> List String
-indent lines = map ("    " ++ _) lines
+indent lines = map (padLine "    ") lines
+
+padLine : String -> String -> String
+padLine pad line = if startsWith widestPad line then line else pad ++ line
+
+-- The deepest indentation a line gets, in levels.
+indentCap : Int
+indentCap = 16
+
+widestPad : String
+widestPad = joinWith "" (replicate indentCap "    ")
 
 -- `indent` applied `d` times, but in ONE pass (#381).  The if/else chain emitters
 -- `emitLitSwitchRef` and `emitLitSwitchTail` nest one level per arm, so indenting
@@ -11110,11 +11005,8 @@ indent lines = map ("    " ++ _) lines
 -- identity.
 indentBy : Int -> List String -> List String
 indentBy d lines =
-  let pad = indentPad d
-  map (pad ++ _) lines
-
-indentPad : Int -> String
-indentPad d = joinWith "" (replicate d "    ")
+  let pad = joinWith "" (replicate (minI d indentCap) "    ")
+  map (padLine pad) lines
 
 userFnW : String -> String
 userFnW name = WN.wasmName (WN.WUserFunction name)
@@ -11149,7 +11041,9 @@ guardDecl : String
 guardDecl = syntheticDecl (WN.wasmName (WN.WSyntheticLocal WN.WGuard 0))
 
 notIn : List String -> String -> Bool
-notIn xs x = not (contains x xs)
+notIn xs =
+  let names = omFromNames xs omEmpty
+  x => not (omHasKey x names)
 
 -- perf #382: dedup a String list keeping FIRST-seen order.  A `contains x acc`
 -- membership test is O(kept) per element ⇒ O(k²), and `dedupKeep` is called ~20× across

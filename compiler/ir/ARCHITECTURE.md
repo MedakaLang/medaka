@@ -14,7 +14,7 @@ AST S-expression dump (`sexp.mdk`), kept here with the Core IR dumpers.
 | `core_ir.mdk` | The Core IR itself: a serializable, backend-neutral representation that lives above any ISA; its `DeclFacts` carry the rows of a library the program links instead of lowering, with their lookup tables and the library's trivial unfoldings | `CProgram`, `CExpr`, `LinkedRows`, `linkedRowsOf`, `withLinkedRows`, `Unfolding` |
 | `core_specialize.mdk` | Bounded specialization of small recursive functions for closed dictionaries; preserves generic ABI and library bodies | `specializeDictionaries`, `specializeWith` |
 | `core_ir_lower.mdk` | Elaborated AST to Core IR lowering; reads the typechecker's dispatch cells out into immutable nodes | `lowerProgramWithFacts`, `lowerProgramEmitWith`, `lowerProgramEmitLinked`, `definedArityOf` |
-| `let_group.mdk` | A `where` group as nested groups of functions or of values; a value read before it is bound goes through a reference cell | `nestLetGroup` |
+| `let_group.mdk` | A `where` group as nested groups of functions or of values; a value read before it is bound goes through a reference cell. The reference cycles of a group's functions | `nestLetGroup`, `byCycle` |
 | `occurrence_work.mdk` | Whether evaluating a method or constrained-function occurrence runs a body, which a pass asks before it moves or repeats one | `occurrenceWork`, `occurrenceRuns`, `isAtomicArg` |
 | `core_ir_sexp.mdk` | Structural S-expression dump of the Core IR, the frozen serialization contract | `cprogramToSexp` |
 | `core_ir_sexp_parse.mdk` | Round-trip deserializer for that format back into a `CProgram` | `parseCProgram` |

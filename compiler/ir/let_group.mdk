@@ -18,11 +18,12 @@ import ir.core_ir.{CBind(..), CClause(..), CExpr(..), mkApp}
 import ir.core_walk.{
   bindName, bindPats, foldExpr, freeNames, patBinders, rewriteExprScoped
 }
-import list.{partition, zip}
+import list.{indexed, partition, reverse, zip}
 import support.ordmap.{
-  OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys,
-  omLookup, omSize
+  OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert,
+  omKeys, omLookup, omSize
 }
+import support.scc.{tarjanSCCs}
 import support.util.{setRefName}
 import types.extern_source.{runtimeExternSymbol}
 
@@ -158,3 +159,38 @@ readCell _ _ e = e
 
 callExtern : String -> List CExpr -> CExpr
 callExtern name args = mkApp (CVar (runtimeExternSymbol name) AGlobal) args
+
+-- ── reference cycles ─────────────────────────────────────────────────────────
+
+-- The members of a group with what is known of each, one list for each set of members
+-- that reach one another.  A set comes after every other that its members read, and
+-- keeps the order the group gives them.  [readsOf] is the names a member's clauses read.
+export
+byCycle : (a -> List String) -> List (CBind, a) -> List (List (CBind, a))
+byCycle _ [] = []
+byCycle _ [row] = [[row]]
+byCycle readsOf rows =
+  let names = map ((b, _) => bindName b) rows
+  let members = omFromNames names omEmpty
+  let edges =
+    omFromPairs
+      (map
+        ((b, known) => (
+          bindName b,
+          filter (x => omHasKey x members) (readsOf known),
+        ))
+        rows)
+      omEmpty
+  let cycles =
+    map
+      ((i, cycle) => (intToString i, cycle))
+      (indexed (tarjanSCCs names edges))
+  let cycleOf =
+    omFromPairs
+      (flatMap ((key, cycle) => map (x => (x, key)) cycle) cycles)
+      omEmpty
+  let addRow acc (row@(b, _)) = match omLookup (bindName b) cycleOf
+    Some key => omInsert key (row :: optionOr [] (omLookup key acc)) acc
+    None => acc
+  let byKey = fold addRow omEmpty (reverse rows)
+  filterMap ((key, _) => omLookup key byKey) cycles
