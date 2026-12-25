@@ -193,7 +193,6 @@ import types.tc_solve_entail.{
   noteNumericPredicateTrace,
   requiresNonShrinkingFuel,
   reqWalkEnter,
-  reqWalkSeed,
   reqWalkStart,
   rowCountsFor,
   rowHeadMatchesByBinding,
@@ -1324,12 +1323,11 @@ consumeExactReturnOutcome mctx univ request resolution =
         request.mrrLoc
         resolution.mrrWanted.predicate
         resolution.mrrSelectedRow
-      checkReqObligations
+      checkSelectedReqs
         (siteFor mctx)
         univ
-        (reqWalkSeed
-          resolution.mrrWanted.predicate.predicateInterface
-          resolution.mrrWanted.predicate.predicateArguments)
+        resolution.mrrWanted.predicate.predicateInterface
+        resolution.mrrWanted.predicate.predicateArguments
         request.mrrLoc
         request.mrrScope
         (map prerequisiteObligation prerequisites)
@@ -1406,6 +1404,26 @@ settleObligationQualifiers mctx o =
     o.uoScope
     o.pred.iface
     (map normalize (uOblArgs mctx.mcGraph o))
+
+-- What the instance selected for a return-position goal leaves to judge: its
+-- own context [reqs], and the context of each instance its supers select, whose
+-- dictionaries the goal's carries (`checkSuperGoalReqs`).  The walk is the one
+-- `checkNestedReqs` makes of a goal reached by any other route.
+checkSelectedReqs : SiteCtx ->
+  ImplUniverse ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  List (IfaceRef, List Mono) ->
+  Unit
+checkSelectedReqs sx univ iface args loc scope reqs =
+  let start = reqWalkStart ()
+  match reqWalkReported sx.sxModule loc (reqWalkEnter start iface args)
+    Some entered =>
+      checkReqObligations sx univ entered loc scope reqs
+      checkSuperGoalReqs sx univ start iface args loc scope
+    None => ()
 
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
 prerequisiteObligation prerequisite = (
@@ -2408,14 +2426,27 @@ checkNestedReqs sx univ walk iface args loc scope =
     Some next if walkGoalJudged next iface args => ()
     Some next =>
       checkEnteredReqs sx univ next iface args loc scope
-      each
-        (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
-          Some given =>
-            reportGivenQualifiers { sx | sxSite = loc } e.sgIface given e.sgArgs
-          None =>
-            checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
-        (superGoalsEntered sx.sxModule univ walk loc [] iface args)
+      checkSuperGoalReqs sx univ walk iface args loc scope
       noteWalkGoalJudged next iface args
+
+-- The context of each instance the supers of (iface, args) select, on [walk],
+-- the walk that reached the goal.  A given in scope answers a super goal before
+-- any instance does.
+checkSuperGoalReqs : SiteCtx ->
+  ImplUniverse ->
+  ReqWalk ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+checkSuperGoalReqs sx univ walk iface args loc scope =
+  each
+    (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
+      Some given =>
+        reportGivenQualifiers { sx | sxSite = loc } e.sgIface given e.sgArgs
+      None => checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
+    (superGoalsEntered sx.sxModule univ walk loc [] iface args)
 
 -- R-SUPER-CARRY (DICT-SEMANTICS §6.1.4 point 4).  A dictionary for a goal carries one
 -- for each of its interface's supers at the same arguments, transitively, each built

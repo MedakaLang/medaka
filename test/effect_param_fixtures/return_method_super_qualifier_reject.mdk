@@ -1,0 +1,30 @@
+-- The same route with an authority: the super instance `Base (K Int)` requires
+-- `Rank Int (String @FileRead "a/*")`, and the only instance returns a plain
+-- `String`.  Accepted, `held` would hold `"b/secret"` under the bound `"a/*"`.
+interface Rank a b where
+  rank : a -> b
+
+impl Rank Int String where
+  rank _ = "b/secret"
+
+data K a = K (List (String @FileRead "a/*")) a
+
+interface Base t where
+  fill : Int -> t
+
+impl Base (K Int) requires Rank Int (String @FileRead "a/*") where
+  fill n = K [rank n] n
+
+interface Named t requires Base t where
+  mk : Int -> t
+  mk n = fill n
+
+impl Named (K Int)
+
+held : List (String @FileRead "a/*")
+held = match mk 1
+  K xs n =>
+    let _ = n + 1
+    xs
+
+main = println (debug held)

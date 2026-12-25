@@ -1,0 +1,34 @@
+-- The control: the super instance's context holds at the rows it writes, so
+-- the method selected by its result type is accepted and runs.
+quietThree : Unit -> <> Int
+quietThree () = 3
+
+interface Rank a b where
+  rank : a -> b
+
+impl Rank Int (Unit -> <> Int) where
+  rank _ = quietThree
+
+data K a = K (List (Unit -> <> Int)) (List a)
+
+interface Base t where
+  fill : Int -> t
+
+impl Base (K a) where
+  fill _ = K [] []
+
+impl Base (K Int) requires Rank Int (Unit -> <> Int) where
+  fill n = K [rank n] [n]
+
+interface Named t requires Base t where
+  mk : Int -> t
+  mk n = fill n
+
+impl Named (K a)
+
+quiet : Unit -> <> Int
+quiet () = match (mk 1 : K Int)
+  K (f :: _) _ => f ()
+  _ => 0
+
+main = println (quiet ())
