@@ -117,7 +117,7 @@ import types.tc_env.{
   ieCandidatesForIface,
   ieCandidatesForMethod,
   ieDefinesReqMethodAt,
-  ieHeadRows,
+  ieIfaceHeadRows,
   ieRowHeadTriple,
   ieRowIface,
   ieRowOfEntry,
@@ -804,7 +804,7 @@ noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
 --     class (`match(IE, C τ̄)`).  Selecting across that set is a candidate-set
 --     DEFORMATION of the method-keyed path, not an ambiguous program, so reporting
 --     it as ambiguity would be the wrong message.  (The iface-keyed caller
---     `ieEntriesForIface` cannot produce such a set, so the gate is a no-op
+--     `ieEntriesForGoals` cannot produce such a set, so the gate is a no-op
 --     there.)
 --
 --     #1182 has landed, and this gate is *still not deletable*.  The bug it was
@@ -2160,10 +2160,10 @@ export
 goalRows : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 goalRows mctx iface args =
   let env = mctx.mcCells.bodyImplEnvRef.value
-  let pool = match goalHeadCon args
-    Some hk => ieHeadRows (Some hk) env ++ ieHeadRows None env
-    None => ieRowsAll env
-  filterList (ieRowOfIface iface) pool
+  match goalHeadCon args
+    Some hk =>
+      ieIfaceHeadRows env (Some hk) iface ++ ieIfaceHeadRows env None iface
+    None => filterList (ieRowOfIface iface) (ieRowsAll env)
 
 -- A goal with fewer positions than some head of its interface is the projection
 -- of a wider goal onto its first positions: a per-slot goal `recordCallObligations`
@@ -2526,7 +2526,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousOverlapMsg" false) (mem "givenQualifiersDifferMsg" false) (mem "instanceQualifiersDifferMsg" false) (mem "instanceRowsDifferMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authDomainTop" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarId" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieIfaceHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushAmbiguityAt" false) (mem "pushTypeErrorOnceAt" false) (mem "typeErrorsArmed" false) (mem "typesHere" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmissionHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
@@ -2786,7 +2786,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DTypeSig false "determinedEntryAnswers" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Bool")))))
 (DFunDef false "determinedEntryAnswers" ((PVar "iface") (PVar "goals") (PTuple (PVar "row") (PVar "committed"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EBinOp "==" (EApp (EVar "listLen") (EVar "committed")) (EApp (EVar "listLen") (EVar "goals")))) (EApp (EApp (EVar "allList") (ELam ((PVar "pair")) (EApp (EApp (EVar "cohEqMono") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EApp (EVar "zip") (EVar "committed")) (EVar "goals")))))
 (DTypeSig true "goalRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow"))))))
-(DFunDef false "goalRows" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoLet false false (PVar "pool") (EMatch (EApp (EVar "goalHeadCon") (EVar "args")) (arm (PCon "Some" (PVar "hk")) () (EBinOp "++" (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env")) (EApp (EApp (EVar "ieHeadRows") (EVar "None")) (EVar "env")))) (arm (PCon "None") () (EApp (EVar "ieRowsAll") (EVar "env"))))) (DoExpr (EApp (EApp (EVar "filterList") (EApp (EVar "ieRowOfIface") (EVar "iface"))) (EVar "pool")))))
+(DFunDef false "goalRows" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoExpr (EMatch (EApp (EVar "goalHeadCon") (EVar "args")) (arm (PCon "Some" (PVar "hk")) () (EBinOp "++" (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EApp (EVar "Some") (EVar "hk"))) (EVar "iface")) (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "None")) (EVar "iface")))) (arm (PCon "None") () (EApp (EApp (EVar "filterList") (EApp (EVar "ieRowOfIface") (EVar "iface"))) (EApp (EVar "ieRowsAll") (EVar "env"))))))))
 (DTypeSig true "goalIsProjection" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyCon "Bool"))))
 (DFunDef false "goalIsProjection" ((PVar "args") (PVar "rows")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "ieRowTys") (EVar "row"))) (EApp (EVar "listLen") (EVar "args"))))) (EVar "rows")))
 (DTypeSig true "goalCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))))
@@ -2852,7 +2852,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousOverlapMsg" false) (mem "givenQualifiersDifferMsg" false) (mem "instanceQualifiersDifferMsg" false) (mem "instanceRowsDifferMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authDomainTop" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarId" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieIfaceHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushAmbiguityAt" false) (mem "pushTypeErrorOnceAt" false) (mem "typeErrorsArmed" false) (mem "typesHere" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmissionHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
@@ -3112,7 +3112,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DTypeSig false "determinedEntryAnswers" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Bool")))))
 (DFunDef false "determinedEntryAnswers" ((PVar "iface") (PVar "goals") (PTuple (PVar "row") (PVar "committed"))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EBinOp "==" (EApp (EVar "listLen") (EVar "committed")) (EApp (EVar "listLen") (EVar "goals")))) (EApp (EApp (EVar "allList") (ELam ((PVar "pair")) (EApp (EApp (EVar "cohEqMono") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EApp (EVar "zip") (EVar "committed")) (EVar "goals")))))
 (DTypeSig true "goalRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow"))))))
-(DFunDef false "goalRows" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoLet false false (PVar "pool") (EMatch (EApp (EVar "goalHeadCon") (EVar "args")) (arm (PCon "Some" (PVar "hk")) () (EBinOp "++" (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env")) (EApp (EApp (EVar "ieHeadRows") (EVar "None")) (EVar "env")))) (arm (PCon "None") () (EApp (EVar "ieRowsAll") (EVar "env"))))) (DoExpr (EApp (EApp (EVar "filterList") (EApp (EVar "ieRowOfIface") (EVar "iface"))) (EVar "pool")))))
+(DFunDef false "goalRows" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoExpr (EMatch (EApp (EVar "goalHeadCon") (EVar "args")) (arm (PCon "Some" (PVar "hk")) () (EBinOp "++" (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EApp (EVar "Some") (EVar "hk"))) (EVar "iface")) (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "None")) (EVar "iface")))) (arm (PCon "None") () (EApp (EApp (EVar "filterList") (EApp (EVar "ieRowOfIface") (EVar "iface"))) (EApp (EVar "ieRowsAll") (EVar "env"))))))))
 (DTypeSig true "goalIsProjection" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyCon "Bool"))))
 (DFunDef false "goalIsProjection" ((PVar "args") (PVar "rows")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "ieRowTys") (EVar "row"))) (EApp (EVar "listLen") (EVar "args"))))) (EVar "rows")))
 (DTypeSig true "goalCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))))

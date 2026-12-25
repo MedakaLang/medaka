@@ -19,6 +19,7 @@ import ir.core_ir.{
 }
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_num_sites.{numTestClash, siteGenericInt}
+import ir.core_opt_unfold.{intOperator}
 import support.symbol_encoding.{hashName}
 -- Sibling test module for `compiler/ir/core_opt_num_sites.mdk` ([P-TEST-SIBLING]).
 
@@ -112,6 +113,31 @@ test "the primitive operator traps at the operator" =
     CIf _ (CBinPrim op _ _ tag (Loc file line col _ _)) _ =>
       expectEqual ("%", "Int", "user.mdk", 4, 2) (op, tag, file, line, col)
     _ => expectEqual "a test on the dictionary" "another expression"
+
+test "a call of Num Int's method is its operator, at the call's location" =
+  let route = RKey intKey [] []
+  let here = CallSite CallDynamic True site
+  let args = [var "a", var "b"]
+  let operator given method values =
+    map
+      (cexprSexp defaultSexpMode)
+      (intOperator (numMethod method given) values here)
+  expectAll [
+    match intOperator (numMethod "add" route) args here
+      Some (CBinPrim op _ _ tag (Loc file line col _ _)) =>
+        expectEqual ("+", "Int", "user.mdk", 4, 2) (op, tag, file, line, col)
+      _ => expectEqual "an operator" "no operator",
+    expectEqual
+      (Some
+        (cexprSexp
+          defaultSexpMode
+          (CBinPrim "-" (CLit (LInt 0)) (var "a") "Int" site)))
+      (operator route "negate" [var "a"]),
+    expectEqual None (operator (RKey "core::Num|Float|" [] []) "add" args),
+    expectEqual None (operator given "add" args),
+    expectEqual None (operator route "abs" [var "a"]),
+    expectEqual None (operator route "add" [var "a"]),
+  ]
 
 test "what the pass leaves alone" =
   let args = [var "a", var "b"]

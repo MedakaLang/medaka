@@ -634,14 +634,10 @@ test "tuple physical type identities match emitted root and constructor" =
 -- main = m           (a method occurrence: interface I declares `m` with 2 values and
 --                     one method-level dictionary, so its slot takes 1 + 1 + 2 operands)
 -- impl m for Int = 1 (the impl that gives a dictionary of I a table)
-slotProgram : List CImplEntry -> CProgram
-slotProgram impls =
+slotProgram : CExpr -> List CImplEntry -> CProgram
+slotProgram body impls =
   CProgram
-    [
-      synthBind "main" [
-        CClause [] (CMethod "m" (MethodEvidence "I" 2 (RDict "d") [] [])),
-      ],
-    ]
+    [synthBind "main" [CClause [] body]]
     []
     []
     impls
@@ -658,6 +654,9 @@ slotProgram impls =
       ],
     }
 
+slotCall : CExpr
+slotCall = CMethod "m" (MethodEvidence "I" 2 (RDict "d") [] [])
+
 slotImpl : CImplEntry
 slotImpl =
   CImplEntry
@@ -666,8 +665,8 @@ slotImpl =
     2
     (CImplTagged "Int" "Int" "I" noImplSym [] [] (CLit (LInt 1)))
 
-slotTypes : List CImplEntry -> List String
-slotTypes impls =
+slotTypes : CExpr -> List CImplEntry -> List String
+slotTypes body impls =
   filter
     (t => t == "dict" || t == "dictcell" || t == "slotarr" || t == "slot4")
     (physical
@@ -675,12 +674,15 @@ slotTypes impls =
         (prepareWasmPlan
           PreludeFreeRuntime
           omEmpty
-          (slotProgram impls)))).representationTypes
+          (slotProgram body impls)))).representationTypes
 
-test "a program with an impl demands the table types and its slot function type" = expectAll
+test "a program that fills or calls a slot demands the table types and the slot's function type" = expectAll
   [
-    expectEqual ["dict", "slot4", "slotarr"] (slotTypes [slotImpl]),
-    expectEqual [] (filter (== "slot4") (slotTypes [])),
+    expectEqual
+      ["dict", "slot4", "slotarr"]
+      (slotTypes (CLit (LInt 1)) [slotImpl]),
+    expectEqual ["dict", "slot4", "slotarr"] (slotTypes slotCall []),
+    expectEqual [] (filter (== "slot4") (slotTypes (CLit (LInt 1)) [])),
   ]
 
 test "wasm site packing predicate respects bounds" =

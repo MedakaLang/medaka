@@ -17,6 +17,7 @@ import types.tc_types.{
   AssumptionTraceKind(..),
   GivenEntry(..),
   GivenProvenance(..),
+  ScopeGivens(..),
   PredicateSlot(..),
   PredicateSlotArgs(..),
   GraphCtx,
@@ -125,7 +126,21 @@ noteAssumption gctx scope g = match gctx.trace
 
 -- The givens declared in the scope of ordinal [i], newest first.
 givensOfScope : GraphCtx -> Int -> List GivenEntry
-givensOfScope gctx i = optionOr [] (Map.get i gctx.graphRun.gGiven.value)
+givensOfScope gctx i = match Map.get i gctx.graphRun.gGiven.value
+  Some givens => givens.sgAll
+  None => []
+
+-- The givens on [scope]'s chain whose interface is declared as [iface], in the order of
+-- `givensOnChain`.
+givensOfIface : GraphCtx -> IfaceRef -> ScopeId -> List GivenEntry
+givensOfIface gctx iface scope =
+  let store = gctx.graphRun.gGiven.value
+  flatMap
+    (i => match Map.get i store
+      -- The key is minted here and not once above: most chains declare no given.
+      Some givens => optionOr [] (Map.get (oblIfaceKey iface) givens.sgByIface)
+      None => [])
+    (Scopes.visibleChain (currentScopeStore gctx ()) scope)
 
 -- The givens a goal posed in [scope] can read: those of [scope] and of each scope around
 -- it, innermost first.  A sibling's givens are on no chain but its own.
@@ -160,8 +175,20 @@ pushGiven gctx provenance slot binder =
     geBinder = binder,
     geProvenance = provenance,
   }
+  let key = oblIfaceKey slot.psIface
+  let store = gctx.graphRun.gGiven.value
+  let byIface = match Map.get i store
+    Some givens => givens.sgByIface
+    None => Map.empty
   gctx.graphRun.gGiven :=
-    Map.insert i (entry :: givensOfScope gctx i) gctx.graphRun.gGiven.value
+    Map.insert
+      i
+      ScopeGivens {
+        sgAll = entry :: givensOfScope gctx i,
+        sgByIface =
+          Map.insert key (entry :: optionOr [] (Map.get key byIface)) byIface,
+      }
+      store
 
 export
 givenRoute : GraphCtx -> Bool -> EvidenceBinderId -> Route
@@ -222,7 +249,9 @@ export
 givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
 givenFor gctx iface args scope =
   let stating =
-    filterList (g => slotStates iface args g.geSlot) (givensOnChain gctx scope)
+    filterList
+      (g => slotStates iface args g.geSlot)
+      (givensOfIface gctx iface scope)
   orElseOpt
     (find (g => evidenceHolds (givenArgs g) args) stating)
     (head stating)

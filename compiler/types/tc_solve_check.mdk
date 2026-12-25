@@ -141,7 +141,6 @@ import types.tc_env.{
   ceMethodTyAt,
   dispatchTyparams,
   ieHeadCandidateExists,
-  ieRowOfIface,
   ieRowTys,
   methodSlotKey,
   oblIfaceKey,
@@ -2368,7 +2367,7 @@ fixesDeclaredVariable : ModuleCtx ->
   List Mono ->
   Bool
 fixesDeclaredVariable mctx sigIds iface args =
-  let rows = filterList (ieRowOfIface iface) (improvementPool mctx args)
+  let rows = improvementPool mctx iface args
   let rigid = sigRigidBindings sigIds (flatMap monoVarCells args)
   anyList (rowHeadMatchesByBinding mctx args) rows
     && not

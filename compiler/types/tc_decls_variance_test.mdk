@@ -321,3 +321,10 @@ test "the polarity name index answers as the table list does after every writer"
       expectEqual (Some ["inv"]) (viaIndex m 4),
       expectEqual None (viaIndex m 6),
     ]
+
+test "each parameter joins its own occurrences, wherever the others occur" =
+  expectEqual
+    (Some ["inv", "contra", "co", "inv", "co"])
+    (polsOf
+      "export data Mix a b c d e = M1 (a -> b -> c) (Ref d) | M2 (b -> (a, e))"
+      "Mix")

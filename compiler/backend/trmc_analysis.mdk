@@ -82,114 +82,137 @@ lengthS : List a -> Int
 lengthS [] = 0
 lengthS (_ :: xs) = 1 + lengthS xs
 
--- the names [ex] reads that the list [b] does not bind
+-- the names [ex] reads that the list [b] does not bind, one per occurrence, in
+-- source order
 export
 freeVars : List String -> CExpr -> List String
-freeVars b ex = freeVarsIn (omFromNames b omEmpty) ex
+freeVars b ex = freeVarsOnto (omFromNames b omEmpty) ex []
 
--- [freeVars] over a set of bound names: membership is one lookup, not a list scan
-freeVarsIn : OrdMap Unit -> CExpr -> List String
-freeVarsIn _ (CLit _) = []
-freeVarsIn b (CVar x _) = if omHasKey x b then [] else [x]
-freeVarsIn b (CApp f args _) = freeVarsIn b f ++ flatMap (freeVarsIn b) args
-freeVarsIn b (CLam ps body) =
-  freeVarsIn (omFromNames (flatMap patBinders ps) b) body
-freeVarsIn b (CLet recF pat e1 e2) =
+-- [freeVars] over a set of bound names, ahead of [acc].  Each walk below takes the
+-- names to its right as [acc]: a name is consed once, however deep it stands, where
+-- `++` would copy it at every level.
+freeVarsOnto : OrdMap Unit -> CExpr -> List String -> List String
+freeVarsOnto _ (CLit _) acc = acc
+freeVarsOnto b (CVar x _) acc = freeName b x acc
+freeVarsOnto b (CApp f args _) acc = freeVarsOnto b f (freeVarsList b args acc)
+freeVarsOnto b (CLam ps body) acc =
+  freeVarsOnto (omFromNames (flatMap patBinders ps) b) body acc
+freeVarsOnto b (CLet recF pat e1 e2) acc =
   let b2 = omFromNames (patBinders pat) b
-  let fe1 = if recF then freeVarsIn b2 e1 else freeVarsIn b e1
-  fe1 ++ freeVarsIn b2 e2
-freeVarsIn b (CLetGroup binds body) =
+  freeVarsOnto (if recF then b2 else b) e1 (freeVarsOnto b2 e2 acc)
+freeVarsOnto b (CLetGroup binds body) acc =
   let b2 = omFromNames (bindNames binds) b
-  freeVarsBinds b2 binds ++ freeVarsIn b2 body
-freeVarsIn b (CBlock stmts) = freeVarsStmts b stmts
-freeVarsIn b (CIf c t f) = freeVarsIn b c ++ freeVarsIn b t ++ freeVarsIn b f
-freeVarsIn b (CBinPrim _ l r _ _) = freeVarsIn b l ++ freeVarsIn b r
-freeVarsIn b (CUnOp _ x _ _) = freeVarsIn b x
-freeVarsIn b (CMatch scrut arms) = freeVarsIn b scrut ++ freeVarsArms b arms
-freeVarsIn b (CDecision scrut arms _) =
-  freeVarsIn b scrut ++ freeVarsArms b arms
-freeVarsIn b (CTuple es) = freeVarsList b es
-freeVarsIn b (CList es) = freeVarsList b es
-freeVarsIn b (CRangeList lo hi _) = freeVarsIn b lo ++ freeVarsIn b hi
-freeVarsIn b (CRecord _ fields) = freeVarsFields b fields
-freeVarsIn b (CFieldAccess ex _ _ _) = freeVarsIn b ex
-freeVarsIn b (CRecordUpdate _ base updates) =
-  freeVarsIn b base ++ freeVarsFields b updates
-freeVarsIn b (CVariantUpdate _ base updates) =
-  freeVarsIn b base ++ freeVarsFields b updates
-freeVarsIn b (CArray es) = freeVarsList b es
-freeVarsIn b (CRangeArray lo hi _) = freeVarsIn b lo ++ freeVarsIn b hi
-freeVarsIn b (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) =
-  freeGivens b (route :: implRoutes ++ methRoutes)
+  freeVarsBinds b2 binds (freeVarsOnto b2 body acc)
+freeVarsOnto b (CBlock stmts) acc = freeVarsStmts b stmts acc
+freeVarsOnto b (CIf c t f) acc =
+  freeVarsOnto b c (freeVarsOnto b t (freeVarsOnto b f acc))
+freeVarsOnto b (CBinPrim _ l r _ _) acc =
+  freeVarsOnto b l (freeVarsOnto b r acc)
+freeVarsOnto b (CUnOp _ x _ _) acc = freeVarsOnto b x acc
+freeVarsOnto b (CMatch scrut arms) acc =
+  freeVarsOnto b scrut (freeVarsArms b arms acc)
+freeVarsOnto b (CDecision scrut arms _) acc =
+  freeVarsOnto b scrut (freeVarsArms b arms acc)
+freeVarsOnto b (CTuple es) acc = freeVarsList b es acc
+freeVarsOnto b (CList es) acc = freeVarsList b es acc
+freeVarsOnto b (CRangeList lo hi _) acc =
+  freeVarsOnto b lo (freeVarsOnto b hi acc)
+freeVarsOnto b (CRecord _ fields) acc = freeVarsFields b fields acc
+freeVarsOnto b (CFieldAccess ex _ _ _) acc = freeVarsOnto b ex acc
+freeVarsOnto b (CRecordUpdate _ base updates) acc =
+  freeVarsOnto b base (freeVarsFields b updates acc)
+freeVarsOnto b (CVariantUpdate _ base updates) acc =
+  freeVarsOnto b base (freeVarsFields b updates acc)
+freeVarsOnto b (CArray es) acc = freeVarsList b es acc
+freeVarsOnto b (CRangeArray lo hi _) acc =
+  freeVarsOnto b lo (freeVarsOnto b hi acc)
+freeVarsOnto b (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) acc =
+  freeGivens b (route :: implRoutes ++ methRoutes) ++ acc
 -- The head names a local closure when a let binder abstracted dictionaries.
-freeVarsIn b (CDict n routes) =
-  (if omHasKey n b then [] else [n]) ++ freeGivens b routes
-freeVarsIn b (CStatic e) = freeVarsIn b e
+freeVarsOnto b (CDict n routes) acc = freeName b n (freeGivens b routes ++ acc)
+freeVarsOnto b (CStatic e) acc = freeVarsOnto b e acc
+
+freeName : OrdMap Unit -> String -> List String -> List String
+freeName b x acc = if omHasKey x b then acc else x :: acc
 
 -- the given dictionary names [routes] read that [b] does not bind
-export
 freeGivens : OrdMap Unit -> List Route -> List String
 freeGivens b routes =
   filterList (d => not (omHasKey d b)) (flatMap givenNames routes)
 
-export
-freeVarsFields : OrdMap Unit -> List CField -> List String
-freeVarsFields _ [] = []
-freeVarsFields b ((CField _ _ ex) :: rest) =
-  freeVarsIn b ex ++ freeVarsFields b rest
+freeVarsFields : OrdMap Unit -> List CField -> List String -> List String
+freeVarsFields b fields acc = go fields
+  where
+    go [] = acc
+    go ((CField _ _ ex) :: rest) = freeVarsOnto b ex (go rest)
 
-export
-freeVarsList : OrdMap Unit -> List CExpr -> List String
-freeVarsList _ [] = []
-freeVarsList b (e :: rest) = freeVarsIn b e ++ freeVarsList b rest
+freeVarsList : OrdMap Unit -> List CExpr -> List String -> List String
+freeVarsList b es acc = go es
+  where
+    go [] = acc
+    go (e :: rest) = freeVarsOnto b e (go rest)
 
-export
-freeVarsArms : OrdMap Unit -> List CArm -> List String
-freeVarsArms _ [] = []
-freeVarsArms b ((CArm pat guards body) :: rest) =
-  let (gfree, b2) = freeVarsGuards (omFromNames (patBinders pat) b) guards
-  gfree ++ freeVarsIn b2 body ++ freeVarsArms b rest
-freeVarsArms b ((CArmAlt pat guards _) :: rest) =
-  fst (freeVarsGuards (omFromNames (patBinders pat) b) guards)
-    ++ freeVarsArms b rest
+freeVarsArms : OrdMap Unit -> List CArm -> List String -> List String
+freeVarsArms b arms acc = go arms
+  where
+    go [] = acc
+    go ((CArm pat guards body) :: rest) =
+      freeVarsGuarded
+        (omFromNames (patBinders pat) b)
+        guards
+        (Some body)
+        (go rest)
+    -- a candidate's body is its owner arm's, read there
+    go ((CArmAlt pat guards _) :: rest) =
+      freeVarsGuarded (omFromNames (patBinders pat) b) guards None (go rest)
 
--- Free variables of a guard chain plus the binder set it leaves for the arm body:
--- a `CGBind` pattern binds only the later guards and the body.
-freeVarsGuards : OrdMap Unit -> List CGuard -> (List String, OrdMap Unit)
-freeVarsGuards b [] = ([], b)
-freeVarsGuards b ((CGBool g) :: rest) =
-  let (fs, b2) = freeVarsGuards b rest
-  (freeVarsIn b g ++ fs, b2)
-freeVarsGuards b ((CGBind p e) :: rest) =
-  let (fs, b2) = freeVarsGuards (omFromNames (patBinders p) b) rest
-  (freeVarsIn b e ++ fs, b2)
+-- An arm's guard chain and then its body: a `CGBind` pattern binds only the later
+-- guards and the body.
+freeVarsGuarded : OrdMap Unit ->
+  List CGuard ->
+  Option CExpr ->
+  List String ->
+  List String
+freeVarsGuarded scope guards body acc = go scope guards
+  where
+    go b [] = match body
+      Some ex => freeVarsOnto b ex acc
+      None => acc
+    go b ((CGBool g) :: rest) = freeVarsOnto b g (go b rest)
+    go b ((CGBind p e) :: rest) =
+      freeVarsOnto b e (go (omFromNames (patBinders p) b) rest)
 
-export
-freeVarsStmts : OrdMap Unit -> List CStmt -> List String
-freeVarsStmts _ [] = []
-freeVarsStmts b ((CSExpr ex) :: rest) = freeVarsIn b ex ++ freeVarsStmts b rest
-freeVarsStmts b ((CSLet _ pat ex) :: rest) =
-  freeVarsIn b ex ++ freeVarsStmts (omFromNames (patBinders pat) b) rest
-freeVarsStmts b ((CSAssign _ ex) :: rest) =
-  freeVarsIn b ex ++ freeVarsStmts b rest
+freeVarsStmts : OrdMap Unit -> List CStmt -> List String -> List String
+freeVarsStmts _ [] acc = acc
+freeVarsStmts b ((CSExpr ex) :: rest) acc =
+  freeVarsOnto b ex (freeVarsStmts b rest acc)
+freeVarsStmts b ((CSLet _ pat ex) :: rest) acc =
+  freeVarsOnto b ex (freeVarsStmts (omFromNames (patBinders pat) b) rest acc)
+freeVarsStmts b ((CSAssign _ ex) :: rest) acc =
+  freeVarsOnto b ex (freeVarsStmts b rest acc)
 
-export
-freeVarsBinds : OrdMap Unit -> List CBind -> List String
-freeVarsBinds _ [] = []
-freeVarsBinds b ((CBind _ clauses _ _) :: rest) =
-  freeVarsClauses b clauses ++ freeVarsBinds b rest
+freeVarsBinds : OrdMap Unit -> List CBind -> List String -> List String
+freeVarsBinds b binds acc = go binds
+  where
+    go [] = acc
+    go ((CBind _ clauses _ _) :: rest) = freeVarsClausesOnto b clauses (go rest)
 
--- A CLetGroup's names are already present in [b]. Each clause adds its own
--- parameter bindings independently: they are local to that clause, while an
--- outer value or dictionary mentioned by any clause is free in the group.
+-- The names a let-group binding's clauses read, the group's own names in [b].  Each
+-- clause adds its own parameter bindings independently: they are local to that
+-- clause, while an outer value or dictionary mentioned by any clause is free in the
+-- group.
 -- An enclosing lambda must capture these names even when the group body does
 -- not refer to them directly.
 export
 freeVarsClauses : OrdMap Unit -> List CClause -> List String
-freeVarsClauses _ [] = []
-freeVarsClauses b ((CClause pats body) :: rest) =
-  freeVarsIn (omFromNames (flatMap patBinders pats) b) body
-    ++ freeVarsClauses b rest
+freeVarsClauses b clauses = freeVarsClausesOnto b clauses []
+
+freeVarsClausesOnto : OrdMap Unit -> List CClause -> List String -> List String
+freeVarsClausesOnto b clauses acc = go clauses
+  where
+    go [] = acc
+    go ((CClause pats body) :: rest) =
+      freeVarsOnto (omFromNames (flatMap patBinders pats) b) body (go rest)
 
 export
 bindNames : List CBind -> List String

@@ -48,6 +48,7 @@ import types.tc_env.{
   extendVar,
   extendVars,
   ieHeadRows,
+  ieIfaceHeadRows,
   ieRowInst,
   ieRowsAll,
   ieRowsOwnedBy,
@@ -1218,3 +1219,46 @@ test "a private interface's methods are in no row but the one its test sibling r
       expectEqual (Some ["Open", "Closed"]) (methods menv.meSubjectIfaceExports),
     ),
   ]
+
+-- `impl name Blob` for the interface [name] of module [owner].
+implOf : String -> String -> Decl
+implOf owner name = DImpl {
+  pub = True,
+  iface = name,
+  tys = [blobTy],
+  reqs = [],
+  methods = [],
+  implOrigin = OriginModule owner,
+  implSource = WrittenImpl None,
+}
+
+-- `Same` of `amod` and of `zmod` are two interfaces of one spelling; `n` impls of other
+-- interfaces stand at the head between their rows.
+test "an interface's rows at a head are its own, in order, however many others the head has" =
+  let owners n name owner scope =
+    let g = probeGraphCtx ()
+    let others = map (i => implOf "amod" "F\{intToString i}") [1..=n]
+    let env = buildImplEnv [
+      declEnvModule
+        g
+        0
+        "amod"
+        (implOf "amod" "Same" :: others ++ [implOf "zmod" "Same"]),
+      declEnvModule g 1 "zmod" [implOf "amod" "Same"],
+    ]
+    let blob = Some (headKeyOfCon (OriginModule "amod") "Blob")
+    let iface = IfaceRef { irName = name, irOrigin = OriginModule owner }
+    map
+      (r => instRefMid (ieRowInst r))
+      (ieIfaceHeadRows ImplEnv { env | ieScope = scope } blob iface)
+  let onlyFirst = ScopeReach (ScopeMap.fromList [(0, ())])
+  expectAll
+    (flatMap
+      (n => [
+        expectEqual ["amod", "zmod"] (owners n "Same" "amod" ScopeAll),
+        expectEqual ["amod"] (owners n "Same" "amod" onlyFirst),
+        expectEqual ["amod"] (owners n "Same" "zmod" ScopeAll),
+        expectEqual [] (owners n "Gone" "amod" ScopeAll),
+        expectEqual ["amod"] (owners n "F2" "amod" ScopeAll),
+      ])
+      [3, 200])

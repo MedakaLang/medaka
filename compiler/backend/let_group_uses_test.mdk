@@ -1,0 +1,83 @@
+-- Sibling test for `compiler/backend/let_group_uses.mdk` ([P-TEST-SIBLING]).  Each
+-- expected position is read off the group by hand: a binding's index, or the number
+-- of bindings for the group's body.
+import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{
+  CArm(..), CBind, CClause(..), CExpr(..), CGuard(..), CStmt(..), mkApp,
+  synthBind
+}
+import support.ordmap.{omKeys, omLookup}
+import test.{expectAll, expectEqual}
+import backend.let_group_uses.{closureUses}
+
+var : String -> CExpr
+var x = CVar x AGlobal
+
+param : String -> Pat
+param x = PVar x noDeclLoc noBinderId
+
+fn : String -> List String -> CExpr -> CBind
+fn name params body = synthBind name [CClause (map param params) body]
+
+call : String -> List CExpr -> CExpr
+call f args = mkApp (var f) args
+
+int : Int -> CExpr
+int n = CLit (LInt n)
+
+uses : List CBind -> CExpr -> List (String, Option Int)
+uses binds body =
+  let found = closureUses binds body
+  map (x => (x, omLookup x found)) (omKeys found)
+
+-- f x = x
+f : CBind
+f = fn "f" ["x"] (var "x")
+
+test "a group whose functions are only called to their arity has no closure use" = expectAll
+  [
+    expectEqual [] (uses [f] (call "f" [int 1])),
+    expectEqual [] (uses [f, fn "g" ["y"] (call "f" [var "y"])] (int 0)),
+  ]
+
+test "a use that is no saturated call is one in the body" = expectEach [
+  ("returned", var "f"),
+  ("passed", call "h" [var "f"]),
+  ("over-applied", call "f" [int 1, int 2]),
+  ("stored", CTuple [int 1, var "f"]),
+  ("in an argument of its own call", call "f" [var "f"]),
+  ("assigned", CBlock [CSAssign "f" (int 1)]),
+]
+  where
+    expectEach rows =
+      expectAll
+        (map ((_, body) => expectEqual [("f", Some 1)] (uses [f] body)) rows)
+
+test "the last binding that uses a function so is the one recorded" =
+  expectEqual
+    [("f", Some 2)]
+    (uses
+      [f, fn "g" ["y"] (var "f"), fn "h" ["y"] (var "f")]
+      (call "f" [int 1]))
+
+test "a value binding is no function of the group" =
+  expectEqual [] (uses [synthBind "v" [CClause [] (int 1)]] (var "v"))
+
+test "a binder of the same name hides the function" = expectAll [
+  expectEqual [] (uses [f] (CLam [param "f"] (var "f"))),
+  expectEqual [] (uses [f] (CLet False (param "f") (int 1) (var "f"))),
+  expectEqual
+    [("f", Some 1)]
+    (uses [f] (CLet False (param "f") (var "f") (int 1))),
+  expectEqual [] (uses [f] (CLet True (param "f") (var "f") (int 1))),
+  expectEqual [] (uses [f] (CLetGroup [fn "f" ["z"] (var "z")] (var "f"))),
+  expectEqual [] (uses [f] (CMatch (int 1) [CArm (param "f") [] (var "f")])),
+  expectEqual
+    []
+    (uses [f] (CBlock [CSLet False (param "f") (int 1), CSExpr (var "f")])),
+]
+
+test "a guard is read as if its arm bound nothing" =
+  expectEqual
+    [("f", Some 1)]
+    (uses [f] (CMatch (int 1) [CArm (param "f") [CGBool (var "f")] (int 2)]))

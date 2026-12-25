@@ -52,7 +52,7 @@ improveAnnotatedGoals : DynCtx -> Map String Unit -> List UObligation -> Unit
 improveByUniqueImpl : DynCtx -> Map String Unit -> List UObligation -> Unit
 improveGoal : DynCtx -> Map String Unit -> IfaceRef -> List Mono -> Unit
 improveLocalGoals : DynCtx -> List UObligation -> Int -> Unit
-improvementPool : ModuleCtx -> List Mono -> List ImplRow
+improvementPool : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 instanceSuperEvidence : GraphCtx -> IfaceRef -> List Mono -> List SuperEvidence
 isLocalAbsName : String -> Bool
 isSelection : AdmittedAnswer -> Bool

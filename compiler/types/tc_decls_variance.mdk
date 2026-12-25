@@ -40,7 +40,9 @@ import frontend.ast.{
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
-import support.util.{anyList, filterList, listLen, orElseOpt, reverseL, zipL}
+import support.util.{
+  anyList, filterList, isEmptyL, listLen, orElseOpt, reverseL, zipL
+}
 import list.{indexed, sortOn}
 import types.invocation_basis.{
   extendPolarityTable,
@@ -340,7 +342,7 @@ declEnvPolarityEntries tab ((DNewtype { newtypeName = n, newtypeParams = ps, new
 -- later round, like any other wrapper).
 --
 -- The entry is recorded under the ALIAS's own key, not its RHS head's, so an
--- occurrence `Cell a` resolves through `paramOccurrences`' `TyApp` spine arm
+-- occurrence `Cell a` resolves through `typeOccurrences`' `TyApp` spine arm
 -- against `tyTabKey tyAliasOrigin "Cell"` — the same decl-borne identity
 -- `DData`/`DNewtype` use, so a same-named alias in another module cannot answer
 -- for this one.
@@ -365,7 +367,7 @@ declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 -- separated them: a head that is a type *parameter* (`data W f a = MkW (f a)`)
 -- can never become registered by iterating, because its polarity is not a fact
 -- about this declaration at all — it depends on what `f` is instantiated to at
--- each use.  See that arm's own note in `paramOccurrences` below.
+-- each use.  See that arm's own note in `typeOccurrences` below.
 -- The table it composes against is an argument, not a module record's, and that is
 -- load-bearing: `declEnvPolarityChain` runs this over the WHOLE import graph
 -- while building the cross-module seed, at a point where the per-run ref holds
@@ -380,15 +382,15 @@ inferParamPolarities : List (TabKey, List Polarity) ->
   List Polarity
 inferParamPolarities tab params anns variants =
   let fieldTys = flatMap (v => payloadAstTypes (variantPayload v)) variants
+  let occurrences =
+    if isEmptyL params then omEmpty else occurrencePolarities tab fieldTys
   map
     (pk => match snd pk
       -- An authority index is invariant by kind (§6.4), whatever its
       -- occurrences: a qualifier or an atom is not a type position this
       -- walk could read a variance off.
       Some (KindAuthority _ _ _ _) => PInv
-      _ =>
-        joinPolarities
-          (flatMap (t => paramOccPolarities tab (fst pk) PCo t) fieldTys))
+      _ => joinPolarities (optionOr [] (omLookup (fst pk) occurrences)))
     (zipL params (padAnns params anns))
 
 -- A data declaration's parameter polarities.  An `extern data` has no
@@ -413,32 +415,45 @@ export
 variantPayload : Variant -> ConPayload
 variantPayload (Variant _ payload) = payload
 
--- The polarity of every occurrence of parameter [p] inside [t] (`paramOccurrences`).
-paramOccPolarities : List (TabKey, List Polarity) ->
-  String ->
-  Polarity ->
-  Ty ->
-  List Polarity
-paramOccPolarities tab p pol t = map fst (paramOccurrences tab p pol t)
+-- The polarities of the occurrences of each variable in [tys], in the order they occur.
+occurrencePolarities : List (TabKey, List Polarity) ->
+  List Ty ->
+  OrdMap (List Polarity)
+occurrencePolarities tab tys =
+  fold
+    (acc (n, (pol, _)) => omInsert n (pol :: optionOr [] (omLookup n acc)) acc)
+    omEmpty
+    (reverseL (flatMap (typeOccurrences tab PCo) tys))
 
--- Every occurrence of parameter [p] inside [t], each reported at the polarity
--- [pol] the surrounding context gives it, with the atoms written beside it: those of
--- the row whose tail it is, none for an occurrence that is no tail.  `TyFun`'s DOMAIN flips (mirroring
--- `argPerformableOccs`' flip convention); `TyEffect`/`TyConstrained`/
--- `TyTuple` pass the context through.  An `Effect` parameter occurs where it is a
--- row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs it.
+-- The occurrences of [p] among `typeOccurrences`.
 export
 paramOccurrences : List (TabKey, List Polarity) ->
   String ->
   Polarity ->
   Ty ->
   List (Polarity, List EffAtomTy)
-paramOccurrences tab p pol0 x0 = go pol0 x0
+paramOccurrences tab p pol t =
+  filterMap
+    ((n, occurrence) => if n == p then Some occurrence else None)
+    (typeOccurrences tab pol t)
+
+-- Every occurrence of a type or row variable inside [t] with its name, each reported at
+-- the polarity [pol] the surrounding context gives it, with the atoms written beside it:
+-- those of the row whose tail it is, none for an occurrence that is no tail.  `TyFun`'s
+-- domain flips (mirroring `argPerformableOccs`' flip convention); `TyEffect`,
+-- `TyConstrained` and `TyTuple` pass the context through.  An `Effect` parameter occurs
+-- where it is a row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs
+-- it.
+typeOccurrences : List (TabKey, List Polarity) ->
+  Polarity ->
+  Ty ->
+  List (String, (Polarity, List EffAtomTy))
+typeOccurrences tab pol0 x0 = go pol0 x0
   where
-    go pol (TyVar n) = if n == p then [(pol, [])] else []
+    go pol (TyVar n) = [(n, (pol, []))]
     go _ (TyCon { tyConName = _ }) = []
     go pol (TyFun a b) = go (polMul pol PContra) a ++ go pol b
-    go pol (TyTuple ts) = flatMap (paramOccurrences tab p pol) ts
+    go pol (TyTuple ts) = flatMap (typeOccurrences tab pol) ts
     go pol (TyEffect labels tails t) = tailOccs pol labels tails ++ go pol t
     go pol (TyConstrained _ t) = go pol t
     go pol (TyRow labels tails _) = tailOccs pol labels tails
@@ -450,9 +465,8 @@ paramOccurrences tab p pol0 x0 = go pol0 x0
       -- `argPerformableOccs`' spine arm, for the same reason — the head's name and
       -- its acquired identity must be read off one pattern so they cannot drift.
       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-        paramOccurrencesArgs
+        typeOccurrencesArgs
           tab
-          p
           pol
           (orElseOpt
             (paramPolaritiesIn tab (tyTabKey o n))
@@ -486,22 +500,23 @@ paramOccurrences tab p pol0 x0 = go pol0 x0
       -- The count is preserved rather than fabricated: `map` over the occurrences
       -- the two sides actually report, so a parameter that does not occur here
       -- still contributes nothing.
-      _ => map ((q, labels) => (polMul PInv q, labels)) (go pol a ++ go pol b)
-    tailOccs pol labels tails =
-      map (_ => (pol, labels)) (filterList (== p) tails)
+      _ =>
+        map
+          ((n, (q, labels)) => (n, (polMul PInv q, labels)))
+          (go pol a ++ go pol b)
+    tailOccs pol labels tails = map (n => (n, (pol, labels))) tails
 
-paramOccurrencesArgs : List (TabKey, List Polarity) ->
-  String ->
+typeOccurrencesArgs : List (TabKey, List Polarity) ->
   Polarity ->
   Option (List Polarity) ->
   Int ->
   List Ty ->
-  List (Polarity, List EffAtomTy)
-paramOccurrencesArgs tab p pol headPols i0 xs0 = go i0 xs0
+  List (String, (Polarity, List EffAtomTy))
+typeOccurrencesArgs tab pol headPols i0 xs0 = go i0 xs0
   where
     go _ [] = []
     go i (t :: rest) =
-      paramOccurrences tab p (polMul pol (polarityAtOr headPols i)) t
+      typeOccurrences tab (polMul pol (polarityAtOr headPols i)) t
         ++ go (i + 1) rest
 
 -- Sign composition over {+1, -1, 0} ≅ {PCo, PContra, PInv}: commutative, `PCo`

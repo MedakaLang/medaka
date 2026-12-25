@@ -1,5 +1,5 @@
 # META
-source_lines=3310
+source_lines=3333
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -2958,20 +2958,43 @@ headVarsNarrowedBy : List (String, HeadVarRoot) ->
   List (String, Mono) ->
   List String
 headVarsNarrowedBy before implTvMap =
-  let after = implHeadVarRoots implTvMap
-  map fst (filterList (headVarNarrowed before after) before)
+  let after =
+    fold
+      (acc (name, root) => omInsert name root acc)
+      omEmpty
+      (reverseL (implHeadVarRoots implTvMap))
+  let merged = rootsMergedInto after before
+  map fst (filterList (headVarNarrowed merged after) before)
 
-headVarNarrowed : List (String, HeadVarRoot) ->
-  List (String, HeadVarRoot) ->
+headVarNarrowed : OrdMap Unit ->
+  OrdMap HeadVarRoot ->
   (String, HeadVarRoot) ->
   Bool
-headVarNarrowed before after (name, root0) = match lookupAssoc name after
+headVarNarrowed merged after (name, _) = match omLookup name after
   None => True
-  Some root =>
-    anyList
-      (other =>
-        snd other /= root0 && lookupAssoc (fst other) after == Some root)
-      before
+  Some root => omHasKey (headVarRootKey root) merged
+
+-- The roots of [after] that head variables of two different roots of [before] now have.
+rootsMergedInto : OrdMap HeadVarRoot ->
+  List (String, HeadVarRoot) ->
+  OrdMap Unit
+rootsMergedInto after before = snd (fold note (omEmpty, omEmpty) before)
+  where
+    note (sources, merged) (name, root0) = match omLookup name after
+      None => (sources, merged)
+      Some root =>
+        let key = headVarRootKey root
+        match omLookup key sources
+          None => (omInsert key root0 sources, merged)
+          Some source =>
+            if source == root0 then
+              (sources, merged)
+            else
+              (sources, omInsert key () merged)
+
+headVarRootKey : HeadVarRoot -> String
+headVarRootKey (TypeVarRoot id) = "type \{intToString id}"
+headVarRootKey (RowVarRoot id) = "row \{intToString id}"
 
 -- A body that fixes a head variable holds only for the narrower head it implies,
 -- yet the instance is registered for the written one, so a receiver the written
@@ -3652,9 +3675,14 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "namedTypeRoots" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "namedTypeRoots" ((PVar "roots")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "n") (PVar "root"))) (EMatch (EVar "root") (arm (PCon "TypeVarRoot" (PVar "id")) () (EListLit (ETuple (EVar "id") (EVar "n")))) (arm (PCon "RowVarRoot" PWild) () (EListLit))))) (EVar "roots")))
 (DTypeSig false "headVarsNarrowedBy" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "headVarsNarrowedBy" ((PVar "before") (PVar "implTvMap")) (EBlock (DoLet false false (PVar "after") (EApp (EVar "implHeadVarRoots") (EVar "implTvMap"))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "headVarNarrowed") (EVar "before")) (EVar "after"))) (EVar "before"))))))
-(DTypeSig false "headVarNarrowed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyTuple (TyCon "String") (TyCon "HeadVarRoot")) (TyCon "Bool")))))
-(DFunDef false "headVarNarrowed" ((PVar "before") (PVar "after") (PTuple (PVar "name") (PVar "root0"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "after")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "other")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "snd") (EVar "other")) (EVar "root0")) (EBinOp "==" (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "fst") (EVar "other"))) (EVar "after")) (EApp (EVar "Some") (EVar "root")))))) (EVar "before")))))
+(DFunDef false "headVarsNarrowedBy" ((PVar "before") (PVar "implTvMap")) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "root"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "root")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EApp (EVar "implHeadVarRoots") (EVar "implTvMap"))))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "rootsMergedInto") (EVar "after")) (EVar "before"))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "headVarNarrowed") (EVar "merged")) (EVar "after"))) (EVar "before"))))))
+(DTypeSig false "headVarNarrowed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "HeadVarRoot")) (TyFun (TyTuple (TyCon "String") (TyCon "HeadVarRoot")) (TyCon "Bool")))))
+(DFunDef false "headVarNarrowed" ((PVar "merged") (PVar "after") (PTuple (PVar "name") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "after")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EVar "omHasKey") (EApp (EVar "headVarRootKey") (EVar "root"))) (EVar "merged")))))
+(DTypeSig false "rootsMergedInto" (TyFun (TyApp (TyCon "OrdMap") (TyCon "HeadVarRoot")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "rootsMergedInto" ((PVar "after") (PVar "before")) (ELetGroup ((lgb "note" (clause ((PTuple (PVar "sources") (PVar "merged")) (PTuple (PVar "name") (PVar "root0"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "after")) (arm (PCon "None") () (ETuple (EVar "sources") (EVar "merged"))) (arm (PCon "Some" (PVar "root")) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "headVarRootKey") (EVar "root"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "sources")) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "root0")) (EVar "sources")) (EVar "merged"))) (arm (PCon "Some" (PVar "source")) () (EIf (EBinOp "==" (EVar "source") (EVar "root0")) (ETuple (EVar "sources") (EVar "merged")) (ETuple (EVar "sources") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "merged"))))))))))))) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "fold") (EVar "note")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "before")))))
+(DTypeSig false "headVarRootKey" (TyFun (TyCon "HeadVarRoot") (TyCon "String")))
+(DFunDef false "headVarRootKey" ((PCon "TypeVarRoot" (PVar "id"))) (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ""))))
+(DFunDef false "headVarRootKey" ((PCon "RowVarRoot" (PVar "id"))) (EBinOp "++" (EBinOp "++" (ELit (LString "row ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ""))))
 (DTypeSig false "checkImplHeadRigidity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ImplBodySite") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyCon "PinWatch") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))))
 (DFunDef false "checkImplHeadRigidity" ((PVar "mctx") (PVar "subject") (PVar "iface") (PVar "site") (PVar "before") (PVar "pins") (PVar "loc")) (EMatch (EApp (EApp (EVar "headVarsNarrowedBy") (EVar "before")) (EApp (EVar "implHeadVars") (EVar "site"))) (arm (PList) () (ELit LUnit)) (arm (PVar "narrowed") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TImplTooSpecific")) (EApp (EApp (EApp (EVar "pinnedAt") (EVar "narrowed")) (EVar "pins")) (EVar "loc"))) (EApp (EApp (EApp (EVar "narrowsImplHeadMsg") (EVar "subject")) (EVar "narrowed")) (EApp (EApp (EVar "narrowedImplHead") (EFieldAccess (EApp (EApp (EVar "writtenIfaceHere") (EVar "mctx")) (EVar "iface")) "wiName")) (EVar "site")))))))
 (DTypeSig false "checkMethodVarsEscaped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))
@@ -4028,9 +4056,14 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "namedTypeRoots" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "namedTypeRoots" ((PVar "roots")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "n") (PVar "root"))) (EMatch (EVar "root") (arm (PCon "TypeVarRoot" (PVar "id")) () (EListLit (ETuple (EVar "id") (EVar "n")))) (arm (PCon "RowVarRoot" PWild) () (EListLit))))) (EVar "roots")))
 (DTypeSig false "headVarsNarrowedBy" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "headVarsNarrowedBy" ((PVar "before") (PVar "implTvMap")) (EBlock (DoLet false false (PVar "after") (EApp (EVar "implHeadVarRoots") (EVar "implTvMap"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "headVarNarrowed") (EVar "before")) (EVar "after"))) (EVar "before"))))))
-(DTypeSig false "headVarNarrowed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyTuple (TyCon "String") (TyCon "HeadVarRoot")) (TyCon "Bool")))))
-(DFunDef false "headVarNarrowed" ((PVar "before") (PVar "after") (PTuple (PVar "name") (PVar "root0"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "after")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "other")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "snd") (EVar "other")) (EVar "root0")) (EBinOp "==" (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "fst") (EVar "other"))) (EVar "after")) (EApp (EVar "Some") (EVar "root")))))) (EVar "before")))))
+(DFunDef false "headVarsNarrowedBy" ((PVar "before") (PVar "implTvMap")) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "root"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "root")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EApp (EVar "implHeadVarRoots") (EVar "implTvMap"))))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "rootsMergedInto") (EVar "after")) (EVar "before"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "headVarNarrowed") (EVar "merged")) (EVar "after"))) (EVar "before"))))))
+(DTypeSig false "headVarNarrowed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "HeadVarRoot")) (TyFun (TyTuple (TyCon "String") (TyCon "HeadVarRoot")) (TyCon "Bool")))))
+(DFunDef false "headVarNarrowed" ((PVar "merged") (PVar "after") (PTuple (PVar "name") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "after")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EVar "omHasKey") (EApp (EVar "headVarRootKey") (EVar "root"))) (EVar "merged")))))
+(DTypeSig false "rootsMergedInto" (TyFun (TyApp (TyCon "OrdMap") (TyCon "HeadVarRoot")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "rootsMergedInto" ((PVar "after") (PVar "before")) (ELetGroup ((lgb "note" (clause ((PTuple (PVar "sources") (PVar "merged")) (PTuple (PVar "name") (PVar "root0"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "after")) (arm (PCon "None") () (ETuple (EVar "sources") (EVar "merged"))) (arm (PCon "Some" (PVar "root")) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "headVarRootKey") (EVar "root"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "sources")) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "root0")) (EVar "sources")) (EVar "merged"))) (arm (PCon "Some" (PVar "source")) () (EIf (EBinOp "==" (EVar "source") (EVar "root0")) (ETuple (EVar "sources") (EVar "merged")) (ETuple (EVar "sources") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "merged"))))))))))))) (EApp (EVar "snd") (EApp (EApp (EApp (EMethodRef "fold") (EVar "note")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "before")))))
+(DTypeSig false "headVarRootKey" (TyFun (TyCon "HeadVarRoot") (TyCon "String")))
+(DFunDef false "headVarRootKey" ((PCon "TypeVarRoot" (PVar "id"))) (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ""))))
+(DFunDef false "headVarRootKey" ((PCon "RowVarRoot" (PVar "id"))) (EBinOp "++" (EBinOp "++" (ELit (LString "row ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ""))))
 (DTypeSig false "checkImplHeadRigidity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ImplBodySite") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "HeadVarRoot"))) (TyFun (TyCon "PinWatch") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))))
 (DFunDef false "checkImplHeadRigidity" ((PVar "mctx") (PVar "subject") (PVar "iface") (PVar "site") (PVar "before") (PVar "pins") (PVar "loc")) (EMatch (EApp (EApp (EVar "headVarsNarrowedBy") (EVar "before")) (EApp (EVar "implHeadVars") (EVar "site"))) (arm (PList) () (ELit LUnit)) (arm (PVar "narrowed") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TImplTooSpecific")) (EApp (EApp (EApp (EVar "pinnedAt") (EVar "narrowed")) (EVar "pins")) (EVar "loc"))) (EApp (EApp (EApp (EVar "narrowsImplHeadMsg") (EVar "subject")) (EVar "narrowed")) (EApp (EApp (EVar "narrowedImplHead") (EFieldAccess (EApp (EApp (EVar "writtenIfaceHere") (EVar "mctx")) (EVar "iface")) "wiName")) (EVar "site")))))))
 (DTypeSig false "checkMethodVarsEscaped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))

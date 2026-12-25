@@ -39,6 +39,8 @@ import eval.eval.{
   ioExternBindings,
   testCapableExterns,
   seedRunRng,
+  installCtorFieldOrders,
+  recordCreateValue,
 }
 import list.{lookup}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
@@ -356,6 +358,17 @@ test "sequence patterns require exact arity and preserve bindings" =
       (matchedBindings
         (PList [PList [], x])
         (VList [VList [], VList [VInt 1, VInt 2]])),
+  ]
+
+test "a constructor's field order is its first declaration's" =
+  installCtorFieldOrders
+    (parse
+      "data A = Point { x : Int, y : Int } | Plain Int\ndata B = Point { y : Int, x : Int }\n")
+  let build name =
+    ppValue (recordCreateValue name [("y", VInt 2), ("x", VInt 1)])
+  expectAll [
+    expectEqual "Point { x = 1, y = 2 }" (build "Point"),
+    expectEqual "Other { y = 2, x = 1 }" (build "Other"),
   ]
 
 test "indexed installation updates the first cell and preserves lexical shadows" =

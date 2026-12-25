@@ -1893,12 +1893,12 @@ export impl Traversable Array where
 
 -- # Folding
 
--- `any`, `all`, `elem` and `find` stop at the first decisive element via
--- `foldUntil`.  The `Continue` results of a miss are shared constants, so a
--- miss allocates no step result per element.  The `Foldable` default of
--- `foldUntil` goes through `toList`, which conses one cell per element and
--- builds the whole list even when the first element decides, so a container
--- whose elements are not already a list overrides `foldUntil` to walk in place.
+-- `any`, `all`, `elem` and `find` stop at the deciding element via `foldUntil`;
+-- a miss is a shared constant, so it allocates nothing.  The default `foldUntil`
+-- conses the whole `toList` first, so a container that is not a list overrides
+-- it.  Each scan names its container, a parameter the compiler cannot add: it
+-- lowers this module without the impls of the programs that import it, and one
+-- that takes fewer parameters does work before its last argument.
 anyMiss : ControlFlow Bool
 anyMiss = Continue False
 
@@ -1914,7 +1914,7 @@ findMiss = Continue None
    True -}
 export
 any : Foldable t => (a -> <e> Bool) -> t a -> <e> Bool
-any f = foldUntil (_ x => if f x then Break True else anyMiss) False
+any f xs = foldUntil (_ x => if f x then Break True else anyMiss) False xs
 
 -- > any (x => x > 10) [1, 2, 3]
 -- False
@@ -1929,7 +1929,7 @@ any f = foldUntil (_ x => if f x then Break True else anyMiss) False
    True -}
 export
 all : Foldable t => (a -> <e> Bool) -> t a -> <e> Bool
-all f = foldUntil (_ x => if f x then allMiss else Break False) True
+all f xs = foldUntil (_ x => if f x then allMiss else Break False) True xs
 
 {- | The first element satisfying `f`, or `None`.
 
@@ -1937,7 +1937,7 @@ all f = foldUntil (_ x => if f x then allMiss else Break False) True
    Some 2 -}
 export
 find : Foldable t => (a -> <e> Bool) -> t a -> <e> Option a
-find f = foldUntil (_ x => if f x then Break (Some x) else findMiss) None
+find f xs = foldUntil (_ x => if f x then Break (Some x) else findMiss) None xs
 
 {- | The number of elements satisfying `f`.
 
@@ -1945,7 +1945,7 @@ find f = foldUntil (_ x => if f x then Break (Some x) else findMiss) None
    2 -}
 export
 count : Foldable t => (a -> <e> Bool) -> t a -> <e> Int
-count f = fold g 0
+count f xs = fold g 0 xs
   where
     g acc x
       | f x = acc + 1
@@ -1973,7 +1973,7 @@ product xs = fold (*) (fromInt 1) xs
    True -}
 export
 elem : (Foldable t, Eq a) => a -> t a -> Bool
-elem a = foldUntil (_ x => if x == a then Break True else anyMiss) False
+elem a xs = foldUntil (_ x => if x == a then Break True else anyMiss) False xs
 
 -- | Whether the value does not occur in the container.
 export
@@ -3031,19 +3031,19 @@ export extern data VmValue
 (DTypeSig false "findMiss" (TyApp (TyCon "ControlFlow") (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "findMiss" () (EApp (EVar "Continue") (EVar "None")))
 (DTypeSig true "any" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool"))))))
-(DFunDef false "any" ((PVar "f")) (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")))
+(DFunDef false "any" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")) (EVar "xs")))
 (DTypeSig true "all" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool"))))))
-(DFunDef false "all" ((PVar "f")) (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EVar "allMiss") (EApp (EVar "Break") (EVar "False"))))) (EVar "True")))
+(DFunDef false "all" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EVar "allMiss") (EApp (EVar "Break") (EVar "False"))))) (EVar "True")) (EVar "xs")))
 (DTypeSig true "find" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a")))))))
-(DFunDef false "find" ((PVar "f")) (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EApp (EVar "Some") (EVar "x"))) (EVar "findMiss")))) (EVar "None")))
+(DFunDef false "find" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EApp (EVar "Some") (EVar "x"))) (EVar "findMiss")))) (EVar "None")) (EVar "xs")))
 (DTypeSig true "count" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Int"))))))
-(DFunDef false "count" ((PVar "f")) (ELetGroup ((lgb "g" (clause ((PVar "acc") (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EBinOp "+" (EVar "acc") (ELit (LInt 1))) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "fold") (EVar "g")) (ELit (LInt 0)))))
+(DFunDef false "count" ((PVar "f") (PVar "xs")) (ELetGroup ((lgb "g" (clause ((PVar "acc") (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EBinOp "+" (EVar "acc") (ELit (LInt 1))) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "fold") (EVar "g")) (ELit (LInt 0))) (EVar "xs"))))
 (DTypeSig true "sum" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Num" (TyVar "a"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "sum" ((PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "fromInt") (ELit (LInt 0)))) (EVar "xs")))
 (DTypeSig true "product" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Num" (TyVar "a"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "product" ((PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "*" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "fromInt") (ELit (LInt 1)))) (EVar "xs")))
 (DTypeSig true "elem" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyCon "Bool")))))
-(DFunDef false "elem" ((PVar "a")) (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EBinOp "==" (EVar "x") (EVar "a")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")))
+(DFunDef false "elem" ((PVar "a") (PVar "xs")) (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EIf (EBinOp "==" (EVar "x") (EVar "a")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")) (EVar "xs")))
 (DTypeSig true "notElem" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "notElem" ((PVar "a") (PVar "xs")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "a")) (EVar "xs"))))
 (DTypeSig true "maximum" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
@@ -3511,19 +3511,19 @@ export extern data VmValue
 (DTypeSig false "findMiss" (TyApp (TyCon "ControlFlow") (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "findMiss" () (EApp (EVar "Continue") (EVar "None")))
 (DTypeSig true "any" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool"))))))
-(DFunDef false "any" ((PVar "f")) (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")))
+(DFunDef false "any" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")) (EVar "xs")))
 (DTypeSig true "all" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool"))))))
-(DFunDef false "all" ((PVar "f")) (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EVar "allMiss") (EApp (EVar "Break") (EVar "False"))))) (EVar "True")))
+(DFunDef false "all" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EVar "allMiss") (EApp (EVar "Break") (EVar "False"))))) (EVar "True")) (EVar "xs")))
 (DTypeSig true "find" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "a")))))))
-(DFunDef false "find" ((PVar "f")) (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EApp (EVar "Some") (EVar "x"))) (EVar "findMiss")))) (EVar "None")))
+(DFunDef false "find" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EApp (EVar "Break") (EApp (EVar "Some") (EVar "x"))) (EVar "findMiss")))) (EVar "None")) (EVar "xs")))
 (DTypeSig true "count" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Int"))))))
-(DFunDef false "count" ((PVar "f")) (ELetGroup ((lgb "g" (clause ((PVar "acc") (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EBinOp "+" (EVar "acc") (ELit (LInt 1))) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EMethodRef "fold") (EVar "g")) (ELit (LInt 0)))))
+(DFunDef false "count" ((PVar "f") (PVar "xs")) (ELetGroup ((lgb "g" (clause ((PVar "acc") (PVar "x")) (EIf (EApp (EVar "f") (EVar "x")) (EBinOp "+" (EVar "acc") (ELit (LInt 1))) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "g")) (ELit (LInt 0))) (EVar "xs"))))
 (DTypeSig true "sum" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Num" (TyVar "a"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "sum" ((PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EMethodRef "fromInt") (ELit (LInt 0)))) (EVar "xs")))
 (DTypeSig true "product" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Num" (TyVar "a"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "product" ((PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "*" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EMethodRef "fromInt") (ELit (LInt 1)))) (EVar "xs")))
 (DTypeSig true "elem" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyCon "Bool")))))
-(DFunDef false "elem" ((PVar "a")) (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EBinOp "==" (EVar "x") (EVar "a")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")))
+(DFunDef false "elem" ((PVar "a") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EIf (EBinOp "==" (EVar "x") (EVar "a")) (EApp (EVar "Break") (EVar "True")) (EVar "anyMiss")))) (EVar "False")) (EVar "xs")))
 (DTypeSig true "notElem" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "notElem" ((PVar "a") (PVar "xs")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "a")) (EVar "xs"))))
 (DTypeSig true "maximum" (TyConstrained ((cstr "Foldable" (TyVar "t")) (cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))

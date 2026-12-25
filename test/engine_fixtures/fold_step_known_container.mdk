@@ -1,0 +1,63 @@
+-- A scan of a container whose type is known, by a step written where it is
+-- called: what the step prints shows each element is seen once, in order, and
+-- none after the answer.
+seen : Int -> Int -> <Stdout> Bool
+seen k x =
+  println "saw \{x}"
+  x == k
+
+-- The step rebinds the name of the start value it is folded from.
+shadowed : Int -> List Int -> Int
+shadowed acc xs = fold (a x => let acc = a + x in acc * 2) acc xs
+
+-- Both the predicate and its caller bind `x`.
+hidden : Int -> List Int -> Bool
+hidden x xs = any (y => let x = y * 10 in x == 30) (x :: xs)
+
+-- The container is computed once, before the scan, though two steps read it.
+announce : List Int -> <Stdout> List Int
+announce xs =
+  println "container"
+  xs
+
+-- The same step at two element types.
+hasSame : Eq a => a -> List a -> Bool
+hasSame a xs = elem a xs && any (x => x == a) xs
+
+-- A read of the cell stays before the write the predicate makes.
+countDown : Ref Int -> List Int -> Int
+countDown cell xs =
+  let before = !cell
+  let hit = any (x => lowered cell x) xs
+  if hit then before else 0 - before
+
+lowered : Ref Int -> Int -> Bool
+lowered cell x =
+  cell := !cell - x
+  !cell < 0
+
+main =
+  println (any (seen 2) [1, 2, 3])
+  println (all (x => not (seen 9 x)) (arrayFromList [4, 5]))
+  println (debug (find (x => seen 7 x) (arrayFromList [6, 7, 8])))
+  println (count (x => seen 1 x) [1, 0, 1])
+  println (shadowed 3 [1, 2])
+  println (hidden 1 [2, 3])
+  println (hidden 3 [4])
+  println (hidden 1 [2])
+  println (elem 5 (announce [4, 5]))
+  println (hasSame 1.5 [0.5, 1.5])
+  println (hasSame "b" ["a"])
+  println (hasSame (1, "a") [(1, "b"), (1, "a")])
+  let cell = Ref 5
+  println (countDown cell [2, 2, 2, 2])
+  println !cell
+  println (map (any (x => x > 2)) [[1, 2], [3], []])
+  println (sum [1.5, 2.5])
+  println (sum (arrayFromList [1, 2, 3]))
+  println
+    (foldUntil
+      (a x => if x < 0 then Break a else Continue (a + x))
+      0
+      [1, 2, -1, 9])
+  println (debug (find (x => x > 1) (Some 2)))

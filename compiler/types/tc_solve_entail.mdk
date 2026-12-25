@@ -113,7 +113,7 @@ import types.tc_env.{
   ieCandidatesForIface,
   ieCandidatesForMethod,
   ieDefinesReqMethodAt,
-  ieHeadRows,
+  ieIfaceHeadRows,
   ieRowHeadTriple,
   ieRowIface,
   ieRowOfEntry,
@@ -800,7 +800,7 @@ noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
 --     class (`match(IE, C τ̄)`).  Selecting across that set is a candidate-set
 --     DEFORMATION of the method-keyed path, not an ambiguous program, so reporting
 --     it as ambiguity would be the wrong message.  (The iface-keyed caller
---     `ieEntriesForIface` cannot produce such a set, so the gate is a no-op
+--     `ieEntriesForGoals` cannot produce such a set, so the gate is a no-op
 --     there.)
 --
 --     #1182 has landed, and this gate is *still not deletable*.  The bug it was
@@ -2156,10 +2156,10 @@ export
 goalRows : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 goalRows mctx iface args =
   let env = mctx.mcCells.bodyImplEnvRef.value
-  let pool = match goalHeadCon args
-    Some hk => ieHeadRows (Some hk) env ++ ieHeadRows None env
-    None => ieRowsAll env
-  filterList (ieRowOfIface iface) pool
+  match goalHeadCon args
+    Some hk =>
+      ieIfaceHeadRows env (Some hk) iface ++ ieIfaceHeadRows env None iface
+    None => filterList (ieRowOfIface iface) (ieRowsAll env)
 
 -- A goal with fewer positions than some head of its interface is the projection
 -- of a wider goal onto its first positions: a per-slot goal `recordCallObligations`

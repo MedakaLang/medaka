@@ -1,0 +1,126 @@
+-- How a `let`/`where` group uses its own function bindings, read once for the whole
+-- group before its first binding is emitted.
+
+import ir.core_ir.{
+  CArm(..),
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CField(..),
+  CGuard(..),
+  CStmt(..),
+  MethodEvidence(..),
+  givenNames,
+}
+import ir.core_walk.{patBinders}
+import backend.trmc_analysis.{bindNames, clauseArityOf, flattenApp}
+import support.ordmap.{OrdMap, omDelete, omEmpty, omInsert, omLookup, omSize}
+import support.util.{listLen}
+
+-- Each function binding of [binds] that is used as a closure value, with the
+-- position of the last binding that uses it so; the group's body stands at the
+-- position after the last binding.  Any occurrence but the head of an application to
+-- exactly the function's arity is such a use: passed as an argument, returned,
+-- stored, matched on, partially applied or over-applied.
+--
+-- A binder that rebinds a name hides the function in what it covers.  A guard is
+-- read as if its arm's pattern bound nothing, which can only find more uses.
+export
+closureUses : List CBind -> CExpr -> OrdMap Int
+closureUses binds body =
+  let fns = fold trackFn omEmpty binds
+  let (end, found) =
+    fold
+      ((i, acc) (CBind _ clauses _ _) =>
+        (i + 1, fold (inClause i fns) acc clauses))
+      (0, omEmpty)
+      binds
+  inExpr end fns found body
+
+-- the group's functions, each with its arity
+trackFn : OrdMap Int -> CBind -> OrdMap Int
+trackFn fns (CBind _ [CClause [] _] _ _) = fns
+trackFn fns (CBind name clauses _ _) = omInsert name (clauseArityOf clauses) fns
+
+-- [found] with the uses of [fns] in an expression at position [i] of the group
+inExpr : Int -> OrdMap Int -> OrdMap Int -> CExpr -> OrdMap Int
+inExpr i fns found ex = if omSize fns == 0 then found else go found ex
+  where
+    all acc es = fold go acc es
+    go acc (CLit _) = acc
+    go acc (CVar x _) = note i fns acc x
+    go acc (app@(CApp _ _ _)) = match flattenApp app []
+      (CVar f _, args) =>
+        let applied = match omLookup f fns
+          Some arity if arity == listLen args => acc
+          _ => note i fns acc f
+        all applied args
+      (hd, args) => all (go acc hd) args
+    go acc (CLam ps b) = inExpr i (hide (flatMap patBinders ps) fns) acc b
+    go acc (CLet recF pat e1 e2) =
+      let inner = hide (patBinders pat) fns
+      inExpr i inner (inExpr i (if recF then inner else fns) acc e1) e2
+    go acc (CLetGroup binds b) =
+      let inner = hide (bindNames binds) fns
+      let inBinds =
+        fold
+          (acc2 (CBind _ clauses _ _) => fold (inClause i inner) acc2 clauses)
+          acc
+          binds
+      inExpr i inner inBinds b
+    go acc (CMatch scrut arms) = fold (inArm i fns) (go acc scrut) arms
+    go acc (CDecision scrut arms _) = fold (inArm i fns) (go acc scrut) arms
+    go acc (CIf c t f) = all acc [c, t, f]
+    go acc (CBinPrim _ l r _ _) = go (go acc l) r
+    go acc (CUnOp _ x _ _) = go acc x
+    go acc (CTuple es) = all acc es
+    go acc (CList es) = all acc es
+    go acc (CArray es) = all acc es
+    go acc (CRangeList lo hi _) = go (go acc lo) hi
+    go acc (CRangeArray lo hi _) = go (go acc lo) hi
+    go acc (CRecord _ fields) = inFields acc fields
+    go acc (CFieldAccess e _ _ _) = go acc e
+    go acc (CRecordUpdate _ base updates) = inFields (go acc base) updates
+    go acc (CVariantUpdate _ base updates) = inFields (go acc base) updates
+    go acc (CBlock stmts) = inStmts i fns acc stmts
+    -- a dictionary an occurrence passes is no function of the group, but a name
+    -- that is one counts as used
+    go acc (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) =
+      fold
+        (note i fns)
+        acc
+        (flatMap givenNames (route :: implRoutes ++ methRoutes))
+    go acc (CDict _ routes) = fold (note i fns) acc (flatMap givenNames routes)
+    go acc (CStatic e) = go acc e
+    inFields acc fields = fold (acc2 (CField _ _ e) => go acc2 e) acc fields
+
+note : Int -> OrdMap Int -> OrdMap Int -> String -> OrdMap Int
+note i fns found x = match omLookup x fns
+  Some _ => omInsert x i found
+  None => found
+
+hide : List String -> OrdMap Int -> OrdMap Int
+hide names fns = fold (m n => omDelete n m) fns names
+
+inClause : Int -> OrdMap Int -> OrdMap Int -> CClause -> OrdMap Int
+inClause i fns found (CClause pats body) =
+  inExpr i (hide (flatMap patBinders pats) fns) found body
+
+inArm : Int -> OrdMap Int -> OrdMap Int -> CArm -> OrdMap Int
+inArm i fns found (CArm pat guards body) =
+  inExpr i (hide (patBinders pat) fns) (fold (inGuard i fns) found guards) body
+-- a candidate's body is its owner arm's, read there
+inArm i fns found (CArmAlt _ guards _) = fold (inGuard i fns) found guards
+
+inGuard : Int -> OrdMap Int -> OrdMap Int -> CGuard -> OrdMap Int
+inGuard i fns found (CGBool e | CGBind _ e) = inExpr i fns found e
+
+inStmts : Int -> OrdMap Int -> OrdMap Int -> List CStmt -> OrdMap Int
+inStmts _ _ found [] = found
+inStmts i fns found ((CSExpr e) :: rest) =
+  inStmts i fns (inExpr i fns found e) rest
+inStmts i fns found ((CSLet _ pat e) :: rest) =
+  inStmts i (hide (patBinders pat) fns) (inExpr i fns found e) rest
+-- an assignment to the name replaces the value its call sites reach
+inStmts i fns found ((CSAssign x e) :: rest) =
+  inStmts i fns (inExpr i fns (note i fns found x) e) rest

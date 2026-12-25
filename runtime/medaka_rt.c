@@ -1373,13 +1373,33 @@ void mdk_register_tail_vectors(const struct mdk_tail_vector *rows, mdk_i64 count
                   memory_order_release, memory_order_relaxed)) {}
 }
 
-static void *mdk_find_tail_vector(mdk_i64 ordinary, mdk_i64 arity) {
-  for (const struct mdk_vector_segment *s = atomic_load_explicit(&mdk_tail_vectors,
-           memory_order_acquire); s; s = s->next)
+static void *mdk_scan_tail_vectors(const struct mdk_vector_segment *head,
+                                   mdk_i64 ordinary, mdk_i64 arity) {
+  for (const struct mdk_vector_segment *s = head; s; s = s->next)
     for (mdk_i64 i = 0; i < s->count; ++i)
       if (s->rows[i].ordinary == (void *)(uintptr_t)ordinary && s->rows[i].arity == arity)
         return s->rows[i].tail;
   return NULL;
+}
+
+/* A program has a row for each function it names as a value, so a loop that
+   tail-applies a partial application would scan thousands of them at each step.
+   A new segment can register a previous miss; its head identifies the set
+   searched. */
+static void *mdk_find_tail_vector(mdk_i64 ordinary, mdk_i64 arity) {
+  static _Thread_local struct tail_vector_lookup {
+    const struct mdk_vector_segment *head;
+    mdk_i64 ordinary, arity;
+    void *tail;
+  } recent[256];
+  struct tail_vector_lookup *row =
+      &recent[(((uint64_t)ordinary >> 4) ^ ((uint64_t)ordinary >> 12)) & 255];
+  const struct mdk_vector_segment *head =
+      atomic_load_explicit(&mdk_tail_vectors, memory_order_acquire);
+  if (row->head == head && row->ordinary == ordinary && row->arity == arity) return row->tail;
+  void *tail = mdk_scan_tail_vectors(head, ordinary, arity);
+  *row = (struct tail_vector_lookup){head, ordinary, arity, tail};
+  return tail;
 }
 
 /* Moves `count` words that may overlap. A caller stores its argument words

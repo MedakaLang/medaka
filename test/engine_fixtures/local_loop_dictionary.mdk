@@ -1,0 +1,73 @@
+-- A local function takes the instance its callers use, whichever way it gets it.
+data Mod5 = Mod5 Int deriving (Eq, Debug)
+
+export impl Num Mod5 where
+  add (Mod5 a) (Mod5 b) = Mod5 ((a + b) % 5)
+  sub (Mod5 a) (Mod5 b) = Mod5 ((a - b + 5) % 5)
+  mul (Mod5 a) (Mod5 b) = Mod5 (a * b % 5)
+  div (Mod5 a) (Mod5 b) = Mod5 (a / b)
+  rem (Mod5 a) (Mod5 b) = Mod5 (a % b)
+  negate (Mod5 a) = Mod5 ((5 - a) % 5)
+  abs a = a
+  signum a = a
+  fromInt n = Mod5 (n % 5)
+
+counted : String -> List String -> Int -> Int
+counted key keys start = go keys start
+  where
+    go [] acc = acc
+    go (k :: rest) acc = if k == key then go rest (acc + 1) else go rest acc
+
+-- One local at two instances.
+both : Int -> Float -> String
+both n f = "\{twice n} \{twice f}"
+  where
+    twice x = x + x + 1
+
+-- Two locals that call each other, one of them reached from outside at two
+-- instances.
+relay : Int -> (Int, Float)
+relay n = (ping n 1, ping n 0.5)
+  where
+    ping 0 acc = acc
+    ping i acc = pong (i - 1) (acc + 1)
+    pong 0 acc = acc
+    pong i acc = ping (i - 1) (acc * 2)
+
+-- The instance is the enclosing function's.
+repeated : Num a => a -> Int -> a
+repeated step n = go n step
+  where
+    go 0 acc = acc
+    go i acc = go (i - 1) (acc + step * 2)
+
+-- `==` through the `Eq` an `Ord` carries.
+least : Ord a => a -> List a -> (a, Int)
+least start xs = go xs start 0
+  where
+    go [] m ties = (m, ties)
+    go (y :: ys) m ties
+      | y == m = go ys m (ties + 1)
+      | y < m = go ys y 0
+      | otherwise = go ys m ties
+
+-- A local inside a local, each generalised.
+nested : Int -> Int
+nested n = outer n 0
+  where
+    outer 0 acc = acc
+    outer i acc =
+      let inner j a = if j == 0 then a else inner (j - 1) (a + 1)
+      outer (i - 1) (inner i acc)
+
+main =
+  println (counted "a" ["a", "b", "a"] 10)
+  println (both 3 1.5)
+  println (debug (relay 4))
+  println (repeated 2 3)
+  println (repeated 0.5 3)
+  println (debug (repeated (Mod5 2) 3))
+  println (debug (least 5 [7, 5, 3, 3]))
+  println (debug (least "m" ["q", "m"]))
+  println (debug (least [2] [[3], [1, 9], [1, 9]]))
+  println (nested 4)

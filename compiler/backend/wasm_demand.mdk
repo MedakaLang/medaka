@@ -1122,6 +1122,7 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
       ]
       || isNonEmptyL hostKeys
       || isNonEmptyL js
+      || any bindCallsMethod groups
   let roots = need emptyHelpers "ioRuntimeLines"
   let roots =
     if refMode then sourceRoots source str clos hostKeys js roots else roots
@@ -1888,15 +1889,23 @@ slotTypeMax : Int
 slotTypeMax = 64
 
 -- The distinct slot arities of the program's interface methods, ascending, for
--- a program with impls (only an impl gives a dictionary a table).
+-- a program that fills a slot, which only an impl does, or calls one: a function
+-- that takes a dictionary can outlive every impl.
 slotTypeArities : CProgram -> List Int
-slotTypeArities (CProgram _ _ _ impls mctx facts) =
-  if isEmptyL impls then
+slotTypeArities (CProgram binds _ _ impls mctx facts) =
+  if isEmptyL impls && not (any bindCallsMethod binds) then
     []
   else
     let contexts = omFromPairs mctx omEmpty
     let arities = map (slotArityOfFact contexts) facts.factMethodResults
     filterList (n => anyList (== n) arities) [1..=slotTypeMax]
+
+bindCallsMethod : CBind -> Bool
+bindCallsMethod = CW.foldBindBodies (seen e => seen || isMethodRef e) False
+
+isMethodRef : CExpr -> Bool
+isMethodRef (CMethod _ _) = True
+isMethodRef _ = False
 
 slotArityOfFact : OrdMap Int -> MethodResultFact -> Int
 slotArityOfFact contexts row =

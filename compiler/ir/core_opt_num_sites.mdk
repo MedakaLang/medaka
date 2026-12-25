@@ -12,6 +12,7 @@ import ir.core_ir.{
   isGivenRooted,
   undecidedCall,
 }
+import ir.core_opt_unfold.{operatorOf}
 import ir.core_walk.{rewriteProgram}
 import support.symbol_encoding.{hashName}
 import types.private_mangle.{dictTag}
@@ -86,14 +87,6 @@ siteCall _ e = e
 
 isSited : Loc -> Bool
 isSited (Loc file _ _ _ _) = file /= ""
-
-operatorOf : String -> Option String
-operatorOf "add" = Some "+"
-operatorOf "sub" = Some "-"
-operatorOf "mul" = Some "*"
-operatorOf "div" = Some "/"
-operatorOf "rem" = Some "%"
-operatorOf _ = None
 
 intTest : String -> MethodEvidence -> CExpr
 intTest name ev =

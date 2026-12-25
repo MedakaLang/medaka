@@ -581,7 +581,7 @@ evalMangleCandidate n = not (isReservedCtor n)
 -- `Fail`, which keep their spelling.  `tools/test_runner.mdk` reads a `test "…"`
 -- body's result by bare spelling, as `VCon "Pass" [_, _]` / `VCon "Fail" [_, _, _]`
 -- (stdlib `test.mdk`'s `Expectation`); renamed, every test would go down
--- `runOneTest`'s `other => Errored` arm.  A user `Pass` or `Fail` that collides is
+-- `runOneTestEnv`'s `other => Errored` arm.  A user `Pass` or `Fail` that collides is
 -- still renamed, in its own unit and in every importer: the eval drivers key
 -- constructor tables by bare spelling (`ctorFieldOrdersRef`, `ctorToTypeRef`), so
 -- two units' constructors may never share one.  `test`'s own are positional, so

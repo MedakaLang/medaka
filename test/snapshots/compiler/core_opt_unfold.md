@@ -1,5 +1,5 @@
 # META
-source_lines=505
+source_lines=533
 stages=DESUGAR,MARK
 # SOURCE
 import list.{elemIndex, get}
@@ -26,6 +26,8 @@ import ir.core_ir.{
   UnfoldTarget(..),
   Unfolding(..),
   entryParts,
+  instanceWord,
+  intNumKey,
   leadingDictParams,
   originOf,
 }
@@ -103,7 +105,31 @@ tableHeadNames (Some (ForwardWithLiteral _ _ head _)) = [headName head]
 tableHeadNames (Some (ForwardAtLeast _ _ _ head _)) = [headName head]
 tableHeadNames _ = []
 
--- Replace every call of a trivial definition by its unfolding.  [noInline] names
+-- An application of `Num Int`'s own arithmetic method as the operator the method
+-- runs, at the application's location.
+export
+intOperator : CExpr -> List CExpr -> CallSite -> Option CExpr
+intOperator (CMethod name ev) args (CallSite _ _ loc)
+  | instanceWord ev.meDispatch == Some intNumKey = match args
+    [a, b] => map (op => CBinPrim op a b "Int" loc) (operatorOf name)
+    [a] if name == "negate" => Some (CBinPrim "-" (CLit (LInt 0)) a "Int" loc)
+    _ => None
+intOperator _ _ _ = None
+
+-- The primitive operator a `Num` method is at `Int`.
+export
+operatorOf : String -> Option String
+operatorOf "add" = Some "+"
+operatorOf "sub" = Some "-"
+operatorOf "mul" = Some "*"
+operatorOf "div" = Some "/"
+operatorOf "rem" = Some "%"
+operatorOf _ = None
+
+-- Replace every call of a trivial definition by its unfolding, and every call of
+-- `Num Int`'s arithmetic by its operator.  A dictionary made constant leaves
+-- such calls where the source wrote an operator, and the method's own body
+-- names no location an overflow could be reported at.  [noInline] names
 -- the top-level functions a `@noinline` attribute marks; they keep their calls.
 export
 inlineTrivialCalls : List String -> CProgram -> CProgram
@@ -149,11 +175,13 @@ scalarLit (LFloat _) = False
 scalarLit _ = True
 
 unfoldSite : OrdMap Unfolding -> OrdMap Unit -> CExpr -> CExpr
-unfoldSite table scope (e@(CApp head args site)) = match siteTarget scope head
-  Some target => match omLookup (targetKey target) table
-    Some u => optionOr e (unfoldAt u args site)
-    None => e
-  None => e
+unfoldSite table scope (e@(CApp head args site)) =
+  match intOperator head args site
+    Some operator => operator
+    None => optionOr e (do
+      target <- siteTarget scope head
+      u <- omLookup (targetKey target) table
+      unfoldAt u args site)
 unfoldSite _ _ e = e
 
 -- The definition a call head names, when a binder in [scope] does not rebind it.
@@ -513,7 +541,7 @@ keepHead _ key head u acc =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "Route" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "leadingDictParams" false) (mem "originOf" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "instanceWord" false) (mem "intNumKey" false) (mem "leadingDictParams" false) (mem "originOf" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "implName" false) (mem "renameProgramBinders" false) (mem "rewriteProgramScoped" false))))
@@ -527,6 +555,16 @@ keepHead _ key head u acc =
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardWithLiteral" PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardAtLeast" PWild PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" (PWild) (EListLit))
+(DTypeSig true "intOperator" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CallSite") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
+(DFunDef false "intOperator" ((PCon "CMethod" (PVar "name") (PVar "ev")) (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc"))) (EIf (EBinOp "==" (EApp (EVar "instanceWord") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "Some") (EVar "intNumKey"))) (EMatch (EVar "args") (arm (PList (PVar "a") (PVar "b")) () (EApp (EApp (EVar "map") (ELam ((PVar "op")) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EVar "a")) (EVar "b")) (ELit (LString "Int"))) (EVar "loc")))) (EApp (EVar "operatorOf") (EVar "name")))) (arm (PList (PVar "a")) ((GBool (EBinOp "==" (EVar "name") (ELit (LString "negate"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (ELit (LString "-"))) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0))))) (EVar "a")) (ELit (LString "Int"))) (EVar "loc")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "intOperator" (PWild PWild PWild) (EVar "None"))
+(DTypeSig true "operatorOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "operatorOf" ((PLit (LString "add"))) (EApp (EVar "Some") (ELit (LString "+"))))
+(DFunDef false "operatorOf" ((PLit (LString "sub"))) (EApp (EVar "Some") (ELit (LString "-"))))
+(DFunDef false "operatorOf" ((PLit (LString "mul"))) (EApp (EVar "Some") (ELit (LString "*"))))
+(DFunDef false "operatorOf" ((PLit (LString "div"))) (EApp (EVar "Some") (ELit (LString "/"))))
+(DFunDef false "operatorOf" ((PLit (LString "rem"))) (EApp (EVar "Some") (ELit (LString "%"))))
+(DFunDef false "operatorOf" (PWild) (EVar "None"))
 (DTypeSig true "inlineTrivialCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "inlineTrivialCalls" ((PVar "noInline") (PVar "prog")) (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "unfoldSite") (EApp (EApp (EVar "unfoldingTable") (EVar "noInline")) (EVar "prog")))) (EVar "prog")))
 (DTypeSig true "propagateLiteralGlobals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
@@ -541,7 +579,7 @@ keepHead _ key head u acc =
 (DFunDef false "scalarLit" ((PCon "LFloat" PWild)) (EVar "False"))
 (DFunDef false "scalarLit" (PWild) (EVar "True"))
 (DTypeSig false "unfoldSite" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unfolding")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "unfoldSite" ((PVar "table") (PVar "scope") (PAs "e" (PCon "CApp" (PVar "head") (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EVar "siteTarget") (EVar "scope")) (EVar "head")) (arm (PCon "Some" (PVar "target")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "targetKey") (EVar "target"))) (EVar "table")) (arm (PCon "Some" (PVar "u")) () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EVar "unfoldAt") (EVar "u")) (EVar "args")) (EVar "site")))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "unfoldSite" ((PVar "table") (PVar "scope") (PAs "e" (PCon "CApp" (PVar "head") (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EApp (EVar "intOperator") (EVar "head")) (EVar "args")) (EVar "site")) (arm (PCon "Some" (PVar "operator")) () (EVar "operator")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "siteTarget") (EVar "scope")) (EVar "head"))) (ELam ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EVar "targetKey") (EVar "target"))) (EVar "table"))) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "unfoldAt") (EVar "u")) (EVar "args")) (EVar "site"))))))))))
 (DFunDef false "unfoldSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "siteTarget" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "UnfoldTarget")))))
 (DFunDef false "siteTarget" ((PVar "scope") (PCon "CVar" (PVar "name") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TopLevel") (EVar "name")))))
@@ -661,7 +699,7 @@ keepHead _ key head u acc =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "Route" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "leadingDictParams" false) (mem "originOf" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "instanceWord" false) (mem "intNumKey" false) (mem "leadingDictParams" false) (mem "originOf" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "implName" false) (mem "renameProgramBinders" false) (mem "rewriteProgramScoped" false))))
@@ -675,6 +713,16 @@ keepHead _ key head u acc =
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardWithLiteral" PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardAtLeast" PWild PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" (PWild) (EListLit))
+(DTypeSig true "intOperator" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CallSite") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
+(DFunDef false "intOperator" ((PCon "CMethod" (PVar "name") (PVar "ev")) (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc"))) (EIf (EBinOp "==" (EApp (EVar "instanceWord") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "Some") (EVar "intNumKey"))) (EMatch (EVar "args") (arm (PList (PVar "a") (PVar "b")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "op")) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EVar "a")) (EVar "b")) (ELit (LString "Int"))) (EVar "loc")))) (EApp (EVar "operatorOf") (EVar "name")))) (arm (PList (PVar "a")) ((GBool (EBinOp "==" (EVar "name") (ELit (LString "negate"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (ELit (LString "-"))) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0))))) (EVar "a")) (ELit (LString "Int"))) (EVar "loc")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "intOperator" (PWild PWild PWild) (EVar "None"))
+(DTypeSig true "operatorOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "operatorOf" ((PLit (LString "add"))) (EApp (EVar "Some") (ELit (LString "+"))))
+(DFunDef false "operatorOf" ((PLit (LString "sub"))) (EApp (EVar "Some") (ELit (LString "-"))))
+(DFunDef false "operatorOf" ((PLit (LString "mul"))) (EApp (EVar "Some") (ELit (LString "*"))))
+(DFunDef false "operatorOf" ((PLit (LString "div"))) (EApp (EVar "Some") (ELit (LString "/"))))
+(DFunDef false "operatorOf" ((PLit (LString "rem"))) (EApp (EVar "Some") (ELit (LString "%"))))
+(DFunDef false "operatorOf" (PWild) (EVar "None"))
 (DTypeSig true "inlineTrivialCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "inlineTrivialCalls" ((PVar "noInline") (PVar "prog")) (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "unfoldSite") (EApp (EApp (EVar "unfoldingTable") (EVar "noInline")) (EVar "prog")))) (EVar "prog")))
 (DTypeSig true "propagateLiteralGlobals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
@@ -689,7 +737,7 @@ keepHead _ key head u acc =
 (DFunDef false "scalarLit" ((PCon "LFloat" PWild)) (EVar "False"))
 (DFunDef false "scalarLit" (PWild) (EVar "True"))
 (DTypeSig false "unfoldSite" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unfolding")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "unfoldSite" ((PVar "table") (PVar "scope") (PAs "e" (PCon "CApp" (PVar "head") (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EVar "siteTarget") (EVar "scope")) (EVar "head")) (arm (PCon "Some" (PVar "target")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "targetKey") (EVar "target"))) (EVar "table")) (arm (PCon "Some" (PVar "u")) () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EVar "unfoldAt") (EVar "u")) (EVar "args")) (EVar "site")))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "unfoldSite" ((PVar "table") (PVar "scope") (PAs "e" (PCon "CApp" (PVar "head") (PVar "args") (PVar "site")))) (EMatch (EApp (EApp (EApp (EVar "intOperator") (EVar "head")) (EVar "args")) (EVar "site")) (arm (PCon "Some" (PVar "operator")) () (EVar "operator")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "siteTarget") (EVar "scope")) (EVar "head"))) (ELam ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EVar "targetKey") (EVar "target"))) (EVar "table"))) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "unfoldAt") (EVar "u")) (EVar "args")) (EVar "site"))))))))))
 (DFunDef false "unfoldSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "siteTarget" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "UnfoldTarget")))))
 (DFunDef false "siteTarget" ((PVar "scope") (PCon "CVar" (PVar "name") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TopLevel") (EVar "name")))))
