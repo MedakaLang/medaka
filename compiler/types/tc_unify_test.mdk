@@ -36,7 +36,7 @@ import types.tc_mono_test.{
   varsOf,
 }
 import types.tc_test_support.{
-  codesOf, fresh, messagesOf, placeholderMarkSets, shownOf
+  codesOf, fresh, messagesOf, noCtorOrigin, placeholderMarkSets, shownOf
 }
 import support.ordmap.{omEmpty, omInsert}
 import support.util.{joinWith}
@@ -707,7 +707,7 @@ test "only the language's own List and tuples have polarities without a declarat
         tabKeyOf NsType OriginBuiltin "Int",
         tabKeyOf NsType (OriginModule "m") "List",
         tabKeyOf NsType (OriginModule "m") "__tuple2__",
-        tabKeyOf NsType OriginUnresolved "List",
+        tabKeyOf NsType noCtorOrigin "List",
         tabKeyOf NsIface OriginBuiltin "List",
         tabKeyOf NsIface OriginBuiltin "__tuple2__",
       ])
