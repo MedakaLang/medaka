@@ -1,5 +1,5 @@
 # META
-source_lines=1243
+source_lines=1240
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `Array a`.
@@ -837,9 +837,6 @@ export
 find : (a -> <e> Bool) -> Array a -> <e> Option a
 find pred arr = findGo pred arr 0 (arrayLength arr)
 
--- Not the prelude's `find`: through `foldUntil` an array miss costs about 52 Ir
--- per element against about 8 for this loop (native, 4000 scans of 10000
--- elements, whole-process callgrind).
 findGo : (a -> <e> Bool) -> Array a -> Int -> Int -> <e> Option a
 findGo pred arr i0 n = go i0
   where

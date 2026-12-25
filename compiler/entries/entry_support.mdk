@@ -146,7 +146,7 @@ import types.target_profile.{
 import tools.check_policy.{EntryAnalysis(..), analyzeKeyedReport}
 import tools.target_check.{targetRefusal, ppTargetDiag}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
-import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowedExp}
+import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowed}
 import driver.package_graph.{entryDirOf}
 import driver.loader.{
   dropPathTriple,
@@ -1229,7 +1229,7 @@ driveEmitLocatedFirst first emitTail =
 export
 evalTypedString : List Decl -> List Decl -> List Decl -> String
 evalTypedString runtimeDecls preludeDecls userDecls =
-  let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
+  let livePrelude = dropShadowed (funNamesOf userDecls) preludeDecls
   let (elaborated, facts) =
     elaborateOneFacts
       defaultDriveInputs
@@ -1244,7 +1244,7 @@ export
 evalDictString : List Decl -> List Decl -> List Decl -> String
 evalDictString runtimeDecls preludeDecls userDecls =
   let userNames = funNamesOf userDecls
-  let livePrelude = dropShadowedExp userNames preludeDecls
+  let livePrelude = dropShadowed userNames preludeDecls
   let (elaborated, facts) =
     elaborateOneFacts
       defaultDriveInputs

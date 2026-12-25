@@ -8,6 +8,7 @@ givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
 givenRoute : GraphCtx -> Bool -> EvidenceBinderId -> Route
 givenTraceKind : GivenEntry -> AssumptionTraceKind
 givenVectorAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option (List Mono)
+givensOfIface : GraphCtx -> IfaceRef -> ScopeId -> List GivenEntry
 givensOfScope : GraphCtx -> Int -> List GivenEntry
 givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool

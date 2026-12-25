@@ -1,5 +1,5 @@
 # META
-source_lines=111
+source_lines=104
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Lit(..), Loc(..), Pat(..), noBinderId, noDeclLoc}
@@ -16,6 +16,7 @@ import ir.core_ir.{
   isGivenRooted,
   undecidedCall,
 }
+import ir.core_opt_unfold.{operatorOf}
 import ir.core_walk.{rewriteProgram}
 import support.symbol_encoding.{hashName}
 import types.private_mangle.{dictTag}
@@ -91,14 +92,6 @@ siteCall _ e = e
 isSited : Loc -> Bool
 isSited (Loc file _ _ _ _) = file /= ""
 
-operatorOf : String -> Option String
-operatorOf "add" = Some "+"
-operatorOf "sub" = Some "-"
-operatorOf "mul" = Some "*"
-operatorOf "div" = Some "/"
-operatorOf "rem" = Some "%"
-operatorOf _ = None
-
 intTest : String -> MethodEvidence -> CExpr
 intTest name ev =
   CApp (CVar intNumTestName AGlobal) [CMethod name ev] undecidedCall
@@ -117,6 +110,7 @@ named fresh x k =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CallSite" true) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "ifaceWordOfKey" false) (mem "intNumKey" false) (mem "intNumTestName" false) (mem "isGivenRooted" false) (mem "undecidedCall" false))))
+(DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "operatorOf" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "dictTag" false))))
@@ -133,13 +127,6 @@ named fresh x k =
 (DFunDef false "siteCall" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "isSited" (TyFun (TyCon "Loc") (TyCon "Bool")))
 (DFunDef false "isSited" ((PCon "Loc" (PVar "file") PWild PWild PWild PWild)) (EBinOp "/=" (EVar "file") (ELit (LString ""))))
-(DTypeSig false "operatorOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "operatorOf" ((PLit (LString "add"))) (EApp (EVar "Some") (ELit (LString "+"))))
-(DFunDef false "operatorOf" ((PLit (LString "sub"))) (EApp (EVar "Some") (ELit (LString "-"))))
-(DFunDef false "operatorOf" ((PLit (LString "mul"))) (EApp (EVar "Some") (ELit (LString "*"))))
-(DFunDef false "operatorOf" ((PLit (LString "div"))) (EApp (EVar "Some") (ELit (LString "/"))))
-(DFunDef false "operatorOf" ((PLit (LString "rem"))) (EApp (EVar "Some") (ELit (LString "%"))))
-(DFunDef false "operatorOf" (PWild) (EVar "None"))
 (DTypeSig false "intTest" (TyFun (TyCon "String") (TyFun (TyCon "MethodEvidence") (TyCon "CExpr"))))
 (DFunDef false "intTest" ((PVar "name") (PVar "ev")) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "intNumTestName")) (EVar "AGlobal"))) (EListLit (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EVar "undecidedCall")))
 (DTypeSig false "named" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr")))))
@@ -150,6 +137,7 @@ named fresh x k =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CallSite" true) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "ifaceWordOfKey" false) (mem "intNumKey" false) (mem "intNumTestName" false) (mem "isGivenRooted" false) (mem "undecidedCall" false))))
+(DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "operatorOf" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "dictTag" false))))
@@ -166,13 +154,6 @@ named fresh x k =
 (DFunDef false "siteCall" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "isSited" (TyFun (TyCon "Loc") (TyCon "Bool")))
 (DFunDef false "isSited" ((PCon "Loc" (PVar "file") PWild PWild PWild PWild)) (EBinOp "/=" (EVar "file") (ELit (LString ""))))
-(DTypeSig false "operatorOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "operatorOf" ((PLit (LString "add"))) (EApp (EVar "Some") (ELit (LString "+"))))
-(DFunDef false "operatorOf" ((PLit (LString "sub"))) (EApp (EVar "Some") (ELit (LString "-"))))
-(DFunDef false "operatorOf" ((PLit (LString "mul"))) (EApp (EVar "Some") (ELit (LString "*"))))
-(DFunDef false "operatorOf" ((PLit (LString "div"))) (EApp (EVar "Some") (ELit (LString "/"))))
-(DFunDef false "operatorOf" ((PLit (LString "rem"))) (EApp (EVar "Some") (ELit (LString "%"))))
-(DFunDef false "operatorOf" (PWild) (EVar "None"))
 (DTypeSig false "intTest" (TyFun (TyCon "String") (TyFun (TyCon "MethodEvidence") (TyCon "CExpr"))))
 (DFunDef false "intTest" ((PVar "name") (PVar "ev")) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "intNumTestName")) (EVar "AGlobal"))) (EListLit (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EVar "undecidedCall")))
 (DTypeSig false "named" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr")))))

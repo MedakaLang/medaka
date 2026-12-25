@@ -8,7 +8,7 @@ file through the degenerate 1-module list `[(rootId, decls)]`, and every arm of
 
 What the no-import arm actually carries is a residual **flatten** — the prelude is
 concatenated into the user's decl list rather than being a node — which is why it must
-first compute `livePrelude = dropShadowedExp userNames coreDecls` and needs a
+first compute `livePrelude = dropShadowed userNames coreDecls` and needs a
 `programIsCore` guard so `medaka test stdlib/core.mdk` doesn't double-declare everything.
 Both are workarounds for the flatten; under DICT §7.1 U1 (prelude is a node) a genuine
 2-node graph needs neither, since SHADOW S1's per-module scoping already answers them.

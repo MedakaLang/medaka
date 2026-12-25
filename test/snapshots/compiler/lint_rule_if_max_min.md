@@ -1,11 +1,11 @@
 # META
-source_lines=201
+source_lines=219
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-if-max-min: an `if` that selects the larger or smaller of two operands. Prefer `max`/`min`.
 
 import frontend.ast.{Loc(..), Expr(..), Decl(..)}
-import frontend.ast_walk.{ExprKind(..)}
+import frontend.ast_walk.{ExprKind(..), exprKind}
 import frontend.parser.{Positions(..)}
 import ir.sexp.{exprSexp}
 import driver.diagnostics.{Severity(..)}
@@ -113,7 +113,7 @@ isLiteralExpr e = match unwrapLoc e
 -- of which branch order matched) — or `None` if not eligible.
 ifMaxMinOf : Expr -> Expr -> Expr -> Option (String, Expr, Expr)
 ifMaxMinOf cond t el = match unwrapLoc cond
-  EBinOp op a b _ if ifMaxMinCompareOp op =>
+  EBinOp op a b _ if ifMaxMinCompareOp op && pairsByKind a b t el =>
     let aK = exprSexp a
     let bK = exprSexp b
     let tK = exprSexp t
@@ -127,6 +127,24 @@ ifMaxMinOf cond t el = match unwrapLoc cond
     else
       None
   _ => None
+
+-- Whether the kinds of the four nodes allow the branches to be the two operands.  A
+-- branch is serialized only when they do: a chain of nested `if`s would otherwise be
+-- serialized once at each of its levels.
+pairsByKind : Expr -> Expr -> Expr -> Expr -> Bool
+pairsByKind a b t el =
+  sameKind t a && sameKind el b || sameKind t b && sameKind el a
+
+sameKind : Expr -> Expr -> Bool
+sameKind x y = printedKind x == printedKind y
+
+-- The kind `exprSexp` prints: two operands it prints alike have the same one.  Literals
+-- are not told apart, since `isLiteralExpr` refuses them as operands.
+printedKind : Expr -> ExprKind
+printedKind (ELoc _ e) = printedKind e
+printedKind (EDoOrigin _ e) = printedKind e
+printedKind (ERef _ _) = KVar
+printedKind e = exprKind e
 
 -- ── check ─────────────────────────────────────────────────────────────────────
 -- Only `EIf` nodes can match, so only those are visited.
@@ -206,7 +224,7 @@ inOrdImpl None _ = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "exprKind" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
@@ -224,7 +242,16 @@ inOrdImpl None _ = False
 (DTypeSig false "isLiteralExpr" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isLiteralExpr" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "ifMaxMinOf" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr") (TyCon "Expr")))))))
-(DFunDef false "ifMaxMinOf" ((PVar "cond") (PVar "t") (PVar "el")) (EMatch (EApp (EVar "unwrapLoc") (EVar "cond")) (arm (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild) ((GBool (EApp (EVar "ifMaxMinCompareOp") (EVar "op")))) (EBlock (DoLet false false (PVar "aK") (EApp (EVar "exprSexp") (EVar "a"))) (DoLet false false (PVar "bK") (EApp (EVar "exprSexp") (EVar "b"))) (DoLet false false (PVar "tK") (EApp (EVar "exprSexp") (EVar "t"))) (DoLet false false (PVar "eK") (EApp (EVar "exprSexp") (EVar "el"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "aK") (EVar "bK")) (EApp (EVar "isLiteralExpr") (EVar "a"))) (EApp (EVar "isLiteralExpr") (EVar "b"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "aK")) (EBinOp "==" (EVar "eK") (EVar "bK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnNormal") (EVar "op")) (EVar "a") (EVar "b"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "bK")) (EBinOp "==" (EVar "eK") (EVar "aK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnReversed") (EVar "op")) (EVar "a") (EVar "b"))) (EVar "None"))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "ifMaxMinOf" ((PVar "cond") (PVar "t") (PVar "el")) (EMatch (EApp (EVar "unwrapLoc") (EVar "cond")) (arm (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild) ((GBool (EBinOp "&&" (EApp (EVar "ifMaxMinCompareOp") (EVar "op")) (EApp (EApp (EApp (EApp (EVar "pairsByKind") (EVar "a")) (EVar "b")) (EVar "t")) (EVar "el"))))) (EBlock (DoLet false false (PVar "aK") (EApp (EVar "exprSexp") (EVar "a"))) (DoLet false false (PVar "bK") (EApp (EVar "exprSexp") (EVar "b"))) (DoLet false false (PVar "tK") (EApp (EVar "exprSexp") (EVar "t"))) (DoLet false false (PVar "eK") (EApp (EVar "exprSexp") (EVar "el"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "aK") (EVar "bK")) (EApp (EVar "isLiteralExpr") (EVar "a"))) (EApp (EVar "isLiteralExpr") (EVar "b"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "aK")) (EBinOp "==" (EVar "eK") (EVar "bK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnNormal") (EVar "op")) (EVar "a") (EVar "b"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "bK")) (EBinOp "==" (EVar "eK") (EVar "aK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnReversed") (EVar "op")) (EVar "a") (EVar "b"))) (EVar "None"))))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "pairsByKind" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
+(DFunDef false "pairsByKind" ((PVar "a") (PVar "b") (PVar "t") (PVar "el")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "sameKind") (EVar "t")) (EVar "a")) (EApp (EApp (EVar "sameKind") (EVar "el")) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "sameKind") (EVar "t")) (EVar "b")) (EApp (EApp (EVar "sameKind") (EVar "el")) (EVar "a")))))
+(DTypeSig false "sameKind" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "sameKind" ((PVar "x") (PVar "y")) (EBinOp "==" (EApp (EVar "printedKind") (EVar "x")) (EApp (EVar "printedKind") (EVar "y"))))
+(DTypeSig false "printedKind" (TyFun (TyCon "Expr") (TyCon "ExprKind")))
+(DFunDef false "printedKind" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "printedKind") (EVar "e")))
+(DFunDef false "printedKind" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "printedKind") (EVar "e")))
+(DFunDef false "printedKind" ((PCon "ERef" PWild PWild)) (EVar "KVar"))
+(DFunDef false "printedKind" ((PVar "e")) (EApp (EVar "exprKind") (EVar "e")))
 (DTypeSig false "ruleIfMaxMin" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleIfMaxMin" ((PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KIf"))) (EApp (EApp (EApp (EVar "ifMaxMinAt") (EVar "idx")) (EApp (EVar "ordImplLocs") (EVar "facts"))) (EVar "facts")))))
 (DTypeSig false "ifMaxMinAt" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Loc")) (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))))
@@ -248,7 +275,7 @@ inOrdImpl None _ = False
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "exprKind" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
@@ -266,7 +293,16 @@ inOrdImpl None _ = False
 (DTypeSig false "isLiteralExpr" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isLiteralExpr" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "ifMaxMinOf" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr") (TyCon "Expr")))))))
-(DFunDef false "ifMaxMinOf" ((PVar "cond") (PVar "t") (PVar "el")) (EMatch (EApp (EVar "unwrapLoc") (EVar "cond")) (arm (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild) ((GBool (EApp (EVar "ifMaxMinCompareOp") (EVar "op")))) (EBlock (DoLet false false (PVar "aK") (EApp (EVar "exprSexp") (EVar "a"))) (DoLet false false (PVar "bK") (EApp (EVar "exprSexp") (EVar "b"))) (DoLet false false (PVar "tK") (EApp (EVar "exprSexp") (EVar "t"))) (DoLet false false (PVar "eK") (EApp (EVar "exprSexp") (EVar "el"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "aK") (EVar "bK")) (EApp (EVar "isLiteralExpr") (EVar "a"))) (EApp (EVar "isLiteralExpr") (EVar "b"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "aK")) (EBinOp "==" (EVar "eK") (EVar "bK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnNormal") (EVar "op")) (EVar "a") (EVar "b"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "bK")) (EBinOp "==" (EVar "eK") (EVar "aK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnReversed") (EVar "op")) (EVar "a") (EVar "b"))) (EVar "None"))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "ifMaxMinOf" ((PVar "cond") (PVar "t") (PVar "el")) (EMatch (EApp (EVar "unwrapLoc") (EVar "cond")) (arm (PCon "EBinOp" (PVar "op") (PVar "a") (PVar "b") PWild) ((GBool (EBinOp "&&" (EApp (EVar "ifMaxMinCompareOp") (EVar "op")) (EApp (EApp (EApp (EApp (EVar "pairsByKind") (EVar "a")) (EVar "b")) (EVar "t")) (EVar "el"))))) (EBlock (DoLet false false (PVar "aK") (EApp (EVar "exprSexp") (EVar "a"))) (DoLet false false (PVar "bK") (EApp (EVar "exprSexp") (EVar "b"))) (DoLet false false (PVar "tK") (EApp (EVar "exprSexp") (EVar "t"))) (DoLet false false (PVar "eK") (EApp (EVar "exprSexp") (EVar "el"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "aK") (EVar "bK")) (EApp (EVar "isLiteralExpr") (EVar "a"))) (EApp (EVar "isLiteralExpr") (EVar "b"))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "aK")) (EBinOp "==" (EVar "eK") (EVar "bK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnNormal") (EVar "op")) (EVar "a") (EVar "b"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "tK") (EVar "bK")) (EBinOp "==" (EVar "eK") (EVar "aK"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ifMaxMinFnReversed") (EVar "op")) (EVar "a") (EVar "b"))) (EVar "None"))))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "pairsByKind" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
+(DFunDef false "pairsByKind" ((PVar "a") (PVar "b") (PVar "t") (PVar "el")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "sameKind") (EVar "t")) (EVar "a")) (EApp (EApp (EVar "sameKind") (EVar "el")) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "sameKind") (EVar "t")) (EVar "b")) (EApp (EApp (EVar "sameKind") (EVar "el")) (EVar "a")))))
+(DTypeSig false "sameKind" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "sameKind" ((PVar "x") (PVar "y")) (EBinOp "==" (EApp (EVar "printedKind") (EVar "x")) (EApp (EVar "printedKind") (EVar "y"))))
+(DTypeSig false "printedKind" (TyFun (TyCon "Expr") (TyCon "ExprKind")))
+(DFunDef false "printedKind" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "printedKind") (EVar "e")))
+(DFunDef false "printedKind" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "printedKind") (EVar "e")))
+(DFunDef false "printedKind" ((PCon "ERef" PWild PWild)) (EVar "KVar"))
+(DFunDef false "printedKind" ((PVar "e")) (EApp (EVar "exprKind") (EVar "e")))
 (DTypeSig false "ruleIfMaxMin" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleIfMaxMin" ((PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KIf"))) (EApp (EApp (EApp (EVar "ifMaxMinAt") (EVar "idx")) (EApp (EVar "ordImplLocs") (EVar "facts"))) (EVar "facts")))))
 (DTypeSig false "ifMaxMinAt" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Loc")) (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))))

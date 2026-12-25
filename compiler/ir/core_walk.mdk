@@ -76,6 +76,11 @@ export
 nodeCount : CExpr -> Int
 nodeCount e = foldExpr (n _ => n + 1) 0 e
 
+export
+isLambda : CExpr -> Bool
+isLambda (CLam _ _) = True
+isLambda _ = False
+
 -- Every name a pattern binds, in source order: `PRec` puns included, an or-pattern
 -- by its first alternative.  Total over `Pat`: `ast.patBindings` names every
 -- constructor.
@@ -218,6 +223,8 @@ foldExprs f acc0 es0 = go acc0 es0
     go acc [] = acc
     go acc (e :: es) = go (foldExpr f acc e) es
 
+-- `foldExpr` over the body of each clause of a binding.
+export
 foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
 foldBindBodies f acc (CBind _ clauses _ _) =
   fold (acc' clause => foldExpr f acc' (clauseBody clause)) acc clauses
@@ -562,3 +569,11 @@ readsFallthrough body = foldExpr (acc e => acc || isFallthrough e) False body
 isFallthrough : CExpr -> Bool
 isFallthrough (CVar x _) = x == fallthroughName
 isFallthrough _ = False
+
+-- The head of nested applications, with the arguments of all of them in order.
+export
+spineOf : CExpr -> (CExpr, List CExpr)
+spineOf (CApp f args _) =
+  let (hd, inner) = spineOf f
+  (hd, inner ++ args)
+spineOf e = (e, [])

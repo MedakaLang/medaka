@@ -130,14 +130,12 @@
 #           it, so a gate that always fired would be caught here.
 #   vchain— N chained nullary VALUE globals (`g_i = g_{i-1} + 1`), rooted by `main`.
 #           Issue #1030's shape, and NEITHER of the two above reaches it: `match`
-#           roots one value global and `xref` roots none, so the value-init
-#           reachability closure (`emit_support.eagerReachMap`) folds an empty
-#           graph on both. Here reach(g_i) = {g_0..g_{i-1}}, so the reach sets grow
-#           linearly and the fold that builds them is the graded term.
-#           ⚠️ The GRADED stage for this shape is `plan`, not `emit`: `eagerReachMap`
-#           runs once per emission inside `emit_plan.buildEmitPlan`, which each
-#           emit driver calls before `emitProgram`, and both backends read the
-#           result from the plan.
+#           roots one value global and `xref` roots none. Here reach(g_i) =
+#           {g_0..g_{i-1}}, so a pass that builds the reach table is Theta(N^2).
+#           No emission does: a program that carries its initialisation order is
+#           checked against `global_plan.dependencyDefects`, which keeps one value
+#           per component, and only one that carries none builds the table
+#           (`emit_support.eagerReachMap`).
 #
 #   modules — N import-chained MODULE FILES (m0 <- ... <- m{N-1} <- entry), K=8
 #           `Widget` impls + 4x4 records per module, driven by the MULTI-MODULE

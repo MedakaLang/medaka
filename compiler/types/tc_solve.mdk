@@ -109,7 +109,7 @@ import types.tc_state.{
 import types.tc_env.{
   anyArgMentions,
   dispatchTyparams,
-  ieHeadRows,
+  ieIfaceHeadRows,
   ieRowIfaceMatches,
   ieRowOfIface,
   ieRowsAll,
@@ -1091,7 +1091,7 @@ routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 v
 
 -- one slot.  A multi-argument predicate hands `routeOfD` the goal TAIL (arg 0 stays in
 -- `routeOfD`'s own `m`, exactly as EKNestedTop documents), so the selector sees
--- `Ix Int Char` instead of the shattered `Ix Int _` and `ieEntriesForIface`
+-- `Ix Int Char` instead of the shattered `Ix Int _` and `ieEntriesForGoals`
 -- returns a singleton.
 -- The vector's arg 0 — NOT this slot's own mono — is the predicate head.  The two
 -- differ whenever a predicate shatters into more than one slot (`Ix a b` gives the `b`
@@ -1792,14 +1792,13 @@ siblingStaysSatisfiable mctx scratch bound s =
       || anyList
         (row =>
           listLen (ieRowTys row) > listLen after || rowHeadMatches after row)
-        (filterList (ieRowOfIface s.pred.iface) (improvementPool mctx after))
+        (improvementPool mctx s.pred.iface after)
 
 improveGoal : DynCtx -> OrdMap Unit -> IfaceRef -> List Mono -> Unit
 improveGoal dyn sigIds iface args
   | isEmptyL args || monoVectorClosed args = ()
   | otherwise =
-    let rows =
-      filterList (ieRowOfIface iface) (improvementPool dyn.dcModule args)
+    let rows = improvementPool dyn.dcModule iface args
     match filterList (rowHeadMatchesByBinding dyn.dcModule args) rows
       [row] => match repeatedGoalPairs (ieRowTys row) args
         [] => ()
@@ -1827,18 +1826,23 @@ commitImprovement dyn sigIds pairs =
         None => ())
       (reverse !scratch)
 
--- Every row that can unify with [args]: the module-scoped `IE` rows route selection
+-- Every row of [iface] that can unify with [args]: the module-scoped `IE` rows route selection
 -- reads (`ieSelectRowByIface`).  A goal whose first position has a head constructor
 -- is unified only by rows filed under that head or under none; a multi-position
 -- goal whose first position is a variable, by any row.  A one-position goal that
 -- is a bare variable binds no repeated head variable, so it gets no candidates.
 export
-improvementPool : ModuleCtx -> List Mono -> List ImplRow
-improvementPool mctx args =
+improvementPool : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
+improvementPool mctx iface args =
   let env = mctx.mcCells.bodyImplEnvRef.value
   match goalHeadCon args
-    Some hk => ieHeadRows (Some hk) env ++ ieHeadRows None env
-    None => if listLen args > 1 then ieRowsAll env else []
+    Some hk =>
+      ieIfaceHeadRows env (Some hk) iface ++ ieIfaceHeadRows env None iface
+    None =>
+      if listLen args > 1 then
+        filterList (ieRowOfIface iface) (ieRowsAll env)
+      else
+        []
 
 -- Coherence's overlap question (`cohOverlap`), asked of the row's head, freshened,
 -- and the goal: both sides' variables are wildcards, nothing is committed.
@@ -1955,7 +1959,7 @@ answeredOnlyByBindingHead : ModuleCtx ->
   List Mono ->
   Bool
 answeredOnlyByBindingHead mctx headIds iface args =
-  let rows = filterList (ieRowOfIface iface) (improvementPool mctx args)
+  let rows = improvementPool mctx iface args
   anyList (rowHeadUnifies mctx args) rows
     && not
       (anyList (row => isSome (rowHeadSubstRigid mctx headIds args row)) rows)

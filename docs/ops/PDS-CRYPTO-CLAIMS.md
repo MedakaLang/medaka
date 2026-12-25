@@ -66,12 +66,14 @@ output is never the answer key.
 
 ### 2.2 Constant time, on native only
 
-This is a structural claim about the native build, and it starts once a secret
-has been admitted. On native, from an admitted key onward, key and nonce
+This is a structural claim about the native build. On native, key and nonce
 handling uses a fixed number of operations, loop iterations and allocations,
-and no branch or memory index depends on a secret. Reading a secret from its
-file, and writing a new one, are outside the claim: section 3.3 names the code.
-The contracts are
+and no branch or memory index depends on a secret. It starts at the text of a
+secret file: decoding the hex text of the signing key, the session-token secret
+and the stored password verifier, checking that a session-token secret is not
+near constant, and writing those three back as hex all depend only on lengths.
+Reading the file into that text, and the facts listed in section 3.3, are
+outside the claim. The contracts are
 [ATPROTO-PDS-CONSTANT-TIME.md](../design/ATPROTO-PDS-CONSTANT-TIME.md) and
 [ATPROTO-PDS-SIGNING-CONTRACT.md](../design/ATPROTO-PDS-SIGNING-CONTRACT.md) §1.
 
@@ -80,7 +82,9 @@ The contracts are
 | Field and scalar reductions use a fixed schedule (one round for the field, three folds for the scalar), then an unconditional subtract-and-select. | `pds/test/constant_time_reductions` | Source shape and emitted LLVM IR, with mutants that must fail: a round removed, and a selection replaced by `if`. |
 | Public-key derivation is a fixed 256-round ladder with complete addition, bit selection done in arithmetic, and no secret-indexed lookup or secret early return. | `pds/test/constant_time_public_key` | Source, emitted IR and a closed source manifest. Mutants M01–M06, M14 and M15 of the signing contract's §7 list must fail. |
 | Signing always computes both RFC 6979 candidates, selects low-S in arithmetic, emits a fixed-width signature, and adds no unaudited function to the closure from `publicKeyForSecret` or `signCommitDigest`. `signServiceAuthDigest` calls the same private `signDigest`, so its closure is the same. | `pds/test/constant_time_signing` | Exact per-function control grades over the closure's emitted IR. The closure is every function an audited body mentions, so a lambda, a function handed over as a value, and a worker of any return width are graded too. Mutants M07–M13, M16 and P01–P04 must fail. |
-| For the probed keys and entry points, the linked `-O2` signing binary has no branch, memory address or system-call argument that depends on the key. | `pds/test/constant_time_signing` (the memcheck arm, assertions 46–47) | Valgrind memcheck runs the linked `-O2` probe with the key bytes marked undefined. The probe drives key admission, public-key derivation, RFC 6979 nonce derivation and signing for three keys (0, 8 and 9 of `pds/tools/signing_inputs.txt`) on one digest, calling the internal entry points directly rather than through `publicKeyForSecret`/`signCommitDigest`. The result is zero reports. A mutant that restores a secret-dependent carry check is caught at a conditional jump in the `-O2` binary. Receipt: Linux x86_64, Debian clang 19.1.7, valgrind-3.24.0. The collector is held off inside the probe, and the gate asserts that no collection ran; section 3.3 covers what that leaves out. |
+| For the probed keys and entry points, the linked `-O2` signing binary has no branch, memory address or system-call argument that depends on the key. | `pds/test/constant_time_signing` (the memcheck arm, assertions 50–52) | Valgrind memcheck runs the linked `-O2` probe with the key bytes marked undefined. The probe drives key admission, public-key derivation, RFC 6979 nonce derivation and signing for three keys (0, 8 and 9 of `pds/tools/signing_inputs.txt`) on one digest, calling the internal entry points directly rather than through `publicKeyForSecret`/`signCommitDigest`. The result is zero reports. A mutant that restores a secret-dependent carry check is caught at a conditional jump in the `-O2` binary. Receipt: Linux x86_64, Debian clang 19.1.7, valgrind-3.24.0. The collector is held off inside the probe, and the gate asserts that no collection ran; section 3.3 covers what that leaves out. |
+| Decoding a secret's hex text, checking a session-token secret for at least 8 distinct byte values, and writing a secret as hex have no branch or memory address that depends on the digits. The code is `pds/lib/secret_text.mdk`. | `pds/test/constant_time_signing` (the memcheck arm, assertions 53–54); `pds/test/lib_boundary` (check 7: the server's secret files go through that module); `pds/test/inlang_test_oracle` (runs `pds/test/secret_text_test.mdk`: same answers as `hex.decode`, `hex.encode` and a count of distinct bytes) | The same `-O2` memcheck harness, with the 64 digits of three key files and one malformed file marked undefined. The probe calls the functions that return a verdict as a value, and gets zero reports. An early exit planted in the whitespace scan, the decoder and the distinct-byte check, and a digit table planted in the encoder, are each reported. So are `hex.decode` and a table indexed by a secret byte, in every run. |
+| Checking a session token and checking a password have no branch or memory address that depends on the session-token secret, the expected MAC, the password or the stored verifier, up to the yes or no answer. The code is `hs256Matches` and `verifyToken` in `pds/lib/jwt.mdk`, and `credentialVerify` and `loginCheckAdvance` in `pds/lib/credential.mdk`. | `pds/test/constant_time_signing` (the memcheck arm, assertions 55–57); `pds/test/inlang_test_oracle` (runs `pds/test/jwt_test.mdk`: a signature is accepted exactly when it is the MAC's own base64url text, over a table and random edits) | The same `-O2` memcheck harness, with three session secrets, two passwords and one stored verifier marked undefined. A good token, a forged one and one with a malformed signature, and a right and a wrong password, give no report but the branch on the answer. Encoding the expected MAC as text before comparing it, an error chosen by a secret byte, and `==` in place of `ctEq` in either password check are each reported. |
 | Signing checks its own output: the private `signDigest`, behind both `signCommitDigest` and `signServiceAuthDigest`, verifies each signature before returning it. | `pds/test/constant_time_signing` (the verify call is in the pinned signing closure), `pds/test/ecdsa_vectors` (80/80 rows pass through it) | The failure branch has no test, because no fault-injection seam reaches it. This roughly doubles the cost of every sign, measured on this box at ~34ms without the check and ~83ms with it; it runs on every repo commit and every JWT issued. Not yet optimized. |
 | Secret comparisons (password digest, JWT signature, session fingerprints) go only through `hmac.ctEq`. | `pds/test/constant_time_reductions` (`secret_comparisons_ok`) | A census over the source text of `pds/lib/credential.mdk`, `pds/lib/jwt.mdk` and `pds/lib/store.mdk`. It fixes each comparing function's number of `ctEq` calls. It rejects `==`, `/=` or `compare` on a named secret, a hand-rolled or wrapper comparator, an equality built from `arrayToList`, a dot-qualified `ctEq`, and a `ctEq` whose two arguments are the same text, however that text is spaced, parenthesized or split over lines, and whether the arguments are applied directly or through `|>`. A partial application such as `(ctEq a) a` is caught at a single comparing function too, with no other site rewritten. Mutants over the corpus as a whole must fail. Section 3.3 gives what this census cannot see. |
 
@@ -153,26 +157,54 @@ claim nothing beyond that.
   [#3389](https://github.com/MedakaLang/medaka/issues/3389). No gate checks
   which allocator holds the key. That was checked once, by reading the emitted
   IR.
-- **Reading and writing a secret file is not constant time.** `readHexBytes`
-  (`pds/serve.mdk`) decodes the signing key and the session-token secret with
-  `hex.decode`, which branches on each digit. `distinctSeen`, behind
-  `admitSessionSecret`, indexes a 256-entry table by each byte of the
-  session-token secret and branches on the entry. Generating a secret writes it
-  with `hex.encode`, which branches on each half-byte. Each runs once, at
-  startup or in `pds keygen`, so using it needs another process on the same
-  machine watching the cache in that window. No constant-time gate covers this
-  code.
+- **What startup and `pds keygen` still reveal about a secret file.** These
+  are outside the claim in section 2.2:
+  - The file's length, how much whitespace surrounds the digits, whether the
+    text is accepted, and whether a session-token secret has at least 8
+    distinct byte values. `lib.secret_text` branches on each of the last three
+    once it is computed. Those branches are in its `Result` and `Bool`
+    wrappers, which the memcheck run does not call.
+  - The runtime's `readFile` checks that the file is UTF-8 by testing the top
+    bit of its bytes. Writing a secret makes the same test. Both outcomes are
+    the same for every hex digit.
+  - `loadCredential` (`pds/serve.mdk`) splits the credential file into its
+    three lines with `lines` and `trim`, which compare characters of the stored
+    verifier with whitespace and newline. No hex digit is either.
+  - The password in `secrets/password` is handled as ordinary text until it is
+    keyed into PBKDF2: its trailing newline is found and removed, and it is
+    compared with the empty string. A password in a login request is parsed as
+    JSON, which branches on its characters.
+  - The session file (`pds/shell/persist.mdk`) is read and written with `hex`.
+    It holds SHA-256 fingerprints of tokens, not tokens.
+- **Base64 branches on a token's own signature.** Checking a token decodes the
+  signature the client sent and compares raw bytes, so the MAC the server
+  expects is never encoded. Two steps still use `base64`, which branches on
+  each character:
+  - Minting encodes a new MAC. The text goes to the client that logged in, and
+    minting happens once for each login or refresh, over claims the server
+    chose.
+  - Checking decodes the signature that was presented, and encodes it again to
+    refuse a second spelling of the same bytes. For a forged token that is the
+    attacker's own text.
+
+  A genuine token's signature is known to its holder but not to an onlooker:
+  another process on the same machine, watching the cache or the branch
+  predictor, could in principle learn one while it is minted or used. That
+  would give it that one token until its session ends, not the secret and not
+  the MAC of any other message. We did not write a branch-free codec for this,
+  because it would cover only one of the steps that handle a token's text. The
+  HTTP and JSON code that carries the token is ordinary text handling, like the
+  password's above, and nothing checks it.
 - **The public wrappers are outside the memcheck run.** The probe calls the
   internal signing entry points, not `publicKeyForSecret` and the signers in
   `pds/lib/sign.mdk` (`signCommitDigest`, `signServiceAuthDigest`, and the
   private `signDigest` behind them). So the key unpacking those wrappers do is checked at the
   source and IR level only. The run covers three keys and one digest.
-- **Token and password comparisons have no binary-level check.** Nothing taints
-  the session secret or the credential digest through `credentialVerify` and
-  `jwt.verifySegments`. That extension was proposed in #3361's "Stretch, same
-  harness" section and not attempted; tracked separately as
-  [#3392](https://github.com/MedakaLang/medaka/issues/3392). Those `ctEq`
-  sites are checked at source level only.
+- **Session fingerprints have no binary-level check.** The memcheck run covers
+  the token and password checks, not the lookup of a session by the SHA-256 of
+  its token in `pds/lib/store.mdk`. Those `ctEq` sites are checked at source
+  level only. The lookup stops at the session that matches, so it reveals which
+  one that is.
 - **The comparison census reads source text.** It cannot tell that two
   textually different expressions evaluate to the same value. For example, two
   calls into a helper that always returns the same secret. Such a `ctEq`

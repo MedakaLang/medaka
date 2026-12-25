@@ -793,7 +793,7 @@ secret_comparisons_ok() {
   mkdir -p "$dir"
   for spec in \
     "$credential:3:digest password derived stored" \
-    "$jwt:2:secret expected sigSeg" \
+    "$jwt:2:secret expected signature presented" \
     "$store:11:secret wanted access refresh token fingerprint family consumed previous"
   do
     file=${spec%%:*}
@@ -831,7 +831,7 @@ secret_comparisons_ok() {
   for spec in \
     "credentialVerify:credential:1" \
     "digestIs:credential:1" \
-    "verifySegments:jwt:1" \
+    "hs256Matches:jwt:1" \
     "liveRefresh:store:1" \
     "consumedRefresh:store:1" \
     "withoutConsumed:store:1" \

@@ -418,7 +418,7 @@ desugaring leaves a `__fallthrough__` sentinel name that reaches the emitter as
   - **forward/mutual residue — ✅ CLOSED (knot-tying, 2026-06-11; LSP gap 3/3).**
     The E5 residue (a binding forward/mutually referencing a LATER sibling, whose
     closure word isn't allocated at the capture site) is now lowered by **back-patch
-    knot-tying** (`emitLetGroupKnot`).  When `refsLater` fires, the maximal leading
+    knot-tying** (`emitLetGroupKnot`).  When a binding reads a later one, the maximal leading
     run of LOCAL FUNCTION bindings is tied as a set (`emitKnotRun`): **pass 1**
     (`knotAlloc`) lifts each fn's `@mdk_lamN` define — independent of the cells,
     captures load from `%clos` fields by index — then allocs its closure cell with
@@ -435,9 +435,9 @@ desugaring leaves a `__fallthrough__` sentinel name that reaches the emitter as
     knot-tying compose since the patch reads the joint env.  Self-recursion still
     flows through `%clos` unchanged; the nullary-VALUE fast path and the non-mutual
     single-binding path are byte-identical (the new path is taken ONLY when
-    `refsLater` fires).  **Precise residual gap:** a nullary VALUE binding interleaved
+    a binding reads a later one).  **Precise residual gap:** a nullary VALUE binding interleaved
     INSIDE a mutually-referencing run — a forward/mutual ref crossing a non-function
-    sibling — is rejected by `anyRefsOutsideRun` rather than miscompiled (does not
+    sibling — is rejected by `emitKnotRun` rather than miscompiled (does not
     occur in the LSP graph or stdlib).  Gates held byte-identical (llvm 172, modules
     8, typed 37, build 9); fixpoint C3a/C3b YES.  **Payoff:** `medaka build
     compiler/entries/lsp_main.mdk` now SUCCEEDS — first full native compile of the LSP; all

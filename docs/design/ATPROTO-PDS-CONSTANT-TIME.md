@@ -42,6 +42,8 @@ generation. This engine boundary must not be widened by inference.
 
 This contract covers the reduction paths named by #1724. It does **not** by
 itself certify every exported field/scalar helper or the future signing module.
+Reading and writing a secret's hexadecimal text is `pds/lib/secret_text.mdk`,
+which `pds/test/constant_time_signing.sh` checks on the linked binary.
 Before P15's signing acceptance cell can be claimed, the signing slice must
 census its secret-bearing call graph and either remove or justify the remaining
 value-dependent helpers, including field/scalar equality and zero tests,

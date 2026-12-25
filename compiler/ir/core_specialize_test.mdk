@@ -19,6 +19,7 @@ import ir.core_ir.{
 }
 import ir.core_walk.{bindName, foldExpr}
 import ir.core_ir_sexp.{cexprSexp, cprogramToSexp, defaultSexpMode}
+import ir.core_opt_local_functions.{closedKey}
 import ir.core_specialize.{
   SpecializeBudget(..),
   defaultSpecializeBudget,
@@ -259,6 +260,85 @@ test "a first-class dictionary-passed function value is not specialized" =
   expectAll [
     expectEqual 0 (length (workers out)),
     expectEqual (cprogramToSexp p) (cprogramToSexp out),
+  ]
+
+-- `pair` takes two dictionaries and two values, dispatches through each, and
+-- calls itself with [again].
+pairBind : List Route -> CBind
+pairBind again =
+  CBind
+    "pair"
+    [
+      CClause
+        [pv "$dict" 50, pv "$dict2" 51, pv "n" 52, pv "x" 53]
+        (CTuple [
+          CApp (method (RDict "$dict")) [CVar "x" AGlobal] undecidedCall,
+          CApp (method (RDict "$dict2")) [CVar "n" AGlobal] undecidedCall,
+          callPair again,
+        ]),
+    ]
+    noDeclLoc
+    noBinderId
+
+callPair : List Route -> CExpr
+callPair routes =
+  CApp (CDict "pair" routes) [CVar "n" AGlobal, CVar "x" AGlobal] undecidedCall
+
+withPair : List Route -> List CExpr -> CProgram
+withPair again calls = match programWith calls
+  CProgram bs ca ct im mc facts =>
+    CProgram (pairBind again :: bs) ca ct im mc facts
+
+test "a function of two dictionaries has a worker for the two instances together" =
+  let otherKey = RKey "Step|Float|" [] [superRoute]
+  let given = [RDict "$dict", RDict "$dict2"]
+  let p = withPair given [
+    callPair [closed, otherKey],
+    callPair [otherKey, closed],
+    callPair [closed, otherKey],
+  ]
+  let routesOf worker =
+    foldExpr
+      (acc e => match e
+        CMethod _ ev => acc ++ [closedKey ev.meDispatch]
+        _ => acc)
+      []
+      (workerBody worker)
+  let seen = map routesOf (workers (run p))
+  expectAll [
+    expectEqual 2 (length seen),
+    expectTrue (elem (map closedKey [closed, otherKey]) seen),
+    expectTrue (elem (map closedKey [otherKey, closed]) seen),
+    expectTrue
+      (all
+        (w =>
+          not (contains "\"pair\"" (cexprSexp defaultSexpMode (workerBody w))))
+        (workers (run p))),
+  ]
+
+test "a call with its two givens swapped is not the worker's own" =
+  let otherKey = RKey "Step|Float|" [] [superRoute]
+  let p = withPair [RDict "$dict2", RDict "$dict"] [callPair [closed, otherKey]]
+  let out = run p
+  expectEqual (cprogramToSexp p) (cprogramToSexp out)
+
+test "one open dictionary of two keeps the call generic" =
+  let p =
+    withPair
+      [RDict "$dict", RDict "$dict2"]
+      [callPair [closed, RDict "callerDict"]]
+  expectEqual (cprogramToSexp p) (cprogramToSexp (run p))
+
+test "a body that hands a lambda to its given's method selects a worker" =
+  let handed step =
+    withWalkBody
+      base
+      (CApp (method (RDict "$dict")) [step, CVar "x" AGlobal] undecidedCall)
+  let lambda = CLam [pv "y" 60] (CVar "y" AGlobal)
+  expectAll [
+    expectEqual 1 (length (workers (run (handed lambda)))),
+    expectEqual 1 (length (workers (run (handed (method (RDict "$dict")))))),
+    expectEqual 0 (length (workers (run (handed (CVar "n" AGlobal))))),
   ]
 
 test "a recursive call with a different dictionary remains generic" =
@@ -541,7 +621,7 @@ test "global, per-function, body, and added-node budgets stop workers" =
       1
       (length (workers (specializeWith onePerFunction [] twoInstances))),
     expectEqual 1 (length (workers (specializeWith oneGlobal [] twoInstances))),
-    expectEqual 6 defaultSpecializeBudget.maxWorkersPerFunction,
+    expectEqual 12 defaultSpecializeBudget.maxWorkersPerFunction,
   ]
 
 test "repeated identical sites reuse a worker and never recursively expand it" =

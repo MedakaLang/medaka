@@ -1,0 +1,8 @@
+-- The compiler copies `tally` for its dictionaries and the scan for its step.
+tally : (Foldable t, Num a, Eq a) => a -> t a -> a
+tally skip xs = fold step (fromInt 0) xs
+  where
+    step acc x =
+      if x == skip then acc else acc + x
+
+main = println (tally 1 [1, 4611686018427387903, 1, 2])

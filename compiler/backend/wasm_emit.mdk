@@ -9234,7 +9234,7 @@ emitLetGroupWith prog env d emitBody binds body =
 -- instead of rebuilding the struct on every entry to the enclosing function.
 --
 -- The forward-reference guard is the direct analogue of the LLVM emitter's routing
--- (`emitLetGroup` sends a binding that `refsLater` to `emitLetGroupKnot`, and only the
+-- (`emitLetGroup` sends a binding that reads a later one to `emitLetGroupKnot`, and only the
 -- non-forward-referencing arm reaches the `emitGroupBind` hoist).  Self-recursion is
 -- NOT a forward reference and stays eligible — the capture-free `where go … = … go …`
 -- worker is exactly the shape this is for.  On THIS backend the guard is conservative

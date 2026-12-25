@@ -22,12 +22,17 @@
    algorithm pin, the expiry window, and the subject/audience checks each
    individually load-bearing. -}
 
-import test.{expectEach, expectEqual, expectNotEqual, expectTrue}
+import test.{Expectation, expectEach, expectEqual, expectNotEqual, expectTrue}
 import base64.{decodeUrlSafe, encodeUrlSafe}
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8, fromU8Array}
-import hex.{decode}
-import string.{split, stripSuffix}
+import crypto.hmac.{ctEq}
+import hex.{decode, encode}
+import int.{floorMod}
+import string.{
+  contains, fromChar, join, repeat, replaceAll, split, stripSuffix, toChars
+}
+import u8 as U8
 import lib.jwt.{
   Claims,
   Claims(..),
@@ -37,6 +42,7 @@ import lib.jwt.{
   ServiceAuthRequest(..),
   SessionKey,
   es256kSignature,
+  hs256Matches,
   hs256Signature,
   mintAccessToken,
   mintServiceToken,
@@ -91,6 +97,27 @@ test "RFC 7520 §3.5 Figure 5: the symmetric key is 32 bytes" =
 
 test "RFC 7520 §4.4 Figure 32 signs to Figure 33 under HS256" =
   expectEqual (hs256Signature rfcKey rfcSigningInput) rfcSignature
+
+test "RFC 7520 §4.4 Figure 33 is the MAC of Figure 32, and one flipped bit is not" =
+  let mac = segmentBytes rfcSignature
+  let flipped = B.concat [
+    fromU8Array [|B.get 0 mac |> optionOr 0 |> flipLowBit|],
+    B.drop 1 mac,
+  ]
+  expectEach [
+    ("the RFC's MAC", expectTrue (hs256Matches rfcKey rfcSigningInput mac)),
+    (
+      "its first byte changed",
+      expectTrue (not (hs256Matches rfcKey rfcSigningInput flipped)),
+    ),
+    (
+      "its first 31 bytes",
+      expectTrue (not (hs256Matches rfcKey rfcSigningInput (B.take 31 mac))),
+    ),
+  ]
+
+flipLowBit : U8 -> U8
+flipLowBit byte = U8.bitXor byte 1
 
 -- ── forgery corpus ──────────────────────────────────────────────────────────
 
@@ -320,6 +347,146 @@ test "verification reads no clock: the same token verifies at any instant in its
   expectEqual
     (verifyToken rfcSessionKey subject audience 1001 (goodToken ()))
     (verifyToken rfcSessionKey subject audience 1999 (goodToken ()))
+
+-- ── which signature texts are accepted ──────────────────────────────────────
+--
+-- The rule is stated over texts: a signature segment is good when it is the
+-- unpadded base64url text of the MAC, character for character. `verifyToken`
+-- compares bytes, so these hold it to the rule over texts that decode to the
+-- right MAC, or nearly do, and are not that text.
+
+textRule : String -> String -> Result JwtError Claims
+textRule expected sigSeg =
+  if ctEq (encodeUtf8 expected) (encodeUtf8 sigSeg) then
+    Ok expectedClaims
+  else
+    Err JwtBadSignature
+
+-- The honest claims with white space that varies with `n`, so each `n` gives
+-- another signing input, and another MAC, for the same claims.
+signingInputNumber : Int -> String
+signingInputNumber n =
+  let padded = "\{claimsText}\{repeat n " "}"
+  "\{honestHeaderSeg}.\{b64uSeg padded}"
+
+urlSafeAlphabet : String
+urlSafeAlphabet =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+-- `sig` with character `i` replaced by `c`.
+withChar : Int -> String -> String -> String
+withChar i c sig =
+  "\{stringSlice 0 i sig}\{c}\{stringSlice (i + 1) (stringLength sig) sig}"
+
+-- The four texts that decode to the bytes of `sig`: its last character carries
+-- four bits of the MAC and two that a lenient decoder ignores.
+sameBytes : String -> List String
+sameBytes sig =
+  filter
+    (text => segmentBytes text == segmentBytes sig)
+    (map (c => withChar 42 (fromChar c) sig) (toList (toChars urlSafeAlphabet)))
+
+signatureTexts : String -> List String
+signatureTexts sig =
+  let mac = segmentBytes sig
+  sameBytes sig
+    ++ map
+      (c => withChar 42 c sig)
+      ["=", "+", "/", " ", "\n", "\0", "é", "Ａ", "*"]
+    ++ map
+      (c => withChar 0 c sig)
+      ["=", "+", "/", " ", "\n", "\0", "é", "A", "B"]
+    ++ [
+      sig,
+      "",
+      "=",
+      "\{sig}=",
+      "\{sig}==",
+      "\{sig}A",
+      "\{sig} ",
+      "\{sig}\n",
+      "\{sig}\0",
+      " \{sig}",
+      "\{sig}\{sig}",
+      stringSlice 0 42 sig,
+      stringSlice 1 43 sig,
+      "\{stringSlice 0 20 sig}\n\{stringSlice 20 43 sig}",
+      replaceAll "-" "+" (replaceAll "_" "/" sig),
+      "\{replaceAll "-" "+" (replaceAll "_" "/" sig)}=",
+      encode mac,
+      b64uSegBytes (B.take 31 mac),
+      b64uSegBytes (B.concat [mac, fromU8Array [|0|]]),
+      b64uSegBytes (fromU8Array (arrayMake 32 0)),
+    ]
+
+signatureCases : Int -> List (String, Expectation)
+signatureCases n =
+  let signingInput = signingInputNumber n
+  let sig = hs256Signature rfcKey signingInput
+  map
+    (sigSeg => (
+      "input \{n}, signature \{debug sigSeg}",
+      expectEqual (check "\{signingInput}.\{sigSeg}") (textRule sig sigSeg),
+    ))
+    (signatureTexts sig)
+
+test "a signature is accepted exactly when it is the MAC's own text" =
+  expectEach (flatMap signatureCases [0..=11])
+
+test "the table above has the cases it is for" =
+  let sigs = map (n => hs256Signature rfcKey (signingInputNumber n)) [0..=11]
+  expectEach [
+    (
+      "each MAC has four texts a lenient decoder reads as it",
+      expectEqual (map (sig => length (sameBytes sig)) sigs) (map (_ => 4) sigs),
+    ),
+    ("a signature has a -", expectTrue (any (contains "-") sigs)),
+    ("a signature has a _", expectTrue (any (contains "_") sigs)),
+  ]
+
+test "a bad signature is reported before anything the token says" =
+  let alien = b64uSeg "{\"alg\":\"none\"}"
+  let claims = b64uSeg claimsText
+  let sig = hs256Signature rfcKey "\{alien}.\{claims}"
+  expectEach
+    (map
+      (sigSeg => (
+        debug sigSeg,
+        expectEqual (check "\{alien}.\{claims}.\{sigSeg}") (if sigSeg
+          == sig then
+          Err (JwtUnsupportedAlg "none")
+        else
+          Err JwtBadSignature),
+      ))
+      (signatureTexts sig))
+
+wideAlphabet : String
+wideAlphabet = "\{urlSafeAlphabet}=+/ é"
+
+wideChar : Int -> String
+wideChar n =
+  let at = floorMod n (stringLength wideAlphabet)
+  stringSlice at (at + 1) wideAlphabet
+
+-- Each number writes one character of the wide alphabet over one position.
+editText : String -> List Int -> String
+editText sig edits =
+  fold
+    (text edit => withChar (floorMod edit 43) (wideChar (edit / 43)) text)
+    sig
+    edits
+
+prop "an edited signature is accepted exactly when it is still the MAC's text" (edits : List Int) =
+  let signingInput = signingInputNumber 0
+  let sig = hs256Signature rfcKey signingInput
+  let sigSeg = editText sig edits
+  check "\{signingInput}.\{sigSeg}" == textRule sig sigSeg
+
+prop "a signature segment of any text and length is graded by the same rule" (seed : List Int) =
+  let signingInput = signingInputNumber 0
+  let sig = hs256Signature rfcKey signingInput
+  let sigSeg = join "" (map wideChar seed)
+  check "\{signingInput}.\{sigSeg}" == textRule sig sigSeg
 
 -- ── service auth (S-service-jwt, #2608) ─────────────────────────────────────
 --

@@ -3,13 +3,18 @@
 -- again.
 
 import frontend.ast.{
-  Decl(..), LetBind(..), Ty(..), UseMember(..), UsePath(..), bareDecl
+  ConPayload(..), Decl(..), Field(..), FunClause(..), IfaceMethod(..),
+  ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..), Ty(..),
+  UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs, noBinderId,
+  noDeclLoc
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
-import frontend.visibility.{directIn, nsValues}
+import frontend.visibility.{declExportsCtors, directIn, nsValues}
 import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
+import list.{reverse}
+import string.{join}
 import support.char.{isLower, isUpper}
 import support.ordmap.{
   OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omKeys, omLookup
@@ -37,21 +42,28 @@ import support.sexp_value.{SExp(..), renderSExp}
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
 observedDecls among mid decls =
-  renderSExp (unplaced mid (declsSExp (readDecls among mid decls)))
+  renderSExp (unplaced mid (declsSExp (readDecls omEmpty among mid decls)))
 
--- The declarations `observedDecls` writes.
-readDecls : OrdMap Unit -> String -> List Decl -> List Decl
-readDecls among mid decls =
+-- The declarations `observedDecls` writes, when [brought] says what the
+-- `T(..)` members of its imports bring (`broughtNames`).
+readDecls : OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  List Decl ->
+  List Decl
+readDecls brought among mid decls =
+  importsRead brought (keptDecls among mid decls)
+
+-- The declarations `readDecls` gives, each import as the module writes it.
+keptDecls : OrdMap Unit -> String -> List Decl -> List Decl
+keptDecls among mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
   let plain = omFromNames (flatMap plainlySigned decls) omEmpty
   let observed =
     filterMap
       (observedDecl signed plain)
       (zipDecls decls (declHeads (_ => True) decls))
-  importsRead (if readWhole among mid then
-    observed
-  else
-    readByImporters observed)
+  if readWhole among mid then observed else readByImporters observed
 
 -- [decls] with each import that is not re-exported listing, of the names it
 -- gives one by one, those another of [decls] writes, and without an import of
@@ -60,13 +72,16 @@ readDecls among mid decls =
 -- imports for the bodies nobody else reads says nothing.  Which modules it
 -- sees is no part of that: a reader is keyed on the modules it sees by their
 -- names (`driver.interface_files.observedFileKeys`,
--- `tools.emit_units.weakKey`).  A member written `T(..)` stays listed, written
--- or not: the constructors it brings are decided by what the imported module
--- exports (`frontend.visibility.expandMemberNames`).  An import whose
--- qualifier a declaration writes stays, with the members left.
-importsRead : List Decl -> List Decl
-importsRead decls =
-  let asked = flatMap listedNames decls
+-- `tools.emit_units.weakKey`).  A member written `T(..)` brings the type and
+-- names the imported module decides (`frontend.visibility.expandMemberNames`).
+-- Where [brought] gives the names it brings at most, it is read as written
+-- when another of [decls] writes one of them, and as `T` alone when one
+-- writes `T` and none of them; where [brought] gives none it stays listed,
+-- written or not.  An import whose qualifier a declaration writes stays, with
+-- the members left.
+importsRead : OrdMap (List String) -> List Decl -> List Decl
+importsRead brought decls =
+  let asked = flatMap (listedNames brought) decls
   if isEmpty asked then
     decls
   else
@@ -77,12 +92,7 @@ importsRead decls =
     filterMap
       (decl => match decl
         DUse False (UseGroup path members) loc =>
-          let read =
-            filter
-              (member => match nameListed member
-                Some name => omHasKey name written
-                None => True)
-              members
+          let read = filterMap (memberRead brought written path) members
           if isEmpty read
             && not (isEmpty members)
             && not (qualifierWritten qualifiers (UseGroup path members)) then
@@ -103,12 +113,190 @@ qualifierWritten qualifiers path = match derivedQualifier path
   Some q => omHasKey q qualifiers
   None => False
 
--- The names a private import of names gives one by one, each as the module
--- writes it: a function or a value, and a type, an interface or an effect
--- label listed without `(..)`.
-listedNames : Decl -> List String
-listedNames (DUse False (UseGroup _ members) _) = filterMap nameListed members
-listedNames _ = []
+-- The names a private import of names gives, each as the module writes it: a
+-- function or a value, a type, an interface or an effect label listed without
+-- `(..)`, and a type listed with it together with what [brought] says it
+-- brings.
+listedNames : OrdMap (List String) -> Decl -> List String
+listedNames brought (DUse False (UseGroup path members) _) =
+  flatMap (member => optionOr [] (namesListed brought path member)) members
+listedNames _ _ = []
+
+-- The names by which the member of an import of the module at [path] is read:
+-- one of them written is the member read.  None for a member that is read
+-- whatever is written.
+namesListed : OrdMap (List String) ->
+  List String ->
+  UseMember ->
+  Option (List String)
+namesListed brought path (UseMember name True _ alias) =
+  map
+    (optionOr name alias :: _)
+    (omLookup (broughtKey (join "." path) name) brought)
+namesListed _ _ member = map (name => [name]) (nameListed member)
+
+-- What is read of the member of an import of the module at [path], when the
+-- declarations read beside it write the names [written]; none when nothing.
+memberRead : OrdMap (List String) ->
+  OrdMap Unit ->
+  List String ->
+  UseMember ->
+  Option UseMember
+memberRead brought written path (member@(UseMember name True loc alias)) =
+  match omLookup (broughtKey (join "." path) name) brought
+    Some names =>
+      if any (given => omHasKey given written) names then
+        Some member
+      else if omHasKey (optionOr name alias) written then
+        Some (UseMember name False loc alias)
+      else
+        None
+    None => Some member
+memberRead _ written _ member = match nameListed member
+  Some name => if omHasKey name written then Some member else None
+  None => Some member
+
+-- What a member `T(..)` of an import of a module brings at most, for each
+-- `data` type and `newtype` `T` the modules [program] declare: the names of
+-- its constructors and their fields, under `broughtKey` of the module and
+-- `T`.  A type a module hands on from another has no row, and neither has an
+-- interface.
+export
+broughtNames : List (String, List Decl) -> OrdMap (List String)
+broughtNames program =
+  fold
+    (acc (mid, decls) =>
+      fold
+        (inner decl => match typeName decl
+          Some name =>
+            omInsert
+              (broughtKey mid name)
+              (optionOr [] (typeUseNames decl))
+              inner
+          None => inner)
+        acc
+        decls)
+    omEmpty
+    program
+
+broughtKey : String -> String -> String
+broughtKey mid name = "\{mid} \{name}"
+
+-- The name of the type a `data` or `newtype` declaration declares.
+typeName : Decl -> Option String
+typeName decl = match bareDecl decl
+  DData { dataName, ... } => Some dataName
+  DNewtype { newtypeName, ... } => Some newtypeName
+  _ => None
+
+-- The names a use of the constructors or the fields of a type declaration
+-- writes: those of its constructors and of their fields.  None for a
+-- declaration that has no constructor.
+typeUseNames : Decl -> Option (List String)
+typeUseNames decl = match bareDecl decl
+  DData { dataCtors, dataExtern, ... } if not dataExtern
+    && not (isEmpty dataCtors) =>
+    Some
+      (flatMap
+        ((Variant ctor payload) =>
+          ctor
+            :: (match payload
+              ConNamed fields _ => map ((Field label _) => label) fields
+              ConPos _ => []))
+        dataCtors)
+  DNewtype { newtypeCtor, ... } => Some [newtypeCtor]
+  _ => None
+
+-- `typeUseNames` of a declaration whose constructors can be told apart from
+-- its head: one with no parameter.  The kind of a parameter that declares none
+-- is worked out from the constructors (`types.tc_env.kindsFixpoint`), and a
+-- module reads it wherever it writes the type's name, in its own types too.
+export
+typeAloneNames : Decl -> Option (List String)
+typeAloneNames decl = match bareDecl decl
+  DData { dataParams = [], ... } => typeUseNames decl
+  DNewtype { newtypeParams = [], ... } => typeUseNames decl
+  _ => None
+
+-- Whether [decl] exports its constructors and fields to the modules that
+-- import it.  A `newtype` never does.
+ctorsShown : Decl -> Bool
+ctorsShown decl = declExportsCtors (bareDecl decl)
+
+-- A type declaration without its constructors: what a module that names none
+-- of them reads of it.
+typeHead : Decl -> Decl
+typeHead decl = underAttrs bareHead decl
+
+bareHead : Decl -> Decl
+bareHead (d@(DData { ... })) =
+  DData { d | dataCtors = [], dataCtorBinders = [], dataCtorLocs = [] }
+bareHead (d@(DNewtype { ... })) = DNewtype { d |
+  newtypeCtor = "",
+  newtypeCtorBinders = [],
+  newtypeFieldTy = TyTuple [],
+}
+bareHead d = d
+
+-- [decl] with [change] made to the declaration under its attributes.
+underAttrs : (Decl -> Decl) -> Decl -> Decl
+underAttrs change decl = match declAttrs decl
+  [] => change decl
+  attrs => DAttrib attrs (change (bareDecl decl))
+
+-- An impl with each method that takes parameters once, its patterns
+-- wildcards: an importer reads of such a method its name and how many
+-- parameters it takes, and nothing of the constructors its clauses match.
+implPlain : Decl -> Decl
+implPlain decl = underAttrs barePlain decl
+
+barePlain : Decl -> Decl
+barePlain (d@(DImpl { methods, ... })) =
+  let (plain, _) =
+    fold
+      ((kept, seen) (method@(ImplMethod name pats body)) =>
+        if isEmpty pats then
+          (method :: kept, seen)
+        else
+          let shape = "\{name} \{debug (length pats)}"
+          if omHasKey shape seen then
+            (kept, seen)
+          else
+            (
+              ImplMethod name (map (_ => PWild) pats) body :: kept,
+              omInsert shape () seen,
+            ))
+      ([], omEmpty)
+      methods
+  DImpl { d | methods = reverse plain }
+barePlain d = d
+
+-- The declarations that hold what an importer reads of the bodies of [decl],
+-- which is one `readDecls` gives: a definition and a `let rec` group whole,
+-- an impl's methods that take no parameter, and an interface's defaults.
+bodied : Decl -> List Decl
+bodied decl = match bareDecl decl
+  DFunDef _ _ _ _ _ _ => [decl]
+  DLetGroup _ _ => [decl]
+  DImpl { methods, ... } =>
+    clausesAlone
+      (filterMap
+        ((ImplMethod _ pats body) =>
+          if isEmpty pats then Some (FunClause [] body) else None)
+        methods)
+  DInterface { methods, ... } =>
+    clausesAlone
+      (flatMap
+        (method => match method
+          IfaceMethod _ _ (Some (MethodDefault clauses)) _ => clauses
+          _ => [])
+        methods)
+  _ => []
+
+clausesAlone : List FunClause -> List Decl
+clausesAlone [] = []
+clausesAlone clauses =
+  [DLetGroup False [LetBind "" clauses noDeclLoc noBinderId]]
 
 nameListed : UseMember -> Option String
 nameListed (UseMember name False _ alias) =
@@ -130,6 +318,15 @@ isUpperInitial name =
   let chars = stringToChars name
   arrayLength chars > 0 && isUpper (arrayGetUnsafe 0 chars)
 
+-- [found] with each atom of [tree] that starts as a name does.
+wordsOf : SExp -> OrdMap Unit -> OrdMap Unit
+wordsOf (SAtom text) found =
+  if isLowerInitial text || isUpperInitial text then
+    omInsert text () found
+  else
+    found
+wordsOf (SList items) found = fold (acc item => wordsOf item acc) found items
+
 -- [found] with each atom of [tree] that [asked] holds.
 atomsAmong : OrdMap Unit -> SExp -> OrdMap Unit -> OrdMap Unit
 atomsAmong asked (SAtom text) found =
@@ -137,14 +334,33 @@ atomsAmong asked (SAtom text) found =
 atomsAmong asked (SList items) found =
   fold (acc item => atomsAmong asked item acc) found items
 
--- What `observedDecls` holds, with some signatures taken out of it one by one.
+-- The constructors of one type declaration, told apart from its head.
+public export data TypedPart = TypedPart {
+  -- the names a use of them writes (`typeUseNames`)
+  tpNames : List String,
+  -- whether the source of another module can write one: the type is exported
+  -- with its constructors.  Of any other type another module holds them only
+  -- in a body it copied.
+  tpShown : Bool,
+  -- the declaration, after the imports it reads
+  tpText : String,
+} deriving (Eq, Debug)
+
+-- What `observedDecls` holds, with some signatures and the constructors of
+-- some types taken out of it one by one.  Each text starts with the imports
+-- its declarations read (`importsRead`).
 public export data ObservedParts = ObservedParts {
   -- each signature that stands alone, by its function's name
   opSigned : List (String, String),
+  -- each type declaration whose constructors stand alone
+  opTyped : List TypedPart,
   -- the text of everything else
   opRest : String,
   -- the names the bodies in `opRest` mention
   opMentions : List String,
+  -- every word those bodies write: a constructor or a field among them is one
+  -- the type of a body comes from
+  opWords : List String,
 }
 
 -- `observedDecls` in parts.  A signature stands alone when the module exports
@@ -157,15 +373,56 @@ public export data ObservedParts = ObservedParts {
 -- in it, the module's own or another's: those names are `opMentions`, and the
 -- module's own signatures among them stay in the rest.  A module whose test
 -- sibling the program holds has no signature that stands alone.
+--
+-- The constructors of a `data` type or a `newtype` stand alone when no body
+-- the text keeps writes one of them or one of their fields (`bodied`).  A
+-- module is checked and lowered against a constructor or a field only where
+-- it writes its name, or where a body it took from another unit does: a
+-- module that writes none reads of the type its head (`typeHead`), which
+-- stays in the rest with the kind of declaration, the parameters and the
+-- visibility, beside the impls a `deriving` clause became.  The type of a
+-- body the text keeps comes from the constructors in it, so a type with a
+-- constructor in one stays whole.
+--
+-- An import says how the names in a declaration resolve, so each part holds
+-- the imports its own declarations read, by what [brought] says a `T(..)`
+-- member brings: a name a module imports for the type of one constructor's
+-- field is read by the units that name the constructors, and by no other.
 export
-observedParts : OrdMap Unit -> String -> List Decl -> ObservedParts
-observedParts among mid decls =
-  let text = part => renderSExp (unplaced mid (declsSExp part))
+observedParts : OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  List Decl ->
+  ObservedParts
+observedParts brought among mid decls =
   let whole = readWhole among mid
-  let read = readDecls among mid decls
+  let kept = keptDecls among mid decls
+  let imports = filter isImport kept
+  let read = filter (decl => not (isImport decl)) kept
+  let text =
+    part =>
+      renderSExp
+        (unplaced
+          mid
+          (declsSExp
+            (filter isImport (importsRead brought (imports ++ part)) ++ part)))
+  let typeNames = flatMap (decl => optionOr [] (typeAloneNames decl)) read
+  let inBodies =
+    if whole || isEmpty typeNames then
+      omEmpty
+    else
+      atomsAmong
+        (omFromNames typeNames omEmpty)
+        (declsSExp (flatMap bodied read))
+        omEmpty
+  let typed =
+    decl => match typeAloneNames decl
+      Some names if not whole
+        && not (any (name => omHasKey name inBodies) names) => Some names
+      _ => None
   let mentions = flatMap declRefs read
   let mentioned = omFromNames mentions omEmpty
-  let exported = omFromNames (directIn nsValues read) omEmpty
+  let exported = omFromNames (directIn nsValues kept) omEmpty
   let defined =
     omFromNames
       (flatMap
@@ -184,8 +441,32 @@ observedParts among mid decls =
   ObservedParts {
     opSigned =
       filterMap (decl => map (name => (name, text [decl])) (alone decl)) read,
-    opRest = text (filter (decl => isNone (alone decl)) read),
+    opTyped =
+      filterMap
+        (decl =>
+          map
+            (names => TypedPart {
+              tpNames = names,
+              tpShown = ctorsShown decl,
+              tpText = text [decl],
+            })
+            (typed decl))
+        read,
+    opRest =
+      text
+        (filterMap
+          (decl =>
+            if isSome (alone decl) then
+              None
+            else if isSome (typed decl) then
+              Some (typeHead decl)
+            else if whole then
+              Some decl
+            else
+              Some (implPlain decl))
+          read),
     opMentions = omKeys mentioned,
+    opWords = omKeys (wordsOf (declsSExp (flatMap bodied read)) omEmpty),
   }
 
 -- Whether a module of a program of the modules [among] reads every name of

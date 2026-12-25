@@ -109,9 +109,11 @@ named like a prelude method was called with no dictionary inside that module). N
   is open (`MedakaLang/medaka#5615`).
 - Every native program carries every prelude instance, used or not
   (`MedakaLang/medaka#5404`), so each instance added to `core` costs every build.
-- A fold given a literal lambda stays a closure call per element
-  (`MedakaLang/medaka#5451`), so replacing a hand-written loop with a library call on a hot
-  path is measured first.
+- A scan or fold of a `List` or an `Array` with a step known at the call compiles, in a
+  native build, to the loop written by hand: 8 to 16 instructions per element. A step
+  known only at run time stays a closure call, and the interpreter calls every step as a
+  closure, so replacing a hand-written loop with a library call on a hot path is measured
+  first where either holds.
 - One `test` that reaches a subprocess or `allocBytes` keeps every `test` of its file off
   the Wasm gate (`MedakaLang/medaka#5446`); such rows live in a sibling file.
 

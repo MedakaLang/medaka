@@ -1,5 +1,5 @@
 # META
-source_lines=1746
+source_lines=1769
 stages=DESUGAR,MARK
 # SOURCE
 -- TRMC eligibility analysis (TRMC-DESIGN.md §"Phase 1 scope" + §"Backend portability").
@@ -86,114 +86,137 @@ lengthS : List a -> Int
 lengthS [] = 0
 lengthS (_ :: xs) = 1 + lengthS xs
 
--- the names [ex] reads that the list [b] does not bind
+-- the names [ex] reads that the list [b] does not bind, one per occurrence, in
+-- source order
 export
 freeVars : List String -> CExpr -> List String
-freeVars b ex = freeVarsIn (omFromNames b omEmpty) ex
+freeVars b ex = freeVarsOnto (omFromNames b omEmpty) ex []
 
--- [freeVars] over a set of bound names: membership is one lookup, not a list scan
-freeVarsIn : OrdMap Unit -> CExpr -> List String
-freeVarsIn _ (CLit _) = []
-freeVarsIn b (CVar x _) = if omHasKey x b then [] else [x]
-freeVarsIn b (CApp f args _) = freeVarsIn b f ++ flatMap (freeVarsIn b) args
-freeVarsIn b (CLam ps body) =
-  freeVarsIn (omFromNames (flatMap patBinders ps) b) body
-freeVarsIn b (CLet recF pat e1 e2) =
+-- [freeVars] over a set of bound names, ahead of [acc].  Each walk below takes the
+-- names to its right as [acc]: a name is consed once, however deep it stands, where
+-- `++` would copy it at every level.
+freeVarsOnto : OrdMap Unit -> CExpr -> List String -> List String
+freeVarsOnto _ (CLit _) acc = acc
+freeVarsOnto b (CVar x _) acc = freeName b x acc
+freeVarsOnto b (CApp f args _) acc = freeVarsOnto b f (freeVarsList b args acc)
+freeVarsOnto b (CLam ps body) acc =
+  freeVarsOnto (omFromNames (flatMap patBinders ps) b) body acc
+freeVarsOnto b (CLet recF pat e1 e2) acc =
   let b2 = omFromNames (patBinders pat) b
-  let fe1 = if recF then freeVarsIn b2 e1 else freeVarsIn b e1
-  fe1 ++ freeVarsIn b2 e2
-freeVarsIn b (CLetGroup binds body) =
+  freeVarsOnto (if recF then b2 else b) e1 (freeVarsOnto b2 e2 acc)
+freeVarsOnto b (CLetGroup binds body) acc =
   let b2 = omFromNames (bindNames binds) b
-  freeVarsBinds b2 binds ++ freeVarsIn b2 body
-freeVarsIn b (CBlock stmts) = freeVarsStmts b stmts
-freeVarsIn b (CIf c t f) = freeVarsIn b c ++ freeVarsIn b t ++ freeVarsIn b f
-freeVarsIn b (CBinPrim _ l r _ _) = freeVarsIn b l ++ freeVarsIn b r
-freeVarsIn b (CUnOp _ x _ _) = freeVarsIn b x
-freeVarsIn b (CMatch scrut arms) = freeVarsIn b scrut ++ freeVarsArms b arms
-freeVarsIn b (CDecision scrut arms _) =
-  freeVarsIn b scrut ++ freeVarsArms b arms
-freeVarsIn b (CTuple es) = freeVarsList b es
-freeVarsIn b (CList es) = freeVarsList b es
-freeVarsIn b (CRangeList lo hi _) = freeVarsIn b lo ++ freeVarsIn b hi
-freeVarsIn b (CRecord _ fields) = freeVarsFields b fields
-freeVarsIn b (CFieldAccess ex _ _ _) = freeVarsIn b ex
-freeVarsIn b (CRecordUpdate _ base updates) =
-  freeVarsIn b base ++ freeVarsFields b updates
-freeVarsIn b (CVariantUpdate _ base updates) =
-  freeVarsIn b base ++ freeVarsFields b updates
-freeVarsIn b (CArray es) = freeVarsList b es
-freeVarsIn b (CRangeArray lo hi _) = freeVarsIn b lo ++ freeVarsIn b hi
-freeVarsIn b (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) =
-  freeGivens b (route :: implRoutes ++ methRoutes)
+  freeVarsBinds b2 binds (freeVarsOnto b2 body acc)
+freeVarsOnto b (CBlock stmts) acc = freeVarsStmts b stmts acc
+freeVarsOnto b (CIf c t f) acc =
+  freeVarsOnto b c (freeVarsOnto b t (freeVarsOnto b f acc))
+freeVarsOnto b (CBinPrim _ l r _ _) acc =
+  freeVarsOnto b l (freeVarsOnto b r acc)
+freeVarsOnto b (CUnOp _ x _ _) acc = freeVarsOnto b x acc
+freeVarsOnto b (CMatch scrut arms) acc =
+  freeVarsOnto b scrut (freeVarsArms b arms acc)
+freeVarsOnto b (CDecision scrut arms _) acc =
+  freeVarsOnto b scrut (freeVarsArms b arms acc)
+freeVarsOnto b (CTuple es) acc = freeVarsList b es acc
+freeVarsOnto b (CList es) acc = freeVarsList b es acc
+freeVarsOnto b (CRangeList lo hi _) acc =
+  freeVarsOnto b lo (freeVarsOnto b hi acc)
+freeVarsOnto b (CRecord _ fields) acc = freeVarsFields b fields acc
+freeVarsOnto b (CFieldAccess ex _ _ _) acc = freeVarsOnto b ex acc
+freeVarsOnto b (CRecordUpdate _ base updates) acc =
+  freeVarsOnto b base (freeVarsFields b updates acc)
+freeVarsOnto b (CVariantUpdate _ base updates) acc =
+  freeVarsOnto b base (freeVarsFields b updates acc)
+freeVarsOnto b (CArray es) acc = freeVarsList b es acc
+freeVarsOnto b (CRangeArray lo hi _) acc =
+  freeVarsOnto b lo (freeVarsOnto b hi acc)
+freeVarsOnto b (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) acc =
+  freeGivens b (route :: implRoutes ++ methRoutes) ++ acc
 -- The head names a local closure when a let binder abstracted dictionaries.
-freeVarsIn b (CDict n routes) =
-  (if omHasKey n b then [] else [n]) ++ freeGivens b routes
-freeVarsIn b (CStatic e) = freeVarsIn b e
+freeVarsOnto b (CDict n routes) acc = freeName b n (freeGivens b routes ++ acc)
+freeVarsOnto b (CStatic e) acc = freeVarsOnto b e acc
+
+freeName : OrdMap Unit -> String -> List String -> List String
+freeName b x acc = if omHasKey x b then acc else x :: acc
 
 -- the given dictionary names [routes] read that [b] does not bind
-export
 freeGivens : OrdMap Unit -> List Route -> List String
 freeGivens b routes =
   filterList (d => not (omHasKey d b)) (flatMap givenNames routes)
 
-export
-freeVarsFields : OrdMap Unit -> List CField -> List String
-freeVarsFields _ [] = []
-freeVarsFields b ((CField _ _ ex) :: rest) =
-  freeVarsIn b ex ++ freeVarsFields b rest
+freeVarsFields : OrdMap Unit -> List CField -> List String -> List String
+freeVarsFields b fields acc = go fields
+  where
+    go [] = acc
+    go ((CField _ _ ex) :: rest) = freeVarsOnto b ex (go rest)
 
-export
-freeVarsList : OrdMap Unit -> List CExpr -> List String
-freeVarsList _ [] = []
-freeVarsList b (e :: rest) = freeVarsIn b e ++ freeVarsList b rest
+freeVarsList : OrdMap Unit -> List CExpr -> List String -> List String
+freeVarsList b es acc = go es
+  where
+    go [] = acc
+    go (e :: rest) = freeVarsOnto b e (go rest)
 
-export
-freeVarsArms : OrdMap Unit -> List CArm -> List String
-freeVarsArms _ [] = []
-freeVarsArms b ((CArm pat guards body) :: rest) =
-  let (gfree, b2) = freeVarsGuards (omFromNames (patBinders pat) b) guards
-  gfree ++ freeVarsIn b2 body ++ freeVarsArms b rest
-freeVarsArms b ((CArmAlt pat guards _) :: rest) =
-  fst (freeVarsGuards (omFromNames (patBinders pat) b) guards)
-    ++ freeVarsArms b rest
+freeVarsArms : OrdMap Unit -> List CArm -> List String -> List String
+freeVarsArms b arms acc = go arms
+  where
+    go [] = acc
+    go ((CArm pat guards body) :: rest) =
+      freeVarsGuarded
+        (omFromNames (patBinders pat) b)
+        guards
+        (Some body)
+        (go rest)
+    -- a candidate's body is its owner arm's, read there
+    go ((CArmAlt pat guards _) :: rest) =
+      freeVarsGuarded (omFromNames (patBinders pat) b) guards None (go rest)
 
--- Free variables of a guard chain plus the binder set it leaves for the arm body:
--- a `CGBind` pattern binds only the later guards and the body.
-freeVarsGuards : OrdMap Unit -> List CGuard -> (List String, OrdMap Unit)
-freeVarsGuards b [] = ([], b)
-freeVarsGuards b ((CGBool g) :: rest) =
-  let (fs, b2) = freeVarsGuards b rest
-  (freeVarsIn b g ++ fs, b2)
-freeVarsGuards b ((CGBind p e) :: rest) =
-  let (fs, b2) = freeVarsGuards (omFromNames (patBinders p) b) rest
-  (freeVarsIn b e ++ fs, b2)
+-- An arm's guard chain and then its body: a `CGBind` pattern binds only the later
+-- guards and the body.
+freeVarsGuarded : OrdMap Unit ->
+  List CGuard ->
+  Option CExpr ->
+  List String ->
+  List String
+freeVarsGuarded scope guards body acc = go scope guards
+  where
+    go b [] = match body
+      Some ex => freeVarsOnto b ex acc
+      None => acc
+    go b ((CGBool g) :: rest) = freeVarsOnto b g (go b rest)
+    go b ((CGBind p e) :: rest) =
+      freeVarsOnto b e (go (omFromNames (patBinders p) b) rest)
 
-export
-freeVarsStmts : OrdMap Unit -> List CStmt -> List String
-freeVarsStmts _ [] = []
-freeVarsStmts b ((CSExpr ex) :: rest) = freeVarsIn b ex ++ freeVarsStmts b rest
-freeVarsStmts b ((CSLet _ pat ex) :: rest) =
-  freeVarsIn b ex ++ freeVarsStmts (omFromNames (patBinders pat) b) rest
-freeVarsStmts b ((CSAssign _ ex) :: rest) =
-  freeVarsIn b ex ++ freeVarsStmts b rest
+freeVarsStmts : OrdMap Unit -> List CStmt -> List String -> List String
+freeVarsStmts _ [] acc = acc
+freeVarsStmts b ((CSExpr ex) :: rest) acc =
+  freeVarsOnto b ex (freeVarsStmts b rest acc)
+freeVarsStmts b ((CSLet _ pat ex) :: rest) acc =
+  freeVarsOnto b ex (freeVarsStmts (omFromNames (patBinders pat) b) rest acc)
+freeVarsStmts b ((CSAssign _ ex) :: rest) acc =
+  freeVarsOnto b ex (freeVarsStmts b rest acc)
 
-export
-freeVarsBinds : OrdMap Unit -> List CBind -> List String
-freeVarsBinds _ [] = []
-freeVarsBinds b ((CBind _ clauses _ _) :: rest) =
-  freeVarsClauses b clauses ++ freeVarsBinds b rest
+freeVarsBinds : OrdMap Unit -> List CBind -> List String -> List String
+freeVarsBinds b binds acc = go binds
+  where
+    go [] = acc
+    go ((CBind _ clauses _ _) :: rest) = freeVarsClausesOnto b clauses (go rest)
 
--- A CLetGroup's names are already present in [b]. Each clause adds its own
--- parameter bindings independently: they are local to that clause, while an
--- outer value or dictionary mentioned by any clause is free in the group.
+-- The names a let-group binding's clauses read, the group's own names in [b].  Each
+-- clause adds its own parameter bindings independently: they are local to that
+-- clause, while an outer value or dictionary mentioned by any clause is free in the
+-- group.
 -- An enclosing lambda must capture these names even when the group body does
 -- not refer to them directly.
 export
 freeVarsClauses : OrdMap Unit -> List CClause -> List String
-freeVarsClauses _ [] = []
-freeVarsClauses b ((CClause pats body) :: rest) =
-  freeVarsIn (omFromNames (flatMap patBinders pats) b) body
-    ++ freeVarsClauses b rest
+freeVarsClauses b clauses = freeVarsClausesOnto b clauses []
+
+freeVarsClausesOnto : OrdMap Unit -> List CClause -> List String -> List String
+freeVarsClausesOnto b clauses acc = go clauses
+  where
+    go [] = acc
+    go ((CClause pats body) :: rest) =
+      freeVarsOnto (omFromNames (flatMap patBinders pats) b) body (go rest)
 
 export
 bindNames : List CBind -> List String
@@ -1765,59 +1788,55 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "lengthS" ((PList)) (ELit (LInt 0)))
 (DFunDef false "lengthS" ((PCons PWild (PVar "xs"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "lengthS") (EVar "xs"))))
 (DTypeSig true "freeVars" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVars" ((PVar "b") (PVar "ex")) (EApp (EApp (EVar "freeVarsIn") (EApp (EApp (EVar "omFromNames") (EVar "b")) (EVar "omEmpty"))) (EVar "ex")))
-(DTypeSig false "freeVarsIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsIn" (PWild (PCon "CLit" PWild)) (EListLit))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EVar "x"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "f")) (EApp (EApp (EVar "flatMap") (EApp (EVar "freeVarsIn") (EVar "b"))) (EVar "args"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CLam" (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "freeVarsIn") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "ps"))) (EVar "b"))) (EVar "body")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CLet" (PVar "recF") (PVar "pat") (PVar "e1") (PVar "e2"))) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (DoLet false false (PVar "fe1") (EIf (EVar "recF") (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "e1")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e1")))) (DoExpr (EBinOp "++" (EVar "fe1") (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "e2"))))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EVar "b"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "freeVarsBinds") (EVar "b2")) (EVar "binds")) (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "body"))))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "stmts")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "c")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "t"))) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "f"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "l")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "r"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "x")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "scrut")) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "scrut")) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "hi"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "fields")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "base")) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "base")) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CArray" (PVar "es"))) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "hi"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EApp (EApp (EVar "freeGivens") (EVar "b")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CDict" (PVar "n") (PVar "routes"))) (EBinOp "++" (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "b")) (EListLit) (EListLit (EVar "n"))) (EApp (EApp (EVar "freeGivens") (EVar "b")) (EVar "routes"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e")))
-(DTypeSig true "freeGivens" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "freeVars" ((PVar "b") (PVar "ex")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EApp (EApp (EVar "omFromNames") (EVar "b")) (EVar "omEmpty"))) (EVar "ex")) (EListLit)))
+(DTypeSig false "freeVarsOnto" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsOnto" (PWild (PCon "CLit" PWild) (PVar "acc")) (EVar "acc"))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CVar" (PVar "x") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeName") (EVar "b")) (EVar "x")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CApp" (PVar "f") (PVar "args") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "f")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "args")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CLam" (PVar "ps") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "ps"))) (EVar "b"))) (EVar "body")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CLet" (PVar "recF") (PVar "pat") (PVar "e1") (PVar "e2")) (PVar "acc")) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "freeVarsOnto") (EIf (EVar "recF") (EVar "b2") (EVar "b"))) (EVar "e1")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b2")) (EVar "e2")) (EVar "acc"))))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CLetGroup" (PVar "binds") (PVar "body")) (PVar "acc")) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "freeVarsBinds") (EVar "b2")) (EVar "binds")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b2")) (EVar "body")) (EVar "acc"))))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CBlock" (PVar "stmts")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "stmts")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "c")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "t")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "f")) (EVar "acc")))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "l")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "r")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CUnOp" PWild (PVar "x") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "x")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CMatch" (PVar "scrut") (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "scrut")) (EApp (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "scrut")) (EApp (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CTuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CList" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "lo")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "hi")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRecord" PWild (PVar "fields")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "fields")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CFieldAccess" (PVar "ex") PWild PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "updates")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "base")) (EApp (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "updates")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "base")) (EApp (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CArray" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "lo")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "hi")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes"))) (PVar "acc")) (EBinOp "++" (EApp (EApp (EVar "freeGivens") (EVar "b")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CDict" (PVar "n") (PVar "routes")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeName") (EVar "b")) (EVar "n")) (EBinOp "++" (EApp (EApp (EVar "freeGivens") (EVar "b")) (EVar "routes")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CStatic" (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "e")) (EVar "acc")))
+(DTypeSig false "freeName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeName" ((PVar "b") (PVar "x") (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EVar "acc") (EBinOp "::" (EVar "x") (EVar "acc"))))
+(DTypeSig false "freeGivens" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeGivens" ((PVar "b") (PVar "routes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "b"))))) (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EVar "routes"))))
-(DTypeSig true "freeVarsFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsFields" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsFields" ((PVar "b") (PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "rest"))))
-(DTypeSig true "freeVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsList" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsList" ((PVar "b") (PCons (PVar "e") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e")) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "rest"))))
-(DTypeSig true "freeVarsArms" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsArms" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsArms" ((PVar "b") (PCons (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "gfree") (PVar "b2")) (EApp (EApp (EVar "freeVarsGuards") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "gfree") (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "body"))) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "rest"))))))
-(DFunDef false "freeVarsArms" ((PVar "b") (PCons (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild) (PVar "rest"))) (EBinOp "++" (EApp (EVar "fst") (EApp (EApp (EVar "freeVarsGuards") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards"))) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "rest"))))
-(DTypeSig false "freeVarsGuards" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "freeVarsGuards" ((PVar "b") (PList)) (ETuple (EListLit) (EVar "b")))
-(DFunDef false "freeVarsGuards" ((PVar "b") (PCons (PCon "CGBool" (PVar "g")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "fs") (PVar "b2")) (EApp (EApp (EVar "freeVarsGuards") (EVar "b")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "g")) (EVar "fs")) (EVar "b2")))))
-(DFunDef false "freeVarsGuards" ((PVar "b") (PCons (PCon "CGBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "fs") (PVar "b2")) (EApp (EApp (EVar "freeVarsGuards") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "b"))) (EVar "rest"))) (DoExpr (ETuple (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e")) (EVar "fs")) (EVar "b2")))))
-(DTypeSig true "freeVarsStmts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsStmts" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest"))))
-(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSLet" PWild (PVar "pat") (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsStmts") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "rest"))))
-(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSAssign" PWild (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest"))))
-(DTypeSig true "freeVarsBinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsBinds" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsBinds" ((PVar "b") (PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsClauses") (EVar "b")) (EVar "clauses")) (EApp (EApp (EVar "freeVarsBinds") (EVar "b")) (EVar "rest"))))
+(DTypeSig false "freeVarsFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsFields" ((PVar "b") (PVar "fields") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
+(DTypeSig false "freeVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsList" ((PVar "b") (PVar "es") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "e")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "es"))))
+(DTypeSig false "freeVarsArms" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsArms" ((PVar "b") (PVar "arms") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "freeVarsGuarded") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EApp (EVar "Some") (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "freeVarsGuarded") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EVar "None")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "arms"))))
+(DTypeSig false "freeVarsGuarded" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyFun (TyApp (TyCon "Option") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "freeVarsGuarded" ((PVar "scope") (PVar "guards") (PVar "body") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PVar "b") (PList)) (EMatch (EVar "body") (arm (PCon "Some" (PVar "ex")) () (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))) (clause ((PVar "b") (PCons (PCon "CGBool" (PVar "g")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "g")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "rest")))) (clause ((PVar "b") (PCons (PCon "CGBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "e")) (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "b"))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "scope")) (EVar "guards"))))
+(DTypeSig false "freeVarsStmts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsStmts" (PWild (PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest")) (EVar "acc"))))
+(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSLet" PWild (PVar "pat") (PVar "ex")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "rest")) (EVar "acc"))))
+(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSAssign" PWild (PVar "ex")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest")) (EVar "acc"))))
+(DTypeSig false "freeVarsBinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsBinds" ((PVar "b") (PVar "binds") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsClausesOnto") (EVar "b")) (EVar "clauses")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "binds"))))
 (DTypeSig true "freeVarsClauses" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsClauses" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsClauses" ((PVar "b") (PCons (PCon "CClause" (PVar "pats") (PVar "body")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "b"))) (EVar "body")) (EApp (EApp (EVar "freeVarsClauses") (EVar "b")) (EVar "rest"))))
+(DFunDef false "freeVarsClauses" ((PVar "b") (PVar "clauses")) (EApp (EApp (EApp (EVar "freeVarsClausesOnto") (EVar "b")) (EVar "clauses")) (EListLit)))
+(DTypeSig false "freeVarsClausesOnto" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsClausesOnto" ((PVar "b") (PVar "clauses") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CClause" (PVar "pats") (PVar "body")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "b"))) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "clauses"))))
 (DTypeSig true "bindNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "bindNames" ((PVar "bs")) (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "bs")))
 (DTypeSig true "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
@@ -2128,59 +2147,55 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "lengthS" ((PList)) (ELit (LInt 0)))
 (DFunDef false "lengthS" ((PCons PWild (PVar "xs"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "lengthS") (EVar "xs"))))
 (DTypeSig true "freeVars" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVars" ((PVar "b") (PVar "ex")) (EApp (EApp (EVar "freeVarsIn") (EApp (EApp (EVar "omFromNames") (EVar "b")) (EVar "omEmpty"))) (EVar "ex")))
-(DTypeSig false "freeVarsIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsIn" (PWild (PCon "CLit" PWild)) (EListLit))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EVar "x"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "f")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "freeVarsIn") (EVar "b"))) (EVar "args"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CLam" (PVar "ps") (PVar "body"))) (EApp (EApp (EVar "freeVarsIn") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "ps"))) (EVar "b"))) (EVar "body")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CLet" (PVar "recF") (PVar "pat") (PVar "e1") (PVar "e2"))) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (DoLet false false (PVar "fe1") (EIf (EVar "recF") (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "e1")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e1")))) (DoExpr (EBinOp "++" (EVar "fe1") (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "e2"))))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EVar "b"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "freeVarsBinds") (EVar "b2")) (EVar "binds")) (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "body"))))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "stmts")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "c")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "t"))) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "f"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "l")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "r"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "x")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "scrut")) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "scrut")) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "hi"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "fields")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "base")) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "updates"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "base")) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CArray" (PVar "es"))) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "hi"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EApp (EApp (EVar "freeGivens") (EVar "b")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CDict" (PVar "n") (PVar "routes"))) (EBinOp "++" (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "b")) (EListLit) (EListLit (EVar "n"))) (EApp (EApp (EVar "freeGivens") (EVar "b")) (EVar "routes"))))
-(DFunDef false "freeVarsIn" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e")))
-(DTypeSig true "freeGivens" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "freeVars" ((PVar "b") (PVar "ex")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EApp (EApp (EVar "omFromNames") (EVar "b")) (EVar "omEmpty"))) (EVar "ex")) (EListLit)))
+(DTypeSig false "freeVarsOnto" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsOnto" (PWild (PCon "CLit" PWild) (PVar "acc")) (EVar "acc"))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CVar" (PVar "x") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeName") (EVar "b")) (EVar "x")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CApp" (PVar "f") (PVar "args") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "f")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "args")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CLam" (PVar "ps") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "ps"))) (EVar "b"))) (EVar "body")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CLet" (PVar "recF") (PVar "pat") (PVar "e1") (PVar "e2")) (PVar "acc")) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "freeVarsOnto") (EIf (EVar "recF") (EVar "b2") (EVar "b"))) (EVar "e1")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b2")) (EVar "e2")) (EVar "acc"))))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CLetGroup" (PVar "binds") (PVar "body")) (PVar "acc")) (EBlock (DoLet false false (PVar "b2") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "freeVarsBinds") (EVar "b2")) (EVar "binds")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b2")) (EVar "body")) (EVar "acc"))))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CBlock" (PVar "stmts")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "stmts")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "c")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "t")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "f")) (EVar "acc")))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "l")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "r")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CUnOp" PWild (PVar "x") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "x")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CMatch" (PVar "scrut") (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "scrut")) (EApp (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "scrut")) (EApp (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "arms")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CTuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CList" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "lo")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "hi")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRecord" PWild (PVar "fields")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "fields")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CFieldAccess" (PVar "ex") PWild PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "updates")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "base")) (EApp (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "updates")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "base")) (EApp (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "updates")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CArray" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "es")) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "lo")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "hi")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes"))) (PVar "acc")) (EBinOp "++" (EApp (EApp (EVar "freeGivens") (EVar "b")) (EBinOp "::" (EVar "route") (EBinOp "++" (EVar "implRoutes") (EVar "methRoutes")))) (EVar "acc")))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CDict" (PVar "n") (PVar "routes")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeName") (EVar "b")) (EVar "n")) (EBinOp "++" (EApp (EApp (EVar "freeGivens") (EVar "b")) (EVar "routes")) (EVar "acc"))))
+(DFunDef false "freeVarsOnto" ((PVar "b") (PCon "CStatic" (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "e")) (EVar "acc")))
+(DTypeSig false "freeName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeName" ((PVar "b") (PVar "x") (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EVar "acc") (EBinOp "::" (EVar "x") (EVar "acc"))))
+(DTypeSig false "freeGivens" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeGivens" ((PVar "b") (PVar "routes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "b"))))) (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EVar "routes"))))
-(DTypeSig true "freeVarsFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsFields" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsFields" ((PVar "b") (PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsFields") (EVar "b")) (EVar "rest"))))
-(DTypeSig true "freeVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsList" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsList" ((PVar "b") (PCons (PVar "e") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e")) (EApp (EApp (EVar "freeVarsList") (EVar "b")) (EVar "rest"))))
-(DTypeSig true "freeVarsArms" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsArms" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsArms" ((PVar "b") (PCons (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "gfree") (PVar "b2")) (EApp (EApp (EVar "freeVarsGuards") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "gfree") (EApp (EApp (EVar "freeVarsIn") (EVar "b2")) (EVar "body"))) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "rest"))))))
-(DFunDef false "freeVarsArms" ((PVar "b") (PCons (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild) (PVar "rest"))) (EBinOp "++" (EApp (EVar "fst") (EApp (EApp (EVar "freeVarsGuards") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards"))) (EApp (EApp (EVar "freeVarsArms") (EVar "b")) (EVar "rest"))))
-(DTypeSig false "freeVarsGuards" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "freeVarsGuards" ((PVar "b") (PList)) (ETuple (EListLit) (EVar "b")))
-(DFunDef false "freeVarsGuards" ((PVar "b") (PCons (PCon "CGBool" (PVar "g")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "fs") (PVar "b2")) (EApp (EApp (EVar "freeVarsGuards") (EVar "b")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "g")) (EVar "fs")) (EVar "b2")))))
-(DFunDef false "freeVarsGuards" ((PVar "b") (PCons (PCon "CGBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "fs") (PVar "b2")) (EApp (EApp (EVar "freeVarsGuards") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "b"))) (EVar "rest"))) (DoExpr (ETuple (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "e")) (EVar "fs")) (EVar "b2")))))
-(DTypeSig true "freeVarsStmts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsStmts" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest"))))
-(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSLet" PWild (PVar "pat") (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsStmts") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "rest"))))
-(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSAssign" PWild (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EVar "b")) (EVar "ex")) (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest"))))
-(DTypeSig true "freeVarsBinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsBinds" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsBinds" ((PVar "b") (PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsClauses") (EVar "b")) (EVar "clauses")) (EApp (EApp (EVar "freeVarsBinds") (EVar "b")) (EVar "rest"))))
+(DTypeSig false "freeVarsFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsFields" ((PVar "b") (PVar "fields") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
+(DTypeSig false "freeVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsList" ((PVar "b") (PVar "es") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "e")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "es"))))
+(DTypeSig false "freeVarsArms" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsArms" ((PVar "b") (PVar "arms") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "freeVarsGuarded") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EApp (EVar "Some") (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "freeVarsGuarded") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "guards")) (EVar "None")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "arms"))))
+(DTypeSig false "freeVarsGuarded" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyFun (TyApp (TyCon "Option") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "freeVarsGuarded" ((PVar "scope") (PVar "guards") (PVar "body") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PVar "b") (PList)) (EMatch (EVar "body") (arm (PCon "Some" (PVar "ex")) () (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))) (clause ((PVar "b") (PCons (PCon "CGBool" (PVar "g")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "g")) (EApp (EApp (EVar "go") (EVar "b")) (EVar "rest")))) (clause ((PVar "b") (PCons (PCon "CGBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "e")) (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "b"))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "scope")) (EVar "guards"))))
+(DTypeSig false "freeVarsStmts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsStmts" (PWild (PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest")) (EVar "acc"))))
+(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSLet" PWild (PVar "pat") (PVar "ex")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "b"))) (EVar "rest")) (EVar "acc"))))
+(DFunDef false "freeVarsStmts" ((PVar "b") (PCons (PCon "CSAssign" PWild (PVar "ex")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EApp (EApp (EVar "freeVarsStmts") (EVar "b")) (EVar "rest")) (EVar "acc"))))
+(DTypeSig false "freeVarsBinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsBinds" ((PVar "b") (PVar "binds") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsClausesOnto") (EVar "b")) (EVar "clauses")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "binds"))))
 (DTypeSig true "freeVarsClauses" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeVarsClauses" (PWild (PList)) (EListLit))
-(DFunDef false "freeVarsClauses" ((PVar "b") (PCons (PCon "CClause" (PVar "pats") (PVar "body")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeVarsIn") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "b"))) (EVar "body")) (EApp (EApp (EVar "freeVarsClauses") (EVar "b")) (EVar "rest"))))
+(DFunDef false "freeVarsClauses" ((PVar "b") (PVar "clauses")) (EApp (EApp (EApp (EVar "freeVarsClausesOnto") (EVar "b")) (EVar "clauses")) (EListLit)))
+(DTypeSig false "freeVarsClausesOnto" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "freeVarsClausesOnto" ((PVar "b") (PVar "clauses") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CClause" (PVar "pats") (PVar "body")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "b"))) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "clauses"))))
 (DTypeSig true "bindNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "bindNames" ((PVar "bs")) (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "bs")))
 (DTypeSig true "bindName" (TyFun (TyCon "CBind") (TyCon "String")))

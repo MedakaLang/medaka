@@ -28,7 +28,7 @@
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
   TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..),
-  Ident(..), Ns(..), Loc(..), declaredRecordFieldOrders, noBinderId, identModule
+  Ident(..), Ns(..), Loc(..), noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -110,7 +110,7 @@ import eval.eval.{
   ModExports(..),
   evalVariantUpdate,
   variantUpdateMiss,
-  ctorFieldOrdersRef,
+  installCtorFieldOrders,
   methodAtNarrow,
   requireMethodRoute,
   applyValues,
@@ -657,7 +657,7 @@ cRunMainForEffect binds = match lookupBinding "main" binds
   None => VUnit
 
 -- ── the single-program driver seam (#1954) ────────────────────────────────────
--- `ctorFieldOrdersRef` and the method reqCount tables are INTERPRETER state, not
+-- `eval.ctorFieldOrdersRef` and the method reqCount tables are INTERPRETER state, not
 -- lowering state: only the tree-walking record machinery and `applyMethodDicts`
 -- read them (the backends read `declaredRecordFieldOrders` and carry their own
 -- counts), so lowering has no business installing them.  `cevalModules` already
@@ -672,14 +672,14 @@ cRunMainForEffect binds = match lookupBinding "main" binds
 export
 cevalMainOf : ProgramFacts -> List Decl -> CProgram -> String
 cevalMainOf facts decls prog =
-  ctorFieldOrdersRef := declaredRecordFieldOrders decls
+  installCtorFieldOrders decls
   installMethodTables facts decls
   cevalMain facts decls prog
 
 export
 cevalOutputOf : ProgramFacts -> List Decl -> CProgram -> String
 cevalOutputOf facts decls prog =
-  ctorFieldOrdersRef := declaredRecordFieldOrders decls
+  installCtorFieldOrders decls
   installMethodTables facts decls
   cevalOutput facts decls prog
 
@@ -739,7 +739,7 @@ cevalModules facts preludeDecls0 modules0 =
   let allDecls = preludeDecls ++ moduleDecls
   let dispositions = facts.pfDispositions
   ctorToTypeRef := buildCtorToType allDecls
-  ctorFieldOrdersRef := declaredRecordFieldOrders allDecls
+  installCtorFieldOrders allDecls
   ffiExternNamesRef := externDeclNamesOfDecls allDecls
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls

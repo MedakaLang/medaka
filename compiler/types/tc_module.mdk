@@ -1339,22 +1339,33 @@ judgeQuiescentGoals mctx _ =
         (o :: nestedRequireGoals mctx rigidIds omEmpty [o]))
     goals
 
+-- Keeps the types [monos] of a closed group's members that hold a variable no scheme
+-- quantifies, for `liveMemberIds` to read.
+noteLiveMembers : ModuleCtx -> List Mono -> Unit
+noteLiveMembers mctx monos = match filterList (isLiveMember mctx) monos
+  [] => ()
+  open =>
+    mctx.mcCells.liveMemberMonosRef :=
+      open ++ mctx.mcCells.liveMemberMonosRef.value
+
 -- The variables a later group can still ground (§6.2 T2): those no scheme
--- quantifies in the types of this group's members [monos] and of every earlier
--- top-level member of the module.  The members that still carry one are kept for
--- the groups after this one; a member grounded since is dropped.  A variable that stands
+-- quantifies in the types of the top-level members closed so far
+-- (`noteLiveMembers`).  A member grounded since is dropped: a binding is final and the
+-- quantified variables only grow, so it cannot come back.  The walk is over every such
+-- member, so a group with no goal to judge does not make it.  A variable that stands
 -- for a refused type (`refusedVar`) is no group's to ground: its error explains every goal
 -- on it, in this module and in an importer.
-liveMemberIds : ModuleCtx -> List Mono -> OrdMap Unit
-liveMemberIds mctx monos =
+liveMemberIds : ModuleCtx -> OrdMap Unit
+liveMemberIds mctx =
   let open =
-    filterList
-      (m => isNonEmptyL (liveVarIdsOf mctx m))
-      (monos ++ mctx.mcCells.liveMemberMonosRef.value)
+    filterList (isLiveMember mctx) mctx.mcCells.liveMemberMonosRef.value
   mctx.mcCells.liveMemberMonosRef := open
   omFromNames
     (map intToString (dedupI (flatMap (liveVarIdsOf mctx) open)))
     omEmpty
+
+isLiveMember : ModuleCtx -> Mono -> Bool
+isLiveMember mctx m = isNonEmptyL (liveVarIdsOf mctx m)
 
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 liveVarIdsOf mctx m =
@@ -1967,14 +1978,19 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
     callOblsDelta
     addedObls
     schemes
-  let liveIds = liveMemberIds env.teDyn.dcModule (map snd placeholders)
-  rejectUndeterminedVectors
-    env.teDyn.dcModule
-    unownedIds
-    liveIds
-    addedObls
-    (callUOblsWindow env.teDyn.dcModule callN0
-      ++ nestedRequireGoals env.teDyn.dcModule unownedIds liveIds groupObls)
+  noteLiveMembers env.teDyn.dcModule (map snd placeholders)
+  let callUObls = callUOblsWindow env.teDyn.dcModule callN0
+  if isNonEmptyL addedObls
+    || isNonEmptyL callUObls
+    || isNonEmptyL groupObls then
+    let liveIds = liveMemberIds env.teDyn.dcModule
+    rejectUndeterminedVectors
+      env.teDyn.dcModule
+      unownedIds
+      liveIds
+      addedObls
+      (callUObls
+        ++ nestedRequireGoals env.teDyn.dcModule unownedIds liveIds groupObls)
   rejectWithheldAmbiguity env.teDyn.dcModule unownedIds withheld groupObls
   registerInferredConstraints
     env.teDyn.dcModule
