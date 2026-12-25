@@ -1,5 +1,5 @@
 # META
-source_lines=1074
+source_lines=1077
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted comment-preserving formatter — `formatParsed`, the driver over
@@ -960,7 +960,9 @@ isTripleStringAt src pos = stringSlice pos (pos + 3) src == "\"\"\""
 
 -- A raw literal's span starts at its `r`; no other literal does.
 isRawStringAt : String -> Int -> Bool
-isRawStringAt src pos = stringSlice pos (pos + 2) src == "r\""
+isRawStringAt src pos =
+  let opening = stringSlice pos (pos + 2) src
+  opening == "r\"" || opening == "r#"
 
 -- Each string and char literal in source order as (start, end).  A plain
 -- literal is one `TString` or `TChar` token.  An interpolated literal is the
@@ -1062,9 +1064,10 @@ mayHaveRestorable : String -> Bool
 mayHaveRestorable src =
   isSome (stringIndexOf "\"\"\"" src)
     || isSome (stringIndexOf "r\"" src)
+    || isSome (stringIndexOf "r#" src)
     || isSome (stringIndexOf "\\u{" src)
 
--- A source with no `"""`, `r"` or `\u{` substring has no literal to keep
+-- A source with no `"""`, `r"`, `r#` or `\u{` substring has no literal to keep
 -- as written, so there is nothing to restore and both tokenizations are
 -- skipped.
 restoreVerbatimLiterals : String -> String -> String
@@ -1274,7 +1277,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DTypeSig false "isTripleStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "isTripleStringAt" ((PVar "src") (PVar "pos")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 3)))) (EVar "src")) (ELit (LString "\"\"\""))))
 (DTypeSig false "isRawStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isRawStringAt" ((PVar "src") (PVar "pos")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "src")) (ELit (LString "r\""))))
+(DFunDef false "isRawStringAt" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "opening") (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "src"))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "opening") (ELit (LString "r\""))) (EBinOp "==" (EVar "opening") (ELit (LString "r#")))))))
 (DTypeSig false "stringLitSpans" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "stringLitSpans" ((PList) PWild) (EListLit))
 (DFunDef false "stringLitSpans" (PWild (PList)) (EListLit))
@@ -1305,7 +1308,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "applyTripleGo" ((PList) (PVar "out") (PVar "cursor") (PVar "acc")) (EApp (EVar "reverseL") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EApp (EVar "stringLength") (EVar "out"))) (EVar "out")) (EVar "acc"))))
 (DFunDef false "applyTripleGo" ((PCons (PTuple (PVar "s") (PVar "e") (PVar "raw")) (PVar "rest")) (PVar "out") (PVar "cursor") (PVar "acc")) (EIf (EBinOp "<" (EVar "s") (EVar "cursor")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "cursor")) (EVar "acc")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "e")) (EBinOp "::" (EVar "raw") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EVar "s")) (EVar "out")) (EVar "acc"))))))
 (DTypeSig false "mayHaveRestorable" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "mayHaveRestorable" ((PVar "src")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\"\"\""))) (EVar "src"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r\""))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "src")))))
+(DFunDef false "mayHaveRestorable" ((PVar "src")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\"\"\""))) (EVar "src"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r\""))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r#"))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "src")))))
 (DTypeSig false "restoreVerbatimLiterals" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "restoreVerbatimLiterals" ((PVar "src") (PVar "formatted")) (EMatch (EApp (EVar "mayHaveRestorable") (EVar "src")) (arm (PCon "False") () (EVar "formatted")) (arm (PCon "True") () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "origToks") (PVar "origSpans")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted")) (arm (PTuple (PVar "fmtToks") (PVar "fmtSpans")) () (EBlock (DoLet false false (PVar "origInfo") (EApp (EApp (EVar "verbatimLitInfo") (EVar "src")) (EApp (EApp (EVar "stringLitSpans") (EVar "origToks")) (EVar "origSpans")))) (DoLet false false (PVar "fmtStrSpans") (EApp (EApp (EVar "stringLitSpans") (EVar "fmtToks")) (EVar "fmtSpans"))) (DoExpr (EApp (EApp (EVar "applyTripleSubs") (EApp (EApp (EVar "tripleStringSubs") (EVar "origInfo")) (EVar "fmtStrSpans"))) (EVar "formatted")))))))))))
 # MARK
@@ -1506,7 +1509,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DTypeSig false "isTripleStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "isTripleStringAt" ((PVar "src") (PVar "pos")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 3)))) (EVar "src")) (ELit (LString "\"\"\""))))
 (DTypeSig false "isRawStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isRawStringAt" ((PVar "src") (PVar "pos")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "src")) (ELit (LString "r\""))))
+(DFunDef false "isRawStringAt" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "opening") (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "src"))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "opening") (ELit (LString "r\""))) (EBinOp "==" (EVar "opening") (ELit (LString "r#")))))))
 (DTypeSig false "stringLitSpans" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "stringLitSpans" ((PList) PWild) (EListLit))
 (DFunDef false "stringLitSpans" (PWild (PList)) (EListLit))
@@ -1537,6 +1540,6 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "applyTripleGo" ((PList) (PVar "out") (PVar "cursor") (PVar "acc")) (EApp (EVar "reverseL") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EApp (EVar "stringLength") (EVar "out"))) (EVar "out")) (EVar "acc"))))
 (DFunDef false "applyTripleGo" ((PCons (PTuple (PVar "s") (PVar "e") (PVar "raw")) (PVar "rest")) (PVar "out") (PVar "cursor") (PVar "acc")) (EIf (EBinOp "<" (EVar "s") (EVar "cursor")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "cursor")) (EVar "acc")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "e")) (EBinOp "::" (EVar "raw") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EVar "s")) (EVar "out")) (EVar "acc"))))))
 (DTypeSig false "mayHaveRestorable" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "mayHaveRestorable" ((PVar "src")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\"\"\""))) (EVar "src"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r\""))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "src")))))
+(DFunDef false "mayHaveRestorable" ((PVar "src")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\"\"\""))) (EVar "src"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r\""))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r#"))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "src")))))
 (DTypeSig false "restoreVerbatimLiterals" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "restoreVerbatimLiterals" ((PVar "src") (PVar "formatted")) (EMatch (EApp (EVar "mayHaveRestorable") (EVar "src")) (arm (PCon "False") () (EVar "formatted")) (arm (PCon "True") () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "origToks") (PVar "origSpans")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted")) (arm (PTuple (PVar "fmtToks") (PVar "fmtSpans")) () (EBlock (DoLet false false (PVar "origInfo") (EApp (EApp (EVar "verbatimLitInfo") (EVar "src")) (EApp (EApp (EVar "stringLitSpans") (EVar "origToks")) (EVar "origSpans")))) (DoLet false false (PVar "fmtStrSpans") (EApp (EApp (EVar "stringLitSpans") (EVar "fmtToks")) (EVar "fmtSpans"))) (DoExpr (EApp (EApp (EVar "applyTripleSubs") (EApp (EApp (EVar "tripleStringSubs") (EVar "origInfo")) (EVar "fmtStrSpans"))) (EVar "formatted")))))))))))

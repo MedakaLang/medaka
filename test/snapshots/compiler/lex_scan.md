@@ -1,5 +1,5 @@
 # META
-source_lines=1180
+source_lines=1181
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
@@ -7,7 +7,7 @@ import frontend.lex_token.{Token(..), RawTok(..)}
 import frontend.lex_literal.{
   LiteralFlavor(..), LiteralPart(..), LiteralCursor(..), LiteralRead(..),
   LiteralStop(..), LexError(..), readLiteral, readCharacter, readByteLiteral,
-  readRawLiteral, copyCharRange, dedentSegments, dedentTripleInterp
+  readRawLiteral, hashRun, copyCharRange, dedentSegments, dedentTripleInterp
 }
 import support.char.{
   isSp, isTab, isNL, isCR, isQuote, isApos, isBackslash, isBacktick, isSpace,
@@ -745,10 +745,11 @@ opensByteLiteral src len pos =
     && (isBackslash (at src (pos + 2)) || singleCharBody src len (pos + 2))
 
 -- `r` opens a raw literal when it does not continue an identifier and the
--- `"` follows with no space.
+-- `"` follows with no space, straight away or after a run of `#`.
 opensRawLiteral : Array Char -> Int -> Int -> Bool
 opensRawLiteral src len pos =
-  pos + 1 < len && isQuote (at src (pos + 1)) && not (afterIdentChar src pos)
+  let quote = pos + 1 + hashRun src len (pos + 1)
+  quote < len && isQuote (at src quote) && not (afterIdentChar src pos)
 
 -- The token starts at the `r`, so a consumer reading source text at a literal's
 -- span start sees the raw prefix.
@@ -1186,7 +1187,7 @@ emitOne cursor token next depth frame =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true))))
-(DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
+(DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "hashRun" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isSp" false) (mem "isTab" false) (mem "isNL" false) (mem "isCR" false) (mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isBacktick" false) (mem "isSpace" false) (mem "isDigit" false) (mem "isLower" false) (mem "isUpper" false) (mem "isAlnum" false) (mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "compareDecMag" false) (mem "listLen" false) (mem "anyList" false))))
 (DData Private "LexFrame" () ((variant "CodeFrame" (ConPos)) (variant "HoleFrame" (ConPos (TyCon "LiteralFlavor") (TyCon "Int") (TyCon "Int") (TyCon "LexFrame")))) ())
@@ -1375,7 +1376,7 @@ emitOne cursor token next depth frame =
 (DTypeSig false "opensByteLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "opensByteLiteral" ((PVar "src") (PVar "len") (PVar "pos")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "len")) (EApp (EVar "isApos") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "not") (EApp (EApp (EVar "afterIdentChar") (EVar "src")) (EVar "pos")))) (EBinOp "||" (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "singleCharBody") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))))
 (DTypeSig false "opensRawLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "opensRawLiteral" ((PVar "src") (PVar "len") (PVar "pos")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "not") (EApp (EApp (EVar "afterIdentChar") (EVar "src")) (EVar "pos")))))
+(DFunDef false "opensRawLiteral" ((PVar "src") (PVar "len") (PVar "pos")) (EBlock (DoLet false false (PVar "quote") (EBinOp "+" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "hashRun") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "quote") (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "quote")))) (EApp (EVar "not") (EApp (EApp (EVar "afterIdentChar") (EVar "src")) (EVar "pos")))))))
 (DTypeSig false "scanRawLiteral" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok")))))))
 (DFunDef false "scanRawLiteral" ((PVar "ctx") (PVar "src") (PVar "pos") (PVar "depth") (PVar "frame")) (EMatch (EApp (EApp (EVar "readRawLiteral") (EVar "src")) (EVar "pos")) (arm (PCon "Ok" (PTuple (PVar "value") (PVar "next"))) () (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TString") (EVar "value"))) (EVar "pos")) (EVar "next"))) (EVar "next")) (EVar "depth")) (EVar "frame"))) (arm (PCon "Err" (PCon "LexError" (PVar "kind") (PVar "start") (PVar "end"))) () (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "start")) (EVar "end")) (EVar "kind")))))
 (DTypeSig false "afterIdentChar" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -1506,7 +1507,7 @@ emitOne cursor token next depth frame =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true))))
-(DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
+(DUse false (UseGroup ("frontend" "lex_literal") ((mem "LiteralFlavor" true) (mem "LiteralPart" true) (mem "LiteralCursor" true) (mem "LiteralRead" true) (mem "LiteralStop" true) (mem "LexError" true) (mem "readLiteral" false) (mem "readCharacter" false) (mem "readByteLiteral" false) (mem "readRawLiteral" false) (mem "hashRun" false) (mem "copyCharRange" false) (mem "dedentSegments" false) (mem "dedentTripleInterp" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isSp" false) (mem "isTab" false) (mem "isNL" false) (mem "isCR" false) (mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isBacktick" false) (mem "isSpace" false) (mem "isDigit" false) (mem "isLower" false) (mem "isUpper" false) (mem "isAlnum" false) (mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "compareDecMag" false) (mem "listLen" false) (mem "anyList" false))))
 (DData Private "LexFrame" () ((variant "CodeFrame" (ConPos)) (variant "HoleFrame" (ConPos (TyCon "LiteralFlavor") (TyCon "Int") (TyCon "Int") (TyCon "LexFrame")))) ())
@@ -1695,7 +1696,7 @@ emitOne cursor token next depth frame =
 (DTypeSig false "opensByteLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "opensByteLiteral" ((PVar "src") (PVar "len") (PVar "pos")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "len")) (EApp (EVar "isApos") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "not") (EApp (EApp (EVar "afterIdentChar") (EVar "src")) (EVar "pos")))) (EBinOp "||" (EApp (EVar "isBackslash") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "singleCharBody") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))))))
 (DTypeSig false "opensRawLiteral" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "opensRawLiteral" ((PVar "src") (PVar "len") (PVar "pos")) (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EApp (EVar "not") (EApp (EApp (EVar "afterIdentChar") (EVar "src")) (EVar "pos")))))
+(DFunDef false "opensRawLiteral" ((PVar "src") (PVar "len") (PVar "pos")) (EBlock (DoLet false false (PVar "quote") (EBinOp "+" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "hashRun") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "quote") (EVar "len")) (EApp (EVar "isQuote") (EApp (EApp (EVar "at") (EVar "src")) (EVar "quote")))) (EApp (EVar "not") (EApp (EApp (EVar "afterIdentChar") (EVar "src")) (EVar "pos")))))))
 (DTypeSig false "scanRawLiteral" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok")))))))
 (DFunDef false "scanRawLiteral" ((PVar "ctx") (PVar "src") (PVar "pos") (PVar "depth") (PVar "frame")) (EMatch (EApp (EApp (EVar "readRawLiteral") (EVar "src")) (EVar "pos")) (arm (PCon "Ok" (PTuple (PVar "value") (PVar "next"))) () (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EApp (EVar "TString") (EVar "value"))) (EVar "pos")) (EVar "next"))) (EVar "next")) (EVar "depth")) (EVar "frame"))) (arm (PCon "Err" (PCon "LexError" (PVar "kind") (PVar "start") (PVar "end"))) () (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "start")) (EVar "end")) (EVar "kind")))))
 (DTypeSig false "afterIdentChar" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))

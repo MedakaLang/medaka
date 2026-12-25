@@ -519,6 +519,44 @@ test "raw prefix needs a token start and an adjacent quote" = expectAll [
   expectEqual ["x"] (rawBodies "r \"x\""),
 ]
 
+test "a hashed raw literal ends only at a quote its hashes follow" = expectAll [
+  expectEqual ["a"] (rawBodies "r#\"a\"#"),
+  expectEqual [""] (rawBodies "r#\"\"#"),
+  expectEqual ["say \"hi\""] (rawBodies "r#\"say \"hi\"\"#"),
+  expectEqual ["\"\"\"x\"\"\""] (rawBodies "r#\"\"\"\"x\"\"\"\"#"),
+  expectEqual ["\\d\\{x}\\"] (rawBodies "r#\"\\d\\{x}\\\"#"),
+  expectEqual ["a\"#b"] (rawBodies "r##\"a\"#b\"##"),
+  expectEqual ["a\"", "b"] (rawBodies "r#\"a\"\"# \"b\""),
+]
+
+test "a hashed raw literal keeps its line breaks and its indentation" =
+  expectEqual
+    ["\n  one\r\n\ttwo \"\"\"\n"]
+    (rawBodies "x = r#\"\n  one\r\n\ttwo \"\"\"\n\"#")
+
+test "a hashed raw literal is one token from its r to its last hash" = expectAll
+  [
+    expectEqual (Some (4, 11)) (rawSpan "x = r#\"ab\"#"),
+    expectEqual (Some (0, 8)) (rawSpan "r##\"a\"## + 1"),
+    expectEqual
+      ["IDENT \"f\"", "STRING \"a\\nb\"", "IDENT \"y\""]
+      (take 3 (tokensOf "f r#\"a\nb\"# y")),
+  ]
+
+test "hashes open a raw literal only between a free r and a quote" = expectAll [
+  expectEqual ["IDENT \"xr\""] (take 1 (tokensOf "xr#\"a\"#")),
+  expectEqual "unexpected:#" (lexErrorKind "r #\"a\"#"),
+  expectEqual "unexpected:#" (lexErrorKind "r#a"),
+  expectEqual "unexpected:#" (lexErrorKind "r#\"a\"##"),
+]
+
+test "an unterminated hashed raw literal is located at the r" = expectAll [
+  expectEqual (Some (4, 10)) (unterminatedAt "x = r#\"abc"),
+  expectEqual (Some (4, 11)) (unterminatedAt "x = r#\"abc\""),
+  expectEqual (Some (4, 13)) (unterminatedAt "x = r##\"abc\"#"),
+  expectEqual (Some (4, 15)) (unterminatedAt "x = r#\"ab\ny = 1"),
+]
+
 test "an unterminated string spans its opening quote to EOF" = expectAll [
   expectEqual (Some (4, 8)) (unterminatedAt "x = \"abc"),
   expectEqual (Some (4, 14)) (unterminatedAt """
