@@ -112,6 +112,15 @@ signatures, types, interfaces, instances and effects, unimported modules with th
 names, warnings and their paths, test siblings, cycles, damaged store files, and
 concurrent checks over one empty store.
 
+A second review, asked to audit every table of the typechecker that outlives a module
+(its table is in the pull request), found the same fault one step further on. An owner
+is a spelling, and the filter asked whether the module reaches a type of that
+spelling, not whether it reaches the declaration with the field: a module that
+reached `m.R` (no field `f`) was lent the `f` of an unreached `x.R`, through two
+lookups of a record by its spelling alone. A field's owners are now the keys under
+which a declaration in reach declares the field (`fieldOwnerDeclares`), and both
+lookups by spelling are gone from the path.
+
 A second fault was found by reading what a drive is handed besides the modules: the
 checker treats a module the stdlib owns otherwise (extern stamps, the wording of an
 impl's diagnostics), and a key held nothing of it. A stored module's path and what its

@@ -37,7 +37,6 @@ import types.tc_mono.{
 import types.tc_diag_text.{
   abstractFieldMsg,
   ambiguousFieldDeclsMsg,
-  ambiguousFieldMsg,
   existentialFieldReadMsg,
   fieldFixFrom,
   fieldNotInAllCtorsMsg,
@@ -546,17 +545,29 @@ recordUpdateWellTyped mctx bt rname ri fn = match headTyconMono bt
 -- named-field variant it's the constructor name, whose
 -- field_owners maps to the record's type name and the variant's con_name.
 -- The field→owners multimap (fieldOwnersRef) already holds exactly this set of
--- keys, maintained at registration; `sortUniqS` canonicalizes it so the rendered
--- owner-list order (ambiguousFieldMsg / head) is byte-identical to the old walk.
+-- keys, maintained at registration; `sortUniqS` fixes the order a diagnostic
+-- lists them in.
 --
--- #1597: the owner list is then REACHABILITY-FILTERED — see `fieldOwnerReachFilter`.
--- This is the one reader of the field→owners multimap that decides ACCEPTANCE, and it
--- is the only one this filter touches.
+-- #1597: the list is then cut to the module's reach, by spelling
+-- (`fieldOwnerReachFilter`) and then by declaration (`fieldOwnerDeclares`).  This
+-- is the one reader of the field→owners multimap that decides acceptance.
 fieldOwnerNames : ModuleCtx -> String -> List String
 fieldOwnerNames mctx fname =
-  fieldOwnerReachFilter
-    mctx
-    (sortUniqS (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value)))
+  filterList
+    (fieldOwnerDeclares mctx fname)
+    (fieldOwnerReachFilter
+      mctx
+      (sortUniqS
+        (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value))))
+
+-- An owner key is a spelling, and `fieldOwnerReachFilter` knows the modules of a
+-- spelling, not of a field: a key passes it when the module reaches a type of
+-- that spelling, though the declaration with the field be one it has no import
+-- path to.  The key is an owner here only by a declaration in reach that declares
+-- the field.
+fieldOwnerDeclares : ModuleCtx -> String -> String -> Bool
+fieldOwnerDeclares mctx fname k =
+  any (fieldDeclReachable mctx) (keyFieldDecls mctx fname k)
 
 -- #1597: an owner the reading module has no import path to has no vote, for a
 -- field or against one.  It can give a receiver no value of its type, and a
@@ -864,7 +875,8 @@ receiverDeclaresField mctx te fname = match fieldOwnerNames mctx fname
 -- The constructors of one type count once: the selection is a TYPE question, and
 -- `fieldSelectionWellTyped` decides afterwards whether that type's constructors
 -- agree about the field's slot.  Two types left is an ambiguity, reported at the
--- access.  No candidate at all keeps the owner-list answer.
+-- access.  Every owner key has a candidate (`fieldOwnerDeclares`), so none at all
+-- is no owner.
 resolveFieldUnknownReceiver : ModuleCtx ->
   String ->
   List String ->
@@ -872,11 +884,7 @@ resolveFieldUnknownReceiver : ModuleCtx ->
 resolveFieldUnknownReceiver mctx fname owners =
   match visibleFieldDecls mctx fname owners
     [pair] => Some pair
-    [] => match owners
-      [r] => pairRecordByName mctx r
-      _ =>
-        pushTypeError mctx TAmbiguousField (ambiguousFieldMsg fname owners)
-        None
+    [] => refuseUnknownField mctx (undeclaredFieldMsg fname None)
     cands =>
       pushTypeError
         mctx
@@ -1066,7 +1074,7 @@ resolveFieldOwnersNarrowed mctx te fname owners =
         Some pair => Some pair
         None =>
           refuseUnknownField mctx (unknownFieldMsg fname (ppTypeHere mctx te))
-      _ => pairRecordByName mctx (optionOr "" (head owners))
+      _ => head (fieldDeclReachFilter mctx declaring)
 
 -- Whether the record's type is another type of [te]'s spelling.  Selecting it
 -- leaves the refusal to the mismatch, which names the module of each; "no field"

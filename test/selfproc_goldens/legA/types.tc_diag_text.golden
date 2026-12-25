@@ -9,7 +9,6 @@ ambiguousAliasUseMsg : String -> Int -> List String -> String
 ambiguousAmongMsg : String -> List (List Ty) -> String
 ambiguousFieldDeclsMsg : String -> String -> List String -> List (String, RecordInfo) -> String
 ambiguousFieldExampleMsg : String -> List String -> String -> String
-ambiguousFieldMsg : String -> List String -> String
 ambiguousGoalMsg : String -> List String -> String -> String
 ambiguousImplMsg : String -> String
 ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String

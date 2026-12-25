@@ -1104,11 +1104,6 @@ export
 missingFieldMsg : String -> String -> String
 missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
 
-export
-ambiguousFieldMsg : String -> List String -> String
-ambiguousFieldMsg fname owners =
-  ambiguousFieldExampleMsg fname owners (headL owners)
-
 ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousFieldExampleMsg fname owners example =
   "ambiguous field `.\{fname}`: it is declared by \{joinAnd (map backticked owners)} and the record type is undetermined; annotate the record, as in `(r : \{example}).\{fname}`"

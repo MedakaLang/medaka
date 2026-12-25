@@ -325,6 +325,47 @@ test "a record a module has no import path to owns no field of its reads" = expe
     ),
   ]
 
+-- The reader reaches a type spelled as the field's record is, in a module that
+-- declares no such field.
+namesakeProgram : String -> String -> String -> Files
+namesakeProgram params fieldType reader = [
+  (
+    "namesake.mdk",
+    "public export data Held\{params} = Held { other : \{fieldType} }\n\nexport\nk : Int\nk = 1\n",
+  ),
+  (
+    "holder.mdk",
+    "public export data Held\{params} = Held { zed : \{fieldType} }\n",
+  ),
+  (
+    "reader.mdk",
+    "import namesake.{k}\n\n\{reader}\n\nexport\nspare : Int\nspare = k\n",
+  ),
+  (
+    "main.mdk",
+    "import namesake\nimport holder\nimport reader.{spare}\n\nmain : <Stdout> Unit\nmain = println (debug spare)\n",
+  ),
+]
+
+test "a reached type of a record's spelling does not lend that record's fields" = expectEach
+  [
+    (
+      "a receiver of no known type",
+      checks (namesakeProgram "" "Int" "bump r = r.zed + 1") [
+        "error: reader.mdk:3:9: no field `zed`: no record type in scope declares a field of that name",
+      ],
+    ),
+    (
+      "a receiver whose type has a variable for its head",
+      checks (namesakeProgram
+        " a"
+        "a"
+        "lift : m a -> m a\nlift x = x\n\nbump r = (lift r).zed") [
+        "error: reader.mdk:6:9: no field `zed` in `a b`: no record type in scope declares a field of that name",
+      ],
+    ),
+  ]
+
 test "a value main that cannot be printed is one error, at its body" =
   let program =
     params => [("main.mdk", "data Foo \{params} = Foo b\n\nmain = Foo ()\n")]

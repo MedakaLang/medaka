@@ -19,6 +19,7 @@ fieldDeclReachFilter : ModuleCtx -> List (String, RecordInfo) -> List (String, R
 fieldDeclReachable : ModuleCtx -> (String, RecordInfo) -> Bool
 fieldDeclTypeKey : (String, RecordInfo) -> String
 fieldOwnerAnyReachable : ModuleCtx -> List String -> Bool
+fieldOwnerDeclares : ModuleCtx -> String -> String -> Bool
 fieldOwnerNames : ModuleCtx -> String -> List String
 fieldOwnerReachFilter : ModuleCtx -> List String -> List String
 fieldOwnerReachable : ModuleCtx -> String -> Bool
