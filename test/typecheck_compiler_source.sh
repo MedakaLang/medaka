@@ -1286,7 +1286,7 @@ fi
 numeric_return_inst_body="$(sed -n '/^entailInst .*EKNumReturn/,/^entailInst .*EKNestedTop/p' "$tc_solve_entail_src")"
 numeric_return_inst_required='  let goals = predicate.predicateArguments
   match ieSelectRowByIface sx env predicate.predicateInterface goals
-      let route = RKey (rowRouteKey row) []
+      let route = instanceRoute (rowRouteKey row) []
       let routes = implDictRoutesForRow sx encl useScope goals row'
 printf '%s\n' "$numeric_return_inst_required" | while IFS= read -r required; do
   if ! printf '%s\n' "$numeric_return_inst_body" | grep -Fq "$required"; then
