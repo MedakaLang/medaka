@@ -934,7 +934,7 @@ test "diff_compiler_check_policy: --allow's own forms are read as a policy file'
         "cp_one"
         "Stdout,Store,'cp_store.Store' = \"b\""
         1
-        ["rejected.", "is no label"],
+        ["rejected.", "a single-quoted key or string is not read"],
     ),
     (
       "the same key in double quotes decides for its module",

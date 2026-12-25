@@ -256,7 +256,9 @@ test "--allow's own forms say a line of a policy file, read by its reader" = exp
     expectErrContains "no label stands before the `=`" (allowed "=a"),
     -- A key that is no label is no grant.  In single quotes it named a module
     -- to nobody, and the bare key then decided for that module's label.
-    expectErrContains "is no label" (allowed "Store,'m.Store' = \"b\""),
+    expectErrContains
+      "a single-quoted key or string is not read"
+      (allowed "Store,'m.Store' = \"b\""),
     expectErrContains "is no label" (allowed "Store \"a/1\""),
     expectErrContains "is no label" (allowed "Exec git"),
     -- A value left open is no value.
@@ -346,8 +348,20 @@ test "--allow and the policy file's reader agree on what is quoted, blank and a 
     -- Around `=` the reader skips spaces and tabs, and no other blank.
     expectErrContains "is no value" (allowed "Exec=\r\"git\""),
     expectErrContains "is no label" (allowed "Exec\r=\"git\""),
-    -- An axis is a name: a key that is none would print as a second grant.
+    -- An axis key that is no name is shown in quotes: bare, it would read as
+    -- a second grant.
+    expectEqual (Ok ["Foo \"a, Exec\"=*"]) (allowed "Foo={\"a, Exec\"=true}"),
+    -- A quote that opens a string is refused where it is written, so the
+    -- pieces a comma cuts it into are never read as entries.
     expectErrContains
-      "is no axis a label declares"
-      (allowed "Foo={\"a, Exec\"=true}"),
+      "a single-quoted key or string is not read"
+      (allowed "FileRead='in/a,Store,b'"),
+    expectErrContains
+      "a single-quoted key or string is not read"
+      (allowed "Store=[\"a\",x'b,Exec,c']"),
+    -- A primed name is a name, of a label and of an axis.
+    expectEqual (Ok ["Store' \"a\""]) (allowed "Store'=a"),
+    expectEqual
+      (Ok ["Web Host'=\"a.com\" Method={\"GET\"}"])
+      (allowed "Web=Host'=a.com;Method={GET}"),
   ]

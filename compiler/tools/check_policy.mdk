@@ -207,7 +207,9 @@ parsePolicyTok spelled =
   let read =
     if hasText "\n" tok then
       grantLines tok
-    else match andThen (entryLine tok) grantLines
+    else match (andThen
+      (andThen (unmarked True tok) (_ => entryLine tok))
+      grantLines)
       -- An entry of one line has no line to number.
       Err why => Err (optionOr why (stripPrefix "line 1: " why))
       grants => grants
@@ -237,13 +239,25 @@ entryLine tok =
 keyText : String -> Result String String
 keyText key
   | key == "" = Err "no label stands before the `=`"
-  | all labelChar (chars key) = Ok (tomlQuoted key)
+  | isNamed key = Ok (tomlQuoted key)
   | otherwise =
     Err
       "`\{key}` is no label; write `L`, `L=value` or `module.L=value`, or the whole entry as a manifest prints it, its key in double quotes"
 
 labelChar : Char -> Bool
 labelChar c = charIsAlpha c || c >= '0' && c <= '9' || c == '_' || c == '.'
+
+-- Whether [text] is names joined by dots, as a label, a module key or an axis
+-- is written bare.  A prime belongs to the name it follows (`Host'`): one
+-- that opens the text or a segment is a quote, which a policy file reads as
+-- the key inside it.
+isNamed : String -> Bool
+isNamed text = go False (chars text)
+  where
+    go _ [] = True
+    go inName (c :: rest)
+      | c == '\'' = inName && go True rest
+      | otherwise = labelChar c && go (c /= '.') rest
 
 -- The value of an entry as a policy file writes it.  One that opens with `"`,
 -- `[` or a table's `{` is the file's already.  `{a,b}` is the array of its
@@ -307,13 +321,13 @@ axisText spec =
     Some i =>
       let axis = unpadded (sliceStr cs 0 i)
       let value = unpadded (sliceStr cs (i + 1) n)
-      if axis == "" || not (all labelChar (chars axis)) || hasText "." axis then
+      if axis == "" || not (isNamed axis) || hasText "." axis then
         Err "`\{axis}` is no axis name"
       else if value == "" then
         Err
           "axis '\{axis}' has no value; write `\{axis}=…`, or leave the axis out for its whole domain"
       else
-        map (text => "\{axis} = \{text}") (axisValueText value)
+        map (text => "\{tomlQuoted axis} = \{text}") (axisValueText value)
 
 axisValueText : String -> Result String String
 axisValueText value
@@ -391,16 +405,20 @@ readableLine line
   | opensTable line =
     Err
       "`\{trimAscii line}` opens a table, which is read where the whole `--allow` text is a policy file: there a line begins with it, and here a comma stands before it"
-  | otherwise =
-    let cs = stringToChars line
-    match markOutsideQuotes cs (arrayLength cs) 0
-      Some '#' =>
-        Err
-          "a `#` comment is not read in `--allow`; take it out, or put the `#` in double quotes if it is part of a key or a value"
-      Some _ =>
-        Err
-          "a single-quoted key or string is not read in `--allow`; write it in double quotes"
-      None => Ok ()
+  | otherwise = unmarked False line
+
+-- [text] with no `#` and no `'` outside double quotes.  The text of a policy
+-- file takes no prime ([primes] False): there a primed name is in double
+-- quotes.  A one-line entry may name a label or an axis bare, prime included.
+unmarked : Bool -> String -> Result String Unit
+unmarked primes text = match markOutsideQuotes primes (stringToChars text)
+  Some '#' =>
+    Err
+      "a `#` comment is not read in `--allow`; take it out, or put the `#` in double quotes if it is part of a key or a value"
+  Some _ =>
+    Err
+      "a single-quoted key or string is not read in `--allow`; write it in double quotes"
+  None => Ok ()
 
 -- Split [s] at each [sep] outside quotes: a product rhs at `;`, the axis
 -- separator, and a set's members at `,`.
@@ -439,16 +457,24 @@ afterQuote cs n i0 = go i0
       | arrayGetUnsafe i cs == '\\' = go (i + 2)
       | otherwise = go (i + 1)
 
--- The first `#` or `'` outside double quotes at or after [i0].
-markOutsideQuotes : Array Char -> Int -> Int -> Option Char
-markOutsideQuotes cs n i0 = go i0
+-- The first `#` or `'` outside double quotes.  With [primes], a `'` straight
+-- after a name's character is that name's prime (`Host'`) and is passed over:
+-- a single-quoted string opens after a blank, `=`, `.`, a bracket or nothing.
+markOutsideQuotes : Bool -> Array Char -> Option Char
+markOutsideQuotes primes cs = go 0
   where
+    n = arrayLength cs
+    primed i = primes && i > 0 && primeBase (arrayGetUnsafe (i - 1) cs)
     go i
       | i >= n = None
       | arrayGetUnsafe i cs == '"' = go (afterQuote cs n (i + 1))
-      | arrayGetUnsafe i cs == '#' || arrayGetUnsafe i cs == '\'' =
-        Some (arrayGetUnsafe i cs)
+      | arrayGetUnsafe i cs == '#' = Some '#'
+      | arrayGetUnsafe i cs == '\'' && not (primed i) = Some '\''
       | otherwise = go (i + 1)
+
+-- A character a prime may follow: one of a name, or another prime.
+primeBase : Char -> Bool
+primeBase c = c /= '.' && labelChar c || c == '\''
 
 -- Index of the first '=' outside quotes in the char array, or None.
 splitOnFirstEq : Array Char -> Int -> Int -> Option Int
@@ -490,7 +516,7 @@ grantTexts domain key grant =
 -- other in quotes, so that a key holding a space or a comma is not read as
 -- two grants.
 shownKey : String -> String
-shownKey key = if all labelChar (chars key) then key else tomlQuoted key
+shownKey key = if isNamed key then key else tomlQuoted key
 
 -- A table as written: an axis granted whole is `Axis=*`, one value on an axis
 -- that is no Set is the value, and several values are shown together.
@@ -500,10 +526,10 @@ tableText domain axes =
     PProduct declared => declared
     _ => []
   let shown (axis, elements) = match (elements, lookupAssoc axis schema)
-    (None, _) => (axis, EPTop)
-    (Some [one], Some (PSet _)) => (axis, EPSet [one])
-    (Some [one], _) => (axis, EPLit one)
-    (Some several, _) => (axis, EPSet several)
+    (None, _) => (shownKey axis, EPTop)
+    (Some [one], Some (PSet _)) => (shownKey axis, EPSet [one])
+    (Some [one], _) => (shownKey axis, EPLit one)
+    (Some several, _) => (shownKey axis, EPSet several)
   effParamSurface quoteTok (EPProduct (map shown axes))
 
 -- Entries as the reject report renders them: a bare entry as the label, a
