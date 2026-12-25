@@ -1,5 +1,5 @@
 # META
-source_lines=558
+source_lines=565
 stages=DESUGAR,MARK
 # SOURCE
 -- Indentation-sensitive layout over raw tokens.
@@ -472,10 +472,19 @@ filterAfterNl : (a -> Token) -> a -> List a -> List a
 -- lint-disable-next-line rule-match-on-param
 filterAfterNl tokenOf x rest = match rest
   [] => [x]
-  y :: tail => match tokenOf y
-    TElse => y :: filterWith tokenOf tail
-    TThen => y :: filterWith tokenOf tail
-    _ => x :: filterWith tokenOf rest
+  y :: tail =>
+    if joinsLineAbove (tokenOf y) then
+      y :: filterWith tokenOf tail
+    else
+      x :: filterWith tokenOf rest
+
+-- Whether a line that starts with [t] continues the one above it, so that the
+-- newline before it is dropped: `then` and `else`.
+export
+joinsLineAbove : Token -> Bool
+joinsLineAbove TElse = True
+joinsLineAbove TThen = True
+joinsLineAbove _ = False
 
 -- An extern's `bind` clauses, one per line indented under its signature:
 --
@@ -550,16 +559,14 @@ applyLayoutStarts raw =
 
 export
 applyLayoutRanges : List RawTok -> List (Token, Int, Int)
-applyLayoutRanges raw =
-  filterWith
-    ((t, _, _) => t)
-    (layoutWith
-      (t s e => (t, s, e))
-      (externClauseBreaks raw)
-      [0]
-      []
-      TNewline
-      False)
+applyLayoutRanges raw = filterWith ((t, _, _) => t) (layoutRangesUnjoined raw)
+
+-- `applyLayoutRanges` with the newlines `joinsLineAbove` drops still in place,
+-- for a reader that drops them as it walks the list.
+export
+layoutRangesUnjoined : List RawTok -> List (Token, Int, Int)
+layoutRangesUnjoined raw =
+  layoutWith (t s e => (t, s, e)) (externClauseBreaks raw) [0] [] TNewline False
 # DESUGAR
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true) (mem "isCommaTok" false) (mem "isThenTok" false) (mem "isElseTok" false))))
 (DTypeSig false "frameHasLive" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyCon "Bool")))
@@ -707,7 +714,11 @@ applyLayoutRanges raw =
 (DFunDef false "filterWith" ((PVar "tokenOf") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EVar "tokenOf") (EVar "x")) (arm (PCon "TNewline") () (EApp (EApp (EApp (EVar "filterAfterNl") (EVar "tokenOf")) (EVar "x")) (EVar "rest"))) (arm PWild () (EBinOp "::" (EVar "x") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "rest"))))))
 (DFunDef false "filterWith" (PWild (PList)) (EListLit))
 (DTypeSig false "filterAfterNl" (TyFun (TyFun (TyVar "a") (TyCon "Token")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "filterAfterNl" ((PVar "tokenOf") (PVar "x") (PVar "rest")) (EMatch (EVar "rest") (arm (PList) () (EListLit (EVar "x"))) (arm (PCons (PVar "y") (PVar "tail")) () (EMatch (EApp (EVar "tokenOf") (EVar "y")) (arm (PCon "TElse") () (EBinOp "::" (EVar "y") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "tail")))) (arm (PCon "TThen") () (EBinOp "::" (EVar "y") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "tail")))) (arm PWild () (EBinOp "::" (EVar "x") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "rest"))))))))
+(DFunDef false "filterAfterNl" ((PVar "tokenOf") (PVar "x") (PVar "rest")) (EMatch (EVar "rest") (arm (PList) () (EListLit (EVar "x"))) (arm (PCons (PVar "y") (PVar "tail")) () (EIf (EApp (EVar "joinsLineAbove") (EApp (EVar "tokenOf") (EVar "y"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "tail"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "rest")))))))
+(DTypeSig true "joinsLineAbove" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "joinsLineAbove" ((PCon "TElse")) (EVar "True"))
+(DFunDef false "joinsLineAbove" ((PCon "TThen")) (EVar "True"))
+(DFunDef false "joinsLineAbove" (PWild) (EVar "False"))
 (DTypeSig false "externClauseBreaks" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "externClauseBreaks" ((PVar "toks")) (EIf (EApp (EVar "hasBindLine") (EVar "toks")) (EApp (EApp (EApp (EApp (EVar "clauseBreaksGo") (EVar "toks")) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EVar "False")) (EIf (EVar "otherwise") (EVar "toks") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "hasBindLine" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyCon "Bool")))
@@ -730,7 +741,9 @@ applyLayoutRanges raw =
 (DTypeSig true "applyLayoutStarts" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int")))))
 (DFunDef false "applyLayoutStarts" ((PVar "raw")) (EApp (EApp (EVar "filterWith") (ELam ((PTuple (PVar "t") PWild)) (EVar "t"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (ELam ((PVar "t") (PVar "s") PWild) (ETuple (EVar "t") (EVar "s")))) (EApp (EVar "externClauseBreaks") (EVar "raw"))) (EListLit (ELit (LInt 0)))) (EListLit)) (EVar "TNewline")) (EVar "False"))))
 (DTypeSig true "applyLayoutRanges" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "applyLayoutRanges" ((PVar "raw")) (EApp (EApp (EVar "filterWith") (ELam ((PTuple (PVar "t") PWild PWild)) (EVar "t"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (ELam ((PVar "t") (PVar "s") (PVar "e")) (ETuple (EVar "t") (EVar "s") (EVar "e")))) (EApp (EVar "externClauseBreaks") (EVar "raw"))) (EListLit (ELit (LInt 0)))) (EListLit)) (EVar "TNewline")) (EVar "False"))))
+(DFunDef false "applyLayoutRanges" ((PVar "raw")) (EApp (EApp (EVar "filterWith") (ELam ((PTuple (PVar "t") PWild PWild)) (EVar "t"))) (EApp (EVar "layoutRangesUnjoined") (EVar "raw"))))
+(DTypeSig true "layoutRangesUnjoined" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "layoutRangesUnjoined" ((PVar "raw")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (ELam ((PVar "t") (PVar "s") (PVar "e")) (ETuple (EVar "t") (EVar "s") (EVar "e")))) (EApp (EVar "externClauseBreaks") (EVar "raw"))) (EListLit (ELit (LInt 0)))) (EListLit)) (EVar "TNewline")) (EVar "False")))
 # MARK
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true) (mem "isCommaTok" false) (mem "isThenTok" false) (mem "isElseTok" false))))
 (DTypeSig false "frameHasLive" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyCon "Bool")))
@@ -878,7 +891,11 @@ applyLayoutRanges raw =
 (DFunDef false "filterWith" ((PVar "tokenOf") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EVar "tokenOf") (EVar "x")) (arm (PCon "TNewline") () (EApp (EApp (EApp (EVar "filterAfterNl") (EVar "tokenOf")) (EVar "x")) (EVar "rest"))) (arm PWild () (EBinOp "::" (EVar "x") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "rest"))))))
 (DFunDef false "filterWith" (PWild (PList)) (EListLit))
 (DTypeSig false "filterAfterNl" (TyFun (TyFun (TyVar "a") (TyCon "Token")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "filterAfterNl" ((PVar "tokenOf") (PVar "x") (PVar "rest")) (EMatch (EVar "rest") (arm (PList) () (EListLit (EVar "x"))) (arm (PCons (PVar "y") (PVar "tail")) () (EMatch (EApp (EVar "tokenOf") (EVar "y")) (arm (PCon "TElse") () (EBinOp "::" (EVar "y") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "tail")))) (arm (PCon "TThen") () (EBinOp "::" (EVar "y") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "tail")))) (arm PWild () (EBinOp "::" (EVar "x") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "rest"))))))))
+(DFunDef false "filterAfterNl" ((PVar "tokenOf") (PVar "x") (PVar "rest")) (EMatch (EVar "rest") (arm (PList) () (EListLit (EVar "x"))) (arm (PCons (PVar "y") (PVar "tail")) () (EIf (EApp (EVar "joinsLineAbove") (EApp (EVar "tokenOf") (EVar "y"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "tail"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "filterWith") (EVar "tokenOf")) (EVar "rest")))))))
+(DTypeSig true "joinsLineAbove" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "joinsLineAbove" ((PCon "TElse")) (EVar "True"))
+(DFunDef false "joinsLineAbove" ((PCon "TThen")) (EVar "True"))
+(DFunDef false "joinsLineAbove" (PWild) (EVar "False"))
 (DTypeSig false "externClauseBreaks" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "externClauseBreaks" ((PVar "toks")) (EIf (EApp (EVar "hasBindLine") (EVar "toks")) (EApp (EApp (EApp (EApp (EVar "clauseBreaksGo") (EVar "toks")) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EVar "False")) (EIf (EVar "otherwise") (EVar "toks") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "hasBindLine" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyCon "Bool")))
@@ -901,4 +918,6 @@ applyLayoutRanges raw =
 (DTypeSig true "applyLayoutStarts" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int")))))
 (DFunDef false "applyLayoutStarts" ((PVar "raw")) (EApp (EApp (EVar "filterWith") (ELam ((PTuple (PVar "t") PWild)) (EVar "t"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (ELam ((PVar "t") (PVar "s") PWild) (ETuple (EVar "t") (EVar "s")))) (EApp (EVar "externClauseBreaks") (EVar "raw"))) (EListLit (ELit (LInt 0)))) (EListLit)) (EVar "TNewline")) (EVar "False"))))
 (DTypeSig true "applyLayoutRanges" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "applyLayoutRanges" ((PVar "raw")) (EApp (EApp (EVar "filterWith") (ELam ((PTuple (PVar "t") PWild PWild)) (EVar "t"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (ELam ((PVar "t") (PVar "s") (PVar "e")) (ETuple (EVar "t") (EVar "s") (EVar "e")))) (EApp (EVar "externClauseBreaks") (EVar "raw"))) (EListLit (ELit (LInt 0)))) (EListLit)) (EVar "TNewline")) (EVar "False"))))
+(DFunDef false "applyLayoutRanges" ((PVar "raw")) (EApp (EApp (EVar "filterWith") (ELam ((PTuple (PVar "t") PWild PWild)) (EVar "t"))) (EApp (EVar "layoutRangesUnjoined") (EVar "raw"))))
+(DTypeSig true "layoutRangesUnjoined" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "layoutRangesUnjoined" ((PVar "raw")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (ELam ((PVar "t") (PVar "s") (PVar "e")) (ETuple (EVar "t") (EVar "s") (EVar "e")))) (EApp (EVar "externClauseBreaks") (EVar "raw"))) (EListLit (ELit (LInt 0)))) (EListLit)) (EVar "TNewline")) (EVar "False")))

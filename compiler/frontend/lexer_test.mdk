@@ -2,7 +2,9 @@ import frontend.lexer.{
   Token(..), LexedSource(..), tokenToString, describeToken, tokenize,
   tokenizeWithLines, tokenizeWithOffsets, tokenizeWithOffsetPairs, lexSource
 }
-import test.{Expectation, expectEqual, expectAll, expectEach}
+import test.{Expectation, expectEqual, expectAll, expectEach, expectGreaterThan}
+import frontend.lex_layout.{layoutRangesUnjoined}
+import frontend.lex_scan.{scanRawChars}
 import list.{zip, filterMap, take, drop}
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), UnicodeProblem(..)}
 
@@ -580,14 +582,60 @@ test "a block may start with a quote, be empty, or end in an escaped quote" = ex
 
 -- Sources whose tokens cover every layout token, a lexer error and non-ASCII text.
 lexedSamples : List String
-lexedSamples = [
-  "",
-  "x = 1\n",
-  "f x =\n  let y = x\n  y + 1\n\ng = [1, 2,\n  3]\n",
-  "main =\r\n  println \"é\\{1}😀\"\r\n",
-  "a = 1\rb = 2\r",
-  "x = \"never closed\n",
+lexedSamples =
+  [
+      "",
+      "x = 1\n",
+      "f x =\n  let y = x\n  y + 1\n\ng = [1, 2,\n  3]\n",
+      "main =\r\n  println \"é\\{1}😀\"\r\n",
+      "a = 1\rb = 2\r",
+      "x = \"never closed\n",
+      "h =\n  if a\n    then if b\n      then 1\n      else 2\n    else 3\n",
+    ]
+    ++ joinedSamples
+
+-- Sources where a line starts with `then` or `else`, whose newline the layout drops.
+joinedSamples : List String
+joinedSamples = [
+  "f x =\n  if x\n  then 1\n  else 2\n",
+  "g =\n  if a then\n    b\n  else\n    c\n",
+  "h =\n  if a\n  then\n    if b\n    then 1\n    else 2\n  else 3\n",
+  "k = if a\nthen 1\nelse 2",
+  "m =\n  if a then b\n\n\n  else c\n",
+  "n =\n  if a then b\n  -- why\n  else c\nelse",
 ]
+
+test "each joined sample has a newline that lexSource leaves out" =
+  expectEach
+    (map
+      (src => (
+        debug src,
+        expectGreaterThan
+          (arrayLength (lexSource src).lexTokens)
+          (length (layoutRangesUnjoined (scanRawChars (stringToChars src)))),
+      ))
+      joinedSamples)
+
+-- The tokens of [toks] that directly follow a newline.
+afterNewline : List Token -> List Token
+afterNewline (TNewline :: next :: rest) = next :: afterNewline (next :: rest)
+afterNewline (_ :: rest) = afterNewline rest
+afterNewline [] = []
+
+test "no then or else of lexSource follows a newline" =
+  expectEach
+    (map
+      (src => (
+        debug src,
+        expectEqual
+          []
+          (map
+            tokenToString
+            (filter
+              (t => t == TThen || t == TElse)
+              (afterNewline (toList (lexSource src).lexTokens)))),
+      ))
+      joinedSamples)
 
 test "lexSource holds the tokens, starts and spans of tokenizeWithOffsetPairs" =
   expectEach

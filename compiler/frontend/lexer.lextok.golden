@@ -91,6 +91,10 @@ COMMA
 IDENT "applyLayoutStarts"
 COMMA
 IDENT "applyLayoutRanges"
+COMMA
+IDENT "joinsLineAbove"
+COMMA
+IDENT "layoutRangesUnjoined"
 RBRACE
 NEWLINE
 IDENT "layoutWithOffsets"
@@ -436,6 +440,9 @@ IDENT "lexSource"
 IDENT "s"
 EQUAL
 INDENT
+IDENT "stageBump"
+STRING "lex.pairs"
+NEWLINE
 LET
 IDENT "src"
 EQUAL
@@ -445,18 +452,18 @@ NEWLINE
 LET
 IDENT "triples"
 EQUAL
-IDENT "layoutWithOffsetPairs"
-IDENT "src"
+IDENT "layoutRangesUnjoined"
 LPAREN
-IDENT "arrayLength"
+IDENT "scanRawChars"
 IDENT "src"
 RPAREN
 NEWLINE
 LET
 IDENT "n"
 EQUAL
-IDENT "length"
+IDENT "keptCount"
 IDENT "triples"
+INT 0
 NEWLINE
 LET
 IDENT "toks"
@@ -578,6 +585,19 @@ IDENT "rest"
 RPAREN
 EQUAL
 INDENT
+IF
+IDENT "newlineJoined"
+IDENT "t"
+IDENT "rest"
+THEN
+INDENT
+IDENT "go"
+IDENT "i"
+IDENT "rest"
+NEWLINE
+DEDENT
+ELSE
+INDENT
 IDENT "arraySetUnsafe"
 IDENT "i"
 IDENT "t"
@@ -608,6 +628,102 @@ NEWLINE
 DEDENT
 NEWLINE
 DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "newlineJoined"
+COLON
+UPPER "Token"
+ARROW
+UPPER "List"
+LPAREN
+UPPER "Token"
+COMMA
+UPPER "Int"
+COMMA
+UPPER "Int"
+RPAREN
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "newlineJoined"
+UPPER "TNewline"
+LPAREN
+LPAREN
+IDENT "next"
+COMMA
+UNDERSCORE
+COMMA
+UNDERSCORE
+RPAREN
+CONS
+UNDERSCORE
+RPAREN
+EQUAL
+IDENT "joinsLineAbove"
+IDENT "next"
+NEWLINE
+IDENT "newlineJoined"
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "False"
+NEWLINE
+IDENT "keptCount"
+COLON
+UPPER "List"
+LPAREN
+UPPER "Token"
+COMMA
+UPPER "Int"
+COMMA
+UPPER "Int"
+RPAREN
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "keptCount"
+LBRACKET
+RBRACKET
+IDENT "n"
+EQUAL
+IDENT "n"
+NEWLINE
+IDENT "keptCount"
+LPAREN
+LPAREN
+IDENT "t"
+COMMA
+UNDERSCORE
+COMMA
+UNDERSCORE
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "n"
+EQUAL
+INDENT
+IF
+IDENT "newlineJoined"
+IDENT "t"
+IDENT "rest"
+THEN
+IDENT "keptCount"
+IDENT "rest"
+IDENT "n"
+ELSE
+IDENT "keptCount"
+IDENT "rest"
+LPAREN
+IDENT "n"
+PLUS
+INT 1
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE

@@ -109,7 +109,6 @@ letBindEVars : LetBind -> List String
 letBindGeneralizes : TcEnv -> (LetBind, (String, BindingSummary)) -> (Bool, Mono)
 letBindIsValue : LetBind -> Bool
 letBindLoc : LetBind -> (String, Option Loc)
-letClausesNamed : String -> LetBind -> List (List Pat, Expr)
 letGroupComponents : List LetBind -> List (List LetBind)
 literalGoalIsValue : ModuleCtx -> Obligation -> Bool
 literalsHaveClosedTypes : ModuleCtx -> Bool
