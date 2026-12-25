@@ -1790,14 +1790,17 @@ splitDotted n = match splitOnChar '.' n
 -- and the type both resolve, only the constructor is hidden.
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundCtorErrs env n cur
-  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | isSome (aliasAbstractCtorMod env n) && not bound =
+    aliasAbstractCtorErrs env n cur
   | otherwise = match typeOnlyCtorErrs env n cur
     [] if spellingNs n == NsCtor
       && omHasKey n env.imported
       && not (hasValue env n || hasCtor env n)
-      && isNone (namespaceBinding env.bareScope NsCtor n) =>
-      typeSpelledCtorErrs env n cur
+      && not bound => typeSpelledCtorErrs env n cur
     errs => errs
+  where
+    -- An abstract type's spelling may also be another type's constructor.
+    bound = isSome (namespaceBinding env.bareScope NsCtor n)
 
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs env n cur
@@ -4065,7 +4068,7 @@ ppResError (AmbiguousConstructor n mods _) =
 -- `docs/spec/SYNTAX.md` "Import aliasing"), so qualifying with a module alias
 -- resolves the collision the same way it does for an ordinary value — offer it.
 ppResError (AmbiguousType n mods _) =
-  "ambiguous type: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{n}`"
+  "ambiguous type: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
 -- The type remedy above now reaches an interface too: since #1287 an alias
 -- qualifies an interface in all four occurrence positions, and two same-named
 -- interfaces reached that way stay distinct, because an interface occurrence is
@@ -4092,7 +4095,7 @@ ppResError (MisplacedContext OnField ifaces _) =
 ppResError (AmbiguousEffect n mods _) =
   "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; import only one of those modules here"
 ppResError (AmbiguousInterface n mods _) =
-  "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{n}`"
+  "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
 ppResError (InternalExternAccess n cls _) =
   "`\{n}` is an internal-only primitive and cannot be used outside the standard library; \{internalRemedy cls}"
 ppResError (InternalExternWrapped n mid member _) =

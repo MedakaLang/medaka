@@ -1,0 +1,7 @@
+import leftmod.{direct, scaled}
+import rightmod.{Tag(..), tagText}
+
+main =
+  println (direct 4)
+  println (scaled 4)
+  println (tagText (Tag "right"))

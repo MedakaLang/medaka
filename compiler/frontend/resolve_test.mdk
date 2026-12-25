@@ -2823,6 +2823,20 @@ qualifiedErrors src =
     (snd
       (resolveModule [] [] qualifiedKnown "main" (desugar (parseLocated src))))
 
+test "the alias an ambiguous type or interface is told to use qualifies its bare name" =
+  expectEach
+    (map
+      (err => (
+        ppResError err,
+        expectTrue (endsWith "then `<alias>.T`" (ppResError err)),
+      ))
+      [
+        AmbiguousType "T" ["a", "b"] None,
+        AmbiguousType "H.T" ["a", "b"] None,
+        AmbiguousInterface "T" ["a", "b"] None,
+        AmbiguousInterface "H.T" ["a", "b"] None,
+      ])
+
 test "L10: an alias carrying two declarations of a name is ambiguous at the qualified occurrence" = expectEach
   [
     (
