@@ -1,0 +1,33 @@
+-- §4.1 G5: `od` carries `Tag ?k a` and `Name ?k`, whose `?k` only `ev`'s type
+-- mentions.  Each use of `od` poses both at a variable of its own, so uses at
+-- `Char` and `String` take different instances.  Hand-derived: ACCEPT on all
+-- three verbs, in either order of the uses and through `viaOd`.
+interface Tag k a where
+  tag : List k -> a -> String
+
+interface Name k where
+  nameOf : List k -> String
+
+impl Tag Int Char where
+  tag _ _ = "int-char"
+
+impl Tag Bool String where
+  tag _ _ = "bool-string"
+
+impl Name Int where
+  nameOf _ = "Int"
+
+impl Name Bool where
+  nameOf _ = "Bool"
+
+ev n ks j = if n == 0 then "\{tag ks j} \{nameOf ks}" else od (n - 1) j
+
+od n j = ev n [] j
+
+viaOd j = od 1 j
+
+main =
+  println (od 3 'c')
+  println (od 3 "s")
+  println (viaOd "s")
+  println (viaOd 'c')

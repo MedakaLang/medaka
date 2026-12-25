@@ -4709,6 +4709,28 @@ table = [
     codes = [Present "T-AMBIGUOUS-INSTANCE"],
   },
   Row {
+    entry = "g5-partner-variable-two-uses.mdk",
+    label =
+      "§4.1 G5: a group member's uses pose its goals on a partner's variable each at a variable of its own",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "int-char Int\nbool-string Bool\nbool-string Bool\nint-char Int\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-partner-variable-use-ambiguous.mdk",
+    label =
+      "§4.1 G5: a use that leaves a partner's variable to two instances is ambiguous at the use",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
     entry = "g5-partial-variable-ambiguous.mdk",
     label =
       "§4.1 G5 + §6.3 D3 clause 2: a goal on a variable one member's type lacks joins nothing into the group's scheme",
@@ -7189,7 +7211,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 640
+tableRows = 642
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

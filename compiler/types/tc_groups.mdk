@@ -700,25 +700,72 @@ genLocalBinding dyn marks residual isValue t =
 -- instance the use determines.
 --
 -- A goal joined to no variable that every member quantifies has no use to determine
--- it and keeps its variables.  So does one joined to a variable some member lacks,
--- and one an annotation inside the group has yet to judge, since no use may take on
+-- it and keeps its variables.  So does one with a variable in no member's type that is
+-- joined to a variable some member lacks (`quantifyingPartners` has the others), and
+-- one an annotation inside the group has yet to judge, since no use may take on
 -- what the annotation omits.
 export
 quantifyGoalVars : ModuleCtx -> GoalMarks -> List Scheme -> List Scheme
-quantifyGoalVars mctx marks schemes = match sharedSchemeIds schemes
+quantifyGoalVars mctx marks schemes = match dedupI (flatMap schemeIds schemes)
   [] => schemes
-  shared =>
+  typedIds =>
     match (wWindow mctx.mcCells.implObls marks.gmObls
       ++ callUOblsWindow mctx marks.gmCalls)
       [] => schemes
       goals =>
-        let typed = idSetInsertAll (flatMap schemeIds schemes) IdMap.empty
-        let sharedSet = idSetInsertAll shared IdMap.empty
-        match openGoals mctx typed sharedSet goals
-          [] => schemes
-          found =>
-            let own = mergeAlike mctx (anchoredComponents found)
-            map (quantifyingToo own) schemes
+        let typed = idSetInsertAll typedIds IdMap.empty
+        let shared = idSetInsertAll (sharedSchemeIds schemes) IdMap.empty
+        let own = match openGoals mctx typed shared goals
+          [] => []
+          found => mergeAlike mctx (anchoredComponents found)
+        schemes
+          |> quantifyingPartners (partnerGoals mctx typed shared goals)
+          |> map (quantifyingToo own)
+
+-- The variables of each of [goals] over the members' own variables alone that has one
+-- only some members' types mention.
+partnerGoals : ModuleCtx ->
+  Map Int Unit ->
+  Map Int Unit ->
+  List UObligation ->
+  List (List Int)
+partnerGoals mctx typed shared goals =
+  let varsOf o = dedupI (flatMap monoUnboundIds (uOblArgs mctx.mcGraph o))
+  filterList
+    (ids =>
+      allList (i => IdMap.has i typed) ids
+        && anyList (i => not (IdMap.has i shared)) ids)
+    (map varsOf goals)
+
+-- Each scheme with the variables its goals join to its own.  A member carries every
+-- goal on a variable of its type, so one that also mentions a variable of a partner's
+-- type alone is posed by the member's uses, each at a variable of its own.
+quantifyingPartners : List (List Int) -> List Scheme -> List Scheme
+quantifyingPartners [] schemes = schemes
+quantifyingPartners goals schemes =
+  let goalsAt = fold fileGoalVars IdMap.empty goals
+  let joined sch =
+    let own = schemeIds sch
+    let reached = reachedVars goalsAt (idSetInsertAll own IdMap.empty) own
+    quantifyingToo (filterList (i => not (containsI i own)) reached) sch
+  map joined schemes
+
+fileGoalVars : Map Int (List (List Int)) ->
+  List Int ->
+  Map Int (List (List Int))
+fileGoalVars at ids =
+  fold (m i => IdMap.insert i (ids :: optionOr [] (IdMap.get i m)) m) at ids
+
+-- [queue] and the variables [goalsAt] joins to it, beside those of [seen].
+reachedVars : Map Int (List (List Int)) -> Map Int Unit -> List Int -> List Int
+reachedVars _ _ [] = []
+reachedVars goalsAt seen (i :: rest) =
+  let next =
+    optionOr [] (IdMap.get i goalsAt)
+      |> flatMap identity
+      |> dedupI
+      |> filterList (j => not (IdMap.has j seen))
+  i :: reachedVars goalsAt (idSetInsertAll next seen) (next ++ rest)
 
 quantifyingToo : List Int -> Scheme -> Scheme
 quantifyingToo own (Forall ids rows auths kept force body) =

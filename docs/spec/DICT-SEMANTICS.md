@@ -1447,6 +1447,17 @@ tracked as #1082, gated on this clause).
   undetermined is ambiguous at the use
   (`test/dict_fixtures/g5-omitted-param-use-ambiguous.mdk`).
 
+  A goal over the members' own variables alone can mention one that only some
+  members' types do: in `ev n ks j = … tag ks j … od (n - 1) j` with
+  `od n j = ev n [] j`, the goal `Tag ?k a` is on `ks`'s element type, which `od`'s
+  type lacks. A member whose type mentions some variable of such a goal carries the
+  goal, so its scheme quantifies the goal's other variables too, and those of the
+  goals they join in turn: `od : (Num n, Tag k a) => n -> a -> String`. Each use of
+  `od` poses the goal at a variable of its own
+  (`test/dict_fixtures/g5-partner-variable-two-uses.mdk`), and one that leaves it to
+  two instances is ambiguous at the use
+  (`test/dict_fixtures/g5-partner-variable-use-ambiguous.mdk`).
+
   A goal enters the context with all its positions. Its projection onto the first
   one (`J b` for `J b Bool c`), which the boundary poses to judge the receiver on its
   own, is no goal of the context: a use would need a dictionary for it that several
