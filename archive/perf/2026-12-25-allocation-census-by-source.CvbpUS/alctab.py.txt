@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Tabulate an allocation census of the shadow runtime (MEDAKA_SRC_ALLOC=FILE).
+
+  alctab.py CENSUS NAMES [TOP]
+  alctab.py --library NAMES OUT
+
+CENSUS holds one row a (function, caller, owner, kind, header, size), the owner
+being the innermost activation that is not library code; NAMES is what
+frames.py wrote.  Shares are of all cells the run allocated.  The second form
+writes the ids of the library's functions, for MEDAKA_SRC_ALLOC_LIB.
+"""
+
+import re
+import sys
+from collections import defaultdict
+
+LIBRARY = set("""args array async base32 base64 byte_builder byte_parser bytes char core csv deque diff
+env file float fs graph grapheme hash_map hash_set heap hex i32 i64 int io json keyed_heap list log map
+math mut_bytes non_empty parser path percent regex seq set string time toml u8 u16 u32 u64 validation
+vector impl worker.raw init (static copy) ? (runtime)""".split()) | {'(static copy)'}
+
+
+def library(mod):
+    return mod in LIBRARY or mod.startswith('support.')
+
+
+def unhex(h):
+    try:
+        t = bytes.fromhex(h).decode('utf-8')
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return t if t.isprintable() else None
+
+
+def seg(h):
+    """One dot-separated piece of a symbol, readable."""
+    t = unhex(h) if re.fullmatch(r'(?:[0-9a-f]{2}){2,}', h) else None
+    t = t or h
+    for _ in range(3):
+        t = re.sub(r'(?<![0-9A-Za-z_])m((?:[0-9a-f]{2})+)__', lambda g: (unhex(g.group(1)) or g.group(1)) + '.', t)
+        t = re.sub(r'module\.((?:[0-9a-f]{2})+)', lambda g: unhex(g.group(1)) or g.group(0), t)
+    if t.startswith(('zZ', 'impl.')):
+        t = re.sub(r'_([0-9a-f]{2})_', lambda g: chr(int(g.group(1), 16)), t)
+    return t
+
+
+def pretty(sym):
+    """A symbol of the emitter as (module, readable name)."""
+    s = sym.lstrip('@').strip('"')
+    m = re.match(r'^mdk\.(user|impl|slot|default|init|worker\.raw|gen\.[a-z]+|[a-z]+)\.(.*)$', s)
+    if not m:
+        return '(runtime)', s
+    family, parts = m.group(1), [seg(x) for x in m.group(2).split('.')]
+    body = '.'.join(parts)
+    body = body.replace('$worker$', '')
+    if family == 'user':
+        sp = re.match(r'^\$specialize\$\d+:([\w.]+)\.(\w+?)\d*:(.*)$', body)
+        st = re.match(r'^\$static\$[0-9a-f]+\$(.*)$', body)
+        lp = re.match(r'^(\w+)\$([\w.]*)\$(.*)$', body)
+        if sp:
+            return sp.group(1), '%s.%s @ %s' % (sp.group(1), sp.group(2), sp.group(3)[:40])
+        if st:
+            inner = st.group(1)
+            return (inner.rsplit('.', 1)[0] if '.' in inner else '(static copy)'), inner + ' [static copy]'
+        if lp:
+            return lp.group(2) or 'core', '%s.%s$%s' % (lp.group(2) or 'core', lp.group(1), lp.group(3)[:12])
+        return (body.rsplit('.', 1)[0] if '.' in body else '?'), body
+    if family.startswith('gen.'):
+        mod = parts[0]
+        if mod.startswith('impl.'):
+            mod = 'impl'
+        return mod, '%s [%s]' % (body[:80], family[4:])
+    if family in ('impl', 'slot', 'default'):
+        return 'impl', '%s [%s]' % (body[:80], family)
+    return family, '%s [%s]' % (body[:80], family)
+
+
+def pct(a, b):
+    return '%5.1f%%' % (100.0 * a / b) if b else '    -'
+
+
+def main(argv):
+    if argv[1] == '--library':
+        with open(argv[3], 'w') as out:
+            for line in open(argv[2]):
+                i, _, n = line.rstrip('\n').partition(' ')
+                if library(pretty(n)[0]):
+                    out.write(i + '\n')
+        return
+    top = int(argv[3]) if len(argv) > 3 else 25
+    name = {0: ('(none)', '(none)')}
+    for line in open(argv[2]):
+        i, _, n = line.rstrip('\n').partition(' ')
+        name[int(i)] = pretty(n)
+    rows = []
+    head = {}
+    for line in open(argv[1]):
+        p = line.split()
+        if p[0] == 'alloc.site':
+            rows.append((int(p[1]), int(p[2]), int(p[3]), p[4], int(p[5]), int(p[6]), int(p[7]),
+                         int(p[8]), int(p[9])))
+        else:
+            head[p[0]] = int(p[1])
+    cells = sum(r[7] for r in rows)
+    byts = sum(r[8] for r in rows)
+    print('cells %d (%.2f GB), rows %d, rows dropped %d' % (cells, byts / 1e9, len(rows), head.get('alloc.dropped', 0)))
+
+    def table(title, key, n=top, where=None, detail=None):
+        agg = defaultdict(lambda: [0, 0])
+        extra = defaultdict(lambda: defaultdict(int))
+        tot = 0
+        for r in rows:
+            if where and not where(r):
+                continue
+            k = key(r)
+            agg[k][0] += r[7]
+            agg[k][1] += r[8]
+            tot += r[7]
+            if detail:
+                extra[k][detail(r)] += r[7]
+        print()
+        print('%s  (%s of all cells)' % (title, pct(tot, cells).strip()))
+        print('       cells   share   bytes  cumulative')
+        run = 0
+        for k, (c, b) in sorted(agg.items(), key=lambda kv: -kv[1][0])[:n]:
+            run += c
+            line = '  %10d  %s  %s  %s  %s' % (c, pct(c, cells), pct(b, byts), pct(run, cells), k)
+            if detail:
+                parts = sorted(extra[k].items(), key=lambda kv: -kv[1])[:3]
+                line += '   <- ' + '; '.join('%s %s' % (d, pct(v, c).strip()) for d, v in parts)
+            print(line)
+
+    def fn(r):
+        return name.get(r[0], ('?', str(r[0])))[1]
+
+    def mod(r):
+        return name.get(r[0], ('?', '?'))[0]
+
+    def owner(r):
+        return name.get(r[2], ('?', '(none)'))[1]
+
+    def size(r):
+        b = r[6] * 16
+        return '%4d bytes' % b if b <= 64 else ('65 to 256' if b <= 256 else 'larger')
+
+    table('By kind', lambda r: r[3], detail=size)
+    table('By size', size, detail=lambda r: r[3])
+    table('By module of the allocating function', mod, detail=lambda r: r[3])
+    table('By allocating function', fn, detail=lambda r: r[3])
+    table('By the innermost function that is not library code', owner, n=2 * top, detail=lambda r: r[3] + ' in ' + fn(r)[:40])
+    table('Library allocations by function and caller', lambda r: fn(r) + '  <-  ' + name.get(r[1], ('?', '?'))[1],
+          where=lambda r: library(mod(r)), detail=lambda r: r[3])
+    table('Library allocations by function and owner', lambda r: fn(r) + '  <-  ' + owner(r), n=2 * top,
+          where=lambda r: library(mod(r)), detail=lambda r: r[3])
+    for kind in ('cons', 'constructor', 'tuple', 'some', 'closure', 'pap', 'atomic', 'ref', 'array', 'ok_err'):
+        table('Kind %s by allocating function' % kind, fn, n=min(top, 15), where=lambda r, k=kind: r[3] == k,
+              detail=lambda r: name.get(r[1], ('?', '?'))[1][:44])
+    table('Constructor cells by type and constructor number', lambda r: 'type %d #%d, %d bytes' % (r[4], r[5], r[6] * 16),
+          where=lambda r: r[3] == 'constructor', detail=lambda r: fn(r)[:50])
+
+
+if __name__ == '__main__':
+    main(sys.argv)

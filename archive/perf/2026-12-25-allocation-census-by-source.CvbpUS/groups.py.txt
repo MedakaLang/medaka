@@ -1,0 +1,52 @@
+import sys, re
+sys.path.insert(0, 'DIRECTORY_OF_alctab.py')
+import alctab
+name = {0: ('(none)', '(none)')}
+for line in open(sys.argv[2]):
+    i, _, n = line.rstrip('\n').partition(' ')
+    name[int(i)] = alctab.pretty(n)
+rows = []
+for line in open(sys.argv[1]):
+    p = line.split()
+    if p[0] == 'alloc.site':
+        rows.append((name.get(int(p[1]), ('?', '?')), name.get(int(p[3]), ('?', '?')), p[4], int(p[5]), int(p[7]) * 16, int(p[8]), int(p[9])))
+C = sum(r[5] for r in rows); B = sum(r[6] for r in rows)
+def grp(title, pred):
+    c = sum(r[5] for r in rows if pred(r)); b = sum(r[6] for r in rows if pred(r))
+    print('  %-74s %11d  %5.1f%% cells  %5.1f%% bytes' % (title, c, 100 * c / C, 100 * b / B))
+fm = lambda r: r[0][0]; fn = lambda r: r[0][1]; om = lambda r: r[1][0]; on = lambda r: r[1][1]; k = lambda r: r[2]
+print('total cells %d, bytes %.2f GB' % (C, B / 1e9))
+grp('map and set nodes (constructor cells built in map, set)', lambda r: fm(r) in ('map', 'set') and k(r) == 'constructor')
+grp('  of those, under insert at a String key', lambda r: fm(r) in ('map', 'set') and k(r) == 'constructor' and False)
+grp('Some cells, all', lambda r: k(r) == 'some')
+grp('  Some built by map.get / lookup in the library', lambda r: k(r) == 'some' and alctab.library(fm(r)))
+grp('cons cells, all', lambda r: k(r) == 'cons')
+grp('  cons built in library code (map, filter, reverse, andThen, zip, ...)', lambda r: k(r) == 'cons' and alctab.library(fm(r)))
+grp('    of those, by a reverse', lambda r: k(r) == 'cons' and re.search(r'revOnto|reverseOnto|reverse', fn(r)) is not None)
+grp('    of those, by List andThen', lambda r: k(r) == 'cons' and '616e645468656e' in fn(r))
+grp('tuples, all', lambda r: k(r) == 'tuple')
+grp('closures and partial applications', lambda r: k(r) in ('closure', 'pap'))
+grp('strings', lambda r: k(r) == 'atomic' and r[3] == 1)
+grp('other pointer-free cells', lambda r: k(r) == 'atomic' and r[3] != 1)
+KEYS = ('tabKeyOf', 'identOriginOf', 'headKeyOfCon', 'regKeyOfTab', 'identKey', 'regKeyRender', 'tabKeys', 'tabKeyRender', 'tupleHeadTagTc', 'entryIdentity', 'headKeyTag', 'mkIdent', 'tyConIdsConflict', 'regKeyOf', 'enteredGoalKey', 'implRouteKeyWord', 'memberSuffix')
+grp('lookup keys (owner one of %d key-building functions)' % len(KEYS), lambda r: on(r).rsplit('.', 1)[-1] in KEYS)
+grp('  strings among them', lambda r: on(r).rsplit('.', 1)[-1] in KEYS and k(r) == 'atomic')
+grp('parser engine (owner in frontend.parse_engine, frontend.parser)', lambda r: om(r) in ('frontend.parse_engine', 'frontend.parser'))
+grp('  result and failure cells of the engine (constructor)', lambda r: om(r) == 'frontend.parse_engine' and k(r) == 'constructor')
+grp('tree rewrites (owner named map*/rewrite*/walk*/stamp*)', lambda r: re.search(r'\.(map[A-Z]\w*|rewrite\w*|walk\w*|stamp\w*|subst\w*)$', on(r)) is not None)
+grp('owner in the front end (frontend.*)', lambda r: om(r).startswith('frontend.'))
+grp('owner in the typechecker (types.*)', lambda r: om(r).startswith('types.'))
+grp('owner in ir.*', lambda r: om(r).startswith('ir.'))
+grp('owner in backend.*', lambda r: om(r).startswith('backend.'))
+grp('owner elsewhere', lambda r: not om(r).startswith(('frontend.', 'types.', 'ir.', 'backend.')))
+own = {}
+for r in rows:
+    own[on(r)] = own.get(on(r), 0) + r[5]
+v = sorted(own.values(), reverse=True)
+for n in (10, 30, 100, 300, 1000):
+    print('  top %4d owners hold %5.1f%% of cells (of %d owners)' % (n, 100 * sum(v[:n]) / C, len(v)))
+mi = {}
+for r in rows:
+    if fm(r) in ('map', 'set') and k(r) == 'constructor':
+        mi[on(r)] = mi.get(on(r), 0) + r[5]
+print('  map/set nodes by owner:', '; '.join('%s %.1f%%' % (a.split('.')[-1], 100 * b / C) for a, b in sorted(mi.items(), key=lambda kv: -kv[1])[:8]), '(owners: %d)' % len(mi))

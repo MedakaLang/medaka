@@ -1,0 +1,461 @@
+cells 696422043 (25.47 GB), rows 93726, rows dropped 0
+
+By kind  (100.0% of all cells)
+       cells   share   bytes  cumulative
+   259167922   37.2%   38.2%   37.2%  constructor   <-   48 bytes 42.6%;   32 bytes 38.0%;   16 bytes 17.3%
+   216208632   31.0%   27.2%   68.3%  cons   <-   32 bytes 100.0%
+    56127007    8.1%   15.4%   76.3%  atomic   <-   32 bytes 54.7%;   48 bytes 22.9%; 65 to 256 12.4%
+    53570443    7.7%    3.4%   84.0%  some   <-   16 bytes 100.0%
+    49624085    7.1%    7.7%   91.1%  closure   <-   32 bytes 63.9%;   48 bytes 29.5%;   64 bytes 5.6%
+    46509364    6.7%    5.9%   97.8%  tuple   <-   32 bytes 99.2%;   48 bytes 0.8%;   64 bytes 0.0%
+     6872095    1.0%    0.4%   98.8%  ref   <-   16 bytes 100.0%
+     3649704    0.5%    0.7%   99.3%  pap   <-   48 bytes 94.8%;   32 bytes 5.2%
+     2860164    0.4%    0.2%   99.7%  ok_err   <-   16 bytes 100.0%
+     1832627    0.3%    1.1%  100.0%  array   <-   16 bytes 41.7%; 65 to 256 20.2%;   48 bytes 14.6%
+
+By size  (100.0% of all cells)
+       cells   share   bytes  cumulative
+   423718212   60.8%   53.2%   60.8%    32 bytes   <- cons 51.0%; constructor 23.3%; tuple 10.9%
+   142059218   20.4%   26.8%   81.2%    48 bytes   <- constructor 77.8%; closure 10.3%; atomic 9.0%
+   108917147   15.6%    6.8%   96.9%    16 bytes   <- some 49.2%; constructor 41.1%; ref 6.3%
+    10909453    1.6%    4.6%   98.4%  65 to 256   <- atomic 63.6%; constructor 28.3%; closure 4.7%
+    10289797    1.5%    2.6%   99.9%    64 bytes   <- atomic 49.6%; closure 27.0%; constructor 21.8%
+      528216    0.1%    6.0%  100.0%  larger   <- atomic 76.8%; array 15.5%; constructor 7.3%
+
+By module of the allocating function  (100.0% of all cells)
+       cells   share   bytes  cumulative
+   119466578   17.2%   20.0%   17.2%  map   <- constructor 79.5%; some 16.4%; cons 2.3%
+    46251907    6.6%    6.0%   23.8%  ir.core_walk   <- constructor 64.3%; closure 25.0%; cons 7.1%
+    42934747    6.2%    5.3%   30.0%  impl   <- cons 96.2%; some 3.1%; constructor 0.4%
+    35097939    5.0%    4.5%   35.0%  (static copy)   <- cons 84.8%; tuple 8.7%; constructor 3.2%
+    33457866    4.8%    8.3%   39.8%  backend.llvm_text_coverage   <- cons 31.6%; atomic 29.3%; constructor 27.6%
+    29982559    4.3%    5.0%   44.1%  backend.llvm_emit   <- cons 55.1%; atomic 30.0%; constructor 4.6%
+    27120005    3.9%    3.3%   48.0%  list   <- cons 86.2%; tuple 6.8%; some 6.4%
+    25780181    3.7%    2.6%   51.7%  frontend.ast   <- constructor 54.4%; cons 19.0%; some 14.3%
+    21778207    3.1%    3.5%   54.8%  support.util   <- atomic 59.2%; cons 34.2%; some 6.4%
+    15548710    2.2%    1.7%   57.1%  frontend.parse_engine   <- constructor 71.8%; closure 22.8%; cons 4.9%
+    13820609    2.0%    1.5%   59.1%  frontend.parser   <- constructor 75.9%; closure 20.8%; cons 1.7%
+    13486906    1.9%    1.7%   61.0%  ir.core_ir_lower   <- constructor 45.1%; cons 34.0%; tuple 10.7%
+    12858377    1.8%    1.7%   62.8%  frontend.ast_walk   <- constructor 80.0%; cons 17.3%; closure 2.0%
+    12468839    1.8%    1.3%   64.6%  types.tc_mono   <- constructor 26.4%; some 25.6%; cons 21.2%
+    10972320    1.6%    1.4%   66.2%  core   <- closure 48.5%; cons 46.4%; constructor 2.1%
+    10289190    1.5%    1.3%   67.7%  types.tc_env   <- tuple 33.5%; cons 25.4%; constructor 24.8%
+     9557488    1.4%    1.4%   69.0%  types.registry   <- atomic 43.3%; constructor 32.2%; cons 13.6%
+     9147562    1.3%    1.3%   70.4%  ir.core_ir   <- constructor 73.9%; closure 16.8%; atomic 7.4%
+     8903575    1.3%    1.1%   71.6%  types.effect_rows   <- cons 47.4%; tuple 36.4%; constructor 11.8%
+     8888095    1.3%    1.0%   72.9%  types.tc_unify   <- constructor 47.5%; tuple 14.5%; closure 13.1%
+     8758789    1.3%    0.9%   74.2%  types.tc_solve   <- cons 49.8%; constructor 21.4%; tuple 15.3%
+     8049930    1.2%    1.0%   75.3%  frontend.resolve   <- constructor 46.0%; cons 17.7%; closure 14.5%
+     7448903    1.1%    0.8%   76.4%  ir.core_opt_simplify   <- cons 31.8%; ref 24.4%; closure 21.0%
+     6542920    0.9%    1.3%   77.3%  hex   <- atomic 50.0%; closure 50.0%
+     6266614    0.9%    0.8%   78.2%  frontend.lex_layout   <- cons 68.2%; tuple 28.5%; constructor 3.3%
+     6215514    0.9%    0.8%   79.1%  support.ordmap   <- cons 50.0%; tuple 50.0%
+     6051680    0.9%    0.9%   80.0%  types.tc_infer   <- some 31.7%; constructor 29.0%; cons 17.6%
+     5908190    0.8%    0.8%   80.8%  ir.extern_lower   <- constructor 73.8%; closure 18.1%; cons 4.2%
+     5717119    0.8%    0.7%   81.7%  ir.core_opt_inline   <- cons 38.1%; some 19.5%; constructor 18.5%
+     4934468    0.7%    0.6%   82.4%  frontend.lex_scan   <- constructor 55.5%; cons 37.7%; tuple 6.3%
+
+By allocating function  (100.0% of all cells)
+       cells   share   bytes  cumulative
+    37575862    5.4%    7.1%    5.4%  map.balanceR   <- constructor 100.0%
+    32062142    4.6%    4.0%   10.0%  map [static copy]   <- cons 86.9%; tuple 9.2%; constructor 2.9%
+    27180316    3.9%    5.1%   13.9%  map.balanceL   <- constructor 100.0%
+    24485078    3.5%    3.1%   17.4%  List.map [impl]   <- cons 100.0%
+    23156199    3.3%    3.1%   20.7%  ir.core_walk.mapChildrenScoped   <- constructor 80.7%; closure 19.2%; cons 0.1%
+    20326627    2.9%    2.6%   23.7%  list.reverseOnto   <- cons 100.0%
+    18851949    2.7%    3.8%   26.4%  backend.llvm_text_coverage.scan   <- cons 45.0%; constructor 40.7%; atomic 10.1%
+    17938705    2.6%    1.1%   28.9%  map.get @ core::Ord|String|19:16:core::Eq|String|   <- some 100.0%
+    16557556    2.4%    2.1%   31.3%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]   <- cons 100.0%
+    13285092    1.9%    2.5%   33.2%  map.singleton   <- constructor 100.0%
+    10866301    1.6%    2.0%   34.8%  map.bin   <- constructor 100.0%
+    10313086    1.5%    1.6%   36.3%  support.util.lenKey   <- atomic 100.0%
+     9573562    1.4%    0.8%   37.6%  frontend.ast.tabKeyOf   <- constructor 100.0%
+     9491826    1.4%    1.2%   39.0%  frontend.ast_walk.mapChildExprs   <- constructor 97.4%; closure 2.6%
+     8614538    1.2%    1.4%   40.2%  backend.llvm_emit.runStrictEmissionBridges   <- cons 100.0%; constructor 0.0%; atomic 0.0%
+     6542920    0.9%    1.3%   41.2%  hex.encodeAs   <- atomic 50.0%; closure 50.0%
+     5973402    0.9%    0.8%   42.0%  support.ordmap.unitPairs   <- cons 50.0%; tuple 50.0%
+     5554874    0.8%    0.7%   42.8%  ir.core_ir.mapExprBinders   <- constructor 78.8%; closure 21.0%; some 0.1%
+     5500066    0.8%    0.5%   43.6%  frontend.parse_engine.failP   <- constructor 75.0%; closure 25.0%
+     4958518    0.7%    0.6%   44.3%  ir.core_walk.mapChildren   <- constructor 94.5%; closure 5.5%
+     4587967    0.7%    0.6%   45.0%  ir.core_walk.rewriteExpr   <- closure 100.0%
+     4536246    0.7%    0.6%   45.7%  backend.llvm_text_coverage.tokenSlice   <- atomic 100.0%
+     4505578    0.6%    0.6%   46.3%  core.revOnto$7$lb$fcfa3cc   <- cons 100.0%
+     4349706    0.6%    0.5%   46.9%  frontend.ast.patNamesOnto   <- cons 100.0%
+     3981469    0.6%    0.8%   47.5%  map.buildRange   <- constructor 100.0%
+     3979088    0.6%    0.4%   48.1%  types.tc_solve.walkDispatch   <- cons 50.0%; tuple 29.6%; constructor 20.4%
+     3877344    0.6%    0.5%   48.6%  support.util.filterList [static copy]   <- cons 99.9%; closure 0.1%; atomic 0.1%
+     3850218    0.6%    0.2%   49.2%  frontend.ast.identOriginOf   <- some 50.0%; constructor 50.0%
+     3812178    0.5%    0.5%   49.7%  types.effect_rows.rowFlatGo   <- tuple 85.0%; cons 15.0%
+     3597714    0.5%    0.5%   50.2%  backend.llvm_emit.freshReg   <- atomic 100.0%
+
+By the innermost function that is not library code  (100.0% of all cells)
+       cells   share   bytes  cumulative
+    31760448    4.6%    4.2%    4.6%  ir.core_walk.mapChildrenScoped   <- constructor in ir.core_walk.mapChildrenScoped 58.8%; cons in List.map [impl] 26.6%; closure in ir.core_walk.mapChildrenScoped 14.0%
+    28007534    4.0%    4.9%    8.6%  backend.llvm_text_coverage.scan   <- cons in list.reverseOnto 31.9%; cons in backend.llvm_text_coverage.scan 30.3%; constructor in backend.llvm_text_coverage.scan 27.4%
+    14693844    2.1%    2.7%   10.7%  backend.llvm_emit.runStrictEmissionBridges   <- cons in backend.llvm_emit.runStrictEmissionBridg 58.6%; cons in map [static copy] 20.4%; cons in list.reverseOnto 20.4%
+    14361927    2.1%    2.7%   12.8%  ir.core_walk.bindPats   <- constructor in map.singleton 31.6%; constructor in map.balanceR 22.6%; constructor in map.balanceL 22.2%
+    10578839    1.5%    1.3%   14.3%  frontend.ast_walk.mapChildExprs   <- constructor in frontend.ast_walk.mapChildExprs 87.4%; cons in List.map [impl] 10.3%; closure in frontend.ast_walk.mapChildExprs 2.3%
+     9573562    1.4%    0.8%   15.6%  frontend.ast.tabKeyOf   <- constructor in frontend.ast.tabKeyOf 100.0%
+     9006158    1.3%    1.7%   16.9%  backend.llvm_text_coverage.checkedCallWithConvention   <- constructor in map.balanceR 33.7%; constructor in map.balanceL 15.6%; atomic in backend.llvm_text_coverage.checkedCallWi 11.6%
+     7831182    1.1%    1.0%   18.1%  ir.core_ir.mapExprBinders   <- constructor in ir.core_ir.mapExprBinders 55.9%; cons in List.map [impl] 29.1%; closure in ir.core_ir.mapExprBinders 14.9%
+     7340701    1.1%    0.9%   19.1%  ir.core_walk.mapChildren   <- constructor in ir.core_walk.mapChildren 63.8%; cons in List.map [impl] 32.5%; closure in ir.core_walk.mapChildren 3.7%
+     6135165    0.9%    1.0%   20.0%  types.registry.identKey   <- atomic in support.util.lenKey 88.9%; atomic in types.registry.identKey 11.1%
+     5500066    0.8%    0.5%   20.8%  frontend.parse_engine.failP   <- constructor in frontend.parse_engine.failP 75.0%; closure in frontend.parse_engine.failP 25.0%
+     5392759    0.8%    0.7%   21.6%  ir.extern_lower.walkExpr   <- constructor in ir.extern_lower.walkExpr 41.7%; cons in List.map [impl] 37.5%; closure in ir.extern_lower.walkExpr 19.8%
+     4587967    0.7%    0.6%   22.2%  ir.core_walk.rewriteExpr   <- closure in ir.core_walk.rewriteExpr 100.0%
+     4536246    0.7%    0.6%   22.9%  backend.llvm_text_coverage.tokenSlice   <- atomic in backend.llvm_text_coverage.tokenSlice 100.0%
+     4349706    0.6%    0.5%   23.5%  frontend.ast.patNamesOnto   <- cons in frontend.ast.patNamesOnto 100.0%
+     4239791    0.6%    0.5%   24.1%  types.effect_rows.rowFlatGo   <- tuple in types.effect_rows.rowFlatGo 76.4%; cons in types.effect_rows.rowFlatGo 13.5%; cons in list.reverseOnto 10.1%
+     4204836    0.6%    0.8%   24.7%  backend.llvm_symbols.checkRef   <- constructor in map.balanceR 58.1%; constructor in map.balanceL 23.0%; constructor in backend.llvm_symbols.checkRef 5.5%
+     4090074    0.6%    0.6%   25.3%  types.registry.regKeyRender   <- atomic in types.registry.regKeyRender 66.7%; atomic in support.util.lenKey 33.3%
+     3995544    0.6%    0.8%   25.9%  ir.core_ir_lower.stampVisit   <- constructor in map.balanceR 69.6%; constructor in map.balanceL 19.1%; constructor in map.bin 6.6%
+     3979088    0.6%    0.4%   26.4%  types.tc_solve.walkDispatch   <- cons in types.tc_solve.walkDispatch 50.0%; tuple in types.tc_solve.walkDispatch 29.6%; constructor in types.tc_solve.walkDispatch 20.4%
+     3850218    0.6%    0.2%   27.0%  frontend.ast.identOriginOf   <- some in frontend.ast.identOriginOf 50.0%; constructor in frontend.ast.identOriginOf 50.0%
+     3597714    0.5%    0.5%   27.5%  backend.llvm_emit.freshReg   <- atomic in backend.llvm_emit.freshReg 100.0%
+     3460316    0.5%    0.7%   28.0%  3 [tailapply]   <- pap in 3 [tailapply] 100.0%; array in 3 [tailapply] 0.0%
+     3391207    0.5%    0.4%   28.5%  ir.dce.go$0$lb$34245de   <- cons in impl.636f72653a3a5468656e61626c657c4c697 49.6%; cons in ir.dce.go$0$lb$34245de 11.7%; tuple in ir.dce.go$0$lb$34245de 11.7%
+     3382506    0.5%    0.5%   29.0%  types.repr.tupleHeadTagTc   <- atomic in types.repr.tupleHeadTagTc 100.0%
+     3310386    0.5%    0.4%   29.5%  types.invocation_basis.recordInvocationView   <- cons in core.revOnto$7$lb$fcfa3cc 50.1%; cons in map [static copy] 25.1%; closure in core.collect$6$lb$38bf34c 24.8%
+     3258424    0.5%    0.6%   29.9%  ir.core_opt_simplify.cyclicValues   <- constructor in map.balanceR 40.1%; constructor in map.balanceL 39.9%; constructor in map.bin 7.9%
+     3159675    0.5%    0.7%   30.4%  ir.core_ir.entryIdentity   <- atomic in support.util.lenKey 80.0%; atomic in ir.core_ir.entryIdentity 20.0%
+     3033769    0.4%    0.5%   30.8%  backend.global_plan.components   <- constructor in map.balanceR 37.7%; constructor in map.balanceL 36.9%; some in map.get @ core::Ord|String|19:16:core::E 9.6%
+     3009968    0.4%    0.4%   31.2%  frontend.parse_engine.expectTok   <- constructor in frontend.parse_engine.expectTok 96.2%; closure in frontend.parse_engine.expectTok 3.8%
+     2998742    0.4%    0.3%   31.7%  ir.core_walk.scopedStmts   <- cons in ir.core_walk.scopedStmts 60.0%; constructor in ir.core_walk.scopedStmts 40.0%
+     2959487    0.4%    0.5%   32.1%  backend.emit_support.eagerReachMap   <- constructor in map.balanceR 37.7%; constructor in map.balanceL 36.7%; some in map.get @ core::Ord|String|19:16:core::E 8.2%
+     2917929    0.4%    0.4%   32.5%  types.effect_rows.rowFlat   <- cons in types.effect_rows.rowFlat 100.0%
+     2909294    0.4%    0.4%   32.9%  backend.llvm_emit.emit   <- cons in backend.llvm_emit.emit 100.0%
+     2905584    0.4%    0.2%   33.4%  types.tc_solve.collectByParamGo   <- cons in types.tc_solve.collectByParamGo 33.3%; some in support.util.lookupAssoc 33.3%; some in types.tc_solve.collectByParamGo 33.3%
+     2898459    0.4%    0.4%   33.8%  types.tc_scope.methodScopeHere   <- tuple in types.tc_scope.methodScopeHere 32.4%; some in types.tc_scope.methodScopeHere 16.2%; constructor in map.balanceR 16.1%
+     2827995    0.4%    0.4%   34.2%  types.tc_env.funDefs   <- tuple in types.tc_env.funDefs 66.7%; cons in types.tc_env.funDefs 33.3%
+     2824287    0.4%    0.3%   34.6%  frontend.parse_engine.emit   <- constructor in frontend.parse_engine.emit 66.7%; closure in frontend.parse_engine.emit 33.3%
+     2717526    0.4%    0.5%   35.0%  ir.constructor_facts.collectConstructors   <- constructor in map.balanceR 39.9%; constructor in map.balanceL 37.2%; constructor in map.bin 8.9%
+     2653594    0.4%    0.3%   35.4%  frontend.lex_layout.layoutWith   <- cons in frontend.lex_layout.layoutWith 92.4%; constructor in frontend.lex_layout.layoutWith 7.6%
+     2606868    0.4%    0.3%   35.7%  frontend.ast.mapTyInExpr   <- constructor in frontend.ast.mapTyInExpr 50.0%; tuple in frontend.ast.mapTyInExpr 50.0%
+     2581640    0.4%    0.5%   36.1%  backend.llvm_symbols.settle   <- constructor in map.balanceR 46.3%; constructor in map.balanceL 36.8%; constructor in map.bin 6.0%
+     2561248    0.4%    0.4%   36.5%  backend.llvm_emit.dedupImplEntries   <- cons in hash_set.putRaw 28.1%; cons in list.reverseOnto 24.6%; cons in support.util.go$1$lb 23.0%
+     2554734    0.4%    0.2%   36.8%  types.tc_unify.freshVar   <- constructor in types.tc_unify.freshVar 66.7%; ref in types.tc_unify.freshVar 33.3%
+     2544969    0.4%    0.3%   37.2%  backend.trmc_analysis.allCallHeads   <- cons in impl.636f72653a3a5468656e61626c657c4c697 50.6%; cons in backend.trmc_analysis.allCallHeads 32.0%; constructor in backend.trmc_analysis.allCallHeads 8.3%
+     2510436    0.4%    0.7%   37.6%  types.tc_state.envAt   <- constructor in types.tc_state.envAt 100.0%
+     2500556    0.4%    0.3%   37.9%  types.registry.regKeyOfTab   <- constructor in types.registry.regKeyOfTab 50.0%; cons in types.registry.regKeyOfTab 50.0%
+     2270723    0.3%    0.4%   38.2%  types.tc_env.extendLocalAs   <- constructor in map.balanceR 33.0%; constructor in map.balanceL 28.6%; constructor in map.singleton 11.2%
+     2251280    0.3%    0.3%   38.6%  ir.core_ir_lower.globalArityOf   <- atomic in hex.encodeAs 23.0%; closure in hex.encodeAs 23.0%; atomic in support.symbol_encoding.encodePair 11.5%
+     2246698    0.3%    0.3%   38.9%  backend.trmc_analysis.detectDispatchGroups   <- cons in core.revOnto$7$lb$fcfa3cc 35.8%; cons in impl.636f72653a3a5468656e61626c657c4c697 13.2%; cons in hash_set.putRaw 7.5%
+     2230803    0.3%    0.3%   39.2%  types.tc_mono.tyAppSpineOnto   <- tuple in types.tc_mono.tyAppSpineOnto 60.7%; cons in types.tc_mono.tyAppSpineOnto 39.3%
+     2219645    0.3%    0.3%   39.5%  ir.core_ir_sexp.cexprSexp   <- cons in support.util.escFrom 41.1%; atomic in support.util.escOne 41.1%; cons in ir.core_ir_sexp.cexprSexp 8.1%
+     2190566    0.3%    0.3%   39.8%  frontend.ast_walk.childExprs   <- cons in frontend.ast_walk.childExprs 95.1%; cons in impl.636f72653a3a5468656e61626c657c4c697 4.3%; cons in map [static copy] 0.5%
+     2186928    0.3%    0.2%   40.2%  frontend.name_scope.initialNs   <- constructor in string.startCursor 16.7%; some in string.codepointAt 16.7%; constructor in string.nextChar 16.7%
+     2160445    0.3%    0.3%   40.5%  backend.emit_plan.canonFnIn   <- closure in hex.encodeAs 28.6%; atomic in hex.encodeAs 28.6%; atomic in support.symbol_encoding.encodePair 14.3%
+     2157990    0.3%    0.3%   40.8%  ir.core_walk.renameIn   <- constructor in ir.core_walk.renameIn 55.3%; cons in List.map [impl] 28.7%; closure in ir.core_walk.renameIn 15.5%
+     2128755    0.3%    0.3%   41.1%  types.tc_module.checkBodyImpl   <- cons in types.tc_module.checkBodyImpl 13.7%; constructor in map.buildRange 13.4%; cons in map [static copy] 9.5%
+     2030260    0.3%    0.3%   41.4%  backend.llvm_emit.spliceGo   <- cons in backend.llvm_emit.spliceGo 74.9%; cons in list.reverseOnto 24.8%; constructor in backend.llvm_emit.spliceGo 0.3%
+     1996721    0.3%    0.2%   41.7%  types.tc_groups.freeEVars   <- cons in types.tc_groups.freeEVars 43.7%; constructor in types.tc_groups.freeEVars 29.9%; cons in impl.636f72653a3a5468656e61626c657c4c697 16.1%
+     1994486    0.3%    0.3%   42.0%  ir.dce.canonRef   <- atomic in hex.encodeAs 27.2%; closure in hex.encodeAs 27.2%; atomic in support.symbol_encoding.encodePair 13.6%
+
+Library allocations by function and caller  (40.7% of all cells)
+       cells   share   bytes  cumulative
+    27597931    4.0%    5.2%    4.0%  map.balanceR  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+    20894119    3.0%    3.9%    7.0%  map.balanceL  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+     9213589    1.3%    1.2%    8.3%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  core.collect$6$lb   <- cons 100.0%
+     9149666    1.3%    1.7%    9.6%  map.singleton  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+     8940739    1.3%    1.1%   10.9%  list.reverseOnto  <-  backend.llvm_text_coverage.scan   <- cons 100.0%
+     8437193    1.2%    1.1%   12.1%  List.map [impl]  <-  ir.core_walk.mapChildrenScoped   <- cons 100.0%
+     5973402    0.9%    0.8%   13.0%  support.ordmap.unitPairs  <-  support.ordmap.omFromNames   <- cons 50.0%; tuple 50.0%
+     5453480    0.8%    0.8%   13.7%  support.util.lenKey  <-  types.registry.identKey   <- atomic 100.0%
+     4840408    0.7%    0.9%   14.4%  hex.encodeAs  <-  support.symbol_encoding.encodePair   <- atomic 50.0%; closure 50.0%
+     3883058    0.6%    0.7%   15.0%  map.buildRange  <-  map.buildRange   <- constructor 100.0%
+     3872901    0.6%    0.7%   15.5%  map.balanceR  <-  map.insert @ core::Ord|Int|16:13:core::Eq|Int|   <- constructor 100.0%
+     3261264    0.5%    0.3%   16.0%  bytes.encodeUtf8  <-  hex.encodeString   <- atomic 50.0%; constructor 50.0%
+     3094069    0.4%    0.6%   16.5%  map.bin  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+     2997349    0.4%    0.4%   16.9%  map [static copy]  <-  backend.llvm_emit.runStrictEmissionBridges   <- cons 100.0%; atomic 0.0%
+     2997322    0.4%    0.4%   17.3%  list.reverseOnto  <-  backend.llvm_emit.runStrictEmissionBridges   <- cons 100.0%
+     2527740    0.4%    0.5%   17.7%  support.util.lenKey  <-  ir.core_ir.entryIdentity   <- atomic 100.0%
+     2382183    0.3%    0.3%   18.0%  List.map [impl]  <-  ir.core_walk.mapChildren   <- cons 100.0%
+     2276308    0.3%    0.3%   18.3%  List.map [impl]  <-  ir.core_ir.mapExprBinders   <- cons 100.0%
+     2021548    0.3%    0.3%   18.6%  List.map [impl]  <-  ir.extern_lower.walkExpr   <- cons 100.0%
+     1814280    0.3%    0.3%   18.9%  map.bin  <-  map.doubleR   <- constructor 100.0%
+     1766969    0.3%    0.3%   19.2%  map.bin  <-  map.singleL   <- constructor 100.0%
+     1749454    0.3%    0.2%   19.4%  map.entriesOnto  <-  map.entriesOnto   <- cons 50.0%; tuple 50.0%
+     1554840    0.2%    0.2%   19.6%  map [static copy]  <-  core.collect$6$lb$ac26757   <- cons 100.0%
+     1498154    0.2%    0.3%   19.8%  map.bin  <-  map.doubleL   <- constructor 100.0%
+     1460960    0.2%    0.2%   20.1%  hash_set.putRaw  <-  hash_set.go$0$lb   <- cons 100.0%
+     1363358    0.2%    0.2%   20.2%  support.util.lenKey  <-  types.registry.regKeyRender   <- atomic 100.0%
+     1122792    0.2%    0.1%   20.4%  hash_set.insertAt  <-  support.util.go$1$lb   <- cons 100.0%
+     1102787    0.2%    0.1%   20.6%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  backend.llvm_emit.isCtor   <- some 100.0%
+     1093464    0.2%    0.1%   20.7%  string.nextChar  <-  frontend.name_scope.initialNs   <- constructor 33.3%; tuple 33.3%; some 33.3%
+     1086929    0.2%    0.1%   20.9%  List.map [impl]  <-  frontend.ast_walk.mapChildExprs   <- cons 100.0%
+
+Library allocations by function and owner  (40.7% of all cells)
+       cells   share   bytes  cumulative
+     8940739    1.3%    1.1%    1.3%  list.reverseOnto  <-  backend.llvm_text_coverage.scan   <- cons 100.0%
+     8437193    1.2%    1.1%    2.5%  List.map [impl]  <-  ir.core_walk.mapChildrenScoped   <- cons 100.0%
+     5453480    0.8%    0.8%    3.3%  support.util.lenKey  <-  types.registry.identKey   <- atomic 100.0%
+     4544601    0.7%    0.9%    3.9%  map.singleton  <-  ir.core_walk.bindPats   <- constructor 100.0%
+     3252662    0.5%    0.6%    4.4%  map.balanceR  <-  ir.core_walk.bindPats   <- constructor 100.0%
+     3192977    0.5%    0.6%    4.9%  map.balanceL  <-  ir.core_walk.bindPats   <- constructor 100.0%
+     3039306    0.4%    0.6%    5.3%  map.balanceR  <-  backend.llvm_text_coverage.checkedCallWithConvention   <- constructor 100.0%
+     2997349    0.4%    0.4%    5.7%  map [static copy]  <-  backend.llvm_emit.runStrictEmissionBridges   <- cons 100.0%; atomic 0.0%
+     2997322    0.4%    0.4%    6.2%  list.reverseOnto  <-  backend.llvm_emit.runStrictEmissionBridges   <- cons 100.0%
+     2781432    0.4%    0.5%    6.6%  map.balanceR  <-  ir.core_ir_lower.stampVisit   <- constructor 100.0%
+     2736593    0.4%    0.5%    6.9%  map.bin  <-  ir.core_walk.bindPats   <- constructor 100.0%
+     2527740    0.4%    0.5%    7.3%  support.util.lenKey  <-  ir.core_ir.entryIdentity   <- atomic 100.0%
+     2441901    0.4%    0.5%    7.7%  map.balanceR  <-  backend.llvm_symbols.checkRef   <- constructor 100.0%
+     2382183    0.3%    0.3%    8.0%  List.map [impl]  <-  ir.core_walk.mapChildren   <- cons 100.0%
+     2276308    0.3%    0.3%    8.3%  List.map [impl]  <-  ir.core_ir.mapExprBinders   <- cons 100.0%
+     2021548    0.3%    0.3%    8.6%  List.map [impl]  <-  ir.extern_lower.walkExpr   <- cons 100.0%
+     1682776    0.2%    0.2%    8.9%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  ir.dce.go$0$lb$34245de   <- cons 100.0%
+     1659192    0.2%    0.2%    9.1%  core.revOnto$7$lb$fcfa3cc  <-  types.invocation_basis.recordInvocationView   <- cons 100.0%
+     1642288    0.2%    0.2%    9.3%  map.entriesOnto  <-  types.registry.spPayloads   <- tuple 50.0%; cons 50.0%
+     1573230    0.2%    0.3%    9.6%  map.balanceR  <-  backend.llvm_text_coverage.expectedMap   <- constructor 100.0%
+     1554450    0.2%    0.2%    9.8%  map [static copy]  <-  types.tc_scope.importedIfaceRows   <- cons 100.0%
+     1403493    0.2%    0.3%   10.0%  map.balanceL  <-  backend.llvm_text_coverage.checkedCallWithConvention   <- constructor 100.0%
+     1363358    0.2%    0.2%   10.2%  support.util.lenKey  <-  types.registry.regKeyRender   <- atomic 100.0%
+     1307312    0.2%    0.2%   10.4%  map.balanceR  <-  ir.core_opt_simplify.cyclicValues   <- constructor 100.0%
+     1299284    0.2%    0.2%   10.6%  map.balanceL  <-  ir.core_opt_simplify.cyclicValues   <- constructor 100.0%
+     1286610    0.2%    0.2%   10.7%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  backend.trmc_analysis.allCallHeads   <- cons 100.0%
+     1234540    0.2%    0.2%   10.9%  hex.encodeAs  <-  backend.emit_plan.canonFnIn   <- closure 50.0%; atomic 50.0%
+     1195214    0.2%    0.2%   11.1%  map.balanceR  <-  backend.llvm_symbols.settle   <- constructor 100.0%
+     1142621    0.2%    0.2%   11.3%  map.balanceR  <-  backend.global_plan.components   <- constructor 100.0%
+     1119874    0.2%    0.2%   11.4%  map.balanceL  <-  backend.global_plan.components   <- constructor 100.0%
+     1115865    0.2%    0.2%   11.6%  map.balanceR  <-  backend.emit_support.eagerReachMap   <- constructor 100.0%
+     1102787    0.2%    0.1%   11.7%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  backend.llvm_emit.isCtor   <- some 100.0%
+     1093464    0.2%    0.1%   11.9%  string.nextChar  <-  frontend.name_scope.initialNs   <- constructor 33.3%; tuple 33.3%; some 33.3%
+     1086945    0.2%    0.2%   12.0%  map.balanceL  <-  backend.emit_support.eagerReachMap   <- constructor 100.0%
+     1086929    0.2%    0.1%   12.2%  List.map [impl]  <-  frontend.ast_walk.mapChildExprs   <- cons 100.0%
+     1085224    0.2%    0.2%   12.4%  map.balanceR  <-  ir.constructor_facts.collectConstructors   <- constructor 100.0%
+     1085040    0.2%    0.2%   12.5%  hex.encodeAs  <-  ir.dce.canonRef   <- atomic 50.0%; closure 50.0%
+     1039128    0.1%    0.1%   12.7%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  backend.llvm_emit.ctorArity   <- some 100.0%
+     1037720    0.1%    0.2%   12.8%  hex.encodeAs  <-  ir.core_ir_lower.globalArityOf   <- atomic 50.0%; closure 50.0%
+     1033488    0.1%    0.3%   13.0%  hex.encodeAs  <-  backend.llvm_symbol_names.llvmName   <- atomic 50.0%; closure 50.0%
+     1011080    0.1%    0.2%   13.1%  map.balanceL  <-  ir.constructor_facts.collectConstructors   <- constructor 100.0%
+     1006256    0.1%    0.1%   13.2%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  backend.llvm_emit.rosterOwnedBy   <- some 100.0%
+      974336    0.1%    0.1%   13.4%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  types.registry.spCandsOf   <- some 100.0%
+      968528    0.1%    0.1%   13.5%  support.util.lookupAssoc  <-  types.tc_solve.collectByParamGo   <- some 100.0%
+      967486    0.1%    0.2%   13.7%  map.balanceL  <-  backend.llvm_symbols.checkRef   <- constructor 100.0%
+      950689    0.1%    0.2%   13.8%  map.balanceL  <-  backend.llvm_symbols.settle   <- constructor 100.0%
+      912478    0.1%    0.1%   13.9%  support.util.escFrom  <-  ir.core_ir_sexp.cexprSexp   <- cons 100.0%
+      912478    0.1%    0.1%   14.1%  support.util.escOne  <-  ir.core_ir_sexp.cexprSexp   <- atomic 100.0%
+      830494    0.1%    0.1%   14.2%  List.map [impl]  <-  ir.core_walk.mapBindClauses   <- cons 100.0%
+      829596    0.1%    0.1%   14.3%  map [static copy]  <-  types.invocation_basis.recordInvocationView   <- cons 100.0%
+      821144    0.1%    0.1%   14.4%  core.collect$6$lb$38bf34c  <-  types.invocation_basis.recordInvocationView   <- closure 100.0%
+      803460    0.1%    0.1%   14.5%  core.revOnto$7$lb$fcfa3cc  <-  backend.trmc_analysis.detectDispatchGroups   <- cons 100.0%
+      761736    0.1%    0.1%   14.6%  map.balanceL  <-  ir.core_ir_lower.stampVisit   <- constructor 100.0%
+      755794    0.1%    0.1%   14.8%  map.balanceR  <-  types.symbol_origins.addFunction   <- constructor 100.0%
+      749552    0.1%    0.1%   14.9%  map.balanceR  <-  types.tc_env.extendLocalAs   <- constructor 100.0%
+      735371    0.1%    0.1%   15.0%  map [static copy]  <-  backend.llvm_symbols.callDefect   <- cons 100.0%
+      734534    0.1%    0.1%   15.1%  map [static copy]  <-  backend.llvm_text_coverage.checkedCallWithConvention   <- cons 100.0%
+      733452    0.1%    0.1%   15.2%  list.zip  <-  types.tc_mono.tySubsumesV   <- cons 50.0%; tuple 50.0%
+      732068    0.1%    0.1%   15.3%  map.balanceR  <-  backend.emit_support.bindNameMap   <- constructor 100.0%
+      730488    0.1%    0.1%   15.4%  map [static copy]  <-  types.registry.tabKeys   <- cons 100.0%
+
+Kind cons by allocating function  (31.0% of all cells)
+       cells   share   bytes  cumulative
+    27848786    4.0%    3.5%    4.0%  map [static copy]   <- backend.llvm_emit.runStrictEmissionBridges 10.8%; core.collect$6$lb$ac26757 5.6%; core.collect$6$lb$38bf34c 3.0%
+    24485078    3.5%    3.1%    7.5%  List.map [impl]   <- ir.core_walk.mapChildrenScoped 34.5%; ir.core_walk.mapChildren 9.7%; ir.core_ir.mapExprBinders 9.3%
+    20326627    2.9%    2.6%   10.4%  list.reverseOnto   <- backend.llvm_text_coverage.scan 44.0%; backend.llvm_emit.runStrictEmissionBridges 14.7%; backend.llvm_text_coverage.params 3.6%
+    16557556    2.4%    2.1%   12.8%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]   <- core.collect$6$lb 55.6%; backend.trmc_analysis.allCallHeads 3.6%; ir.dce.go$0$lb$34245de 2.1%
+     8614529    1.2%    1.1%   14.0%  backend.llvm_emit.runStrictEmissionBridges   <- backend.llvm_emit.emitProgramMode 100.0%
+     8490717    1.2%    1.1%   15.3%  backend.llvm_text_coverage.scan   <- i64,i64,i64,i64,i64,i64,i64,i64,i64,i64 [nat 100.0%
+     4505578    0.6%    0.6%   15.9%  core.revOnto$7$lb$fcfa3cc   <- types.invocation_basis.recordInvocationView 18.4%; core.collect$6$lb$38bf34c 18.4%; map [static copy] 8.7%
+     4349706    0.6%    0.5%   16.5%  frontend.ast.patNamesOnto   <- frontend.ast.patNamesOnto 36.8%; frontend.ast.patListNamesOnto 23.5%; ir.core_walk.patBinders 23.3%
+     3871732    0.6%    0.5%   17.1%  support.util.filterList [static copy]   <- backend.llvm_emit.implsOf 16.3%; backend.llvm_emit.implForSite 15.2%; backend.llvm_emit.ctorRepOfRoster 14.2%
+     2986701    0.4%    0.4%   17.5%  support.ordmap.unitPairs   <- support.ordmap.omFromNames 100.0%
+     2917929    0.4%    0.4%   17.9%  types.effect_rows.rowFlat   <- types.tc_mono.substRow 25.9%; types.tc_mono.authRowCells 13.3%; types.effect_solver.relationProven 13.1%
+     2909294    0.4%    0.4%   18.4%  backend.llvm_emit.emit   <- backend.llvm_emit.loadField 26.7%; backend.llvm_emit.emitConChain 9.8%; backend.llvm_emit.loadTagGuarded 8.5%
+     2453050    0.4%    0.3%   18.7%  frontend.lex_layout.layoutWith   <- frontend.lex_layout.applyLayoutRanges 99.1%; frontend.lex_layout.applyLayoutTokens 0.9%
+     2082995    0.3%    0.3%   19.0%  frontend.ast_walk.childExprs   <- frontend.import_qualifier.exprHeads 50.7%; frontend.resolved_check.go$6$lb 32.8%; frontend.desugar.hasPreludeRef 9.1%
+     1989544    0.3%    0.2%   19.3%  types.tc_solve.walkDispatch   <- types.tc_solve.walkDispatch 57.3%; types.tc_solve.occurrenceDispatchMonos 37.1%; types.tc_solve_check.dispatchMonosOf 5.5%
+
+Kind constructor by allocating function  (37.2% of all cells)
+       cells   share   bytes  cumulative
+    37575862    5.4%    7.1%    5.4%  map.balanceR   <- map.insert @ core::Ord|String|19:16:core::Eq 73.4%; map.insert @ core::Ord|Int|16:13:core::Eq|In 10.3%; support.ordmap.insertNames 2.6%
+    27180316    3.9%    5.1%    9.3%  map.balanceL   <- map.insert @ core::Ord|String|19:16:core::Eq 76.9%; map.insert @ core::Ord|Int|16:13:core::Eq|In 3.7%; support.ordmap.insertNames 3.6%
+    18681596    2.7%    2.3%   12.0%  ir.core_walk.mapChildrenScoped   <- ir.core_walk.rewriteExprScoped 99.9%; ir.core_opt_static_args.clauseAudit 0.0%; ir.core_opt_static_args.renameFree 0.0%
+    13285092    1.9%    2.5%   13.9%  map.singleton   <- map.insert @ core::Ord|String|19:16:core::Eq 68.9%; ir.core_walk.bindPats 6.1%; support.ordmap.insertNames 4.3%
+    10866301    1.6%    2.0%   15.4%  map.bin   <- map.insert @ core::Ord|String|19:16:core::Eq 28.5%; map.doubleR 16.7%; map.singleL 16.3%
+     9573562    1.4%    0.8%   16.8%  frontend.ast.tabKeyOf   <- types.registry.headKeyOfCon 35.2%; types.tc_decls_types.typeHeadsOf 8.3%; types.tc_unify.builtinSlotPolarities 7.4%
+     9246137    1.3%    1.2%   18.2%  frontend.ast_walk.mapChildExprs   <- frontend.desugar..17 [lambda] 62.2%; types.tc_elab.grantExpr 9.3%; frontend.desugar.lowerSugar 9.2%
+     7668075    1.1%    1.0%   19.3%  backend.llvm_text_coverage.scan   <- i64,i64,i64,i64,i64,i64,i64,i64,i64,i64 [nat 100.0%
+     4686054    0.7%    0.6%   19.9%  ir.core_walk.mapChildren   <- ir.core_walk.rewriteExpr 97.9%; List.map [impl] 0.7%; ir.core_walk.mapChildren 0.4%
+     4378198    0.6%    0.5%   20.6%  ir.core_ir.mapExprBinders   <- ir.core_ir.mapExprBinders 42.1%; List.map [impl] 40.2%; ir.core_ir.mapClauseBinders 6.8%
+     4124992    0.6%    0.3%   21.1%  frontend.parse_engine.failP   <- frontend.parse_engine.orElse 29.5%; frontend.parser.parseAspatAtRaw 19.6%; frontend.parse_engine.withDepth 10.9%
+     3981469    0.6%    0.8%   21.7%  map.buildRange   <- map.buildRange 97.5%; support.ordmap.omFromNames 1.9%; support.ordmap.omFromPairs 0.5%
+     2895360    0.4%    0.4%   22.1%  frontend.parse_engine.expectTok   <- frontend.parser.parseAspatAtRaw 22.2%; frontend.parser..317 [lambda] 10.3%; frontend.parse_engine.sepThen 9.7%
+     2510436    0.4%    0.7%   22.5%  types.tc_state.envAt   <- types.tc_infer.infer 53.9%; types.tc_infer.inferApp 29.5%; types.tc_infer.inferBinopE 3.6%
+     2250015    0.3%    0.3%   22.8%  ir.extern_lower.walkExpr   <- ir.extern_lower.walkExpr 41.0%; List.map [impl] 29.8%; ir.extern_lower.walkClause 12.1%
+
+Kind tuple by allocating function  (6.7% of all cells)
+       cells   share   bytes  cumulative
+     3238642    0.5%    0.4%    0.5%  types.effect_rows.rowFlatGo   <- types.tc_mono.substRow 23.3%; types.tc_mono.authRowCells 12.0%; types.effect_solver.relationProven 11.8%
+     2986701    0.4%    0.4%    0.9%  support.ordmap.unitPairs   <- support.ordmap.omFromNames 100.0%
+     2955700    0.4%    0.4%    1.3%  map [static copy]   <- types.effect_values.joinApplications 6.7%; frontend.resolve.realImport 6.3%; types.runtime_types.addBinderRows 5.7%
+     1885330    0.3%    0.2%    1.6%  types.tc_env.funDefs   <- types.tc_env.funDefs 98.9%; types.tc_env.declTopFnNames 1.0%; types.tc_module.checkBodyImpl 0.0%
+     1784501    0.3%    0.2%    1.8%  frontend.lex_layout..8 [lambda]   <- frontend.lex_layout.layoutWith 100.0%
+     1780990    0.3%    0.2%    2.1%  frontend.lexer.go$1$lb   <- frontend.lexer.lexSource 100.0%
+     1353356    0.2%    0.2%    2.3%  types.tc_mono.tyAppSpineOnto   <- types.tc_unify.authSlotNamesIn 18.6%; types.tc_decls_types.aliasScopeE 16.8%; types.tc_env.kindUses 15.3%
+     1303434    0.2%    0.2%    2.5%  frontend.ast.mapTyInExpr   <- frontend.ast.mapTyInExpr 89.6%; frontend.ast.mapTyInDecl 3.2%; frontend.ast.mapExprsB 2.6%
+     1230855    0.2%    0.2%    2.7%  list.zip   <- types.tc_mono.tySubsumesV 29.8%; types.tc_mono.matchTyMonos 27.8%; ir.core_opt_inline.passesLambda 14.5%
+     1178464    0.2%    0.1%    2.8%  types.tc_solve.walkDispatch   <- types.tc_solve.walkDispatch 48.2%; types.tc_solve.occurrenceDispatchMonos 45.3%; types.tc_solve_check.dispatchMonosOf 6.5%
+      946747    0.1%    0.1%    3.0%  ir.core_walk.scopedGuards   <- ir.core_walk.scopedArm 98.8%; ir.core_walk.scopedGuards 1.2%
+      937714    0.1%    0.1%    3.1%  types.tc_scope.methodScopeHere   <- types.tc_scope.methodEntryHere 74.3%; types.tc_scope.methodAdmittedHere 25.7%
+      881233    0.1%    0.1%    3.2%  map.entriesOnto   <- map.entriesOnto 99.3%; types.registry.spPayloads 0.5%; types.tc_types.funSlotTableAfterModule 0.2%
+      755437    0.1%    0.1%    3.3%  types.typecheck.containsPair   <- map [static copy] 100.0%
+      560113    0.1%    0.1%    3.4%  types.effect_authority.collect   <- types.effect_authority.authNorm 63.7%; types.effect_authority.varsInto 36.3%
+
+Kind some by allocating function  (7.7% of all cells)
+       cells   share   bytes  cumulative
+    17938705    2.6%    1.1%    2.6%  map.get @ core::Ord|String|19:16:core::Eq|String|   <- backend.llvm_emit.isCtor 6.1%; backend.llvm_emit.ctorArity 5.8%; support.util.anyList [static copy] 5.6%
+     1925109    0.3%    0.1%    2.9%  frontend.ast.identOriginOf   <- frontend.ast.tyConIdsConflict 97.7%; types.tc_env.methodRowCanCarry 2.3%
+     1362883    0.2%    0.1%    3.0%  support.util.lookupAssoc   <- types.tc_solve.collectByParamGo 71.1%; types.tc_decls_types.fromAstTypeE 13.2%; types.tc_solve_entail.paramMonoOf 3.0%
+     1044979    0.2%    0.1%    3.2%  types.route_key.runAt   <- types.route_key.runFor 76.5%; types.route_key.evidenceLookup 23.5%
+     1031002    0.1%    0.1%    3.3%  types.tc_mono.headTyconMono   <- types.tc_unify.openSlotPolarities 40.4%; types.tc_unify.tagNumlitCtxIf 17.3%; types.tc_solve_entail.ieSelectRowByIface 13.7%
+      968528    0.1%    0.1%    3.5%  types.tc_solve.collectByParamGo   <- types.tc_solve.collectByParam 99.7%; types.tc_solve.collectByParamGo 0.3%
+      963490    0.1%    0.1%    3.6%  map.get @ core::Ord|Int|16:13:core::Eq|Int|   <- backend.llvm_emit.stampRow 35.8%; types.runtime_types.rowIn 21.6%; backend.core_validate.stampFault 16.4%
+      912160    0.1%    0.1%    3.8%  frontend.ast.orElseLoc   <- frontend.ast.firstTyLoc 36.7%; frontend.resolve.go$1$lb 14.4%; frontend.ast.firstTyLocList 13.5%
+      799820    0.1%    0.1%    3.9%  types.route_key.claimSlot   <- types.route_key.fillEvidence 74.6%; types.evidence_coverage.fillIndex 25.4%
+      756697    0.1%    0.0%    4.0%  Option.map [impl]   <- types.tc_env.superLookup 22.8%; types.tc_grants..9 [lambda] 17.4%; types.tc_elab.grantBody 7.1%
+      698706    0.1%    0.0%    4.1%  map.get @ core::Ord|types.registry.RegKey|34:31:co   <- types.registry.mregLookupK 71.3%; types.registry.regLookupK 28.7%; types.registry.mregAppendK 0.1%
+      695415    0.1%    0.0%    4.2%  list.lookup @ core::Eq|frontend.ast.Ns|   <- frontend.name_scope.spaceRow 87.8%; frontend.name_scope.namespaceBinding 12.2%
+      650865    0.1%    0.0%    4.3%  types.tc_env.lookupVar   <- types.tc_infer.occurrenceSchemes 48.2%; types.tc_infer.inferVarPlainId 47.3%; types.tc_occurrence.inferMethodAt 3.2%
+      632494    0.1%    0.0%    4.4%  types.tc_mono.concreteSpineHead   <- types.tc_mono.spineHeadsClash 100.0%
+      591579    0.1%    0.0%    4.4%  frontend.desugar.joinLocs   <- types.tc_infer.inferApp 42.5%; core.collect$6$lb$068e7d7 17.5%; types.tc_module.go$13$lb 8.2%
+
+Kind closure by allocating function  (7.1% of all cells)
+       cells   share   bytes  cumulative
+     4587967    0.7%    0.6%    0.7%  ir.core_walk.rewriteExpr   <- ir.core_walk.mapChildren 43.4%; List.map [impl] 37.5%; ir.core_walk.mapStmt 6.8%
+     4440458    0.6%    0.8%    1.3%  ir.core_walk.mapChildrenScoped   <- ir.core_walk.rewriteExprScoped 99.9%; ir.core_opt_static_args.clauseAudit 0.1%; ir.core_opt_static_args.renameFree 0.0%
+     3271460    0.5%    0.6%    1.8%  hex.encodeAs   <- support.symbol_encoding.encodePair 74.0%; backend.llvm_symbol_names.llvmName 15.8%; types.symbol_origins.originKey 7.8%
+     1957135    0.3%    0.2%    2.0%  core.any   <- ir.core_opt_inline.raisesUnsited 17.1%; filter [static copy] 12.0%; frontend.desugar.hasPreludeRef 7.9%
+     1375074    0.2%    0.2%    2.2%  frontend.parse_engine.failP   <- frontend.parser.negLitArg 22.1%; frontend.parser.derefArg 22.1%; frontend.parser.parseAspatAtRaw 19.6%
+     1168994    0.2%    0.1%    2.4%  ir.core_ir.mapExprBinders   <- List.map [impl] 29.1%; ir.core_ir.mapExprBinders 28.3%; ir.core_ir.mapStmtBinders 17.0%
+     1067557    0.2%    0.2%    2.6%  ir.extern_lower.walkExpr   <- List.map [impl] 30.7%; ir.extern_lower.walkExpr 30.2%; ir.extern_lower.walkStmts 16.5%
+      998828    0.1%    0.2%    2.7%  types.tc_elab.grantExprInner   <- types.tc_elab.grantExpr 100.0%; types.tc_elab.go$14$lb 0.0%
+      941429    0.1%    0.1%    2.8%  frontend.parse_engine.emit   <- frontend.parser.parseAtomRaw 38.6%; frontend.parser.parseAspatAtRaw 34.1%; frontend.parser.parseFunOrSig 6.9%
+      858749    0.1%    0.1%    3.0%  core.each   <- ir.core_opt_simplify.passStmts 34.9%; types.tc_global.implHeadMonos 16.1%; ir.core_opt_simplify.applyRead 9.6%
+      821144    0.1%    0.1%    3.1%  core.collect$6$lb$38bf34c   <- andThen [static copy] 100.0%
+      819963    0.1%    0.2%    3.2%  core.elem   <- ir.core_opt_simplify.touches 48.2%; frontend.name_scope..42 [lambda] 24.4%; ir.core_opt_simplify.rebuiltAt 7.5%
+      671082    0.1%    0.1%    3.3%  types.registry.headKeyTag   <- types.tc_env.dispHeadTab 86.0%; types.tc_solve_entail.entail 13.2%; fold [static copy] 0.8%
+      664625    0.1%    0.1%    3.4%  ir.core_walk.foldArm   <- List.fold [impl] 100.0%
+      645603    0.1%    0.1%    3.5%  ir.core_walk.foldChildren   <- List.fold [impl] 47.9%; fold [static copy] 6.9%; ir.core_opt_inline.candidate 6.8%
+
+Kind pap by allocating function  (0.5% of all cells)
+       cells   share   bytes  cumulative
+     3460302    0.5%    0.7%    0.5%  3 [tailapply]   <- ir.core_opt_simplify.touches 13.0%; ir.core_opt_inline.raisesUnsited 10.1%; filter [static copy] 7.6%
+      133394    0.0%    0.0%    0.5%  frontend.resolve.stampTyHead   <- frontend.ast.mapTyKids 86.1%; frontend.ast.mapTyListB 11.7%; frontend.ast.mapFieldsB 1.3%
+       22256    0.0%    0.0%    0.5%  types.tc_unify.decidingJoinOps   <- types.tc_unify.valueJoinOps 100.0%
+       17550    0.0%    0.0%    0.5%  ir.core_opt_simplify.rewriteOnce   <- ir.core_opt_simplify.bindingRule 94.8%; ir.core_opt_simplify.readField 5.2%
+        5531    0.0%    0.0%    0.5%  core.count   <- backend.llvm_text_coverage.checkedNativeIndi 100.0%
+        2916    0.0%    0.0%    0.5%  1 [slotcall]   <- list.sort 100.0%; set.fromUnsorted 0.0%
+        2288    0.0%    0.0%    0.5%  frontend.resolve.stampEffAtoms   <- frontend.resolve.stampTyHead 90.3%; frontend.resolve.stampEffAtoms 9.7%
+        2205    0.0%    0.0%    0.5%  Option.map [impl]   <- frontend.parser.exprThenPat 99.9%; 3 [slotcall] 0.1%
+        1310    0.0%    0.0%    0.5%  frontend.resolve.fillIfaceOccOrigin   <- frontend.resolve.mapIfaceOccDeclLocal 60.0%; frontend.resolve.mapConstraintOcc 26.6%; frontend.resolve.mapRequireOcc 12.5%
+         454    0.0%    0.0%    0.5%  types.private_mangle.buildUnitRenameMap   <- types.private_mangle.unitRenameMapEntry 100.0%
+         454    0.0%    0.0%    0.5%  types.tc_module.checkBodyImpl   <- types.tc_module.checkModuleFullDiags 99.8%; types.tc_module.checkModuleFullImpl 0.2%
+         454    0.0%    0.0%    0.5%  frontend.resolve.stampOneModule   <- 1 [vectorcall] 100.0%
+         431    0.0%    0.0%    0.5%  frontend.name_scope.spaceClashes   <- frontend.name_scope.nameScopeWith 100.0%
+         123    0.0%    0.0%    0.5%  types.tc_init.calleeIfacesOf   <- types.tc_init.initInputsAt 100.0%
+          23    0.0%    0.0%    0.5%  ir.core_ir_lower..68 [lambda]   <- map [static copy] 82.6%; ir.core_ir_lower.formedFirst 8.7%; ir.core_ir_lower.composition 4.3%
+
+Kind atomic by allocating function  (8.1% of all cells)
+       cells   share   bytes  cumulative
+    10313086    1.5%    1.6%    1.5%  support.util.lenKey   <- types.registry.identKey 52.9%; ir.core_ir.entryIdentity 24.5%; types.registry.regKeyRender 13.2%
+     4536246    0.7%    0.6%    2.1%  backend.llvm_text_coverage.tokenSlice   <- backend.llvm_text_coverage.scan 100.0%
+     3597714    0.5%    0.5%    2.6%  backend.llvm_emit.freshReg   <- backend.llvm_emit.loadField 43.2%; backend.llvm_emit.loadTagGuarded 13.8%; backend.llvm_emit.storeFields 5.7%
+     3382506    0.5%    0.5%    3.1%  types.repr.tupleHeadTagTc   <- types.repr.tupleTagArityGo 97.2%; types.tc_mono.tconTupleHead 2.7%; types.repr.tupleSpine 0.1%
+     3271460    0.5%    0.7%    3.6%  hex.encodeAs   <- support.symbol_encoding.encodePair 74.0%; backend.llvm_symbol_names.llvmName 15.8%; types.symbol_origins.originKey 7.8%
+     2726716    0.4%    0.5%    4.0%  types.registry.regKeyRender   <- map [static copy] 58.3%; support.util.filterList [static copy] 10.2%; types.tc_decls.buildAliasGraphEntry 10.2%
+     1907257    0.3%    1.7%    4.3%  backend.llvm_text_coverage.scan   <- i64,i64,i64,i64,i64,i64,i64,i64,i64,i64 [nat 100.0%
+     1635753    0.2%    0.2%    4.5%  bytes.encodeUtf8   <- hex.encodeString 99.7%; support.content_digest.sha256Hex 0.3%; filterMap [static copy] 0.0%
+     1210102    0.2%    0.3%    4.7%  support.symbol_encoding.encodePair   <- backend.emit_plan.canonFnIn 25.5%; ir.dce.canonRef 22.4%; ir.core_ir_lower.globalArityOf 21.4%
+     1171921    0.2%    0.2%    4.8%  types.tc_scope.memberSuffix   <- filter [static copy] 100.0%
+     1059470    0.2%    0.1%    5.0%  support.util.escOne   <- support.util.escFrom 100.0%
+     1046575    0.2%    0.4%    5.1%  backend.llvm_text_coverage.checkedCallWithConvention   <- backend.llvm_emit.checkedDirectCall 100.0%
+     1036108    0.1%    0.2%    5.3%  backend.llvm_emit.loadField   <- backend.llvm_emit.go$5$lb 42.8%; backend.llvm_emit.go$3$lb 38.9%; backend.llvm_emit.emitFieldAccess 8.1%
+      974894    0.1%    0.1%    5.4%  backend.llvm_text_coverage.canonicalName   <- backend.llvm_text_coverage.scan 48.9%; backend.llvm_text_coverage.recheck 21.5%; backend.llvm_text_coverage.checkedCallWithCo 21.5%
+      897728    0.1%    0.1%    5.6%  frontend.lex_literal.copyCharRange   <- frontend.lex_scan.identToken 69.6%; frontend.lex_scan.scanUpper 24.7%; frontend.lex_literal.literalGo 4.2%
+
+Kind ref by allocating function  (1.0% of all cells)
+       cells   share   bytes  cumulative
+     1717884    0.2%    0.1%    0.2%  ir.core_opt_simplify.newPass   <- ir.core_opt_simplify.runPass 100.0%
+     1032490    0.1%    0.1%    0.4%  types.tc_solve_entail.newWalkMemo   <- types.tc_solve_entail.reqWalkStart 56.3%; types.tc_solve_entail.reqWalkSeed 43.7%
+      851578    0.1%    0.1%    0.5%  types.tc_unify.freshVar   <- types.tc_infer.inferApp 30.1%; types.tc_pat.inferPatNode 17.5%; types.tc_unify.freshSubst 13.7%
+      341517    0.0%    0.0%    0.6%  types.tc_mono.matchTyMonos   <- types.tc_mono.entryHeadMatches 53.6%; types.tc_solve_entail.heldRowReqs 32.1%; types.tc_solve_entail.rowHeadMatches 10.1%
+      319792    0.0%    0.0%    0.6%  types.effect_solver.solveEquations   <- types.effect_solver.closeSummaryScope 100.0%
+      276808    0.0%    0.0%    0.7%  types.tc_occurrence.mintMethodCellRaw   <- types.tc_mark.rewriteArgScoped 61.1%; types.tc_elab.mintMethodCellWith 38.9%
+      200779    0.0%    0.0%    0.7%  types.tc_grants.firstSpanBelow   <- types.tc_grants.firstSpanAt 54.1%; types.tc_grants..9 [lambda] 45.9%
+      199870    0.0%    0.0%    0.7%  types.effect_solver.openSummaryScope   <- types.tc_module.processSCC 60.7%; types.tc_infer.blockLet 30.3%; types.tc_infer.processLetGroup 3.5%
+      193875    0.0%    0.0%    0.7%  types.effect_solver.newWorkNode   <- map [static copy] 68.4%; fold [static copy] 31.6%; types.effect_solver.go$0$lb 0.0%
+      156200    0.0%    0.0%    0.8%  types.tc_mono.matchTyMono   <- types.tc_solve_check.bucketRecvMatch 48.4%; types.tc_solve_entail.argImplDictRoutesForEn 13.5%; types.tc_solve_entail.occurrenceGoalOf 13.2%
+      145554    0.0%    0.0%    0.8%  types.tc_module.go$12$lb   <- types.tc_module.processSCC 100.0%
+      107829    0.0%    0.0%    0.8%  types.tc_solve.goalWindowOf   <- types.tc_solve_check.armNumGuard 37.1%; types.tc_solve.determineByUniqueInstance 27.0%; types.tc_solve_check.rejectUnsuppliedCalls 22.5%
+      104951    0.0%    0.0%    0.8%  frontend.desugar.outerLocs   <- frontend.desugar.exprSpanLoc 44.8%; frontend.desugar..102 [lambda] 31.5%; frontend.desugar.outerLocs 23.7%
+       89167    0.0%    0.0%    0.8%  types.tc_stamp.stampNoting   <- List.fold [impl] 100.0%
+       86464    0.0%    0.0%    0.8%  types.tc_mono.cohOverlap   <- types.tc_global..13 [lambda] 100.0%; support.util.filterList 0.0%
+
+Kind array by allocating function  (0.3% of all cells)
+       cells   share   bytes  cumulative
+      897728    0.1%    0.2%    0.1%  frontend.lex_literal.copyCharRange   <- frontend.lex_scan.identToken 69.6%; frontend.lex_scan.scanUpper 24.7%; frontend.lex_literal.literalGo 4.2%
+      547994    0.1%    0.0%    0.2%  backend.llvm_emit.strBytesGo   <- backend.llvm_emit.strBytesGo 95.9%; backend.llvm_emit.emitLit 4.0%; backend.llvm_emit.siteFileStrings 0.1%
+      140864    0.0%    0.3%    0.2%  map.fromUnsorted   <- support.ordmap.omFromNames 75.1%; support.ordmap.omFromPairs 24.3%; map [static copy] 0.6%
+       56306    0.0%    0.1%    0.2%  hash_set.resize   <- support.util.go$1$lb 95.4%; hash_set.insertAll 4.6%
+       41257    0.0%    0.0%    0.2%  hash_set.new   <- support.util.dedupBy 98.9%; hash_set.fromList 1.1%
+       33010    0.0%    0.0%    0.2%  types.superclass.go$0$lb   <- types.superclass.flatMapNodes [static copy] 99.9%; types.superclass.go$0$lb 0.1%
+       26092    0.0%    0.0%    0.3%  support.util.arraySubChars   <- support.util.decMagNorm 100.0%
+       18093    0.0%    0.0%    0.3%  frontend.marker.collectVars   <- frontend.marker.collectVars 79.4%; core.collect$6$lb 19.4%; frontend.marker.armVars 1.2%
+       13102    0.0%    0.0%    0.3%  frontend.lex_scan.substrNoUs   <- frontend.lex_scan.intLitOverflows 99.6%; frontend.lex_scan.floatTokEnd 0.4%
+        8630    0.0%    0.0%    0.3%  types.tc_mono.monoArgUnboundIds   <- types.tc_mono.monoArgUnboundIds 51.0%; core.collect$6$lb 36.3%; types.tc_solve_check.defaultAmbiguousNumWith 12.7%
+        8385    0.0%    0.0%    0.3%  types.tc_groups.freeEVars   <- types.tc_groups.freeEVars 73.7%; types.tc_groups.freeStmtsEVars 22.7%; core.collect$6$lb 3.4%
+        6226    0.0%    0.0%    0.3%  list.sortBy   <- ir.core_opt_simplify.withinCopyBudget 76.5%; list.sortOn 21.0%; ir.core_ir_lower.stampUpdate 1.3%
+        5196    0.0%    0.0%    0.3%  types.tc_unify.freeGenVars   <- types.tc_unify.freeGenVars 58.4%; types.tc_unify.quantifyFree 41.4%; types.tc_unify.defaultDeferredPatLitsIn 0.3%
+        4679    0.0%    0.0%    0.3%  backend.llvm_emit.emitSiteTrapCall   <- backend.llvm_emit.emitOverflowChecked 100.0%
+        3646    0.0%    0.0%    0.3%  ir.core_opt_simplify.collect   <- ir.core_opt_simplify.collect 55.4%; ir.core_opt_simplify..70 [lambda] 44.6%
+
+Kind ok_err by allocating function  (0.4% of all cells)
+       cells   share   bytes  cumulative
+      418714    0.1%    0.0%    0.1%  backend.llvm_symbols.checkCall   <- backend.llvm_text_coverage.checkedCallWithCo 50.0%; backend.llvm_text_coverage.recheck 50.0%; backend.llvm_emit.registerL 0.0%
+      392950    0.1%    0.0%    0.1%  backend.llvm_text_coverage.scan   <- i64,i64,i64,i64,i64,i64,i64,i64,i64,i64 [nat 100.0%
+      391114    0.1%    0.0%    0.2%  backend.llvm_text_coverage.rawTokens   <- backend.llvm_text_coverage.checkedCallWithCo 53.5%; backend.llvm_text_coverage.typeWords 43.7%; backend.llvm_text_coverage.checkedNativeIndi 2.8%
+      245059    0.0%    0.0%    0.2%  types.route_key.slotAnswer   <- types.evidence_coverage.site 43.1%; types.route_key.evSiteRouteIn 19.4%; types.route_key.answerIn 15.0%
+      231146    0.0%    0.0%    0.2%  backend.llvm_symbols.checkRef   <- backend.llvm_emit.registerL 100.0%
+      214846    0.0%    0.0%    0.3%  backend.llvm_text_coverage.receiptTokens   <- backend.llvm_text_coverage.scan 100.0%
+      209315    0.0%    0.0%    0.3%  backend.llvm_text_coverage.checkedCallWithConvention   <- backend.llvm_emit.checkedDirectCall 100.0%
+      209315    0.0%    0.0%    0.3%  backend.llvm_text_coverage.recheck   <- backend.llvm_text_coverage.scan 100.0%
+       91066    0.0%    0.0%    0.3%  types.tc_occurrence.siteCellLookup   <- types.tc_occurrence.siteCellOf 100.0%
+       78502    0.0%    0.0%    0.4%  backend.llvm_text_coverage.params   <- backend.llvm_text_coverage.functionHead 100.0%
+       78502    0.0%    0.0%    0.4%  backend.llvm_text_coverage.functionHead   <- backend.llvm_text_coverage.inventory 50.2%; backend.llvm_text_coverage.useOrigin 49.8%
+       61912    0.0%    0.0%    0.4%  backend.llvm_symbols.settle   <- backend.llvm_emit.registerL 99.5%; backend.llvm_preamble.declareRuntime 0.5%
+       49797    0.0%    0.0%    0.4%  support.path..4 [lambda]   <- 1 [vectorcall] 100.0%
+       39401    0.0%    0.0%    0.4%  backend.llvm_text_coverage.admitFunction   <- backend.llvm_text_coverage.inventory 100.0%
+       33841    0.0%    0.0%    0.4%  frontend.lex_literal.literalGo   <- frontend.lex_literal.readLiteral 100.0%
+
+Constructor cells by type and constructor number  (37.2% of all cells)
+       cells   share   bytes  cumulative
+    95044741   13.6%   17.9%   13.6%  type 44090 #1, 48 bytes   <- map.balanceR 39.5%; map.balanceL 28.6%; map.singleton 14.0%
+    19189367    2.8%    2.4%   16.4%  type 55399 #1, 32 bytes   <- ir.core_walk.mapChildrenScoped 49.4%; ir.core_walk.mapChildren 12.4%; ir.core_ir.mapExprBinders 11.7%
+     8789952    1.3%    1.1%   17.7%  type 14772 #39, 32 bytes   <- frontend.ast_walk.mapChildExprs 57.3%; frontend.parser.atomRawLocated 5.6%; types.tc_mark.rewriteArgScoped 5.6%
+     8332943    1.2%    1.0%   18.9%  type 35066 #0, 32 bytes   <- backend.llvm_text_coverage.scan 92.0%; backend.llvm_text_coverage.prependChecked 5.4%; backend.llvm_text_coverage.briefTokens 2.6%
+     7081368    1.0%    0.9%   19.9%  type 55399 #2, 32 bytes   <- ir.core_walk.mapChildrenScoped 48.4%; ir.extern_lower.walkExpr 11.7%; ir.core_walk.mapChildren 11.6%
+     6810582    1.0%    0.9%   20.9%  type 51937 #0, 32 bytes   <- frontend.parse_engine.emit 13.8%; frontend.parse_engine.go$0$lb 10.2%; frontend.parse_engine.expectTok 8.8%
+     6112557    0.9%    0.4%   21.7%  type 42849 #0, 16 bytes   <- frontend.parse_engine.failP 22.5%; frontend.parse_engine.emit 15.4%; frontend.parse_engine.orElse 8.4%
+     4730300    0.7%    0.6%   22.4%  type 14772 #2, 32 bytes   <- frontend.ast_walk.mapChildExprs 58.7%; types.private_mangle.renameScoped 5.7%; frontend.ast.mapTyInExpr 5.4%
+     4384618    0.6%    0.6%   23.0%  type 44012 #0, 32 bytes   <- frontend.ast.tabKeyOf 89.8%; frontend.ast.mkIdent 7.4%; types.tc_module.go$3$lb 0.7%
+     4066771    0.6%    0.3%   23.6%  type 671 #1, 16 bytes   <- frontend.ast.identOriginOf 47.3%; frontend.ast.tabKeyOf 41.6%; frontend.ast.mkIdent 7.9%
+     3937688    0.6%    0.2%   24.2%  type 31928 #0, 16 bytes   <- frontend.ast.tabKeyOf 100.0%; types.registry.regKeyOf 0.0%; types.registry.frontend.ast.TkIdent.49 [ctoreta] 0.0%
+     3442810    0.5%    0.2%   24.7%  type 55399 #0, 16 bytes   <- ir.core_walk.mapChildrenScoped 48.9%; ir.core_walk.mapChildren 13.5%; ir.extern_lower.walkExpr 11.7%
+     3036780    0.4%    0.4%   25.1%  type 51937 #1, 32 bytes   <- frontend.parse_engine.failP 45.3%; frontend.parse_engine.expectTok 36.0%; frontend.parse_engine.orElse 10.6%
+     2614656    0.4%    0.5%   25.5%  type 37547 #0, 48 bytes   <- frontend.parse_positions.locOfSpanLines 37.1%; frontend.desugar.widenLoc 24.9%; frontend.source_sites.withSiteFile 20.8%
+     2517452    0.4%    0.2%   25.9%  type 29192 #0, 16 bytes   <- frontend.parse_engine.failP 54.6%; frontend.parser.parseAtom 23.5%; frontend.parser.parsePatAtom 11.3%
+     2087371    0.3%    0.4%   26.2%  type 55399 #9, 48 bytes   <- ir.core_walk.mapChildrenScoped 48.3%; ir.core_walk.mapChildren 12.7%; ir.extern_lower.walkExpr 12.2%
+     2055587    0.3%    0.3%   26.5%  type 29259 #0, 32 bytes   <- ir.core_walk.scopedClause 38.5%; ir.extern_lower.walkClause 15.1%; ir.core_ir.mapClauseBinders 14.6%
+     1755451    0.3%    0.2%   26.7%  type 25915 #0, 32 bytes   <- ir.core_walk.scopedArm 50.9%; ir.core_walk.mapArm 14.2%; ir.core_ir.mapArmBinders 9.3%
+     1731160    0.2%    0.8%   27.0%  type 20286 #0, 112 bytes   <- types.tc_state.envAt 48.3%; types.tc_infer.applicationRow 29.6%; types.tc_state.dynAt 6.7%
+     1640851    0.2%    0.1%   27.2%  type 51164 #0, 16 bytes   <- bytes.encodeUtf8 99.7%; crypto.sha256_fast.digest 0.3%
+     1632006    0.2%    0.1%   27.4%  type 55399 #20, 16 bytes   <- ir.core_walk.mapChildrenScoped 32.7%; ir.core_opt_simplify.step 15.2%; ir.core_opt_simplify.go$2$lb 12.1%
+     1549963    0.2%    0.2%   27.6%  type 37762 #0, 32 bytes   <- frontend.lex_scan.scanLower 42.7%; frontend.lex_scan.emit 37.5%; frontend.lex_scan.scanUpper 14.3%
+     1522341    0.2%    0.2%   27.9%  type 27787 #0, 32 bytes   <- types.registry.regKeyOfTab 82.1%; types.registry.regKeyNTab 17.9%; types.registry.regKeyOf 0.0%
+     1453848    0.2%    0.3%   28.1%  type 15121 #0, 48 bytes   <- types.tc_state.envAt 57.6%; types.tc_infer.applicationRow 17.6%; types.tc_env.extendLocalAs 8.9%
+     1445013    0.2%    0.1%   28.3%  type 14772 #1, 16 bytes   <- frontend.ast.mapTyInExpr 25.4%; frontend.resolve.unqualCtorOcc 24.0%; types.private_mangle.renameScoped 23.7%
+     1387237    0.2%    0.2%   28.5%  type 49591 #0, 32 bytes   <- types.tc_mono.rowOfMembers 55.1%; types.effect_rows.rowFlatMembers 17.3%; types.publish.zonkRow 8.5%
+     1383822    0.2%    0.1%   28.7%  type 52700 #0, 16 bytes   <- types.registry.headKeyOfCon 100.0%
+     1249263    0.2%    0.1%   28.9%  type 29784 #0, 16 bytes   <- ir.core_walk.scopedStmts 48.3%; ir.core_walk.mapStmt 13.6%; ir.core_ir.mapStmtBinders 10.5%
+     1224929    0.2%    0.2%   29.0%  type 29784 #1, 32 bytes   <- ir.core_walk.scopedStmts 48.7%; ir.core_walk.mapStmt 12.4%; ir.core_ir.mapStmtBinders 9.6%
+     1141565    0.2%    0.2%   29.2%  type 62243 #0, 48 bytes   <- ir.core_walk.mapBindClauses 40.9%; ir.extern_lower.walkBind 15.2%; ir.core_ir.mapBindBinders 14.8%

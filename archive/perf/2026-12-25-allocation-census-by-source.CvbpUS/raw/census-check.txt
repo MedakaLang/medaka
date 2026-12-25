@@ -1,0 +1,461 @@
+cells 320328627 (10.61 GB), rows 51917, rows dropped 0
+
+By kind  (100.0% of all cells)
+       cells   share   bytes  cumulative
+   110874738   34.6%   36.2%   34.6%  constructor   <-   32 bytes 39.8%;   48 bytes 29.9%;   16 bytes 26.9%
+    90172586   28.2%   27.2%   62.8%  cons   <-   32 bytes 100.0%
+    34245505   10.7%   10.3%   73.5%  tuple   <-   32 bytes 99.6%;   48 bytes 0.4%;   64 bytes 0.0%
+    33765562   10.5%    5.1%   84.0%  some   <-   16 bytes 100.0%
+    22670026    7.1%   10.4%   91.1%  atomic   <-   32 bytes 58.7%;   48 bytes 28.8%;   64 bytes 7.7%
+    21228330    6.6%    7.4%   97.7%  closure   <-   32 bytes 73.6%;   48 bytes 22.6%;   64 bytes 3.2%
+     4366353    1.4%    0.7%   99.1%  ref   <-   16 bytes 100.0%
+     1638503    0.5%    0.7%   99.6%  pap   <-   48 bytes 90.1%;   32 bytes 9.9%
+     1123753    0.4%    1.9%   99.9%  array   <- 65 to 256 27.6%;   48 bytes 22.1%;   16 bytes 17.3%
+      243271    0.1%    0.0%  100.0%  ok_err   <-   16 bytes 100.0%
+
+By size  (100.0% of all cells)
+       cells   share   bytes  cumulative
+   197628325   61.7%   59.6%   61.7%    32 bytes   <- cons 45.6%; constructor 22.3%; tuple 17.3%
+    68438317   21.4%   10.3%   83.1%    16 bytes   <- some 49.3%; constructor 43.6%; ref 6.4%
+    46326566   14.5%   21.0%   97.5%    48 bytes   <- constructor 71.5%; atomic 14.1%; closure 10.3%
+     4063849    1.3%    3.8%   98.8%  65 to 256   <- constructor 62.6%; atomic 26.3%; array 7.6%
+     3792863    1.2%    2.3%  100.0%    64 bytes   <- atomic 45.8%; constructor 32.3%; closure 17.7%
+       78707    0.0%    3.0%  100.0%  larger   <- array 62.6%; constructor 30.3%; atomic 7.2%
+
+By module of the allocating function  (100.0% of all cells)
+       cells   share   bytes  cumulative
+    36579247   11.4%   13.9%   11.4%  map   <- constructor 68.2%; some 24.3%; cons 4.0%
+    21800266    6.8%    5.0%   18.2%  frontend.ast   <- constructor 63.6%; some 16.7%; tuple 9.9%
+    19450689    6.1%    5.9%   24.3%  (static copy)   <- cons 81.6%; tuple 9.7%; constructor 5.0%
+    15548708    4.9%    4.2%   29.2%  frontend.parse_engine   <- constructor 71.8%; closure 22.8%; cons 4.9%
+    13820613    4.3%    3.5%   33.5%  frontend.parser   <- constructor 75.9%; closure 20.8%; cons 1.7%
+    12885451    4.0%    4.3%   37.5%  support.util   <- atomic 66.4%; cons 22.6%; some 10.7%
+    12444273    3.9%    3.1%   41.4%  types.tc_mono   <- constructor 26.4%; some 25.6%; cons 21.0%
+    11748743    3.7%    3.4%   45.0%  impl   <- cons 92.7%; some 5.1%; constructor 1.3%
+     9715734    3.0%    2.9%   48.1%  types.tc_env   <- tuple 31.3%; constructor 26.3%; cons 25.4%
+     9524654    3.0%    3.3%   51.0%  types.registry   <- atomic 43.3%; constructor 32.2%; cons 13.7%
+     8903953    2.8%    2.7%   53.8%  types.effect_rows   <- cons 47.4%; tuple 36.4%; constructor 11.8%
+     8888095    2.8%    2.5%   56.6%  types.tc_unify   <- constructor 47.5%; tuple 14.5%; closure 13.1%
+     8758789    2.7%    2.3%   59.3%  types.tc_solve   <- cons 49.8%; constructor 21.4%; tuple 15.3%
+     8281942    2.6%    2.3%   61.9%  list   <- cons 70.1%; tuple 17.2%; some 11.1%
+     8049929    2.5%    2.4%   64.4%  frontend.resolve   <- constructor 46.0%; cons 17.7%; closure 14.5%
+     7241417    2.3%    2.2%   66.7%  core   <- cons 55.2%; closure 39.5%; constructor 3.0%
+     6898123    2.2%    2.1%   68.8%  frontend.ast_walk   <- constructor 64.4%; cons 32.3%; closure 1.9%
+     6283931    2.0%    1.9%   70.8%  frontend.lex_layout   <- cons 68.1%; tuple 28.7%; constructor 3.3%
+     6051680    1.9%    2.1%   72.7%  types.tc_infer   <- some 31.7%; constructor 29.0%; cons 17.6%
+     4934468    1.5%    1.4%   74.2%  frontend.lex_scan   <- constructor 55.5%; cons 37.7%; tuple 6.3%
+     4861954    1.5%    1.2%   75.8%  types.tc_solve_entail   <- ref 21.6%; constructor 19.6%; some 17.7%
+     4360938    1.4%    1.4%   77.1%  types.tc_scope   <- tuple 34.2%; atomic 26.9%; cons 21.2%
+     4032760    1.3%    1.2%   78.4%  support.ordmap   <- tuple 50.0%; cons 50.0%
+     4011277    1.3%    1.1%   79.6%  string   <- some 23.2%; tuple 21.5%; constructor 21.5%
+     3831339    1.2%    1.4%   80.8%  types.repr   <- atomic 89.5%; some 9.6%; constructor 0.8%
+     3807983    1.2%    1.1%   82.0%  frontend.desugar   <- constructor 34.6%; cons 34.0%; some 15.7%
+     3461079    1.1%    1.0%   83.1%  types.tc_decls_types   <- constructor 33.5%; closure 24.7%; cons 24.7%
+     3318655    1.0%    1.1%   84.1%  frontend.exhaust   <- cons 47.6%; constructor 21.0%; closure 10.5%
+     3232297    1.0%    2.0%   85.1%  types.tc_state   <- constructor 89.2%; cons 6.6%; ref 2.8%
+     3038585    0.9%    0.9%   86.1%  types.tc_module   <- cons 40.4%; constructor 23.4%; tuple 11.6%
+
+By allocating function  (100.0% of all cells)
+       cells   share   bytes  cumulative
+    17499810    5.5%    5.3%    5.5%  map [static copy]   <- cons 83.7%; tuple 10.3%; constructor 4.6%
+     9550790    3.0%    2.0%    8.4%  frontend.ast.tabKeyOf   <- constructor 100.0%
+     8016771    2.5%    1.2%   10.9%  map.get @ core::Ord|String|19:16:core::Eq|String|   <- some 100.0%
+     7808864    2.4%    3.5%   13.4%  map.balanceR   <- constructor 100.0%
+     7491050    2.3%    2.3%   15.7%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]   <- cons 100.0%
+     7352076    2.3%    2.5%   18.0%  support.util.lenKey   <- atomic 100.0%
+     6681792    2.1%    3.0%   20.1%  map.balanceL   <- constructor 100.0%
+     5500066    1.7%    1.2%   21.8%  frontend.parse_engine.failP   <- constructor 75.0%; closure 25.0%
+     4113328    1.3%    1.9%   23.1%  map.singleton   <- constructor 100.0%
+     4019665    1.3%    1.2%   24.4%  frontend.ast_walk.mapChildExprs   <- constructor 96.8%; closure 3.2%
+     3979088    1.2%    1.1%   25.6%  types.tc_solve.walkDispatch   <- cons 50.0%; tuple 29.6%; constructor 20.4%
+     3850218    1.2%    0.6%   26.8%  frontend.ast.identOriginOf   <- some 50.0%; constructor 50.0%
+     3810698    1.2%    1.1%   28.0%  types.effect_rows.rowFlatGo   <- tuple 85.0%; cons 15.0%
+     3796516    1.2%    1.1%   29.2%  support.ordmap.unitPairs   <- tuple 50.0%; cons 50.0%
+     3427544    1.1%    1.3%   30.2%  types.repr.tupleHeadTagTc   <- atomic 100.0%
+     3418110    1.1%    1.0%   31.3%  core.revOnto$7$lb$fcfa3cc   <- cons 100.0%
+     3256611    1.0%    1.0%   32.3%  list.reverseOnto   <- cons 100.0%
+     3226966    1.0%    1.0%   33.3%  List.map [impl]   <- cons 100.0%
+     3164402    1.0%    1.4%   34.3%  map.bin   <- constructor 100.0%
+     3009968    0.9%    0.9%   35.3%  frontend.parse_engine.expectTok   <- constructor 96.2%; closure 3.8%
+     2917859    0.9%    0.9%   36.2%  types.effect_rows.rowFlat   <- cons 100.0%
+     2824287    0.9%    0.7%   37.1%  frontend.parse_engine.emit   <- constructor 66.7%; closure 33.3%
+     2718604    0.8%    1.1%   37.9%  types.registry.regKeyRender   <- atomic 100.0%
+     2653594    0.8%    0.8%   38.7%  frontend.lex_layout.layoutWith   <- cons 92.4%; constructor 7.6%
+     2606868    0.8%    0.7%   39.6%  frontend.ast.mapTyInExpr   <- constructor 50.0%; tuple 50.0%
+     2554734    0.8%    0.5%   40.3%  types.tc_unify.freshVar   <- constructor 66.7%; ref 33.3%
+     2511070    0.8%    1.1%   41.1%  map.buildRange   <- constructor 100.0%
+     2510436    0.8%    1.6%   41.9%  types.tc_state.envAt   <- constructor 100.0%
+     2500556    0.8%    0.8%   42.7%  types.registry.regKeyOfTab   <- constructor 50.0%; cons 50.0%
+     2459181    0.8%    0.7%   43.5%  types.tc_env.funDefs   <- tuple 66.7%; cons 33.3%
+
+By the innermost function that is not library code  (100.0% of all cells)
+       cells   share   bytes  cumulative
+     9550790    3.0%    2.0%    3.0%  frontend.ast.tabKeyOf   <- constructor in frontend.ast.tabKeyOf 100.0%
+     6116913    1.9%    2.3%    4.9%  types.registry.identKey   <- atomic in support.util.lenKey 88.9%; atomic in types.registry.identKey 11.1%
+     5500066    1.7%    1.2%    6.6%  frontend.parse_engine.failP   <- constructor in frontend.parse_engine.failP 75.0%; closure in frontend.parse_engine.failP 25.0%
+     4574227    1.4%    1.4%    8.0%  frontend.ast_walk.mapChildExprs   <- constructor in frontend.ast_walk.mapChildExprs 85.0%; cons in List.map [impl] 12.1%; closure in frontend.ast_walk.mapChildExprs 2.9%
+     4238311    1.3%    1.3%    9.4%  types.effect_rows.rowFlatGo   <- tuple in types.effect_rows.rowFlatGo 76.4%; cons in types.effect_rows.rowFlatGo 13.5%; cons in list.reverseOnto 10.1%
+     4077906    1.3%    1.5%   10.6%  types.registry.regKeyRender   <- atomic in types.registry.regKeyRender 66.7%; atomic in support.util.lenKey 33.3%
+     3979088    1.2%    1.1%   11.9%  types.tc_solve.walkDispatch   <- cons in types.tc_solve.walkDispatch 50.0%; tuple in types.tc_solve.walkDispatch 29.6%; constructor in types.tc_solve.walkDispatch 20.4%
+     3850218    1.2%    0.6%   13.1%  frontend.ast.identOriginOf   <- some in frontend.ast.identOriginOf 50.0%; constructor in frontend.ast.identOriginOf 50.0%
+     3427544    1.1%    1.3%   14.1%  types.repr.tupleHeadTagTc   <- atomic in types.repr.tupleHeadTagTc 100.0%
+     3310386    1.0%    1.0%   15.2%  types.invocation_basis.recordInvocationView   <- cons in core.revOnto$7$lb$fcfa3cc 50.1%; cons in map [static copy] 25.1%; closure in core.collect$6$lb$38bf34c 24.8%
+     3009968    0.9%    0.9%   16.1%  frontend.parse_engine.expectTok   <- constructor in frontend.parse_engine.expectTok 96.2%; closure in frontend.parse_engine.expectTok 3.8%
+     2917859    0.9%    0.9%   17.0%  types.effect_rows.rowFlat   <- cons in types.effect_rows.rowFlat 100.0%
+     2905584    0.9%    0.6%   17.9%  types.tc_solve.collectByParamGo   <- cons in types.tc_solve.collectByParamGo 33.3%; some in support.util.lookupAssoc 33.3%; some in types.tc_solve.collectByParamGo 33.3%
+     2898459    0.9%    0.9%   18.8%  types.tc_scope.methodScopeHere   <- tuple in types.tc_scope.methodScopeHere 32.4%; some in types.tc_scope.methodScopeHere 16.2%; constructor in map.balanceR 16.1%
+     2824287    0.9%    0.7%   19.7%  frontend.parse_engine.emit   <- constructor in frontend.parse_engine.emit 66.7%; closure in frontend.parse_engine.emit 33.3%
+     2653594    0.8%    0.8%   20.6%  frontend.lex_layout.layoutWith   <- cons in frontend.lex_layout.layoutWith 92.4%; constructor in frontend.lex_layout.layoutWith 7.6%
+     2606868    0.8%    0.7%   21.4%  frontend.ast.mapTyInExpr   <- constructor in frontend.ast.mapTyInExpr 50.0%; tuple in frontend.ast.mapTyInExpr 50.0%
+     2554734    0.8%    0.5%   22.2%  types.tc_unify.freshVar   <- constructor in types.tc_unify.freshVar 66.7%; ref in types.tc_unify.freshVar 33.3%
+     2510436    0.8%    1.6%   22.9%  types.tc_state.envAt   <- constructor in types.tc_state.envAt 100.0%
+     2500556    0.8%    0.8%   23.7%  types.registry.regKeyOfTab   <- constructor in types.registry.regKeyOfTab 50.0%; cons in types.registry.regKeyOfTab 50.0%
+     2459181    0.8%    0.7%   24.5%  types.tc_env.funDefs   <- tuple in types.tc_env.funDefs 66.7%; cons in types.tc_env.funDefs 33.3%
+     2270723    0.7%    1.0%   25.2%  types.tc_env.extendLocalAs   <- constructor in map.balanceR 33.0%; constructor in map.balanceL 28.6%; constructor in map.singleton 11.2%
+     2230803    0.7%    0.7%   25.9%  types.tc_mono.tyAppSpineOnto   <- tuple in types.tc_mono.tyAppSpineOnto 60.7%; cons in types.tc_mono.tyAppSpineOnto 39.3%
+     2190566    0.7%    0.7%   26.6%  frontend.ast_walk.childExprs   <- cons in frontend.ast_walk.childExprs 95.1%; cons in impl.636f72653a3a5468656e61626c657c4c697 4.3%; cons in map [static copy] 0.5%
+     2186928    0.7%    0.5%   27.3%  frontend.name_scope.initialNs   <- constructor in string.startCursor 16.7%; some in string.codepointAt 16.7%; constructor in string.nextChar 16.7%
+     2082373    0.7%    0.7%   27.9%  types.tc_module.checkBodyImpl   <- cons in types.tc_module.checkBodyImpl 14.0%; constructor in map.buildRange 13.2%; cons in map [static copy] 9.7%
+     1996721    0.6%    0.5%   28.5%  types.tc_groups.freeEVars   <- cons in types.tc_groups.freeEVars 43.7%; constructor in types.tc_groups.freeEVars 29.9%; cons in impl.636f72653a3a5468656e61626c657c4c697 16.1%
+     1840794    0.6%    0.6%   29.1%  frontend.lex_scan.scan   <- cons in frontend.lex_scan.scan 100.0%
+     1835888    0.6%    0.4%   29.7%  types.tc_solve.occurrenceDispatchMonos   <- cons in types.tc_solve.occurrenceDispatchMonos 55.0%; constructor in types.tc_solve.occurrenceDispatchMonos 45.0%
+     1835396    0.6%    0.6%   30.3%  types.effect_authority.collect   <- cons in types.effect_authority.collect 34.2%; constructor in types.effect_authority.collect 34.0%; tuple in types.effect_authority.collect 30.7%
+     1811218    0.6%    0.5%   30.8%  frontend.parse_engine.go$0$lb   <- constructor in frontend.parse_engine.go$0$lb 38.4%; cons in list.reverseOnto 30.8%; cons in frontend.parse_engine.go$0$lb 30.8%
+     1801818    0.6%    0.5%   31.4%  frontend.lex_layout..8 [lambda]   <- tuple in frontend.lex_layout..8 [lambda] 100.0%
+     1798270    0.6%    0.5%   32.0%  frontend.lexer.go$1$lb   <- tuple in frontend.lexer.go$1$lb 100.0%
+     1798270    0.6%    0.5%   32.5%  frontend.lex_layout.filterWith   <- cons in frontend.lex_layout.filterWith 100.0%
+     1795456    0.6%    0.8%   33.1%  frontend.lex_literal.copyCharRange   <- array in frontend.lex_literal.copyCharRange 50.0%; atomic in frontend.lex_literal.copyCharRange 50.0%
+     1697964    0.5%    0.5%   33.6%  types.tc_scope.importedIfaceRows   <- cons in map [static copy] 91.5%; cons in core.revOnto$7$lb$fcfa3cc 3.2%; cons in types.tc_scope.importedIfaceRows 3.2%
+     1642288    0.5%    0.5%   34.1%  types.registry.spPayloads   <- tuple in map.entriesOnto 50.0%; cons in map.entriesOnto 50.0%
+     1529078    0.5%    0.8%   34.6%  types.tc_infer.applicationRow   <- constructor in types.tc_infer.applicationRow 50.3%; some in types.tc_infer.applicationRow 32.9%; tuple in types.tc_infer.applicationRow 16.8%
+     1483114    0.5%    0.6%   35.1%  frontend.exhaust.buildOracleOver   <- cons in frontend.exhaust.buildOracleOver 19.4%; constructor in map.balanceL 12.4%; cons in core.revOnto$7$lb$fcfa3cc 10.7%
+     1475580    0.5%    0.7%   35.5%  3 [tailapply]   <- pap in 3 [tailapply] 100.0%
+     1439505    0.4%    0.5%   36.0%  frontend.resolve.buildEnvMM   <- tuple in support.ordmap.unitPairs 21.2%; cons in support.ordmap.unitPairs 21.2%; constructor in map.buildRange 15.2%
+     1406083    0.4%    0.7%   36.4%  types.registry.tabKeys   <- cons in map [static copy] 51.7%; atomic in types.registry.tabKeys 48.3%
+     1378268    0.4%    0.2%   36.8%  types.registry.headKeyOfCon   <- constructor in types.registry.headKeyOfCon 100.0%
+     1367996    0.4%    0.4%   37.3%  types.tc_mono.matchTyMonos   <- cons in list.zip 25.0%; tuple in list.zip 25.0%; ref in types.tc_mono.matchTyMonos 25.0%
+     1361406    0.4%    0.4%   37.7%  types.tc_mark.rewriteArgScoped   <- constructor in types.tc_mark.rewriteArgScoped 70.7%; some in map.get @ core::Ord|String|19:16:core::E 15.0%; closure in types.tc_mark.rewriteArgScoped 8.2%
+     1352594    0.4%    0.4%   38.1%  frontend.parse_engine.orElse   <- constructor in frontend.parse_engine.orElse 61.9%; closure in frontend.parse_engine.orElse 38.1%
+     1336243    0.4%    0.4%   38.5%  frontend.resolve.stampExpr   <- constructor in frontend.resolve.stampExpr 92.7%; cons in List.map [impl] 4.8%; closure in frontend.resolve.stampExpr 2.5%
+     1329405    0.4%    0.4%   38.9%  frontend.desugar.outerLocs   <- cons in frontend.desugar.outerLocs 84.2%; closure in frontend.desugar.outerLocs 7.9%; ref in frontend.desugar.outerLocs 7.9%
+     1301730    0.4%    0.2%   39.3%  types.tc_env.lookupVar   <- some in types.tc_env.lookupVar 50.0%; some in map.get @ core::Ord|String|19:16:core::E 50.0%
+     1256421    0.4%    0.3%   39.7%  types.tc_mono.go$11$lb$8a4e6d   <- some in types.tc_mono.go$11$lb$8a4e6d 39.6%; cons in types.tc_mono.go$11$lb$8a4e6d 37.0%; constructor in types.tc_mono.go$11$lb$8a4e6d 13.6%
+     1251541    0.4%    0.6%   40.1%  types.tc_env.extendBindings   <- constructor in map.balanceR 31.2%; constructor in map.balanceL 26.4%; constructor in map.buildRange 22.9%
+     1238988    0.4%    0.2%   40.5%  types.tc_solve_entail.newWalkMemo   <- ref in types.tc_solve_entail.newWalkMemo 83.3%; constructor in types.tc_solve_entail.newWalkMemo 16.7%
+     1171921    0.4%    0.5%   40.9%  types.tc_scope.memberSuffix   <- atomic in types.tc_scope.memberSuffix 100.0%
+     1171498    0.4%    0.4%   41.2%  frontend.exhaust.buildOracle   <- cons in map [static copy] 43.6%; cons in core.revOnto$7$lb$fcfa3cc 17.3%; cons in frontend.exhaust.buildOracle 8.7%
+     1159348    0.4%    0.5%   41.6%  types.registry.spInsert   <- constructor in map.balanceR 36.2%; constructor in map.balanceL 36.2%; constructor in map.insert @ core::Ord|String|19:16:core 6.1%
+     1142868    0.4%    0.4%   42.0%  types.tc_module.processSCC   <- constructor in types.tc_module.processSCC 21.7%; cons in map [static copy] 15.0%; cons in types.tc_module.processSCC 12.4%
+     1113775    0.3%    0.4%   42.3%  types.tc_module.processTopGroups   <- constructor in map.balanceR 27.1%; constructor in map.balanceL 27.1%; some in map.get @ core::Ord|String|19:16:core::E 12.3%
+     1097129    0.3%    0.3%   42.7%  types.tc_decls.buildAliasGraphEntry   <- cons in support.util.dedupScanned 35.8%; cons in map [static copy] 29.9%; cons in impl.636f72653a3a5468656e61626c657c4c697 17.6%
+     1085830    0.3%    0.5%   43.0%  frontend.resolve.indexOwners   <- constructor in map.balanceR 34.1%; constructor in map.balanceL 34.0%; constructor in map.bin 13.5%
+     1047928    0.3%    0.3%   43.3%  types.tc_mono.matchStep   <- constructor in types.tc_mono.matchStep 34.5%; tuple in types.tc_mono.matchStep 32.4%; cons in types.tc_mono.matchStep 32.4%
+
+Library allocations by function and caller  (33.1% of all cells)
+       cells   share   bytes  cumulative
+     5491368    1.7%    2.5%    1.7%  map.balanceR  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+     5437256    1.7%    1.9%    3.4%  support.util.lenKey  <-  types.registry.identKey   <- atomic 100.0%
+     4776814    1.5%    2.2%    4.9%  map.balanceL  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+     3835917    1.2%    1.2%    6.1%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  core.collect$6$lb   <- cons 100.0%
+     3796516    1.2%    1.1%    7.3%  support.ordmap.unitPairs  <-  support.ordmap.omFromNames   <- tuple 50.0%; cons 50.0%
+     2458049    0.8%    1.1%    8.1%  map.buildRange  <-  map.buildRange   <- constructor 100.0%
+     2308149    0.7%    1.0%    8.8%  map.singleton  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+     1666286    0.5%    0.5%    9.3%  map.entriesOnto  <-  map.entriesOnto   <- tuple 50.0%; cons 50.0%
+     1554840    0.5%    0.5%    9.8%  map [static copy]  <-  core.collect$6$lb$ac26757   <- cons 100.0%
+     1359302    0.4%    0.4%   10.2%  support.util.lenKey  <-  types.registry.regKeyRender   <- atomic 100.0%
+     1093464    0.3%    0.3%   10.5%  string.nextChar  <-  frontend.name_scope.initialNs   <- constructor 33.3%; tuple 33.3%; some 33.3%
+      974336    0.3%    0.1%   10.8%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  types.registry.spCandsOf   <- some 100.0%
+      968528    0.3%    0.1%   11.2%  support.util.lookupAssoc  <-  types.tc_solve.collectByParamGo   <- some 100.0%
+      876623    0.3%    0.4%   11.4%  map.bin  <-  map.insert @ core::Ord|String|19:16:core::Eq|String|   <- constructor 100.0%
+      860694    0.3%    0.2%   11.7%  string.codepointAt  <-  string.nextChar   <- tuple 50.0%; some 50.0%
+      829596    0.3%    0.3%   12.0%  map [static copy]  <-  core.collect$6$lb$38bf34c   <- cons 100.0%
+      829596    0.3%    0.3%   12.2%  core.revOnto$7$lb$fcfa3cc  <-  types.invocation_basis.recordInvocationView   <- cons 100.0%
+      829596    0.3%    0.3%   12.5%  core.revOnto$7$lb$fcfa3cc  <-  core.collect$6$lb$38bf34c   <- cons 100.0%
+      821144    0.3%    0.2%   12.7%  core.collect$6$lb$38bf34c  <-  andThen [static copy]   <- closure 100.0%
+      733452    0.2%    0.2%   13.0%  list.zip  <-  types.tc_mono.tySubsumesV   <- cons 50.0%; tuple 50.0%
+      726432    0.2%    0.2%   13.2%  map [static copy]  <-  types.registry.tabKeys   <- cons 100.0%
+      684962    0.2%    0.2%   13.4%  list.zip  <-  types.tc_mono.matchTyMonos   <- cons 50.0%; tuple 50.0%
+      650865    0.2%    0.1%   13.6%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  types.tc_env.lookupVar   <- some 100.0%
+      610609    0.2%    0.1%   13.8%  list.lookup @ core::Eq|frontend.ast.Ns|  <-  frontend.name_scope.spaceRow   <- some 100.0%
+      591132    0.2%    0.2%   14.0%  map [static copy]  <-  types.effect_values.joinApplications   <- cons 66.5%; tuple 33.5%
+      557837    0.2%    0.2%   14.1%  list.reverseOnto  <-  frontend.parse_engine.go$0$lb   <- cons 100.0%
+      554562    0.2%    0.2%   14.3%  List.map [impl]  <-  frontend.ast_walk.mapChildExprs   <- cons 100.0%
+      544680    0.2%    0.2%   14.5%  string.go$16$lb$inl7  <-  frontend.name_scope.qualifiedBrought   <- cons 53.7%; atomic 46.3%
+      534287    0.2%    0.1%   14.7%  map [static copy]  <-  map [static copy]   <- cons 54.7%; tuple 30.1%; some 15.1%
+      524913    0.2%    0.2%   14.8%  map [static copy]  <-  frontend.resolve.realImport   <- cons 52.7%; tuple 35.7%; constructor 11.5%
+
+Library allocations by function and owner  (33.1% of all cells)
+       cells   share   bytes  cumulative
+     5437256    1.7%    1.9%    1.7%  support.util.lenKey  <-  types.registry.identKey   <- atomic 100.0%
+     1659192    0.5%    0.5%    2.2%  core.revOnto$7$lb$fcfa3cc  <-  types.invocation_basis.recordInvocationView   <- cons 100.0%
+     1642288    0.5%    0.5%    2.7%  map.entriesOnto  <-  types.registry.spPayloads   <- tuple 50.0%; cons 50.0%
+     1554450    0.5%    0.5%    3.2%  map [static copy]  <-  types.tc_scope.importedIfaceRows   <- cons 100.0%
+     1359302    0.4%    0.4%    3.6%  support.util.lenKey  <-  types.registry.regKeyRender   <- atomic 100.0%
+     1093464    0.3%    0.3%    4.0%  string.nextChar  <-  frontend.name_scope.initialNs   <- constructor 33.3%; tuple 33.3%; some 33.3%
+      974336    0.3%    0.1%    4.3%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  types.registry.spCandsOf   <- some 100.0%
+      968528    0.3%    0.1%    4.6%  support.util.lookupAssoc  <-  types.tc_solve.collectByParamGo   <- some 100.0%
+      829596    0.3%    0.3%    4.8%  map [static copy]  <-  types.invocation_basis.recordInvocationView   <- cons 100.0%
+      821144    0.3%    0.2%    5.1%  core.collect$6$lb$38bf34c  <-  types.invocation_basis.recordInvocationView   <- closure 100.0%
+      749552    0.2%    0.3%    5.3%  map.balanceR  <-  types.tc_env.extendLocalAs   <- constructor 100.0%
+      733452    0.2%    0.2%    5.6%  list.zip  <-  types.tc_mono.tySubsumesV   <- cons 50.0%; tuple 50.0%
+      728976    0.2%    0.2%    5.8%  string.codepointAt  <-  frontend.name_scope.initialNs   <- some 50.0%; tuple 50.0%
+      726432    0.2%    0.2%    6.0%  map [static copy]  <-  types.registry.tabKeys   <- cons 100.0%
+      684962    0.2%    0.2%    6.2%  list.zip  <-  types.tc_mono.matchTyMonos   <- cons 50.0%; tuple 50.0%
+      650865    0.2%    0.1%    6.4%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  types.tc_env.lookupVar   <- some 100.0%
+      649591    0.2%    0.3%    6.6%  map.balanceL  <-  types.tc_env.extendLocalAs   <- constructor 100.0%
+      611718    0.2%    0.2%    6.8%  support.ordmap.unitPairs  <-  frontend.resolve.buildEnvMM   <- tuple 50.0%; cons 50.0%
+      610609    0.2%    0.1%    7.0%  list.lookup @ core::Eq|frontend.ast.Ns|  <-  frontend.name_scope.spaceRow   <- some 100.0%
+      601598    0.2%    0.2%    7.2%  map [static copy]  <-  frontend.exhaust.buildOracle   <- cons 85.0%; tuple 15.0%
+      591132    0.2%    0.2%    7.4%  map [static copy]  <-  types.effect_values.joinApplications   <- cons 66.5%; tuple 33.5%
+      557837    0.2%    0.2%    7.6%  list.reverseOnto  <-  frontend.parse_engine.go$0$lb   <- cons 100.0%
+      554562    0.2%    0.2%    7.7%  List.map [impl]  <-  frontend.ast_walk.mapChildExprs   <- cons 100.0%
+      552952    0.2%    0.2%    7.9%  map [static copy]  <-  frontend.exhaust.withSpellings   <- cons 92.0%; tuple 8.0%
+      544680    0.2%    0.2%    8.1%  string.go$16$lb$inl7  <-  frontend.name_scope.qualifiedBrought   <- cons 53.7%; atomic 46.3%
+      539315    0.2%    0.2%    8.3%  map [static copy]  <-  types.tc_scope.seedExplicitOverWild   <- tuple 43.3%; cons 41.8%; some 14.9%
+      524913    0.2%    0.2%    8.4%  map [static copy]  <-  frontend.resolve.realImport   <- cons 52.7%; tuple 35.7%; constructor 11.5%
+      497905    0.2%    0.1%    8.6%  map.get @ core::Ord|types.registry.RegKey|34:31:co  <-  types.registry.mregLookupK   <- some 100.0%
+      468920    0.1%    0.1%    8.7%  map [static copy]  <-  frontend.exhaust.checkGuardExhaustivenessWith   <- cons 94.9%; tuple 5.1%
+      465915    0.1%    0.2%    8.9%  map.balanceR  <-  types.tc_scope.methodScopeHere   <- constructor 100.0%
+      437058    0.1%    0.1%    9.0%  list.go$6$lb$a74758e  <-  types.tc_decls_variance.polarityDependencyOrder   <- cons 50.0%; tuple 50.0%
+      427613    0.1%    0.2%    9.1%  map.singleton  <-  types.effect_rows.markUnbound   <- constructor 100.0%
+      427613    0.1%    0.1%    9.3%  list.reverseOnto  <-  types.effect_rows.rowFlatGo   <- cons 100.0%
+      420084    0.1%    0.2%    9.4%  map.balanceR  <-  types.registry.spInsert   <- constructor 100.0%
+      419770    0.1%    0.2%    9.5%  map.balanceL  <-  types.registry.spInsert   <- constructor 100.0%
+      401934    0.1%    0.1%    9.7%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  frontend.visibility.pathBoundNames   <- cons 100.0%
+      395257    0.1%    0.2%    9.8%  map.balanceL  <-  types.tc_scope.methodScopeHere   <- constructor 100.0%
+      392230    0.1%    0.1%    9.9%  support.util.dedupScanned  <-  types.tc_decls.buildAliasGraphEntry   <- cons 100.0%
+      390993    0.1%    0.2%   10.0%  map.balanceR  <-  types.tc_env.extendBindings   <- constructor 100.0%
+      374248    0.1%    0.1%   10.1%  support.util.lenKey  <-  types.registry.tabKeyRender   <- atomic 100.0%
+      370706    0.1%    0.2%   10.3%  map.balanceR  <-  frontend.resolve.indexOwners   <- constructor 100.0%
+      370640    0.1%    0.1%   10.4%  map [static copy]  <-  types.effect_domain.dantichain   <- cons 100.0%
+      370492    0.1%    0.1%   10.5%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  types.tc_groups.depsOf   <- cons 100.0%
+      368759    0.1%    0.2%   10.6%  map.balanceL  <-  frontend.resolve.indexOwners   <- constructor 100.0%
+      364488    0.1%    0.1%   10.7%  string.startCursor  <-  frontend.name_scope.initialNs   <- constructor 100.0%
+      363103    0.1%    0.1%   10.8%  map [static copy]  <-  frontend.desugar.desugarIn   <- cons 100.0%
+      361968    0.1%    0.1%   10.9%  support.ordmap.unitPairs  <-  types.tc_module.checkBodyImpl   <- tuple 50.0%; cons 50.0%
+      359618    0.1%    0.1%   11.1%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  types.tc_groups.clauseRefsUnder   <- cons 100.0%
+      357615    0.1%    0.1%   11.2%  filter [static copy]  <-  frontend.name_scope.bringNew   <- closure 50.4%; cons 49.6%
+      354790    0.1%    0.1%   11.3%  map [static copy]  <-  frontend.name_scope.bringNew   <- cons 50.0%; constructor 50.0%
+      352200    0.1%    0.1%   11.4%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]  <-  types.tc_module.moduleRefNameSet   <- cons 100.0%
+      348538    0.1%    0.1%   11.5%  support.source_index.go$1$lb  <-  frontend.parser.parseLexed   <- cons 100.0%
+      346383    0.1%    0.1%   11.6%  list.somes  <-  types.tc_infer.recordOccurrenceFileBound   <- cons 100.0%
+      345435    0.1%    0.1%   11.7%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  types.tc_scope.methodScopeHere   <- some 100.0%
+      338138    0.1%    0.1%   11.8%  map [static copy]  <-  types.runtime_types.addBinderRows   <- tuple 50.0%; cons 50.0%
+      329918    0.1%    0.1%   11.9%  map.balanceL  <-  types.tc_env.extendBindings   <- constructor 100.0%
+      328608    0.1%    0.1%   12.0%  core.revOnto$7$lb$fcfa3cc  <-  types.tc_module.membersSpanLoc   <- cons 100.0%
+      327689    0.1%    0.1%   12.1%  map [static copy]  <-  types.tc_decls.buildAliasGraphEntry   <- cons 100.0%
+      326132    0.1%    0.1%   12.2%  support.ordmap.unitPairs  <-  types.tc_module.reportAmbiguousImports   <- cons 50.0%; tuple 50.0%
+      322346    0.1%    0.0%   12.3%  map.get @ core::Ord|String|19:16:core::Eq|String|  <-  types.tc_env.bindingDeclared   <- some 100.0%
+
+Kind cons by allocating function  (28.2% of all cells)
+       cells   share   bytes  cumulative
+    14654106    4.6%    4.4%    4.6%  map [static copy]   <- core.collect$6$lb$ac26757 10.6%; core.collect$6$lb$38bf34c 5.7%; types.registry.tabKeys 5.0%
+     7491050    2.3%    2.3%    6.9%  impl.636f72653a3a5468656e61626c657c4c6973747c.616e645468656e..0 [lambda]   <- core.collect$6$lb 51.2%; frontend.visibility.pathBoundNames 2.7%; types.tc_groups.clauseRefsUnder 2.4%
+     3418110    1.1%    1.0%    8.0%  core.revOnto$7$lb$fcfa3cc   <- types.invocation_basis.recordInvocationView 24.3%; core.collect$6$lb$38bf34c 24.3%; core.collect$6$lb$4429846 7.2%
+     3256611    1.0%    1.0%    9.0%  list.reverseOnto   <- frontend.parse_engine.go$0$lb 17.1%; types.effect_rows.rowFlatGo 13.1%; frontend.exhaust.oracleMap 5.7%
+     3226966    1.0%    1.0%   10.0%  List.map [impl]   <- frontend.ast_walk.mapChildExprs 17.2%; types.tc_module.checkBodyImpl 6.2%; frontend.exhaust.desugarPat 5.5%
+     2917859    0.9%    0.9%   10.9%  types.effect_rows.rowFlat   <- types.tc_mono.substRow 25.9%; types.tc_mono.authRowCells 13.3%; types.effect_solver.relationProven 13.1%
+     2453050    0.8%    0.7%   11.7%  frontend.lex_layout.layoutWith   <- frontend.lex_layout.applyLayoutRanges 100.0%
+     2082995    0.7%    0.6%   12.3%  frontend.ast_walk.childExprs   <- frontend.import_qualifier.exprHeads 50.7%; frontend.resolved_check.go$6$lb 32.8%; frontend.desugar.hasPreludeRef 9.1%
+     1989544    0.6%    0.6%   13.0%  types.tc_solve.walkDispatch   <- types.tc_solve.walkDispatch 57.3%; types.tc_solve.occurrenceDispatchMonos 37.1%; types.tc_solve_check.dispatchMonosOf 5.5%
+     1898258    0.6%    0.6%   13.5%  support.ordmap.unitPairs   <- support.ordmap.omFromNames 100.0%
+     1840794    0.6%    0.6%   14.1%  frontend.lex_scan.scan   <- frontend.lex_scan.scanRawChars 100.0%
+     1798270    0.6%    0.5%   14.7%  frontend.lex_layout.filterWith   <- frontend.lexer.lexSource 100.0%
+     1789248    0.6%    0.5%   15.2%  support.util.filterList [static copy]   <- types.tc_decls_variance.seedParamPolarityFix 8.6%; types.tc_global.checkSuperImpls 8.4%; types.tc_elab.selfDeclArities 8.1%
+     1250278    0.4%    0.4%   15.6%  types.registry.regKeyOfTab   <- types.tc_decls.aliasNode 42.9%; types.tc_env.ieHeadRows 31.0%; types.tc_env.superLookup 13.8%
+     1119503    0.3%    0.3%   16.0%  frontend.desugar.outerLocs   <- frontend.desugar.outerLocs 46.6%; frontend.desugar.exprSpanLoc 42.8%; frontend.desugar..102 [lambda] 10.5%
+
+Kind constructor by allocating function  (34.6% of all cells)
+       cells   share   bytes  cumulative
+     9550790    3.0%    2.0%    3.0%  frontend.ast.tabKeyOf   <- types.registry.headKeyOfCon 35.1%; types.tc_decls_types.typeHeadsOf 8.4%; types.tc_unify.builtinSlotPolarities 7.5%
+     7808864    2.4%    3.5%    5.4%  map.balanceR   <- map.insert @ core::Ord|String|19:16:core::Eq 70.3%; map.insert @ core::Ord|Int|16:13:core::Eq|In 6.3%; fold [static copy] 2.9%
+     6681792    2.1%    3.0%    7.5%  map.balanceL   <- map.insert @ core::Ord|String|19:16:core::Eq 71.5%; map.insert @ core::Ord|Int|16:13:core::Eq|In 4.3%; fold [static copy] 2.9%
+     4124992    1.3%    0.8%    8.8%  frontend.parse_engine.failP   <- frontend.parse_engine.orElse 29.5%; frontend.parser.parseAspatAtRaw 19.6%; frontend.parse_engine.withDepth 10.9%
+     4113328    1.3%    1.9%   10.1%  map.singleton   <- map.insert @ core::Ord|String|19:16:core::Eq 56.1%; types.effect_rows.markUnbound 10.0%; map.insert @ core::Ord|Int|16:13:core::Eq|In 4.7%
+     3889276    1.2%    1.2%   11.3%  frontend.ast_walk.mapChildExprs   <- frontend.desugar..17 [lambda] 35.8%; frontend.desugar.lowerSugar 21.8%; frontend.desugar..182 [lambda] 21.4%
+     3164402    1.0%    1.4%   12.3%  map.bin   <- map.insert @ core::Ord|String|19:16:core::Eq 27.7%; map.doubleR 15.6%; map.doubleL 15.0%
+     2895360    0.9%    0.9%   13.2%  frontend.parse_engine.expectTok   <- frontend.parser.parseAspatAtRaw 22.2%; frontend.parser..317 [lambda] 10.3%; frontend.parse_engine.sepThen 9.7%
+     2511070    0.8%    1.1%   14.0%  map.buildRange   <- map.buildRange 97.9%; support.ordmap.omFromNames 1.6%; support.ordmap.omFromPairs 0.5%
+     2510436    0.8%    1.6%   14.8%  types.tc_state.envAt   <- types.tc_infer.infer 53.9%; types.tc_infer.inferApp 29.5%; types.tc_infer.inferBinopE 3.6%
+     1925109    0.6%    0.3%   15.4%  frontend.ast.identOriginOf   <- frontend.ast.tyConIdsConflict 97.7%; types.tc_env.methodRowCanCarry 2.3%
+     1882858    0.6%    0.4%   15.9%  frontend.parse_engine.emit   <- frontend.parser.parseAspatAtRaw 34.1%; frontend.parser.atomRawLocated 19.6%; frontend.parser.parseAtomRaw 19.3%
+     1703156    0.5%    0.4%   16.5%  types.tc_unify.freshVar   <- types.tc_infer.inferApp 30.1%; types.tc_pat.inferPatNode 17.5%; types.tc_unify.freshSubst 13.7%
+     1378268    0.4%    0.2%   16.9%  types.registry.headKeyOfCon   <- types.tc_mono.headTyconMono 74.8%; types.tc_mono.headTyconTy 17.5%; types.tc_solve_entail.entail 6.4%
+     1303434    0.4%    0.3%   17.3%  frontend.ast.mapTyInExpr   <- frontend.ast.mapTyInExpr 89.6%; frontend.ast.mapTyInDecl 3.2%; frontend.ast.mapExprsB 2.6%
+
+Kind tuple by allocating function  (10.7% of all cells)
+       cells   share   bytes  cumulative
+     3238572    1.0%    1.0%    1.0%  types.effect_rows.rowFlatGo   <- types.tc_mono.substRow 23.3%; types.tc_mono.authRowCells 12.0%; types.effect_solver.relationProven 11.8%
+     1898258    0.6%    0.6%    1.6%  support.ordmap.unitPairs   <- support.ordmap.omFromNames 100.0%
+     1806985    0.6%    0.6%    2.2%  map [static copy]   <- types.effect_values.joinApplications 11.0%; frontend.resolve.realImport 10.4%; types.runtime_types.addBinderRows 9.4%
+     1801818    0.6%    0.5%    2.7%  frontend.lex_layout..8 [lambda]   <- frontend.lex_layout.layoutWith 100.0%
+     1798270    0.6%    0.5%    3.3%  frontend.lexer.go$1$lb   <- frontend.lexer.lexSource 100.0%
+     1639454    0.5%    0.5%    3.8%  types.tc_env.funDefs   <- types.tc_env.funDefs 99.0%; types.tc_env.declTopFnNames 0.9%; types.tc_module.checkBodyImpl 0.1%
+     1353356    0.4%    0.4%    4.2%  types.tc_mono.tyAppSpineOnto   <- types.tc_unify.authSlotNamesIn 18.6%; types.tc_decls_types.aliasScopeE 16.8%; types.tc_env.kindUses 15.3%
+     1303434    0.4%    0.4%    4.6%  frontend.ast.mapTyInExpr   <- frontend.ast.mapTyInExpr 89.6%; frontend.ast.mapTyInDecl 3.2%; frontend.ast.mapExprsB 2.6%
+     1178464    0.4%    0.4%    5.0%  types.tc_solve.walkDispatch   <- types.tc_solve.walkDispatch 48.2%; types.tc_solve.occurrenceDispatchMonos 45.3%; types.tc_solve_check.dispatchMonosOf 6.5%
+     1015338    0.3%    0.3%    5.3%  list.zip   <- types.tc_mono.tySubsumesV 36.1%; types.tc_mono.matchTyMonos 33.7%; types.tc_mono.cohOverlap 8.5%
+      937714    0.3%    0.3%    5.6%  types.tc_scope.methodScopeHere   <- types.tc_scope.methodEntryHere 74.3%; types.tc_scope.methodAdmittedHere 25.7%
+      839327    0.3%    0.3%    5.9%  map.entriesOnto   <- map.entriesOnto 99.3%; types.registry.spPayloads 0.5%; types.tc_types.funSlotTableAfterModule 0.2%
+      755437    0.2%    0.2%    6.1%  types.typecheck.containsPair   <- map [static copy] 100.0%
+      562589    0.2%    0.2%    6.3%  types.effect_authority.collect   <- types.effect_authority.authNorm 63.9%; types.effect_authority.varsInto 36.1%
+      512385    0.2%    0.2%    6.4%  types.tc_unify.flowSides   <- types.tc_unify.bindFrom 82.3%; types.tc_unify.unifySourceDomains 17.7%
+
+Kind some by allocating function  (10.5% of all cells)
+       cells   share   bytes  cumulative
+     8016771    2.5%    1.2%    2.5%  map.get @ core::Ord|String|19:16:core::Eq|String|   <- types.registry.spCandsOf 12.2%; types.tc_env.lookupVar 8.1%; types.tc_scope.methodScopeHere 4.3%
+     1925109    0.6%    0.3%    3.1%  frontend.ast.identOriginOf   <- frontend.ast.tyConIdsConflict 97.7%; types.tc_env.methodRowCanCarry 2.3%
+     1348599    0.4%    0.2%    3.5%  support.util.lookupAssoc   <- types.tc_solve.collectByParamGo 71.8%; types.tc_decls_types.fromAstTypeE 13.4%; types.tc_solve_entail.paramMonoOf 3.1%
+     1031002    0.3%    0.2%    3.8%  types.tc_mono.headTyconMono   <- types.tc_unify.openSlotPolarities 40.4%; types.tc_unify.tagNumlitCtxIf 17.3%; types.tc_solve_entail.ieSelectRowByIface 13.7%
+      968528    0.3%    0.1%    4.1%  types.tc_solve.collectByParamGo   <- types.tc_solve.collectByParam 99.7%; types.tc_solve.collectByParamGo 0.3%
+      912160    0.3%    0.1%    4.4%  frontend.ast.orElseLoc   <- frontend.ast.firstTyLoc 36.7%; frontend.resolve.go$1$lb 14.4%; frontend.ast.firstTyLocList 13.5%
+      698706    0.2%    0.1%    4.7%  map.get @ core::Ord|types.registry.RegKey|34:31:co   <- types.registry.mregLookupK 71.3%; types.registry.regLookupK 28.7%; types.registry.mregAppendK 0.1%
+      695415    0.2%    0.1%    4.9%  list.lookup @ core::Eq|frontend.ast.Ns|   <- frontend.name_scope.spaceRow 87.8%; frontend.name_scope.namespaceBinding 12.2%
+      650865    0.2%    0.1%    5.1%  types.tc_env.lookupVar   <- types.tc_infer.occurrenceSchemes 48.2%; types.tc_infer.inferVarPlainId 47.3%; types.tc_occurrence.inferMethodAt 3.2%
+      632494    0.2%    0.1%    5.3%  types.tc_mono.concreteSpineHead   <- types.tc_mono.spineHeadsClash 100.0%
+      591579    0.2%    0.1%    5.5%  frontend.desugar.joinLocs   <- types.tc_infer.inferApp 42.5%; core.collect$6$lb$068e7d7 17.5%; types.tc_module.go$13$lb 8.2%
+      503337    0.2%    0.1%    5.6%  types.tc_infer.applicationRow   <- types.tc_infer.inferApp 99.9%; types.tc_infer.pipeOp 0.1%
+      497567    0.2%    0.1%    5.8%  types.tc_mono.go$11$lb$8a4e6d   <- types.tc_mono.entryHeadMatches 36.8%; types.tc_solve_entail.heldRowReqs 22.0%; types.tc_solve_check.bucketRecvMatch 15.2%
+      488808    0.2%    0.1%    5.9%  frontend.resolved_check.go$6$lb   <- frontend.resolved_check.goAll$8$lb 96.5%; frontend.resolved_check.clauseGlobalFaults 3.5%; frontend.resolved_check.bodiesGlobalFaults 0.0%
+      488808    0.2%    0.1%    6.1%  frontend.resolved_check.walk   <- frontend.resolved_check.walk 54.0%; frontend.resolved_check.go$5$lb 28.5%; frontend.resolved_check.clauseRefFaults 7.6%
+
+Kind closure by allocating function  (6.6% of all cells)
+       cells   share   bytes  cumulative
+     1375074    0.4%    0.4%    0.4%  frontend.parse_engine.failP   <- frontend.parser.negLitArg 22.1%; frontend.parser.derefArg 22.1%; frontend.parser.parseAspatAtRaw 19.6%
+      941429    0.3%    0.3%    0.7%  frontend.parse_engine.emit   <- frontend.parser.parseAtomRaw 38.6%; frontend.parser.parseAspatAtRaw 34.1%; frontend.parser.parseFunOrSig 6.9%
+      882347    0.3%    0.3%    1.0%  core.any   <- filter [static copy] 20.4%; frontend.desugar.hasPreludeRef 17.6%; types.tc_mono.anyMember 12.0%
+      821144    0.3%    0.2%    1.3%  core.collect$6$lb$38bf34c   <- andThen [static copy] 100.0%
+      665528    0.2%    0.2%    1.5%  types.registry.headKeyTag   <- types.tc_env.dispHeadTab 86.7%; types.tc_solve_entail.entail 13.3%; types.tc_infer_records.resolveFieldRecord 0.0%
+      514690    0.2%    0.2%    1.6%  frontend.parse_engine.orElse   <- frontend.parser.appArgR 59.2%; frontend.parser..818 [lambda] 21.2%; frontend.parser.parseBodyExpr 8.4%
+      501114    0.2%    0.2%    1.8%  types.tc_unify.decidingJoinOps   <- types.tc_unify.valueJoinOps 98.8%; types.tc_unify.resolvePendingJoin 1.2%
+      422576    0.1%    0.1%    1.9%  core.each   <- types.tc_global.implHeadMonos 32.8%; types.tc_effects.finishEffectSummaryScopeKee 18.9%; types.tc_module.processSCC 17.2%
+      414382    0.1%    0.1%    2.0%  frontend.resolve.unqualPat   <- List.map [impl] 75.8%; frontend.resolve.unqualArm 8.6%; frontend.resolve.unqualStmt 6.4%
+      379499    0.1%    0.1%    2.2%  core.find   <- types.tc_solve_givens.givenFor 53.2%; types.registry.spLookupIdent 31.4%; types.tc_module.go$3$lb 8.5%
+      367753    0.1%    0.1%    2.3%  frontend.parse_engine.many   <- frontend.parser.parseApp 69.3%; frontend.parse_engine.sepBy1 30.7%; frontend.parser [init] 0.0%
+      346327    0.1%    0.2%    2.4%  types.tc_infer.recordOccurrenceFileBound   <- types.tc_infer.infer 100.0%
+      341517    0.1%    0.1%    2.5%  types.tc_mono.matchTyMonos   <- types.tc_mono.entryHeadMatches 53.6%; types.tc_solve_entail.heldRowReqs 32.1%; types.tc_solve_entail.rowHeadMatches 10.1%
+      304470    0.1%    0.1%    2.6%  frontend.parser.negLitArg   <- frontend.parser.appArgR 100.0%
+      254865    0.1%    0.1%    2.7%  frontend.parser.appArg   <- frontend.parser.parseApp 100.0%
+
+Kind pap by allocating function  (0.5% of all cells)
+       cells   share   bytes  cumulative
+     1475580    0.5%    0.7%    0.5%  3 [tailapply]   <- types.tc_solve_givens.givenFor 13.7%; frontend.name_scope..42 [lambda] 13.6%; filter [static copy] 12.2%
+      133394    0.0%    0.0%    0.5%  frontend.resolve.stampTyHead   <- frontend.ast.mapTyKids 86.1%; frontend.ast.mapTyListB 11.7%; frontend.ast.mapFieldsB 1.3%
+       22256    0.0%    0.0%    0.5%  types.tc_unify.decidingJoinOps   <- types.tc_unify.valueJoinOps 100.0%
+        2288    0.0%    0.0%    0.5%  frontend.resolve.stampEffAtoms   <- frontend.resolve.stampTyHead 90.3%; frontend.resolve.stampEffAtoms 9.7%
+        2205    0.0%    0.0%    0.5%  Option.map [impl]   <- frontend.parser.exprThenPat 99.9%; 3 [slotcall] 0.1%
+        1310    0.0%    0.0%    0.5%  frontend.resolve.fillIfaceOccOrigin   <- frontend.resolve.mapIfaceOccDeclLocal 60.0%; frontend.resolve.mapConstraintOcc 26.6%; frontend.resolve.mapRequireOcc 12.5%
+         454    0.0%    0.0%    0.5%  types.tc_module.checkBodyImpl   <- types.tc_module.checkModuleFullDiags 99.8%; types.tc_module.checkModuleFullImpl 0.2%
+         454    0.0%    0.0%    0.5%  frontend.resolve.stampOneModule   <- 1 [vectorcall] 100.0%
+         431    0.0%    0.0%    0.5%  frontend.name_scope.spaceClashes   <- frontend.name_scope.nameScopeWith 100.0%
+         123    0.0%    0.0%    0.5%  types.tc_init.calleeIfacesOf   <- types.tc_init.initInputsAt 100.0%
+           4    0.0%    0.0%    0.5%  frontend.resolve.stampKind   <- frontend.resolve.stampKindOpt 100.0%
+           1    0.0%    0.0%    0.5%  1 [slotcall]   <- set.fromUnsorted 100.0%
+           1    0.0%    0.0%    0.5%  types.prelude_decls [init]   <- mdk_program_main 100.0%
+           1    0.0%    0.0%    0.5%  tools.snapshot_syntax [init]   <- mdk_program_main 100.0%
+           1    0.0%    0.0%    0.5%  core.count   <- medaka_cli.checkOkLine 100.0%
+
+Kind atomic by allocating function  (7.1% of all cells)
+       cells   share   bytes  cumulative
+     7352076    2.3%    2.5%    2.3%  support.util.lenKey   <- types.registry.identKey 74.0%; types.registry.regKeyRender 18.5%; types.registry.tabKeyRender 5.1%
+     3427544    1.1%    1.3%    3.4%  types.repr.tupleHeadTagTc   <- types.repr.tupleTagArityGo 97.2%; types.tc_mono.tconTupleHead 2.6%; types.repr.tupleSpine 0.1%
+     2718604    0.8%    1.1%    4.2%  types.registry.regKeyRender   <- map [static copy] 58.5%; support.util.filterList [static copy] 10.2%; types.tc_decls.buildAliasGraphEntry 10.2%
+     1171921    0.4%    0.5%    4.6%  types.tc_scope.memberSuffix   <- filter [static copy] 100.0%
+      897728    0.3%    0.3%    4.9%  frontend.lex_literal.copyCharRange   <- frontend.lex_scan.identToken 69.6%; frontend.lex_scan.scanUpper 24.7%; frontend.lex_literal.literalGo 4.2%
+      749070    0.2%    0.3%    5.1%  types.tc_solve_entail.enteredGoalKey   <- types.tc_solve.walkGoalJudged 31.0%; types.tc_solve.noteWalkGoalFollowed 30.9%; types.tc_solve.noteWalkGoalJudged 30.8%
+      679657    0.2%    0.4%    5.3%  types.registry.identKey   <- map [static copy] 100.0%; types.typecheck.identKeysByName 0.0%
+      679651    0.2%    0.4%    5.5%  types.registry.tabKeys   <- types.registry.regKeyRender 100.0%
+      475834    0.1%    0.2%    5.7%  types.route_key.implRouteKeyWord   <- types.tc_env.keyEntryOfRow 76.9%; Option.map [impl] 8.9%; types.tc_solve_entail.nestedRowRoute 7.7%
+      470914    0.1%    0.1%    5.8%  support.util.splitOnChar   <- frontend.name_scope.qualifiedBrought 35.3%; frontend.resolve.unqualAliasTyName 28.3%; frontend.exhaust.declaredCtorName 18.7%
+      449482    0.1%    0.1%    6.0%  string.go$16$lb$inl7   <- frontend.name_scope.qualifiedBrought 56.1%; frontend.visibility.useBaseName 29.3%; driver.package_graph.resolveImport 3.3%
+      438610    0.1%    0.2%    6.1%  frontend.ast.ifaceIdentity   <- List.map [impl] 34.0%; map [static copy] 29.6%; types.route_key.ifaceWordOf 18.0%
+      352859    0.1%    0.1%    6.2%  support.util.endsWith   <- types.tc_solve.localSourceName 60.3%; types.tc_grants.grantCalleeOf 32.1%; types.tc_infer.openLocalScopeIf 2.9%
+      350672    0.1%    0.2%    6.3%  frontend.ast.qualifiedLocal   <- map [static copy] 46.7%; types.tc_scope.go$3$lb 17.0%; types.typecheck.coreQualScheme 16.8%
+      315885    0.1%    0.1%    6.4%  types.effect_rows.sortKey   <- types.effect_rows.atomIndex 56.7%; types.effect_rows.atomIndexFirst 28.6%; types.effect_rows.atomsDiffIndexed 14.2%
+
+Kind ref by allocating function  (1.4% of all cells)
+       cells   share   bytes  cumulative
+     1032490    0.3%    0.2%    0.3%  types.tc_solve_entail.newWalkMemo   <- types.tc_solve_entail.reqWalkStart 56.3%; types.tc_solve_entail.reqWalkSeed 43.7%
+      851578    0.3%    0.1%    0.6%  types.tc_unify.freshVar   <- types.tc_infer.inferApp 30.1%; types.tc_pat.inferPatNode 17.5%; types.tc_unify.freshSubst 13.7%
+      341517    0.1%    0.1%    0.7%  types.tc_mono.matchTyMonos   <- types.tc_mono.entryHeadMatches 53.6%; types.tc_solve_entail.heldRowReqs 32.1%; types.tc_solve_entail.rowHeadMatches 10.1%
+      319792    0.1%    0.0%    0.8%  types.effect_solver.solveEquations   <- types.effect_solver.closeSummaryScope 100.0%
+      199870    0.1%    0.0%    0.9%  types.effect_solver.openSummaryScope   <- types.tc_module.processSCC 60.7%; types.tc_infer.blockLet 30.3%; types.tc_infer.processLetGroup 3.5%
+      193875    0.1%    0.0%    0.9%  types.effect_solver.newWorkNode   <- map [static copy] 68.4%; fold [static copy] 31.6%; types.effect_solver.go$0$lb 0.0%
+      169032    0.1%    0.0%    1.0%  types.tc_occurrence.mintMethodCellRaw   <- types.tc_mark.rewriteArgScoped 100.0%
+      156200    0.0%    0.0%    1.0%  types.tc_mono.matchTyMono   <- types.tc_solve_check.bucketRecvMatch 48.4%; types.tc_solve_entail.argImplDictRoutesForEn 13.5%; types.tc_solve_entail.occurrenceGoalOf 13.2%
+      145554    0.0%    0.0%    1.1%  types.tc_module.go$12$lb   <- types.tc_module.processSCC 100.0%
+      107829    0.0%    0.0%    1.1%  types.tc_solve.goalWindowOf   <- types.tc_solve_check.armNumGuard 37.1%; types.tc_solve.determineByUniqueInstance 27.0%; types.tc_solve_check.rejectUnsuppliedCalls 22.5%
+      104951    0.0%    0.0%    1.1%  frontend.desugar.outerLocs   <- frontend.desugar.exprSpanLoc 44.8%; frontend.desugar..102 [lambda] 31.5%; frontend.desugar.outerLocs 23.7%
+       89167    0.0%    0.0%    1.2%  types.tc_stamp.stampNoting   <- List.fold [impl] 100.0%
+       86464    0.0%    0.0%    1.2%  types.tc_mono.cohOverlap   <- types.tc_global..13 [lambda] 100.0%; support.util.filterList 0.0%
+       81900    0.0%    0.0%    1.2%  types.tc_state.freshModuleCells   <- types.tc_state.freshModuleCtx 100.0%
+       72759    0.0%    0.0%    1.2%  types.tc_module.processSCC   <- types.tc_module..61 [lambda] 100.0%
+
+Kind array by allocating function  (0.4% of all cells)
+       cells   share   bytes  cumulative
+      897728    0.3%    0.5%    0.3%  frontend.lex_literal.copyCharRange   <- frontend.lex_scan.identToken 69.6%; frontend.lex_scan.scanUpper 24.7%; frontend.lex_literal.literalGo 4.2%
+       85207    0.0%    0.5%    0.3%  map.fromUnsorted   <- support.ordmap.omFromNames 70.7%; support.ordmap.omFromPairs 29.3%; types.tc_stamp.materializeBinderTypes 0.0%
+       33010    0.0%    0.0%    0.3%  types.superclass.go$0$lb   <- types.superclass.flatMapNodes [static copy] 99.9%; types.superclass.go$0$lb 0.1%
+       26446    0.0%    0.0%    0.3%  support.util.arraySubChars   <- support.util.decMagNorm 98.7%; support.util.go$0$lb 1.3%
+       15787    0.0%    0.0%    0.3%  hash_set.new   <- support.util.dedupBy 100.0%; hash_set.fromList 0.0%
+       13102    0.0%    0.0%    0.3%  frontend.lex_scan.substrNoUs   <- frontend.lex_scan.intLitOverflows 99.6%; frontend.lex_scan.floatTokEnd 0.4%
+       11734    0.0%    0.0%    0.3%  hash_set.resize   <- support.util.go$1$lb 100.0%; hash_set.insertAll 0.0%
+        8630    0.0%    0.0%    0.3%  types.tc_mono.monoArgUnboundIds   <- types.tc_mono.monoArgUnboundIds 51.0%; core.collect$6$lb 36.3%; types.tc_solve_check.defaultAmbiguousNumWith 12.7%
+        8385    0.0%    0.0%    0.3%  types.tc_groups.freeEVars   <- types.tc_groups.freeEVars 73.7%; types.tc_groups.freeStmtsEVars 22.7%; core.collect$6$lb 3.4%
+        5196    0.0%    0.0%    0.3%  types.tc_unify.freeGenVars   <- types.tc_unify.freeGenVars 58.4%; types.tc_unify.quantifyFree 41.4%; types.tc_unify.defaultDeferredPatLitsIn 0.3%
+        3331    0.0%    0.0%    0.3%  types.tc_unify.freeEffvars   <- types.tc_unify.freeEffvars 51.2%; types.tc_unify.quantifyFree 48.8%
+        2357    0.0%    0.0%    0.3%  types.tc_unify.quantifyFree   <- types.tc_module..0 [lambda] 59.4%; types.tc_groups.go$11$lb 39.2%; types.tc_groups.genLocalBinding 1.4%
+        2356    0.0%    0.0%    0.3%  types.tc_solve_check.registerAmbiguousConstraintsOwnedBy   <- types.tc_solve_check.finalizeNumBoundary 100.0%
+        1953    0.0%    0.0%    0.3%  types.tc_groups.freeStmtsEVars   <- types.tc_groups.freeStmtsEVars 78.8%; core.collect$6$lb 13.6%; types.tc_groups.freeEVars 6.9%
+        1369    0.0%    0.0%    0.3%  list.sortBy   <- list.sortOn 95.5%; map [static copy] 4.2%; frontend.let_order.componentOf 0.2%
+
+Kind ok_err by allocating function  (0.1% of all cells)
+       cells   share   bytes  cumulative
+       91066    0.0%    0.0%    0.0%  types.tc_occurrence.siteCellLookup   <- types.tc_occurrence.siteCellOf 100.0%
+       55183    0.0%    0.0%    0.0%  support.path..4 [lambda]   <- 1 [vectorcall] 100.0%
+       33841    0.0%    0.0%    0.1%  frontend.lex_literal.literalGo   <- frontend.lex_literal.readLiteral 100.0%
+       21129    0.0%    0.0%    0.1%  types.tc_shadow.methodCellLookup   <- types.tc_shadow.methodCellOf 100.0%
+       10359    0.0%    0.0%    0.1%  Result.map [impl]   <- core.foldThen 78.4%; frontend.parser.braceOf 15.9%; i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64  4.4%
+        8530    0.0%    0.0%    0.1%  frontend.lex_literal.literalEscape   <- frontend.lex_literal.readLiteral 100.0%
+        8127    0.0%    0.0%    0.1%  core.okOr   <- impl.636f72653a3a5472617665727361626c657c4c6 100.0%; types.tc_types.driveScopeAnswers 0.0%
+        4009    0.0%    0.0%    0.1%  driver.loader.visitModChecked   <- i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64  100.0%
+        1649    0.0%    0.0%    0.1%  Result.pure [impl]   <- List.traverse [impl] 100.0%
+         992    0.0%    0.0%    0.1%  backend.runtime_c_abi.parameterTypes   <- backend.runtime_c_abi.runtimeAbiRows 54.6%; backend.runtime_c_abi.parameterTypes 45.4%
+         913    0.0%    0.0%    0.1%  frontend.parser.go$0$lb   <- frontend.parser.updateAssigns 66.4%; frontend.parser.go$0$lb 33.6%
+         741    0.0%    0.0%    0.1%  frontend.lex_literal.charRead   <- frontend.lex_scan.scanChar 100.0%
+         653    0.0%    0.0%    0.1%  support.sexp_value.expectAtom   <- types.interface_sexp.pairOfSExp 31.9%; support.sexp_value.atomInt 31.1%; types.module_interface_sexp.readHeaderFields 18.4%
+         558    0.0%    0.0%    0.1%  backend.runtime_c_abi.runtimeAbiRows   <- backend.runtime_c_abi.runtimeAbiRows 99.6%; backend.native_call_plan.callsOf 0.4%
+         546    0.0%    0.0%    0.1%  core.mapErr   <- driver.loader.visitModChecked 83.0%; types.interface_frame.openFramed 5.7%; types.module_interface_sexp.readModuleFileKe 5.7%
+
+Constructor cells by type and constructor number  (34.6% of all cells)
+       cells   share   bytes  cumulative
+    24968932    7.8%   11.3%    7.8%  type 44090 #1, 48 bytes   <- map.balanceR 31.3%; map.balanceL 26.8%; map.singleton 16.5%
+     6810582    2.1%    2.1%    9.9%  type 51937 #0, 32 bytes   <- frontend.parse_engine.emit 13.8%; frontend.parse_engine.go$0$lb 10.2%; frontend.parse_engine.expectTok 8.8%
+     6112557    1.9%    0.9%   11.8%  type 42849 #0, 16 bytes   <- frontend.parse_engine.failP 22.5%; frontend.parse_engine.emit 15.4%; frontend.parse_engine.orElse 8.4%
+     4961400    1.5%    1.5%   13.4%  type 14772 #39, 32 bytes   <- frontend.ast_walk.mapChildExprs 44.1%; frontend.parser.atomRawLocated 9.9%; types.tc_mark.rewriteArgScoped 9.9%
+     4343704    1.4%    1.3%   14.7%  type 44012 #0, 32 bytes   <- frontend.ast.tabKeyOf 90.5%; frontend.ast.mkIdent 6.7%; types.tc_module.go$3$lb 0.7%
+     4025879    1.3%    0.6%   16.0%  type 671 #1, 16 bytes   <- frontend.ast.identOriginOf 47.8%; frontend.ast.tabKeyOf 41.8%; frontend.ast.mkIdent 7.2%
+     3930090    1.2%    0.6%   17.2%  type 31928 #0, 16 bytes   <- frontend.ast.tabKeyOf 100.0%; types.registry.regKeyOf 0.0%; types.registry.frontend.ast.TkIdent.49 [ctoreta] 0.0%
+     3036780    0.9%    0.9%   18.2%  type 51937 #1, 32 bytes   <- frontend.parse_engine.failP 45.3%; frontend.parse_engine.expectTok 36.0%; frontend.parse_engine.orElse 10.6%
+     2773834    0.9%    0.8%   19.0%  type 14772 #2, 32 bytes   <- frontend.ast_walk.mapChildExprs 40.0%; frontend.ast.mapTyInExpr 9.2%; types.tc_mark.rewriteArgScoped 9.2%
+     2517452    0.8%    0.4%   19.8%  type 29192 #0, 16 bytes   <- frontend.parse_engine.failP 54.6%; frontend.parser.parseAtom 23.5%; frontend.parser.parsePatAtom 11.3%
+     1731160    0.5%    1.8%   20.4%  type 20286 #0, 112 bytes   <- types.tc_state.envAt 48.3%; types.tc_infer.applicationRow 29.6%; types.tc_state.dynAt 6.7%
+     1652921    0.5%    0.7%   20.9%  type 37547 #0, 48 bytes   <- frontend.parse_positions.locOfSpanLines 58.6%; frontend.desugar.widenLoc 39.4%; types.tc_infer.binopSpanLoc 1.3%
+     1549963    0.5%    0.5%   21.4%  type 37762 #0, 32 bytes   <- frontend.lex_scan.scanLower 42.7%; frontend.lex_scan.emit 37.5%; frontend.lex_scan.scanUpper 14.3%
+     1520313    0.5%    0.5%   21.8%  type 27787 #0, 32 bytes   <- types.registry.regKeyOfTab 82.2%; types.registry.regKeyNTab 17.8%; types.registry.regKeyOf 0.0%
+     1453848    0.5%    0.7%   22.3%  type 15121 #0, 48 bytes   <- types.tc_state.envAt 57.6%; types.tc_infer.applicationRow 17.6%; types.tc_env.extendLocalAs 8.9%
+     1378268    0.4%    0.2%   22.7%  type 52700 #0, 16 bytes   <- types.registry.headKeyOfCon 100.0%
+     1372834    0.4%    0.4%   23.1%  type 49591 #0, 32 bytes   <- types.tc_mono.rowOfMembers 55.7%; types.effect_rows.rowFlatMembers 17.5%; types.publish.zonkRow 7.5%
+     1141694    0.4%    0.2%   23.5%  type 40794 #0, 16 bytes   <- types.tc_unify.freshVar 74.6%; types.tc_mono.go$0$lb 20.3%; types.tc_unify.unifyVars 3.4%
+     1095914    0.3%    0.2%   23.8%  type 14772 #1, 16 bytes   <- frontend.ast.mapTyInExpr 33.5%; frontend.resolve.unqualCtorOcc 31.6%; frontend.parser.parseAtomRaw 29.3%
+     1092248    0.3%    0.3%   24.2%  type 29192 #1, 32 bytes   <- frontend.parse_engine.expectTok 100.0%
+     1059420    0.3%    0.5%   24.5%  type 8083 #0, 48 bytes   <- types.tc_state.envAt 79.0%; types.tc_state.dynAt 11.0%; types.tc_state.mctxAt 7.5%
+      910818    0.3%    0.3%   24.8%  type 40794 #4, 32 bytes   <- types.tc_mono.go$0$lb 39.7%; types.tc_decls_types.fromAstTypeE 19.0%; types.effect_bindings.freshBodyValues 12.1%
+      873776    0.3%    0.3%   25.1%  type 40794 #3, 32 bytes   <- types.tc_mono.go$0$lb 46.0%; types.tc_mono.tupleSpineOf 12.8%; types.effect_values.joinArguments 11.0%
+      860694    0.3%    0.3%   25.3%  type 28600 #0, 32 bytes   <- string.startCursor 50.0%; string.nextChar 50.0%
+      855354    0.3%    0.3%   25.6%  type 21263 #0, 32 bytes   <- types.tc_unify.freshVar 99.6%; types.publish.zonkMono 0.3%; types.tc_unify.occursAdjustUnbound 0.1%
+      765427    0.2%    0.1%   25.8%  type 21263 #1, 16 bytes   <- types.tc_unify.bindVar 96.3%; types.repr.normalizeLink 3.7%
+      744294    0.2%    0.2%   26.1%  type 31928 #1, 32 bytes   <- types.tc_env.dispHeadTab 77.5%; types.tc_env.methodRowKey 21.3%; frontend.ast.tabKeyOf 1.1%
+      730552    0.2%    0.2%   26.3%  type 41128 #2, 32 bytes   <- types.tc_unify.authSlotNamesIn 34.5%; types.tc_decls_types.go$2$lb 19.7%; types.tc_decls_types.fromAstTypeE 19.6%
+      682966    0.2%    0.1%   26.5%  type 62942 #2, 16 bytes   <- frontend.exhaust.ctorKey 42.0%; frontend.name_scope.classify 20.2%; types.registry..61 [lambda] 15.7%
+      596178    0.2%    0.2%   26.7%  type 14802 #0, 32 bytes   <- types.effect_authority.collect 100.0%

@@ -1,0 +1,29 @@
+total cells 320328627, bytes 10.61 GB
+  map and set nodes (constructor cells built in map, set)                       24942982    7.8% cells   11.3% bytes
+    of those, under insert at a String key                                             0    0.0% cells    0.0% bytes
+  Some cells, all                                                               33765562   10.5% cells    5.1% bytes
+    Some built by map.get / lookup in the library                               12969941    4.0% cells    2.0% bytes
+  cons cells, all                                                               90172586   28.2% cells   27.2% bytes
+    cons built in library code (map, filter, reverse, andThen, zip, ...)        44667910   13.9% cells   13.5% bytes
+      of those, by a reverse                                                     6674786    2.1% cells    2.0% bytes
+      of those, by List andThen                                                  7491050    2.3% cells    2.3% bytes
+  tuples, all                                                                   34245505   10.7% cells   10.3% bytes
+  closures and partial applications                                             22866833    7.1% cells    8.1% bytes
+  strings                                                                       22349208    7.0% cells    9.2% bytes
+  other pointer-free cells                                                        320818    0.1% cells    1.3% bytes
+  lookup keys (owner one of 17 key-building functions)                          36900254   11.5% cells   10.8% bytes
+    strings among them                                                          17119868    5.3% cells    6.6% bytes
+  parser engine (owner in frontend.parse_engine, frontend.parser)               30640507    9.6% cells    8.1% bytes
+    result and failure cells of the engine (constructor)                        11158322    3.5% cells    2.7% bytes
+  tree rewrites (owner named map*/rewrite*/walk*/stamp*)                        19834693    6.2% cells    5.8% bytes
+  owner in the front end (frontend.*)                                          123004516   38.4% cells   36.8% bytes
+  owner in the typechecker (types.*)                                           193898931   60.5% cells   61.4% bytes
+  owner in ir.*                                                                      941    0.0% cells    0.0% bytes
+  owner in backend.*                                                               50103    0.0% cells    0.0% bytes
+  owner elsewhere                                                                3374136    1.1% cells    1.7% bytes
+  top   10 owners hold  15.2% of cells (of 3521 owners)
+  top   30 owners hold  30.3% of cells (of 3521 owners)
+  top  100 owners hold  53.5% of cells (of 3521 owners)
+  top  300 owners hold  76.7% of cells (of 3521 owners)
+  top 1000 owners hold  97.1% of cells (of 3521 owners)
+  map/set nodes by owner: extendLocalAs 0.6%; extendBindings 0.4%; methodScopeHere 0.4%; indexOwners 0.3%; spInsert 0.3%; processTopGroups 0.3%; atomIndex 0.2%; importedBindingWinners 0.2% (owners: 313)

@@ -1,0 +1,8 @@
+base run 1: cycles:u 57.52 G  instructions:u 58.06 G  cpu 19.32 s
+base run 2: cycles:u 60.46 G  instructions:u 58.02 G  cpu 20.52 s
+base run 3: cycles:u 58.47 G  instructions:u 58.02 G  cpu 19.48 s
+less run 1: cycles:u 63.58 G  instructions:u 57.54 G  cpu 21.03 s
+less run 2: cycles:u 58.64 G  instructions:u 57.54 G  cpu 20.18 s
+less run 3: cycles:u 62.82 G  instructions:u 57.54 G  cpu 20.69 s
+base bytes allocated 9850292784, collections 14
+less bytes allocated 9608797504, collections 14

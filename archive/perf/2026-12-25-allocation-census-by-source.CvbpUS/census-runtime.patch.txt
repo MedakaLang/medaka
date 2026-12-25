@@ -1,0 +1,152 @@
+diff --git a/runtime/medaka_shadow_rc.c b/runtime/medaka_shadow_rc.c
+index 6d291ab0a..89b4cea12 100644
+--- a/runtime/medaka_shadow_rc.c
++++ b/runtime/medaka_shadow_rc.c
+@@ -780,9 +780,16 @@ static void nur_report(FILE *f) {
+   }
+ }
+ 
++static int alc_on;
++static void alc_born(uint64_t a, long long n, int atomic);
++
+ __attribute__((noinline)) void mdk_src_born(void *p, long long n, int atomic) {
+   uint64_t a = (uint64_t)p;
+   if (!p) return;
++  if (alc_on) {
++    alc_born(a, n, atomic);
++    return;
++  }
+   if (nur_on) {
+     nur_born(a, atomic);
+     return;
+@@ -818,6 +825,97 @@ __attribute__((noinline)) void mdk_src_born(void *p, long long n, int atomic) {
+ }
+ 
+ /* A block the runtime keeps for itself: no count, and no stale one either. */
++/* ---- allocation census: which function builds which cells (MEDAKA_SRC_ALLOC=FILE) ----
++ *
++ * For the plain IR with the frame hooks (frames.py, no count operations),
++ * built as a release is.  Each allocation is charged to the innermost
++ * activation, to its caller, and to the innermost activation that is not
++ * library code (MEDAKA_SRC_ALLOC_LIB=FILE lists the library's function ids;
++ * without it, the caller's caller), by kind, header and size.  A cell's header
++ * is written after the allocation returns, so a cell is classified sixteen
++ * allocations later; the ring is static data, which keeps the cells alive
++ * until then. */
++#define ALC_SLOTS ((size_t)1 << 22)
++#define ALC_RING 16
++static int alc_on;
++static struct alc_ent { uint64_t k0, k1, cells, bytes; } *alc_tab;
++static struct alc_pend { uint64_t a, bytes, fns; int atomic; } alc_ring[ALC_RING];
++static uint64_t alc_n, alc_dropped, alc_used;
++static uint8_t *alc_lib; /* FRM_FNS flags, or NULL */
++
++static void alc_count(const struct alc_pend *p) {
++  int kind = frm_kind(p->a, p->atomic, p->bytes);
++  uint64_t h = *(const uint64_t *)p->a;
++  uint64_t type = 0, ord = 0;
++  if (kind == FK_CTOR || kind == FK_CONS || kind == FK_SOME || kind == FK_RESULT) {
++    type = (h >> 32) & 0xffffff;
++    ord = h & 0xff;
++  } else if (kind == FK_ATOMIC) {
++    type = h == (uint64_t)MDK_STR_TAG ? 1 : 2;
++  }
++  uint64_t gran = (p->bytes + 15) / 16;
++  if (gran > 4095) gran = 4095;
++  uint64_t k0 = p->fns + 1; /* never 0 */
++  uint64_t k1 = (uint64_t)kind | gran << 4 | ord << 16 | type << 24;
++  uint64_t x = (k0 * 0x9e3779b97f4a7c15ull) ^ (k1 * 0xc2b2ae3d27d4eb4full);
++  x ^= x >> 29;
++  for (size_t i = x & (ALC_SLOTS - 1), tries = 0; tries < 64; i = (i + 1) & (ALC_SLOTS - 1), tries++) {
++    struct alc_ent *e = &alc_tab[i];
++    if (!e->k0) {
++      e->k0 = k0;
++      e->k1 = k1;
++      alc_used++;
++    }
++    if (e->k0 == k0 && e->k1 == k1) {
++      e->cells++;
++      e->bytes += p->bytes;
++      return;
++    }
++  }
++  alc_dropped++;
++}
++
++static void alc_born(uint64_t a, long long n, int atomic) {
++  struct alc_pend *p = &alc_ring[alc_n++ % ALC_RING];
++  if (p->a) alc_count(p);
++  uint64_t d = frm_depth, fns = 0;
++  if (d >= 1) fns = frm_stack[d - 1].fn & 0xfffff;
++  if (d >= 2) fns |= (frm_stack[d - 2].fn & 0xfffff) << 20;
++  if (!alc_lib) {
++    if (d >= 3) fns |= (frm_stack[d - 3].fn & 0xfffff) << 40;
++  } else {
++    for (uint64_t i = d, n = 0; i >= 1 && n < 4096; i--, n++) {
++      uint64_t fn = frm_stack[i - 1].fn;
++      if (fn < FRM_FNS && !alc_lib[fn]) {
++        fns |= (fn & 0xfffff) << 40;
++        break;
++      }
++    }
++  }
++  p->a = a;
++  p->bytes = n <= 0 ? 16 : ((uint64_t)n + 15) & ~(uint64_t)15;
++  p->atomic = atomic;
++  p->fns = fns;
++}
++
++static void alc_report(FILE *f) {
++  for (int i = 0; i < ALC_RING; i++)
++    if (alc_ring[i].a) alc_count(&alc_ring[i]);
++  fprintf(f, "alloc.cells %llu\nalloc.rows %llu\nalloc.dropped %llu\n", (unsigned long long)alc_n,
++          (unsigned long long)alc_used, (unsigned long long)alc_dropped);
++  for (size_t i = 0; i < ALC_SLOTS; i++) {
++    const struct alc_ent *e = &alc_tab[i];
++    if (!e->k0) continue;
++    uint64_t fns = e->k0 - 1;
++    fprintf(f, "alloc.site %llu %llu %llu %s %llu %llu %llu %llu %llu\n",
++            (unsigned long long)(fns & 0xfffff), (unsigned long long)(fns >> 20 & 0xfffff),
++            (unsigned long long)(fns >> 40 & 0xfffff), frm_kind_names[e->k1 & 15],
++            (unsigned long long)(e->k1 >> 24), (unsigned long long)(e->k1 >> 16 & 0xff),
++            (unsigned long long)(e->k1 >> 4 & 0xfff), (unsigned long long)e->cells,
++            (unsigned long long)e->bytes);
++  }
++}
++
+ void mdk_src_unmanage(void *p, long long n) {
+   uint64_t a = (uint64_t)p;
+   if (!p) return;
+@@ -1502,6 +1600,11 @@ static void src_report(void) {
+     nur_report(f);
+     fclose(f);
+   }
++  const char *alloc = getenv("MEDAKA_SRC_ALLOC");
++  if (alc_on && (f = fopen(alloc, "w"))) {
++    alc_report(f);
++    fclose(f);
++  }
+   const char *sites = getenv("MEDAKA_SRC_SITES");
+   if (src_sites && sites && (f = fopen(sites, "w"))) {
+     for (size_t i = 0; i < SRC_SITES; i++)
+@@ -1532,6 +1635,20 @@ __attribute__((constructor)) static void src_init(void) {
+     nur_ring = frm_map(NUR_RING * sizeof *nur_ring);
+     GC_set_on_collection_event(nur_on_collection);
+   }
++  a = getenv("MEDAKA_SRC_ALLOC");
++  if (a && *a) {
++    alc_on = 1;
++    alc_tab = frm_map(ALC_SLOTS * sizeof *alc_tab);
++    const char *lib = getenv("MEDAKA_SRC_ALLOC_LIB");
++    FILE *lf = lib && *lib ? fopen(lib, "r") : NULL;
++    if (lf) {
++      alc_lib = calloc(FRM_FNS, 1);
++      unsigned long long id;
++      while (fscanf(lf, "%llu", &id) == 1)
++        if (id < FRM_FNS) alc_lib[id] = 1;
++      fclose(lf);
++    }
++  }
+   frm_fns = calloc(FRM_FNS, sizeof *frm_fns);
+   atexit(src_report);
+ }
