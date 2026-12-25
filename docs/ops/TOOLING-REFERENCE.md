@@ -52,7 +52,9 @@ kinds of line by cause. A new worktree's binary comes from the build cache with 
 record of the emission that made it (`.medaka/base-record`), so its first
 build after an edit emits from a record too. A tree with
 no builder takes one from the build cache when a build of `main`'s sources
-stored it, and the record of that build's emission with it. How fast a one-stage build is depends on its builder, so a change
+stored it, and the record of that build's emission with it; failing that, the
+builder of a worktree on its own line of work (`builder_kin` in
+`test/lib/builder_share.sh`; `MEDAKA_BUILDER_KIN=0` switches that off). How fast a one-stage build is depends on its builder, so a change
 that makes the compiler build faster raises `BUILDER_GENERATION` in
 `test/build_native_medaka.sh`: a tree's next build then replaces its builder,
 from the cache or with one two-stage build. A cold tree

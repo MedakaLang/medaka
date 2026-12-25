@@ -1,0 +1,27 @@
+   0.1 make: Entering directory '<scratch>/kin-F'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.5 bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+   1.6   build cache: no entry for emitter-eff9e4a8eddf951b9822465f6f2060eb7e44cecd5591fa9f233a71a7bdefdcad--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   1.9 builder: taken from the worktree <scratch>/kin-Bk, which is on this tree's line of work and who
+   2.0 stage A: not taken — <scratch>/kin-F/.medaka/builder/medaka_emitter compiles this tree (one sta
+   2.0   build cache: no entry for medaka-b146894a0631af112d05ec65c410609460c97cf5a5213fe509e71d1620784a6e-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   2.0   build cache: no entry for medaka-b146894a0631af112d05ec65c410609460c97cf5a5213fe509e71d1620784a6e-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   2.0 stage B: builder -> medaka_cli.ll ...
+   4.6 units: this tree has no record of an emission, and plans from the one handed to it
+   4.6 units: frontend.exhaust changed since the last emission, and no other unit is lowered again
+   5.1 stage B: package: linking the last build's; the new binary emits this tree's below.
+   5.1 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/kin-F/medaka ...
+   8.2   codegen: 470 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.
+   8.2 stage B: link done (thinlto-mod-auto-hot, 470 partitions, 4s).
+  13.8 stage B: package: hit (20901834 bytes of IR; emit 5s, hit 0s).
+  13.8 stage B: package: the same object as the one linked.
+  13.8 stage B: built <scratch>/kin-F/medaka (thinlto-mod-auto-hot, 12s for emit + link).
+  13.9   build cache: stored medaka-b146894a0631af112d05ec65c410609460c97cf5a5213fe509e71d1620784a6e-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de66122
+  14.0   build cache: evicted medaka-6770063b72a971275a68556e791260458a44520dde5a822e18db50a0d8dd921d-7c930a27024aa2c9526cd9e333580dac3ed192ac4fe5102282f29cc
+  14.0 stage B: <scratch>/kin-F/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/
+  14.0 stdlib interface files: written by <scratch>/kin-F/medaka.
+  14.4 
+  14.4 BUILT <scratch>/kin-F/medaka
+  14.4 make: Leaving directory '<scratch>/kin-F'
+  14.4 exit 0

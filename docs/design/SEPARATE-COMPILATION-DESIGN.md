@@ -568,6 +568,21 @@ with any record: a branch a few modules away from that commit emits those module
 where the whole program took 35
 (`archive/perf/2026-12-25-record-with-builder.6peJt9/REPORT.md`).
 
+### 7.2 The builder of a tree that has none
+
+A pair is of use only to a tree whose builder made it, and a new worktree has no
+builder. The box's shared one is of `main`'s sources and of one code generator, so a
+worktree of a branch with another code generator found none and took two stages: 84 s
+for a build after one body edit.
+
+The tree it was made from has a builder for that code generator. So a tree with no
+builder for its code generator, when the box has none either, takes the builder of a
+worktree on its line of work, with that tree's kept package and the pair every build now
+leaves in `.medaka/base-record`: 14 to 20 s for the same build, and the same binary
+(`archive/perf/2026-12-25-builder-from-kin.pBaEme/REPORT.md`). Who counts as on its line
+of work, and why a tree that only shares a commit of main does not, is stated at
+`builder_kin` in `test/lib/builder_share.sh`. `MEDAKA_BUILDER_KIN=0` switches it off.
+
 
 ## 8. What a unit may not decide for its program
 
