@@ -1,0 +1,18 @@
+-- A join of a text pattern and a program-name pattern is no program-name
+-- pattern, in either order: the text holds paths.
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+mem : String @"usr*"
+mem = "usr/x"
+
+prog : String @Exec "usr*"
+prog = "usrz"
+
+programFirst : Unit -> <Exec "usr*", Stdout> Unit
+programFirst _ = each ex [prog, mem]
+
+textFirst : Unit -> <Exec "usr*", Stdout> Unit
+textFirst _ = each ex [mem, prog]
+
+main = println "unreached"

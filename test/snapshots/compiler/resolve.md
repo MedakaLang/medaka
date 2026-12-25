@@ -4573,9 +4573,9 @@ oneImport known path loc =
 -- UnknownModule; the first module (known empty) keeps the single-file stub.
 stubOrUnknown : OrdMap ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 stubOrUnknown known path mid loc =
-  -- #926: `known` is a Map now; "any prior module known" is `omSize known > 0`
-  -- (was `isNonEmpty` on the list).  Same predicate: the first module resolves with
-  -- an empty index (single-file stub); every later one has a non-empty index.
+  -- #926: `known` is a Map, and "any prior module known" is `omSize known > 0`.
+  -- The first module resolves with an empty index (single-file stub), and
+  -- every later one has a non-empty index.
   if omSize known > 0 then
     ImportAdds {
       iaImported = [],

@@ -304,24 +304,31 @@ concatAuthority : Param ->
   Expr ->
   Expr ->
   Option Authority
-concatAuthority (top@(PPrefix _)) env lets a b =
-  mapOption (suffixed env lets b) (alphaSyntax top env lets a)
-concatAuthority (top@(PPath _)) env lets a b =
-  mapOption (suffixed env lets b) (alphaSyntax top env lets a)
-concatAuthority (top@(PProgram _)) env lets a b =
-  mapOption (suffixed env lets b) (alphaSyntax top env lets a)
-concatAuthority (top@(PProduct _)) env lets a b =
-  mapOption (suffixed env lets b) (alphaSyntax top env lets a)
+concatAuthority (top@(PPrefix _ | PPath _ | PProgram _ | PProduct _)) env lets a b =
+  match exactString env lets b
+    Some s =>
+      let (base, run) = literalRun env lets a s
+      mapOption (authAppend run) (alphaSyntax top env lets base)
+    None => mapOption authExtend (alphaSyntax top env lets a)
 concatAuthority _ _ _ _ _ = None
 
-suffixed : AlphaEnv ->
+-- The operand a run of literal suffixes is appended to, and the run joined:
+-- `(x ++ "/.") ++ "./b"` is `x` and `"/../b"`.  A suffix is judged as the
+-- whole text the program appends, so a `..` closed across two literals is
+-- seen, and a `"."` between two parts the checker cannot see is not one.
+literalRun : AlphaEnv ->
   List (String, AlphaBinder) ->
   Expr ->
-  Authority ->
-  Authority
-suffixed env lets b left = match exactString env lets b
-  Some s => authAppend s left
-  None => authExtend left
+  String ->
+  (Expr, String)
+literalRun env lets e0 run0 = go e0 run0
+  where
+    go (ELoc _ e) run = go e run
+    go (e@(EBinOp op a b _)) run
+      | op == "++" = match exactString env lets b
+        Some s => go a (s ++ run)
+        None => (e, run)
+    go e run = (e, run)
 
 -- The string an expression denotes exactly: a literal, a concatenation of
 -- two such, or an interpolated part whose operand is one.

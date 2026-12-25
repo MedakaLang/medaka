@@ -1,0 +1,23 @@
+-- Two text sets can cover each other and differ in what they hold as paths:
+-- an index that joined a `..` element is not the pattern's index.
+effect Store Prefix
+
+data Db (p : Authority Store) = Db (String @p)
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+ok : String @"a/*"
+ok = "a/y"
+
+pick b = Db (if b then "a/../x" else ok)
+
+chosen : Db "a/*"
+chosen = pick True
+
+written : Db ("a/*" | "a/../x") -> Db "a/*"
+written d = d
+
+main : <FileRead "a/*", Stdout> Unit
+main = match chosen
+  Db s => rf s

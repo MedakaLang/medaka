@@ -100,13 +100,14 @@ import types.tc_diag.{
 }
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
-  orderRefusal, orderRefusalMsg, authorityTermTextIn, closedJoinMismatchMsg,
-  closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
-  deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp, appendsNumber,
-  interpolateHelp, indexRowMismatchMsg, joinMismatchMsg,
-  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
-  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
-  sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
+  orderRefusal, orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg,
+  authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
+  constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
+  doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
+  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
+  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
+  residualFailureMsg, mismatchSides, sameSpellingHint, sharedLabelClause,
+  shapeMismatchHint, typeMismatchMsg, starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -124,6 +125,7 @@ import types.effect_authority.{
   authRetag,
   authSplit,
   authSub,
+  authHolds,
   authTop,
   authvarDomain,
   authvarId,
@@ -353,21 +355,27 @@ deferEffectRelation mctx exact lower upper =
 -- admits different strings in each (EFFECTS-SEMANTICS §4.1): the equation is
 -- refused before a variable can take a solution its domain cannot read.
 unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
-unifyIndex mctx qa qb =
+unifyIndex mctx qa qb = unifyIndexAt mctx None qa qb
+
+-- [label]: the row label whose atoms the two authorities are, in two index
+-- rows.  A row compares in its label's order alone, where an index that is an
+-- authority is held as a path too (EFFECTS-SEMANTICS §2.3, §4.1).
+unifyIndexAt : ModuleCtx -> Option String -> Authority -> Authority -> Unit
+unifyIndexAt mctx label qa qb =
   let a = authNorm qa
   let b = authNorm qb
   match indexOrders a b
     Some orders =>
       pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
-    None => unifyIndexInOrder mctx a b
+    None => unifyIndexInOrder mctx label a b
 
-unifyIndexInOrder : ModuleCtx -> Authority -> Authority -> Unit
-unifyIndexInOrder mctx qa qb = match (qa, qb)
+unifyIndexInOrder : ModuleCtx -> Option String -> Authority -> Authority -> Unit
+unifyIndexInOrder mctx label qa qb = match (qa, qb)
   (AVar a, b) if flexibleIndex mctx a b => substituteIndex mctx a b
   (a, AVar b) if flexibleIndex mctx b a => substituteIndex mctx b a
   (a, b) =>
-    wantAuthorityWith mctx True a b
-    wantAuthorityWith mctx True b a
+    wantIndexHalf mctx label False a b
+    wantIndexHalf mctx label False b a
 
 -- Two qualifiers in an invariant slot are one authority: each lies within the
 -- other.  Two written bounds of different orders never are (`unifyIndex`),
@@ -756,7 +764,7 @@ unifyIndexAtomAuthorities : ModuleCtx -> List Atom -> List Atom -> Unit
 unifyIndexAtomAuthorities mctx a1 a2 =
   fold
     (_ x => match findAtom (atomKey x) a2
-      Some y => unifyIndex mctx (atomAuth x) (atomAuth y)
+      Some y => unifyIndexAt mctx (Some (atomKey x)) (atomAuth x) (atomAuth y)
       None => ())
     ()
     a1
@@ -937,14 +945,14 @@ indexOpenClosed mctx lOpen v lClosed =
 -- atom whose label the bound does carry is not missing from it: its
 -- authority must lie within the bound's, which is recorded as an index
 -- obligation, so a variable is solved and a mismatch reads as an atom the
--- bound does not cover (`wantIndexCovered`).
+-- bound does not cover (`wantIndexHalf`).
 indexAtomsCovered : ModuleCtx -> List Atom -> List Atom -> List Atom
 indexAtomsCovered mctx xs0 bound = go xs0
   where
     go [] = []
     go (x :: rest) = match findAtom (atomKey x) bound
       Some y =>
-        wantIndexCovered mctx (atomAuth x) (atomAuth y)
+        wantIndexHalf mctx (Some (atomKey x)) True (atomAuth x) (atomAuth y)
         go rest
       None => x :: go rest
 
@@ -1347,7 +1355,7 @@ wantAuthorityFrom : ModuleCtx ->
   Unit
 wantAuthorityFrom mctx origin exact lower upper =
   let want =
-    pair => wantAuthorityOne mctx origin exact False (fst pair) (snd pair)
+    pair => wantAuthorityOne mctx None origin exact False (fst pair) (snd pair)
   fold
     (_ pair =>
       want pair
@@ -1368,33 +1376,48 @@ pathReading (lower, upper) =
       if textAdmits && not (authSub lower asPath) then [(lower, asPath)] else []
     _ => []
 
--- An index row's atom that its other side must cover, having no tail to take
--- it: an index obligation in one direction only, so a failure reads as the
--- atom not covered rather than as two indices that differ.
-wantIndexCovered : ModuleCtx -> Authority -> Authority -> Unit
-wantIndexCovered mctx lower upper =
+-- One half of an index equality, [label] its row label when the two sides
+-- are atoms of two index rows.  [covering]: an index row's atom that its
+-- other side must cover, having no tail to take it, which is an obligation in
+-- one direction only, so a failure reads as the atom not covered rather than
+-- as two indices that differ.
+wantIndexHalf : ModuleCtx ->
+  Option String ->
+  Bool ->
+  Authority ->
+  Authority ->
+  Unit
+wantIndexHalf mctx label covering lower upper =
   fold
-    (_ pair => wantAuthorityOne mctx None True True (fst pair) (snd pair))
+    (_ pair =>
+      wantAuthorityOne mctx label None True covering (fst pair) (snd pair))
     ()
     (authSplit lower upper)
 
+-- [label]: the row label the obligation is an atom's, which compares in the
+-- label's order alone; a value's or an index authority's is held as a path
+-- too.  A value's path half is its own obligation (`pathReading`); an index
+-- equality's is decided with it.
 wantAuthorityOne : ModuleCtx ->
+  Option String ->
   Option String ->
   Bool ->
   Bool ->
   Authority ->
   Authority ->
   Unit
-wantAuthorityOne mctx origin exact covering lower upper
+wantAuthorityOne mctx label origin exact covering lower upper
   | EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries =
-    EffectSolver.recordAuthorityFrom
+    EffectSolver.recordAuthorityAt
       mctx.mcCells.effectSummaries
+      label
       origin
       exact
       (obligationSiteHere mctx covering)
       (authNorm lower)
       (authNorm upper)
-  | authSub lower upper = ()
+  | isNone label && exact && authHolds lower upper = ()
+  | (isSome label || not exact) && authSub lower upper = ()
   | otherwise = match solveFlexibleUpper mctx lower upper
     True => ()
     False =>
@@ -1582,8 +1605,13 @@ boundFailureMsg mctx name label lower lo hi upper written =
       "`\{name}` reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
     None =>
       "`\{name}` reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
-  else match (orderRefusal lower upper, authConsts upper)
-    (Some p, Some (bound :: _)) => orderRefusalMsg name hi bound p
+  else match (
+    orderRefusal lower upper,
+    authConsts upper,
+    namePatternRefusal lower upper,
+  )
+    (Some p, Some (bound :: _), _) => orderRefusalMsg name hi bound p
+    (_, _, Some p) => namePatternRefusalMsg name hi p
     _ =>
       let why = match authorityPathRefusal lower upper
         Some refusal => "; \{pathRefusalText refusal}"

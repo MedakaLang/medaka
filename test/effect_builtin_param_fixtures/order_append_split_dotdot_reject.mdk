@@ -1,0 +1,21 @@
+-- A run of literal suffixes is one suffix, so a `..` closed across two of them
+-- is seen.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+dir : String @FileRead "a/*"
+dir = "a/x"
+
+split : String @FileRead "a/*"
+split = ((dir ++ "/.") ++ "./.") ++ "./b"
+
+dotted : String @FileRead "a/*"
+dotted = ((dir ++ "/.") ++ ".") ++ "/b"
+
+under : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+under d = rf ((d ++ "/.") ++ "./b")
+
+main : <FileRead "a/*", Stdout> Unit
+main =
+  rf split
+  rf dotted

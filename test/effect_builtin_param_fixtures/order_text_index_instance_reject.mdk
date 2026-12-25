@@ -1,0 +1,27 @@
+-- An instance and a given compare indices as the checker does: two text sets
+-- that cover each other and differ as paths are different indices.
+effect Store Prefix
+
+data Db (p : Authority Store) = Db (String @p)
+
+interface Conv s t where
+  conv : s -> t
+
+impl Conv a a where
+  conv x = x
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+wide : Db ("a/*" | "a/../x")
+wide = Db "a/../x"
+
+narrowed : Unit -> Db "a/*"
+narrowed _ = conv wide
+
+viaGiven : Conv a (Db ("a/*" | "a/../x")) => a -> Db "a/*"
+viaGiven x = conv x
+
+main : <FileRead "a/*", Stdout> Unit
+main = match narrowed ()
+  Db s => rf s

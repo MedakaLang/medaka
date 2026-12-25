@@ -1,0 +1,148 @@
+-- What still holds where text meets a path or a program label.
+effect Store Prefix
+
+put : (p : String) -> <Store p> Unit
+put _ = ()
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+one : String @"a/x"
+one = "a/x"
+
+many : String @"a/*"
+many = "a/y"
+
+-- A join of text elements the pattern holds as paths is the pattern.
+pick b = if b then one else many
+
+atPath : String @FileRead "a/*"
+atPath = pick True
+
+readBoth : Unit -> <FileRead "a/*", Stdout> Unit
+readBoth _ = each rf [one, many]
+
+-- A row of a text label compares text: `..` is two characters there.
+keep : Unit -> <Store "cfg/*"> Unit
+keep _ =
+  put "cfg/../x"
+  put "cfg/y"
+
+-- An exact text name, and text under a directory, at a program label.
+git : String @"git"
+git = "git"
+
+tools : String @"bin/*"
+tools = "bin/t"
+
+run : Unit -> <Exec "git", Exec "bin/*", Stdout> Unit
+run _ = each ex [git, tools]
+
+-- A suffix a pattern admits: a name's, and a path's with no `..`.
+helper : String @Exec "git-*"
+helper = "git-" ++ "lfs"
+
+u : String @Exec "bin/*"
+u = "bin/t"
+
+deeper : String @Exec "bin/*"
+deeper = u ++ "/x"
+
+dir : String @FileRead "a/*"
+dir = "a/x"
+
+inside : String @FileRead "a/*"
+inside = dir ++ "/b/c"
+
+-- A part the checker cannot see is the runtime's to judge.
+named : String -> String @Exec "git-*"
+named s = "git-" ++ s
+
+-- An index of a text label is itself, a `..` element and a set included, and
+-- a bound that holds a variable admits what the variable and its text do.
+data Db (p : Authority Store) = Db (String @p)
+
+popped : Db "cfg/../x"
+popped = Db "cfg/../x"
+
+same : Db "cfg/../x" -> Db "cfg/../x"
+same d = d
+
+both : Db ("cfg/*" | "cfg/../x") -> Db ("cfg/../x" | "cfg/*")
+both d = d
+
+orElse : (p : String @Store) -> String @(p | "a/*")
+orElse p = if p == "" then "a/y" else p
+
+-- A suffix that begins with a dot and is no `.` component of its own.
+hidden : String @FileRead "a/*"
+hidden = dir ++ ".bak"
+
+-- A `.` between two parts the checker cannot see is no `..`: a name and its
+-- extension, at a path label, a program label and in text.
+named1 : String -> String -> <FileRead "a/*", Stdout> Unit
+named1 name ext = rf "a/\{name}.\{ext}"
+
+named2 : String -> String -> <FileRead "a/*", Stdout> Unit
+named2 name ext = rf ("a/" ++ name ++ "." ++ ext)
+
+named3 : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+named3 d ext = rf "\{d}.\{ext}"
+
+keyed : String -> Int -> <Store "k/*", Stdout> Unit
+keyed name n = put "k/\{name}.\{n}"
+
+versioned : String -> <Exec "git-*", Stdout> Unit
+versioned v = ex "git-\{v}.\{v}"
+
+-- A function is an instance of its own signature, and an unsigned one keeps
+-- what it owes for its caller.
+only : Db (p | "a/*") -> Db (p | "a/*")
+only d = d
+
+inst : Db ("a/../x" | "a/*") -> Db ("a/../x" | "a/*")
+inst d = only d
+
+take2 : Db p -> String @(p | "a/*") -> Unit
+take2 _ _ = ()
+
+owes d = take2 d "a/../x"
+
+pays : Db "a/../x" -> Unit
+pays d = owes d
+
+-- A row of a text label is text wherever two rows are compared: under an
+-- instance's repeated variable, a given, and as an index.
+interface Conv s t where
+  conv : s -> t
+
+impl Conv a a where
+  conv x = x
+
+type Wide = Unit -> <Store "a/*", Store "a/../x"> Unit
+
+type Narrow = Unit -> <Store "a/*"> Unit
+
+sameRows : Ref Wide -> Ref Narrow
+sameRows r = conv r
+
+givenRows : Conv a Wide => a -> Narrow
+givenRows x = conv x
+
+data Act (e : Effect) = Act (Unit -> <e> Unit)
+
+rowIndex : Act <Store "a/*", Store "a/../x"> -> Act <Store "a/*">
+rowIndex a = a
+
+-- A pattern binder takes a text with a `..`: its least pattern in both
+-- orders is the whole label.
+under : (d : String @Store*) -> <Store d> Unit
+under d = put (d ++ "-1")
+
+wholeLabel : Unit -> <Store> Unit
+wholeLabel _ = under "k/../x"
+
+main = println atPath

@@ -107,7 +107,8 @@ import types.effect_rows.{
 }
 import types.effect_authority.{authConsts, authIsTop, Authority(..)}
 import types.effect_domain.{
-  Param, PathRefusal(..), drender, isSubTop, pathRefusal, orderKey, orderLabel
+  Param(..), PathRefusal(..), drender, isSubTop, pathRefusal, orderKey,
+  orderLabel, retagParam
 }
 
 -- The directed judgment `required <= allowed` failed against an allowed row the
@@ -744,6 +745,26 @@ orderRefusal lower upper = match (authConsts lower, authConsts upper)
           && not (anyList (h => orderKey h == orderKey p) his)
     findMap (p => if foreign p then Some p else None) los
   _ => None
+
+-- The text pattern of [lower] that the program bound [upper] cannot admit
+-- because it holds paths as well as names: one with no `/` (`retagParam`).
+export
+namePatternRefusal : Authority -> Authority -> Option Param
+namePatternRefusal lower upper = match (authConsts lower, authConsts upper)
+  (Some los, Some ((bound@(PProgram (Some _))) :: _)) =>
+    findMap
+      (p => match p
+        PPrefix (Some _) if isSubTop (retagParam bound p) => Some p
+        _ => None)
+      los
+  _ => None
+
+-- [hi]: the bound as it renders.
+export
+namePatternRefusalMsg : String -> String -> Param -> String
+namePatternRefusalMsg name hi p =
+  let lo = trimLeft (drender p)
+  "`\{name}` reaches the text \{lo}, which holds paths as well as program names, where its declared bound \{hi} holds program names alone; bound the value by `@Exec \{lo}`, or widen the declared bound to the label bare"
 
 -- [hi]: the bound as it renders; [upper] one of its elements.
 export
