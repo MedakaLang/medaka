@@ -1,0 +1,265 @@
+# An import costs what the importer uses
+
+**Status:** proposed 2026-12-25, in answer to Val's question whether an import still brings
+in the whole module. It does, in three places. Nothing here is implemented. Measurements
+and the generator behind them are in
+[`archive/perf/2026-12-25-import-cost.iEF6Dd`](../../archive/perf/2026-12-25-import-cost.iEF6Dd/REPORT.md).
+Layer 3 is the open half of law A11 (`compiler/ARCHITECTURE.md`) and of the
+M-IDENTITY milestone of MedakaLang/medaka#5253 (EPIC: a name is resolved once); layer 1
+is the open part of MedakaLang/medaka#4792 (the loader serves every stdlib module from
+its interface file).
+
+## 1. The problem
+
+Three stages each take a whole module when a program imports it, whatever the program
+uses of it.
+
+| layer | what is taken whole | where |
+|---|---|---|
+| 1. the loader | the saved syntax tree of the module and of everything it imports, every function body included, and its whole fact section | `savedSyntax` and `seedCheckedLibraries`, `compiler/driver/interface_files.mdk` |
+| 2. resolve | one scope entry for each export, under the importer's spelling of it (`"B.f"`), in the importer's own tables | `pathBoundNames` (`compiler/frontend/visibility.mdk`), `realImport` (`compiler/frontend/resolve.mdk`), the space tables of `compiler/frontend/name_scope.mdk` |
+| 3. the typechecker | one environment entry for each export, and one for each name of the prelude, in every module | `moduleSeedFor` (`compiler/types/typecheck.mdk`), `seedFromBindings` (`compiler/types/tc_scope.mdk`), `extendVars` in `checkBodyImpl` (`compiler/types/tc_module.mdk`) |
+
+Measured at `f647f53f0`, caches off (`MEDAKA_NO_CHECK_STORE=1`, `MEDAKA_NO_RUN_CACHE=1`):
+
+**A script.** `main = println "hi"`, alone and under four imports it does not use
+(`fs`, `regex`, `json`, `map`; `test/stage_count_fixtures/startup4.mdk`):
+
+| | no import | four imports |
+|---|---:|---:|
+| `check`, instructions | 89 M | 355 M |
+| `check`, wall | 52 ms | 155 ms |
+| `run`, instructions | 237 M | 627 M |
+| `run`, wall | 93 ms | 260 ms |
+
+Of the 355 M, checking the script's own module is 10 M. Decoding the saved syntax of
+sixteen library modules (1.4 MB of text) is 116 M, decoding their fact sections 50 M,
+and stamping those declarations, building their declaration tables and resolving them
+about 55 M.
+
+**A large module.** A module of 8,000 exported functions and 200 modules that each use
+one of them, `check`:
+
+| the import each of the 200 writes | instructions | peak memory |
+|---|---:|---:|
+| `import big.{f1}` | 6.2 G | 546 MB |
+| `import big as B`, or `import big.{g}` and a use of `Big.f1` | 85 G | 1,580 MB |
+| `import big.*` | 115 G | 3,172 MB |
+
+The cost is linear in importers × exports: about 53,000 instructions for each export of
+the imported module, in each importer, under an alias or a derived qualifier, 70,000
+under a wildcard, and 3,300 under a member list. A derived qualifier is bound as an alias
+(`compiler/frontend/import_qualifier.mdk`), so `import big.{g}` beside one `Big.f` costs
+what `import big as Big` costs. For scale, the check of the whole compiler is 53 G.
+
+Outside the collector, each importer of a 2,000-export module under an alias spends
+30 M instructions building its typechecker seed (`moduleSeedFor`), 15 M building
+obligation rows under the alias (`aliasConstraintEntries`), and about 25 M in resolve's
+import tables (`foldImports`, the space tables, `importNamesIn`, the constructor rows of
+the exhaustiveness oracle). Inferring its one function is under 1 M.
+
+**The prelude.** Two hundred modules of one four-line function each cost 4.6 M
+instructions a module outside the collector. Inferring the function is 0.13 M of it;
+2.5 M is spent around that in the typechecker: the prelude's interface methods are
+turned into schemes again (`ifaceMethodSchemeRows`, 0.83 M), the prelude's rows are
+inserted into a fresh environment (`extendVars`, 0.60 M), and the marking and method
+tables are rebuilt.
+
+**The compiler's own check** (435 modules, 54.1 G, of which the collector is 9.3 G).
+Of the 44.8 G outside the collector, inferring the binding groups is 14.8 G and parsing
+5.5 G. The tables each module builds of what it can see are about 7 G: 12.8% of the
+44.8 G in the typechecker (`moduleSeedFor` 1.8%, `beginModuleMarking` 1.3%,
+`rejectCyclicAliases` 1.3%, `aliasConstraintEntries` 1.2%, `annotateImportedMethodRows`
+1.1%, `ifaceMethodSchemeRows` 1.0%, the two `registerAllData` passes 1.6%, `extendVars`
+0.9%, and smaller ones) and about 3% in resolve (the space tables 1.3%, `foldImports`
+0.6%, field owners 0.5%, imported constructor rows 0.5%). That is 16 M instructions a
+module, against 34 M for inferring it. It is the upper bound of what layers 2 and 3 can
+remove from the compiler's own check; layer 1 does not bear on it.
+
+## 2. The rule
+
+> What an import costs its importer is proportional to what the importer writes and
+> uses. What a module offers is computed once, by the module, and read by reference.
+
+Three consequences, one per layer:
+
+1. A checked module is read as an interface, one declaration at a time. Its syntax is
+   not read by a stage that does not run its code.
+2. A scope holds its imports, not their names. A spelling is answered by asking the
+   surfaces of the imports that could bind it, and each answer is kept.
+3. A global's type is found by its identity in a table its defining module owns. No
+   module's environment holds another module's names.
+
+No rule of `docs/spec/SHADOW-SEMANTICS.md` changes. L2 to L4 already say that a name
+never used is never ambiguous and that ambiguity is reported at the occurrence, which is
+the behaviour of a scope that answers on demand; today's tables compute the answer for
+every export and then discard all but the ones asked for.
+
+## 3. Layer 1: a checked module is read by declaration
+
+Today a library module has two saved files. `m.mdkd` is the whole syntax tree as text,
+3.5 times the size of its source for `map` (238 KB for 69 KB), kept as a parse memo.
+`m.mdki` is a header, an index and one section holding every fact. The loader hands
+every later stage a `List Decl` for each module, checked or not, so each process decodes
+every body, stamps every type in it and builds the declaration tables again.
+
+The saved form becomes one file of four parts, each located by a byte offset in the
+header and read on demand:
+
+| part | holds | read |
+|---|---|---|
+| surface | the rows of `ModuleExports`: names by namespace, constructors by type, field owners, interface methods, labels, origins | whenever the module is imported |
+| heads | data, alias, interface and effect declarations and the heads of impls, with origins already stamped | whenever the module is imported; they feed the registry and dispatch, which an import brings into scope whole |
+| value rows | for each exported value its scheme, obligations and effect summary, behind a name index | the row of a name at its first lookup by identity |
+| bodies | for each function its clauses, behind a name index | by an engine that runs or lowers that function: a unit that inlines it, the evaluator, a build that reaches it |
+
+`check` needs no body of a module it is not checking, and `run` needs none of a
+module whose code it links from the package; step 2 of §7 confirms both by making a
+body read loud. The surface and the heads are what resolve and the typechecker need of
+a module they are not checking, so `stampGraphDecls`, `buildDeclEnvs` and
+`buildSurface` do not run for it.
+
+In memory the loader's record of a checked module carries a handle to the file and no
+declaration list. A stage that still wants declarations asks the handle for them and
+gets what it gets today, so the stages move one at a time.
+
+Decisions taken here:
+
+- The parts stay S-expression text. The cursor of `compiler/support/sexp_value.mdk`
+  already slices its source without copying; what is missing is the offsets to slice at.
+  A binary form is a later measurement, not part of this.
+- One digest still covers the file. Hashing 360 KB costs under a millisecond with the
+  hardware instructions the runtime uses.
+- Private declarations live in the body part and are reached only from bodies.
+
+**Expected:** the four-import `check` falls from 355 M towards the 89 M of no import
+plus the surfaces and heads of sixteen modules. The first step alone, bodies behind an
+index, removes most of the 116 M decode: expressions are 79 M of it.
+
+## 4. Layer 2: a scope holds its imports
+
+`ModuleExports` is already built once for each module and carries its own indexes
+(`nameSet`, `valueSet`, `ctorSet`, `typeSet`, `ifaceSet`, the declarer maps). The value
+ladder already answers `B.f` from it: `qualifiedBrought` splits the spelling and reads
+the alias's surfaces. What remains per importer and per export is:
+
+- resolve's `Env` (`imported`, `values`, `types`, `ctors`), filled by `realImport` with a
+  composed string for each export of each alias;
+- the four space tables of `NameScope` (constructors, types, interfaces, labels), filled
+  for each wildcard and alias;
+- `pathBoundNames`, which composes a string for each export of an alias and is run
+  again by each of its readers (`resolve.mdk` and `name_scope.mdk`).
+
+The scope keeps, for each import, its form and a reference to the exporter's surface:
+
+- **A qualified spelling** `A.n` is a qualifier and a name from desugar on (it is one
+  string today). It is answered from the surfaces under `A`. An alias costs its importer
+  one entry.
+- **A bare spelling** is answered rung by rung: own declarations, then the members the
+  imports name (a table the size of what is written), then each wildcard's surface, then
+  the prelude's. The answer for a spelling is kept in the scope, so each distinct name
+  is settled once.
+- **Whole-set readers** are few and none is on the path of an accepted program: the
+  "did you mean" pool enumerates on an error; labels (NS4: every import installs every
+  label), field owners, record punning and the constructor rows of the exhaustiveness
+  oracle are point lookups against the surface.
+
+**Expected:** resolve's 25 M for each importer of the 2,000-export module falls to the
+cost of the names it uses; on the compiler's own check the bound is the 3% of §1.
+
+## 5. Layer 3: a type is found by identity
+
+Every occurrence of a global leaves resolve as `ERef x (Global ident)`
+(`docs/design/NAME-IDENTITY-DESIGN.md` §3.2, landed). Inference drops the identity and
+looks the spelling up in `teVars` (`inferRef` and `lookupVar`,
+`compiler/types/tc_infer.mdk`), so `teVars` has to hold every spelling the module could
+write. `moduleSeedFor` therefore builds, for each module, a row for each export of each
+alias and wildcard import under the importer's spelling, six tables keyed by it
+(`ModuleSeed`), and a copy of the runtime's and prelude's rows in front
+(`base ++ …`). The modules' published rows are an association list of association lists
+(`depEnv`), so even a member list scans the exporter (`importFormRows`).
+
+- **One table for each module, keyed by declared name**, built when the module is
+  checked or read from its interface, holding what `ExportBinding` holds. The graph keeps
+  them by module id. `inferRef` on `Global (Ident ns origin name)` reads the row of
+  `name` in the table of `origin`. This is the table of MedakaLang/medaka#2563
+  (identity-key every cross-module namespace).
+- **`teVars` holds locals and the module's own top level.** The seed, `extendVars` over
+  it, `importSeed`, `seedExplicitOverWild` and the spelling-keyed halves of `ModuleSeed`
+  go. Its point readers (`msImportedNames`, `msSuppliers`, `msImportedExterns`) ask the
+  scope or the identity. Its enumerating readers (`valueBound` in `checkBodyImpl`,
+  `closeModuleRows`, the inherited dictionary names of the mark pass) are each rewritten
+  over the names the module uses.
+- **The prelude is a module like any other here.** Its method schemes are built once in
+  its interface and shared; a module takes a fresh instance of a scheme when it uses the
+  method, as it does of any imported scheme.
+- **Rows about a qualified name are found, not built.** `aliasConstraintEntries` builds
+  an entry under `A.n` for each export of each alias by filtering the whole obligation
+  list for each one (`graphAliasEntry`: exports × obligations, a list used as a map).
+  With the identity on the occurrence the obligation is read by identity and the pass
+  goes.
+
+This is the row "the typechecker's import readers" of NAME-IDENTITY-DESIGN §6, and it
+deletes what that row lists: the `DUse` readers, `currentImportDefinersRef`,
+`currentImportOriginsRef`, `TkBare`.
+
+**Expected:** the 45 M for each importer of the 2,000-export module and the 2.5 M of
+every module go; on the compiler's own check the bound is the 12.8% of §1.
+
+## 6. Precedent
+
+| | a qualified name | a wildcard | the type of an imported name | bodies |
+|---|---|---|---|---|
+| GHC | the importer's `GlobalRdrEnv` holds one entry for each imported name, a shared `Name` and the import it came by; the qualifier is a field of the entry, not part of the key | the same entries | by `Name` in the tables the interface loader fills; each declaration of an interface is turned into a type when first asked for | unfoldings, read from the interface when the simplifier asks |
+| rustc | a path is walked through the module's own table | a glob copies a binding for each name into the importer | a query by `DefId`; crate metadata is tables indexed by definition, decoded an entry at a time | MIR, the same tables |
+| OCaml | `M.x` reads the components of `M`, built once and forced lazily | `open` adds a layer over the same components | by `Path.t` in the environment the `.cmi` gave | the `.cmx`, read by the native compiler only |
+
+All three keep one copy of what a module offers and find types by identity; none copies
+type information into the importer. GHC and rustc do pay one small entry for each name
+of a wildcard, which is more than §4 pays and far less than today. None of the three is
+moving away from its arrangement: reading an interface by declaration and bodies on
+demand are long-standing in GHC and in rustc, and both have since moved further in that
+direction (rustc's queries), not back.
+
+## 7. Order of work
+
+Each step is measured on the three programs of §1 and on the whole-compiler check, and
+lands with its numbers.
+
+1. **Two lists used as maps**, independent of everything else: index the obligation
+   list `graphAliasEntry` filters, and index `depEnv`'s rows for `importFormRows`.
+2. **Bodies behind an index** in the saved syntax (§3), read by the engines that run
+   them. While it lands, a body read under `check`, or under `run` for a module linked
+   from the package, is an internal error, so a reader nobody knew of is found.
+3. **The surface and the heads** saved and read in place of declarations (§3).
+4. **The identity-keyed value table** and `inferRef` reading it (§5), behind the
+   existing seed, then the seed's removal reader by reader.
+5. **The scope by reference** (§4): the `Env` first, then the space tables.
+6. **The prelude's schemes** shared (§5).
+
+A scaling fixture joins `test/diff_compiler_perf_scaling.sh` with step 4: allocation
+may not grow with the exports of an imported module the importer does not use.
+
+## 8. Decisions
+
+Adopted under decision-triage (any of them is Val's to overturn):
+
+| decision | settled by |
+|---|---|
+| Types are found by identity; no importer-keyed copies | Q1: law A11 and M-IDENTITY already require it |
+| A scope answers on demand and keeps each answer | Q1: L2 to L4 define ambiguity at the occurrence; Q2: OCaml, rustc paths |
+| Interfaces are read by declaration; bodies on demand | Q2: GHC and rustc both do it and both regard it as right |
+| The saved form stays text, with offsets | reversible and internal; a measurement decides later |
+| Order: loader, then typechecker, then resolve | the measured shares of §1 |
+
+Open, and Val's: layer 3 is in `compiler/types/`, where another agent is working on
+typechecker speed. Who takes steps 4 and 6 is a coordination call, not a design one.
+
+## 9. Not in scope
+
+- Reading less of the prelude's own interface in each process (31 M of the 89 M of an
+  empty script).
+- What `run` does beyond `check` with the linked package (148 M with no import, 272 M
+  with four).
+- The on-disk package format of `docs/design/PACKAGES-DESIGN.md`; the four parts of §3
+  are what it would carry for each module.
