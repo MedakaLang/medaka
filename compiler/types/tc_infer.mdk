@@ -2771,8 +2771,10 @@ inferAscribed env e ty =
   -- binding's does.
   let t = inferExpected env e annot
   -- The annotated expression flows into the written type as an argument
-  -- into its parameter: a qualified annotation bounds its abstraction.
-  argumentIntoOrd True env (Some e) annot t
+  -- into its parameter: a qualified annotation bounds its abstraction.  A value that is
+  -- not of the written type is no fault of the monad of a do-chain around it.
+  let apart = { env | teDyn = { env.teDyn | dcDo = None } }
+  argumentIntoOrd True apart (Some e) annot t
   (annot, written, sigVars)
 
 -- An annotation with type variables.  It is inferred one level in, so a variable that met

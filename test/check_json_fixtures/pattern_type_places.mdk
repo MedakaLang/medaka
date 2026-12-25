@@ -44,4 +44,24 @@ bound o = do
   Some x <- o
   Some x
 
+boundLiteral : Option (String, Int) -> Option Int
+boundLiteral o = do
+  (7, n) <- o
+  Some n
+
+boundLiteralOfTuple : Option (Int, Int) -> Option Int
+boundLiteralOfTuple o = do
+  7 <- o
+  Some 1
+
+boundAnnotated : Option Shape -> Option Int
+boundAnnotated o = do
+  None : Shape <- o
+  Some 1
+
+repeatedLabel : Option Point -> Option Int
+repeatedLabel o = do
+  Point { px = 1, px = 2 } <- o
+  Some 1
+
 main = println 1

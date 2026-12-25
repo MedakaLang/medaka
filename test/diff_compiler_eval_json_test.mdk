@@ -279,6 +279,11 @@ trapSiteRows = [
     "[E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
   ),
   (
+    "do_bind_annotated_constructor_refuted",
+    "3:23",
+    "[E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+  ),
+  (
     "guard_falls_through",
     "2:0",
     "[E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
