@@ -1887,11 +1887,6 @@ checkedEach env (e :: es) (slot :: slots) =
   (exprLoc e, inferPart env e slot) :: checkedEach env es slots
 checkedEach _env _ _ = []
 
--- A part that shows text and has no type for it (a literal, an append) is held
--- to its slot as an argument is to a parameter, and is stored at the slot's
--- type.  A part that has a type already, or none yet, keeps it, and the new
--- value's type flows into the declared one as it does when the parts are read
--- first.
 -- A part of a new value at its slot.  Only a part that builds a value itself is
 -- read against the slot, which gives its own parts theirs; any other part is
 -- read as it is anywhere (a lambda's parameters stay its own to infer, so a
@@ -1902,6 +1897,11 @@ inferPart env e slot =
     if endsIn buildsValue e then inferExpected env e slot else infer env e
   partInto env e slot actual
 
+-- A part that shows text and has no type for it (a literal, an append) is held
+-- to its slot as an argument is to a parameter, and is stored at the slot's
+-- type.  A part that has a type already, or none yet, keeps it, and the new
+-- value's type flows into the declared one as it does when the parts are read
+-- first.
 partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 partInto env e slot actual = match normalize actual
   TQual _ _ | TVar _ => actual
@@ -1955,12 +1955,13 @@ inferBuiltAt env hd args expected =
     Some res if isSome (headTyconNameMono expected)
       && not (spineHeadsClash res expected) => Some res
     _ => None
-  let (_, res) = fold (builtArgument env built expected) (hd, ft) args
-  settleFieldReads env.teDyn.dcModule False
-  res
+  snd (fold (builtArgument env built expected) (hd, ft) args)
 
 -- One more argument of a constructor read against [expected]: the application
--- so far and its type, before and after.
+-- so far and its type, before and after.  Only an argument stored at a type
+-- parameter has a slot.  A lambda, and any argument without one, is read as
+-- `inferAppExpr` reads an argument, with the arguments before it applied: a
+-- lambda's parameter may be typed by an earlier argument alone.
 builtArgument : TcEnv ->
   Option Mono ->
   Mono ->
@@ -1969,10 +1970,14 @@ builtArgument : TcEnv ->
   (Expr, Mono)
 builtArgument env built expected (appSoFar, ft) x =
   let dom = funDomain env.teDyn.dcModule (normalize ft)
-  let xt = match parameterSlot dom built expected
-    Some slot if isNone (lamUnderLoc x) => inferPart env x slot
-    _ => argumentAgainst env x dom
-  (EApp appSoFar x, inferCall env appSoFar x ft xt)
+  let res = match (lamUnderLoc x, parameterSlot dom built expected)
+    (Some (loc, pats, body), _) =>
+      let xt = inferLamChecked (envAtIfSome loc env) (Some dom) pats body
+      inferApp env (EApp appSoFar x) ft xt
+    (None, Some slot) => inferCall env appSoFar x ft (inferPart env x slot)
+    (None, None) => inferCall env appSoFar x ft (inferArgument env x ft)
+  settleFieldReads env.teDyn.dcModule False
+  (EApp appSoFar x, res)
 
 -- The type [expected] gives a constructor's parameter [dom], when [dom] is
 -- still one of the parameters of the type the constructor builds.
