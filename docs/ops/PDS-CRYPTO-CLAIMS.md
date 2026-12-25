@@ -84,6 +84,7 @@ outside the claim. The contracts are
 | Signing always computes both RFC 6979 candidates, selects low-S in arithmetic, emits a fixed-width signature, and adds no unaudited function to the closure from `publicKeyForSecret` or `signCommitDigest`. `signServiceAuthDigest` calls the same private `signDigest`, so its closure is the same. | `pds/test/constant_time_signing` | Exact per-function control grades over the closure's emitted IR. The closure is every function an audited body mentions, so a lambda, a function handed over as a value, and a worker of any return width are graded too. Mutants M07–M13, M16 and P01–P04 must fail. |
 | For the probed keys and entry points, the linked `-O2` signing binary has no branch, memory address or system-call argument that depends on the key. | `pds/test/constant_time_signing` (the memcheck arm, assertions 50–52) | Valgrind memcheck runs the linked `-O2` probe with the key bytes marked undefined. The probe drives key admission, public-key derivation, RFC 6979 nonce derivation and signing for three keys (0, 8 and 9 of `pds/tools/signing_inputs.txt`) on one digest, calling the internal entry points directly rather than through `publicKeyForSecret`/`signCommitDigest`. The result is zero reports. A mutant that restores a secret-dependent carry check is caught at a conditional jump in the `-O2` binary. Receipt: Linux x86_64, Debian clang 19.1.7, valgrind-3.24.0. The collector is held off inside the probe, and the gate asserts that no collection ran; section 3.3 covers what that leaves out. |
 | Decoding a secret's hex text, checking a session-token secret for at least 8 distinct byte values, and writing a secret as hex have no branch or memory address that depends on the digits. The code is `pds/lib/secret_text.mdk`. | `pds/test/constant_time_signing` (the memcheck arm, assertions 53–54); `pds/test/lib_boundary` (check 7: the server's secret files go through that module); `pds/test/inlang_test_oracle` (runs `pds/test/secret_text_test.mdk`: same answers as `hex.decode`, `hex.encode` and a count of distinct bytes) | The same `-O2` memcheck harness, with the 64 digits of three key files and one malformed file marked undefined. The probe calls the functions that return a verdict as a value, and gets zero reports. An early exit planted in the whitespace scan, the decoder and the distinct-byte check, and a digit table planted in the encoder, are each reported. So are `hex.decode` and a table indexed by a secret byte, in every run. |
+| Checking a session token and checking a password have no branch or memory address that depends on the session-token secret, the expected MAC, the password or the stored verifier, up to the yes or no answer. The code is `hs256Matches` and `verifyToken` in `pds/lib/jwt.mdk`, and `credentialVerify` and `loginCheckAdvance` in `pds/lib/credential.mdk`. | `pds/test/constant_time_signing` (the memcheck arm, assertions 55–57); `pds/test/inlang_test_oracle` (runs `pds/test/jwt_test.mdk`: a signature is accepted exactly when it is the MAC's own base64url text, over a table and random edits) | The same `-O2` memcheck harness, with three session secrets, two passwords and one stored verifier marked undefined. A good token, a forged one and one with a malformed signature, and a right and a wrong password, give no report but the branch on the answer. Encoding the expected MAC as text before comparing it, an error chosen by a secret byte, and `==` in place of `ctEq` in either password check are each reported. |
 | Signing checks its own output: the private `signDigest`, behind both `signCommitDigest` and `signServiceAuthDigest`, verifies each signature before returning it. | `pds/test/constant_time_signing` (the verify call is in the pinned signing closure), `pds/test/ecdsa_vectors` (80/80 rows pass through it) | The failure branch has no test, because no fault-injection seam reaches it. This roughly doubles the cost of every sign, measured on this box at ~34ms without the check and ~83ms with it; it runs on every repo commit and every JWT issued. Not yet optimized. |
 | Secret comparisons (password digest, JWT signature, session fingerprints) go only through `hmac.ctEq`. | `pds/test/constant_time_reductions` (`secret_comparisons_ok`) | A census over the source text of `pds/lib/credential.mdk`, `pds/lib/jwt.mdk` and `pds/lib/store.mdk`. It fixes each comparing function's number of `ctEq` calls. It rejects `==`, `/=` or `compare` on a named secret, a hand-rolled or wrapper comparator, an equality built from `arrayToList`, a dot-qualified `ctEq`, and a `ctEq` whose two arguments are the same text, however that text is spaced, parenthesized or split over lines, and whether the arguments are applied directly or through `|>`. A partial application such as `(ctEq a) a` is caught at a single comparing function too, with no other site rewritten. Mutants over the corpus as a whole must fail. Section 3.3 gives what this census cannot see. |
 
@@ -175,24 +176,35 @@ claim nothing beyond that.
     JSON, which branches on its characters.
   - The session file (`pds/shell/persist.mdk`) is read and written with `hex`.
     It holds SHA-256 fingerprints of tokens, not tokens.
-- **Checking a session token encodes the expected MAC with branches.**
-  `verifySegments` (`pds/lib/jwt.mdk`) computes the HMAC of the presented
-  header and claims, encodes it with `base64`, whose digit choice branches on
-  each six bits, and only then compares with `ctEq`. The comparison is constant
-  time and the encoding is not. This runs on every authenticated request, on a
-  message the client chooses. Using it needs another process on the same
-  machine watching the cache or the branch predictor. No gate covers it.
+- **Base64 branches on a token's own signature.** Checking a token decodes the
+  signature the client sent and compares raw bytes, so the MAC the server
+  expects is never encoded. Two steps still use `base64`, which branches on
+  each character:
+  - Minting encodes a new MAC. The text goes to the client that logged in, and
+    minting happens once for each login or refresh, over claims the server
+    chose.
+  - Checking decodes the signature that was presented, and encodes it again to
+    refuse a second spelling of the same bytes. For a forged token that is the
+    attacker's own text.
+
+  A genuine token's signature is known to its holder but not to an onlooker:
+  another process on the same machine, watching the cache or the branch
+  predictor, could in principle learn one while it is minted or used. That
+  would give it that one token until its session ends, not the secret and not
+  the MAC of any other message. We did not write a branch-free codec for this,
+  because it would cover only one of the steps that handle a token's text. The
+  HTTP and JSON code that carries the token is ordinary text handling, like the
+  password's above, and nothing checks it.
 - **The public wrappers are outside the memcheck run.** The probe calls the
   internal signing entry points, not `publicKeyForSecret` and the signers in
   `pds/lib/sign.mdk` (`signCommitDigest`, `signServiceAuthDigest`, and the
   private `signDigest` behind them). So the key unpacking those wrappers do is checked at the
   source and IR level only. The run covers three keys and one digest.
-- **Token and password comparisons have no binary-level check.** Nothing taints
-  the session secret or the credential digest through `credentialVerify` and
-  `jwt.verifySegments`. That extension was proposed in #3361's "Stretch, same
-  harness" section and not attempted; tracked separately as
-  [#3392](https://github.com/MedakaLang/medaka/issues/3392). Those `ctEq`
-  sites are checked at source level only.
+- **Session fingerprints have no binary-level check.** The memcheck run covers
+  the token and password checks, not the lookup of a session by the SHA-256 of
+  its token in `pds/lib/store.mdk`. Those `ctEq` sites are checked at source
+  level only. The lookup stops at the session that matches, so it reveals which
+  one that is.
 - **The comparison census reads source text.** It cannot tell that two
   textually different expressions evaluate to the same value. For example, two
   calls into a helper that always returns the same secret. Such a `ctEq`
