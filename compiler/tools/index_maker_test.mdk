@@ -9,9 +9,9 @@ import test.{
   Expectation, expectEach, expectEqual, expectNotEqual, expectTrue, fail
 }
 import test_process.{boundedVerbSeconds, medakaRoot, withScratchDir}
-import tools.index_maker.{
-  closureOf, fingerprintOf, indexDigest, makerIn, recordPath, sourcesUnder
-}
+import driver.source_closure.{fingerprintOf, sourcesUnder}
+import driver.source_closure as Closure
+import tools.index_maker.{closureOf, indexDigest, indexMadeBy, makerIn}
 
 -- The pipeline `test/build_native_medaka.sh` hashes a compiler's sources with.
 bakedScript : String
@@ -75,6 +75,10 @@ test "what an entry is made by holds every file the loader reads for the index, 
       ]
     (None, _) => fail "the sources could not be read"
     (_, Err _) => fail "the loader could not read the index's modules"
+
+-- Where the index's maker is recorded under [root].
+recordPath : String -> String
+recordPath root = Closure.recordPath indexMadeBy root
 
 writeOk : String -> String -> <IO> Result String String
 writeOk path text = map (_ => path) (writeFile path text)

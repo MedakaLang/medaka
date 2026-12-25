@@ -1,0 +1,21 @@
+build(closure edit) rc=0
+v1 fb05e17a17b132de3f9d87c15bcc7e0d5aa3ede4b8c3ba708224032cc7854fa0 259cac7d3da199171072486b397772956502ed7b733b82977414df75776fa93c 
+435
+[stage]	typecheck.module	435
+closure edit: 19.07 s 22.51 user
+869
+build(restored) rc=0
+v1 fb05e17a17b132de3f9d87c15bcc7e0d5aa3ede4b8c3ba708224032cc7854fa0 259cac7d3da199171072486b397772956502ed7b733b82977414df75776fa93c 
+[stage]	typecheck.module	1
+restored: 5.96 s 6.45 user
+served output == plain output
+ M compiler/driver/interface_files.mdk
+ M compiler/driver/medaka_cli.mdk
+ M compiler/driver/module_store.mdk
+ M compiler/driver/prelude_write.mdk
+ M compiler/tools/index_maker.mdk
+ M compiler/tools/index_maker_test.mdk
+?? compiler/driver/source_closure.mdk
+?? compiler/driver/source_closure_test.mdk
+
+[exited with code 0]
