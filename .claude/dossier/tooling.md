@@ -100,6 +100,24 @@ later `.mdk`-staging commit still tripped on the blessed-but-unstaged snapshot f
 deferred commit. This is why "goldens in their own terminal commit" and any later `.mdk`-staging
 commit are mutually exclusive under this hook, and why the remedy is to bless/stage goldens LAST.
 
+## [H-EDIT-CHECK] why the check after an edit is a hook, and a cold one
+
+Added 2026-12-24. A survey of other languages' agent tools found diagnostics after every edit to
+be the one feature that does not depend on an agent choosing to call a tool, and 23 of 26 worktree
+sessions on the development box had never connected to the MCP server at all. So the check is a
+hook after a tool's use (PostToolUse) that runs `medaka check <file>` itself, and needs neither the server nor a
+plugin install.
+
+It is not served by the warm server because that buys nothing for one file: a check of a file
+with its imports took 2.0 s, 3.3 s and 12 s in a warm server for a leaf, `types/tc_infer.mdk` and
+`tools/mcp.mdk`, and 3.1 s, 4.5 s and 13.9 s as a new process under a load of 12. The server's
+gain is in the checks of dependents, which a hook after every edit cannot afford (21-47 s).
+
+The settings run it in the background, to wake the model on exit (asyncRewake): the edit does not wait, and exit code 2 hands standard
+error to the model as a reminder. A client that does not know the field runs the hook in the
+foreground, where exit code 2 does the same. Its tests are a section of `test/pr_helper_test.sh`,
+with a stub compiler.
+
 ## [D-JSON-HOLE] #1362 discovery narrative
 
 Confirmed over a real JSON-RPC call to the `medaka mcp` `medaka_check` tool (`isError: false`)
