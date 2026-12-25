@@ -1709,6 +1709,48 @@ test "a user name shadows core only for user code, under both engines" = withScr
             Err e => [fail e])
           ["eval", "native"]))
 
+-- Only the examples write the qualifiers.  `list.kern` is the module of that path, not
+-- the name `kern` of `list`, and `map` is the file beside the target.
+qualifierProgram : String
+qualifierProgram =
+  """
+import list.kern
+import map
+
+-- > Kern.four 0
+-- 4
+-- > Map.five 0
+-- 5
+one : Int
+one = 1
+"""
+
+writeQualifierProject : String -> <Exec, IO, FileWrite> Result String Unit
+writeQualifierProject dir = do
+  _ <- runVerb "mkdir" ["\{dir}/list"]
+  writeFile "\{dir}/list/kern.mdk" "export\nfour : Int -> Int\nfour x = x + 4\n"
+  writeFile "\{dir}/map.mdk" "export\nfive : Int -> Int\nfive x = x + 5\n"
+  writeFile "\{dir}/main.mdk" qualifierProgram
+
+test "an example writes the qualifier an import derives from the module the load found" = withScratchDir
+  (dir => match writeQualifierProject dir
+    Err e => fail e
+    Ok () =>
+      expectAll
+        (flatMap
+          (engine => match runVerb (medakaBin ()) [
+            "test",
+            "--engines",
+            engine,
+            "\{dir}/main.mdk",
+          ]
+            Ok (code, out, _) => [
+              expectEqual 0 code,
+              expectTrue (contains "2/2 passed" out),
+            ]
+            Err e => [fail e])
+          ["eval", "native", "vm"]))
+
 -- The stale-binary notice under `--json`.  A copy of the tree's stdlib beside a
 -- `compiler/` holding one file makes `<dir>/root` a MEDAKA_ROOT whose source
 -- fingerprint differs from the one baked into the binary, so the binary is stale

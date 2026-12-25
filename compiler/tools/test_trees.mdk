@@ -65,6 +65,7 @@ import driver.diagnostics.{
   stdlibExportsReader, guardedFrontWalk, checkDriveOf, judgedInputs
 }
 import support.util.{isNonEmptyL, reverseL}
+import list.{last}
 import support.stage_count.{failWith}
 import support.timer.{perfEnabled, now, emitPhase}
 import tools.test_gate.{
@@ -311,7 +312,8 @@ public export data MultiRequest = MultiRequest {
   prelude : TestPrelude,
   target : TestTarget,
   treeUse : TreeUse,
-  batch : DoctestBatch,
+  -- the doctest examples to judge beside the graph
+  examples : List Example,
   stdlibTrees : StdlibTrees,
   -- a group probe already compiled the target (`heldByGroup`)
   held : Bool,
@@ -428,7 +430,7 @@ prepareMulti request =
         guardedFrontWalk False trusted classes sibling pnRuntimeSrc pnCoreSrc
       let written = resolveGraph walk (desugaredModPairs mods)
       let (batch, injectedProgram) =
-        examplesResolved walk written stdlibDir request.batch
+        examplesResolved walk written stdlibDir request.examples
       let prepared =
         if request.held && request.treeUse == TreesUnread then
           unlessRefused
@@ -525,10 +527,19 @@ gatedDrive request scope sources mods written drive =
 examplesResolved : ResolveWalk ->
   ResolvedProgram ->
   String ->
-  DoctestBatch ->
+  List Example ->
   <IO> (DoctestBatch, Option ResolvedProgram)
-examplesResolved walk written stdlibDir batch =
-  examplesJudged stdlibDir batch (injectedResolved walk written)
+examplesResolved walk written stdlibDir examples =
+  examplesJudged
+    stdlibDir
+    (doctestBatch (entryDeclsOf written) examples)
+    (injectedResolved walk written)
+
+-- The entry of [resolved], its last module.  Its imports name the modules the
+-- load found, so the qualifiers they derive are the ones the module's own code
+-- writes: read from the file alone, `import a.b` would be the name `b` of `a`.
+entryDeclsOf : ResolvedProgram -> List Decl
+entryDeclsOf resolved = optionOr [] (map snd (last (resolvedModules resolved)))
 
 -- [written], resolved under [walk], with [synthDecls] appended to its entry,
 -- its last module, and the entry alone resolved again (`resolveLastAgain`):

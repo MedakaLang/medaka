@@ -19,9 +19,8 @@ import eval.eval.{
   resetOutput, testCapableExterns, seedRunRng
 }
 import tools.doctest.{
-  ExResult(..), withPrinted, Engine(..), DoctestBatch(..), Example, RunResult,
-  doctestBatch, exampleLabel, exampleLine, hasUseDecls, judgeExample,
-  runResultOf
+  ExResult(..), withPrinted, Engine(..), DoctestBatch, Example, RunResult,
+  exampleLabel, exampleLine, hasUseDecls, judgeExample, runResultOf
 }
 import tools.test_doctests.{
   DoctestTrees(..), ExampleEnv, exampleEnv, renderOneExample
@@ -381,7 +380,7 @@ runEvalWorkerSource target nonce filterOpt requests inputs =
       prelude = prelude,
       target = target,
       treeUse = TreesAsWritten,
-      batch = DoctestBatch { examples = [], bindings = [] },
+      examples = [],
       stdlibTrees = FromSource,
       held = False,
     }
@@ -430,7 +429,7 @@ exampleTrees prelude target examples
         prelude = prelude,
         target = target,
         treeUse = TreesWithExamples,
-        batch = doctestBatch target.decls examples,
+        examples = examples,
         stdlibTrees = FromShippedFiles,
         held = False,
       })
