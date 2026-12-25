@@ -2,7 +2,7 @@
 """Insert activation hooks into Medaka's LLVM IR, after instrument.py's `rc` pass.
 
 A measurement tool, not part of any build.  With the shadow counts of
-runtime/medaka_shadow_rc.c it answers: when a cell died, was the activation
+the shadow-count runtime (medaka_shadow_rc.c) it answers: when a cell died, was the activation
 that allocated it still running?  That share is the ceiling of any scheme that
 keeps cells on the stack.
 

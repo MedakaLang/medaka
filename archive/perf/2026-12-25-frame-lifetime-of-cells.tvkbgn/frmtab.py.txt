@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tabulate a frame-lifetime report of runtime/medaka_shadow_rc.c.
+"""Tabulate a frame-lifetime report of the shadow-count runtime (medaka_shadow_rc.c).
 
   frmtab.py REPORT FRAMES NAMES [TOP [PLAIN_REPORT PLAIN_FRAMES]]
 
