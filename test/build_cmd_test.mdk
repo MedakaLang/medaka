@@ -19,7 +19,9 @@ import test.{
 }
 import fs.{makeDirAll}
 import env
-import string.{contains, endsWith, join, replaceAll, split, trimRight}
+import string.{
+  contains, endsWith, join, replaceAll, split, startsWith, trimRight
+}
 import list.{reverse}
 
 fixtures : Unit -> <IO> String
@@ -1355,7 +1357,18 @@ emitOver : String ->
   String ->
   List String ->
   <Exec, IO, FileRead, FileWrite> Result String Emitted
-emitOver work store tag sets = do
+emitOver work store tag sets =
+  emitUnder (underRoot "stdlib/runtime.mdk") work store tag sets
+
+-- `emitOver` with the extern catalog at [runtime].  An emitter that fails prints
+-- no IR.
+emitUnder : String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+emitUnder runtime work store tag sets = do
   let dir = "\{store}.\{tag}"
   _ <- mapErr display (makeDirAll store)
   _ <- mapErr display (makeDirAll dir)
@@ -1372,7 +1385,7 @@ emitOver work store tag sets = do
       ++ sets
       ++ [
         emitterBin (),
-        underRoot "stdlib/runtime.mdk",
+        runtime,
         underRoot "stdlib/core.mdk",
         "\{work}/main.mdk",
         work,
@@ -1382,7 +1395,10 @@ emitOver work store tag sets = do
   let listed = match readFile "\{dir}/manifest"
     Ok text => map baseOf (filter (/= "") (split "\n" text))
     Err _ => []
-  Ok (Emitted code out err listed)
+  if code /= 0 && out /= "" then
+    Err "the emitter exited \{intToString code} after printing IR: \{err}"
+  else
+    Ok (Emitted code out err listed)
 
 baseOf : String -> String
 baseOf path = match reverse (split "/" path)
@@ -1390,7 +1406,7 @@ baseOf path = match reverse (split "/" path)
   [] => path
 
 -- How an emission came by its units, as its stderr says.
-data Came = FromRecord | FromPart | FromWhole deriving (Eq, Debug)
+data Came = FromRecord | FromPart | FromReaders | FromWhole deriving (Eq, Debug)
 
 cameBy : String -> Came
 cameBy err =
@@ -1398,6 +1414,8 @@ cameBy err =
     FromRecord
   else if contains "and no other unit is lowered again" err then
     FromPart
+  else if contains "read what moved and are lowered again" err then
+    FromReaders
   else
     FromWhole
 
@@ -1434,8 +1452,7 @@ recordEdits = [
     "then 1 else k + walk (k - 1)"
     "then 2 else k + walk (k - 1)"
     FromPart,
-  -- the entry asked for this body, and `mid` for the next, so the part is
-  -- given up for the whole
+  -- the entry asked for this body, and the part does not print the entry
   RecordEdit
     "the body of a small function the entry calls"
     "\"n=\""
@@ -1446,11 +1463,13 @@ recordEdits = [
     "big n = n + \{sumTerms ()}"
     "big n = n + 820"
     FromWhole,
+  -- `mid` read that body and is lowered again; what `mid` hands on is as it
+  -- was, so the entry stands
   RecordEdit
     "the body of a small function the importer calls"
     "then n - 9 else n\n"
     "then n - 9 else n + 1\n"
-    FromWhole,
+    FromReaders,
   RecordEdit
     "a new private function that a small body calls"
     "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
@@ -1503,23 +1522,28 @@ recordEdits = [
     "export\nnought : Num a => a\nnought = 0\n\nexport\nscale"
     FromWhole,
   RecordEdit "the first sources after it" "scale = 3" "scale = 3" FromWhole,
-  -- `mid` calls `plain` and binds `parts`, so it read both names
+  -- `mid` calls `plain` and binds `parts`, so it read both names and is
+  -- lowered again when either is told otherwise
   RecordEdit
     "the signature of a function the importer calls"
     "plain : Int -> Int"
     "plain : (Ord a, Num a) => a -> a"
-    FromWhole,
+    FromReaders,
   RecordEdit
     "the first sources a second time"
     "scale = 3"
     "scale = 3"
-    FromWhole,
+    FromReaders,
   RecordEdit
     "a new function of a name the importer binds"
     "export\nscale"
     "export\nparts : Int -> Int\nparts n = n + 2\n\nexport\nscale"
-    FromWhole,
-  RecordEdit "the first sources a third time" "scale = 3" "scale = 3" FromWhole,
+    FromReaders,
+  RecordEdit
+    "the first sources a third time"
+    "scale = 3"
+    "scale = 3"
+    FromReaders,
   -- `mid` imports `big` by name, and is refused once it is not exported; the
   -- record stays the one of the first sources
   RecordEdit
@@ -1626,8 +1650,16 @@ recordRow work (file, source) n (RecordEdit _ from to came) =
         if code == 0 then
           pass
         else
-          labelFail "the diagnostics" (expectEqual wholeErr err),
+          labelFail
+            "the diagnostics"
+            (expectEqual (diagnosticsOf wholeErr) (diagnosticsOf err)),
       ]
+
+-- [err] without the lines in which an emission says how it came by its units,
+-- which are the path's own.
+diagnosticsOf : String -> String
+diagnosticsOf err =
+  join "\n" (filter (line => not (startsWith "units: " line)) (split "\n" err))
 
 -- The rows of [edits], each an edit of the file and first source [subject],
 -- their directories numbered from [n].
@@ -1661,6 +1693,207 @@ test "unit emit: an emission from the record leaves what an emission of the whol
             )
             :: recordRows work ("shapes.mdk", shapesSrc) 0 recordEdits
               ++ recordRows work ("mid.mdk", midSrc) 100 importEdits))
+
+-- An extern is called by its declared type, and no unit's interface names one.
+rootSrc : String
+rootSrc = """
+export
+rootText : Float -> String
+rootText x = debug (sqrt x)
+"""
+
+test "unit emit: a unit is lowered again when an extern it calls is declared otherwise" = withScratchDir
+  (work => match (do
+    catalog <- mapErr display (readFile (underRoot "stdlib/runtime.mdk"))
+    let declared = "extern sqrt : Float -> Float"
+    let runtime = "\{work}/runtime.mdk"
+    _ <- writeTree work [
+      ("roots.mdk", rootSrc),
+      (
+        "main.mdk",
+        "import roots.{rootText}\n\nmain = println (rootText 2.0)\n",
+      ),
+      ("runtime.mdk", catalog),
+    ]
+    _ <- emitUnder runtime work "\{work}/kept" "one" []
+    _ <- writeTree work [
+      (
+        "runtime.mdk",
+        replaceAll declared "extern sqrt : Float -> Int" catalog,
+      ),
+    ]
+    again <- emitUnder runtime work "\{work}/kept" "two" []
+    fresh <- emitUnder runtime work "\{work}/fresh" "two" []
+    Ok (again, fresh))
+    Err e => fail e
+    Ok (Emitted code out _ listed, Emitted freshCode freshOut _ freshListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, freshCode)),
+        labelFail "the entry's IR" (expectEqual freshOut out),
+        labelFail "the manifest" (expectEqual freshListed listed),
+        labelFail
+          "the units"
+          (sameUnits "\{work}/kept" "\{work}/fresh" freshListed),
+      ])
+
+-- A unit that read the body of a small function hands on a body of its own
+-- that holds it, so an edit to the first moves what the second tells, and the
+-- units that read the second join the part after it.
+
+stepSrc : String
+stepSrc = """
+export
+step : Int -> Int
+step n = n + 1
+"""
+
+pairSrc : String
+pairSrc =
+  """
+import step.{step}
+
+export
+twice : Int -> Int
+twice n = step (step n)
+"""
+
+quadSrc : String
+quadSrc =
+  """
+import pair.{twice}
+
+export
+four : Int -> Int
+four n = twice (twice n)
+"""
+
+-- A module whose one function, too big to be handed on, calls [name] of the
+-- module [from].
+tallSrc : String -> String -> String
+tallSrc from name =
+  """
+import \{from}.{\{name}}
+
+export
+tall : Int -> Int
+tall n = \{name} n + \{sumTerms ()}
+"""
+
+tallMain : String
+tallMain =
+  """
+import top.{tall}
+
+main : <IO> Unit
+main = println (intToString (tall 1))
+"""
+
+-- `top` reads what `pair` hands on, which holds the body of `step`.
+shortChain : List (String, String)
+shortChain = [
+  ("step.mdk", stepSrc),
+  ("pair.mdk", pairSrc),
+  ("top.mdk", tallSrc "pair" "twice"),
+  ("main.mdk", tallMain),
+]
+
+-- One module more between them.
+longChain : List (String, String)
+longChain = [
+  ("step.mdk", stepSrc),
+  ("pair.mdk", pairSrc),
+  ("quad.mdk", quadSrc),
+  ("top.mdk", tallSrc "quad" "four"),
+  ("main.mdk", tallMain),
+]
+
+bodyEdit : RecordEdit
+bodyEdit =
+  RecordEdit "the body of the first function" "n + 1" "n + 2" FromReaders
+
+signatureEdit : RecordEdit
+signatureEdit =
+  RecordEdit
+    "the signature of the first function"
+    "step : Int -> Int"
+    "step : Num a => a -> a"
+    FromReaders
+
+-- The row of [edit], an edit of `step.mdk`, over the modules [tree], and how
+-- an emission of the same sources after it comes by its units.
+chainRow : String ->
+  List (String, String) ->
+  RecordEdit ->
+  <Exec, IO, FileRead, FileWrite> Result String (Expectation, String)
+chainRow work tree edit = do
+  _ <- writeTree work tree
+  (Emitted code _ err _) <- emitOver work "\{work}/recorded" "base" []
+  let row = recordRow work ("step.mdk", stepSrc) 0 edit
+  (Emitted _ _ said _) <- emitOver work "\{work}/recorded" "after" []
+  Ok (
+    expectAll [expectEqual (0, FromWhole) (code, cameBy err), row],
+    said,
+  )
+
+-- `pair` read the body and is lowered again; what it hands on is its own body
+-- as written, which did not move.
+test "unit emit: the unit that read a body that moved is lowered again from the record" = withScratchDir
+  (work => match chainRow work shortChain bodyEdit
+    Err e => fail e
+    Ok (row, said) => expectAll [
+      row,
+      labelFail "the same sources again" (expectEqual FromRecord (cameBy said)),
+    ])
+
+-- `pair` passes a dictionary where it passed none, so the body it hands on
+-- moves, and `quad` read that.
+test "unit emit: the units that read what a lowered reader tells otherwise join the part" = withScratchDir
+  (work => match chainRow work longChain signatureEdit
+    Err e => fail e
+    Ok (row, said) => expectAll [
+      row,
+      labelFail "the same sources again" (expectEqual FromRecord (cameBy said)),
+    ])
+
+-- An entry that calls `step`, whose body is small enough for it to read.
+stepMain : String
+stepMain =
+  """
+import step.{step}
+
+main : <IO> Unit
+main = println (intToString (step 1))
+"""
+
+-- The part does not print the entry, and a new type is no edit a reader is
+-- keyed on by name: each emits the whole program and names its reason.
+test "unit emit: an emission of the whole over a record says why the record was not enough" = withScratchDir
+  (work => match (do
+    _ <- writeTree work [("step.mdk", stepSrc), ("main.mdk", stepMain)]
+    _ <- emitOver work "\{work}/store" "base" []
+    _ <- writeTree work [("step.mdk", replaceAll "n + 1" "n + 2" stepSrc)]
+    (Emitted _ _ body _) <- emitOver work "\{work}/store" "body" []
+    _ <- writeTree work [("step.mdk", "export data Probe = Probe\n\{stepSrc}")]
+    (Emitted _ _ surface _) <- emitOver work "\{work}/store" "surface" []
+    Ok (body, surface))
+    Err e => fail e
+    Ok (body, surface) => expectAll [
+      labelFail
+        "a body the entry read"
+        (expectTextContainsAll
+          [
+            "units: the whole program is emitted: the entry main read what step tells otherwise",
+            "units: 1 of 2 have another key than at the last emission; another source: step; another interface digest: none",
+          ]
+          body),
+      labelFail
+        "a new type"
+        (expectTextContainsAll
+          [
+            "units: the whole program is emitted: step changed in more than function bodies and signatures",
+          ]
+          surface),
+    ])
 
 -- A unit's key holds nothing of the modules it does not see, so two programs
 -- that differ in their entry alone share the units of the modules both import.

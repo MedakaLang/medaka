@@ -2,6 +2,11 @@
 # preflight.sh — the LOCAL agent loop. Fast, targeted, and deliberately INCOMPLETE.
 #
 #   sh test/preflight.sh [base-ref]        # default base: origin/main (NOT `main` — #560)
+#   sh test/preflight.sh --vs-base <gate>  # was this red gate red before this branch?
+#                                          # (test/gate_vs_base.sh)
+#   PREFLIGHT_INLANG_ONLY=1 sh test/preflight.sh [base-ref]
+#                                          # only the `make test` files the diff reaches,
+#                                          # on the ./medaka there is (make preflight-inlang)
 #
 # WHY THIS EXISTS
 # ---------------
@@ -54,6 +59,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Keep the build/test write-storm OUT OF RAM (/tmp is a RAM-backed tmpfs).
 . "$ROOT/test/lib_scratch.sh"
 mdk_warn_if_tmp_full
+if [ "${1:-}" = "--vs-base" ]; then
+  shift
+  exec sh "$ROOT/test/gate_vs_base.sh" "$@"
+fi
 BASE_ARG="${1:-}"
 cd "$ROOT" || exit 1
 
@@ -64,7 +73,7 @@ CHANGED_PATHS="$(mktemp "${TMPDIR:-/tmp}/medaka-preflight-changed.XXXXXX")" || {
   echo "preflight: mktemp failed while preparing changed paths" >&2
   exit 1
 }
-trap 'rm -rf "$CHANGED_PATHS" "$CHANGED_PATHS.index"' EXIT HUP INT TERM
+trap 'rm -rf "$CHANGED_PATHS" "$CHANGED_PATHS.index"*' EXIT HUP INT TERM
 
 # ── Where the changed-file list comes from ───────────────────────────────────
 #
@@ -180,6 +189,33 @@ else
     git ls-files -o --exclude-standard 2>/dev/null
   } | LC_ALL=C sort -u | grep -v '^$' > "$CHANGED_PATHS"
 fi
+
+# ── The record of a pass ─────────────────────────────────────────────────────
+#
+# `scripts/pr.sh land` warns when the head it lands has none. A pass counts for a commit
+# only when the tree was that commit's, unedited, from start to end, and the diff was
+# taken from no later than where the branch leaves origin/main.
+_tree_is() { [ "$(git rev-parse HEAD 2>/dev/null)" = "$1" ] && [ -z "$(git status --porcelain 2>/dev/null)" ]; }
+_passing=""
+if [ -z "${PREFLIGHT_CHANGED_FILE:-}${PREFLIGHT_DRY:-}${PREFLIGHT_INLANG_ONLY:-}" ]; then
+  _passing="$(git rev-parse HEAD 2>/dev/null)"
+  _tree_is "$_passing" || _passing=""
+  if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+    git merge-base --is-ancestor "$(git merge-base "$BASE" HEAD)" "$(git merge-base origin/main HEAD)" 2>/dev/null ||
+      _passing=""
+  fi
+fi
+# _record_pass <exit code>: keep, or on a failure drop, the record of this commit.
+_record_pass() {
+  [ -n "$_passing" ] || return 0
+  _records="$(git rev-parse --git-common-dir)/preflight-ok"
+  if [ "$1" -ne 0 ]; then
+    rm -f "$_records/$_passing"
+  elif _tree_is "$_passing" && mkdir -p "$_records" 2>/dev/null; then
+    find "$_records" -type f -mtime +30 -exec rm -f {} + 2>/dev/null
+    git merge-base "$BASE" HEAD > "$_records/$_passing"
+  fi
+}
 
 if [ ! -s "$CHANGED_PATHS" ]; then
   echo "preflight: no changes vs $BASE — nothing to do."
@@ -1002,6 +1038,139 @@ if grep -qx 'docs/ops/LINT-RULES\.md' "$CHANGED_PATHS"; then
   case " $inlang_run " in *" compiler/tools/lint_test.mdk "*) ;; *) inlang_run="$inlang_run compiler/tools/lint_test.mdk" ;; esac
 fi
 
+# ── PREFLIGHT_INLANG_ONLY: the in-language tests the diff reaches, and no gate ────
+#
+# To the files selected above it adds the `make test` files that name a changed path,
+# then those that import a changed module, the nearest importers first, up to
+# PREFLIGHT_INLANG_MAX of them. It builds nothing.
+#
+# Prints "<distance> <file>" for each target that reaches a changed path. The roots an
+# import is looked up under are the loader's for the compiler and test trees; a module
+# it cannot place (a package's, a fixture's) ends the walk there.
+_inlang_reached() {
+  _tests="$CHANGED_PATHS.index.tests"
+  for _if in $inlang_files; do
+    if [ -d "$ROOT/$_if" ]; then
+      find "$_if" -name '*_test.mdk'
+    else
+      printf '%s\n' "$_if"
+    fi
+  done | LC_ALL=C sort -u > "$_tests"
+  # The stdlib's own suite names every stdlib module and takes minutes.
+  grep -v '^stdlib/' "$CHANGED_PATHS" > "$_tests.paths"
+  if [ -s "$_tests.paths" ]; then
+    xargs grep -lF -f "$_tests.paths" /dev/null < "$_tests" 2>/dev/null | sed 's/^/0 /'
+  fi
+  git ls-files -co --exclude-standard 'compiler/*.mdk' 'stdlib/*.mdk' 'test/*.mdk' |
+    grep -v 'fixtures' > "$_tests.modules"
+  xargs grep -E '^(export +)?import +[a-z]' /dev/null < "$_tests.modules" 2>/dev/null > "$_tests.imports"
+  awk '
+    function place(m, dir,    i, p) {
+      gsub(/\./, "/", m)
+      for (i = 1; i <= 4; i++) {
+        p = (i == 1 ? dir : i == 2 ? "compiler/" : i == 3 ? "stdlib/" : "test/") m ".mdk"
+        if (p in module) return p
+      }
+      return ""
+    }
+    part == "modules" { module[$0] = 1; next }
+    part == "tests" { wanted[$0] = 1; next }
+    part == "changed" { module[$0] = 1; at[$0] = 0; queue[++last] = $0; next }
+    {
+      colon = index($0, ":")
+      from = substr($0, 1, colon - 1); name = substr($0, colon + 1)
+      sub(/^(export +)?import +/, "", name)
+      match(name, /^[A-Za-z0-9_.]*/); name = substr(name, 1, RLENGTH); sub(/\.$/, "", name)
+      dir = from; sub(/[^\/]*$/, "", dir)
+      to = place(name, dir)
+      if (to == "" && sub(/\.[^.]*$/, "", name)) to = place(name, dir)
+      if (to != "") importers[to] = importers[to] " " from
+    }
+    END {
+      for (i = 1; i <= last; i++) {
+        n = split(importers[queue[i]], next_ones, " ")
+        for (j = 1; j <= n; j++) if (!(next_ones[j] in at)) {
+          at[next_ones[j]] = at[queue[i]] + 1; queue[++last] = next_ones[j]
+        }
+      }
+      for (t in wanted) if (at[t] > 0) print at[t], t
+    }
+  ' part=modules "$_tests.modules" part=tests "$_tests" part=changed "$CHANGED_PATHS" \
+    part=imports "$_tests.imports"
+}
+
+if [ -n "${PREFLIGHT_INLANG_ONLY:-}" ]; then
+  _max="${PREFLIGHT_INLANG_MAX:-30}"
+  case "$_max" in ''|*[!0-9]*) echo "preflight: PREFLIGHT_INLANG_MAX takes a number" >&2; exit 1 ;; esac
+  _own="$(printf '%s\n' $inlang_run | grep -c .)"
+  _added=0
+  _left=0
+  _reached="$(_inlang_reached | LC_ALL=C sort -k1,1n -k2,2)"
+  while read -r _far _if; do
+    [ -n "$_if" ] || continue
+    case " $inlang_run " in *" $_if "*) continue ;; esac
+    if [ "$_added" -lt "$_max" ]; then
+      _added=$((_added + 1))
+      inlang_run="$inlang_run $_if"
+    else
+      _left=$((_left + 1))
+    fi
+  done <<REACHED
+$_reached
+REACHED
+  # The architecture gate pins what each compiler module imports and defines. It is a
+  # native gate, so no `make test` step has it.
+  _arch=0
+  grep '^compiler/.*\.mdk$' "$CHANGED_PATHS" | grep -qv '_test\.mdk$' && _arch=1
+
+  echo "── in-language tests: $_own of the changed files, $_added that name or import one ─────"
+  _print_inlang
+  [ "$_arch" -eq 0 ] || echo "  GATE      arch_boundaries"
+  [ "$_left" -eq 0 ] ||
+    echo "  NOT RUN: $_left more that reach a changed module, past PREFLIGHT_INLANG_MAX=$_max; CI's \`inlang\` check runs them"
+  if grep -q '^stdlib/' "$CHANGED_PATHS"; then
+    echo "  NOT RUN: test/stdlib_suite_test.mdk, which runs the tests of every stdlib module"
+  fi
+  [ -z "${PREFLIGHT_DRY:-}" ] || exit 0
+  if [ -z "$inlang_run" ] && [ "$_arch" -eq 0 ]; then
+    echo "preflight: no in-language test reaches these changes, so none ran."
+    exit 0
+  fi
+  if ! _why="$(MEDAKA_STRICT=1 "$ROOT/medaka" --version 2>&1)"; then
+    echo "$_why" >&2
+    echo "preflight: ./medaka is missing or older than its sources, and this mode builds nothing: make medaka" >&2
+    exit 1
+  fi
+  # One command for up to five files of a profile, which then share a front end, and
+  # JOBS commands at once. A command prints when it is done, all it said only when red.
+  _cmds="$CHANGED_PATHS.index.cmds"
+  mkdir "$_cmds" || exit 1
+  for _if in $inlang_run; do
+    _inlang_configs "$_if" | while IFS= read -r _p; do printf '%s|%s\n' "$_p" "$_if"; done
+  done | awk -F '|' -v dir="$_cmds" -v medaka="$ROOT/medaka" '
+    { p = $1 "|" $2
+      if (!(p in cmd) || held[p] == 5) { cmd[p] = ++n; held[p] = 0; head[n] = "env " $1 " \"" medaka "\" test " $2 }
+      files[cmd[p]] = files[cmd[p]] " " $3; held[p]++ }
+    END { for (i = 1; i <= n; i++) {
+      one = dir "/" i
+      print head[i] files[i] " > \"" one ".log\" 2>&1 && : > \"" one ".ok\"" > one
+      close(one)
+      print one } }' |
+    xargs -P "${JOBS:-3}" -I{} sh -c '
+      sh "$1"
+      { [ -f "$1.ok" ] && grep "^[^ ]*: .* passed$" "$1.log"; } || cat "$1.log"' sh {}
+  # A command passed when it left its `.ok`: one that was killed leaves nothing.
+  rc=0
+  for _one in "$_cmds"/*; do
+    case "$_one" in *.ok|*.log|*'*') ;; *) [ -f "$_one.ok" ] || rc=1 ;; esac
+  done
+  if [ "$_arch" -eq 1 ]; then
+    "$ROOT/medaka" gate run --no-stale-check arch_boundaries || rc=1
+  fi
+  echo "preflight: in-language tests $([ "$rc" -eq 0 ] && echo passed || echo FAILED). No other gate ran; CI runs them all."
+  exit "$rc"
+fi
+
 # ── resolve gates → the ORACLES they actually need ───────────────────────────
 #
 # ⚠️ A PATTERN THAT MATCHES ZERO GATES IS AN ERROR, NOT AN EMPTY SET.
@@ -1149,7 +1318,7 @@ fi
 # ⚠️ `$inlang_run` is part of the "is there anything to do?" test, not just `$pats`.
 # A module that only the Makefile's `test:` recipe runs may select no gate, and exiting
 # here would skip the one check that can see it.
-[ -n "$pats" ] || [ -n "$inlang_run" ] || { echo "preflight: no gates map to these changes (docs/config only?) — nothing to run."; exit 0; }
+[ -n "$pats" ] || [ -n "$inlang_run" ] || { echo "preflight: no gates map to these changes (docs/config only?) — nothing to run."; _record_pass 0; exit 0; }
 
 # ── UNMAPPED, on the REAL run path too — not just under PREFLIGHT_DRY ────────
 #
@@ -1342,7 +1511,7 @@ fi
 # (build_native_medaka.sh:212-221 — "fresh bootstrap, or copied in from another tree" is ONE
 # branch). Borrowing buys 31s and risks the session. Do not reintroduce it.
 echo "── building ./medaka ─────────────────────────────────────────"
-make -C "$ROOT" medaka >/dev/null 2>&1 || { echo "preflight: make medaka FAILED"; exit 1; }
+make -C "$ROOT" medaka >/dev/null 2>&1 || { echo "preflight: make medaka FAILED"; _record_pass 1; exit 1; }
 
 # Build this diff's oracles by DELEGATING to build_oracles.sh --for. Do not re-derive
 # the set here.
@@ -1376,6 +1545,7 @@ if [ -n "$pats" ]; then
   printf '── building the oracles these gates read ─────\n'
   if ! sh "$ROOT/test/build_oracles.sh" --for $pats; then
     echo "preflight: oracle build FAILED"
+    _record_pass 1
     exit 1
   fi
 
@@ -1459,4 +1629,5 @@ $([ -n "$inlang_run" ] && echo "  make test                  PARTIAL — ran onl
   open a PR; CI runs the full suite on free hosted runners. DO NOT merge on this.
 EOF
 
+_record_pass "$rc"
 exit "$rc"

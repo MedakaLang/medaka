@@ -85,7 +85,7 @@ sh scripts/pr.sh land --number N     # arm auto-merge; wait until merged AND on 
 `sleep`+`gh`, or `gh pr checks --watch`: each one missed a red check, a mid-run conflict or a
 queue bounce. They exit on the FIRST event with a `verdict:` line: 0 GREEN/MERGED, 1 RED,
 2 CONFLICT, 3 QUEUE_FAILED, 4 HEAD_MOVED, 5 CLOSED, 6 STUCK, 7 TIMEOUT, 8 NOT_ON_MAIN.
-🛠️ **[W-PR-HELPER]** Also `body`/`receipt`/`complete`; see `docs/ops/PR-HELPER.md`.
+🛠️ **[W-PR-HELPER]** Also `overlap`/`body`/`receipt`/`complete`, and `sh test/preflight.sh --vs-base <gate>` (was a red gate red before this branch?); see `docs/ops/PR-HELPER.md`.
 **[W-GITLAB-INTERIM]** The GitHub org is restored (2026-12-11): work lands on GitHub again, through
 [W-PR-FLOW]. GitLab (public; remote `gitlab` = `git@gitlab.com:medakalang/medaka.git`) carried
 development from 2026-11-23 until then and is not a landing path. Its `main` is never force-pushed or
@@ -291,6 +291,10 @@ Reinstall: `cp .githooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/pre
 - **[H-LINT-BASELINE]** / **[H-COMMENT-REGISTER]** Per-file count ratchets that may only fall;
   the comment register is the `rule-comment-*` rules. Regenerate with
   `sh test/diff_compiler_lint_baseline.sh --write`, never by hand.
+- **[H-EDIT-CHECK]** A Claude Code session checks each `.mdk` file after an Edit or Write of
+  it, in the background (`.claude/hooks/check-after-edit.py`: the file and its imports, by its
+  checkout's `./medaka`). Errors arrive as a reminder; silence means none, or no built binary.
+  Dependents are not checked: `./medaka check --changed`. Off: `MEDAKA_NO_EDIT_CHECK=1`.
 - **[H-EMOJI-SHOUT]** A commit may not ADD a 🚨/⚠️/🔒 line, or a run of 3+ ALL-CAPS words, to a
   `.mdk` comment (check 6 lints HEAD vs staged). Rewriting a sigil line counts as adding one.
 

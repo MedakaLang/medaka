@@ -1,5 +1,5 @@
 # META
-source_lines=292
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_wire.mdk — values as bytes, for a file one process writes and
@@ -14,12 +14,17 @@ stages=DESUGAR,MARK
 -- A reader that runs past its bytes, or meets what no writer wrote, has `failed`,
 -- and answers zeros and empty texts from then on.  A caller reads a whole value and
 -- asks once at the end; nothing read from a failed reader is to be used.
+--
+-- What is written for every checkout of a repository names the files of the one
+-- that wrote it.  `writtenBelow top` writes a mark for the directory [top] wherever
+-- a path starts with it, and `newReaderBelow top` reads the mark as its own [top],
+-- so a reader in another checkout reads the paths of its own files.
 
 import byte_builder as Builder
 import bytes as Bytes
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import list.{reverse}
-import string.{contains, join, split}
+import string.{contains, endsWith, join, split, startsWith}
 import u8 as U8
 
 -- # Writing
@@ -48,17 +53,71 @@ newWriter () = Writer {
 -- are, the numbers, and the texts.  None when a text had a line break.
 export
 written : Writer -> Option Bytes.Bytes
-written w =
-  if not !w.wrPlain then
+written = writtenBelow ""
+
+-- `written` with the directory [top] marked in every path below it, or as it is
+-- for an empty [top].  None also when a text had the mark in it.
+export
+writtenBelow : String -> Writer -> Option Bytes.Bytes
+writtenBelow top w =
+  let texts =
+    if !w.wrPlain then
+      markedBelow top (join "\n" (reverse !w.wrOrder))
+    else
+      None
+  map
+    (block =>
+      let numbers = Builder.buildBytes w.wrOut
+      let whole = Builder.new ()
+      emitNatural (Bytes.length numbers) whole
+      emitNatural !w.wrCount whole
+      Builder.emitBytes numbers whole
+      Builder.emitBytes (Bytes.encodeUtf8 block) whole
+      Builder.buildBytes whole)
+    texts
+
+-- What stands for the directory a path is below.  No path and no name has it.
+topMark : String
+topMark = "\u{1}"
+
+-- [text] with the mark for the directory [top] wherever a path starts with it: at
+-- the start of a line or after a blank, and before a `/`, a blank or the end of a
+-- line, so that a directory whose name only begins as [top]'s does is left alone.
+-- None when [text] has the mark already.  An empty [top] marks nothing.
+export
+markedBelow : String -> String -> Option String
+markedBelow top text =
+  if top == "" then
+    Some text
+  else if contains topMark text then
     None
-  else
-    let numbers = Builder.buildBytes w.wrOut
-    let whole = Builder.new ()
-    emitNatural (Bytes.length numbers) whole
-    emitNatural !w.wrCount whole
-    Builder.emitBytes numbers whole
-    Builder.emitBytes (Bytes.encodeUtf8 (join "\n" (reverse !w.wrOrder))) whole
-    Some (Builder.buildBytes whole)
+  else match split top text
+    [] => Some text
+    first :: rest =>
+      let (_, pieces) =
+        fold
+          ((before, held) piece =>
+            let between =
+              if endsBlank before && startsAfterPath piece then topMark else top
+            (piece, piece :: between :: held))
+          (first, [first])
+          rest
+      Some (join "" (reverse pieces))
+
+endsBlank : String -> Bool
+endsBlank text = text == "" || any (blank => endsWith blank text) blanks
+
+startsAfterPath : String -> Bool
+startsAfterPath text =
+  text == "" || any (next => startsWith next text) ("/" :: blanks)
+
+blanks : List String
+blanks = [" ", "\t", "\n"]
+
+-- [text] with the directory [top] where `markedBelow` put its mark.
+unmarkedBelow : String -> String -> String
+unmarkedBelow top text =
+  if top == "" then text else join top (split topMark text)
 
 -- A number that is not negative: seven bits to a byte, the low ones first, and the
 -- high bit of a byte says another follows.
@@ -144,7 +203,13 @@ export data Reader = Reader {
 -- A reader of what `written` gave.
 export
 newReader : Bytes.Bytes -> Reader
-newReader bytes =
+newReader = newReaderBelow ""
+
+-- A reader of what `writtenBelow` gave for some directory, with [top] where that
+-- one was marked.
+export
+newReaderBelow : String -> Bytes.Bytes -> Reader
+newReaderBelow top bytes =
   let whole = Bytes.length bytes
   let r = Reader {
     rdBytes = Bytes.lendByteBlockUnsafe bytes,
@@ -160,7 +225,8 @@ newReader bytes =
     refuse r
   else match Bytes.decodeUtf8 (Bytes.drop from bytes)
     None => refuse r
-    Some block =>
+    Some marked =>
+      let block = unmarkedBelow top marked
       let texts = if count == 0 then [||] else arrayFromList (split "\n" block)
       if arrayLength texts == count && (count > 0 || block == "") then
         r.rdEnd := from
@@ -299,13 +365,27 @@ getTexts r =
 (DUse false (UseAlias ("bytes") "Bytes"))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DData Abstract "Writer" () ((variant "Writer" (ConNamed (field "wrOut" (TyCon "Builder.Builder")) (field "wrTexts" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int"))) (field "wrOrder" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "wrCount" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "wrPlain" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DTypeSig true "newWriter" (TyFun (TyCon "Unit") (TyCon "Writer")))
 (DFunDef false "newWriter" ((PLit LUnit)) (ERecordCreate "Writer" ((fa "wrOut" (EApp (EVar "Builder.new") (ELit LUnit))) (fa "wrTexts" (EApp (EVar "hmNew") (ELit LUnit))) (fa "wrOrder" (EApp (EVar "Ref") (EListLit))) (fa "wrCount" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "wrPlain" (EApp (EVar "Ref") (EVar "True"))))))
 (DTypeSig true "written" (TyFun (TyCon "Writer") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes"))))
-(DFunDef false "written" ((PVar "w")) (EIf (EApp (EVar "not") (EUnOp "!" (EFieldAccess (EVar "w") "wrPlain"))) (EVar "None") (EBlock (DoLet false false (PVar "numbers") (EApp (EVar "Builder.buildBytes") (EFieldAccess (EVar "w") "wrOut"))) (DoLet false false (PVar "whole") (EApp (EVar "Builder.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitNatural") (EApp (EVar "Bytes.length") (EVar "numbers"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "emitNatural") (EUnOp "!" (EFieldAccess (EVar "w") "wrCount"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EVar "numbers")) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EApp (EVar "Bytes.encodeUtf8") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "w") "wrOrder")))))) (EVar "whole"))) (DoExpr (EApp (EVar "Some") (EApp (EVar "Builder.buildBytes") (EVar "whole")))))))
+(DFunDef false "written" () (EApp (EVar "writtenBelow") (ELit (LString ""))))
+(DTypeSig true "writtenBelow" (TyFun (TyCon "String") (TyFun (TyCon "Writer") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes")))))
+(DFunDef false "writtenBelow" ((PVar "top") (PVar "w")) (EBlock (DoLet false false (PVar "texts") (EIf (EUnOp "!" (EFieldAccess (EVar "w") "wrPlain")) (EApp (EApp (EVar "markedBelow") (EVar "top")) (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "w") "wrOrder"))))) (EVar "None"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "block")) (EBlock (DoLet false false (PVar "numbers") (EApp (EVar "Builder.buildBytes") (EFieldAccess (EVar "w") "wrOut"))) (DoLet false false (PVar "whole") (EApp (EVar "Builder.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitNatural") (EApp (EVar "Bytes.length") (EVar "numbers"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "emitNatural") (EUnOp "!" (EFieldAccess (EVar "w") "wrCount"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EVar "numbers")) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EApp (EVar "Bytes.encodeUtf8") (EVar "block"))) (EVar "whole"))) (DoExpr (EApp (EVar "Builder.buildBytes") (EVar "whole")))))) (EVar "texts")))))
+(DTypeSig false "topMark" (TyCon "String"))
+(DFunDef false "topMark" () (ELit (LString "\u{01}")))
+(DTypeSig true "markedBelow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "markedBelow" ((PVar "top") (PVar "text")) (EIf (EBinOp "==" (EVar "top") (ELit (LString ""))) (EApp (EVar "Some") (EVar "text")) (EIf (EApp (EApp (EVar "contains") (EVar "topMark")) (EVar "text")) (EVar "None") (EMatch (EApp (EApp (EVar "split") (EVar "top")) (EVar "text")) (arm (PList) () (EApp (EVar "Some") (EVar "text"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBlock (DoLet false false (PTuple PWild (PVar "pieces")) (EApp (EApp (EApp (EVar "fold") (ELam ((PTuple (PVar "before") (PVar "held")) (PVar "piece")) (EBlock (DoLet false false (PVar "between") (EIf (EBinOp "&&" (EApp (EVar "endsBlank") (EVar "before")) (EApp (EVar "startsAfterPath") (EVar "piece"))) (EVar "topMark") (EVar "top"))) (DoExpr (ETuple (EVar "piece") (EBinOp "::" (EVar "piece") (EBinOp "::" (EVar "between") (EVar "held")))))))) (ETuple (EVar "first") (EListLit (EVar "first")))) (EVar "rest"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EVar "reverse") (EVar "pieces")))))))))))
+(DTypeSig false "endsBlank" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "endsBlank" ((PVar "text")) (EBinOp "||" (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EApp (EVar "any") (ELam ((PVar "blank")) (EApp (EApp (EVar "endsWith") (EVar "blank")) (EVar "text")))) (EVar "blanks"))))
+(DTypeSig false "startsAfterPath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "startsAfterPath" ((PVar "text")) (EBinOp "||" (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EApp (EVar "any") (ELam ((PVar "next")) (EApp (EApp (EVar "startsWith") (EVar "next")) (EVar "text")))) (EBinOp "::" (ELit (LString "/")) (EVar "blanks")))))
+(DTypeSig false "blanks" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "blanks" () (EListLit (ELit (LString " ")) (ELit (LString "\t")) (ELit (LString "\n"))))
+(DTypeSig false "unmarkedBelow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unmarkedBelow" ((PVar "top") (PVar "text")) (EIf (EBinOp "==" (EVar "top") (ELit (LString ""))) (EVar "text") (EApp (EApp (EVar "join") (EVar "top")) (EApp (EApp (EVar "split") (EVar "topMark")) (EVar "text")))))
 (DTypeSig false "emitNatural" (TyFun (TyCon "Int") (TyFun (TyCon "Builder.Builder") (TyCon "Unit"))))
 (DFunDef false "emitNatural" ((PVar "n") (PVar "out")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 128))) (EApp (EApp (EVar "Builder.emitU8") (EApp (EVar "U8.truncate") (EVar "n"))) (EVar "out")) (EBlock (DoExpr (EApp (EApp (EVar "Builder.emitU8") (EApp (EVar "U8.truncate") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 127)))) (ELit (LInt 128))))) (EVar "out"))) (DoExpr (EApp (EApp (EVar "emitNatural") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 7)))) (EVar "out"))))))
 (DTypeSig true "putNatural" (TyFun (TyCon "Int") (TyFun (TyCon "Writer") (TyCon "Unit"))))
@@ -327,7 +407,9 @@ getTexts r =
 (DFunDef false "putTexts" ((PVar "items") (PVar "w")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "items"))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "n")) (EVar "w"))) (DoLet false true (PVar "go") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "putText") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "items"))) (EVar "w"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "go") (ELit (LInt 0))))))
 (DData Abstract "Reader" () ((variant "Reader" (ConNamed (field "rdBytes" (TyCon "ByteBlock")) (field "rdAt" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "rdEnd" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "rdFailed" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "rdTexts" (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyCon "String"))))))) ())
 (DTypeSig true "newReader" (TyFun (TyCon "Bytes.Bytes") (TyCon "Reader")))
-(DFunDef false "newReader" ((PVar "bytes")) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "Bytes.length") (EVar "bytes"))) (DoLet false false (PVar "r") (ERecordCreate "Reader" ((fa "rdBytes" (EApp (EVar "Bytes.lendByteBlockUnsafe") (EVar "bytes"))) (fa "rdAt" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "rdEnd" (EApp (EVar "Ref") (EVar "whole"))) (fa "rdFailed" (EApp (EVar "Ref") (EVar "False"))) (fa "rdTexts" (EApp (EVar "Ref") (EArrayLit)))))) (DoLet false false (PVar "size") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "count") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "from") (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "r") "rdAt")) (EVar "size"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "failed") (EVar "r")) (EBinOp ">" (EVar "from") (EVar "whole"))) (EApp (EVar "refuse") (EVar "r")) (EMatch (EApp (EVar "Bytes.decodeUtf8") (EApp (EApp (EVar "Bytes.drop") (EVar "from")) (EVar "bytes"))) (arm (PCon "None") () (EApp (EVar "refuse") (EVar "r"))) (arm (PCon "Some" (PVar "block")) () (EBlock (DoLet false false (PVar "texts") (EIf (EBinOp "==" (EVar "count") (ELit (LInt 0))) (EArrayLit) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "block"))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "texts")) (EVar "count")) (EBinOp "||" (EBinOp ">" (EVar "count") (ELit (LInt 0))) (EBinOp "==" (EVar "block") (ELit (LString ""))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdEnd")) (EVar "from"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdTexts")) (EVar "texts")))) (EApp (EVar "refuse") (EVar "r"))))))))) (DoExpr (EVar "r"))))
+(DFunDef false "newReader" () (EApp (EVar "newReaderBelow") (ELit (LString ""))))
+(DTypeSig true "newReaderBelow" (TyFun (TyCon "String") (TyFun (TyCon "Bytes.Bytes") (TyCon "Reader"))))
+(DFunDef false "newReaderBelow" ((PVar "top") (PVar "bytes")) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "Bytes.length") (EVar "bytes"))) (DoLet false false (PVar "r") (ERecordCreate "Reader" ((fa "rdBytes" (EApp (EVar "Bytes.lendByteBlockUnsafe") (EVar "bytes"))) (fa "rdAt" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "rdEnd" (EApp (EVar "Ref") (EVar "whole"))) (fa "rdFailed" (EApp (EVar "Ref") (EVar "False"))) (fa "rdTexts" (EApp (EVar "Ref") (EArrayLit)))))) (DoLet false false (PVar "size") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "count") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "from") (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "r") "rdAt")) (EVar "size"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "failed") (EVar "r")) (EBinOp ">" (EVar "from") (EVar "whole"))) (EApp (EVar "refuse") (EVar "r")) (EMatch (EApp (EVar "Bytes.decodeUtf8") (EApp (EApp (EVar "Bytes.drop") (EVar "from")) (EVar "bytes"))) (arm (PCon "None") () (EApp (EVar "refuse") (EVar "r"))) (arm (PCon "Some" (PVar "marked")) () (EBlock (DoLet false false (PVar "block") (EApp (EApp (EVar "unmarkedBelow") (EVar "top")) (EVar "marked"))) (DoLet false false (PVar "texts") (EIf (EBinOp "==" (EVar "count") (ELit (LInt 0))) (EArrayLit) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "block"))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "texts")) (EVar "count")) (EBinOp "||" (EBinOp ">" (EVar "count") (ELit (LInt 0))) (EBinOp "==" (EVar "block") (ELit (LString ""))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdEnd")) (EVar "from"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdTexts")) (EVar "texts")))) (EApp (EVar "refuse") (EVar "r"))))))))) (DoExpr (EVar "r"))))
 (DTypeSig true "failed" (TyFun (TyCon "Reader") (TyCon "Bool")))
 (DFunDef false "failed" ((PVar "r")) (EUnOp "!" (EFieldAccess (EVar "r") "rdFailed")))
 (DTypeSig true "finished" (TyFun (TyCon "Reader") (TyCon "Bool")))
@@ -361,13 +443,27 @@ getTexts r =
 (DUse false (UseAlias ("bytes") "Bytes"))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DData Abstract "Writer" () ((variant "Writer" (ConNamed (field "wrOut" (TyCon "Builder.Builder")) (field "wrTexts" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int"))) (field "wrOrder" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "wrCount" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "wrPlain" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DTypeSig true "newWriter" (TyFun (TyCon "Unit") (TyCon "Writer")))
 (DFunDef false "newWriter" ((PLit LUnit)) (ERecordCreate "Writer" ((fa "wrOut" (EApp (EVar "Builder.new") (ELit LUnit))) (fa "wrTexts" (EApp (EVar "hmNew") (ELit LUnit))) (fa "wrOrder" (EApp (EVar "Ref") (EListLit))) (fa "wrCount" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "wrPlain" (EApp (EVar "Ref") (EVar "True"))))))
 (DTypeSig true "written" (TyFun (TyCon "Writer") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes"))))
-(DFunDef false "written" ((PVar "w")) (EIf (EApp (EVar "not") (EUnOp "!" (EFieldAccess (EVar "w") "wrPlain"))) (EVar "None") (EBlock (DoLet false false (PVar "numbers") (EApp (EVar "Builder.buildBytes") (EFieldAccess (EVar "w") "wrOut"))) (DoLet false false (PVar "whole") (EApp (EVar "Builder.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitNatural") (EApp (EVar "Bytes.length") (EVar "numbers"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "emitNatural") (EUnOp "!" (EFieldAccess (EVar "w") "wrCount"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EVar "numbers")) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EApp (EVar "Bytes.encodeUtf8") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "w") "wrOrder")))))) (EVar "whole"))) (DoExpr (EApp (EVar "Some") (EApp (EVar "Builder.buildBytes") (EVar "whole")))))))
+(DFunDef false "written" () (EApp (EVar "writtenBelow") (ELit (LString ""))))
+(DTypeSig true "writtenBelow" (TyFun (TyCon "String") (TyFun (TyCon "Writer") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes")))))
+(DFunDef false "writtenBelow" ((PVar "top") (PVar "w")) (EBlock (DoLet false false (PVar "texts") (EIf (EUnOp "!" (EFieldAccess (EVar "w") "wrPlain")) (EApp (EApp (EVar "markedBelow") (EVar "top")) (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "w") "wrOrder"))))) (EVar "None"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "block")) (EBlock (DoLet false false (PVar "numbers") (EApp (EVar "Builder.buildBytes") (EFieldAccess (EVar "w") "wrOut"))) (DoLet false false (PVar "whole") (EApp (EVar "Builder.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitNatural") (EApp (EVar "Bytes.length") (EVar "numbers"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "emitNatural") (EUnOp "!" (EFieldAccess (EVar "w") "wrCount"))) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EVar "numbers")) (EVar "whole"))) (DoExpr (EApp (EApp (EVar "Builder.emitBytes") (EApp (EVar "Bytes.encodeUtf8") (EVar "block"))) (EVar "whole"))) (DoExpr (EApp (EVar "Builder.buildBytes") (EVar "whole")))))) (EVar "texts")))))
+(DTypeSig false "topMark" (TyCon "String"))
+(DFunDef false "topMark" () (ELit (LString "\u{01}")))
+(DTypeSig true "markedBelow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "markedBelow" ((PVar "top") (PVar "text")) (EIf (EBinOp "==" (EVar "top") (ELit (LString ""))) (EApp (EVar "Some") (EVar "text")) (EIf (EApp (EApp (EVar "contains") (EVar "topMark")) (EVar "text")) (EVar "None") (EMatch (EApp (EApp (EVar "split") (EVar "top")) (EVar "text")) (arm (PList) () (EApp (EVar "Some") (EVar "text"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBlock (DoLet false false (PTuple PWild (PVar "pieces")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PTuple (PVar "before") (PVar "held")) (PVar "piece")) (EBlock (DoLet false false (PVar "between") (EIf (EBinOp "&&" (EApp (EVar "endsBlank") (EVar "before")) (EApp (EVar "startsAfterPath") (EVar "piece"))) (EVar "topMark") (EVar "top"))) (DoExpr (ETuple (EVar "piece") (EBinOp "::" (EVar "piece") (EBinOp "::" (EVar "between") (EVar "held")))))))) (ETuple (EVar "first") (EListLit (EVar "first")))) (EVar "rest"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EVar "reverse") (EVar "pieces")))))))))))
+(DTypeSig false "endsBlank" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "endsBlank" ((PVar "text")) (EBinOp "||" (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EApp (EDictApp "any") (ELam ((PVar "blank")) (EApp (EApp (EVar "endsWith") (EVar "blank")) (EVar "text")))) (EVar "blanks"))))
+(DTypeSig false "startsAfterPath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "startsAfterPath" ((PVar "text")) (EBinOp "||" (EBinOp "==" (EVar "text") (ELit (LString ""))) (EApp (EApp (EDictApp "any") (ELam ((PVar "next")) (EApp (EApp (EVar "startsWith") (EVar "next")) (EVar "text")))) (EBinOp "::" (ELit (LString "/")) (EVar "blanks")))))
+(DTypeSig false "blanks" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "blanks" () (EListLit (ELit (LString " ")) (ELit (LString "\t")) (ELit (LString "\n"))))
+(DTypeSig false "unmarkedBelow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "unmarkedBelow" ((PVar "top") (PVar "text")) (EIf (EBinOp "==" (EVar "top") (ELit (LString ""))) (EVar "text") (EApp (EApp (EVar "join") (EVar "top")) (EApp (EApp (EVar "split") (EVar "topMark")) (EVar "text")))))
 (DTypeSig false "emitNatural" (TyFun (TyCon "Int") (TyFun (TyCon "Builder.Builder") (TyCon "Unit"))))
 (DFunDef false "emitNatural" ((PVar "n") (PVar "out")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 128))) (EApp (EApp (EVar "Builder.emitU8") (EApp (EVar "U8.truncate") (EVar "n"))) (EVar "out")) (EBlock (DoExpr (EApp (EApp (EVar "Builder.emitU8") (EApp (EVar "U8.truncate") (EApp (EApp (EVar "bitOr") (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 127)))) (ELit (LInt 128))))) (EVar "out"))) (DoExpr (EApp (EApp (EVar "emitNatural") (EApp (EApp (EVar "shiftRight") (EVar "n")) (ELit (LInt 7)))) (EVar "out"))))))
 (DTypeSig true "putNatural" (TyFun (TyCon "Int") (TyFun (TyCon "Writer") (TyCon "Unit"))))
@@ -389,7 +485,9 @@ getTexts r =
 (DFunDef false "putTexts" ((PVar "items") (PVar "w")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "items"))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "n")) (EVar "w"))) (DoLet false true (PVar "go") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "putText") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "items"))) (EVar "w"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "go") (ELit (LInt 0))))))
 (DData Abstract "Reader" () ((variant "Reader" (ConNamed (field "rdBytes" (TyCon "ByteBlock")) (field "rdAt" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "rdEnd" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "rdFailed" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "rdTexts" (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyCon "String"))))))) ())
 (DTypeSig true "newReader" (TyFun (TyCon "Bytes.Bytes") (TyCon "Reader")))
-(DFunDef false "newReader" ((PVar "bytes")) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "Bytes.length") (EVar "bytes"))) (DoLet false false (PVar "r") (ERecordCreate "Reader" ((fa "rdBytes" (EApp (EVar "Bytes.lendByteBlockUnsafe") (EVar "bytes"))) (fa "rdAt" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "rdEnd" (EApp (EVar "Ref") (EVar "whole"))) (fa "rdFailed" (EApp (EVar "Ref") (EVar "False"))) (fa "rdTexts" (EApp (EVar "Ref") (EArrayLit)))))) (DoLet false false (PVar "size") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "count") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "from") (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "r") "rdAt")) (EVar "size"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "failed") (EVar "r")) (EBinOp ">" (EVar "from") (EVar "whole"))) (EApp (EVar "refuse") (EVar "r")) (EMatch (EApp (EVar "Bytes.decodeUtf8") (EApp (EApp (EVar "Bytes.drop") (EVar "from")) (EVar "bytes"))) (arm (PCon "None") () (EApp (EVar "refuse") (EVar "r"))) (arm (PCon "Some" (PVar "block")) () (EBlock (DoLet false false (PVar "texts") (EIf (EBinOp "==" (EDictApp "count") (ELit (LInt 0))) (EArrayLit) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "block"))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "texts")) (EDictApp "count")) (EBinOp "||" (EBinOp ">" (EDictApp "count") (ELit (LInt 0))) (EBinOp "==" (EVar "block") (ELit (LString ""))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdEnd")) (EVar "from"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdTexts")) (EVar "texts")))) (EApp (EVar "refuse") (EVar "r"))))))))) (DoExpr (EVar "r"))))
+(DFunDef false "newReader" () (EApp (EVar "newReaderBelow") (ELit (LString ""))))
+(DTypeSig true "newReaderBelow" (TyFun (TyCon "String") (TyFun (TyCon "Bytes.Bytes") (TyCon "Reader"))))
+(DFunDef false "newReaderBelow" ((PVar "top") (PVar "bytes")) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "Bytes.length") (EVar "bytes"))) (DoLet false false (PVar "r") (ERecordCreate "Reader" ((fa "rdBytes" (EApp (EVar "Bytes.lendByteBlockUnsafe") (EVar "bytes"))) (fa "rdAt" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "rdEnd" (EApp (EVar "Ref") (EVar "whole"))) (fa "rdFailed" (EApp (EVar "Ref") (EVar "False"))) (fa "rdTexts" (EApp (EVar "Ref") (EArrayLit)))))) (DoLet false false (PVar "size") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "count") (EApp (EVar "getNatural") (EVar "r"))) (DoLet false false (PVar "from") (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "r") "rdAt")) (EVar "size"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "failed") (EVar "r")) (EBinOp ">" (EVar "from") (EVar "whole"))) (EApp (EVar "refuse") (EVar "r")) (EMatch (EApp (EVar "Bytes.decodeUtf8") (EApp (EApp (EVar "Bytes.drop") (EVar "from")) (EVar "bytes"))) (arm (PCon "None") () (EApp (EVar "refuse") (EVar "r"))) (arm (PCon "Some" (PVar "marked")) () (EBlock (DoLet false false (PVar "block") (EApp (EApp (EVar "unmarkedBelow") (EVar "top")) (EVar "marked"))) (DoLet false false (PVar "texts") (EIf (EBinOp "==" (EDictApp "count") (ELit (LInt 0))) (EArrayLit) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "block"))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "texts")) (EDictApp "count")) (EBinOp "||" (EBinOp ">" (EDictApp "count") (ELit (LInt 0))) (EBinOp "==" (EVar "block") (ELit (LString ""))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdEnd")) (EVar "from"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "r") "rdTexts")) (EVar "texts")))) (EApp (EVar "refuse") (EVar "r"))))))))) (DoExpr (EVar "r"))))
 (DTypeSig true "failed" (TyFun (TyCon "Reader") (TyCon "Bool")))
 (DFunDef false "failed" ((PVar "r")) (EUnOp "!" (EFieldAccess (EVar "r") "rdFailed")))
 (DTypeSig true "finished" (TyFun (TyCon "Reader") (TyCon "Bool")))

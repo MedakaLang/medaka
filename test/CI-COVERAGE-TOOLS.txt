@@ -50,6 +50,8 @@ test/preflight                 the agent inner loop — derives a gate subset fr
 test/removed_names             lists the ledger rows and agent docs that still name a declaration
                                a diff removed. Run by preflight before it builds; it informs and
                                never fails. Tested by test/diff_compiler_preflight_base.sh.
+test/gate_vs_base              `preflight.sh --vs-base`: runs a red gate at the commit the branch
+                               forked from. Tested by test/diff_compiler_preflight_base.sh.
 test/check_self                a fast local "is the compiler type-clean" convenience target (#833) — soundness's typecheck_compiler_source.sh is CI's authority; not a CI gate.
 test/capture_goldens           (re)captures goldens. A blessing action, not a check.
 test/gate_cost_ingest          folds run_gates.sh per-gate timing reports into the committed

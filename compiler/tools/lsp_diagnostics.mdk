@@ -1,6 +1,6 @@
 import driver.diagnostics.{fixEditsJson}
 import driver.diagnostic_value.{
-  Diag(..), Fix(..), DiagId(..), diagIdText, Severity(..)
+  Diag(..), Fix(..), DiagId(..), diagIdText, Severity(..), shownDiag
 }
 import support.source_index.{SourceIndex, sourcePositionToOffset}
 import tools.lsp_positions.{locToLspRange, jRangeOfLoc}
@@ -28,17 +28,18 @@ lspMessage msg (Some h)
 lspMessage msg None = msg
 
 fields : Json -> Diag -> List (String, Json)
-fields range (Diag sev code msg _ help _) =
-  [
-      ("range", range),
-      ("severity", JInt (severityCode sev)),
-      ("source", JString "medaka"),
-      ("message", JString (lspMessage msg help)),
-      ("code", JString (diagIdText code)),
-    ]
-    ++ (match help
-      Some h => [("help", JString h)]
-      None => [])
+fields range diag = match shownDiag diag
+  Diag sev code msg _ help _ =>
+    [
+        ("range", range),
+        ("severity", JInt (severityCode sev)),
+        ("source", JString "medaka"),
+        ("message", JString (lspMessage msg help)),
+        ("code", JString (diagIdText code)),
+      ]
+      ++ (match help
+        Some h => [("help", JString h)]
+        None => [])
 
 export
 diagnosticWithRange : Json -> Diag -> Json

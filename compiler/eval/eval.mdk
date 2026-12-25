@@ -5491,8 +5491,9 @@ streamAnswer None k = k ()
 streamAnswer (Some message) _ =
   VCon "Err" [VTuple [VInt notCapableKind, VString message]]
 
--- The canonical path each open stream had when it was opened, by its token.
-streamPaths : HM.HashMap Int String
+-- The canonical path each open stream had when it was opened, by its token, or
+-- `None` for one whose path has no canonical form.
+streamPaths : HM.HashMap Int (Option String)
 streamPaths = HM.new ()
 
 grantedOpen : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
@@ -5502,37 +5503,38 @@ grantedOpen write f =
 openedStream : Value <IO> -> Value <IO> -> <IO> Value <IO>
 openedStream path (opened@(VCon "Ok" [VInt token])) =
   let canonical = asEvaluator (_ => canonPath False (unString path))
-  each (canon => HM.insertInPlace token canon streamPaths) canonical
+  HM.insertInPlace token canonical streamPaths
   opened
 openedStream _ refused = refused
 
 -- An operation on an open stream.  The name given may since stand for another
 -- file, so the grant and the bounds must admit both what it names now and the
 -- path the stream was opened at, as `mdk_file_stream_check`
--- (runtime/medaka_rt.c) requires.
+-- (runtime/medaka_rt.c) requires.  A handle no longer open is asked of the
+-- host before any path is judged, as the runtime asks: it holds no such stream,
+-- so it reaches no file and answers what the handle is.
 grantedStream : Bool ->
   (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) ->
   Value <IO>
-grantedStream write f = VPrim
-  (a => VPrim
-    (b => VPrim
-      (c => VPrim
-        (g => streamConfined write g a (_ => streamAnswer (openedOutside
-          write
-          g
-          b) (_ =>
-          f a b c))))))
+grantedStream write f = VPrim (a => VPrim (b => VPrim (c => VPrim (g =>
+  if not (streamIsOpen b) then
+    f a b c
+  else
+    streamConfined write g a (_ => streamAnswer (openedOutside write g b) (_ =>
+      f a b c))))))
+
+streamIsOpen : Value <IO> -> Bool
+streamIsOpen (VInt token) = HM.has token streamPaths
+streamIsOpen _ = True
 
 openedOutside : Bool ->
   Value <IO> ->
   Value <IO> ->
   <FileRead, FileWrite | e> Option String
-openedOutside write (VList elems) (VInt token) = do
-  canon <- HM.get token streamPaths
-  if canonAdmitted write (map unString elems) canon then
-    None
-  else
+openedOutside write (VList elems) (VInt token) = match HM.get token streamPaths
+  Some (Some canon) if not (canonAdmitted write (map unString elems) canon) =>
     Some "\{canon} is outside the granted authority"
+  _ => None
 openedOutside _ _ _ = None
 
 -- Whether [grant], its elements resolved now, and every bound in force admit

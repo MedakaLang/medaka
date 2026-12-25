@@ -1,5 +1,5 @@
 # META
-source_lines=972
+source_lines=1024
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -468,8 +468,10 @@ finishFileValueScope mctx _ = match mctx.mcCells.openEffectScopes.value
     wRestore mctx.mcCells.fileValueFlows saved
     each
       (flow =>
-        if isEmptyL rest || not (unsettledFileValueFlow flow) then
-          checkFileValueFlow mctx flow)
+        if not (unsettledFileValueFlow flow) then
+          checkFileValueFlow mctx flow
+        else if isEmptyL rest then
+          holdForModule mctx (packedFlow flow))
       flows
     -- A local result can be shaped by a later use in its enclosing scope.
     -- Keep its producer evidence until that receiving type is determined.
@@ -487,27 +489,77 @@ finishFileValueScope mctx _ = match mctx.mcCells.openEffectScopes.value
 -- constructor's field at `<e>` takes its row from the `Effect` index the
 -- result is declared at.  So a function met at an open row waits for the
 -- outermost scope to close, when every row the scope can solve is solved, and
--- is bound by the row its slot ended with.  A row still open then is one a
--- declaration quantifies: the bound belongs to whoever instantiates it.
+-- is bound by the row its slot ended with.  A row still open then belongs to a
+-- declaration that quantifies it or to no binding at all, as the row of a
+-- callback a module-level `Ref` holds does, and is read again when the module
+-- closes (`settleModuleFileBounds`).
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
 settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
   [] => ()
   candidates =>
     mctx.mcCells.fileBoundCandidates := []
     each
-      (candidate => match candidate
-        FunctionInSlot e ty actual scope =>
-          recordSlotBoundAt mctx scope e ty actual
-        InstanceOf e scheme ty scope =>
-          recordInstanceBoundAt mctx scope e scheme ty
-        ComposedOf e parts ty scope =>
-          recordCompositionBoundAt mctx scope e parts ty
-        FunctionBody body arity ty scope =>
-          recordFunctionBoundAt mctx scope body arity ty
-        CalledAtRow callee row scope forcing =>
-          recordCallBoundAt mctx scope callee (callBoundRow forcing row)
-        ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
+      (candidate =>
+        if candidateOpen candidate then
+          holdForModule mctx candidate
+        else
+          recordCandidate mctx candidate)
       (reverseL candidates)
+
+holdForModule : ModuleCtx -> FileBoundCandidate -> Unit
+holdForModule mctx candidate =
+  mctx.mcCells.moduleBoundCandidates :=
+    candidate :: mctx.mcCells.moduleBoundCandidates.value
+
+-- Every row of the module is solved (`closeModuleRows`).  A row still open is one a
+-- declaration quantifies: the bound belongs to whoever instantiates it.
+export
+settleModuleFileBounds : ModuleCtx -> Unit
+settleModuleFileBounds mctx =
+  let candidates = mctx.mcCells.moduleBoundCandidates.value
+  mctx.mcCells.moduleBoundCandidates := []
+  each (recordCandidate mctx) (reverseL candidates)
+
+recordCandidate : ModuleCtx -> FileBoundCandidate -> Unit
+recordCandidate mctx (FunctionInSlot e ty actual scope) =
+  recordSlotBoundAt mctx scope e ty actual
+recordCandidate mctx (InstanceOf e scheme ty scope) =
+  recordInstanceBoundAt mctx scope e scheme ty
+recordCandidate mctx (ComposedOf e parts ty scope) =
+  recordCompositionBoundAt mctx scope e parts ty
+recordCandidate mctx (FunctionBody body arity ty scope) =
+  recordFunctionBoundAt mctx scope body arity ty
+recordCandidate mctx (CalledAtRow callee row scope forcing) =
+  recordCallBoundAt mctx scope callee (callBoundRow forcing row)
+recordCandidate mctx (ForcedBody body row scope) =
+  recordForcedBoundAt mctx scope body row
+recordCandidate mctx (PackedFlow loc upper lower) =
+  checkFileValueFlow mctx (loc, upper, lower)
+
+-- A row the bound of a candidate is read from still has a tail.
+candidateOpen : FileBoundCandidate -> Bool
+candidateOpen (FunctionInSlot _ ty actual _) = arrowOpen ty || arrowOpen actual
+candidateOpen (InstanceOf _ _ ty _) = arrowOpen ty
+candidateOpen (ComposedOf _ parts ty _) = any arrowOpen parts || arrowOpen ty
+candidateOpen (FunctionBody _ _ ty _) = arrowOpen ty
+candidateOpen (CalledAtRow _ row _ _) = rowOpen row
+candidateOpen (ForcedBody _ row _) = rowOpen row
+candidateOpen (PackedFlow loc upper lower) =
+  unsettledFileValueFlow (loc, upper, lower)
+
+-- Some arrow [t] ends with has an open row, or [t] can still become a function.
+arrowOpen : Mono -> Bool
+arrowOpen t = match normalize t
+  TFun _ row result => rowOpen row || arrowOpen result
+  TQual inner _ => arrowOpen inner
+  TVar _ => True
+  TCon _ _ | TRigid _ | TApp _ _ | TEff _ | TAuth _ => False
+
+rowOpen : EffRow -> Bool
+rowOpen row = isNonEmptyL (snd (rowFlat row))
+
+packedFlow : (Option Loc, Mono, Mono) -> FileBoundCandidate
+packedFlow (loc, upper, lower) = PackedFlow loc upper lower
 
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
 unsettledFileValueFlow (_, upper, lower) =
@@ -1078,9 +1130,35 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "fileValueShape" ((PCon "EBinOp" PWild PWild PWild PWild)) (ELit (LString "op")))
 (DFunDef false "fileValueShape" (PWild) (ELit (LString "value")))
 (DTypeSig true "finishFileValueScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "finishFileValueScope" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") (PVar "rest")) () (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "scope") "oesFlows")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EVar "rest"))) (DoLet false false (PVar "flows") (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "snd") (EVar "saved")))) (DoExpr (EApp (EApp (EVar "wRestore") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "flow")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "rest")) (EApp (EVar "not") (EApp (EVar "unsettledFileValueFlow") (EVar "flow")))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (EVar "flow")) (ELit LUnit)))) (EVar "flows"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "settleFileBoundCandidates") (EVar "mctx")) (ELit LUnit))) (arm PWild () (EApp (EApp (EVar "wPushAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (EVar "unsettledFileValueFlow")) (EVar "flows"))))))) (DoExpr (ELit LUnit)))) (arm (PList) () (ELit LUnit))))
+(DFunDef false "finishFileValueScope" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") (PVar "rest")) () (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "scope") "oesFlows")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EVar "rest"))) (DoLet false false (PVar "flows") (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "snd") (EVar "saved")))) (DoExpr (EApp (EApp (EVar "wRestore") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "flow")) (EIf (EApp (EVar "not") (EApp (EVar "unsettledFileValueFlow") (EVar "flow"))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (EVar "flow")) (EIf (EApp (EVar "isEmptyL") (EVar "rest")) (EApp (EApp (EVar "holdForModule") (EVar "mctx")) (EApp (EVar "packedFlow") (EVar "flow"))) (ELit LUnit))))) (EVar "flows"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "settleFileBoundCandidates") (EVar "mctx")) (ELit LUnit))) (arm PWild () (EApp (EApp (EVar "wPushAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (EVar "unsettledFileValueFlow")) (EVar "flows"))))))) (DoExpr (ELit LUnit)))) (arm (PList) () (ELit LUnit))))
 (DTypeSig false "settleFileBoundCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "settleFileBoundCandidates" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "candidates") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates")) (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "candidate")) (EMatch (EVar "candidate") (arm (PCon "FunctionInSlot" (PVar "e") (PVar "ty") (PVar "actual") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordSlotBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "ty")) (EVar "actual"))) (arm (PCon "InstanceOf" (PVar "e") (PVar "scheme") (PVar "ty") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordInstanceBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "scheme")) (EVar "ty"))) (arm (PCon "ComposedOf" (PVar "e") (PVar "parts") (PVar "ty") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordCompositionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "parts")) (EVar "ty"))) (arm (PCon "FunctionBody" (PVar "body") (PVar "arity") (PVar "ty") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordFunctionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "arity")) (EVar "ty"))) (arm (PCon "CalledAtRow" (PVar "callee") (PVar "row") (PVar "scope") (PVar "forcing")) () (EApp (EApp (EApp (EApp (EVar "recordCallBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "callee")) (EApp (EApp (EVar "callBoundRow") (EVar "forcing")) (EVar "row")))) (arm (PCon "ForcedBody" (PVar "body") (PVar "row") (PVar "scope")) () (EApp (EApp (EApp (EApp (EVar "recordForcedBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "row")))))) (EApp (EVar "reverseL") (EVar "candidates"))))))))
+(DFunDef false "settleFileBoundCandidates" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "candidates") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates")) (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "candidate")) (EIf (EApp (EVar "candidateOpen") (EVar "candidate")) (EApp (EApp (EVar "holdForModule") (EVar "mctx")) (EVar "candidate")) (EApp (EApp (EVar "recordCandidate") (EVar "mctx")) (EVar "candidate"))))) (EApp (EVar "reverseL") (EVar "candidates"))))))))
+(DTypeSig false "holdForModule" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "FileBoundCandidate") (TyCon "Unit"))))
+(DFunDef false "holdForModule" ((PVar "mctx") (PVar "candidate")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates")) (EBinOp "::" (EVar "candidate") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates") "value"))))
+(DTypeSig true "settleModuleFileBounds" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
+(DFunDef false "settleModuleFileBounds" ((PVar "mctx")) (EBlock (DoLet false false (PVar "candidates") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates")) (EListLit))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "recordCandidate") (EVar "mctx"))) (EApp (EVar "reverseL") (EVar "candidates"))))))
+(DTypeSig false "recordCandidate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "FileBoundCandidate") (TyCon "Unit"))))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "FunctionInSlot" (PVar "e") (PVar "ty") (PVar "actual") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordSlotBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "ty")) (EVar "actual")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "InstanceOf" (PVar "e") (PVar "scheme") (PVar "ty") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordInstanceBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "scheme")) (EVar "ty")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "ComposedOf" (PVar "e") (PVar "parts") (PVar "ty") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordCompositionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "parts")) (EVar "ty")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "FunctionBody" (PVar "body") (PVar "arity") (PVar "ty") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordFunctionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "arity")) (EVar "ty")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "CalledAtRow" (PVar "callee") (PVar "row") (PVar "scope") (PVar "forcing"))) (EApp (EApp (EApp (EApp (EVar "recordCallBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "callee")) (EApp (EApp (EVar "callBoundRow") (EVar "forcing")) (EVar "row"))))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "ForcedBody" (PVar "body") (PVar "row") (PVar "scope"))) (EApp (EApp (EApp (EApp (EVar "recordForcedBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "row")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "PackedFlow" (PVar "loc") (PVar "upper") (PVar "lower"))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (ETuple (EVar "loc") (EVar "upper") (EVar "lower"))))
+(DTypeSig false "candidateOpen" (TyFun (TyCon "FileBoundCandidate") (TyCon "Bool")))
+(DFunDef false "candidateOpen" ((PCon "FunctionInSlot" PWild (PVar "ty") (PVar "actual") PWild)) (EBinOp "||" (EApp (EVar "arrowOpen") (EVar "ty")) (EApp (EVar "arrowOpen") (EVar "actual"))))
+(DFunDef false "candidateOpen" ((PCon "InstanceOf" PWild PWild (PVar "ty") PWild)) (EApp (EVar "arrowOpen") (EVar "ty")))
+(DFunDef false "candidateOpen" ((PCon "ComposedOf" PWild (PVar "parts") (PVar "ty") PWild)) (EBinOp "||" (EApp (EApp (EVar "any") (EVar "arrowOpen")) (EVar "parts")) (EApp (EVar "arrowOpen") (EVar "ty"))))
+(DFunDef false "candidateOpen" ((PCon "FunctionBody" PWild PWild (PVar "ty") PWild)) (EApp (EVar "arrowOpen") (EVar "ty")))
+(DFunDef false "candidateOpen" ((PCon "CalledAtRow" PWild (PVar "row") PWild PWild)) (EApp (EVar "rowOpen") (EVar "row")))
+(DFunDef false "candidateOpen" ((PCon "ForcedBody" PWild (PVar "row") PWild)) (EApp (EVar "rowOpen") (EVar "row")))
+(DFunDef false "candidateOpen" ((PCon "PackedFlow" (PVar "loc") (PVar "upper") (PVar "lower"))) (EApp (EVar "unsettledFileValueFlow") (ETuple (EVar "loc") (EVar "upper") (EVar "lower"))))
+(DTypeSig false "arrowOpen" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "arrowOpen" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBinOp "||" (EApp (EVar "rowOpen") (EVar "row")) (EApp (EVar "arrowOpen") (EVar "result")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "arrowOpen") (EVar "inner"))) (arm (PCon "TVar" PWild) () (EVar "True")) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TApp" PWild PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig false "rowOpen" (TyFun (TyCon "EffRow") (TyCon "Bool")))
+(DFunDef false "rowOpen" ((PVar "row")) (EApp (EVar "isNonEmptyL") (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))))
+(DTypeSig false "packedFlow" (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "FileBoundCandidate")))
+(DFunDef false "packedFlow" ((PTuple (PVar "loc") (PVar "upper") (PVar "lower"))) (EApp (EApp (EApp (EVar "PackedFlow") (EVar "loc")) (EVar "upper")) (EVar "lower")))
 (DTypeSig false "unsettledFileValueFlow" (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "Bool")))
 (DFunDef false "unsettledFileValueFlow" ((PTuple PWild (PVar "upper") (PVar "lower"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")))
 (DTypeSig false "unsettledPackedFileBound" (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))
@@ -1283,9 +1361,35 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "fileValueShape" ((PCon "EBinOp" PWild PWild PWild PWild)) (ELit (LString "op")))
 (DFunDef false "fileValueShape" (PWild) (ELit (LString "value")))
 (DTypeSig true "finishFileValueScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "finishFileValueScope" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") (PVar "rest")) () (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "scope") "oesFlows")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EVar "rest"))) (DoLet false false (PVar "flows") (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "snd") (EVar "saved")))) (DoExpr (EApp (EApp (EVar "wRestore") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EVar "saved"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "flow")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "rest")) (EApp (EVar "not") (EApp (EVar "unsettledFileValueFlow") (EVar "flow")))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (EVar "flow")) (ELit LUnit)))) (EVar "flows"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "settleFileBoundCandidates") (EVar "mctx")) (ELit LUnit))) (arm PWild () (EApp (EApp (EVar "wPushAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (EVar "unsettledFileValueFlow")) (EVar "flows"))))))) (DoExpr (ELit LUnit)))) (arm (PList) () (ELit LUnit))))
+(DFunDef false "finishFileValueScope" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") (PVar "rest")) () (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "scope") "oesFlows")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EVar "rest"))) (DoLet false false (PVar "flows") (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "snd") (EVar "saved")))) (DoExpr (EApp (EApp (EVar "wRestore") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EVar "saved"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "flow")) (EIf (EApp (EVar "not") (EApp (EVar "unsettledFileValueFlow") (EVar "flow"))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (EVar "flow")) (EIf (EApp (EVar "isEmptyL") (EVar "rest")) (EApp (EApp (EVar "holdForModule") (EVar "mctx")) (EApp (EVar "packedFlow") (EVar "flow"))) (ELit LUnit))))) (EVar "flows"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "settleFileBoundCandidates") (EVar "mctx")) (ELit LUnit))) (arm PWild () (EApp (EApp (EVar "wPushAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (EVar "unsettledFileValueFlow")) (EVar "flows"))))))) (DoExpr (ELit LUnit)))) (arm (PList) () (ELit LUnit))))
 (DTypeSig false "settleFileBoundCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "settleFileBoundCandidates" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "candidates") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates")) (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "candidate")) (EMatch (EVar "candidate") (arm (PCon "FunctionInSlot" (PVar "e") (PVar "ty") (PVar "actual") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordSlotBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "ty")) (EVar "actual"))) (arm (PCon "InstanceOf" (PVar "e") (PVar "scheme") (PVar "ty") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordInstanceBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "scheme")) (EVar "ty"))) (arm (PCon "ComposedOf" (PVar "e") (PVar "parts") (PVar "ty") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordCompositionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "parts")) (EVar "ty"))) (arm (PCon "FunctionBody" (PVar "body") (PVar "arity") (PVar "ty") (PVar "scope")) () (EApp (EApp (EApp (EApp (EApp (EVar "recordFunctionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "arity")) (EVar "ty"))) (arm (PCon "CalledAtRow" (PVar "callee") (PVar "row") (PVar "scope") (PVar "forcing")) () (EApp (EApp (EApp (EApp (EVar "recordCallBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "callee")) (EApp (EApp (EVar "callBoundRow") (EVar "forcing")) (EVar "row")))) (arm (PCon "ForcedBody" (PVar "body") (PVar "row") (PVar "scope")) () (EApp (EApp (EApp (EApp (EVar "recordForcedBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "row")))))) (EApp (EVar "reverseL") (EVar "candidates"))))))))
+(DFunDef false "settleFileBoundCandidates" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "candidates") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileBoundCandidates")) (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "candidate")) (EIf (EApp (EVar "candidateOpen") (EVar "candidate")) (EApp (EApp (EVar "holdForModule") (EVar "mctx")) (EVar "candidate")) (EApp (EApp (EVar "recordCandidate") (EVar "mctx")) (EVar "candidate"))))) (EApp (EVar "reverseL") (EVar "candidates"))))))))
+(DTypeSig false "holdForModule" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "FileBoundCandidate") (TyCon "Unit"))))
+(DFunDef false "holdForModule" ((PVar "mctx") (PVar "candidate")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates")) (EBinOp "::" (EVar "candidate") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates") "value"))))
+(DTypeSig true "settleModuleFileBounds" (TyFun (TyCon "ModuleCtx") (TyCon "Unit")))
+(DFunDef false "settleModuleFileBounds" ((PVar "mctx")) (EBlock (DoLet false false (PVar "candidates") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "moduleBoundCandidates")) (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "recordCandidate") (EVar "mctx"))) (EApp (EVar "reverseL") (EVar "candidates"))))))
+(DTypeSig false "recordCandidate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "FileBoundCandidate") (TyCon "Unit"))))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "FunctionInSlot" (PVar "e") (PVar "ty") (PVar "actual") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordSlotBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "ty")) (EVar "actual")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "InstanceOf" (PVar "e") (PVar "scheme") (PVar "ty") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordInstanceBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "scheme")) (EVar "ty")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "ComposedOf" (PVar "e") (PVar "parts") (PVar "ty") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordCompositionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "e")) (EVar "parts")) (EVar "ty")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "FunctionBody" (PVar "body") (PVar "arity") (PVar "ty") (PVar "scope"))) (EApp (EApp (EApp (EApp (EApp (EVar "recordFunctionBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "arity")) (EVar "ty")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "CalledAtRow" (PVar "callee") (PVar "row") (PVar "scope") (PVar "forcing"))) (EApp (EApp (EApp (EApp (EVar "recordCallBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "callee")) (EApp (EApp (EVar "callBoundRow") (EVar "forcing")) (EVar "row"))))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "ForcedBody" (PVar "body") (PVar "row") (PVar "scope"))) (EApp (EApp (EApp (EApp (EVar "recordForcedBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "body")) (EVar "row")))
+(DFunDef false "recordCandidate" ((PVar "mctx") (PCon "PackedFlow" (PVar "loc") (PVar "upper") (PVar "lower"))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (ETuple (EVar "loc") (EVar "upper") (EVar "lower"))))
+(DTypeSig false "candidateOpen" (TyFun (TyCon "FileBoundCandidate") (TyCon "Bool")))
+(DFunDef false "candidateOpen" ((PCon "FunctionInSlot" PWild (PVar "ty") (PVar "actual") PWild)) (EBinOp "||" (EApp (EVar "arrowOpen") (EVar "ty")) (EApp (EVar "arrowOpen") (EVar "actual"))))
+(DFunDef false "candidateOpen" ((PCon "InstanceOf" PWild PWild (PVar "ty") PWild)) (EApp (EVar "arrowOpen") (EVar "ty")))
+(DFunDef false "candidateOpen" ((PCon "ComposedOf" PWild (PVar "parts") (PVar "ty") PWild)) (EBinOp "||" (EApp (EApp (EDictApp "any") (EVar "arrowOpen")) (EVar "parts")) (EApp (EVar "arrowOpen") (EVar "ty"))))
+(DFunDef false "candidateOpen" ((PCon "FunctionBody" PWild PWild (PVar "ty") PWild)) (EApp (EVar "arrowOpen") (EVar "ty")))
+(DFunDef false "candidateOpen" ((PCon "CalledAtRow" PWild (PVar "row") PWild PWild)) (EApp (EVar "rowOpen") (EVar "row")))
+(DFunDef false "candidateOpen" ((PCon "ForcedBody" PWild (PVar "row") PWild)) (EApp (EVar "rowOpen") (EVar "row")))
+(DFunDef false "candidateOpen" ((PCon "PackedFlow" (PVar "loc") (PVar "upper") (PVar "lower"))) (EApp (EVar "unsettledFileValueFlow") (ETuple (EVar "loc") (EVar "upper") (EVar "lower"))))
+(DTypeSig false "arrowOpen" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "arrowOpen" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBinOp "||" (EApp (EVar "rowOpen") (EVar "row")) (EApp (EVar "arrowOpen") (EVar "result")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "arrowOpen") (EVar "inner"))) (arm (PCon "TVar" PWild) () (EVar "True")) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TApp" PWild PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig false "rowOpen" (TyFun (TyCon "EffRow") (TyCon "Bool")))
+(DFunDef false "rowOpen" ((PVar "row")) (EApp (EVar "isNonEmptyL") (EApp (EVar "snd") (EApp (EVar "rowFlat") (EVar "row")))))
+(DTypeSig false "packedFlow" (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "FileBoundCandidate")))
+(DFunDef false "packedFlow" ((PTuple (PVar "loc") (PVar "upper") (PVar "lower"))) (EApp (EApp (EApp (EVar "PackedFlow") (EVar "loc")) (EVar "upper")) (EVar "lower")))
 (DTypeSig false "unsettledFileValueFlow" (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "Bool")))
 (DFunDef false "unsettledFileValueFlow" ((PTuple PWild (PVar "upper") (PVar "lower"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")))
 (DTypeSig false "unsettledPackedFileBound" (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))

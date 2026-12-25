@@ -186,7 +186,13 @@ emitListTail emitValue state output self builder loop = go
           recur emitValue output loop node
         else
           finish node
+    -- `supportsListLoop` accepted the function, so a leaf with a self-call left in
+    -- it is one that it descends and this does not.
     finish node = do
+      _ <- if selfFree self node.source then
+        Ok ()
+      else
+        failure output "a self-call is left inside the list loop"
       emitValue output node
       let tail = freshSlot output
       let _ = instruction output 2 [tail]

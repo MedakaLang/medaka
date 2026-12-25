@@ -27,6 +27,7 @@ ir.dispatch_reach
 ir.extern_lower
 ir.extern_types
 ir.let_group
+ir.match_decision
 ir.occurrence_work
 ir.sexp
 support.content_digest

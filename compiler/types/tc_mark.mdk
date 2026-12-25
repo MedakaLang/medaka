@@ -1008,10 +1008,10 @@ markRecursiveOccurrences : ModuleCtx ->
 markRecursiveOccurrences mctx mm placeholders scopedMembers grouped =
   -- The promotion list accumulates across groups. Only newly promoted members
   -- need their recursive uses rewritten.
-  let promoted = omFromNames mctx.mcCells.promotedRef.value omEmpty
+  let promoted = mctx.mcCells.promotedRef.value
   let fresh =
     filterList
-      (m => omHasKey m promoted && not (omHasKey m mm.mmDictSet.value))
+      (m => not (omHasKey m mm.mmDictSet.value) && contains m promoted)
       (map (member => member.smName) scopedMembers)
   match fresh
     [] => grouped

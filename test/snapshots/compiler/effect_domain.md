@@ -1,5 +1,5 @@
 # META
-source_lines=1157
+source_lines=1093
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -111,54 +111,28 @@ extendParam p = match canonParam p
 
 -- The element a value denotes once a known suffix is appended: an exact
 -- element grows by the suffix, a pattern already admits it, and a Set member
--- becomes an unknown member.  A pattern admits a suffix it can be extended by
--- and stay a path under it, or a name: one with a `..` component can climb out
--- of any pattern, and one with a `/` makes a path of a program name, so
--- neither is within the pattern and the result is the whole domain.
+-- becomes an unknown member.
 export
 appendParam : String -> Param -> Param
 appendParam suffix p = match canonParam p
   PPrefix (Some s) =>
-    if not (isPrefixPattern s) then
-      canonParam (PPrefix (Some (s ++ suffix)))
-    else if climbsBack suffix then
-      PPrefix None
-    else
+    if isPrefixPattern s then
       PPrefix (Some s)
+    else
+      canonParam (PPrefix (Some (s ++ suffix)))
   PPath (Some s) =>
-    if not (isPrefixPattern s) then
-      canonParam (PPath (Some (s ++ suffix)))
-    else if climbsBack suffix then
-      PPath None
-    else
+    if isPrefixPattern s then
       PPath (Some s)
-  PProgram (Some s) =>
-    if not (isPrefixPattern s) then
-      canonParam (PProgram (Some (s ++ suffix)))
-    else if climbsBack suffix || isProgramName s && hasSlash suffix then
-      PProgram None
     else
+      canonParam (PPath (Some (s ++ suffix)))
+  PProgram (Some s) =>
+    if isPrefixPattern s then
       PProgram (Some s)
+    else
+      canonParam (PProgram (Some (s ++ suffix)))
   PProduct ((name, v) :: rest) =>
     productNorm ((name, appendParam suffix v) :: rest)
   q => subTopOf q
-
--- Whether a value within a pattern of [top]'s domain is still within it once
--- [suffix] is appended, whatever the pattern is: the test `appendParam` makes
--- of a written pattern, for one that is not known.  A program pattern may be
--- a name's.
-export
-patternKeepsSuffix : Param -> String -> Bool
-patternKeepsSuffix top suffix =
-  not (climbsBack suffix) && not (orderKey top == "program" && hasSlash suffix)
-
--- Whether a suffix holds a `..` component, at either end included: the text it
--- is appended to may end in a `/`.
-climbsBack : String -> Bool
-climbsBack suffix = contains ".." (splitOnChar '/' suffix)
-
-hasSlash : String -> Bool
-hasSlash s = listLen (splitOnChar '/' s) > 1
 
 export
 lookupAxis : String -> List (String, Param) -> Option Param
@@ -189,13 +163,7 @@ djoinN (PPrefix (Some a)) (PPrefix (Some b)) =
     let ca = prefixConcrete a
     let cb = prefixConcrete b
     let k = commonPrefixLen ca cb 0
-    let joined = stringSlice 0 k ca ++ "*"
-    -- The common text begins both, and covers neither that it does not hold as
-    -- a path too (`textSub`).
-    if k > 0 && textSub a joined && textSub b joined then
-      PPrefix (Some joined)
-    else
-      PPrefix None
+    if k == 0 then PPrefix None else PPrefix (Some (stringSlice 0 k ca ++ "*"))
 djoinN (PPath None) _ = PPath None
 djoinN _ (PPath None) = PPath None
 djoinN (PPath (Some a)) (PPath (Some b)) = pathJoin a b
@@ -204,10 +172,8 @@ djoinN (PPrefix (Some a)) (PPath (Some b)) = pathJoin a b
 djoinN (PProgram None) _ = PProgram None
 djoinN _ (PProgram None) = PProgram None
 djoinN (PProgram (Some a)) (PProgram (Some b)) = programJoin a b
-djoinN (p@(PProgram (Some _))) (q@(PPrefix (Some _))) =
-  djoinN p (retagParam p q)
-djoinN (p@(PPrefix (Some _))) (q@(PProgram (Some _))) =
-  djoinN (retagParam q p) q
+djoinN (PProgram (Some a)) (PPrefix (Some b)) = programJoin a b
+djoinN (PPrefix (Some a)) (PProgram (Some b)) = programJoin a b
 djoinN (PSet None) _ = PSet None
 djoinN _ (PSet None) = PSet None
 djoinN (PSet (Some a)) (PSet (Some b)) =
@@ -344,9 +310,7 @@ keepMaximal p acc =
 -- element that covers another has a concrete part that is a prefix of the
 -- other's, so it comes first in that order (a pattern before an exact
 -- element of the same part), and stays on the stack of open patterns until
--- an element outside it is reached.  An open pattern makes redundant the
--- elements it holds as paths too (`absorbs`); one it begins and does not hold
--- so is kept.
+-- an element outside it is reached.
 maximalPrefixes : List Param -> List Param
 maximalPrefixes ps =
   prefixSweep (sortByKey prefixOrder (map prefixEntry ps)) [] None []
@@ -368,24 +332,28 @@ prefixOrder (PrefixEntry a pa _) (PrefixEntry b pb _) = match stringCompare a b
   Eq => pa || not pb
 
 prefixSweep : List PrefixEntry ->
-  List (String, Param) ->
+  List String ->
   Option String ->
   List Param ->
   List Param
 prefixSweep [] _ _ kept = kept
 prefixSweep ((PrefixEntry c pat p) :: rest) open lastExact kept =
   let still = dropWhileNotPrefix c open
-  if anyList (o => absorbs (snd o) p) still || not pat && lastExact == Some c then
+  if isNonEmpty still || not pat && lastExact == Some c then
     prefixSweep rest still lastExact kept
   else if pat then
-    prefixSweep rest ((c, p) :: still) lastExact (p :: kept)
+    prefixSweep rest (c :: still) lastExact (p :: kept)
   else
     prefixSweep rest still (Some c) (p :: kept)
 
-dropWhileNotPrefix : String -> List (String, Param) -> List (String, Param)
+dropWhileNotPrefix : String -> List String -> List String
 dropWhileNotPrefix _ [] = []
 dropWhileNotPrefix c (o :: os) =
-  if startsWith (fst o) c then o :: os else dropWhileNotPrefix c os
+  if startsWith o c then o :: os else dropWhileNotPrefix c os
+
+isNonEmpty : List a -> Bool
+isNonEmpty [] = False
+isNonEmpty _ = True
 
 -- A Product's singletons: one tuple per choice of a member on each Set axis.
 singletonsOf : Param -> List Param
@@ -697,11 +665,8 @@ dsubN (PPath (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PProgram None) = True
 dsubN (PProgram (Some a)) (PProgram (Some b)) =
   pathSub (programKey a) (programKey b)
--- A text element at a program label is read as that label reads it
--- (`retagParam`): a pattern with no `/` is the whole label there.
-dsubN (p@(PPrefix (Some _))) (q@(PProgram (Some b))) = match retagParam q p
-  PProgram (Some a) => pathSub (programKey a) (programKey b)
-  _ => False
+dsubN (PPrefix (Some a)) (PProgram (Some b)) =
+  pathSub (programKey a) (programKey b)
 dsubN (PProgram (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PSet None) = True
 dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
@@ -710,31 +675,6 @@ dsubN _ (PProduct []) = True
 dsubN (p@(PProduct ax)) (q@(PProduct bx)) =
   domainKey p == domainKey q && allList (axisSub ax) bx
 dsubN _ _ = False
-
--- Whether the text element [b] holds [a] in the text order and as a path
--- too.  A row of a text label compares text alone (`dsubN`), where `..` is two
--- characters; a value in a text bound may be read where a path is taken, and
--- there `..` climbs (EFFECTS-SEMANTICS §4.1).  So a join keeps `"a/../x"`
--- beside `"a/*"`, which begins it and does not hold it as a path: the text
--- order still finds the two within `"a/*"`, and the path order still finds the
--- first outside it.  Only a component that begins with `.` reads differently
--- as a path, so text with none is not parsed as one.
-textSub : String -> String -> Bool
-textSub a b
-  | a == b = True
-  | not (isPrefixPattern b) = False
-  | not (startsWith (prefixConcrete b) (prefixConcrete a)) = False
-  | not (hasDotted a) && not (hasDotted b) = True
-  | otherwise = pathSub (pathKey a) (pathKey b)
-
--- Whether [q] makes [p] redundant in a join: it holds it, and for two text
--- elements holds it as a path too (`textSub`).
-absorbs : Param -> Param -> Bool
-absorbs (PPrefix (Some b)) (PPrefix (Some a)) = textSub a b
-absorbs q p = dsubN p q
-
-hasDotted : String -> Bool
-hasDotted s = anyList (startsWith ".") (splitOnChar '/' s)
 
 -- A pattern ends in `*` and admits every element it is a prefix of; any
 -- other element is exact and admits only itself: `"/etc/host"` does not
@@ -893,8 +833,6 @@ public export data PathRefusal =
 -- The reason [lo] is not within [hi], when it is one of those.
 export
 pathRefusal : Param -> Param -> Option PathRefusal
--- Two text elements compare as text, where `..` is two characters.
-pathRefusal (PPrefix _) (PPrefix _) = None
 pathRefusal lo hi = match (pathText lo, pathText hi)
   _ if dsub lo hi => None
   (Some (KPopped _, _), Some _) => Some ClimbsOut
@@ -910,11 +848,9 @@ pathRefusal lo hi = match (pathText lo, pathText hi)
   _ => None
 
 -- A path element's normalized form and its text; a program looked up in `PATH`
--- is not a path.  A text element has the form it is read with where a path is
--- taken (`textSub`).
+-- is not a path.
 pathText : Param -> Option (PathKey, String)
 pathText (PPath (Some s)) = Some (pathKey s, pathSpelling s)
-pathText (PPrefix (Some s)) = Some (pathKey s, s)
 pathText (PProgram (Some s))
   | isProgramName s = None
   | otherwise = Some (programKey s, programSpelling s)
@@ -1010,7 +946,7 @@ keepMaximalPath p acc =
 
 pathCovers : Param -> Param -> Bool
 pathCovers q p =
-  absorbs q p && (paramSpelling p == paramSpelling q || not (absorbs p q))
+  dsubN p q && (paramSpelling p == paramSpelling q || not (dsubN q p))
 
 -- Whether the antichain of [ps] is one list of elements however they are
 -- grouped before it is taken: one domain, and no two elements that stand for
@@ -1187,13 +1123,7 @@ retagParam _ p = p
 (DTypeSig true "extendParam" (TyFun (TyCon "Param") (TyCon "Param")))
 (DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "appendParam" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "Param"))))
-(DFunDef false "appendParam" ((PVar "suffix") (PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPath") (EVar "None")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EBinOp "||" (EApp (EVar "climbsBack") (EVar "suffix")) (EBinOp "&&" (EApp (EVar "isProgramName") (EVar "s")) (EApp (EVar "hasSlash") (EVar "suffix")))) (EApp (EVar "PProgram") (EVar "None")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
-(DTypeSig true "patternKeepsSuffix" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "patternKeepsSuffix" ((PVar "top") (PVar "suffix")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "climbsBack") (EVar "suffix"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "program"))) (EApp (EVar "hasSlash") (EVar "suffix"))))))
-(DTypeSig false "climbsBack" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
-(DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
+(DFunDef false "appendParam" ((PVar "suffix") (PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))
 (DFunDef false "lookupAxis" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupAxis" ((PVar "name") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "k")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "rest"))))
@@ -1203,7 +1133,7 @@ retagParam _ p = p
 (DFunDef false "djoinN" ((PCon "PUnit") (PCon "PUnit")) (EVar "PUnit"))
 (DFunDef false "djoinN" ((PCon "PPrefix" (PCon "None")) PWild) (EApp (EVar "PPrefix") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PPrefix" (PCon "None"))) (EApp (EVar "PPrefix") (EVar "None")))
-(DFunDef false "djoinN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a"))) (EBlock (DoLet false false (PVar "ca") (EApp (EVar "prefixConcrete") (EVar "a"))) (DoLet false false (PVar "cb") (EApp (EVar "prefixConcrete") (EVar "b"))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "commonPrefixLen") (EVar "ca")) (EVar "cb")) (ELit (LInt 0)))) (DoLet false false (PVar "joined") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "k")) (EVar "ca")) (ELit (LString "*")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "k") (ELit (LInt 0))) (EApp (EApp (EVar "textSub") (EVar "a")) (EVar "joined"))) (EApp (EApp (EVar "textSub") (EVar "b")) (EVar "joined"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "joined"))) (EApp (EVar "PPrefix") (EVar "None")))))))
+(DFunDef false "djoinN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a"))) (EBlock (DoLet false false (PVar "ca") (EApp (EVar "prefixConcrete") (EVar "a"))) (DoLet false false (PVar "cb") (EApp (EVar "prefixConcrete") (EVar "b"))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "commonPrefixLen") (EVar "ca")) (EVar "cb")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "k")) (EVar "ca")) (ELit (LString "*"))))))))))
 (DFunDef false "djoinN" ((PCon "PPath" (PCon "None")) PWild) (EApp (EVar "PPath") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PPath" (PCon "None"))) (EApp (EVar "PPath") (EVar "None")))
 (DFunDef false "djoinN" ((PCon "PPath" (PCon "Some" (PVar "a"))) (PCon "PPath" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathJoin") (EVar "a")) (EVar "b")))
@@ -1212,8 +1142,8 @@ retagParam _ p = p
 (DFunDef false "djoinN" ((PCon "PProgram" (PCon "None")) PWild) (EApp (EVar "PProgram") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PProgram" (PCon "None"))) (EApp (EVar "PProgram") (EVar "None")))
 (DFunDef false "djoinN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "programJoin") (EVar "a")) (EVar "b")))
-(DFunDef false "djoinN" ((PAs "p" (PCon "PProgram" (PCon "Some" PWild))) (PAs "q" (PCon "PPrefix" (PCon "Some" PWild)))) (EApp (EApp (EVar "djoinN") (EVar "p")) (EApp (EApp (EVar "retagParam") (EVar "p")) (EVar "q"))))
-(DFunDef false "djoinN" ((PAs "p" (PCon "PPrefix" (PCon "Some" PWild))) (PAs "q" (PCon "PProgram" (PCon "Some" PWild)))) (EApp (EApp (EVar "djoinN") (EApp (EApp (EVar "retagParam") (EVar "q")) (EVar "p"))) (EVar "q")))
+(DFunDef false "djoinN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "programJoin") (EVar "a")) (EVar "b")))
+(DFunDef false "djoinN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "programJoin") (EVar "a")) (EVar "b")))
 (DFunDef false "djoinN" ((PCon "PSet" (PCon "None")) PWild) (EApp (EVar "PSet") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PSet" (PCon "None"))) (EApp (EVar "PSet") (EVar "None")))
 (DFunDef false "djoinN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EBlock (DoLet false false (PVar "u") (EApp (EVar "sortUniqS") (EBinOp "++" (EVar "a") (EVar "b")))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "u")) (EVar "setCardCap")) (EApp (EVar "PSet") (EVar "None")) (EApp (EVar "PSet") (EApp (EVar "Some") (EVar "u")))))))
@@ -1249,12 +1179,15 @@ retagParam _ p = p
 (DFunDef false "prefixEntry" ((PVar "p")) (EApp (EApp (EApp (EVar "PrefixEntry") (ELit (LString ""))) (EVar "True")) (EVar "p")))
 (DTypeSig false "prefixOrder" (TyFun (TyCon "PrefixEntry") (TyFun (TyCon "PrefixEntry") (TyCon "Bool"))))
 (DFunDef false "prefixOrder" ((PCon "PrefixEntry" (PVar "a") (PVar "pa") PWild) (PCon "PrefixEntry" (PVar "b") (PVar "pb") PWild)) (EMatch (EApp (EApp (EVar "stringCompare") (EVar "a")) (EVar "b")) (arm (PCon "Lt") () (EVar "True")) (arm (PCon "Gt") () (EVar "False")) (arm (PCon "Eq") () (EBinOp "||" (EVar "pa") (EApp (EVar "not") (EVar "pb"))))))
-(DTypeSig false "prefixSweep" (TyFun (TyApp (TyCon "List") (TyCon "PrefixEntry")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))))
+(DTypeSig false "prefixSweep" (TyFun (TyApp (TyCon "List") (TyCon "PrefixEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))))
 (DFunDef false "prefixSweep" ((PList) PWild PWild (PVar "kept")) (EVar "kept"))
-(DFunDef false "prefixSweep" ((PCons (PCon "PrefixEntry" (PVar "c") (PVar "pat") (PVar "p")) (PVar "rest")) (PVar "open") (PVar "lastExact") (PVar "kept")) (EBlock (DoLet false false (PVar "still") (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "open"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "o")) (EApp (EApp (EVar "absorbs") (EApp (EVar "snd") (EVar "o"))) (EVar "p")))) (EVar "still")) (EBinOp "&&" (EApp (EVar "not") (EVar "pat")) (EBinOp "==" (EVar "lastExact") (EApp (EVar "Some") (EVar "c"))))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EVar "lastExact")) (EVar "kept")) (EIf (EVar "pat") (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EBinOp "::" (ETuple (EVar "c") (EVar "p")) (EVar "still"))) (EVar "lastExact")) (EBinOp "::" (EVar "p") (EVar "kept"))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EApp (EVar "Some") (EVar "c"))) (EBinOp "::" (EVar "p") (EVar "kept"))))))))
-(DTypeSig false "dropWhileNotPrefix" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))))))
+(DFunDef false "prefixSweep" ((PCons (PCon "PrefixEntry" (PVar "c") (PVar "pat") (PVar "p")) (PVar "rest")) (PVar "open") (PVar "lastExact") (PVar "kept")) (EBlock (DoLet false false (PVar "still") (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "open"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isNonEmpty") (EVar "still")) (EBinOp "&&" (EApp (EVar "not") (EVar "pat")) (EBinOp "==" (EVar "lastExact") (EApp (EVar "Some") (EVar "c"))))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EVar "lastExact")) (EVar "kept")) (EIf (EVar "pat") (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EBinOp "::" (EVar "c") (EVar "still"))) (EVar "lastExact")) (EBinOp "::" (EVar "p") (EVar "kept"))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EApp (EVar "Some") (EVar "c"))) (EBinOp "::" (EVar "p") (EVar "kept"))))))))
+(DTypeSig false "dropWhileNotPrefix" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dropWhileNotPrefix" (PWild (PList)) (EListLit))
-(DFunDef false "dropWhileNotPrefix" ((PVar "c") (PCons (PVar "o") (PVar "os"))) (EIf (EApp (EApp (EVar "startsWith") (EApp (EVar "fst") (EVar "o"))) (EVar "c")) (EBinOp "::" (EVar "o") (EVar "os")) (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "os"))))
+(DFunDef false "dropWhileNotPrefix" ((PVar "c") (PCons (PVar "o") (PVar "os"))) (EIf (EApp (EApp (EVar "startsWith") (EVar "o")) (EVar "c")) (EBinOp "::" (EVar "o") (EVar "os")) (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "os"))))
+(DTypeSig false "isNonEmpty" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))
+(DFunDef false "isNonEmpty" ((PList)) (EVar "False"))
+(DFunDef false "isNonEmpty" (PWild) (EVar "True"))
 (DTypeSig false "singletonsOf" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "Param"))))
 (DFunDef false "singletonsOf" ((PCon "PProduct" (PVar "ax"))) (EApp (EApp (EVar "map") (EVar "productNorm")) (EApp (EApp (EVar "axisChoices") (ELit (LString ""))) (EVar "ax"))))
 (DFunDef false "singletonsOf" ((PVar "p")) (EListLit (EVar "p")))
@@ -1395,7 +1328,7 @@ retagParam _ p = p
 (DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PProgram" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
-(DFunDef false "dsubN" ((PAs "p" (PCon "PPrefix" (PCon "Some" PWild))) (PAs "q" (PCon "PProgram" (PCon "Some" (PVar "b"))))) (EMatch (EApp (EApp (EVar "retagParam") (EVar "q")) (EVar "p")) (arm (PCon "PProgram" (PCon "Some" (PVar "a"))) () (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b")))) (arm PWild () (EVar "False"))))
+(DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PSet" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "subsetStr") (EVar "a")) (EVar "b")))
@@ -1403,13 +1336,6 @@ retagParam _ p = p
 (DFunDef false "dsubN" (PWild (PCon "PProduct" (PList))) (EVar "True"))
 (DFunDef false "dsubN" ((PAs "p" (PCon "PProduct" (PVar "ax"))) (PAs "q" (PCon "PProduct" (PVar "bx")))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))) (EApp (EApp (EVar "allList") (EApp (EVar "axisSub") (EVar "ax"))) (EVar "bx"))))
 (DFunDef false "dsubN" (PWild PWild) (EVar "False"))
-(DTypeSig false "textSub" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "textSub" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EVar "True") (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "b"))) (EVar "False") (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EApp (EVar "prefixConcrete") (EVar "a")))) (EVar "False") (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "hasDotted") (EVar "a"))) (EApp (EVar "not") (EApp (EVar "hasDotted") (EVar "b")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "pathSub") (EApp (EVar "pathKey") (EVar "a"))) (EApp (EVar "pathKey") (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
-(DTypeSig false "absorbs" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
-(DFunDef false "absorbs" ((PCon "PPrefix" (PCon "Some" (PVar "b"))) (PCon "PPrefix" (PCon "Some" (PVar "a")))) (EApp (EApp (EVar "textSub") (EVar "a")) (EVar "b")))
-(DFunDef false "absorbs" ((PVar "q") (PVar "p")) (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")))
-(DTypeSig false "hasDotted" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "hasDotted" ((PVar "s")) (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (ELit (LString ".")))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))))
 (DTypeSig true "isPrefixPattern" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPrefixPattern" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "*")))))))
 (DTypeSig true "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
@@ -1458,11 +1384,9 @@ retagParam _ p = p
 (DImpl true "Eq" ((TyCon "PathRefusal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ClimbsOut") (PCon "ClimbsOut")) () (EVar "True")) (arm (PTuple (PCon "FinalDots" (PVar "$der$a0")) (PCon "FinalDots" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "PathRefusal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ClimbsOut") () (ELit (LString "ClimbsOut"))) (arm (PCon "FinalDots" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "FinalDots ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "pathRefusal" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "PathRefusal")))))
-(DFunDef false "pathRefusal" ((PCon "PPrefix" PWild) (PCon "PPrefix" PWild)) (EVar "None"))
 (DFunDef false "pathRefusal" ((PVar "lo") (PVar "hi")) (EMatch (ETuple (EApp (EVar "pathText") (EVar "lo")) (EApp (EVar "pathText") (EVar "hi"))) (arm PWild ((GBool (EApp (EApp (EVar "dsub") (EVar "lo")) (EVar "hi")))) (EVar "None")) (arm (PTuple (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild)) (PCon "Some" PWild)) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild))) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" (PTuple (PCon "KExact" PWild PWild) (PVar "a"))) (PCon "Some" (PTuple (PCon "KPattern" PWild PWild PWild) (PVar "b")))) () (EBlock (DoLet false false (PVar "final") (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "a"))) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EVar "name")) (arm (PCon "None") () (EVar "a")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "final") (ELit (LString "."))) (EBinOp "==" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EVar "a"))) (EApp (EVar "Some") (EApp (EVar "FinalDots") (EVar "final"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "pathText" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyTuple (TyCon "PathKey") (TyCon "String")))))
 (DFunDef false "pathText" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EApp (EVar "Some") (ETuple (EApp (EVar "pathKey") (EVar "s")) (EApp (EVar "pathSpelling") (EVar "s")))))
-(DFunDef false "pathText" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "Some") (ETuple (EApp (EVar "pathKey") (EVar "s")) (EVar "s"))))
 (DFunDef false "pathText" ((PCon "PProgram" (PCon "Some" (PVar "s")))) (EIf (EApp (EVar "isProgramName") (EVar "s")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (ETuple (EApp (EVar "programKey") (EVar "s")) (EApp (EVar "programSpelling") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "pathText" (PWild) (EVar "None"))
 (DTypeSig false "underDir" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
@@ -1492,7 +1416,7 @@ retagParam _ p = p
 (DTypeSig false "keepMaximalPath" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))
 (DFunDef false "keepMaximalPath" ((PVar "p") (PVar "acc")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "pathCovers") (EVar "q")) (EVar "p")))) (EVar "acc")) (EVar "acc") (EBinOp "::" (EVar "p") (EApp (EApp (EVar "filterList") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "pathCovers") (EVar "p")) (EVar "q"))))) (EVar "acc")))))
 (DTypeSig false "pathCovers" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
-(DFunDef false "pathCovers" ((PVar "q") (PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "absorbs") (EVar "q")) (EVar "p")) (EBinOp "||" (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "p")) (EApp (EVar "paramSpelling") (EVar "q"))) (EApp (EVar "not") (EApp (EApp (EVar "absorbs") (EVar "p")) (EVar "q"))))))
+(DFunDef false "pathCovers" ((PVar "q") (PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")) (EBinOp "||" (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "p")) (EApp (EVar "paramSpelling") (EVar "q"))) (EApp (EVar "not") (EApp (EApp (EVar "dsubN") (EVar "q")) (EVar "p"))))))
 (DTypeSig true "joinsInAnyGrouping" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool")))
 (DFunDef false "joinsInAnyGrouping" ((PList)) (EVar "True"))
 (DFunDef false "joinsInAnyGrouping" ((PCons (PVar "p") (PVar "ps"))) (EMatch (EVar "p") (arm (PCon "PUnit") () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PUnit") () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPrefix" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPrefix" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PSet" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PSet" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPath" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PPath" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProgram" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PProgram" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProduct" PWild) () (EVar "False"))))
@@ -1568,13 +1492,7 @@ retagParam _ p = p
 (DTypeSig true "extendParam" (TyFun (TyCon "Param") (TyCon "Param")))
 (DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "appendParam" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "Param"))))
-(DFunDef false "appendParam" ((PVar "suffix") (PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EApp (EVar "climbsBack") (EVar "suffix")) (EApp (EVar "PPath") (EVar "None")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))) (EIf (EBinOp "||" (EApp (EVar "climbsBack") (EVar "suffix")) (EBinOp "&&" (EApp (EVar "isProgramName") (EVar "s")) (EApp (EVar "hasSlash") (EVar "suffix")))) (EApp (EVar "PProgram") (EVar "None")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
-(DTypeSig true "patternKeepsSuffix" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "patternKeepsSuffix" ((PVar "top") (PVar "suffix")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "climbsBack") (EVar "suffix"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "program"))) (EApp (EVar "hasSlash") (EVar "suffix"))))))
-(DTypeSig false "climbsBack" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
-(DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
+(DFunDef false "appendParam" ((PVar "suffix") (PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (EVar "suffix"))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))
 (DFunDef false "lookupAxis" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupAxis" ((PVar "name") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "k")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "rest"))))
@@ -1584,7 +1502,7 @@ retagParam _ p = p
 (DFunDef false "djoinN" ((PCon "PUnit") (PCon "PUnit")) (EVar "PUnit"))
 (DFunDef false "djoinN" ((PCon "PPrefix" (PCon "None")) PWild) (EApp (EVar "PPrefix") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PPrefix" (PCon "None"))) (EApp (EVar "PPrefix") (EVar "None")))
-(DFunDef false "djoinN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a"))) (EBlock (DoLet false false (PVar "ca") (EApp (EVar "prefixConcrete") (EVar "a"))) (DoLet false false (PVar "cb") (EApp (EVar "prefixConcrete") (EVar "b"))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "commonPrefixLen") (EVar "ca")) (EVar "cb")) (ELit (LInt 0)))) (DoLet false false (PVar "joined") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "k")) (EVar "ca")) (ELit (LString "*")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "k") (ELit (LInt 0))) (EApp (EApp (EVar "textSub") (EVar "a")) (EVar "joined"))) (EApp (EApp (EVar "textSub") (EVar "b")) (EVar "joined"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "joined"))) (EApp (EVar "PPrefix") (EVar "None")))))))
+(DFunDef false "djoinN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a"))) (EBlock (DoLet false false (PVar "ca") (EApp (EVar "prefixConcrete") (EVar "a"))) (DoLet false false (PVar "cb") (EApp (EVar "prefixConcrete") (EVar "b"))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "commonPrefixLen") (EVar "ca")) (EVar "cb")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "k")) (EVar "ca")) (ELit (LString "*"))))))))))
 (DFunDef false "djoinN" ((PCon "PPath" (PCon "None")) PWild) (EApp (EVar "PPath") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PPath" (PCon "None"))) (EApp (EVar "PPath") (EVar "None")))
 (DFunDef false "djoinN" ((PCon "PPath" (PCon "Some" (PVar "a"))) (PCon "PPath" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathJoin") (EVar "a")) (EVar "b")))
@@ -1593,8 +1511,8 @@ retagParam _ p = p
 (DFunDef false "djoinN" ((PCon "PProgram" (PCon "None")) PWild) (EApp (EVar "PProgram") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PProgram" (PCon "None"))) (EApp (EVar "PProgram") (EVar "None")))
 (DFunDef false "djoinN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "programJoin") (EVar "a")) (EVar "b")))
-(DFunDef false "djoinN" ((PAs "p" (PCon "PProgram" (PCon "Some" PWild))) (PAs "q" (PCon "PPrefix" (PCon "Some" PWild)))) (EApp (EApp (EVar "djoinN") (EVar "p")) (EApp (EApp (EVar "retagParam") (EVar "p")) (EVar "q"))))
-(DFunDef false "djoinN" ((PAs "p" (PCon "PPrefix" (PCon "Some" PWild))) (PAs "q" (PCon "PProgram" (PCon "Some" PWild)))) (EApp (EApp (EVar "djoinN") (EApp (EApp (EVar "retagParam") (EVar "q")) (EVar "p"))) (EVar "q")))
+(DFunDef false "djoinN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "programJoin") (EVar "a")) (EVar "b")))
+(DFunDef false "djoinN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "programJoin") (EVar "a")) (EVar "b")))
 (DFunDef false "djoinN" ((PCon "PSet" (PCon "None")) PWild) (EApp (EVar "PSet") (EVar "None")))
 (DFunDef false "djoinN" (PWild (PCon "PSet" (PCon "None"))) (EApp (EVar "PSet") (EVar "None")))
 (DFunDef false "djoinN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EBlock (DoLet false false (PVar "u") (EApp (EVar "sortUniqS") (EBinOp "++" (EVar "a") (EVar "b")))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "u")) (EVar "setCardCap")) (EApp (EVar "PSet") (EVar "None")) (EApp (EVar "PSet") (EApp (EVar "Some") (EVar "u")))))))
@@ -1630,12 +1548,15 @@ retagParam _ p = p
 (DFunDef false "prefixEntry" ((PVar "p")) (EApp (EApp (EApp (EVar "PrefixEntry") (ELit (LString ""))) (EVar "True")) (EVar "p")))
 (DTypeSig false "prefixOrder" (TyFun (TyCon "PrefixEntry") (TyFun (TyCon "PrefixEntry") (TyCon "Bool"))))
 (DFunDef false "prefixOrder" ((PCon "PrefixEntry" (PVar "a") (PVar "pa") PWild) (PCon "PrefixEntry" (PVar "b") (PVar "pb") PWild)) (EMatch (EApp (EApp (EVar "stringCompare") (EVar "a")) (EVar "b")) (arm (PCon "Lt") () (EVar "True")) (arm (PCon "Gt") () (EVar "False")) (arm (PCon "Eq") () (EBinOp "||" (EVar "pa") (EApp (EVar "not") (EVar "pb"))))))
-(DTypeSig false "prefixSweep" (TyFun (TyApp (TyCon "List") (TyCon "PrefixEntry")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))))
+(DTypeSig false "prefixSweep" (TyFun (TyApp (TyCon "List") (TyCon "PrefixEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))))
 (DFunDef false "prefixSweep" ((PList) PWild PWild (PVar "kept")) (EVar "kept"))
-(DFunDef false "prefixSweep" ((PCons (PCon "PrefixEntry" (PVar "c") (PVar "pat") (PVar "p")) (PVar "rest")) (PVar "open") (PVar "lastExact") (PVar "kept")) (EBlock (DoLet false false (PVar "still") (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "open"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "o")) (EApp (EApp (EVar "absorbs") (EApp (EVar "snd") (EVar "o"))) (EVar "p")))) (EVar "still")) (EBinOp "&&" (EApp (EVar "not") (EVar "pat")) (EBinOp "==" (EVar "lastExact") (EApp (EVar "Some") (EVar "c"))))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EVar "lastExact")) (EVar "kept")) (EIf (EVar "pat") (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EBinOp "::" (ETuple (EVar "c") (EVar "p")) (EVar "still"))) (EVar "lastExact")) (EBinOp "::" (EVar "p") (EVar "kept"))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EApp (EVar "Some") (EVar "c"))) (EBinOp "::" (EVar "p") (EVar "kept"))))))))
-(DTypeSig false "dropWhileNotPrefix" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))))))
+(DFunDef false "prefixSweep" ((PCons (PCon "PrefixEntry" (PVar "c") (PVar "pat") (PVar "p")) (PVar "rest")) (PVar "open") (PVar "lastExact") (PVar "kept")) (EBlock (DoLet false false (PVar "still") (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "open"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isNonEmpty") (EVar "still")) (EBinOp "&&" (EApp (EVar "not") (EVar "pat")) (EBinOp "==" (EVar "lastExact") (EApp (EVar "Some") (EVar "c"))))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EVar "lastExact")) (EVar "kept")) (EIf (EVar "pat") (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EBinOp "::" (EVar "c") (EVar "still"))) (EVar "lastExact")) (EBinOp "::" (EVar "p") (EVar "kept"))) (EApp (EApp (EApp (EApp (EVar "prefixSweep") (EVar "rest")) (EVar "still")) (EApp (EVar "Some") (EVar "c"))) (EBinOp "::" (EVar "p") (EVar "kept"))))))))
+(DTypeSig false "dropWhileNotPrefix" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dropWhileNotPrefix" (PWild (PList)) (EListLit))
-(DFunDef false "dropWhileNotPrefix" ((PVar "c") (PCons (PVar "o") (PVar "os"))) (EIf (EApp (EApp (EVar "startsWith") (EApp (EVar "fst") (EVar "o"))) (EVar "c")) (EBinOp "::" (EVar "o") (EVar "os")) (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "os"))))
+(DFunDef false "dropWhileNotPrefix" ((PVar "c") (PCons (PVar "o") (PVar "os"))) (EIf (EApp (EApp (EVar "startsWith") (EVar "o")) (EVar "c")) (EBinOp "::" (EVar "o") (EVar "os")) (EApp (EApp (EVar "dropWhileNotPrefix") (EVar "c")) (EVar "os"))))
+(DTypeSig false "isNonEmpty" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))
+(DFunDef false "isNonEmpty" ((PList)) (EVar "False"))
+(DFunDef false "isNonEmpty" (PWild) (EVar "True"))
 (DTypeSig false "singletonsOf" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "Param"))))
 (DFunDef false "singletonsOf" ((PCon "PProduct" (PVar "ax"))) (EApp (EApp (EMethodRef "map") (EVar "productNorm")) (EApp (EApp (EVar "axisChoices") (ELit (LString ""))) (EVar "ax"))))
 (DFunDef false "singletonsOf" ((PVar "p")) (EListLit (EVar "p")))
@@ -1776,7 +1697,7 @@ retagParam _ p = p
 (DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PProgram" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
-(DFunDef false "dsubN" ((PAs "p" (PCon "PPrefix" (PCon "Some" PWild))) (PAs "q" (PCon "PProgram" (PCon "Some" (PVar "b"))))) (EMatch (EApp (EApp (EVar "retagParam") (EVar "q")) (EVar "p")) (arm (PCon "PProgram" (PCon "Some" (PVar "a"))) () (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b")))) (arm PWild () (EVar "False"))))
+(DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PSet" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "subsetStr") (EVar "a")) (EVar "b")))
@@ -1784,13 +1705,6 @@ retagParam _ p = p
 (DFunDef false "dsubN" (PWild (PCon "PProduct" (PList))) (EVar "True"))
 (DFunDef false "dsubN" ((PAs "p" (PCon "PProduct" (PVar "ax"))) (PAs "q" (PCon "PProduct" (PVar "bx")))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))) (EApp (EApp (EVar "allList") (EApp (EVar "axisSub") (EVar "ax"))) (EVar "bx"))))
 (DFunDef false "dsubN" (PWild PWild) (EVar "False"))
-(DTypeSig false "textSub" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "textSub" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EVar "True") (EIf (EApp (EVar "not") (EApp (EVar "isPrefixPattern") (EVar "b"))) (EVar "False") (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EApp (EVar "prefixConcrete") (EVar "a")))) (EVar "False") (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "hasDotted") (EVar "a"))) (EApp (EVar "not") (EApp (EVar "hasDotted") (EVar "b")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "pathSub") (EApp (EVar "pathKey") (EVar "a"))) (EApp (EVar "pathKey") (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
-(DTypeSig false "absorbs" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
-(DFunDef false "absorbs" ((PCon "PPrefix" (PCon "Some" (PVar "b"))) (PCon "PPrefix" (PCon "Some" (PVar "a")))) (EApp (EApp (EVar "textSub") (EVar "a")) (EVar "b")))
-(DFunDef false "absorbs" ((PVar "q") (PVar "p")) (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")))
-(DTypeSig false "hasDotted" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "hasDotted" ((PVar "s")) (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (ELit (LString ".")))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))))
 (DTypeSig true "isPrefixPattern" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPrefixPattern" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "*")))))))
 (DTypeSig true "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
@@ -1839,11 +1753,9 @@ retagParam _ p = p
 (DImpl true "Eq" ((TyCon "PathRefusal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ClimbsOut") (PCon "ClimbsOut")) () (EVar "True")) (arm (PTuple (PCon "FinalDots" (PVar "$der$a0")) (PCon "FinalDots" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "PathRefusal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ClimbsOut") () (ELit (LString "ClimbsOut"))) (arm (PCon "FinalDots" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "FinalDots ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "pathRefusal" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "PathRefusal")))))
-(DFunDef false "pathRefusal" ((PCon "PPrefix" PWild) (PCon "PPrefix" PWild)) (EVar "None"))
 (DFunDef false "pathRefusal" ((PVar "lo") (PVar "hi")) (EMatch (ETuple (EApp (EVar "pathText") (EVar "lo")) (EApp (EVar "pathText") (EVar "hi"))) (arm PWild ((GBool (EApp (EApp (EVar "dsub") (EVar "lo")) (EVar "hi")))) (EVar "None")) (arm (PTuple (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild)) (PCon "Some" PWild)) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild))) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" (PTuple (PCon "KExact" PWild PWild) (PVar "a"))) (PCon "Some" (PTuple (PCon "KPattern" PWild PWild PWild) (PVar "b")))) () (EBlock (DoLet false false (PVar "final") (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "a"))) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EVar "name")) (arm (PCon "None") () (EVar "a")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "final") (ELit (LString "."))) (EBinOp "==" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EVar "a"))) (EApp (EVar "Some") (EApp (EVar "FinalDots") (EVar "final"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "pathText" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyTuple (TyCon "PathKey") (TyCon "String")))))
 (DFunDef false "pathText" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EApp (EVar "Some") (ETuple (EApp (EVar "pathKey") (EVar "s")) (EApp (EVar "pathSpelling") (EVar "s")))))
-(DFunDef false "pathText" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "Some") (ETuple (EApp (EVar "pathKey") (EVar "s")) (EVar "s"))))
 (DFunDef false "pathText" ((PCon "PProgram" (PCon "Some" (PVar "s")))) (EIf (EApp (EVar "isProgramName") (EVar "s")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (ETuple (EApp (EVar "programKey") (EVar "s")) (EApp (EVar "programSpelling") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "pathText" (PWild) (EVar "None"))
 (DTypeSig false "underDir" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
@@ -1873,7 +1785,7 @@ retagParam _ p = p
 (DTypeSig false "keepMaximalPath" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))
 (DFunDef false "keepMaximalPath" ((PVar "p") (PVar "acc")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "pathCovers") (EVar "q")) (EVar "p")))) (EVar "acc")) (EVar "acc") (EBinOp "::" (EVar "p") (EApp (EApp (EVar "filterList") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "pathCovers") (EVar "p")) (EVar "q"))))) (EVar "acc")))))
 (DTypeSig false "pathCovers" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
-(DFunDef false "pathCovers" ((PVar "q") (PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "absorbs") (EVar "q")) (EVar "p")) (EBinOp "||" (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "p")) (EApp (EVar "paramSpelling") (EVar "q"))) (EApp (EVar "not") (EApp (EApp (EVar "absorbs") (EVar "p")) (EVar "q"))))))
+(DFunDef false "pathCovers" ((PVar "q") (PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")) (EBinOp "||" (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "p")) (EApp (EVar "paramSpelling") (EVar "q"))) (EApp (EVar "not") (EApp (EApp (EVar "dsubN") (EVar "q")) (EVar "p"))))))
 (DTypeSig true "joinsInAnyGrouping" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool")))
 (DFunDef false "joinsInAnyGrouping" ((PList)) (EVar "True"))
 (DFunDef false "joinsInAnyGrouping" ((PCons (PVar "p") (PVar "ps"))) (EMatch (EVar "p") (arm (PCon "PUnit") () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PUnit") () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPrefix" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPrefix" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PSet" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PSet" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPath" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PPath" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProgram" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PProgram" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProduct" PWild) () (EVar "False"))))

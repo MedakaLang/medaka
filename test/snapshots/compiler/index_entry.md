@@ -1,5 +1,5 @@
 # META
-source_lines=588
+source_lines=597
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_entry.mdk — what the symbol index keeps of one file, and that
@@ -32,7 +32,7 @@ import tools.index_wire.{
   getNatural,
   getOption,
   getText,
-  newReader,
+  newReaderBelow,
   newWriter,
   putBool,
   putInt,
@@ -41,7 +41,7 @@ import tools.index_wire.{
   putOption,
   putText,
   refuse,
-  written,
+  writtenBelow,
 }
 import tools.packed_index.{FilePack, getPack, putPack}
 import tools.refindex.{
@@ -104,10 +104,13 @@ endMark = 7
 -- # An entry
 
 -- The entry of the file [path] for the scope [scope], or None when one of its
--- texts cannot be written: a path or a name with a line break in it.
+-- texts cannot be written: a path or a name with a line break in it.  With a
+-- directory [top] the paths below it are written for any checkout to read as its
+-- own (`tools/index_wire.mdk`, `writtenBelow`); with an empty one they are as they
+-- are.
 export
-encodeEntry : String -> String -> Held -> Extra -> Option Bytes.Bytes
-encodeEntry scope path held extra =
+encodeEntry : String -> String -> String -> Held -> Extra -> Option Bytes.Bytes
+encodeEntry top scope path held extra =
   let w = newWriter ()
   putNatural formatMark w
   putText scope w
@@ -117,19 +120,25 @@ encodeEntry scope path held extra =
   putIndexed held.hdIndexed w
   putExtra extra w
   putNatural endMark w
-  map (body => Bytes.concat [body, Sha256Fast.digest body]) (written w)
+  map (body => Bytes.concat [body, Sha256Fast.digest body]) (writtenBelow top w)
 
 -- The bytes of a SHA-256.
 sealSize : Int
 sealSize = 32
 
--- What `encodeEntry scope path` wrote of a text whose digest is [text], from
--- [bytes]; None for any other bytes.
+-- What `encodeEntry` wrote for the scope [scope] of a text whose digest is [text],
+-- in the file that is [path] below this reader's [top], from [bytes]; None for any
+-- other bytes.
 export
-decodeEntry : String -> String -> String -> Bytes.Bytes -> Option (Held, Extra)
-decodeEntry scope path text bytes =
+decodeEntry : String ->
+  String ->
+  String ->
+  String ->
+  Bytes.Bytes ->
+  Option (Held, Extra)
+decodeEntry top scope path text bytes =
   let (body, seal) = Bytes.splitAt (Bytes.length bytes - sealSize) bytes
-  let r = newReader body
+  let r = newReaderBelow top body
   if Bytes.length bytes < sealSize
     || Sha256Fast.digest body /= seal
     || getNatural r /= formatMark
@@ -595,7 +604,7 @@ getKeyed get r =
 (DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "finished" false) (mem "getBool" false) (mem "getInt" false) (mem "getList" false) (mem "getNatural" false) (mem "getOption" false) (mem "getText" false) (mem "newReader" false) (mem "newWriter" false) (mem "putBool" false) (mem "putInt" false) (mem "putList" false) (mem "putNatural" false) (mem "putOption" false) (mem "putText" false) (mem "refuse" false) (mem "written" false))))
+(DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "finished" false) (mem "getBool" false) (mem "getInt" false) (mem "getList" false) (mem "getNatural" false) (mem "getOption" false) (mem "getText" false) (mem "newReaderBelow" false) (mem "newWriter" false) (mem "putBool" false) (mem "putInt" false) (mem "putList" false) (mem "putNatural" false) (mem "putOption" false) (mem "putText" false) (mem "refuse" false) (mem "writtenBelow" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "FilePack" false) (mem "getPack" false) (mem "putPack" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "Answer" true) (mem "DeclForm" true) (mem "Declared" true) (mem "Held" true) (mem "ImplSite" true) (mem "Indexed" true) (mem "ScopeRead" true) (mem "ScopeWrite" true))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
@@ -605,12 +614,12 @@ getKeyed get r =
 (DFunDef false "formatMark" () (ELit (LInt 20261225)))
 (DTypeSig false "endMark" (TyCon "Int"))
 (DFunDef false "endMark" () (ELit (LInt 7)))
-(DTypeSig true "encodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Held") (TyFun (TyCon "Extra") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes")))))))
-(DFunDef false "encodeEntry" ((PVar "scope") (PVar "path") (PVar "held") (PVar "extra")) (EBlock (DoLet false false (PVar "w") (EApp (EVar "newWriter") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "formatMark")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "scope")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "path")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdText")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdKey")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putIndexed") (EFieldAccess (EVar "held") "hdIndexed")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putExtra") (EVar "extra")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "endMark")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "body")) (EApp (EVar "Bytes.concat") (EListLit (EVar "body") (EApp (EVar "Sha256Fast.digest") (EVar "body")))))) (EApp (EVar "written") (EVar "w"))))))
+(DTypeSig true "encodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Held") (TyFun (TyCon "Extra") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes"))))))))
+(DFunDef false "encodeEntry" ((PVar "top") (PVar "scope") (PVar "path") (PVar "held") (PVar "extra")) (EBlock (DoLet false false (PVar "w") (EApp (EVar "newWriter") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "formatMark")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "scope")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "path")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdText")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdKey")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putIndexed") (EFieldAccess (EVar "held") "hdIndexed")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putExtra") (EVar "extra")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "endMark")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "body")) (EApp (EVar "Bytes.concat") (EListLit (EVar "body") (EApp (EVar "Sha256Fast.digest") (EVar "body")))))) (EApp (EApp (EVar "writtenBelow") (EVar "top")) (EVar "w"))))))
 (DTypeSig false "sealSize" (TyCon "Int"))
 (DFunDef false "sealSize" () (ELit (LInt 32)))
-(DTypeSig true "decodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bytes.Bytes") (TyApp (TyCon "Option") (TyTuple (TyCon "Held") (TyCon "Extra"))))))))
-(DFunDef false "decodeEntry" ((PVar "scope") (PVar "path") (PVar "text") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "body") (PVar "seal")) (EApp (EApp (EVar "Bytes.splitAt") (EBinOp "-" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize"))) (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EVar "newReader") (EVar "body"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "<" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize")) (EBinOp "/=" (EApp (EVar "Sha256Fast.digest") (EVar "body")) (EVar "seal"))) (EBinOp "/=" (EApp (EVar "getNatural") (EVar "r")) (EVar "formatMark"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "scope"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "path"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "text"))) (EVar "None") (EBlock (DoLet false false (PVar "key") (EApp (EVar "getText") (EVar "r"))) (DoLet false false (PVar "indexed") (EApp (EVar "getIndexed") (EVar "r"))) (DoLet false false (PVar "extra") (EApp (EVar "getExtra") (EVar "r"))) (DoLet false false (PVar "last") (EApp (EVar "getNatural") (EVar "r"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "last") (EVar "endMark")) (EApp (EVar "finished") (EVar "r"))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "indexed")))) (EVar "e")))) (EVar "extra")) (EVar "None"))))))))
+(DTypeSig true "decodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bytes.Bytes") (TyApp (TyCon "Option") (TyTuple (TyCon "Held") (TyCon "Extra")))))))))
+(DFunDef false "decodeEntry" ((PVar "top") (PVar "scope") (PVar "path") (PVar "text") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "body") (PVar "seal")) (EApp (EApp (EVar "Bytes.splitAt") (EBinOp "-" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize"))) (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EApp (EVar "newReaderBelow") (EVar "top")) (EVar "body"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "<" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize")) (EBinOp "/=" (EApp (EVar "Sha256Fast.digest") (EVar "body")) (EVar "seal"))) (EBinOp "/=" (EApp (EVar "getNatural") (EVar "r")) (EVar "formatMark"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "scope"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "path"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "text"))) (EVar "None") (EBlock (DoLet false false (PVar "key") (EApp (EVar "getText") (EVar "r"))) (DoLet false false (PVar "indexed") (EApp (EVar "getIndexed") (EVar "r"))) (DoLet false false (PVar "extra") (EApp (EVar "getExtra") (EVar "r"))) (DoLet false false (PVar "last") (EApp (EVar "getNatural") (EVar "r"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "last") (EVar "endMark")) (EApp (EVar "finished") (EVar "r"))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "indexed")))) (EVar "e")))) (EVar "extra")) (EVar "None"))))))))
 (DTypeSig false "putIndexed" (TyFun (TyCon "Indexed") (TyFun (TyCon "Writer") (TyCon "Unit"))))
 (DFunDef false "putIndexed" ((PVar "indexed") (PVar "w")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "putList") (EVar "putText")) (EFieldAccess (EVar "indexed") "ixImports")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "putList") (EVar "putScopeWrite")) (EFieldAccess (EVar "indexed") "ixScope")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "putList") (ELam ((PTuple (PVar "read") (PVar "answer")) (PVar "w'")) (EBlock (DoExpr (EApp (EApp (EVar "putScopeRead") (EVar "read")) (EVar "w'"))) (DoExpr (EApp (EApp (EVar "putAnswer") (EVar "answer")) (EVar "w'")))))) (EFieldAccess (EVar "indexed") "ixReads")) (EVar "w")))))
 (DTypeSig false "getIndexed" (TyFun (TyCon "Reader") (TyCon "Indexed")))
@@ -695,7 +704,7 @@ getKeyed get r =
 (DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "finished" false) (mem "getBool" false) (mem "getInt" false) (mem "getList" false) (mem "getNatural" false) (mem "getOption" false) (mem "getText" false) (mem "newReader" false) (mem "newWriter" false) (mem "putBool" false) (mem "putInt" false) (mem "putList" false) (mem "putNatural" false) (mem "putOption" false) (mem "putText" false) (mem "refuse" false) (mem "written" false))))
+(DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "finished" false) (mem "getBool" false) (mem "getInt" false) (mem "getList" false) (mem "getNatural" false) (mem "getOption" false) (mem "getText" false) (mem "newReaderBelow" false) (mem "newWriter" false) (mem "putBool" false) (mem "putInt" false) (mem "putList" false) (mem "putNatural" false) (mem "putOption" false) (mem "putText" false) (mem "refuse" false) (mem "writtenBelow" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "FilePack" false) (mem "getPack" false) (mem "putPack" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "Answer" true) (mem "DeclForm" true) (mem "Declared" true) (mem "Held" true) (mem "ImplSite" true) (mem "Indexed" true) (mem "ScopeRead" true) (mem "ScopeWrite" true))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
@@ -705,12 +714,12 @@ getKeyed get r =
 (DFunDef false "formatMark" () (ELit (LInt 20261225)))
 (DTypeSig false "endMark" (TyCon "Int"))
 (DFunDef false "endMark" () (ELit (LInt 7)))
-(DTypeSig true "encodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Held") (TyFun (TyCon "Extra") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes")))))))
-(DFunDef false "encodeEntry" ((PVar "scope") (PVar "path") (PVar "held") (PVar "extra")) (EBlock (DoLet false false (PVar "w") (EApp (EVar "newWriter") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "formatMark")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "scope")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "path")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdText")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdKey")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putIndexed") (EFieldAccess (EVar "held") "hdIndexed")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putExtra") (EVar "extra")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "endMark")) (EVar "w"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "body")) (EApp (EVar "Bytes.concat") (EListLit (EVar "body") (EApp (EVar "Sha256Fast.digest") (EVar "body")))))) (EApp (EVar "written") (EVar "w"))))))
+(DTypeSig true "encodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Held") (TyFun (TyCon "Extra") (TyApp (TyCon "Option") (TyCon "Bytes.Bytes"))))))))
+(DFunDef false "encodeEntry" ((PVar "top") (PVar "scope") (PVar "path") (PVar "held") (PVar "extra")) (EBlock (DoLet false false (PVar "w") (EApp (EVar "newWriter") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "formatMark")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "scope")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EVar "path")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdText")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putText") (EFieldAccess (EVar "held") "hdKey")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putIndexed") (EFieldAccess (EVar "held") "hdIndexed")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putExtra") (EVar "extra")) (EVar "w"))) (DoExpr (EApp (EApp (EVar "putNatural") (EVar "endMark")) (EVar "w"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "body")) (EApp (EVar "Bytes.concat") (EListLit (EVar "body") (EApp (EVar "Sha256Fast.digest") (EVar "body")))))) (EApp (EApp (EVar "writtenBelow") (EVar "top")) (EVar "w"))))))
 (DTypeSig false "sealSize" (TyCon "Int"))
 (DFunDef false "sealSize" () (ELit (LInt 32)))
-(DTypeSig true "decodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bytes.Bytes") (TyApp (TyCon "Option") (TyTuple (TyCon "Held") (TyCon "Extra"))))))))
-(DFunDef false "decodeEntry" ((PVar "scope") (PVar "path") (PVar "text") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "body") (PVar "seal")) (EApp (EApp (EVar "Bytes.splitAt") (EBinOp "-" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize"))) (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EVar "newReader") (EVar "body"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "<" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize")) (EBinOp "/=" (EApp (EVar "Sha256Fast.digest") (EVar "body")) (EVar "seal"))) (EBinOp "/=" (EApp (EVar "getNatural") (EVar "r")) (EVar "formatMark"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "scope"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "path"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "text"))) (EVar "None") (EBlock (DoLet false false (PVar "key") (EApp (EVar "getText") (EVar "r"))) (DoLet false false (PVar "indexed") (EApp (EVar "getIndexed") (EVar "r"))) (DoLet false false (PVar "extra") (EApp (EVar "getExtra") (EVar "r"))) (DoLet false false (PVar "last") (EApp (EVar "getNatural") (EVar "r"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "last") (EVar "endMark")) (EApp (EVar "finished") (EVar "r"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "indexed")))) (EVar "e")))) (EVar "extra")) (EVar "None"))))))))
+(DTypeSig true "decodeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bytes.Bytes") (TyApp (TyCon "Option") (TyTuple (TyCon "Held") (TyCon "Extra")))))))))
+(DFunDef false "decodeEntry" ((PVar "top") (PVar "scope") (PVar "path") (PVar "text") (PVar "bytes")) (EBlock (DoLet false false (PTuple (PVar "body") (PVar "seal")) (EApp (EApp (EVar "Bytes.splitAt") (EBinOp "-" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize"))) (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EApp (EVar "newReaderBelow") (EVar "top")) (EVar "body"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "<" (EApp (EVar "Bytes.length") (EVar "bytes")) (EVar "sealSize")) (EBinOp "/=" (EApp (EVar "Sha256Fast.digest") (EVar "body")) (EVar "seal"))) (EBinOp "/=" (EApp (EVar "getNatural") (EVar "r")) (EVar "formatMark"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "scope"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "path"))) (EBinOp "/=" (EApp (EVar "getText") (EVar "r")) (EVar "text"))) (EVar "None") (EBlock (DoLet false false (PVar "key") (EApp (EVar "getText") (EVar "r"))) (DoLet false false (PVar "indexed") (EApp (EVar "getIndexed") (EVar "r"))) (DoLet false false (PVar "extra") (EApp (EVar "getExtra") (EVar "r"))) (DoLet false false (PVar "last") (EApp (EVar "getNatural") (EVar "r"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "last") (EVar "endMark")) (EApp (EVar "finished") (EVar "r"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "indexed")))) (EVar "e")))) (EVar "extra")) (EVar "None"))))))))
 (DTypeSig false "putIndexed" (TyFun (TyCon "Indexed") (TyFun (TyCon "Writer") (TyCon "Unit"))))
 (DFunDef false "putIndexed" ((PVar "indexed") (PVar "w")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "putList") (EVar "putText")) (EFieldAccess (EVar "indexed") "ixImports")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "putList") (EVar "putScopeWrite")) (EFieldAccess (EVar "indexed") "ixScope")) (EVar "w"))) (DoExpr (EApp (EApp (EApp (EVar "putList") (ELam ((PTuple (PVar "read") (PVar "answer")) (PVar "w'")) (EBlock (DoExpr (EApp (EApp (EVar "putScopeRead") (EVar "read")) (EVar "w'"))) (DoExpr (EApp (EApp (EVar "putAnswer") (EVar "answer")) (EVar "w'")))))) (EFieldAccess (EVar "indexed") "ixReads")) (EVar "w")))))
 (DTypeSig false "getIndexed" (TyFun (TyCon "Reader") (TyCon "Indexed")))

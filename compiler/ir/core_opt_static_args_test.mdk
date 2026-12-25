@@ -11,7 +11,7 @@ import ir.core_walk.{bindName, rewriteProgram}
 import list.{indexed}
 import string.{contains, drop, startsWith}
 import support.ordmap.{omEmpty, omFromPairs, omLookup}
-import test.{expectAll, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectFalse, expectTrue, labelFail}
 -- Sibling test module for `compiler/ir/core_opt_static_args.mdk`
 -- ([P-TEST-SIBLING]).  `passCase` lowers a source program, runs the pass, then
 -- `simplify`, and returns one binding before and after with the interpreter's
@@ -130,6 +130,46 @@ second xs = mapL (x => 10 / x) xs
 
 main = first (second [5])
 """)
+
+-- [first] and [second] pass the same lambda [f], written on two lines, over `[x]`.
+twoPlaces : String -> String -> String
+twoPlaces ty f =
+  """
+mapL : (\{ty} -> \{ty}) -> List \{ty} -> List \{ty}
+mapL f (x :: xs) = f x :: mapL f xs
+mapL _ [] = []
+
+first : List \{ty} -> List \{ty}
+first xs = mapL (\{f}) xs
+
+second : List \{ty} -> List \{ty}
+second xs = mapL (\{f}) xs
+
+main = first (second [5])
+"""
+
+-- The body of `second` names the copy it calls: `$static$1$` is one of its own.
+secondCopy : String -> String -> String
+secondCopy ty f =
+  let (_, after, _, _) = passCase "second" (twoPlaces ty f)
+  if contains "$static$1$mapL" after then
+    "its own"
+  else if contains "$static$0$mapL" after then
+    "the first's"
+  else
+    after
+
+-- The error an `Int` overflow raises names the place it is written at too.
+test "two lambdas that can overflow at different places get a copy each" =
+  expectAll
+    (map
+      (f => labelFail f (expectEqual "its own" (secondCopy "Int" f)))
+      ["x => x + 1", "x => x * 3", "x => 1 - x", "x => -x"])
+
+test "two equal lambdas that raise nothing share a copy" = expectAll [
+  expectEqual "the first's" (secondCopy "Float" "x => x + x"),
+  expectEqual "the first's" (secondCopy "Int" "x => x"),
+]
 
 test "a function that passes its parameter to another function is not copied" =
   expectKept

@@ -2,8 +2,8 @@ import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{Param(..), drender}
 import types.effect_param_decode.{
   decodeWrittenParam, dtopIn, writtenParam, writtenAxis, effectParamProblems,
-  effectParamMsg, atomicLabelParamText, repeatedNames, decodeSetParam,
-  atomOfLabel
+  wildcardProblems, effectParamMsg, atomicLabelParamText, repeatedNames,
+  decodeSetParam, atomOfLabel
 }
 import types.effect_rows.{EffLabel(..), builtinLabel, renderAtom}
 import test.{expectEqual, expectEach, expectErrContains}
@@ -235,6 +235,78 @@ test "product diagnostics accumulate duplicates first then axis problems in sour
           "label `Http` takes named axes such as `Host=... Method=...`, not a bare set",
         ]
         (effectParamProblems "Http" (PProduct schema) (EPSet [])),
+    ),
+  ]
+
+test "a star inside an element is a problem of source, not of a policy" =
+  let schema = [("Host", PPrefix None), ("Method", PSet None)]
+  let interior element whole =
+    "element \{element} has a `*` before its last character, where it matches nothing but itself; \{whole}"
+  expectEach [
+    (
+      "between two parts",
+      expectEqual
+        [
+          interior
+            "\"a/*/b\""
+            "write \"a/*\" for every element that begins with \"a/\", or write out each exact element, such as \"a/x/b\"",
+        ]
+        (wildcardProblems (PPath None) (EPLit "a/*/b")),
+    ),
+    (
+      "first",
+      expectEqual
+        [
+          interior
+            "\"*.b.com\""
+            "write \"*\" for every element, or write out each exact element, such as \"x.b.com\"",
+        ]
+        (wildcardProblems (PPrefix None) (EPLit "*.b.com")),
+    ),
+    (
+      "a run of stars",
+      expectEqual
+        [
+          interior
+            "\"a/**\""
+            "write \"a/*\" for every element that begins with \"a/\", or write out each exact element, such as \"a/x\"",
+        ]
+        (wildcardProblems (PProgram None) (EPLit "a/**")),
+    ),
+    (
+      "a prefix axis, named and bare",
+      expectEqual
+        (2, True)
+        (
+          length
+            (wildcardProblems (PProduct schema) (EPLit "*.b.com")
+              ++ wildcardProblems
+                (PProduct schema)
+                (EPProduct [
+                  ("Host", EPLit "*.b.com"),
+                  ("Method", EPSet ["A*B"]),
+                ])),
+          wildcardProblems (PProduct schema) (EPLit "*.b.com")
+            == wildcardProblems
+              (PProduct schema)
+              (EPProduct [("Host", EPLit "*.b.com")]),
+        ),
+    ),
+    (
+      "last, or none",
+      expectEqual
+        []
+        (flatMap
+          (s => wildcardProblems (PPath None) (EPLit s))
+          ["*", "a/*", "a", ""]),
+    ),
+    (
+      "a set member",
+      expectEqual [] (wildcardProblems (PSet None) (EPSet ["A*B"])),
+    ),
+    (
+      "a policy",
+      expectEqual [] (effectParamProblems "FileRead" (PPath None) (EPLit "a*b")),
     ),
   ]
 

@@ -18,6 +18,7 @@
 #   pr.sh receipt   (--number N | --sha SHA) --run ID
 #   pr.sh enqueue   --number N [--interval S] [--timeout S]
 #   pr.sh complete  --number N --sha SHA [--interval S] [--timeout S]
+#   pr.sh overlap   (--number N | --files F) [--since DAYS]
 #
 #   WAIT OPTIONS: [--interval S] [--timeout S] [--no-checks-grace S]
 #                 [--required a,b,...] [--queue-grace S]
@@ -42,7 +43,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
   exit 64
 }
 
@@ -299,17 +300,17 @@ cmd_enqueue() {
 # removal event and merge_group run. Candidate-construction rejections stop;
 # failed runs are QUEUE_FAILED; other lapses have bounded re-arming.
 
-PR_QUERY='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){state isDraft mergeable mergeStateStatus headRefOid isInMergeQueue mergeQueueEntry{state enqueuedAt position} autoMergeRequest{enabledAt} timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{id createdAt reason}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{databaseId startedAt name status conclusion isRequired(pullRequestNumber:$n) checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}}}'
+PR_QUERY='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){state isDraft mergeable mergeStateStatus headRefOid headRefName isInMergeQueue mergeQueueEntry{state enqueuedAt position} autoMergeRequest{enabledAt} timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{id createdAt reason}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{databaseId startedAt name status conclusion isRequired(pullRequestNumber:$n) checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}}}'
 
 # One `pr` row, then one `check` row per check:
-#   pr    STATE DRAFT MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ENQUEUEDAT ARMED QUEUEPOSITION
+#   pr    STATE DRAFT MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ENQUEUEDAT ARMED QUEUEPOSITION BRANCH
 #   check NAME STATUS CONCLUSION ISREQUIRED RUNID JOBID STARTEDAT
 #   removal CREATEDAT REASON ID
 PR_JQ='.data.repository.pullRequest as $p
 | (["pr", $p.state, ($p.isDraft|tostring), ($p.mergeable // ""), ($p.mergeStateStatus // ""),
     $p.headRefOid, ($p.isInMergeQueue|tostring), ($p.mergeQueueEntry.state // ""),
     ($p.mergeQueueEntry.enqueuedAt // ""), (if $p.autoMergeRequest then "armed" else "" end),
-    (($p.mergeQueueEntry.position // "")|tostring)] | @tsv),
+    (($p.mergeQueueEntry.position // "")|tostring), ($p.headRefName // "")] | @tsv),
   (($p.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [])[]
    | if .__typename == "CheckRun"
      then ["check", .name, .status, (.conclusion // ""), (.isRequired|tostring),
@@ -508,6 +509,218 @@ arm() {
   $GH pr merge "$num" --repo "$REPO" --auto --merge >/dev/null 2>&1 || true
 }
 
+# ---------------------------------------------------------------------------
+# What a wait says once, at its first read. None of it changes a verdict or an exit
+# code, and each line says so when it could not read what it is about.
+# ---------------------------------------------------------------------------
+
+# Whether the newest full CI run of the PR's branch, one started by hand, is on its head.
+# A branch without one gets no line: the merge queue runs the full suite in any case.
+note_full_run() {
+  if ! row="$($GH api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+       -f event=workflow_dispatch -f "branch=$branch" -F per_page=1 \
+       --jq '.workflow_runs[] | [.id, .head_sha, .status, (.conclusion // "")] | @tsv' 2>/dev/null)" ||
+     [ -z "$branch" ]; then
+    echo "full-run: could not read the full CI runs of ${branch:-the branch}"
+    return 0
+  fi
+  [ -n "$row" ] || return 0
+  run_id="$(printf '%s\n' "$row" | head -1 | cut -f1)"
+  run_sha="$(printf '%s\n' "$row" | head -1 | cut -f2)"
+  if [ "$run_sha" = "$head0" ]; then
+    echo "full-run: run $run_id is on this head: $(printf '%s\n' "$row" | head -1 | cut -f3,4 | tr '\t' ' ')"
+  else
+    echo "full-run: STALE (run $run_id on $(short "$run_sha"), head $(short "$head0")); again: gh workflow run ci.yml --repo $REPO --ref $branch"
+  fi
+}
+
+# test/preflight.sh leaves a record of each head it passed in the clone's git
+# directory, which every worktree of the clone shares.
+warn_preflight() {
+  git_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || git_dir=''
+  if [ -z "$git_dir" ] || ! git cat-file -e "$head0^{commit}" 2>/dev/null; then
+    echo "warning: preflight: $(short "$head0") is not a commit of this clone, so whether test/preflight.sh passed for it is not known"
+  elif [ ! -f "$git_dir/preflight-ok/$head0" ]; then
+    remote="$(git remote -v | awk -v repo="$REPO" 'index($2, repo) { print $1; exit }')"
+    echo "warning: preflight: test/preflight.sh has not passed for $(short "$head0") in this clone; its gates: PREFLIGHT_DRY=1 sh test/preflight.sh ${remote:-origin}/main"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# overlap — which open PRs and recent merges touch the same files
+# ---------------------------------------------------------------------------
+# One read of every open PR with its first 100 files:
+#   page TOTAL MORE
+#   pr   NUMBER STATE FILES BRANCH TITLE
+#   file NUMBER PATH
+OPEN_QUERY='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage} nodes{number title isDraft isInMergeQueue headRefName autoMergeRequest{enabledAt} files(first:100){totalCount nodes{path}}}}}}'
+OPEN_JQ='.data.repository.pullRequests
+| (["page", .totalCount, .pageInfo.hasNextPage] | @tsv),
+  (.nodes[] | . as $p
+   | (["pr", .number,
+       (if .isInMergeQueue then "queued" elif .autoMergeRequest then "armed" elif .isDraft then "draft" else "open" end),
+       (.files.totalCount // 0), .headRefName, .title] | @tsv),
+     ((.files.nodes // [])[] | ["file", $p.number, .path] | @tsv))'
+
+read_open_prs() {
+  $GH api graphql -f "owner=${REPO%%/*}" -f "name=${REPO#*/}" -f "query=$OPEN_QUERY" --jq "$OPEN_JQ" \
+    >"$1" 2>/dev/null && grep -q "^page$TAB" "$1"
+}
+
+# The paths of PR $2 in file $1, as read_open_prs wrote it.
+files_of() { awk -F "$TAB" -v n="$2" '$1 == "file" && $2 == n { print $3 }' "$1"; }
+
+# Paths on stdin, plus the generated files that change with each: two PRs that edit
+# different lines of one source still conflict there. A generated file is marked `~`.
+with_twins() {
+  awk -v modules="$(dirname "$0")/../test/selfproc_modules.txt" '
+    BEGIN { while ((getline m < modules) > 0) golden[m] = 1 }
+    function twin(p) { if (!(p in seen)) made[p] = 1 }
+    {
+      seen[$0] = 1; delete made[$0]; print
+      if ($0 !~ /^(compiler|stdlib)\/.*\.mdk$/ || $0 ~ /_test\.mdk$/ || $0 ~ /^compiler\/entries\//) next
+      n = split(substr($0, 1, length($0) - 4), part, "/")
+      if (part[1] == "stdlib") {
+        dir = "stdlib"
+        for (i = 2; i < n; i++) dir = dir "_" part[i]
+        twin("test/snapshots/" dir "/" part[n] ".md")
+        next
+      }
+      twin("test/snapshots/compiler/" part[n] ".md")
+      m = part[2]
+      for (i = 3; i <= n; i++) m = m "." part[i]
+      if (m in golden) twin("test/selfproc_goldens/legA/" m ".golden")
+    }
+    END { for (p in made) print "~" p }'
+}
+
+# The paths two with_twins lists share, sorted, a generated one marked `~`.
+shared_paths() {
+  awk '{ p = $0; made = sub(/^~/, "", p) }
+    FILENAME == ARGV[1] { mine[p] = made; next }
+    (p in mine) && !(p in out) { out[p] = 1; print p "\t" (made || mine[p] ? "~" : "") }' "$1" "$2" |
+    LC_ALL=C sort | awk -F "$TAB" '{ print $2 $1 }'
+}
+
+# In land: one line when another PR that is not a draft shares a file with this one.
+note_overlap() {
+  open="$wdir/open"
+  if ! read_open_prs "$open"; then
+    echo "note: overlap: could not read the open PRs"
+    return 0
+  fi
+  files_of "$open" "$num" | with_twins >"$wdir/mine"
+  others=''
+  for n in $(awk -F "$TAB" -v me="$num" '$1 == "pr" && $2 != me && $3 != "draft" { print $2 }' "$open"); do
+    files_of "$open" "$n" | with_twins >"$wdir/theirs"
+    [ -z "$(shared_paths "$wdir/mine" "$wdir/theirs")" ] || others="$others #$n"
+  done
+  [ -z "$others" ] ||
+    echo "note: open PRs that touch files of this one:$others — sh scripts/pr.sh overlap --number $num"
+}
+
+cmd_overlap() {
+  num=''; list=''; since=7
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --number) num="$2"; shift 2 ;;
+      --files) list="$2"; shift 2 ;;
+      --since) since="$2"; shift 2 ;;
+      --repo) REPO_FLAG="$2"; shift 2 ;;
+      *) die "overlap: unknown argument: $1" ;;
+    esac
+  done
+  if [ -n "$num" ] && [ -n "$list" ] || [ -z "$num$list" ]; then
+    die "overlap: pass exactly one of --number N or --files F (one path a line)"
+  fi
+  [ -z "$list" ] || [ -f "$list" ] || die "overlap: --files F must be an existing file"
+  case "$since" in ''|*[!0-9]*) die "overlap: --since takes a number of days" ;; esac
+  derive_repo
+  wdir="$(mktemp -d "${TMPDIR:-/tmp}/pr-overlap.XXXXXX")"
+  trap 'rm -rf "$wdir"' EXIT
+  trap 'exit 1' HUP INT TERM
+  unread=''
+
+  open="$wdir/open"
+  if ! read_open_prs "$open"; then
+    [ -n "$list" ] || die "overlap: could not read the open PRs, nor the files of PR $num"
+    : >"$open"
+    unread=" the open PRs;"
+  elif [ "$(sed -n "s/^page$TAB[0-9]*$TAB//p" "$open")" = true ]; then
+    unread=" the open PRs past the 100 updated last;"
+  fi
+
+  # A PR of more files than that read holds, or one that is not open, is read by itself.
+  if [ -n "$num" ] && ! grep -q "^pr$TAB$num$TAB" "$open"; then
+    printf 'pr\t%s\tclosed\t-1\t\t\n' "$num" >>"$open"
+  fi
+  awk -F "$TAB" '$1 == "pr" { want[$2] = $4 } $1 == "file" { got[$2]++ }
+    END { for (n in want) if (want[n] != got[n] + 0) print n, want[n] }' "$open" >"$wdir/partial"
+  while read -r n want; do
+    if $GH api "repos/$REPO/pulls/$n/files?per_page=100" --paginate \
+         --jq '.[] | .filename, (.previous_filename // empty)' >"$wdir/files" 2>/dev/null </dev/null &&
+       [ -s "$wdir/files" ]; then
+      awk -v n="$n" '{ print "file\t" n "\t" $0 }' "$wdir/files" >>"$open"
+      [ "$(wc -l <"$wdir/files")" -ge "$want" ] || unread="$unread some files of PR $n;"
+    elif [ "$n" = "$num" ]; then
+      die "overlap: could not read the files of PR $num"
+    else
+      unread="$unread some files of PR $n;"
+    fi
+  done <"$wdir/partial"
+
+  if [ -n "$num" ]; then files_of "$open" "$num"; else sed '/^$/d' "$list"; fi |
+    LC_ALL=C sort -u >"$wdir/own"
+  with_twins <"$wdir/own" >"$wdir/mine"
+  echo "overlap: $(wc -l <"$wdir/own" | tr -d ' ') files${num:+ of PR $num}; ~ marks a generated file"
+
+  found=0
+  awk -F "$TAB" -v me="$num" '$1 == "pr" && $2 != me' "$open" >"$wdir/others"
+  while IFS= read -r row; do
+    n="$(printf '%s' "$row" | cut -f2)"
+    files_of "$open" "$n" | with_twins >"$wdir/theirs"
+    shared_paths "$wdir/mine" "$wdir/theirs" >"$wdir/shared"
+    [ -s "$wdir/shared" ] || continue
+    found=$((found + 1))
+    printf 'open PR #%s (%s, %s): %s\n' "$n" "$(printf '%s' "$row" | cut -f3)" \
+      "$(printf '%s' "$row" | cut -f5)" "$(printf '%s' "$row" | cut -f6)"
+    sed 's/^/  /' "$wdir/shared"
+  done <"$wdir/others"
+
+  if fetch_main; then
+    # Each first-parent commit of main is one merge.
+    if ! git log --first-parent -m --since="$since days ago" --name-only --format="merge$TAB%h %s" \
+         "$check_ref" >"$wdir/log" 2>/dev/null; then
+      : >"$wdir/log"
+      unread="$unread the merges to main;"
+    elif [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+      unread="$unread the merges to main before this shallow clone;"
+    fi
+    git update-ref -d "$check_ref" 2>/dev/null || true
+    awk -F "$TAB" '
+      FILENAME == ARGV[1] { p = $0; sub(/^~/, "", p); mine[p] = $0; next }
+      $1 == "merge" { merge = $2; next }
+      ($0 in mine) { if (!($0 in last)) last[$0] = merge; times[$0]++ }
+      END { for (p in times) print times[p] "\t" mine[p] "\t" last[p] }' "$wdir/mine" "$wdir/log" |
+      LC_ALL=C sort -t "$TAB" -k1,1nr -k2,2 >"$wdir/merges"
+    if [ -s "$wdir/merges" ]; then
+      echo "merges to main in $since days, by path:"
+      awk -F "$TAB" 'NR <= 20 { printf "  %4d  %s  (last: %s)\n", $1, $2, $3 }
+        END { if (NR > 20) printf "  and %d paths with no more merges than the last of these\n", NR - 20 }' "$wdir/merges"
+    fi
+  else
+    : >"$wdir/merges"
+    unread="$unread the merges to main;"
+  fi
+
+  if [ -n "$unread" ]; then
+    die "overlap: incomplete, could not read:${unread%;}"
+  fi
+  [ "$found" -gt 0 ] || echo "no other open PR touches these files"
+  [ -s "$wdir/merges" ] || echo "no merge to main in $since days touches these files"
+  exit 0
+}
+
 verdict() {
   code="$1"; word="$2"; shift 2
   printf 'verdict: %s — PR %s @ %s: %s\n' "$word" "$num" "$(short "$head0")" "$1"
@@ -577,6 +790,7 @@ cmd_wait() {
   removal_seen=''
   prev_queue=''
   mergeable_elapsed=0
+  advised=0
 
   while :; do
     snap="$wdir/snap"
@@ -600,6 +814,7 @@ cmd_wait() {
       qsince="$(printf '%s' "$prline" | cut -f9)"
       armed="$(printf '%s' "$prline" | cut -f10)"
       qpos="$(printf '%s' "$prline" | cut -f11)"
+      branch="$(printf '%s' "$prline" | cut -f12)"
       [ -n "$head0" ] || head0="$head"
 
       cur_pr="state=$state mergeable=$mergeable mergeState=$mss queue=${qstate:-no} auto=${armed:-off} draft=$draft"
@@ -712,6 +927,15 @@ cmd_wait() {
           green=1
         else
           case "$mss" in CLEAN|UNSTABLE|HAS_HOOKS) [ "$apend" -eq 0 ] && green=1 ;; esac
+        fi
+      fi
+
+      if [ "$advised" = 0 ]; then
+        advised=1
+        note_full_run
+        if [ "$mode" = land ]; then
+          [ "$green" = 1 ] || warn_preflight
+          note_overlap
         fi
       fi
 
@@ -865,6 +1089,14 @@ cmd_wait() {
   done
 }
 
+# $REPO's main as the throwaway ref $check_ref, which the caller deletes. On failure
+# $repo_url is empty when the repo has no clone URL to give.
+fetch_main() {
+  repo_url=$($GH repo view "$REPO" --json url --jq .url 2>/dev/null | tr -d '"' || true)
+  check_ref="refs/pr-helper/main-$$"
+  [ -n "$repo_url" ] && git fetch -q "$repo_url" main:"$check_ref" 2>/dev/null
+}
+
 # Prints one line and returns 0 iff $1 is an ancestor of $REPO's main.
 #
 # Verify against the ACTUAL repo's main, not this checkout's origin: the
@@ -873,14 +1105,12 @@ cmd_wait() {
 # main into a throwaway ref and require the fetch to succeed — a failed fetch
 # is loud, never a silent success.
 verify_on_main() {
-  repo_url=$($GH repo view "$REPO" --json url --jq .url 2>/dev/null | tr -d '"' || true)
-  if [ -z "$repo_url" ]; then
-    echo "cannot resolve a clone URL for $REPO to verify main"
-    return 1
-  fi
-  check_ref="refs/pr-helper/main-$$"
-  if ! git fetch -q "$repo_url" main:"$check_ref" 2>/dev/null; then
-    echo "could not fetch $REPO main to verify — refusing to report success"
+  if ! fetch_main; then
+    if [ -z "$repo_url" ]; then
+      echo "cannot resolve a clone URL for $REPO to verify main"
+    else
+      echo "could not fetch $REPO main to verify — refusing to report success"
+    fi
     return 1
   fi
   if git merge-base --is-ancestor "$1" "$check_ref" 2>/dev/null; then
@@ -947,7 +1177,7 @@ cmd="${1:-}"
 [ $# -gt 0 ] && shift
 
 case "$cmd" in
-  body|receipt|enqueue|complete) "cmd_$cmd" "$@" ;;
+  body|receipt|enqueue|complete|overlap) "cmd_$cmd" "$@" ;;
   watch|land) cmd_wait "$cmd" "$@" ;;
   -h|--help|help) usage ;;
   *) usage ;;

@@ -1,0 +1,18 @@
+data Dir (p : Authority FileRead) = Dir (String @p)
+
+hosts : Unit -> <Net "*.b.com"> Unit
+hosts _ = ()
+
+qualified : String @"a/*/b" -> Unit
+qualified _ = ()
+
+indexed : Dir "a/*/c" -> Unit
+indexed _ = ()
+
+effect Web Product (Host : Prefix, Method : Set)
+
+named : Unit -> <Web Host="*.c.com" Method={"GET"}> Unit
+named _ = ()
+
+bare : Unit -> <Web "*.d.com"> Unit
+bare _ = ()

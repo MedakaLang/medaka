@@ -9,9 +9,9 @@
 import test_process.{medakaBin, underRoot, boundedVerb}
 import test.{
   Expectation, expectAll, expectEach, expectGolden, expectEqualText,
-  expectTextContainsAll, fail, pass
+  expectTextContainsAll, expectTrue, fail, pass
 }
-import string.{contains, replaceAll, trim}
+import string.{contains, lines, replaceAll, trim}
 
 goldenDir : Unit -> <Env {"MEDAKA_ROOT"}> String
 goldenDir () = underRoot "test/check_policy_fixtures"
@@ -427,26 +427,59 @@ test "diff_compiler_check_policy: fail-closed analysis and entry" = expectEach [
   ),
 ]
 
--- Verdict first: the accepted line is printed before the sample run, so a
--- panicking sample leaves `accepted.` on stdout, then panics, exit 1.
-test "diff_compiler_check_policy: evaluation panic keeps the verdict" =
+-- The verdict is about the row: a sample run that fails leaves it, and the exit
+-- code with it, and is one line of the report that names the file.
+sampleFails : String -> String -> String -> <Exec, IO> Expectation
+sampleFails file entry why =
+  let path = underRoot "test/check_policy_fixtures/\{file}"
+  match (boundedVerb (medakaBin ()) [
+    "check-policy", path, "--allow", "Audit", "--fn", entry
+  ])
+    Err e => fail "\{entry}: could not spawn: \{e}"
+    Ok (code, out, err) => match lines (trim out)
+      [verdict, sample] => expectAll [
+        expectTrue (code == 0),
+        expectEqualText "accepted. \{entry} requires only pure" verdict,
+        expectTextContainsAll
+          [
+            "   the sample run of '\{entry}' on \"X-Forwarded-For: 192.168.1.1\" failed: \{path}:",
+            why,
+          ]
+          sample,
+        expectEqualText "" err,
+      ]
+      _ => fail "\{entry}: want two lines on stdout, got: \{out}"
+
+test "diff_compiler_check_policy: a failing sample run keeps the verdict and its exit code" = expectAll
+  [
+    sampleFails
+      "panic_plugin.mdk"
+      "transform"
+      "runtime error [E-PANIC]: policy evaluation boom",
+    sampleFails
+      "failing_sample_plugin.mdk"
+      "divides"
+      ":4:19: runtime error [E-DIV-ZERO]: division by zero",
+    sampleFails
+      "failing_sample_plugin.mdk"
+      "descends"
+      "runtime error [E-STACK-OVERFLOW]: recursion too deep",
+  ]
+
+test "diff_compiler_check_policy: the route leaves a recursion for the function that performs" =
   match boundedVerb (medakaBin ()) [
     "check-policy",
-    underRoot "test/check_policy_fixtures/panic_plugin.mdk",
+    underRoot "test/check_policy_fixtures/recursive_route_plugin.mdk",
     "--allow",
-    "Panic",
+    "Audit",
     "--fn",
     "transform",
   ]
-    Err e => fail "evaluation-panic: could not spawn: \{e}"
+    Err e => fail "recursive route: could not spawn: \{e}"
+    Ok (1, _, err) =>
+      expectTextContainsAll ["reached via: transform → self → stop\n"] err
     Ok (code, out, err) =>
-      if code /= 1 then
-        fail "evaluation-panic: exited \{intToString code}, want 1"
-      else
-        expectAll [
-          expectEqualText "accepted. transform requires only pure" (trim out),
-          expectTextContainsAll ["policy evaluation boom"] err,
-        ]
+      fail "recursive route: exited \{intToString code}, want 1: \{out}\{err}"
 
 -- The #2047 control flips only entry presence and must still accept.
 test "diff_compiler_check_policy: missing-entry control accepts" =

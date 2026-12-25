@@ -30,6 +30,7 @@ import types.tc_types.{
   DynCtx(..),
   HeldFieldRead(..),
   JoinContext(..),
+  LitLocs(..),
   Kind(..),
   MethodInstantiationSubst(..),
   MethodTrackedInstantiation(..),
@@ -60,6 +61,7 @@ import types.tc_mono.{
   headTyconMono,
   isUnshaped,
   joinCellOf,
+  litLocList,
   minLevelOf,
   monoHasPackedArrow,
   monoHasQualifier,
@@ -69,6 +71,7 @@ import types.tc_mono.{
   newEffvarId,
   qualifierAuthIds,
   rowOfMembers,
+  rootIdOf,
   sameRootId,
   spineHead,
   spineHeadsClash,
@@ -289,15 +292,20 @@ performEffect mctx cur eff =
   recordEffectSites mctx eff
   recordEffect cur eff
 
--- Most performed rows carry no atom of their own (a pure call, a row that
--- is one tail variable), and those cost nothing here: the key is built only
--- for an atom that is present.  A row that is only a tail already solved
+-- Most performed rows carry no atom of their own: a pure call costs nothing
+-- here, and a row that is one open tail is kept as it is, since the key is built
+-- only for an atom that is present.  A row that is only a tail already solved
 -- carries the atoms it was solved to, as `async.run`'s row does once its
 -- argument has fixed it, and is followed.
 recordEffectSites : ModuleCtx -> EffRow -> Unit
 recordEffectSites _mctx (EffRow [] None) = ()
 recordEffectSites mctx (eff@(EffRow [] (Some cell))) = match cell.value
-  EUnbound _ _ => ()
+  EUnbound _ _ => match mctx.mcLoc
+    Some loc =>
+      mctx.mcCells.openRowSites :=
+        (mctx.mcCells.currentFn.value, eff, loc)
+          :: mctx.mcCells.openRowSites.value
+    None => ()
   _ => recordAtomSites mctx eff
 recordEffectSites mctx eff = recordAtomSites mctx eff
 
@@ -1748,8 +1756,21 @@ bindVar dyn cell t =
     propagatePoison dyn.dcModule cell t
     notePin dyn cell t
     let shaped = takeJoinsShapedBy dyn.dcModule cell t
+    let root = tyvarId cell
     cell := Link t
+    moveOpenLits dyn.dcModule root t
     settleShapedJoins dyn shaped
+
+-- The literals typed by the variable [root] follow it to the one it was bound to.
+-- Bound to a type they are no longer open.
+moveOpenLits : ModuleCtx -> Int -> Mono -> Unit
+moveOpenLits mctx root t = match IdMap.get root mctx.mcCells.numlitOpen.value
+  None => ()
+  Some lits =>
+    let others = IdMap.delete root mctx.mcCells.numlitOpen.value
+    let target = rootIdOf t
+    mctx.mcCells.numlitOpen :=
+      if target < 0 then others else IdMap.insertWith LitJoin target lits others
 
 -- A recorded join whose result a unification is shaping is decided by that
 -- use, as it was before joins were delayed: once the result has its shape,
@@ -2817,20 +2838,15 @@ tagNumlitCtxIf mctx v other kind
   | otherwise = ()
 
 tagAllLitLocs : ModuleCtx -> Mono -> JoinContext -> Unit
-tagAllLitLocs mctx v kind = match normalize v
-  TVar cell =>
-    tagLitLocsWithRoot mctx (tyvarId cell) kind mctx.mcCells.numlitVarLocs.value
-  _ => ()
-
-tagLitLocsWithRoot : ModuleCtx -> Int -> JoinContext -> List (Mono, Loc) -> Unit
-tagLitLocsWithRoot mctx id kind xs0 = go xs0
-  where
-    go [] = ()
-    go ((mv, l) :: rest) =
-      if sameRootId id mv then
-        mctx.mcCells.numlitCtxTags :=
-          IdMap.insert (locSpanKey l) kind mctx.mcCells.numlitCtxTags.value
-      go rest
+tagAllLitLocs mctx v kind =
+  match IdMap.get (rootIdOf v) mctx.mcCells.numlitOpen.value
+    Some lits =>
+      mctx.mcCells.numlitCtxTags :=
+        fold
+          (tags l => IdMap.insert (locSpanKey l) kind tags)
+          mctx.mcCells.numlitCtxTags.value
+          (litLocList lits)
+    None => ()
 
 -- The arrow a callee presents, introduced when its shape is still unknown.
 export
@@ -3060,7 +3076,7 @@ lookupSchemeObls x id table0 = go table0
   where
     go [] = None
     go (((n2, i2), v) :: rest)
-      | n2 == x && i2 == id = Some v
+      | i2 == id && n2 == x = Some v
       | otherwise = go rest
 
 -- name-only scan (first match) — the bare-name fallback.

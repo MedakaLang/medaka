@@ -662,7 +662,7 @@ the only verbs that run `git` against a remote, and `add` fills the cache by the
 code. `check`, `run`, `build`, `test`, the language server and the MCP
 server read the cache and start no networked `git` (`clone`, `fetch`, `ls-remote`,
 `pull`); a missing entry is the "not fetched" fault above. Two of them do run a local
-`git`: `medaka test <dir>` lists the directory's files with `git ls-files`, and
+`git`: `medaka test <dir>` asks `git ls-files` which test files are tracked, and
 `medaka build --stamp-build` asks `git rev-parse` and `git status` for the commit and
 the dirty state it stamps. `<path>` is a file or a
 directory in the project and defaults to the working directory. It names the project

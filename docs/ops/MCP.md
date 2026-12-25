@@ -160,8 +160,11 @@ a tool error. The server continues handling subsequent requests.
   made. A further one is started only within 60 seconds of the call's start, and
   only while the checks load no more than `limit` files in all, 5000 by default; a
   project too large for one load within `limit` is checked entry by entry. A
-  dependent left out is listed on a line that starts `INCOMPLETE:`, which says how
-  many more checks reach the rest and which bound stopped the call, and a program
+  dependent left out is listed on a line that starts `INCOMPLETE:`, the answer's
+  first, which says how
+  many more checks reach the rest and which bound stopped the call. A file of the
+  project that does not parse is listed on such a line too, unless a check read it
+  and reported its error: whether it depends on the change is not known. A program
   that was checked only as a module of the one load is listed on a line of its own
   and in `asModulesOnly`. A server keeps what its checks found while no file
   changes, so the same call goes on from where the last one stopped. The project's
@@ -254,7 +257,9 @@ are on disk at the call. What a name means is the reference index's answer
   the file reaches more than one field of that name: the record's type decides,
   and the index has no types. `.value` always does, since it also reads a `Ref`.
 - **An answer with `incomplete` may lack something; one without it does not.** The
-  text says `INCOMPLETE`, and the members say why:
+  text says `INCOMPLETE` in its first lines, before what was found, and the members
+  say why. The uses of a file's exports (`file` with `what: "uses"`) say it too: a
+  file that does not parse may hold the one use of a name.
 
   | Member | What may be missing |
   |--------|---------------------|
@@ -554,6 +559,26 @@ install. If `./medaka` is missing it says `no built binary at …` and exits: ru
 borrow another checkout's binary, which would answer for the wrong compiler. After a
 rebuild, reconnect; until then results carry `staleBinary`, described below.
 
+### Diagnostics with no call: the check after an edit
+
+The repository's `.claude/settings.json` runs `.claude/hooks/check-after-edit.py` after
+every Edit or Write of a `.mdk` file. It runs `medaka check` on the file, with the
+compiler of the checkout the file is in, while the session goes on, and says nothing
+unless the check finds an error: then the model is given the errors as `medaka check`
+prints them. It needs no connection to this server and nothing installed. In a checkout
+with no compiler built nothing is checked.
+
+- **The check is of the file and what it imports.** The files that depend on it are
+  `medaka_check`'s, or `medaka check --changed`.
+- **An edit that follows takes over.** The check under way is stopped, and the next
+  one covers the files of both, so a change made in two files is judged once it is
+  whole. A file that changed while it was checked is not reported.
+- **It takes what `medaka check <file>` takes**: a tenth of a second for a module of
+  the library, 3 s for a leaf of the compiler, 14 s and more than a gigabyte for its
+  largest programs. A quarter of the machine's cores run such checks at a time, over
+  all of a user's sessions; `MEDAKA_EDIT_CHECK_SLOTS` sets the number.
+- **`MEDAKA_NO_EDIT_CHECK=1`** in a session's environment turns it off.
+
 ### Diagnostics with no call: the language-server plugin
 
 `plugins/medaka-lsp` is a Claude Code plugin that registers `medaka lsp` for `.mdk`
@@ -750,8 +775,16 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
 A compiler that starts in a project indexes every file of it before it can answer
 about a name: about 10 seconds in `compiler/`. That is paid by the first call of a
 session and by the first call after an idle stop. So a compiler keeps what it made of
-each file in the project, under `.medaka/mcp-index/`, and the next one to start there
-reads it and indexes only what changed: about 1.5 seconds in `compiler/`.
+each file, and the next one to start reads it and indexes only what changed: about 2
+seconds in `compiler/`.
+
+- **A repository has one store for all its checkouts**, in the directory they share:
+  `.git/medaka-mcp-index/` of the main checkout. An entry names its files below the
+  checkout, whatever directory that is, so a worktree made a moment ago reads what
+  the others wrote of every file whose text it shares, and indexes the files it
+  changed. A file two checkouts have different texts of is kept as the one that
+  wrote it last has it, so each indexes that file when it starts. A project in no
+  repository keeps its store in its own directory, under `.medaka/mcp-index/`.
 
 - **An answer from the store is the answer a compiler that reads no store gives.** An
   entry is used again under the rule a running compiler uses for what it holds in
@@ -783,8 +816,11 @@ reads it and indexes only what changed: about 1.5 seconds in `compiler/`.
   store.
 - A project with fewer than 32 files of its own has no store: indexing it takes less
   than a second.
-- The store of `compiler/` is about 40 MB. `.medaka/` is in `.gitignore`, and the
-  directory can be removed at any time.
+- The store of `compiler/` is about 40 MB for one compiler. A repository's store
+  keeps, for each project, what the six compilers that used it last wrote, where
+  compilers differ when their index code does; the rest is removed by the next to
+  start. Git does not read the directory, and it can be removed at any time, as
+  `.medaka/` can.
 
 | Setting | Meaning |
 | --- | --- |

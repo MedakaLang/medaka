@@ -134,7 +134,7 @@ BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # (BUILDER_KEY), or goes two stages, of which the old builder still does the first
 # (see STAGE A BY THE BUILDER). One build pays for it; the builder's stores are
 # keyed on its identity, so the new one's start empty.
-BUILDER_GENERATION=2
+BUILDER_GENERATION=3
 BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
 # The stdlib package object of the last build and the key it was emitted under: a
 # one-stage link needs a package before the binary that emits this tree's exists.
@@ -2094,6 +2094,22 @@ module_store_evict() {
 # with no module store, took 143.9 and 141.9 G instructions against 159.1 both
 # times, and 57.1 and 52.3 CPU-s against 64.3 and 61.2 (2026-12-22, two
 # alternating pairs), and printed the same IR.
+# build_note ERR SECONDS: one line for this emission in the box's notes of them
+# ($MEDAKA_SCRATCH/medaka-build-notes): when, how long the builder took, the tree, and
+# what the builder said of its stores and units, which is the path the emission took
+# and what its lowering was owed to. A census of real builds reads it. No build does,
+# and a line that cannot be written is not missed. Past 4 MB the notes are cut to
+# their last half.
+build_note() {
+  _bn="$MEDAKA_SCRATCH/medaka-build-notes"
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$ROOT" \
+    "$(grep '^module store: \|^units: ' "$1" | tr '\n\t' '| ')" >> "$_bn" 2>/dev/null || return 0
+  if [ "$(wc -c < "$_bn" 2>/dev/null || echo 0)" -gt 4194304 ]; then
+    tail -c 2097152 "$_bn" > "$_bn.$$" 2>/dev/null && mv "$_bn.$$" "$_bn" 2>/dev/null
+  fi
+  return 0
+}
+
 builder_emit() {
   [ "${MEDAKA_MODULE_STORE+set}" = set ] || mkdir -p "$MODULE_STORE_SHARED" 2>/dev/null
   # Units for the CLI's graph alone (see UNITS): any other graph is one module.
@@ -2102,12 +2118,15 @@ builder_emit() {
     _be_units=1
     unit_dirs
   fi
+  _be_t0="$(date +%s)"
   MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" MEDAKA_STORE_CUTOFF="$STORE_CUTOFF" \
     MEDAKA_EMIT_UNITS="$_be_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER= \
     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
-  case "$?" in
+  _be_rc="$?"
+  [ "$_be_rc" = 0 ] && [ "$_be_units" = 1 ] && build_note "$3" "$(( $(date +%s) - _be_t0 ))"
+  case "$_be_rc" in
     0) grep '^module store: \|^units: ' "$3" >&2
        abi_matches "$2" && return 0
        echo "the builder's IR does not match runtime ABI $ABI_VERSION" >> "$3"

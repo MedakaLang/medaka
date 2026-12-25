@@ -1,5 +1,8 @@
 import frontend.ast.{Loc}
-import support.diag_codes.{DiagCode, DiagKind(..), codeKind, codeText, kindText}
+import support.display_text.{displayText}
+import support.diag_codes.{
+  DiagCode(..), DiagKind(..), codeKind, codeText, kindText
+}
 
 public export data Severity = SevError | SevWarning deriving (Eq)
 
@@ -58,3 +61,13 @@ diagIdKind (LintRule _) = "lint"
 export
 mkDiag : Severity -> DiagCode -> String -> Option Loc -> Diag
 mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
+
+-- [d] as every face prints it: its message and help with each character a
+-- reader cannot see escaped.  A fix is text to write into a file and keeps its
+-- own; a panic's message is what the program printed, which the runtime writes
+-- as it is.
+export
+shownDiag : Diag -> Diag
+shownDiag (panicked@(Diag _ (Coded EPanic) _ _ _ _)) = panicked
+shownDiag (Diag sev code msg loc help fix) =
+  Diag sev code (displayText msg) loc (map displayText help) fix

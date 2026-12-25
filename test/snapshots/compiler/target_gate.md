@@ -1,5 +1,5 @@
 # META
-source_lines=125
+source_lines=127
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/target_gate.mdk — the selected profile's refusal of a program
@@ -18,7 +18,7 @@ import driver.main_autoprint.{entryDeclaresMain, shouldAutoPrintMain}
 import frontend.desugar_cache.{desugaredPrelude}
 import support.path.{dirOf}
 import support.util.{lookupAssoc}
-import tools.check_policy.{TargetInputs(..)}
+import tools.check_policy.{TargetInputs(..), effectModules, namedOutputs}
 import tools.target_check.{foldTargetDiags, targetDiagFile, targetRefusal}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveOutputs(..)}
@@ -53,6 +53,7 @@ entryTargetRefusal rsrc csrc target paths drive =
 targetInputs : String -> String -> CheckDrive -> TargetInputs
 targetInputs rsrc csrc drive =
   let core = desugaredPrelude csrc
+  let named = effectModules drive.cdMods
   let printed =
     if shouldAutoPrintMain drive.cdOutputs.doEntryOutcome core drive.cdMods then
       lookupAssoc "println" drive.cdCoreSchemes
@@ -67,7 +68,8 @@ targetInputs rsrc csrc drive =
     tiCore = core,
     tiModules = drive.cdMods,
     tiRuntime = desugaredPrelude rsrc,
-    tiOutputs = drive.cdOutputs,
+    tiOutputs = namedOutputs named drive.cdMods drive.cdOutputs,
+    tiEffectModules = named,
     tiStdlibOwned = drive.cdStdlibOwned,
     tiModuleSchemes = drive.cdModuleSchemes,
   }
@@ -134,7 +136,7 @@ reportKey _ _ path = path
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
-(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true))))
+(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectModules" false) (mem "namedOutputs" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
@@ -145,7 +147,7 @@ reportKey _ _ path = path
 (DTypeSig true "entryTargetRefusal" (TyCon "TargetJudge"))
 (DFunDef false "entryTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "paths") (PVar "drive")) (EIf (EApp (EVar "entryDeclaresMain") (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "paths")) (EVar "drive")) (EListLit)))
 (DTypeSig false "targetInputs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckDrive") (TyCon "TargetInputs")))))
-(DFunDef false "targetInputs" ((PVar "rsrc") (PVar "csrc") (PVar "drive")) (EBlock (DoLet false false (PVar "core") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "printed") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EFieldAccess (EVar "drive") "cdOutputs") "doEntryOutcome")) (EVar "core")) (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EFieldAccess (EVar "drive") "cdCoreSchemes")) (EVar "None"))) (DoExpr (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EFieldAccess (EVar "drive") "cdEntrySchemes") (EFieldAccess (EVar "drive") "cdCoreSchemes"))) (fa "tiEntryDecls" (EMatch (EApp (EVar "last") (EFieldAccess (EVar "drive") "cdMods")) (arm (PCon "Some" (PTuple PWild (PVar "decls"))) () (EVar "decls")) (arm (PCon "None") () (EListLit)))) (fa "tiAutoPrintCall" (EVar "printed")) (fa "tiCore" (EVar "core")) (fa "tiModules" (EFieldAccess (EVar "drive") "cdMods")) (fa "tiRuntime" (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (fa "tiOutputs" (EFieldAccess (EVar "drive") "cdOutputs")) (fa "tiStdlibOwned" (EFieldAccess (EVar "drive") "cdStdlibOwned")) (fa "tiModuleSchemes" (EFieldAccess (EVar "drive") "cdModuleSchemes")))))))
+(DFunDef false "targetInputs" ((PVar "rsrc") (PVar "csrc") (PVar "drive")) (EBlock (DoLet false false (PVar "core") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "named") (EApp (EVar "effectModules") (EFieldAccess (EVar "drive") "cdMods"))) (DoLet false false (PVar "printed") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EFieldAccess (EVar "drive") "cdOutputs") "doEntryOutcome")) (EVar "core")) (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EFieldAccess (EVar "drive") "cdCoreSchemes")) (EVar "None"))) (DoExpr (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EFieldAccess (EVar "drive") "cdEntrySchemes") (EFieldAccess (EVar "drive") "cdCoreSchemes"))) (fa "tiEntryDecls" (EMatch (EApp (EVar "last") (EFieldAccess (EVar "drive") "cdMods")) (arm (PCon "Some" (PTuple PWild (PVar "decls"))) () (EVar "decls")) (arm (PCon "None") () (EListLit)))) (fa "tiAutoPrintCall" (EVar "printed")) (fa "tiCore" (EVar "core")) (fa "tiModules" (EFieldAccess (EVar "drive") "cdMods")) (fa "tiRuntime" (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (fa "tiOutputs" (EApp (EApp (EApp (EVar "namedOutputs") (EVar "named")) (EFieldAccess (EVar "drive") "cdMods")) (EFieldAccess (EVar "drive") "cdOutputs"))) (fa "tiEffectModules" (EVar "named")) (fa "tiStdlibOwned" (EFieldAccess (EVar "drive") "cdStdlibOwned")) (fa "tiModuleSchemes" (EFieldAccess (EVar "drive") "cdModuleSchemes")))))))
 (DTypeSig true "withTargetRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "CheckDrive")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
 (DFunDef false "withTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PCon "Some" (PVar "drive")) (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "b")) (EApp (EApp (EVar "any") (EVar "diagIsError")) (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EApp (EVar "pushDiags") (EApp (EApp (EVar "targetDiagFile") (EVar "target")) (EVar "d"))) (EListLit (EVar "d"))) (EVar "acc")))) (EVar "buckets")) (EApp (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EFieldAccess (EVar "drive") "cdPaths")) (EVar "drive"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "withTargetRefusal" (PWild PWild PWild PWild (PVar "buckets")) (EVar "buckets"))
@@ -161,7 +163,7 @@ reportKey _ _ path = path
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
-(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true))))
+(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectModules" false) (mem "namedOutputs" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
@@ -172,7 +174,7 @@ reportKey _ _ path = path
 (DTypeSig true "entryTargetRefusal" (TyCon "TargetJudge"))
 (DFunDef false "entryTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "paths") (PVar "drive")) (EIf (EApp (EVar "entryDeclaresMain") (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "paths")) (EVar "drive")) (EListLit)))
 (DTypeSig false "targetInputs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckDrive") (TyCon "TargetInputs")))))
-(DFunDef false "targetInputs" ((PVar "rsrc") (PVar "csrc") (PVar "drive")) (EBlock (DoLet false false (PVar "core") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "printed") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EFieldAccess (EVar "drive") "cdOutputs") "doEntryOutcome")) (EVar "core")) (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EFieldAccess (EVar "drive") "cdCoreSchemes")) (EVar "None"))) (DoExpr (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EFieldAccess (EVar "drive") "cdEntrySchemes") (EFieldAccess (EVar "drive") "cdCoreSchemes"))) (fa "tiEntryDecls" (EMatch (EApp (EVar "last") (EFieldAccess (EVar "drive") "cdMods")) (arm (PCon "Some" (PTuple PWild (PVar "decls"))) () (EVar "decls")) (arm (PCon "None") () (EListLit)))) (fa "tiAutoPrintCall" (EVar "printed")) (fa "tiCore" (EVar "core")) (fa "tiModules" (EFieldAccess (EVar "drive") "cdMods")) (fa "tiRuntime" (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (fa "tiOutputs" (EFieldAccess (EVar "drive") "cdOutputs")) (fa "tiStdlibOwned" (EFieldAccess (EVar "drive") "cdStdlibOwned")) (fa "tiModuleSchemes" (EFieldAccess (EVar "drive") "cdModuleSchemes")))))))
+(DFunDef false "targetInputs" ((PVar "rsrc") (PVar "csrc") (PVar "drive")) (EBlock (DoLet false false (PVar "core") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "named") (EApp (EVar "effectModules") (EFieldAccess (EVar "drive") "cdMods"))) (DoLet false false (PVar "printed") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EFieldAccess (EVar "drive") "cdOutputs") "doEntryOutcome")) (EVar "core")) (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EFieldAccess (EVar "drive") "cdCoreSchemes")) (EVar "None"))) (DoExpr (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EFieldAccess (EVar "drive") "cdEntrySchemes") (EFieldAccess (EVar "drive") "cdCoreSchemes"))) (fa "tiEntryDecls" (EMatch (EApp (EVar "last") (EFieldAccess (EVar "drive") "cdMods")) (arm (PCon "Some" (PTuple PWild (PVar "decls"))) () (EVar "decls")) (arm (PCon "None") () (EListLit)))) (fa "tiAutoPrintCall" (EVar "printed")) (fa "tiCore" (EVar "core")) (fa "tiModules" (EFieldAccess (EVar "drive") "cdMods")) (fa "tiRuntime" (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (fa "tiOutputs" (EApp (EApp (EApp (EVar "namedOutputs") (EVar "named")) (EFieldAccess (EVar "drive") "cdMods")) (EFieldAccess (EVar "drive") "cdOutputs"))) (fa "tiEffectModules" (EVar "named")) (fa "tiStdlibOwned" (EFieldAccess (EVar "drive") "cdStdlibOwned")) (fa "tiModuleSchemes" (EFieldAccess (EVar "drive") "cdModuleSchemes")))))))
 (DTypeSig true "withTargetRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "CheckDrive")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
 (DFunDef false "withTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PCon "Some" (PVar "drive")) (PVar "buckets")) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "b")) (EApp (EApp (EDictApp "any") (EVar "diagIsError")) (EApp (EVar "snd") (EVar "b"))))) (EVar "buckets"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EApp (EApp (EApp (EVar "pushDiags") (EApp (EApp (EVar "targetDiagFile") (EVar "target")) (EVar "d"))) (EListLit (EVar "d"))) (EVar "acc")))) (EVar "buckets")) (EApp (EApp (EApp (EApp (EApp (EVar "entryTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EFieldAccess (EVar "drive") "cdPaths")) (EVar "drive"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "withTargetRefusal" (PWild PWild PWild PWild (PVar "buckets")) (EVar "buckets"))

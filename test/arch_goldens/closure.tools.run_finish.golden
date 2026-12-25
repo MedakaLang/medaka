@@ -106,11 +106,13 @@ ir.extern_lower
 ir.extern_types
 ir.extern_uses
 ir.let_group
+ir.match_decision
 ir.occurrence_work
 ir.sexp
 support.char
 support.content_digest
 support.diag_codes
+support.display_text
 support.foreign_names
 support.manifest
 support.opcount

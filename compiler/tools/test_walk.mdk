@@ -6,11 +6,13 @@ import tools.doctest.{engineName}
 import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
 import tools.probe_transcript.{seedAssignments, testChildWords}
 import support.util.{
-  envOr, testFileSuffix, filterList, endsWith, contains, joinWith, splitNl,
-  startsWith, anyList, gitAsksOnly
+  envOr, testFileSuffix, filterList, endsWith, joinWith, splitNl, startsWith,
+  anyList, gitAsksOnly
 }
-import string.{replaceAll, split, words}
-import list.{uniqueBy, zipWith}
+import support.cli_targets.{lintPathJoin}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import string.{lastIndexOf, replaceAll, split, words}
+import list.{take, uniqueBy, zipWith}
 import driver.loader.{packageFaultsOf, projectRootOfPath, targetSearchRoots}
 import test_process.{testJobs}
 import support.timer.{perfEnabled}
@@ -27,62 +29,77 @@ import tools.test_selection.{filterMatchedNothingText, substringMatch}
 import tools.test_trees.{perfRow}
 import int as Int
 
--- #2589 item 2: roster-completeness for `*_test.mdk` discovery. The recursive
--- walk (`expandLintTarget`/`collectMdkFiles` in
--- `compiler/support/cli_targets.mdk`, called from `medaka_cli.mdk`'s
--- `runTestManyTargets`) already finds every
--- `_test.mdk` sibling on disk by extension alone — it cannot structurally
--- miss one (§4's "already walks `_test.mdk` siblings like any other .mdk").
--- What it CAN miss is a file that is git-TRACKED but absent from the walked
--- `files` set for some other reason (a stray symlink, a target typo, a path
--- the walk's dot-entry skip swallowed). Ported from
--- `pds/test/inlang_test_oracle_test.mdk`'s pattern — enumerate, require each
--- accounted for, fail named on a gap — WITHOUT that gate's hand-maintained
--- roster: the "expected" side here is `git ls-files` itself, so a new
--- `foo_test.mdk` needs no roster edit to be covered (#2589 item 2's
--- acceptance shape). Not a new gate script: this runs INSIDE `medaka test
--- <dir>` itself, so no new CI enrollment is needed either.
+-- Whether [files] holds every `*_test.mdk` git tracks under the directories of
+-- [targets], the projects in [unentered] apart (`expandTestTarget`).  The walk
+-- finds a file by listing directories, so what it can miss is one its rules
+-- pass over, such as a file in a dot-directory; a test that is passed over
+-- without a word reads as one that passed.  The expected side is git's own
+-- list, so a new test file needs no entry anywhere; a file git tracks and the
+-- working tree no longer holds was not passed over.
 --
--- Both sides MUST be in the same path form, or every entry looks "missing"
--- on a false positive. `git ls-files` alone prints paths relative to the
--- process's CWD (not the repo root) unless told otherwise, while `files`
--- carries whatever form the CALLER's target argument was in — [T-WORKTREE-
--- PATHS] tells every agent to pass ABSOLUTE paths in a worktree, since cwd
--- resets between calls there, and `medaka test <absolute dir>` reported a
--- FALSE roster failure on an all-green run before this fix (every file
--- "git-tracked but not discovered" despite each one having just run).
--- `--full-name` makes `git ls-files` always print repo-root-relative paths
--- regardless of cwd (a pathspec can still be absolute; only the OUTPUT form
--- changes), and `stripRootPrefix` puts `files` into that same root-relative
--- form before comparing.
+-- Git is asked from inside each directory and answers relative to it, and the
+-- walk names a file by the directory as it was given, so the two are compared
+-- in one form wherever the repository's root or the working directory is.
 export
-checkTestMdkRoster : String -> List String -> List String -> <IO> Bool
-checkTestMdkRoster root targets files =
-  let asked = gitAsksOnly ++ ["ls-files", "--full-name", "--"] ++ targets
-  match runCommand "git" asked
-    Err _ => True
-    Ok (0, out, _) =>
-      let tracked =
-        filterList (endsWith testFileSuffix) (filterList (/= "") (splitNl out))
-      let relFiles = map (stripRootPrefix root) files
-      let missing = filterList (t => not (contains t relFiles)) tracked
-      match missing
-        [] => True
-        _ =>
-          ePutStrLn
-            "medaka test: git-tracked but not discovered: \{joinWith ", " missing}"
-          False
-    Ok (_, _, _) => True
+checkTestMdkRoster : List String ->
+  List String ->
+  List String ->
+  <Exec, FileRead, Stderr> Bool
+checkTestMdkRoster targets unentered files =
+  let walked = omFromNames files omEmpty
+  let apart = omFromNames unentered omEmpty
+  let left file = any (dir => omHasKey dir apart) (ancestors file)
+  let missing =
+    filter
+      (file => not (omHasKey file walked || left file) && fileExists file)
+      (flatMap trackedTests targets)
+  match missing
+    [] => True
+    _ =>
+      ePutStrLn
+        "medaka test: git-tracked but not discovered: \{joinWith ", " missing}"
+      False
 
--- Drops a `root ++ "/"` prefix if `p` carries one, otherwise `p` unchanged
--- (already root-relative, e.g. when the caller's target was relative).
-stripRootPrefix : String -> String -> String
-stripRootPrefix root p =
-  let prefix = root ++ "/"
-  if startsWith prefix p then
-    stringSlice (stringLength prefix) (stringLength p) p
-  else
-    p
+-- The test files git tracks under the directory [target], named as the walk
+-- names them; none for a file, or where git does not answer.
+trackedTests : String -> <Exec, FileRead> List String
+trackedTests target =
+  let asked = gitAsksOnly ++ ["-C", target, "ls-files", "-z"]
+  match (listDir target, runCommand "git" asked)
+    (Ok _, Ok (0, out, _)) =>
+      map
+        (lintPathJoin target)
+        (filterList (endsWith testFileSuffix) (split "\0" out))
+    _ => []
+
+-- What a run says of the projects in [unentered] it ran no test of, those a
+-- target of the same run covers left out.
+export
+unenteredNote : List String -> List String -> Option String
+unenteredNote files unentered =
+  let run = omFromNames (flatMap ancestors files) omEmpty
+  match filter (dir => not (omHasKey dir run)) unentered
+    [] => None
+    [dir] =>
+      Some
+        "medaka test: `\{dir}` is a project of its own, and its tests were not run; name it as a target to run them"
+    dirs =>
+      let shown = joinWith ", " (map (dir => "`\{dir}`") (take 3 dirs))
+      let more =
+        if length dirs > 3 then
+          " and \{intToString (length dirs - 3)} more"
+        else
+          ""
+      Some
+        "medaka test: \{shown}\{more} are projects of their own, and their tests were not run; name one as a target to run them"
+
+-- The directories [path] is under, as its own text names them.
+ancestors : String -> List String
+ancestors path = match lastIndexOf "/" path
+  Some at if at > 0 =>
+    let dir = stringSlice 0 at path
+    dir :: ancestors dir
+  _ => []
 
 -- Reconstructs the argv for a per-file CHILD `medaka test` invocation
 -- (containment, below) from the already-resolved engine list/case

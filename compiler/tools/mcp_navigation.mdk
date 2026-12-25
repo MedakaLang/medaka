@@ -21,6 +21,7 @@ import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
 }
+import tools.mcp_summary.{incompleteLines}
 import tools.agent_symbols.{
   Answer(..), Coverage(..), Detail(..), Filter(..), HandleError(..),
   Implementation(..), References(..), Scope(..), Session, Site(..), Snapshot,
@@ -751,23 +752,28 @@ fileUsesReply session stdlibDir args = match textField "file" args
         let section title found render = match found
           [] => []
           _ => "\{title} (\{intToString (length found)}):" :: render found
+        -- A file that does not parse may hold the one use of a name.
+        let missing = incompleteFields (unparsedFields snap)
+        let headline =
+          "\{file} exports \{intToString (length rows)} names. Their uses in the other files of the project at \{snapshotRoot snap}, an import of a name counted as a use:"
         let text =
           join
             "\n"
-            ("\{file} exports \{intToString (length rows)} names. Their uses in the other files of the project at \{snapshotRoot snap}, an import of a name counted as a use:"
-              :: section "Used by no other file" unused (found => [
-                  "  \{join ", " (map named found)}",
-                ])
-                ++ section
-                  "Not decided"
-                  doubtful
-                  (map (r =>
-                    "  \{named r}: \{intToString r.euDoubtful} places elsewhere are spelled like it and the index does not say what they mean"))
-                ++ section
-                  "Used by other files"
-                  used
-                  (map (r =>
-                    "  \{named r}: \{intToString r.euUses} in \{counted r.euFiles "file" "files"}")))
+            (incompleteLines (jObject missing)
+              ++ [headline]
+              ++ section "Used by no other file" unused (found => [
+                "  \{join ", " (map named found)}",
+              ])
+              ++ section
+                "Not decided"
+                doubtful
+                (map (r =>
+                  "  \{named r}: \{intToString r.euDoubtful} places elsewhere are spelled like it and the index does not say what they mean"))
+              ++ section
+                "Used by other files"
+                used
+                (map (r =>
+                  "  \{named r}: \{intToString r.euUses} in \{counted r.euFiles "file" "files"}")))
         let row r = jObject [
           ("name", JString r.euSymbol.syName),
           ("kind", JString (kindName r.euSymbol.syKind)),
@@ -777,11 +783,13 @@ fileUsesReply session stdlibDir args = match textField "file" args
         ]
         Ok (
           text,
-          jObject [
-            ("file", JString file),
-            ("exports", jArray (map row rows)),
-            ("private", JInt (length declared - length rows)),
-          ],
+          jObject
+            ([
+                ("file", JString file),
+                ("exports", jArray (map row rows)),
+                ("private", JInt (length declared - length rows)),
+              ]
+              ++ missing),
         )
 
 -- What the other files of a project make of one export of a file.

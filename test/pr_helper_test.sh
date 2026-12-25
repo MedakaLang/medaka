@@ -240,7 +240,7 @@ W="--interval 1 --timeout 30 --repo MedakaLang/medaka"
 
 # prrow STATE MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ARMED [DRAFT] [POSITION]
 prrow() {
-  printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${8:-false}" "$2" "$3" "$4" \
+  printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\ttopic\n' "$1" "${8:-false}" "$2" "$3" "$4" \
     "$5" "$6" "${6:+2026-10-22T00:00:00Z}" "$7" "${9:-}"
 }
 # ck NAME STATUS CONCLUSION [ISREQUIRED]
@@ -249,12 +249,6 @@ open_row() { prrow OPEN MERGEABLE BLOCKED h1 false '' ''; }
 
 { open_row; ck a COMPLETED SUCCESS; ck b COMPLETED SUCCESS; } >"$WORK/s"
 MOCK_SNAPS="$WORK/s" run_contains "watch all required green" 0 "verdict: GREEN" \
-  watch --number 7 --required a,b $W
-
-# First fail wins: a required check that already failed is reported while
-# another is still running.
-{ open_row; ck a COMPLETED FAILURE; ck b IN_PROGRESS ''; } >"$WORK/s"
-MOCK_SNAPS="$WORK/s" run_contains "watch reports first required failure" 1 "required check failed: a (failure)" \
   watch --number 7 --required a,b $W
 
 # also <name> <needle>: the last run's output holds the needle too.
@@ -272,6 +266,26 @@ also_not() {
     pass=$((pass + 1))
   fi
 }
+also_not "a branch with no full run gets no line about one" "full-run:"
+
+# The newest full run of the branch, started by hand, is on this head or it is stale.
+MOCK_SNAPS="$WORK/s" MOCK_FULL_RUN="88	0123456789abcdef	completed	success" run_contains \
+  "watch names a stale full run" 0 "full-run: STALE (run 88 on 012345678, head h1)" \
+  watch --number 7 --required a,b $W
+also "a stale full run leaves the verdict alone" "verdict: GREEN"
+MOCK_SNAPS="$WORK/s" MOCK_FULL_RUN="88	h1	completed	failure" run_contains \
+  "watch says how the full run on this head went" 0 "full-run: run 88 is on this head: completed failure" \
+  watch --number 7 --required a,b $W
+MOCK_SNAPS="$WORK/s" MOCK_FULL_RUN_FAIL=1 run_contains \
+  "watch says when it cannot read the full runs" 0 "full-run: could not read the full CI runs of topic" \
+  watch --number 7 --required a,b $W
+
+# First fail wins: a required check that already failed is reported while
+# another is still running.
+{ open_row; ck a COMPLETED FAILURE; ck b IN_PROGRESS ''; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" run_contains "watch reports first required failure" 1 "required check failed: a (failure)" \
+  watch --number 7 --required a,b $W
+
 # The same verdict says the run is unfinished and how to re-run it (#5055).
 also "RED names the unfinished run" "run 555 is STILL IN PROGRESS (unfinished: b)"
 also "RED says when a re-run is possible" \
@@ -678,6 +692,93 @@ also "the stall says when the head's checks started" "  a: startedAt=2026-10-22T
 MOCK_SNAPS="$WORK/s" run_contains "land waits behind another MERGEABLE entry" 7 "verdict: TIMEOUT" \
   land --number 7 --required a --queue-grace 5 $W
 
+# land says once whether preflight passed for the head, from the record preflight keeps
+# in the clone, and says nothing about it when the checks are green already.
+pending() { { blocked_row; ck a IN_PROGRESS ''; echo --; merged_row; ck a COMPLETED SUCCESS; } >"$WORK/s"; }
+blocked_row() { prrow OPEN MERGEABLE BLOCKED "$C1" false '' armed; }
+page() { printf 'page\t%s\t%s\n' "$1" "${2:-false}"; }
+# opened NUMBER STATE PATH...: one open PR as the helper reads it, with all its files.
+opened() {
+  onum="$1"; ostate="$2"; shift 2
+  printf 'pr\t%s\t%s\t%s\tb%s\tTitle %s\n' "$onum" "$ostate" "$#" "$onum" "$onum"
+  for opath in "$@"; do printf 'file\t%s\t%s\n' "$onum" "$opath"; done
+}
+OVER="$(page 5
+  opened 7 open compiler/driver/loader.mdk notes/a
+  opened 8 armed test/snapshots/compiler/loader.md
+  opened 9 draft notes/a
+  opened 10 queued notes/b
+  opened 11 open test/selfproc_goldens/legA/driver.loader.golden notes/a)"
+pending
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" MOCK_OPEN_PRS="$OVER" run_contains \
+  "land warns of a head preflight has not passed" 0 \
+  "warning: preflight: test/preflight.sh has not passed for $(printf '%.9s' "$C1") in this clone" \
+  land --number 7 --required a $W
+also "land's warnings leave the verdict alone" "verdict: MERGED"
+also "land names the PRs that share a file, drafts aside" \
+  "note: open PRs that touch files of this one: #8 #11 — sh scripts/pr.sh overlap --number 7"
+if [ "$(printf '%s\n' "$out" | grep -c '^warning: preflight')" -eq 1 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: land repeats its preflight warning" >&2
+fi
+mkdir .git/preflight-ok && : >".git/preflight-ok/$C1"
+pending
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_contains "land says when it cannot read the open PRs" 0 \
+  "note: overlap: could not read the open PRs" land --number 7 --required a $W
+also_not "land is quiet about a head preflight passed" "preflight"
+rm -r .git/preflight-ok
+{ blocked_row; ck a COMPLETED SUCCESS; echo --; merged_row; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_expect "land of a green head" 0 land --number 7 --required a $W
+also_not "land does not ask for preflight once the checks are green" "preflight"
+{ prrow OPEN MERGEABLE BLOCKED 0123456789012345678901234567890123456789 false '' armed; ck a IN_PROGRESS ''; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" run_contains "land says when the head is not in this clone" 7 \
+  "012345678 is not a commit of this clone, so whether test/preflight.sh passed for it is not known" \
+  land --number 7 --required a --interval 1 --timeout 1 --repo MedakaLang/medaka
+
+# ---------------------------------------------------------------------------
+# overlap (in the same clone, whose main gets one merge that touches notes/a)
+# ---------------------------------------------------------------------------
+
+mkdir "$CLONE/notes" && echo a >"$CLONE/notes/a"
+git -C "$CLONE" add notes && git -C "$CLONE" commit -qm "a merge" && git -C "$CLONE" push -q origin main
+O="--repo MedakaLang/medaka"
+MOCK_OPEN_PRS="$OVER" MOCK_REPO_URL="$BARE" run_contains "overlap names the PR that changes a twin" 0 \
+  "open PR #8 (armed, b8): Title 8" overlap --number 7 $O
+also "overlap marks a generated file" "  ~test/snapshots/compiler/loader.md"
+also "overlap knows the LEG A golden" "  ~test/selfproc_goldens/legA/driver.loader.golden"
+also "overlap lists drafts" "open PR #9 (draft, b9)"
+also "overlap counts the merges to main by path" "     1  notes/a  (last: "
+also_not "overlap leaves out a PR with no shared file" "#10"
+also_not "overlap leaves out the PR itself" "#7 "
+also_not "overlap found some, so it does not say none" "no other open PR"
+printf 'notes/b\n\n' >"$WORK/planned"
+MOCK_OPEN_PRS="$(page 1; opened 9 draft notes/a)" MOCK_REPO_URL="$BARE" run_contains \
+  "overlap of a planned file list" 0 "no other open PR touches these files" overlap --files "$WORK/planned" $O
+also "overlap says no merge touches them" "no merge to main in 7 days touches these files"
+# What was not read is named, and no all-clear is printed.
+MOCK_REPO_URL="$BARE" run_contains "overlap without the open PRs" 1 \
+  "incomplete, could not read: the open PRs" overlap --files "$WORK/planned" $O
+also_not "no all-clear without the open PRs" "no other open PR"
+MOCK_REPO_URL="$BARE" run_contains "overlap without the PR's files" 1 \
+  "could not read the open PRs, nor the files of PR 7" overlap --number 7 $O
+MOCK_OPEN_PRS="$(page 101 true)" MOCK_REPO_URL="$BARE" run_contains "overlap past the first 100 PRs" 1 \
+  "could not read: the open PRs past the 100 updated last" overlap --files "$WORK/planned" $O
+MOCK_OPEN_PRS="$(page 0)" MOCK_REPO_URL='' run_contains "overlap without main" 1 \
+  "could not read: the merges to main" overlap --files "$WORK/planned" $O
+also_not "no all-clear without main" "no merge to main"
+# A PR of more files than the one read holds is read by itself.
+BIG="$(page 1; printf 'pr\t12\topen\t2\tb12\tBig\nfile\t12\tnotes/z\n')"
+MOCK_OPEN_PRS="$BIG" MOCK_PR_FILES="notes/z
+notes/b" MOCK_REPO_URL="$BARE" run_contains "overlap reads the rest of a large PR" 0 "open PR #12" \
+  overlap --files "$WORK/planned" $O
+MOCK_OPEN_PRS="$BIG" MOCK_REPO_URL="$BARE" run_contains "overlap says when it cannot" 1 \
+  "could not read: some files of PR 12" overlap --files "$WORK/planned" $O
+# A PR that is no longer open has its files read the same way.
+MOCK_OPEN_PRS="$(page 1; opened 9 open notes/b)" MOCK_PR_FILES="notes/b" MOCK_REPO_URL="$BARE" \
+  run_contains "overlap of a merged PR" 0 "open PR #9" overlap --number 3 $O
+run_contains "overlap wants a PR or a list" 1 "exactly one of" overlap $O
+
 # ---------------------------------------------------------------------------
 # .claude/hooks/pr-wait-guard.py — routes PR polls to watch/land
 # ---------------------------------------------------------------------------
@@ -711,6 +812,158 @@ guard D Bash 'until ! pgrep -f "x"; do sleep 1; done'
 guard D Bash 'while pgrep -fa foo; do sleep 2; done'
 guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
+
+# ---------------------------------------------------------------------------
+# .claude/hooks/check-after-edit.py — the check of a `.mdk` file after an edit
+# ---------------------------------------------------------------------------
+
+# Two throwaway checkouts whose `medaka` is a stub. It logs when it starts and
+# ends, finds an error in a file that holds BAD, and does what the files beside
+# it ask: `slow` waits, `touch` changes the file under the check, `long` says more.
+EDIT="$ROOT/.claude/hooks/check-after-edit.py"
+EC="$WORK/edit-check"
+mkdir -p "$EC/one/.git" "$EC/one/src" "$EC/two/.git" "$EC/bare/.git" "$EC/state"
+cat >"$EC/one/medaka" <<'STUB'
+#!/bin/sh
+here="$(cd "$(dirname "$0")" && pwd)"
+echo "start $2" >>"$here/../log"
+[ ! -f "$here/slow" ] || sleep 2
+[ ! -f "$here/touch" ] || echo "-- later" >>"$2"
+code=0
+if grep -q BAD "$2"; then
+  echo "warning: this ./medaka was built from compiler source that differs from compiler; rebuild with \`make medaka\`" >&2
+  echo "error: $2:1:0: unbound variable \`BAD\`" >&2
+  [ ! -f "$here/long" ] || awk 'BEGIN { for (i = 0; i < 400; i++) print "  | a line of the report, number " i }' >&2
+  code=1
+fi
+echo "end $2" >>"$here/../log"
+exit $code
+STUB
+chmod +x "$EC/one/medaka"
+cp "$EC/one/medaka" "$EC/two/medaka"
+echo 'ok = 1' >"$EC/one/src/good.mdk"
+echo 'x = BAD' >"$EC/one/src/bad.mdk"
+echo 'x = BAD' >"$EC/one/src/changing.mdk"
+echo 'ok = 1' >"$EC/two/good.mdk"
+echo 'x = BAD' >"$EC/bare/bad.mdk"
+echo 'x = BAD' >"$EC/one/notes.txt"
+
+# edited <file> <out>: the hook as Claude Code runs it after an edit of <file>.
+# What it says goes to <out>, and its exit code is the function's.
+edited() {
+  python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Edit", "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[1]}}))' "$1" "$EC" \
+    | MEDAKA_EDIT_CHECK_DIR="$EC/state" MEDAKA_EDIT_CHECK_SLOTS="${SLOTS:-2}" CLAUDE_PROJECT_DIR="$EC" python3 "$EDIT" >"$2" 2>&1
+}
+# edit_check <name> <expect_exit> <expect_log> <file> [needle...]
+edit_check() {
+  name="$1"; want="$2"; want_log="$3"; file="$4"; shift 4
+  : >"$EC/log"
+  set +e
+  edited "$file" "$EC/said"
+  rc=$?
+  set -e
+  ok=1
+  [ "$rc" = "$want" ] || ok=0
+  [ "$(tr '\n' ';' <"$EC/log")" = "$want_log" ] || ok=0
+  # A hook that has nothing to report says nothing at all.
+  [ "$want" != 0 ] || [ ! -s "$EC/said" ] || ok=0
+  for needle in "$@"; do
+    grep -qF -- "$needle" "$EC/said" || ok=0
+  done
+  if [ "$ok" = 1 ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "FAIL: check-after-edit: $name (exit $rc, want $want)" >&2
+    sed 's/^/    | /' "$EC/said" "$EC/log" >&2
+  fi
+}
+# started <file>: waits until the stub has begun to check <file>.
+started() {
+  tries=0
+  until grep -qF "start $1" "$EC/log" || [ "$tries" -ge 100 ]; do
+    tries=$((tries + 1))
+    sleep 0.1
+  done
+}
+
+edit_check "a file that checks says nothing" 0 "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;" "$EC/one/src/good.mdk"
+edit_check "an error is handed to the model, the place from the checkout" 2 "start $EC/one/src/bad.mdk;end $EC/one/src/bad.mdk;" "$EC/one/src/bad.mdk" \
+  "medaka check after the edit of src/bad.mdk: 1 error." 'error: src/bad.mdk:1:0: unbound variable `BAD`' "were not checked"
+if grep -q "was built from compiler source" "$EC/said"; then
+  fail=$((fail + 1)); echo "FAIL: check-after-edit: the report repeats that the compiler is older than its sources" >&2
+else
+  pass=$((pass + 1))
+fi
+edit_check "a file that is not Medaka source is not checked" 0 "" "$EC/one/notes.txt"
+edit_check "a checkout with no compiler built says nothing" 0 "" "$EC/bare/bad.mdk"
+MEDAKA_NO_EDIT_CHECK=1 edit_check "the environment turns it off" 0 "" "$EC/one/src/bad.mdk"
+touch "$EC/one/touch"
+edit_check "a file that changed under the check is not reported" 0 "start $EC/one/src/changing.mdk;end $EC/one/src/changing.mdk;" "$EC/one/src/changing.mdk"
+rm "$EC/one/touch"
+touch "$EC/one/long"
+edit_check "a long report is cut, and says how to read the rest" 2 "start $EC/one/src/bad.mdk;end $EC/one/src/bad.mdk;" "$EC/one/src/bad.mdk" \
+  'more lines: `medaka check src/bad.mdk` prints them all]'
+if [ "$(wc -c <"$EC/said")" -lt 7000 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: check-after-edit: a long report was handed on whole" >&2
+fi
+rm "$EC/one/long"
+
+# The repository's settings run it after an Edit and after a Write.
+if python3 -c 'import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]["PostToolUse"]
+wired = [h for group in hooks for h in group["hooks"] if set(group["matcher"].split("|")) >= {"Edit", "Write"} and "check-after-edit.py" in h.get("command", "")]
+sys.exit(0 if wired else 1)' "$ROOT/.claude/settings.json"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: check-after-edit: .claude/settings.json does not run it after Edit and Write" >&2
+fi
+
+# An edit that follows takes over: the first check is stopped and says nothing,
+# and the second covers the files of both.
+: >"$EC/log"
+touch "$EC/one/slow"
+(set +e; edited "$EC/one/src/bad.mdk" "$EC/first.said"; echo "$?" >"$EC/first.rc") &
+first=$!
+started "$EC/one/src/bad.mdk"
+rm "$EC/one/slow"
+set +e
+edited "$EC/one/src/good.mdk" "$EC/second.said"
+second_rc=$?
+wait "$first"
+set -e
+if [ "$(cat "$EC/first.rc")" = 0 ] && [ ! -s "$EC/first.said" ] && [ "$second_rc" = 2 ] \
+  && grep -qF "medaka check after the edit of src/good.mdk (checked with src/bad.mdk, edited before it): 1 error." "$EC/second.said" \
+  && [ "$(grep -c "end $EC/one/src/bad.mdk" "$EC/log")" = 1 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: check-after-edit: an edit that follows takes over (first $(cat "$EC/first.rc"), second $second_rc)" >&2
+  sed 's/^/    | /' "$EC/first.said" "$EC/second.said" "$EC/log" >&2
+fi
+# Reported once: the next edit elsewhere does not check the file again.
+edit_check "a file reported is not checked with the next edit" 0 "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;" "$EC/one/src/good.mdk"
+
+# One slot: a check in another checkout waits for the one under way.
+: >"$EC/log"
+touch "$EC/one/slow"
+(SLOTS=1 edited "$EC/one/src/good.mdk" "$EC/first.said") &
+first=$!
+started "$EC/one/src/good.mdk"
+set +e
+SLOTS=1 edited "$EC/two/good.mdk" "$EC/second.said"
+wait "$first"
+set -e
+rm "$EC/one/slow"
+if [ "$(tr '\n' ';' <"$EC/log")" = "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;start $EC/two/good.mdk;end $EC/two/good.mdk;" ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: check-after-edit: with one slot, two checks ran at a time" >&2
+  sed 's/^/    | /' "$EC/log" >&2
+fi
 
 # ---------------------------------------------------------------------------
 # scripts/sprint-resync.sh — a run that reports success has re-derived and pushed

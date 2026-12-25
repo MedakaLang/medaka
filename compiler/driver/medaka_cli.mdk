@@ -77,6 +77,7 @@ import support.path.{
   asArgument, baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt,
   pathFailure
 }
+import support.display_text.{displayText}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.timer.{
@@ -149,12 +150,13 @@ import driver.diagnostics.{
   CheckFiles(..), ppDiagOrBare, frontProgramOf, CheckDrive(..), CheckDump(..),
   frontEnd, checkFrontDrive, FrontProgram(..), FrontInput(..), FrontPolicy(..),
   FrontOutput(..), FrontDriveIn(..), ppDiagCliSrc, ppDiagCliLines,
-  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..),
-  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
-  sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes,
-  siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError, diagIsWarn,
-  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
-  residualOrGeneric, mainShapeWarnings
+  mainEntryError, ppMainEntryError, readFileSafe, ppDiagBuckets,
+  stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..), diagIdIsSyntax,
+  Severity(..), Severity(..), cjAllToJson, pendingStaleNotice, sourceReadDiag,
+  pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
+  CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, joinedOrNone,
+  readDiagSrc, renderTripleErrors, renderTripleWarnings, residualOrGeneric,
+  mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -170,7 +172,7 @@ import driver.main_autoprint.{
   executedMainInputs,
   valueMainCandidate,
 }
-import eval.eval.{runJsonMode}
+import eval.eval.{currentEvalFile, modulePathMap, runJsonMode}
 import tools.test_cmd.{runTestGradedReport, runTestOne}
 import tools.test_json.{
   cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
@@ -186,7 +188,9 @@ import tools.test_seed.{initTestSeed, printTestSeedLine}
 import tools.test_selection.{
   filterMatchedNothing, filterMatchedNothingText, selectedCounts
 }
-import tools.test_walk.{checkTestMdkRoster, testFilesGo, WalkOutcome(..)}
+import tools.test_walk.{
+  checkTestMdkRoster, testFilesGo, unenteredNote, WalkOutcome(..)
+}
 import tools.test_worker.{runEvalWorker}
 import tools.probe_transcript.{PolicySource(..), testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
@@ -255,7 +259,9 @@ import tools.lint_cmd.{
   LintRun(..),
   inactiveInternalRuleUse,
 }
-import support.cli_targets.{lintTargetExists, expandLintTarget}
+import support.cli_targets.{
+  lintTargetExists, expandLintTarget, expandTestTarget
+}
 import test_process.{testJobs}
 import tools.probe_group.{runGroupBuildCmd}
 import tools.run_policy.{absoluteIn, manifestRemarks}
@@ -263,6 +269,9 @@ import tools.check_policy.{
   runCheckPolicy,
   PolicyArgs(..),
   PolicyOutcome(..),
+  Sample(..),
+  sampleReport,
+  sampleRunEnv,
   runManifest,
   ManifestArgs(..),
   analyzeProgramReport,
@@ -979,7 +988,7 @@ checkFileReport typesMode rsrc csrc tsrc target file decls front =
       let _ = match front.foDriven
         Some d => checkTargetGate rsrc csrc tsrc target d.cdDrive
         None => ()
-      putStrLn report
+      putStrLn (displayText report)
       -- #916: a clean single-file check gave no unambiguous success signal —
       -- "no error lines among the interface dump" was the only tell, and on a
       -- file whose filtered dump is EMPTY (no top-level bindings the dump
@@ -1036,7 +1045,7 @@ checkProjectReport foreignOf rsrc csrc tsrc target _sibling mods _modPairs front
         -- own module's file, as the single-file arm does.
         let report = stripWarningLines (checkModulesReport front.foReport)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
-        putStrLn report
+        putStrLn (displayText report)
         putStrLn (checkOkLine target report)
         emitWarningLines (flatMap renderTripleWarnings projWarns)
         -- A clean-looking report must not stand for warnings it left out.
@@ -2228,7 +2237,7 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- Target resolution mirrors `medaka lint`/`medaka fmt`: a single literal-file
 -- arg is one `runTest` call.  A directory arg, a
 -- `medaka.toml` project dir, or multiple args are expanded via the SAME
--- `expandLintTarget`/`collectMdkFiles` walk lint/fmt use, and every resolved
+-- walk lint/fmt use, short of the projects nested in it, and every resolved
 -- `.mdk` file is tested in turn, aggregating: exit nonzero iff ANY file's
 -- tests failed OR couldn't be read.
 -- Bare `medaka test <file>` runs the native engine alone; `--native` is
@@ -2382,9 +2391,8 @@ parseWorkerField role text = match parseJson text
 -- `medaka test` with no target (#3443): test the project enclosing the current
 -- directory exactly as `medaka test <root>` would. The root is the NEAREST
 -- `medaka.toml` at or above the cwd, the same walk-up the loader, `medaka build`
--- and a no-target `medaka lint` use. A `[workspace]` root is therefore an
--- ordinary root: the directory walk reaches the members beneath it, and a run
--- from inside a member stops at that member's own manifest. The chosen root goes
+-- and a no-target `medaka lint` use. A project under the root is not entered
+-- (`expandTestTarget`), and a run from inside it tests it. The chosen root goes
 -- to stderr, because a run started in a subdirectory tests more than that
 -- subdirectory. With no manifest anywhere above, it refuses; it never falls back
 -- to testing the cwd.
@@ -2487,7 +2495,7 @@ testSourceOrRefusal stdlibDir path = do
     Ok _ => Ok source
 
 -- Directory/project/multi-target path: expand every target to concrete .mdk
--- files (SAME walk as lint/fmt), then run+aggregate.  C3
+-- files (`expandTestTarget`), then run+aggregate.  C3
 -- (docs/ops/CLI-CONFORMANCE.md §3): an empty resolved set (empty dir, or a dir
 -- with no .mdk files) is a USAGE ERROR — `(stderr, 1)`, the ONE pair every verb
 -- uses for "no .mdk files found".  A test command that ran zero tests and exited 0 is precisely the
@@ -2500,7 +2508,13 @@ runTestManyTargets : TestOptions ->
   List String ->
   <IO> Unit
 runTestManyTargets options report seedOpt targets =
-  let files = flatMap expandLintTarget targets
+  let expanded =
+    map
+      (target => expandTestTarget (isSome (findProjectRoot target)) target)
+      targets
+  let files = flatMap fst expanded
+  let unentered = flatMap snd expanded
+  each ePutStrLn (toList (unenteredNote files unentered))
   match files
     [] => dieMsg "medaka test: no .mdk files found"
     _ =>
@@ -2508,7 +2522,7 @@ runTestManyTargets options report seedOpt targets =
       let rtPath = root ++ "/stdlib/runtime.mdk"
       let corePath = root ++ "/stdlib/core.mdk"
       let stdlibDir = root ++ "/stdlib"
-      let rosterOk = checkTestMdkRoster root targets files
+      let rosterOk = checkTestMdkRoster targets unentered files
       reportSupervisedTrees stdlibDir rtPath corePath
       let walk = testFilesGo options report stdlibDir seedOpt files
       if walk.walkFailed || not rosterOk then
@@ -2702,7 +2716,7 @@ checkPolicyHelpText = stringConcat [
   "Prints an accept/reject header; on accept, also runs the plugin on a\n",
   "sample request, unless the plugin reaches a function the sample run does\n",
   "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n",
-  "sample prints its error after the accept header and exits 1.\n"
+  "sample is still accepted: one line after the header gives its error.\n"
 ]
 
 -- `--allow`/`--fn` take values; only the space form would be read, so
@@ -2757,20 +2771,34 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
         "rejected. compiler analysis failed before policy evaluation; `medaka check \{target}` reports:"
       dieMsg diags
     Ok analysis => match runCheckPolicy analysis allow fn
-      -- The accepted verdict prints before the sample run is forced, so a
-      -- sample that panics leaves the verdict on stdout.
-
       -- C4 (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the ANSWER,
       -- stderr everything else.  The ACCEPT report is the answer and
       -- stays on stdout; the REJECTION report is the reason for a
       -- nonzero exit — a diagnostic — and moves to stderr, where every
       -- sibling verb already reports failure.  Exit code unchanged.
       PolicyReject report =>
-        ePutStr report
+        ePutStr (displayText report)
         stageExit 1
-      PolicyAccept header sample =>
-        putStr header
-        putStr (sample ())
+      PolicyAccept header (NoSample why) => putStr (displayText (header ++ why))
+      PolicyAccept _ (Sample run) if envOr sampleRunEnv "" == target =>
+        currentEvalFile := target
+        putStr (run ())
+      -- The verdict is on stdout before the sample starts, so a sample that
+      -- does not end cannot hide it.
+      PolicyAccept header (Sample _) =>
+        putStr (displayText header)
+        flushStdout ()
+        let ended = runCommand "env" [
+          "\{sampleRunEnv}=\{target}",
+          executablePath (),
+          "check-policy",
+          "--allow",
+          allow,
+          "--fn",
+          fn,
+          target,
+        ]
+        putStr (displayText (sampleReport target fn ended))
 
 -- `manifest` and `check-policy` load and analyze their target as `medaka check`
 -- does, but for internal primitives, which the project's `allow-internal` does
@@ -2820,6 +2848,8 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let csrc = prelude.pnCoreSrc
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
+  -- A sample run that fails names the file of the module it failed in.
+  modulePathMap := pathMap
   let (trusted, classes) = heldTrust target roots stdlibDir mods
   let (flatStdlib, ownedStdlib) = stdlibOwnership target roots stdlibDir mods
   -- The runtime prelude is desugared (and its ordinals minted) before the core's.
@@ -2927,11 +2957,20 @@ runManifestArgs (ManifestArgs None _) =
 runManifestArgs (ManifestArgs (Some target) fn) =
   match analyzeTarget "manifest" target fn
     Err diags => dieMsg diags
-    Ok analysis => match runManifest analysis fn
-      Ok toml =>
-        putStr toml
-        remarkManifest target toml
-      Err refusal => dieMsg refusal
+    -- `main` is judged as `run` judges it: one it would refuse to start has no
+    -- manifest to grant.
+    Ok analysis =>
+      let refused =
+        if fn == "main" then
+          mainEntryError analysis.eaTarget.tiEntryDecls
+        else
+          None
+      match (refused, runManifest analysis fn)
+        (Some d, _) => dieMsg (ppMainEntryError (readFileSafe target) target d)
+        (None, Ok toml) =>
+          putStr toml
+          remarkManifest target toml
+        (None, Err refusal) => dieMsg refusal
 
 -- Prints what `manifestRemarks` says about the manifest [toml] of the program
 -- at [target].  The manifest is the answer and stays alone on standard output;

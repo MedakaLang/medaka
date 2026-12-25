@@ -381,8 +381,8 @@ if [ "$TEST_WIRED" = 1 ]; then
   done
 
   # #82 row 2 (dir/project support, this branch): `medaka test <dir>` walks
-  # EVERY .mdk file under it (same expandLintTarget/collectMdkFiles walk
-  # lint/fmt use) and aggregates. DOCUMENTED EXCEPTION (like repl/lsp above):
+  # EVERY .mdk file under it (the walk lint/fmt
+  # use, short of a project nested in another) and aggregates. DOCUMENTED EXCEPTION (like repl/lsp above):
   # this capability post-dates the OCaml oracle's removal, so its golden is
   # captured from the current CANONICAL native binary, not an OCaml reference.
   # test_dir/ has fail.mdk (failing doctest) + ok.mdk (passing doctest, but
@@ -520,12 +520,16 @@ if [ "$TEST_WIRED" = 1 ]; then
     nt_bad failing "want bad.mdk 0/1 and good.mdk 1/1"
   else nt_ok failing; fi
 
-  # 5. Workspace: the nearest manifest wins. At the workspace root the walk
-  #    reaches the member beneath it; inside the member, only the member runs.
+  # 5. Workspace: the nearest manifest wins, and `members` is not consulted
+  #    (docs/spec/MANIFEST.md). At the workspace root the member beneath it is a
+  #    project of its own, named on stderr and not run; inside the member, only
+  #    the member runs.
   nt_run "$nt/ws" --engines vm
   if [ "$nt_rc" -ne 0 ]; then nt_bad workspace-root "want exit 0"
-  elif ! nt_has "$nt_out" "tool.mdk: 1/1 passed" || ! nt_has "$nt_out" "member.mdk: 1/1 passed"; then
-    nt_bad workspace-root "want the root's tool.mdk and member a's member.mdk"
+  elif ! nt_has "$nt_out" "tool.mdk: 1/1 passed" || nt_has "$nt_out" "member.mdk"; then
+    nt_bad workspace-root "want the root's tool.mdk only, not member a's member.mdk"
+  elif ! nt_has "$nt_err" "$ws_root/a\` is a project of its own"; then
+    nt_bad workspace-root "want stderr to name the member that was not run"
   elif ! nt_has "$nt_err" "testing the project at $ws_root"; then
     nt_bad workspace-root "want stderr to name $ws_root"
   else nt_ok workspace-root; fi

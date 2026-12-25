@@ -1,0 +1,301 @@
+# META
+source_lines=173
+stages=DESUGAR,MARK
+# SOURCE
+-- A compiled match apart from the matrix its tree is made from
+-- (`ir.core_ir_lower.compileTree`): the site its misses raise, and its size.
+
+import frontend.ast.{Addr(..), Loc(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{CArm(..), CExpr(..), CTBranch(..), CTree(..), FailSite(..)}
+import support.util.{listLen, reverseL}
+
+-- [t] with every miss leaf raising [site].
+export
+withFailSite : FailSite -> CTree -> CTree
+withFailSite site (CTFail _) = CTFail site
+withFailSite _ (CTLeaf i) = CTLeaf i
+withFailSite site (CTGuard i t) = CTGuard i (withFailSite site t)
+withFailSite site (CTSwitch bs d) =
+  CTSwitch (map (failSiteBranch site) bs) (withFailSite site d)
+withFailSite site (CTDrop t) = CTDrop (withFailSite site t)
+
+failSiteBranch : FailSite -> CTBranch -> CTBranch
+failSiteBranch site (CTBranch h t) = CTBranch h (withFailSite site t)
+
+-- The site [t]'s misses raise (every miss leaf of one tree carries the same one);
+-- an unlocated `NoArm` when it has none.
+export
+treeFailSite : CTree -> FailSite
+treeFailSite t = match treeFailSiteOpt t
+  Some s => s
+  None => NoArm noDeclLoc
+
+export
+treeFailSiteOpt : CTree -> Option FailSite
+treeFailSiteOpt (CTFail s) = Some s
+treeFailSiteOpt (CTLeaf _) = None
+treeFailSiteOpt (CTGuard _ t) = treeFailSiteOpt t
+treeFailSiteOpt (CTSwitch bs d) = match firstBranchFailSite bs
+  Some s => Some s
+  None => treeFailSiteOpt d
+treeFailSiteOpt (CTDrop t) = treeFailSiteOpt t
+
+firstBranchFailSite : List CTBranch -> Option FailSite
+firstBranchFailSite [] = None
+firstBranchFailSite ((CTBranch _ t) :: rest) = match treeFailSiteOpt t
+  Some s => Some s
+  None => firstBranchFailSite rest
+
+-- ── the size of a decision ──────────────────────────────────────────────────
+-- A tree discriminates the leftmost column first and copies each row with a
+-- wildcard there under every head of the column, so rows that test different
+-- columns double it row by row: eight rows of a wide tuple can take millions of
+-- nodes.  Arms whose tree passes `treeBound` are cut.  The arms before the cut get
+-- a tree of their own, closed by a wildcard arm whose body is the decision over
+-- the arms after it.  A value reaches that arm when no earlier arm takes it, guards
+-- included, which is when the arms after the cut are to be tried, so the first arm
+-- that matches is the same one.  An engine emits an arm's body once however many
+-- leaves select it, so the parts add up and are not multiplied.  The scrutinee is
+-- evaluated once: a part reads it from variables.
+
+-- The decision of [arms] over [scrut].  [within] is the tree of some arms when it
+-- takes no more than so many nodes, and [whole] is their tree whatever it takes.
+export
+boundedDecision : (Int -> List CArm -> Option CTree) ->
+  (List CArm -> CTree) ->
+  CExpr ->
+  List CArm ->
+  CExpr
+boundedDecision within whole scrut arms = match boundedTree within arms
+  Some tree => CDecision scrut arms tree
+  None => overScrutinee scrut (known => cutDecision within whole known arms)
+
+-- How many nodes the tree of [arms] may take, by the size of their patterns.  A
+-- tree with one column to test, or with no wildcard above a test, stays far below.
+treeBound : List CArm -> Int
+treeBound arms = fold (acc arm => acc + 16 * patSize (carmPat arm)) 256 arms
+
+patSize : Pat -> Int
+patSize (PVar _ _ _ | PWild) = 1
+patSize (PLit _ | PRng _ _ _) = 1
+patSize (PCon _ _ ps) = fold (acc p => acc + patSize p) 1 ps
+patSize (PCons h t) = 1 + patSize h + patSize t
+patSize (PTuple ps | PList ps | POr ps) = fold (acc p => acc + patSize p) 1 ps
+patSize (PAs _ _ _ p) = patSize p
+patSize (PRec _ _ _ _) = 1
+patSize (PAnn p _) = patSize p
+
+-- The pattern of an arm.
+export
+carmPat : CArm -> Pat
+carmPat (CArm pat _ _) = pat
+carmPat (CArmAlt pat _ _) = pat
+
+boundedTree : (Int -> List CArm -> Option CTree) -> List CArm -> Option CTree
+boundedTree within arms = within (treeBound arms) arms
+
+-- [arms] over a scrutinee that may be read more than once, where one tree takes too
+-- many nodes.  An arm is not parted from the candidates that name it, so a single
+-- arm keeps its tree whatever it takes.
+cutDecision : (Int -> List CArm -> Option CTree) ->
+  (List CArm -> CTree) ->
+  CExpr ->
+  List CArm ->
+  CExpr
+cutDecision within whole known = go
+  where
+    go arms = match boundedTree within arms
+      Some tree => CDecision known arms tree
+      None =>
+        let bodies = listLen (filter carmOwnsBody arms)
+        if bodies < 2 then
+          CDecision known arms (whole arms)
+        else
+          let (first, rest) = longestBounded within arms (bodies / 2)
+          let rest2 = map (rebaseAlt (listLen first)) rest
+          let part = first ++ [CArm PWild [] (go rest2)]
+          CDecision known part (whole part)
+
+-- [arms] cut after as many of their bodies, the count given or a half of it or a
+-- half of that, as have a tree in bounds; after one when none does.
+longestBounded : (Int -> List CArm -> Option CTree) ->
+  List CArm ->
+  Int ->
+  (List CArm, List CArm)
+longestBounded within arms = go
+  where
+    go count =
+      let (first, rest) = splitBodies count arms
+      if count <= 1 || isSome (boundedTree within first) then
+        (first, rest)
+      else
+        go (count / 2)
+
+-- [arms] cut before the body after the first [count].
+splitBodies : Int -> List CArm -> (List CArm, List CArm)
+splitBodies _ [] = ([], [])
+splitBodies count (arm :: rest)
+  | carmOwnsBody arm && count <= 0 = ([], arm :: rest)
+  | otherwise =
+    let left = if carmOwnsBody arm then count - 1 else count
+    let (first, after) = splitBodies left rest
+    (arm :: first, after)
+
+carmOwnsBody : CArm -> Bool
+carmOwnsBody (CArm _ _ _) = True
+carmOwnsBody (CArmAlt _ _ _) = False
+
+-- An arm of a list whose first [dropped] arms are gone.
+rebaseAlt : Int -> CArm -> CArm
+rebaseAlt dropped (CArmAlt pat guards owner) =
+  CArmAlt pat guards (owner - dropped)
+rebaseAlt _ (arm@(CArm _ _ _)) = arm
+
+-- [use] over a scrutinee equal to [scrut] that is a variable or a tuple of them,
+-- under the bindings that takes, evaluated in the order [scrut] evaluates them.
+overScrutinee : CExpr -> (CExpr -> CExpr) -> CExpr
+overScrutinee (CTuple es) use = overParts es 0 [] use
+overScrutinee scrut use =
+  overParts
+    [scrut]
+    0
+    []
+    (known => match known
+      CTuple [only] => use only
+      other => use other)
+
+overParts : List CExpr -> Int -> List CExpr -> (CExpr -> CExpr) -> CExpr
+overParts [] _ done use = use (CTuple (reverseL done))
+overParts ((e@(CVar _ _)) :: rest) i done use =
+  overParts rest (i + 1) (e :: done) use
+overParts (e :: rest) i done use =
+  let name = "$ms$\{intToString i}"
+  CLet
+    False
+    (PVar name (Loc "" 0 0 0 0) noBinderId)
+    e
+    (overParts rest (i + 1) (CVar name AGlobal :: done) use)
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
+(DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EVar "site")))
+(DFunDef false "withFailSite" (PWild (PCon "CTLeaf" (PVar "i"))) (EApp (EVar "CTLeaf") (EVar "i")))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTGuard" (PVar "i") (PVar "t"))) (EApp (EApp (EVar "CTGuard") (EVar "i")) (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "t"))))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTSwitch" (PVar "bs") (PVar "d"))) (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EVar "map") (EApp (EVar "failSiteBranch") (EVar "site"))) (EVar "bs"))) (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "d"))))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTDrop" (PVar "t"))) (EApp (EVar "CTDrop") (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "t"))))
+(DTypeSig false "failSiteBranch" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTBranch") (TyCon "CTBranch"))))
+(DFunDef false "failSiteBranch" ((PVar "site") (PCon "CTBranch" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "CTBranch") (EVar "h")) (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "t"))))
+(DTypeSig true "treeFailSite" (TyFun (TyCon "CTree") (TyCon "FailSite")))
+(DFunDef false "treeFailSite" ((PVar "t")) (EMatch (EApp (EVar "treeFailSiteOpt") (EVar "t")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EApp (EVar "NoArm") (EVar "noDeclLoc")))))
+(DTypeSig true "treeFailSiteOpt" (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "FailSite"))))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTFail" (PVar "s"))) (EApp (EVar "Some") (EVar "s")))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTLeaf" PWild)) (EVar "None"))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeFailSiteOpt") (EVar "t")))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTSwitch" (PVar "bs") (PVar "d"))) (EMatch (EApp (EVar "firstBranchFailSite") (EVar "bs")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Some") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "treeFailSiteOpt") (EVar "d")))))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeFailSiteOpt") (EVar "t")))
+(DTypeSig false "firstBranchFailSite" (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyApp (TyCon "Option") (TyCon "FailSite"))))
+(DFunDef false "firstBranchFailSite" ((PList)) (EVar "None"))
+(DFunDef false "firstBranchFailSite" ((PCons (PCon "CTBranch" PWild (PVar "t")) (PVar "rest"))) (EMatch (EApp (EVar "treeFailSiteOpt") (EVar "t")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Some") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "firstBranchFailSite") (EVar "rest")))))
+(DTypeSig true "boundedDecision" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CExpr"))))))
+(DFunDef false "boundedDecision" ((PVar "within") (PVar "whole") (PVar "scrut") (PVar "arms")) (EMatch (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "arms")) (arm (PCon "Some" (PVar "tree")) () (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EVar "tree"))) (arm (PCon "None") () (EApp (EApp (EVar "overScrutinee") (EVar "scrut")) (ELam ((PVar "known")) (EApp (EApp (EApp (EApp (EVar "cutDecision") (EVar "within")) (EVar "whole")) (EVar "known")) (EVar "arms")))))))
+(DTypeSig false "treeBound" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Int")))
+(DFunDef false "treeBound" ((PVar "arms")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "arm")) (EBinOp "+" (EVar "acc") (EBinOp "*" (ELit (LInt 16)) (EApp (EVar "patSize") (EApp (EVar "carmPat") (EVar "arm"))))))) (ELit (LInt 256))) (EVar "arms")))
+(DTypeSig false "patSize" (TyFun (TyCon "Pat") (TyCon "Int")))
+(DFunDef false "patSize" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild"))) (ELit (LInt 1)))
+(DFunDef false "patSize" ((POr (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (ELit (LInt 1)))
+(DFunDef false "patSize" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EBinOp "+" (EVar "acc") (EApp (EVar "patSize") (EVar "p"))))) (ELit (LInt 1))) (EVar "ps")))
+(DFunDef false "patSize" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "+" (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "patSize") (EVar "h"))) (EApp (EVar "patSize") (EVar "t"))))
+(DFunDef false "patSize" ((POr (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")) (PCon "POr" (PVar "ps")))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EBinOp "+" (EVar "acc") (EApp (EVar "patSize") (EVar "p"))))) (ELit (LInt 1))) (EVar "ps")))
+(DFunDef false "patSize" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patSize") (EVar "p")))
+(DFunDef false "patSize" ((PCon "PRec" PWild PWild PWild PWild)) (ELit (LInt 1)))
+(DFunDef false "patSize" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patSize") (EVar "p")))
+(DTypeSig true "carmPat" (TyFun (TyCon "CArm") (TyCon "Pat")))
+(DFunDef false "carmPat" ((PCon "CArm" (PVar "pat") PWild PWild)) (EVar "pat"))
+(DFunDef false "carmPat" ((PCon "CArmAlt" (PVar "pat") PWild PWild)) (EVar "pat"))
+(DTypeSig false "boundedTree" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))))
+(DFunDef false "boundedTree" ((PVar "within") (PVar "arms")) (EApp (EApp (EVar "within") (EApp (EVar "treeBound") (EVar "arms"))) (EVar "arms")))
+(DTypeSig false "cutDecision" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CExpr"))))))
+(DFunDef false "cutDecision" ((PVar "within") (PVar "whole") (PVar "known")) (ELetGroup ((lgb "go" (clause ((PVar "arms")) (EMatch (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "arms")) (arm (PCon "Some" (PVar "tree")) () (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EVar "tree"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "bodies") (EApp (EVar "listLen") (EApp (EApp (EVar "filter") (EVar "carmOwnsBody")) (EVar "arms")))) (DoExpr (EIf (EBinOp "<" (EVar "bodies") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EApp (EVar "whole") (EVar "arms"))) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EApp (EVar "longestBounded") (EVar "within")) (EVar "arms")) (EBinOp "/" (EVar "bodies") (ELit (LInt 2))))) (DoLet false false (PVar "rest2") (EApp (EApp (EVar "map") (EApp (EVar "rebaseAlt") (EApp (EVar "listLen") (EVar "first")))) (EVar "rest"))) (DoLet false false (PVar "part") (EBinOp "++" (EVar "first") (EListLit (EApp (EApp (EApp (EVar "CArm") (EVar "PWild")) (EListLit)) (EApp (EVar "go") (EVar "rest2")))))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "part")) (EApp (EVar "whole") (EVar "part"))))))))))))) (EVar "go")))
+(DTypeSig false "longestBounded" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm")))))))
+(DFunDef false "longestBounded" ((PVar "within") (PVar "arms")) (ELetGroup ((lgb "go" (clause ((PVar "count")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EVar "splitBodies") (EVar "count")) (EVar "arms"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "count") (ELit (LInt 1))) (EApp (EVar "isSome") (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "first")))) (ETuple (EVar "first") (EVar "rest")) (EApp (EVar "go") (EBinOp "/" (EVar "count") (ELit (LInt 2)))))))))) (EVar "go")))
+(DTypeSig false "splitBodies" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm"))))))
+(DFunDef false "splitBodies" (PWild (PList)) (ETuple (EListLit) (EListLit)))
+(DFunDef false "splitBodies" ((PVar "count") (PCons (PVar "arm") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "<=" (EVar "count") (ELit (LInt 0)))) (ETuple (EListLit) (EBinOp "::" (EVar "arm") (EVar "rest"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "left") (EIf (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "-" (EVar "count") (ELit (LInt 1))) (EVar "count"))) (DoLet false false (PTuple (PVar "first") (PVar "after")) (EApp (EApp (EVar "splitBodies") (EVar "left")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "arm") (EVar "first")) (EVar "after")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "carmOwnsBody" (TyFun (TyCon "CArm") (TyCon "Bool")))
+(DFunDef false "carmOwnsBody" ((PCon "CArm" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "carmOwnsBody" ((PCon "CArmAlt" PWild PWild PWild)) (EVar "False"))
+(DTypeSig false "rebaseAlt" (TyFun (TyCon "Int") (TyFun (TyCon "CArm") (TyCon "CArm"))))
+(DFunDef false "rebaseAlt" ((PVar "dropped") (PCon "CArmAlt" (PVar "pat") (PVar "guards") (PVar "owner"))) (EApp (EApp (EApp (EVar "CArmAlt") (EVar "pat")) (EVar "guards")) (EBinOp "-" (EVar "owner") (EVar "dropped"))))
+(DFunDef false "rebaseAlt" (PWild (PAs "arm" (PCon "CArm" PWild PWild PWild))) (EVar "arm"))
+(DTypeSig false "overScrutinee" (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr"))))
+(DFunDef false "overScrutinee" ((PCon "CTuple" (PVar "es")) (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "es")) (ELit (LInt 0))) (EListLit)) (EVar "use")))
+(DFunDef false "overScrutinee" ((PVar "scrut") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EListLit (EVar "scrut"))) (ELit (LInt 0))) (EListLit)) (ELam ((PVar "known")) (EMatch (EVar "known") (arm (PCon "CTuple" (PList (PVar "only"))) () (EApp (EVar "use") (EVar "only"))) (arm (PVar "other") () (EApp (EVar "use") (EVar "other")))))))
+(DTypeSig false "overParts" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr"))))))
+(DFunDef false "overParts" ((PList) PWild (PVar "done") (PVar "use")) (EApp (EVar "use") (EApp (EVar "CTuple") (EApp (EVar "reverseL") (EVar "done")))))
+(DFunDef false "overParts" ((PCons (PAs "e" (PCon "CVar" PWild PWild)) (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "e") (EVar "done"))) (EVar "use")))
+(DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
+(DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EVar "site")))
+(DFunDef false "withFailSite" (PWild (PCon "CTLeaf" (PVar "i"))) (EApp (EVar "CTLeaf") (EVar "i")))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTGuard" (PVar "i") (PVar "t"))) (EApp (EApp (EVar "CTGuard") (EVar "i")) (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "t"))))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTSwitch" (PVar "bs") (PVar "d"))) (EApp (EApp (EVar "CTSwitch") (EApp (EApp (EMethodRef "map") (EApp (EVar "failSiteBranch") (EVar "site"))) (EVar "bs"))) (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "d"))))
+(DFunDef false "withFailSite" ((PVar "site") (PCon "CTDrop" (PVar "t"))) (EApp (EVar "CTDrop") (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "t"))))
+(DTypeSig false "failSiteBranch" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTBranch") (TyCon "CTBranch"))))
+(DFunDef false "failSiteBranch" ((PVar "site") (PCon "CTBranch" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "CTBranch") (EVar "h")) (EApp (EApp (EVar "withFailSite") (EVar "site")) (EVar "t"))))
+(DTypeSig true "treeFailSite" (TyFun (TyCon "CTree") (TyCon "FailSite")))
+(DFunDef false "treeFailSite" ((PVar "t")) (EMatch (EApp (EVar "treeFailSiteOpt") (EVar "t")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EApp (EVar "NoArm") (EVar "noDeclLoc")))))
+(DTypeSig true "treeFailSiteOpt" (TyFun (TyCon "CTree") (TyApp (TyCon "Option") (TyCon "FailSite"))))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTFail" (PVar "s"))) (EApp (EVar "Some") (EVar "s")))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTLeaf" PWild)) (EVar "None"))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTGuard" PWild (PVar "t"))) (EApp (EVar "treeFailSiteOpt") (EVar "t")))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTSwitch" (PVar "bs") (PVar "d"))) (EMatch (EApp (EVar "firstBranchFailSite") (EVar "bs")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Some") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "treeFailSiteOpt") (EVar "d")))))
+(DFunDef false "treeFailSiteOpt" ((PCon "CTDrop" (PVar "t"))) (EApp (EVar "treeFailSiteOpt") (EVar "t")))
+(DTypeSig false "firstBranchFailSite" (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyApp (TyCon "Option") (TyCon "FailSite"))))
+(DFunDef false "firstBranchFailSite" ((PList)) (EVar "None"))
+(DFunDef false "firstBranchFailSite" ((PCons (PCon "CTBranch" PWild (PVar "t")) (PVar "rest"))) (EMatch (EApp (EVar "treeFailSiteOpt") (EVar "t")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Some") (EVar "s"))) (arm (PCon "None") () (EApp (EVar "firstBranchFailSite") (EVar "rest")))))
+(DTypeSig true "boundedDecision" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CExpr"))))))
+(DFunDef false "boundedDecision" ((PVar "within") (PVar "whole") (PVar "scrut") (PVar "arms")) (EMatch (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "arms")) (arm (PCon "Some" (PVar "tree")) () (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EVar "tree"))) (arm (PCon "None") () (EApp (EApp (EVar "overScrutinee") (EVar "scrut")) (ELam ((PVar "known")) (EApp (EApp (EApp (EApp (EVar "cutDecision") (EVar "within")) (EVar "whole")) (EVar "known")) (EVar "arms")))))))
+(DTypeSig false "treeBound" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Int")))
+(DFunDef false "treeBound" ((PVar "arms")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "arm")) (EBinOp "+" (EVar "acc") (EBinOp "*" (ELit (LInt 16)) (EApp (EVar "patSize") (EApp (EVar "carmPat") (EVar "arm"))))))) (ELit (LInt 256))) (EVar "arms")))
+(DTypeSig false "patSize" (TyFun (TyCon "Pat") (TyCon "Int")))
+(DFunDef false "patSize" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild"))) (ELit (LInt 1)))
+(DFunDef false "patSize" ((POr (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (ELit (LInt 1)))
+(DFunDef false "patSize" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EBinOp "+" (EVar "acc") (EApp (EVar "patSize") (EVar "p"))))) (ELit (LInt 1))) (EVar "ps")))
+(DFunDef false "patSize" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "+" (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "patSize") (EVar "h"))) (EApp (EVar "patSize") (EVar "t"))))
+(DFunDef false "patSize" ((POr (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")) (PCon "POr" (PVar "ps")))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EBinOp "+" (EVar "acc") (EApp (EVar "patSize") (EVar "p"))))) (ELit (LInt 1))) (EVar "ps")))
+(DFunDef false "patSize" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patSize") (EVar "p")))
+(DFunDef false "patSize" ((PCon "PRec" PWild PWild PWild PWild)) (ELit (LInt 1)))
+(DFunDef false "patSize" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patSize") (EVar "p")))
+(DTypeSig true "carmPat" (TyFun (TyCon "CArm") (TyCon "Pat")))
+(DFunDef false "carmPat" ((PCon "CArm" (PVar "pat") PWild PWild)) (EVar "pat"))
+(DFunDef false "carmPat" ((PCon "CArmAlt" (PVar "pat") PWild PWild)) (EVar "pat"))
+(DTypeSig false "boundedTree" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))))
+(DFunDef false "boundedTree" ((PVar "within") (PVar "arms")) (EApp (EApp (EVar "within") (EApp (EVar "treeBound") (EVar "arms"))) (EVar "arms")))
+(DTypeSig false "cutDecision" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CExpr"))))))
+(DFunDef false "cutDecision" ((PVar "within") (PVar "whole") (PVar "known")) (ELetGroup ((lgb "go" (clause ((PVar "arms")) (EMatch (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "arms")) (arm (PCon "Some" (PVar "tree")) () (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EVar "tree"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "bodies") (EApp (EVar "listLen") (EApp (EApp (EMethodRef "filter") (EVar "carmOwnsBody")) (EVar "arms")))) (DoExpr (EIf (EBinOp "<" (EVar "bodies") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EApp (EVar "whole") (EVar "arms"))) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EApp (EVar "longestBounded") (EVar "within")) (EVar "arms")) (EBinOp "/" (EVar "bodies") (ELit (LInt 2))))) (DoLet false false (PVar "rest2") (EApp (EApp (EMethodRef "map") (EApp (EVar "rebaseAlt") (EApp (EVar "listLen") (EVar "first")))) (EVar "rest"))) (DoLet false false (PVar "part") (EBinOp "++" (EVar "first") (EListLit (EApp (EApp (EApp (EVar "CArm") (EVar "PWild")) (EListLit)) (EApp (EVar "go") (EVar "rest2")))))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "part")) (EApp (EVar "whole") (EVar "part"))))))))))))) (EVar "go")))
+(DTypeSig false "longestBounded" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm")))))))
+(DFunDef false "longestBounded" ((PVar "within") (PVar "arms")) (ELetGroup ((lgb "go" (clause ((PVar "count")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EVar "splitBodies") (EDictApp "count")) (EVar "arms"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EDictApp "count") (ELit (LInt 1))) (EApp (EVar "isSome") (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "first")))) (ETuple (EVar "first") (EVar "rest")) (EApp (EVar "go") (EBinOp "/" (EDictApp "count") (ELit (LInt 2)))))))))) (EVar "go")))
+(DTypeSig false "splitBodies" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm"))))))
+(DFunDef false "splitBodies" (PWild (PList)) (ETuple (EListLit) (EListLit)))
+(DFunDef false "splitBodies" ((PVar "count") (PCons (PVar "arm") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "<=" (EDictApp "count") (ELit (LInt 0)))) (ETuple (EListLit) (EBinOp "::" (EVar "arm") (EVar "rest"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "left") (EIf (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "-" (EDictApp "count") (ELit (LInt 1))) (EDictApp "count"))) (DoLet false false (PTuple (PVar "first") (PVar "after")) (EApp (EApp (EVar "splitBodies") (EVar "left")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "arm") (EVar "first")) (EVar "after")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "carmOwnsBody" (TyFun (TyCon "CArm") (TyCon "Bool")))
+(DFunDef false "carmOwnsBody" ((PCon "CArm" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "carmOwnsBody" ((PCon "CArmAlt" PWild PWild PWild)) (EVar "False"))
+(DTypeSig false "rebaseAlt" (TyFun (TyCon "Int") (TyFun (TyCon "CArm") (TyCon "CArm"))))
+(DFunDef false "rebaseAlt" ((PVar "dropped") (PCon "CArmAlt" (PVar "pat") (PVar "guards") (PVar "owner"))) (EApp (EApp (EApp (EVar "CArmAlt") (EVar "pat")) (EVar "guards")) (EBinOp "-" (EVar "owner") (EVar "dropped"))))
+(DFunDef false "rebaseAlt" (PWild (PAs "arm" (PCon "CArm" PWild PWild PWild))) (EVar "arm"))
+(DTypeSig false "overScrutinee" (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr"))))
+(DFunDef false "overScrutinee" ((PCon "CTuple" (PVar "es")) (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "es")) (ELit (LInt 0))) (EListLit)) (EVar "use")))
+(DFunDef false "overScrutinee" ((PVar "scrut") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EListLit (EVar "scrut"))) (ELit (LInt 0))) (EListLit)) (ELam ((PVar "known")) (EMatch (EVar "known") (arm (PCon "CTuple" (PList (PVar "only"))) () (EApp (EVar "use") (EVar "only"))) (arm (PVar "other") () (EApp (EVar "use") (EVar "other")))))))
+(DTypeSig false "overParts" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr"))))))
+(DFunDef false "overParts" ((PList) PWild (PVar "done") (PVar "use")) (EApp (EVar "use") (EApp (EVar "CTuple") (EApp (EVar "reverseL") (EVar "done")))))
+(DFunDef false "overParts" ((PCons (PAs "e" (PCon "CVar" PWild PWild)) (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "e") (EVar "done"))) (EVar "use")))
+(DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))

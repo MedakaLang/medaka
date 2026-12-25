@@ -330,7 +330,7 @@ tests' sake.
 ## Running many files
 
 `medaka test` takes a file, a directory, or nothing. A directory runs every
-`.mdk` file under it. With no argument, it finds the project the current
+`.mdk` file under it, short of any other project inside this one. With no argument, it finds the project the current
 directory belongs to and runs all of it:
 
 ```

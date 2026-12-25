@@ -1,0 +1,50 @@
+-- The row of a callback a module-level `Ref` holds is the least one every store
+-- fits: pure for `count`, `<Stdout>` for `hook`, `<Stderr, Stdout>` for `pair`.
+-- A function that runs the callback is checked against that row, whether it is
+-- written before the stores or after them.
+count = Ref None
+
+hook = Ref None
+
+pair = (Ref None, 0)
+
+setCount : (Unit -> Int) -> Unit
+setCount f = count := Some f
+
+readCount : Unit -> Int
+readCount _ = match !count
+  Some f => f ()
+  None => 0
+
+fire : Unit -> <Stdout> Unit
+fire _ = match !hook
+  Some f => f ()
+  None => println "unset"
+
+fireUnsigned _ = match !(fst pair)
+  Some f => f ()
+  None => println "unset"
+
+interface Hooked a where
+  onStart : a -> Unit
+  start : a -> <Stdout> Unit
+
+impl Hooked Int where
+  onStart n = hook := Some (_ => println (n + 1))
+  start _ = fire ()
+
+storeBoth loud =
+  if loud then
+    fst pair := Some (_ => ePutStrLn "loud")
+  else
+    fst pair := Some (_ => println "quiet")
+
+main =
+  setCount (_ => 3)
+  println (readCount ())
+  fire ()
+  onStart 4
+  start 4
+  fireUnsigned ()
+  storeBoth False
+  fireUnsigned ()
