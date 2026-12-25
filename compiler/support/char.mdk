@@ -4,6 +4,7 @@
 -- being re-implemented per file.
 
 import string.{split}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
 export
 isSp : Char -> Bool
@@ -116,6 +117,74 @@ startsIdent : String -> Bool
 startsIdent s =
   let cs = stringToChars (stringSlice 0 1 s)
   arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
+
+-- Words to look for in many texts, each made of identifier characters alone.  [wsMarks]
+-- has a byte set for the mark of each word (`wordMark`), so a reader looks up only the
+-- words of a text that may be one of them.
+export data WordSet = WordSet { wsNames : OrdMap Unit, wsMarks : ByteBlock }
+
+export
+wordSetOf : List String -> WordSet
+wordSetOf words =
+  let marks = byteBlockMake wordMarks
+  each (w => byteBlockSetUnsafe (wordMark w) 1 marks) words
+  WordSet { wsNames = omFromNames words omEmpty, wsMarks = marks }
+
+wordMarks : Int
+wordMarks = 4096
+
+wordMark : String -> Int
+wordMark w =
+  let bytes = byteBlockFromString w
+  let n = byteBlockLength bytes
+  let go i mark =
+    if i >= n then
+      mark
+    else
+      go (i + 1) (markStep mark (byteBlockGetUnsafe i bytes))
+  go 0 0
+
+markStep : Int -> Int -> Int
+markStep mark b = (mark * 33 + b) % wordMarks
+
+-- Whether `containsWord` finds any word of [words] in [text], in one pass over the text
+-- whatever the number of words.
+--
+-- > containsAnyWord (wordSetOf ["len", "far"]) "x = length + far_off"
+-- False
+-- > containsAnyWord (wordSetOf ["len", "far"]) "x = (far)"
+-- True
+-- > containsAnyWord (wordSetOf ["len", "x'"]) "élen"
+-- True
+-- > containsAnyWord (wordSetOf []) "len"
+-- False
+export
+containsAnyWord : WordSet -> String -> Bool
+containsAnyWord words text = go 0 0 0
+  where
+    bytes = byteBlockFromString text
+    n = byteBlockLength bytes
+    -- The identifier characters before [i] begin at [start] and have the mark [mark].
+    go i start mark
+      | i >= n = found start i mark
+      | isIdentByte (byteBlockGetUnsafe i bytes) =
+        go (i + 1) start (markStep mark (byteBlockGetUnsafe i bytes))
+      | found start i mark = True
+      | otherwise = go (i + 1) (i + 1) 0
+    found start end mark =
+      start < end
+        && byteBlockGetUnsafe mark words.wsMarks == 1
+        && omHasKey (stringSliceBytes start end text) words.wsNames
+
+-- `isIdentChar` of the character whose UTF-8 encoding is the byte [b]: no byte of a
+-- longer encoding is below 128.
+isIdentByte : Int -> Bool
+isIdentByte b =
+  b >= 97 && b <= 122
+    || b >= 65 && b <= 90
+    || b >= 48 && b <= 57
+    || b == 95
+    || b == 39
 
 -- Written raw, the character cannot be seen in source, moves the text around
 -- it, ends the line, or reads as damage to the file: a control (C0, DEL, C1),

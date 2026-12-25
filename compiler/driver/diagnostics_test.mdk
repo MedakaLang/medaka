@@ -2608,3 +2608,39 @@ test "an unknown interface's suggestion is help and an edit of the name" =
         ((Fix (Loc _ sl sc el ec) new) => ((sl, sc, el, ec), new))
         (snd (resErrorHelpFix unknown))),
   ]
+
+-- Sixteen names or more are sought by one walk over the text's words (`spellsOneOf`).
+test "many unbound names find the modules that spell one of them as a word" = withScratchDir
+  (dir => match writeLenStdlib dir "many"
+    Err e => fail e
+    Ok _ =>
+      let absent = map (i => "gone\{intToString i}") [1..=20]
+      let found = stdlibExportsReader dir (absent ++ ["len", "+++"])
+      expectEqual
+        ([("measure", ["len"])], True, False)
+        (
+          found,
+          isSome (omLookup "\{dir}/measure" !stdlibExportsRef),
+          isSome (omLookup "\{dir}/longer" !stdlibExportsRef),
+        ))
+
+-- `shown` closes while the element types of all three cells are open, and `fill`
+-- grounds them afterwards.  `plain` is a group with no goal between the two.
+test "a goal on a cell a later group grounds waits for it, whatever cells stand between" =
+  expectDiags
+    ""
+    0
+    """
+used = Ref []
+other = Ref []
+last = Ref []
+shown : Unit -> String
+shown _ = debug !used
+plain = 'x'
+fill : Unit -> Unit
+fill _ =
+  used := [1]
+  other := ['c']
+  last := [True]
+main = println (shown ())
+"""

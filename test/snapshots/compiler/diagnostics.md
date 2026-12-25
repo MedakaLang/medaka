@@ -1,5 +1,5 @@
 # META
-source_lines=4226
+source_lines=4240
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -99,7 +99,7 @@ import frontend.visibility.{
   useModuleIds,
 }
 import list.{last, partition}
-import support.char.{isIdentChar, containsWord}
+import support.char.{isIdentChar, containsAnyWord, containsWord, wordSetOf}
 import support.display_text.{displaySource, displayText}
 import string.{split}
 import support.ordmap.{
@@ -317,17 +317,29 @@ sourcesMentioning : String ->
   List String ->
   <IO> List (String, String)
 sourcesMentioning _ _ [] = []
-sourcesMentioning root ids names = flatMap (sourceMentioning root names) ids
+sourcesMentioning root ids names =
+  flatMap (sourceMentioning root names (spellsOneOf names)) ids
 
-sourceMentioning : String -> List String -> String -> <IO> List (String, String)
-sourceMentioning root names mid = match moduleFileOf [] [root] mid
+-- Whether a text spells one of [names].  A search for one name costs far less than a walk
+-- over the text's words, which costs the same for any number of them.
+spellsOneOf : List String -> String -> Bool
+spellsOneOf names =
+  if listLen names < 16 then
+    src => any (n => spellsName n src) names
+  else
+    let (words, others) = partition isWord names
+    let sought = wordSetOf words
+    src => containsAnyWord sought src || any (n => spellsName n src) others
+
+sourceMentioning : String ->
+  List String ->
+  (String -> Bool) ->
+  String ->
+  <IO> List (String, String)
+sourceMentioning root names spelled mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
-    Ok src =>
-      if contains mid names || any (n => spellsName n src) names then
-        [(mid, src)]
-      else
-        []
+    Ok src => if contains mid names || spelled src then [(mid, src)] else []
     Err _ => []
 
 -- Whether `src` can hold a declaration of `n`.  The substring search answers
@@ -335,8 +347,10 @@ sourceMentioning root names mid = match moduleFileOf [] [root] mid
 -- one identifier (an operator) has no word boundary to look for.
 spellsName : String -> String -> Bool
 spellsName n src =
-  isSome (stringIndexOf n src)
-    && (not (all isIdentChar (stringToChars n)) || containsWord n src)
+  isSome (stringIndexOf n src) && (not (isWord n) || containsWord n src)
+
+isWord : String -> Bool
+isWord n = all isIdentChar (stringToChars n)
 
 -- (module id, which of `names` it exports) for each module source given, with
 -- modules that export none of them, or fail to parse, left out.  A module whose
@@ -4244,7 +4258,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsWord" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsAnyWord" false) (mem "containsWord" false) (mem "wordSetOf" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displaySource" false) (mem "displayText" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
@@ -4288,11 +4302,15 @@ withModulesHelp _ _ d = d
 (DFunDef false "keptExports" ((PVar "key") (PVar "src")) (EBlock (DoLet false true (PVar "parse") (ELam (PWild) (EBlock (DoLet false false (PVar "exported") (EApp (EVar "moduleExports") (EVar "src"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "stdlibExportsRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "src") (EVar "exported"))) (EUnOp "!" (EVar "stdlibExportsRef"))))) (DoExpr (EVar "exported"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "stdlibExportsRef"))) (arm (PCon "Some" (PTuple (PVar "parsed") (PVar "exported"))) () (EIf (EBinOp "==" (EVar "parsed") (EVar "src")) (EVar "exported") (EApp (EVar "parse") (ELit LUnit)))) (arm (PCon "None") () (EApp (EVar "parse") (ELit LUnit)))))))
 (DTypeSig true "sourcesMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "sourcesMentioning" (PWild PWild (PList)) (EListLit))
-(DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names"))) (EVar "ids")))
-(DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "names"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names")) (EApp (EVar "spellsOneOf") (EVar "names")))) (EVar "ids")))
+(DTypeSig false "spellsOneOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "spellsOneOf" ((PVar "names")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "names")) (ELit (LInt 16))) (ELam ((PVar "src")) (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "names"))) (EBlock (DoLet false false (PTuple (PVar "words") (PVar "others")) (EApp (EApp (EVar "partition") (EVar "isWord")) (EVar "names"))) (DoLet false false (PVar "sought") (EApp (EVar "wordSetOf") (EVar "words"))) (DoExpr (ELam ((PVar "src")) (EBinOp "||" (EApp (EApp (EVar "containsAnyWord") (EVar "sought")) (EVar "src")) (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "others"))))))))
+(DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "spelled") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EVar "spelled") (EVar "src"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
 (DTypeSig false "spellsName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "spellsName" ((PVar "n") (PVar "src")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "all") (EVar "isIdentChar")) (EApp (EVar "stringToChars") (EVar "n")))) (EApp (EApp (EVar "containsWord") (EVar "n")) (EVar "src")))))
+(DFunDef false "spellsName" ((PVar "n") (PVar "src")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isWord") (EVar "n"))) (EApp (EApp (EVar "containsWord") (EVar "n")) (EVar "src")))))
+(DTypeSig false "isWord" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isWord" ((PVar "n")) (EApp (EApp (EVar "all") (EVar "isIdentChar")) (EApp (EVar "stringToChars") (EVar "n"))))
 (DTypeSig true "exportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "exportsAmong" ((PVar "names") (PVar "srcs")) (EApp (EApp (EVar "flatMap") (EApp (EVar "moduleExportsAmong") (EVar "names"))) (EVar "srcs")))
 (DTypeSig false "moduleExportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -4979,7 +4997,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsWord" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsAnyWord" false) (mem "containsWord" false) (mem "wordSetOf" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displaySource" false) (mem "displayText" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
@@ -5023,11 +5041,15 @@ withModulesHelp _ _ d = d
 (DFunDef false "keptExports" ((PVar "key") (PVar "src")) (EBlock (DoLet false true (PVar "parse") (ELam (PWild) (EBlock (DoLet false false (PVar "exported") (EApp (EVar "moduleExports") (EVar "src"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "stdlibExportsRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "src") (EVar "exported"))) (EUnOp "!" (EVar "stdlibExportsRef"))))) (DoExpr (EVar "exported"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "stdlibExportsRef"))) (arm (PCon "Some" (PTuple (PVar "parsed") (PVar "exported"))) () (EIf (EBinOp "==" (EVar "parsed") (EVar "src")) (EVar "exported") (EApp (EVar "parse") (ELit LUnit)))) (arm (PCon "None") () (EApp (EVar "parse") (ELit LUnit)))))))
 (DTypeSig true "sourcesMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "sourcesMentioning" (PWild PWild (PList)) (EListLit))
-(DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names"))) (EVar "ids")))
-(DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "names"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DFunDef false "sourcesMentioning" ((PVar "root") (PVar "ids") (PVar "names")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "sourceMentioning") (EVar "root")) (EVar "names")) (EApp (EVar "spellsOneOf") (EVar "names")))) (EVar "ids")))
+(DTypeSig false "spellsOneOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "spellsOneOf" ((PVar "names")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "names")) (ELit (LInt 16))) (ELam ((PVar "src")) (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "names"))) (EBlock (DoLet false false (PTuple (PVar "words") (PVar "others")) (EApp (EApp (EVar "partition") (EVar "isWord")) (EVar "names"))) (DoLet false false (PVar "sought") (EApp (EVar "wordSetOf") (EVar "words"))) (DoExpr (ELam ((PVar "src")) (EBinOp "||" (EApp (EApp (EVar "containsAnyWord") (EVar "sought")) (EVar "src")) (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "others"))))))))
+(DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "spelled") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EVar "spelled") (EVar "src"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
 (DTypeSig false "spellsName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "spellsName" ((PVar "n") (PVar "src")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EVar "isIdentChar")) (EApp (EVar "stringToChars") (EVar "n")))) (EApp (EApp (EVar "containsWord") (EVar "n")) (EVar "src")))))
+(DFunDef false "spellsName" ((PVar "n") (PVar "src")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isWord") (EVar "n"))) (EApp (EApp (EVar "containsWord") (EVar "n")) (EVar "src")))))
+(DTypeSig false "isWord" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isWord" ((PVar "n")) (EApp (EApp (EDictApp "all") (EVar "isIdentChar")) (EApp (EVar "stringToChars") (EVar "n"))))
 (DTypeSig true "exportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "exportsAmong" ((PVar "names") (PVar "srcs")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "moduleExportsAmong") (EVar "names"))) (EVar "srcs")))
 (DTypeSig false "moduleExportsAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
