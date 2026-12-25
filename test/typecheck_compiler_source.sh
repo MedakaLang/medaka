@@ -313,6 +313,9 @@ compiler/tools/prop_runner_test.mdk"
 # sentinel as tag 0 and reads that tag back, so it reproduces an origin the encoded tree
 # already held; its third line is the placeholder of a refused read, which fails the
 # whole decode. Its sibling test builds the node as a round-trip input.
+# `types/effect_rows.mdk` words the sentinel for a reader (`originPhrase`), and
+# `types/tc_decls_types.mdk` passes `writtenTermProblems` a label that stands for "the
+# qualifier" of a type, which no module declares; the label is read for its wording only.
 originun_allowed="compiler/backend/bc_emit_pattern_test.mdk
 compiler/backend/package_identity_sexp_test.mdk
 compiler/backend/wasm_fn_values_test.mdk
@@ -342,11 +345,12 @@ compiler/tools/native_props_test.mdk
 compiler/tools/prop_plan.mdk
 compiler/tools/prop_runner_test.mdk
 compiler/types/capability_manifest.mdk
+compiler/types/effect_rows.mdk
 compiler/types/interface_sexp.mdk
 compiler/types/prelude_elab_test.mdk
 compiler/types/route_key.mdk
 compiler/types/scopes_test.mdk
-compiler/types/tc_diag_text.mdk
+compiler/types/tc_decls_types.mdk
 compiler/types/tc_dispatch_evidence.mdk
 compiler/types/tc_env.mdk
 compiler/types/tc_env_test.mdk
