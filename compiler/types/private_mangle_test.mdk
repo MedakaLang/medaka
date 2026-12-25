@@ -630,7 +630,7 @@ test "mangleCtorCollisions returns a collision-free program unchanged" =
 test "mangleCtorCollisions renames only ctors declared by two units" = expectAll
   [
     expectEqual
-      ["m616d6f64__Wid", "Gad"]
+      ["$m616d6f64__Wid", "Gad"]
       (ctorNames
         (declsOf
           "amod"
@@ -643,7 +643,7 @@ test "mangleCtorCollisions renames only ctors declared by two units" = expectAll
                 ("bmod", "public export data Other = Wid\n"),
               ]))))),
     expectEqual
-      ["m626d6f64__Wid"]
+      ["$m626d6f64__Wid"]
       (ctorNames
         (declsOf
           "bmod"
@@ -666,7 +666,7 @@ test "mangleCtorCollisions renames a newtype ctor beside another unit's data cto
   ]
   let renamed = snd (mangleCtorCollisions [] [] units)
   expectEqual
-    (["Wid", "Gad"], ["m626d6f64__Wid"])
+    (["Wid", "Gad"], ["$m626d6f64__Wid"])
     (ctorNames (declsOf "amod" renamed), newtypeCtors (declsOf "bmod" renamed))
 
 newtypeCtors : List Decl -> List String
@@ -677,7 +677,7 @@ newtypeCtors = flatMap (d => match d
 test "mangleCtorCollisions renames a user Pass and keeps the test module's" = expectAll
   [
     expectEqual
-      ["m626d6f64__Pass"]
+      ["$m626d6f64__Pass"]
       (ctorNames
         (declsOf
           "bmod"
@@ -703,7 +703,7 @@ test "mangleCtorCollisions renames a user Pass and keeps the test module's" = ex
                 ("bmod", "public export data B = Pass | Fail\n"),
               ]))))),
     expectEqual
-      ["m626d6f64__Pass", "m626d6f64__Fail"]
+      ["$m626d6f64__Pass", "$m626d6f64__Fail"]
       (ctorNames
         (declsOf
           "bmod"
@@ -857,7 +857,7 @@ test "qualified globals cannot be captured by local binders" =
           """, "13"),
       ])
 
-test "a local spelled like a symbol, or `panic`, is told apart from the program's" =
+test "a local spelled like a symbol or a runtime extern is told apart from the program's" =
   let decls =
     declsOf
       "app"
@@ -867,14 +867,16 @@ test "a local spelled like a symbol, or `panic`, is told apart from the program'
           """
     f m636f7265__arrayIndexAt = m636f7265__arrayIndexAt
     g panic = panic
-    h panicAt = panicAt
+    h stringSliceBytes = stringSliceBytes
+    k plain = plain
     """,
         ),
       ])
   expectAll [
     expectEqual (Some "m636f7265__arrayIndexAt$pm") (paramOf "f" decls),
     expectEqual (Some "panic$pm") (paramOf "g" decls),
-    expectEqual (Some "panicAt") (paramOf "h" decls),
+    expectEqual (Some "stringSliceBytes$pm") (paramOf "h" decls),
+    expectEqual (Some "plain") (paramOf "k" decls),
   ]
 
 -- The one variable [name]'s parameter list binds, where its body reads it too.

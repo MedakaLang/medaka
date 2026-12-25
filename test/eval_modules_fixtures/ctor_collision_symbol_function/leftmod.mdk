@@ -1,0 +1,17 @@
+-- `Tag` is declared by two modules, so the evaluator tells this one's apart by its
+-- symbol; `m6c6566746d6f64__Tag`, spelled like that symbol, stays an own function.
+data Tag = Tag Int
+
+m6c6566746d6f64__Tag : Int -> Tag
+m6c6566746d6f64__Tag n = Tag (n * 10)
+
+export
+direct : Int -> Int
+direct n = tagValue (Tag n)
+
+export
+scaled : Int -> Int
+scaled n = tagValue (m6c6566746d6f64__Tag n)
+
+tagValue : Tag -> Int
+tagValue (Tag n) = n

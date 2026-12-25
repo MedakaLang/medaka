@@ -1,0 +1,5 @@
+import lib.*
+
+export
+wildcard : Int
+wildcard = isEmpty (5 : Int)

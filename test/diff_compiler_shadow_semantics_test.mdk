@@ -1475,6 +1475,14 @@ table = [
     "x46_binders_named_panic/main.mdk"
     "L2: a parameter or local `panic` and an own `panicAt` are called as themselves: 4, 8 and 3 + 10"
     "4\n8\n13\n",
+  accepts
+    "x47_ctor_spelled_as_abstract_type/main.mdk"
+    "NS6: `P.Box` is the exported constructor `Box` of `Parcel` beside the abstract type `Box`, and `H.Crate` the one `hub` carries beside its own abstract `Crate`: 1, 2, 3 and 4"
+    "1\n2\n3\n4\n",
+  accepts
+    "x48_explicit_core_method_over_wildcard/main.mdk"
+    "L2, L3: `import core.{isEmpty}` answers over `import lib.*`, applied and as a value, and `lib.*` alone answers over the prelude: 5 + 1000"
+    "False\n[True, False]\n1005\n",
   Row {
     entry = "w1_where_split_values.mdk",
     label =
