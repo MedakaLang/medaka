@@ -10,7 +10,9 @@
 
 import backend.llvm_emit_test_support_test.{llOf, funcBlock}
 import backend.wasm_emit_test_support_test.{linesWith}
-import test.{expectAll, labelFail, expectEqual}
+import support.opcount.{opSnap, setOpCounting}
+import support.util.{joinWith}
+import test.{expectAll, labelFail, expectEqual, expectTrue}
 
 -- the shared body's distinctive constant 7777777, as the tagged word the
 -- emitter writes
@@ -99,3 +101,27 @@ test "control: ten separate arms emit the body ten times" =
       "value position (walkV)"
       (expectEqual 10 (linesWith bodyConst (funcBlock "walkV" ll))),
   ]
+
+-- ── the roster a switch asks for ──────────────────────────────────────────
+
+-- A type of [n] constructors and one two-arm match on each of them.
+manySwitches : Int -> String
+manySwitches n =
+  let ctors = joinWith " | " (map (i => "K\{i} Int") [1..=n])
+  let reader i = "g\{i} t = match t\n  K\{i} x => x\n  _ => 0\n"
+  "data K = \{ctors}\n\{stringConcat (map reader [1..=n])}main = g1 (K1 1)\n"
+
+-- The scan steps an emission takes (`support.opcount`).
+scanSteps : String -> Int
+scanSteps src =
+  setOpCounting True
+  let before = opSnap ()
+  let emitted = stringLength (llOf src)
+  let steps = opSnap () - before
+  setOpCounting False
+  if emitted > 0 then steps else 0
+
+test "a switch on one constructor scans no list of its type's constructors" =
+  let small = scanSteps (manySwitches 40)
+  let large = scanSteps (manySwitches 160)
+  expectTrue (large <= small * 6 + 1000)
