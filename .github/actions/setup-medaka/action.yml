@@ -141,6 +141,13 @@ runs:
             sleep 1
             waited=$((waited + 1))
           done
+          # A read still running after two minutes is stopped: it holds the lock
+          # the read below needs.
+          if kill -0 "$pid" 2>/dev/null; then
+            sudo pkill -P "$pid" || true
+            kill "$pid" 2>/dev/null || true
+            echo "::warning::The package index read begun beside the checkout was stopped after ${waited}s."
+          fi
           cat "$beside.log" 2>/dev/null || true
           if [ "$(cat "$beside.rc" 2>/dev/null || true)" = 0 ]; then
             read_here=false

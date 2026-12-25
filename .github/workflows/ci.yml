@@ -881,10 +881,12 @@ jobs:
           # name, so it is compiled for the one emit it runs.
           EMITTER_OPT: -O0
         run: |
+          # A seed that cannot do its job is a HARD failure. The script exits
+          # nonzero for that and `tee` would hide it, so its own status is read, and
+          # its last line too.
           sh test/bootstrap_from_seed.sh 2>&1 | tee /tmp/seed.log
-          # A seed that cannot do its job is a HARD failure — the script exits
-          # nonzero for that, and `set -e`-less `tee` would hide it, so check.
-          if ! grep -q 'BOOTSTRAP-FROM-SEED PASS' /tmp/seed.log; then
+          rc="${PIPESTATUS[0]}"
+          if [ "$rc" -ne 0 ] || ! grep -q 'BOOTSTRAP-FROM-SEED PASS' /tmp/seed.log; then
             echo "::error::The seed can no longer build a working emitter. Re-mint: sh test/refresh_seed.sh"
             exit 1
           fi
