@@ -17,7 +17,6 @@ import test.{
   expectSatisfies,
   Expectation,
   expectAll,
-  expectAtLeast,
   expectEach,
   expectEqual,
   expectFalse,
@@ -44,11 +43,10 @@ import frontend.ast.{
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
-import ir.sexp.{exprSexp, patSexp}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_grants.{clausesOf}
-import types.tc_env.{addCtor, envFor, funDefs}
+import types.tc_env.{addCtor, declTopFnNames, envFor, funDefs}
 import types.tc_groups.{
   allEVars,
   checkAnnotTooGeneral,
@@ -95,7 +93,7 @@ import support.ordmap.{omEmpty, omKeys, omLookup}
 import map as IdMap
 import support.util.{contains, listLen}
 import list.{findIndex, range, reverse, sort, zip}
-import string.{join, split}
+import string.{split}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -1014,9 +1012,10 @@ impl Q (List a) requires T a where
 """
       2)
 
-clauseText : (List Pat, Expr) -> String
-clauseText (pats, body) =
-  join " = " [join " " (map patSexp pats), exprSexp body]
+-- A clause told by its one variable pattern.
+clauseKey : (List Pat, Expr) -> String
+clauseKey ([PVar x _ _], _) = x
+clauseKey _ = "other"
 
 -- Declarations that give `f` clauses in every shape `funDefs` reads: plain, under
 -- an attribute, and in a `let` group, alone and beside another binding.
@@ -1043,18 +1042,35 @@ f k = k
       ],
     ]
 
-test "a name's clauses are the ones funDefs lists for it, in order" =
-  let listed name =
-    map (snd >> clauseText) (filter (d => fst d == name) (funDefs clauseDecls))
-  expectAll [
-    expectAtLeast 6 (listLen (listed "f")),
-    expectEach
-      (map
-        (name => (
-          name,
-          expectEqual
-            (listed name)
-            (map clauseText (clausesNamed name clauseDecls)),
-        ))
-        ["f", "g", "h", "k"]),
+test "the function clauses of a module are read in declaration order, through attributes and let groups" = expectEach
+  [
+    (
+      "every clause",
+      expectEqual
+        ["f:other", "g:x", "f:n", "f:m", "h:a", "f:k", "h:b", "f:c", "f:d"]
+        (map
+          ((name, clause) => "\{name}:\{clauseKey clause}")
+          (funDefs clauseDecls)),
+    ),
+    (
+      "the names",
+      expectEqual
+        ["f", "g", "f", "f", "h", "f", "h", "f", "f"]
+        (declTopFnNames clauseDecls),
+    ),
+    (
+      "one name's clauses",
+      expectEqual
+        ["other", "n", "m", "k", "c", "d"]
+        (map clauseKey (clausesNamed "f" clauseDecls)),
+    ),
+    (
+      "a name of a let group",
+      expectEqual ["a", "b"] (map clauseKey (clausesNamed "h" clauseDecls)),
+    ),
+    (
+      "a name with no clause",
+      expectEqual [] (map clauseKey (clausesNamed "k" clauseDecls)),
+    ),
+    ("no declaration", expectEqual [] (declTopFnNames [])),
   ]

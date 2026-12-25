@@ -468,10 +468,19 @@ filterAfterNl : (a -> Token) -> a -> List a -> List a
 -- lint-disable-next-line rule-match-on-param
 filterAfterNl tokenOf x rest = match rest
   [] => [x]
-  y :: tail => match tokenOf y
-    TElse => y :: filterWith tokenOf tail
-    TThen => y :: filterWith tokenOf tail
-    _ => x :: filterWith tokenOf rest
+  y :: tail =>
+    if joinsLineAbove (tokenOf y) then
+      y :: filterWith tokenOf tail
+    else
+      x :: filterWith tokenOf rest
+
+-- Whether a line that starts with [t] continues the one above it, so that the
+-- newline before it is dropped: `then` and `else`.
+export
+joinsLineAbove : Token -> Bool
+joinsLineAbove TElse = True
+joinsLineAbove TThen = True
+joinsLineAbove _ = False
 
 -- An extern's `bind` clauses, one per line indented under its signature:
 --
@@ -546,13 +555,11 @@ applyLayoutStarts raw =
 
 export
 applyLayoutRanges : List RawTok -> List (Token, Int, Int)
-applyLayoutRanges raw =
-  filterWith
-    ((t, _, _) => t)
-    (layoutWith
-      (t s e => (t, s, e))
-      (externClauseBreaks raw)
-      [0]
-      []
-      TNewline
-      False)
+applyLayoutRanges raw = filterWith ((t, _, _) => t) (layoutRangesUnjoined raw)
+
+-- `applyLayoutRanges` with the newlines `joinsLineAbove` drops still in place,
+-- for a reader that drops them as it walks the list.
+export
+layoutRangesUnjoined : List RawTok -> List (Token, Int, Int)
+layoutRangesUnjoined raw =
+  layoutWith (t s e => (t, s, e)) (externClauseBreaks raw) [0] [] TNewline False
