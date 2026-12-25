@@ -1,5 +1,7 @@
 import test.{expectEqual, expectTrue}
-import frontend.ast.{noDeclLoc, Addr(..), Lit(..), Route(..)}
+import frontend.ast.{
+  noBinderId, noDeclLoc, Addr(..), Lit(..), Pat(..), Route(..)
+}
 import ir.constructor_facts.{ConstructorFacts, planConstructors}
 import ir.core_ir.{
   CBind(..),
@@ -14,7 +16,7 @@ import ir.core_ir.{
 }
 import ir.core_ir_sexp.{cexprSexp, cprogramToSexp, defaultSexpMode}
 import ir.core_ir_sexp_parse.{parseCProgram}
-import ir.core_opt_static.{isStaticData, markStaticData}
+import ir.core_opt_static.{isFunctionBind, isStaticData, markStaticData}
 import ir.core_opt_unfold.{inlineTrivialCalls}
 import ir.core_opt_unfold_test.{
   expectCase, expectKept, loweredWith, passCaseWith
@@ -348,3 +350,14 @@ test "a program with a marked node survives a round trip through the dump" =
   expectEqual
     (cprogramToSexp marked)
     (cprogramToSexp (parseCProgram (cprogramToSexp marked)))
+
+-- Whether a binding with one clause of the parameters [names] is a function.
+takes : List String -> Bool
+takes names =
+  let pats = map (x => PVar x noDeclLoc noBinderId) names
+  isFunctionBind (CBind "b" [CClause pats (CLit LUnit)] noDeclLoc noBinderId)
+
+test "isFunctionBind holds for a parameter that is no dictionary" =
+  expectEqual
+    [False, False, True, True]
+    (map takes [[], ["$dict0"], ["$dict0", "x"], ["x"]])

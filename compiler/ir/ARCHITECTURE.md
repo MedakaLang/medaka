@@ -16,6 +16,7 @@ AST S-expression dump (`sexp.mdk`), kept here with the Core IR dumpers.
 | `core_ir_lower.mdk` | Elaborated AST to Core IR lowering; reads the typechecker's dispatch cells out into immutable nodes | `lowerProgramWithFacts`, `lowerProgramEmitWith`, `lowerProgramEmitLinked`, `definedArityOf` |
 | `let_group.mdk` | A `where` group as nested groups of functions or of values; a value read before it is bound goes through a reference cell. The reference cycles of a group's functions | `nestLetGroup`, `byCycle` |
 | `occurrence_work.mdk` | Whether evaluating a method or constrained-function occurrence runs a body, which a pass asks before it moves or repeats one | `occurrenceWork`, `occurrenceRuns`, `isAtomicArg` |
+| `core_opt_static.mdk` | Which local values may be evaluated once for the run instead of once a call: functions, which a pass may move out, and constant data, which it marks where it stands | `isFunctionBind`, `isStaticData`, `markStaticData` |
 | `core_ir_sexp.mdk` | Structural S-expression dump of the Core IR, the frozen serialization contract | `cprogramToSexp` |
 | `core_ir_sexp_parse.mdk` | Round-trip deserializer for that format back into a `CProgram` | `parseCProgram` |
 | `core_ir_eval.mdk` | Core IR interpreter that reuses the AST evaluator's runtime, diffed against it as the equivalence oracle | `cevalModules` |

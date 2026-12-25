@@ -27,6 +27,7 @@ import ir.core_walk.{
   foldExpr,
   rewriteExpr,
 }
+import ir.core_opt_static.{isFunctionBind}
 import ir.let_group.{byCycle}
 import list.{get, reverse}
 import map.{entries}
@@ -59,8 +60,8 @@ import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- - no occurrence is under a lambda, inside the clauses of a member outside
 --   its run or inside a function of a nested group, so no outside function
 --   reaches it;
--- - it takes at least one parameter besides its own dictionaries, which stay
---   leading while the captures trail;
+-- - it is a function (`core_opt_static.isFunctionBind`); its own dictionaries
+--   stay leading while the captures trail;
 -- - its parameters and captures number at most `liftArityCap`;
 -- - at no call does a binder between the group and the call rebind a captured
 --   name, since the call passes each capture by name;
@@ -249,12 +250,12 @@ runCalls run =
 -- The clause arity of [b] and how many of its leading parameters are its own
 -- dictionaries, if its clauses share one arity and a call can name an argument.
 shapeOf : CBind -> Option Shape
-shapeOf (CBind _ clauses _ _) = do
+shapeOf (b@(CBind _ clauses _ _)) = do
   arity <- clauseArity clauses
   let ndict = match clauses
     (CClause pats _) :: _ => leadingDictParams pats
     [] => 0
-  if arity - ndict > 0 then Some (Shape arity ndict) else None
+  if isFunctionBind b then Some (Shape arity ndict) else None
 
 allShapes : List CBind -> Option (List Shape)
 allShapes run =

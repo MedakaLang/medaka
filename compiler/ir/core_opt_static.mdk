@@ -1,4 +1,22 @@
--- compiler/ir/core_opt_static.mdk — mark the immutable constant data in Core IR.
+-- compiler/ir/core_opt_static.mdk — what may be evaluated once for the whole run,
+-- and the pass that marks the constant data among it.
+--
+-- A local value may leave its function, to be evaluated once instead of once a
+-- call, only when no run of the program can tell.  That rules out an allocation
+-- with identity or state (`Ref`, an array, whatever is built of one), an
+-- effect, an expression that can trap or not end, which would then run earlier
+-- or where it never ran, and a value of a size the program text does not bound,
+-- which would live as long as the run.  An unknown call may be any of these, so
+-- nothing is judged by what it calls.  Two shapes meet the rule:
+--
+-- - a function that reads no local (`isFunctionBind`): evaluating it builds a
+--   closure without captures, and its body runs at each call as before;
+-- - constant data (`isStaticData`), which holds no call and no cell.
+--
+-- A pass that moves a binding out of its function moves functions alone.  A
+-- value stays, whatever it is: the initialisation order has no place for one a
+-- pass makes, and `markStaticData` has its constant data built once where it
+-- stands.
 --
 -- `markStaticData` wraps each maximal constant data NODE in `CStatic`.  The marker
 -- changes no meaning: every engine evaluates `CStatic e` as `e`.  It records that
@@ -25,6 +43,7 @@ import ir.core_ir.{
   CClause(..),
   CProgram(..),
   i31Bound,
+  leadingDictParams,
   unwrapStatic,
 }
 import ir.core_walk.{fieldExpr, rewriteProgramScoped}
@@ -32,6 +51,15 @@ import ir.constructor_facts.{ConstructorFacts, declaredCtorArity}
 import frontend.ast.{Lit(..), noDeclLoc}
 import list.{reverse, splitAt, takeWhile}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+
+-- Whether naming [b] runs nothing: each clause takes a parameter that is no
+-- dictionary.  A binding with none is computed where it is bound, and one of
+-- dictionaries alone at each occurrence (`occurrence_work`).
+export
+isFunctionBind : CBind -> Bool
+isFunctionBind (CBind _ clauses _ _) =
+  not (isEmpty clauses)
+    && all ((CClause pats _) => leadingDictParams pats < length pats) clauses
 
 -- Wrap every maximal constant data node of the program in `CStatic`.  A list
 -- literal with a non-constant element keeps that prefix and gives its constant
