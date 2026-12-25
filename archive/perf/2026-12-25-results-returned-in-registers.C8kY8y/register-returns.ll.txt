@@ -1,0 +1,62 @@
+declare ptr @mdk_alloc(i64)
+declare i64 @opaque(i64)
+
+define internal tailcc { i64, i64 } @find_w(i64 %k, i64 %m) noinline {
+entry:
+  %z = icmp eq i64 %m, 1
+  br i1 %z, label %none, label %node
+none:
+  ret { i64, i64 } { i64 1, i64 undef }
+node:
+  %p = inttoptr i64 %m to ptr
+  %kp = getelementptr i64, ptr %p, i64 1
+  %key = load i64, ptr %kp
+  %hit = icmp eq i64 %key, %k
+  br i1 %hit, label %some, label %next
+some:
+  %vp = getelementptr i64, ptr %p, i64 2
+  %v = load i64, ptr %vp
+  %r0 = insertvalue { i64, i64 } { i64 0, i64 undef }, i64 %v, 1
+  ret { i64, i64 } %r0
+next:
+  %np = getelementptr i64, ptr %p, i64 3
+  %n = load i64, ptr %np
+  %t = musttail call tailcc { i64, i64 } @find_w(i64 %k, i64 %n)
+  ret { i64, i64 } %t
+}
+
+define internal tailcc { i64, i64, i64 } @triple_w(i64 %a) noinline {
+entry:
+  %x = call i64 @opaque(i64 %a)
+  %r0 = insertvalue { i64, i64, i64 } undef, i64 %a, 0
+  %r1 = insertvalue { i64, i64, i64 } %r0, i64 %x, 1
+  %r2 = insertvalue { i64, i64, i64 } %r1, i64 7, 2
+  ret { i64, i64, i64 } %r2
+}
+
+define internal tailcc { i64, i64, i64, i64 } @quad_w(i64 %a) noinline {
+entry:
+  %x = call i64 @opaque(i64 %a)
+  %r0 = insertvalue { i64, i64, i64, i64 } undef, i64 %a, 0
+  %r1 = insertvalue { i64, i64, i64, i64 } %r0, i64 %x, 1
+  %r2 = insertvalue { i64, i64, i64, i64 } %r1, i64 7, 2
+  %r3 = insertvalue { i64, i64, i64, i64 } %r2, i64 9, 3
+  ret { i64, i64, i64, i64 } %r3
+}
+
+define i64 @use(i64 %k, i64 %m) {
+entry:
+  %r = call tailcc { i64, i64 } @find_w(i64 %k, i64 %m)
+  %tag = extractvalue { i64, i64 } %r, 0
+  %isnone = icmp eq i64 %tag, 1
+  br i1 %isnone, label %n, label %s
+n:
+  ret i64 0
+s:
+  %v = extractvalue { i64, i64 } %r, 1
+  %t = call tailcc { i64, i64, i64 } @triple_w(i64 %v)
+  %t1 = extractvalue { i64, i64, i64 } %t, 1
+  %q = call tailcc { i64, i64, i64, i64 } @quad_w(i64 %t1)
+  %q3 = extractvalue { i64, i64, i64, i64 } %q, 3
+  ret i64 %q3
+}

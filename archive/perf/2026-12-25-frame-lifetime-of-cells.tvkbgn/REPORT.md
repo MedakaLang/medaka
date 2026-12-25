@@ -55,9 +55,12 @@ Four things follow.
    on `check` before the correction: list cells 11.7% of all cells, other
    constructors 8.7%, `Some` 6.2%, tuples 4.9%, closures 2.9%, strings 2.6%.
    A promise on a parameter does not reach these. `Some` and tuples have a
-   fixed size and could come back in registers; that group (11% on `check`,
-   8% on the emitter) is about as large as everything stack allocation could
-   take.
+   fixed size and could come back in registers. "One frame up" overstates
+   that: it includes a cell handed to a tail call. The
+   [report on returned results](../2026-12-25-results-returned-in-registers.C8kY8y/REPORT.md)
+   counts the cells a receiver drops on the spot: 8.2% of an optimised
+   build's cells on `check` and 5.7% on the emitter under a rule a compiler
+   can check.
 
 ## Method and controls
 

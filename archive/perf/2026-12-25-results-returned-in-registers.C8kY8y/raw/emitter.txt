@@ -1,0 +1,140 @@
+cells the IR writes 737126156; an optimised build allocates 688633920
+ordinary returns 1879560743: of no cell  68.2%
+returned cells whose death level and return count disagree: 0
+
+Returns of a cell, by kind: built by the returning activation / passed up from a callee / held from elsewhere
+  atomic          27476988      530796    30384611   fresh  47.1% of this kind's returns
+  ref                44800       29977      354833   fresh  10.4% of this kind's returns
+  tuple           21400004      213496    11310074   fresh  65.0% of this kind's returns
+  pap              3463218           0           0   fresh 100.0% of this kind's returns
+  closure           708152      118201       24710   fresh  83.2% of this kind's returns
+  array              27212           0     4313628   fresh   0.6% of this kind's returns
+  cons            50521055     5143027    33722273   fresh  56.5% of this kind's returns
+  some            44407378     1987005     2102661   fresh  91.6% of this kind's returns
+  ok_err           2860152      447662       42371   fresh  85.4% of this kind's returns
+  constructor    201382478     6433811   149147112   fresh  56.4% of this kind's returns
+
+Returned cells at their death, share of all cells the IR writes.
+Small cells (at most 32 bytes) by class; then self by number of returns; then large cells, self.
+  kind            self   below    held    gone |  self: 1 return  2  3+ | large self
+  atomic         0.6%    0.0%    0.0%    0.5% |    0.5%    0.0%    0.0% |   1.2%
+  ref            0.0%    0.0%    0.0%    0.0% |    0.0%    0.0%    0.0% |   0.0%
+  tuple          1.9%    0.3%    0.0%    0.6% |    1.9%    0.0%    0.0% |   0.0%
+  pap            0.0%    0.0%    0.0%    0.0% |    0.0%    0.0%    0.0% |   0.5%
+  closure        0.0%    0.0%    0.0%    0.0% |    0.0%    0.0%    0.0% |   0.0%
+  array          0.0%    0.0%    0.0%    0.0% |    0.0%    0.0%    0.0% |   0.0%
+  cons           1.1%    1.5%    0.0%    3.7% |    1.0%    0.0%    0.0% |   0.0%
+  some           3.8%    0.7%    0.0%    1.5% |    3.6%    0.1%    0.0% |   0.0%
+  ok_err         0.4%    0.0%    0.0%    0.0% |    0.3%    0.1%    0.0% |   0.0%
+  constructor    2.1%    0.5%    0.1%    4.8% |    1.6%    0.4%    0.2% |   0.3%
+  all            9.9%    3.0%    0.2%   11.1%
+
+Self cells (small) by what the building function returns over the whole run:
+  always: every return of a cell was of one it built or was passed (none held from elsewhere)
+  kind            self  | builder always builds | one header only | after LLVM's deletions | builder builds on every path (static), and after deletions
+  some           3.8%  |    3.7%              |    0.9%         |   4.0% of its cells |   3.7%    3.9% of its cells
+  ok_err         0.4%  |    0.4%              |    0.4%         |   0.4% of its cells |   0.0%    0.0% of its cells
+  tuple          1.9%  |    1.9%              |    1.7%         |   2.0% of its cells |   1.7%    1.8% of its cells
+  cons           1.1%  |    0.9%              |    0.3%         |   1.2% of its cells |   0.2%    0.2% of its cells
+  constructor    2.1%  |    2.1%              |    1.7%         |   2.1% of its cells |   1.0%    0.9% of its cells
+  closure        0.0%  |    0.0%              |    0.0%         |   0.0% of its cells |   0.0%    0.0% of its cells
+  atomic         0.6%  |    0.6%              |    0.6%         |   0.6% of its cells |   0.0%    0.0% of its cells
+  all            9.9%  |    9.6%              |                 |  10.3% of its cells |   6.6%    6.8% of its cells
+
+Reachable by the plain rule: the builder builds on every return path, every return of the cell was
+from such a function reached by direct calls and direct tail calls, and the receiver dropped it on the spot.
+  kind          cells  share of IR cells  of an optimised build's  share of bytes |  handed on  kept (same rule, receiver did not drop)
+  ref                   0    0.0%    0.0%    0.0% |   0.0%    0.0%
+  tuple          12152551    1.6%    1.7%    1.5% |   0.3%    0.2%
+  closure               0    0.0%    0.0%    0.0% |   0.0%    0.0%
+  cons             809865    0.1%    0.1%    0.1% |   0.1%    0.3%
+  some           25489034    3.5%    3.7%    1.5% |   0.6%    1.2%
+  ok_err             1343    0.0%    0.0%    0.0% |   0.0%    0.0%
+  constructor     2417918    0.3%    0.2%    0.2% |   0.3%    1.0%
+  all            40870711    5.5%    5.7%    3.3% |   1.2%    2.8%
+
+`Some` and `Ok`/`Err` the receiver dropped on the spot, by the function that built them:
+     cells   share   of fn's cells | fn's returns: no cell / built / passed / held | function
+    9273865    1.3%   51.7% |  51.4% /  48.6% /   0.0% /   0.0% |* $specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|
+    1880556    0.3%   48.8% |   0.0% / 100.0% /   0.0% /   0.0% |* frontend.ast.identOriginOf
+    1227790    0.2%   90.1% |  46.3% /  53.7% /   0.0% /   0.0% |* support.util.lookupAssoc
+    1044979    0.1%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.route_key.runAt
+     968528    0.1%   50.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_solve.collectByParamGo
+     929141    0.1%   96.4% |  37.0% /  63.0% /   0.0% /   0.0% |* $specialize$12:m6d6170__get14:core::Ord|Int|16:13:core::Eq|Int|
+     695415    0.1%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* $specialize$17:m6c697374__lookup25:core::Eq|frontend.ast.Ns|
+     632494    0.1%  100.0% |  21.6% /  78.4% /   0.0% /   0.0% |* types.tc_mono.concreteSpineHead
+     625522    0.1%   60.7% |   5.4% /  94.6% /   0.0% /   0.0% |* types.tc_mono.headTyconMono
+     566176    0.1%  100.0% |  45.7% /  54.3% /   0.0% /   0.0% |* ir.core_walk.readName
+     541606    0.1%   71.4% |  61.5% /  38.5% /   0.0% /   0.0% |* mdk.impl.4f7074696f6e.6d6170
+     516205    0.1%   46.1% |   0.4% /  99.6% /   0.0% /   0.0% |* ir.core_opt_inline.coreChildren
+     498369    0.1%   71.3% |  33.7% /  66.3% /   0.0% /   0.0% |* $specialize$12:m6d6170__get32:core::Ord|types.registry.RegKey|34:31:core::Eq|types.registr
+     436076    0.1%   91.8% |  70.7% /  29.3% /   0.0% /   0.0% |* frontend.ast.lookupTab
+
+Tuples the receiver dropped on the spot:
+     cells   share   of fn's cells | fn's returns: no cell / built / passed / held | function
+    2095220    0.3%   55.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.effect_rows.rowFlatGo
+    1353300    0.2%   60.7% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_mono.tyAppSpineOnto
+    1303434    0.2%   50.0% |   0.0% / 100.0% /   0.0% /   0.0% |* frontend.ast.mapTyInExpr
+     904480    0.1%   93.3% |   0.0% / 100.0% /   0.0% /   0.0% |* ir.core_walk.scopedGuards
+     560113    0.1%   31.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.effect_authority.collect
+     551746    0.1%  100.0% |  22.7% /  77.3% /   0.0% /   0.0% |  map.splitAt
+     512385    0.1%   50.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_unify.flowSides
+     484862    0.1%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* map.buildAscending
+     480027    0.1%   34.0% |   6.6% /  93.4% /   0.0% /   0.0% |  ir.core_ir_lower.lgSplit
+     459894    0.1%   48.7% |   0.0% / 100.0% /   0.0% /   0.0% |* map.buildNode
+     430347    0.1%   50.0% |   0.0% / 100.0% /   0.0% /   0.0% |* string.codepointAt
+     340535    0.0%   67.1% |   0.0% / 100.0% /   0.0% /   0.0% |* types.publish.zonkMono
+     312184    0.0%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* frontend.lex_scan.consumeNl
+     290411    0.0%   39.2% |   0.0% / 100.0% /   0.0% /   0.0% |* backend.trmc_analysis.flattenApp
+
+Other constructors (list cells included) the receiver dropped on the spot:
+     cells   share   of fn's cells | fn's returns: no cell / built / passed / held | function
+    1688504    0.2%   60.7% |   0.0% / 100.0% /   0.0% /   0.0% |  $worker$m66726f6e74656e642e70617273655f656e67696e65__expectTok
+    1637593    0.2%   41.2% |  32.0% /  62.4% /   5.5% /   0.0% |  types.tc_solve.walkDispatch
+    1374959    0.2%   50.0% |   0.0% / 100.0% /   0.0% /   0.0% |* $worker$m66726f6e74656e642e70617273655f656e67696e65__failP
+    1373322    0.2%   49.9% |   0.0% / 100.0% /   0.0% /   0.0% |* frontend.parse_engine.failP
+     941429    0.1%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |  $worker$m66726f6e74656e642e70617273655f656e67696e65__emit
+     938343    0.1%   49.8% |   0.0% / 100.0% /   0.0% /   0.0% |* frontend.parse_engine.emit
+     695089    0.1%   55.5% |   0.0% / 100.0% /   0.0% /   0.0% |  go$frontend.parse_engine$0$lb
+     681679    0.1%   93.3% |   0.0% / 100.0% /   0.0% /   0.0% |  $static$66bfb416d9c6f912$map
+     547994    0.1%   98.4% |   0.0% / 100.0% /   0.0% /   0.0% |* backend.llvm_emit.utf8Bytes
+     491065    0.1%   50.0% |   0.0% /  83.0% /  17.0% /   0.0% |  frontend.parser.atomRawLocated
+     491065    0.1%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |  frontend.parser.postfixTailR
+     446430    0.1%   26.1% |   0.0% / 100.0% /   0.0% /   0.0% |  go$string$16$lb$inl7
+     367751    0.0%   50.0% |   0.0% / 100.0% /   0.0% /   0.0% |* frontend.parse_engine.many
+     361734    0.0%   34.8% |  57.0% /  43.0% /   0.0% /   0.0% |* types.tc_mono.matchStep
+
+`Some`, `Ok`/`Err` and tuples the receiver handed to a call (below):
+     cells   share   of fn's cells | fn's returns: no cell / built / passed / held | function
+    2656960    0.4%   14.8% |  51.4% /  48.6% /   0.0% /   0.0% |* $specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|
+    1143422    0.2%   30.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.effect_rows.rowFlatGo
+     406304    0.1%   90.4% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_env.qualKey
+     405478    0.1%   39.3% |   5.4% /  94.6% /   0.0% /   0.0% |* types.tc_mono.headTyconMono
+     256158    0.0%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_infer.appArgExpr
+     210221    0.0%   50.1% |   2.4% /  97.6% /   0.0% /   0.0% |* backend.llvm_text_coverage.namedCallee
+     192836    0.0%   21.1% |  19.8% /  75.2% /   0.0% /   5.0% |  frontend.ast.orElseLoc
+     175750    0.0%   29.7% |   1.3% /  98.7% /   0.0% /   0.0% |* frontend.desugar.joinLocs
+     174366    0.0%   28.1% |  37.7% /  62.3% /   0.0% /   0.0% |  types.tc_pat.inferPatsNode
+     150243    0.0%   30.7% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_pat.inferPatNode
+     114750    0.0%   20.2% |   7.2% /  87.1% /   0.0% /   5.7% |  orElse [impl.4f7074696f6e]
+      73648    0.0%   49.9% |   0.0% / 100.0% /   0.0% /   0.0% |* frontend.ast.mapTyInDecl
+      65248    0.0%    9.9% |  20.9% /  39.2% /   0.0% /  39.9% |  types.tc_grants.firstSpanBelow
+      56388    0.0%   23.4% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_mono.headTyconTy
+
+`Some`, `Ok`/`Err` and tuples the receiver kept (gone):
+     cells   share   of fn's cells | fn's returns: no cell / built / passed / held | function
+    5953417    0.8%   33.2% |  51.4% /  48.6% /   0.0% /   0.0% |* $specialize$12:m6d6170__get17:core::Ord|String|19:16:core::Eq|String|
+    1784501    0.2%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* module.66726f6e74656e642e6c65785f6c61796f7574..8 [gen.lambda]
+     690669    0.1%   75.7% |  19.8% /  75.2% /   0.0% /   5.0% |  frontend.ast.orElseLoc
+     507721    0.1%   99.9% |  54.7% /  45.3% /   0.0% /   0.0% |* list.lookup
+     365990    0.0%   68.6% |   0.0% / 100.0% /   0.0% /   0.0% |* go$types.tc_mono$11$lb$d7bc04c963351845
+     344219    0.0%   60.5% |   7.2% /  87.1% /   0.0% /   5.7% |  orElse [impl.4f7074696f6e]
+     313910    0.0%   48.2% |   0.0% / 100.0% /   0.0% /   0.0% |  types.tc_env.lookupVar
+     294815    0.0%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_env.memberBinding
+     285825    0.0%   50.0% |   0.0% / 100.0% /   0.0% /   0.0% |* module.69722e636f72655f6f70745f696e6c696e65..84 [gen.lambda]
+     284666    0.0%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* module.74797065732e74635f656e76..183 [gen.lambda]
+     242294    0.0%   91.1% |  13.4% /  86.6% /   0.0% /   0.0% |* types.repr.lookupAssocI
+     217523    0.0%   17.3% |   0.0% / 100.0% /   0.0% /   0.0% |* go$types.tc_mono$11$lb$8a4e6d8cf77c7969
+     200337    0.0%   28.7% |  33.7% /  66.3% /   0.0% /   0.0% |* $specialize$12:m6d6170__get32:core::Ord|types.registry.RegKey|34:31:core::Eq|types.registr
+     182995    0.0%  100.0% |   0.0% / 100.0% /   0.0% /   0.0% |* types.tc_solve_entail.findMostSpecificEntry
+

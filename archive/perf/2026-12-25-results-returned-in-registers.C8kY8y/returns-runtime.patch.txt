@@ -1,0 +1,253 @@
+diff --git a/runtime/medaka_shadow_rc.c b/runtime/medaka_shadow_rc.c
+index a74e18781..81ef31f10 100644
+--- a/runtime/medaka_shadow_rc.c
++++ b/runtime/medaka_shadow_rc.c
+@@ -216,20 +216,47 @@ enum { FK_ATOMIC, FK_REF, FK_TUPLE, FK_PAP, FK_CLOSURE, FK_ARRAY, FK_CONS, FK_SO
+ static const char *const frm_kind_names[FK_KINDS] = {"atomic", "ref", "tuple", "pap", "closure",
+                                                      "array", "cons", "some", "ok_err", "constructor"};
+ static const char *const frm_notion_names[FRM_NOTIONS] = {"strict", "direct", "indirect", "logical"};
+-struct frm { uint64_t o[FRM_NOTIONS]; uint64_t fn; };
++/* `ok`: this activation's result could come back in registers.  Its function
++ * builds its result on every return path (frames.py --static), and it was
++ * entered by a direct call, or by a direct tail call from an activation that
++ * is `ok` itself. */
++struct frm { uint64_t o[FRM_NOTIONS]; uint64_t fn; uint64_t ok; };
++#define FRM_BUILDS ((uint64_t)1 << 40)
++#define FRM_RET_OK ((uint64_t)1 << 63)
++static void *frm_called;
+ static struct frm *frm_stack;
+ static size_t frm_cap;
+ static uint64_t frm_depth, frm_clock, frm_max_depth;
+-static struct { uint64_t cls, depth; void *callee; uint64_t o[FRM_NOTIONS]; } frm_pending;
++static struct { uint64_t cls, depth, ok; void *callee; uint64_t o[FRM_NOTIONS]; } frm_pending;
+ static uint64_t *frm_when[SRC_REGIONS]; /* a granule: clock << 24 | depth + 1 */
+ static uint32_t *frm_who[SRC_REGIONS];
++/* A granule: the last ordinary return that had this cell as its value,
++ * clock << 28 | returns so far (capped at 15) << 24 | receiving depth + 1.
++ * 0 = never returned, or returned by a function that did not build it. */
++static uint64_t *frm_ret[SRC_REGIONS];
++enum { RV_SELF, RV_BELOW, RV_HELD, RV_GONE, RV_CLASSES };
++static const char *const frm_rv_names[RV_CLASSES] = {"self", "below", "held", "gone"};
++enum { RT_FRESH, RT_PASSED, RT_OLD, RT_WAYS };
+ #define FRM_FNS ((size_t)1 << 18)
+ static struct frm_fn {
+   uint64_t born, born_bytes, in[FRM_NOTIONS], in_bytes[FRM_NOTIONS], level1, died;
++  /* as the function that returned: ordinary returns, those of a value that is
++   * no cell, and of a cell by kind and by how the function came to hold it */
++  uint64_t rets, ret_imm, ret_cell[RT_WAYS][FK_KINDS];
++  uint64_t tag0, tags_mixed, big;
++  /* as the function that built the cell: what became of a cell it returned,
++   * by kind, small (at most 32 bytes) only */
++  uint64_t rv[RV_CLASSES][FK_KINDS];
++  uint64_t rv_ok[RV_CLASSES][FK_KINDS];
+ } *frm_fns;
+ static struct {
+   uint64_t cells[FRM_NOTIONS][FK_KINDS][FRM_LEVELS], bytes[FRM_NOTIONS][FK_KINDS][FRM_LEVELS];
+   uint64_t enters[4], missed, no_frame, deep;
++  /* returned cells at death: class, kind, small or not, returns 1 / 2 / 3+ */
++  uint64_t rv[RV_CLASSES][FK_KINDS][2][3];
++  /* the same, of cells every one of whose returns was from an `ok` activation; and bytes */
++  uint64_t rv_ok[RV_CLASSES][FK_KINDS][2], rv_bytes[RV_CLASSES][FK_KINDS], rv_ok_bytes[RV_CLASSES][FK_KINDS];
++  uint64_t rv_level_differs, rets, ret_imm, ret_cell[RT_WAYS][FK_KINDS];
+ } F;
+ 
+ static void *frm_map(size_t bytes) {
+@@ -245,6 +272,7 @@ static inline void frm_slots(uint64_t a, uint64_t **when, uint32_t **who) {
+   if (!frm_when[r]) {
+     frm_when[r] = frm_map((size_t)1 << 31);
+     frm_who[r] = frm_map((size_t)1 << 30);
++    frm_ret[r] = frm_map((size_t)1 << 31);
+   }
+   size_t g = (a & 0xffffffffu) >> 4;
+   *when = frm_when[r] + g;
+@@ -266,6 +294,11 @@ uint64_t mdk_frm_enter(uint64_t fn, void *self) {
+     else F.missed++;
+     frm_pending.cls = 0;
+   }
++  int builds = (fn & FRM_BUILDS) != 0;
++  fn &= FRM_BUILDS - 1;
++  int direct = frm_called == self;
++  frm_called = NULL;
++  f->ok = builds && (cls == 0 ? direct : cls == 3 ? 0 : frm_pending.ok);
+   f->fn = fn;
+   f->o[0] = t;
+   f->o[1] = cls == 2 ? frm_pending.o[1] : t;
+@@ -285,11 +318,67 @@ void mdk_frm_exit(uint64_t tok) {
+   frm_depth = tok;
+ }
+ 
++static int frm_kind(uint64_t a, int atomic, size_t size);
++
++/* An ordinary return of `v`.  Was `v` a cell this activation built (fresh), one
++ * a callee returned to it (passed), or one it had from elsewhere (old)? */
++void mdk_frm_call(void *callee) { frm_called = callee; }
++
++void mdk_frm_ret(uint64_t tok, uint64_t v) {
++  if (frm_pending.cls) {
++    F.missed++;
++    frm_pending.cls = 0;
++  }
++  frm_depth = tok;
++  struct frm *f = &frm_stack[tok];
++  struct frm_fn *fn = f->fn < FRM_FNS ? &frm_fns[f->fn] : NULL;
++  F.rets++;
++  if (fn) fn->rets++;
++  uint32_t *e = src_candidate(v) ? src_entry(v) : NULL;
++  if (!e || !(*e & SRC_MANAGED) || (*e & (SRC_DEAD | SRC_STUCK))) {
++    F.ret_imm++;
++    if (fn) fn->ret_imm++;
++    return;
++  }
++  uint64_t r = v >> 32;
++  if (!frm_when[r]) return;
++  size_t g = (v & 0xffffffffu) >> 4;
++  uint64_t rec = frm_when[r][g], *rr = &frm_ret[r][g];
++  size_t size = GC_size((void *)v);
++  int kind = frm_kind(v, (*e & SRC_ATOMIC) != 0, size);
++  int way = RT_OLD;
++  uint64_t hops = 0;
++  if (rec && (rec & 0xffffff) - 1 == tok && (rec >> 24) >= f->o[0]) {
++    way = RT_FRESH;
++  } else if (*rr && (*rr & 0xffffff) - 1 == tok && ((*rr & ~FRM_RET_OK) >> 28) >= f->o[0]) {
++    way = RT_PASSED;
++    hops = (*rr >> 24) & 15;
++  }
++  uint64_t ok = f->ok && (way == RT_FRESH || (*rr & FRM_RET_OK)) ? FRM_RET_OK : 0;
++  F.ret_cell[way][kind]++;
++  if (fn) {
++    fn->ret_cell[way][kind]++;
++    if (way == RT_FRESH) {
++      uint64_t h = *(const uint64_t *)v;
++      if (!fn->tag0) fn->tag0 = h;
++      else if (fn->tag0 != h) fn->tags_mixed = 1;
++      if (size > 32) fn->big = 1;
++    }
++  }
++  if (way == RT_OLD || !tok) {
++    if (*rr) *rr = 0;
++    return;
++  }
++  if (hops < 15) hops++;
++  *rr = ok | (frm_clock << 28) | (hops << 24) | tok; /* receiving depth tok - 1, plus 1 */
++}
++
+ void mdk_frm_tail(uint64_t tok, uint64_t cls, void *callee) {
+   if (frm_pending.cls) F.missed++;
+   frm_pending.cls = cls;
+   frm_pending.depth = tok;
+   frm_pending.callee = callee;
++  frm_pending.ok = frm_stack[tok].ok;
+   memcpy(frm_pending.o, frm_stack[tok].o, sizeof frm_pending.o);
+   frm_depth = tok;
+ }
+@@ -312,6 +401,8 @@ static inline void frm_born(uint64_t a, size_t bytes) {
+   uint64_t fn = frm_stack[d].fn;
+   *when = (frm_clock << 24) | (d + 1);
+   *who = (uint32_t)fn;
++  uint64_t *rr = &frm_ret[a >> 32][(a & 0xffffffffu) >> 4];
++  if (*rr) *rr = 0;
+   if (fn < FRM_FNS) {
+     frm_fns[fn].born++;
+     frm_fns[fn].born_bytes += bytes;
+@@ -333,7 +424,7 @@ static int frm_kind(uint64_t a, int atomic, size_t size) {
+   return FK_ARRAY;
+ }
+ 
+-static void frm_died(uint64_t a, size_t size, int atomic) {
++static void frm_died(uint64_t a, size_t size, int atomic, int cascade) {
+   uint64_t *when;
+   uint32_t *who;
+   frm_slots(a, &when, &who);
+@@ -349,6 +440,8 @@ static void frm_died(uint64_t a, size_t size, int atomic) {
+   uint64_t c = rec >> 24, d = (rec & 0xffffff) - 1;
+   struct frm_fn *fn = *who < FRM_FNS ? &frm_fns[*who] : NULL;
+   if (fn) fn->died++;
++  uint64_t rv = frm_ret[a >> 32][(a & 0xffffffffu) >> 4];
++  uint64_t strict_level = 0;
+   for (int n = 0; n < FRM_NOTIONS; n++) {
+     long lo = 0, hi = frm_depth ? (long)(d < frm_depth - 1 ? d : frm_depth - 1) : -1, j = -1;
+     while (lo <= hi) {
+@@ -369,6 +462,27 @@ static void frm_died(uint64_t a, size_t size, int atomic) {
+       fn->in_bytes[n] += size;
+     }
+     if (fn && n == 0 && level == 1) fn->level1++;
++    if (n == 0) strict_level = level;
++  }
++  if (rv) {
++    /* The cell was the value of `hops` returns in a row, the last one into the
++     * frame at `rd`.  Is that activation still running, and is the cell dying
++     * in its own code (self), under a call it made (below), or because a cell
++     * that held it died (held)?  Otherwise the receiver is gone. */
++    uint64_t rd = (rv & 0xffffff) - 1, hops = (rv >> 24) & 15, t = (rv & ~FRM_RET_OK) >> 28;
++    int cls = RV_GONE;
++    if (rd < frm_depth && frm_stack[rd].o[0] <= t) {
++      cls = cascade ? RV_HELD : frm_depth - 1 == rd ? RV_SELF : RV_BELOW;
++      if (strict_level != hops && hops < 15) F.rv_level_differs++;
++    }
++    F.rv[cls][kind][size > 32][hops > 2 ? 2 : hops - 1]++;
++    F.rv_bytes[cls][kind] += size;
++    if (fn && size <= 32) fn->rv[cls][kind]++;
++    if (rv & FRM_RET_OK) {
++      F.rv_ok[cls][kind][size > 32]++;
++      F.rv_ok_bytes[cls][kind] += size;
++      if (fn && size <= 32) fn->rv_ok[cls][kind]++;
++    }
+   }
+ }
+ 
+@@ -390,6 +504,46 @@ static void frm_report(FILE *f) {
+       for (int b = 0; b < FRM_LEVELS; b++) fprintf(f, " %llu", (unsigned long long)F.bytes[n][k][b]);
+       fputc('\n', f);
+     }
++  fprintf(f, "frames.rets %llu\nframes.rets.no_cell %llu\nframes.rv_level_differs %llu\n",
++          (unsigned long long)F.rets, (unsigned long long)F.ret_imm,
++          (unsigned long long)F.rv_level_differs);
++  for (int k = 0; k < FK_KINDS; k++) {
++    fprintf(f, "frames.ret_cell.%s %llu %llu %llu\n", frm_kind_names[k],
++            (unsigned long long)F.ret_cell[RT_FRESH][k], (unsigned long long)F.ret_cell[RT_PASSED][k],
++            (unsigned long long)F.ret_cell[RT_OLD][k]);
++    for (int c = 0; c < RV_CLASSES; c++) {
++      fprintf(f, "frames.rv.%s.%s", frm_rv_names[c], frm_kind_names[k]);
++      for (int big = 0; big < 2; big++)
++        for (int h = 0; h < 3; h++) fprintf(f, " %llu", (unsigned long long)F.rv[c][k][big][h]);
++      fprintf(f, "\nframes.rvok.%s.%s %llu %llu %llu %llu\n", frm_rv_names[c], frm_kind_names[k],
++              (unsigned long long)F.rv_ok[c][k][0], (unsigned long long)F.rv_ok[c][k][1],
++              (unsigned long long)F.rv_bytes[c][k], (unsigned long long)F.rv_ok_bytes[c][k]);
++    }
++  }
++  for (size_t i = 0; i < FRM_FNS; i++) {
++    const struct frm_fn *x = &frm_fns[i];
++    if (!x->rets) continue;
++    fprintf(f, "frames.retfn %zu %llu %llu %llu %llu %llu", i, (unsigned long long)x->rets,
++            (unsigned long long)x->ret_imm, (unsigned long long)x->tag0,
++            (unsigned long long)x->tags_mixed, (unsigned long long)x->big);
++    for (int w = 0; w < RT_WAYS; w++)
++      for (int k = 0; k < FK_KINDS; k++) fprintf(f, " %llu", (unsigned long long)x->ret_cell[w][k]);
++    fputc('\n', f);
++  }
++  for (size_t i = 0; i < FRM_FNS; i++) {
++    const struct frm_fn *x = &frm_fns[i];
++    int any = 0;
++    for (int c = 0; c < RV_CLASSES; c++)
++      for (int k = 0; k < FK_KINDS; k++) any |= x->rv[c][k] != 0;
++    if (!any) continue;
++    fprintf(f, "frames.rvfn %zu", i);
++    for (int c = 0; c < RV_CLASSES; c++)
++      for (int k = 0; k < FK_KINDS; k++) fprintf(f, " %llu", (unsigned long long)x->rv[c][k]);
++    fprintf(f, "\nframes.rvokfn %zu", i);
++    for (int c = 0; c < RV_CLASSES; c++)
++      for (int k = 0; k < FK_KINDS; k++) fprintf(f, " %llu", (unsigned long long)x->rv_ok[c][k]);
++    fputc('\n', f);
++  }
+   for (size_t i = 0; i < FRM_FNS; i++) {
+     const struct frm_fn *x = &frm_fns[i];
+     if (!x->born) continue;
+@@ -496,7 +650,7 @@ static size_t src_free(uint64_t a, uint64_t skip, unsigned long long *by) {
+     size_t size = GC_size((void *)v);
+     int atomic = (*e & SRC_ATOMIC) != 0;
+     *e = (uint32_t)(SRC_MANAGED | SRC_DEAD | (atomic ? SRC_ATOMIC : 0));
+-    frm_died(v, size, atomic);
++    frm_died(v, size, atomic, !first);
+     S.freed_cells++;
+     S.freed_bytes += size;
+     src_note_live(-(long long)size);

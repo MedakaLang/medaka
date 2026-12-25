@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Which functions build their result on every return path?
+
+  retstatic.py IR OUT
+
+IR is Medaka's emitted IR after mem2reg (the `m.ll` instrument.py reads).  A
+function qualifies when every value it can return is a cell it allocates there
+(of at most MAX bytes), a literal, or the result of a direct call or direct
+tail call of a function that qualifies, and at least one cell is reachable that
+way.  That is the rule GHC's constructed-product-result analysis uses, and what
+a worker returning its result in registers needs: no path hands back a cell
+the function merely held, which the caller might then have to rebuild.
+
+OUT gets one line a qualifying function: `name headers...` (the header words of
+the cells it can return, its callees' included).
+"""
+
+import re
+import sys
+
+MAX = 32
+RE_DEFINE = re.compile(r'^define [^@]*(@[-\w.$"]+)\(')
+RE_ALLOC = re.compile(r'^\s*(%[-\w.$]+) = (?:notail |tail )?call (?:\w+ )?ptr @(mdk_alloc\w*)\(i64 (\d+)\)')
+RE_STORE = re.compile(r'^\s*store i64 (-?\d+), ptr (%[-\w.$]+)[, ]')
+RE_P2I = re.compile(r'^\s*(%[-\w.$]+) = ptrtoint ptr (%[-\w.$]+) to i64')
+RE_PHI = re.compile(r'^\s*(%[-\w.$]+) = phi i64 (.*)$')
+RE_PHI_ARM = re.compile(r'\[ ([^,\]]+), %[^\]]+\]')
+RE_SELECT = re.compile(r'^\s*(%[-\w.$]+) = select i1 [^,]+, i64 ([^,]+), i64 (\S+)')
+RE_CALL = re.compile(r'^\s*(%[-\w.$]+) = (musttail |notail |tail )?call (?:\w+ )?i64 ([@%][-\w.$"]+)\(')
+RE_RET = re.compile(r'^\s*ret i64 (\S+)\s*$')
+RE_INT = re.compile(r'^-?\d+$')
+
+
+def main(argv):
+    fns = {}
+    cur = None
+    for line in open(argv[1]):
+        m = RE_DEFINE.match(line)
+        if m:
+            cur = {'def': {}, 'hdr': {}, 'rets': [], 'void': ' i64 @' not in line.split('(')[0] + ' @'}
+            fns[m.group(1)] = cur
+            cur['void'] = not re.match(r'^define [^@]*\bi64 @', line)
+            continue
+        if cur is None:
+            continue
+        if line.startswith('}'):
+            cur = None
+            continue
+        m = RE_ALLOC.match(line)
+        if m:
+            cur['def'][m.group(1)] = ('alloc', int(m.group(3)), m.group(1))
+            continue
+        m = RE_STORE.match(line)
+        if m:
+            cur['hdr'].setdefault(m.group(2), int(m.group(1)))
+            continue
+        m = RE_P2I.match(line)
+        if m:
+            cur['def'][m.group(1)] = ('alias', m.group(2))
+            continue
+        m = RE_PHI.match(line)
+        if m:
+            cur['def'][m.group(1)] = ('join', RE_PHI_ARM.findall(m.group(2)))
+            continue
+        m = RE_SELECT.match(line)
+        if m:
+            cur['def'][m.group(1)] = ('join', [m.group(2), m.group(3)])
+            continue
+        m = RE_CALL.match(line)
+        if m:
+            cur['def'][m.group(1)] = ('call', m.group(3), m.group(2) or '')
+            continue
+        m = RE_RET.match(line)
+        if m:
+            cur['rets'].append(m.group(1))
+
+    # leaves of each function: allocations (size, header), callees, and whether anything else
+    info = {}
+    for name, f in fns.items():
+        allocs = set()
+        callees = set()
+        other = f['void'] or not f['rets']
+        seen = set()
+        work = list(f['rets'])
+        while work:
+            v = work.pop()
+            if v in seen:
+                continue
+            seen.add(v)
+            if RE_INT.match(v):
+                continue
+            d = f['def'].get(v)
+            if d is None:
+                other = True
+            elif d[0] == 'alloc':
+                allocs.add((d[1], f['hdr'].get(d[2])))
+            elif d[0] == 'alias':
+                work.append(d[1])
+            elif d[0] == 'join':
+                work.extend(a.strip() for a in d[1])
+            elif d[0] == 'call':
+                if d[1].startswith('@') and d[1] in fns:
+                    callees.add(d[1])
+                else:
+                    other = True
+        if any(size > MAX or hdr is None for size, hdr in allocs):
+            other = True
+        info[name] = (other, allocs, callees)
+
+    ok = {n for n, (other, _, _) in info.items() if not other}
+    changed = True
+    while changed:
+        changed = False
+        for n in list(ok):
+            if not info[n][2] <= ok:
+                ok.discard(n)
+                changed = True
+    heads = {n: {h for _, h in info[n][1]} for n in ok}
+    changed = True
+    while changed:
+        changed = False
+        for n in ok:
+            for c in info[n][2]:
+                if not heads[c] <= heads[n]:
+                    heads[n] |= heads[c]
+                    changed = True
+    with open(argv[2], 'w') as out:
+        k = 0
+        for n in sorted(ok):
+            if heads[n]:
+                out.write('%s %s\n' % (n, ' '.join(str(h) for h in sorted(heads[n]))))
+                k += 1
+    sys.stderr.write('functions %d; no path returns a held value %d; of those some path builds a cell %d\n'
+                     % (len(fns), len(ok), k))
+
+
+if __name__ == '__main__':
+    main(sys.argv)
