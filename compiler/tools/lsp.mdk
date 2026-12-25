@@ -881,7 +881,7 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) [] pa)
     (projectEntryAnalysisOr
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader (placedRoots stdlibDir (placementOf stdlibDir uri)))
       (keptGraph uri src docs)
       load)
 
@@ -1814,7 +1814,7 @@ singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls =
     NoFile _ => False
   let front =
     fileFront
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader (placedRoots stdlibDir placement))
       (documentId stdlibDir placement)
       ofStdlib
       trust.etTrusted
@@ -1911,6 +1911,11 @@ placedTrust stdlibDir (OnDisk file derived) =
 placedTrust _ (NoFile _) =
   EntryTrust { etTrusted = False, etClass = TrustNoFile }
 
+-- The search roots of the document's imports, the stdlib last.
+placedRoots : String -> Placement -> List String
+placedRoots stdlibDir (OnDisk _ derived) = targetSearchRootsOf derived stdlibDir
+placedRoots stdlibDir (NoFile _) = [stdlibDir]
+
 export
 uriOfPath : String -> String
 uriOfPath path = fileUri path
@@ -1968,7 +1973,7 @@ projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text opens docs =
   -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
   let analysed =
     analyzeProjectKeyedSources
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader (placedRoots stdlibDir placement))
       (checkQuery load stdlibDir)
   let judged =
     withTargetRefusal

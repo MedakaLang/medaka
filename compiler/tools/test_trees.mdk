@@ -197,7 +197,7 @@ singleFileGate prelude target =
   let trust = targetTrust target.path stdlibDir
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader target.roots)
       (d =>
         let (trees, report, outputs) =
           singlePairDrive
@@ -399,12 +399,12 @@ prepareMulti request =
         guardedFrontWalk False trusted classes sibling pnRuntimeSrc pnCoreSrc
       let written = resolveGraph walk (desugaredModPairs mods)
       let (batch, injectedProgram) =
-        examplesResolved walk written stdlibDir request.examples
+        examplesResolved walk written roots request.examples
       let prepared =
         if request.held && request.treeUse == TreesUnread then
           unlessRefused
             (preparedPair unreadTrees)
-            (resolveGate stdlibDir sources mods written)
+            (resolveGate roots sources mods written)
         else
           perfRow
             "test-gate"
@@ -462,7 +462,7 @@ gatedDrive request scope sources mods written drive =
   let GraphScope { walk, ownership = (flat, owned) } = scope
   let front =
     frontEnd
-      (stdlibExportsReader inputs.pnStdlibDir)
+      (stdlibExportsReader roots)
       (d => drive d.fdResolved)
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile flat owned |
@@ -495,13 +495,13 @@ gatedDrive request scope sources mods written drive =
 -- The program is the injected drive's (`forceInjected`) when it is handed on.
 examplesResolved : ResolveWalk ->
   ResolvedProgram ->
-  String ->
+  List String ->
   List Example ->
   <IO> (DoctestBatch, Option ResolvedProgram)
-examplesResolved walk written stdlibDir examples =
+examplesResolved walk written roots examples =
   let (entryId, entryDecls) = entryOf written
   examplesJudged
-    stdlibDir
+    roots
     (doctestBatch entryId entryDecls examples)
     (injectedResolved walk written)
 
@@ -546,7 +546,7 @@ singleExamplesResolved prelude target examples =
     rwAllowInternal = trust.etTrusted,
     rwClasses = ownClasses trust.etClass,
   }
-  examplesJudged stdlibDir batch (synthDecls =>
+  examplesJudged target.roots batch (synthDecls =>
     resolveFile walk target.moduleId (target.decls ++ synthDecls))
 
 -- [batch] with resolve's verdict on the examples folded in, beside the program
@@ -557,16 +557,16 @@ singleExamplesResolved prelude target examples =
 -- on, so no engine runs it; its binding is then not in the tree the drive runs,
 -- so the program is not handed on.  With no binding to judge, resolve is not
 -- run.
-examplesJudged : String ->
+examplesJudged : List String ->
   DoctestBatch ->
   (List Decl -> <IO> ResolvedProgram) ->
   <IO> (DoctestBatch, Option ResolvedProgram)
-examplesJudged stdlibDir batch resolve = match buildSynthDecls batch.bindings
+examplesJudged roots batch resolve = match buildSynthDecls batch.bindings
   [] => (batch, None)
   synthDecls =>
     let resolved = resolve synthDecls
     let errors =
-      hintResErrors (stdlibExportsReader stdlibDir) (entryResErrors resolved)
+      hintResErrors (stdlibExportsReader roots) (entryResErrors resolved)
     let judged =
       withLineErrors
         (resErrorLines batch.examples errors)

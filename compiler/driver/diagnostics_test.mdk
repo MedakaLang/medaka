@@ -1575,7 +1575,7 @@ siblingBuckets file =
     (rsrc csrc =>
       let (_, buckets) =
         analyzeProjectKeyed
-          (stdlibExportsReader "stdlib")
+          (stdlibExportsReader ["stdlib"])
           (openQuery
             (freshLoad
               (_ => None)
@@ -1640,7 +1640,7 @@ siblingFoldId rsrc csrc pairs =
     target
     roots)
     (Ok mods, _) =>
-      let front = frontEnd (stdlibExportsReader "stdlib") (checkFrontDrive
+      let front = frontEnd (stdlibExportsReader ["stdlib"]) (checkFrontDrive
         "k"
         []) FrontInput {
         fiInputs = { defaultDriveInputs | diSibling = pairs },
@@ -2475,7 +2475,7 @@ test "the stdlib reader parses a module only when it spells the name as a word, 
   (dir => match writeLenStdlib dir "first"
     Err e => fail e
     Ok _ =>
-      let first = stdlibExportsReader dir ["len"]
+      let first = stdlibExportsReader [dir] ["len"]
       let parsed = (
         isSome (omLookup "\{dir}/measure" !stdlibExportsRef),
         isSome (omLookup "\{dir}/longer" !stdlibExportsRef),
@@ -2486,13 +2486,13 @@ test "the stdlib reader parses a module only when it spells the name as a word, 
         optionOr "" (map fst (omLookup "\{dir}/measure" !stdlibExportsRef))
       stdlibExportsRef :=
         omInsert "\{dir}/measure" (text, Some []) !stdlibExportsRef
-      let kept = stdlibExportsReader dir ["len"]
+      let kept = stdlibExportsReader [dir] ["len"]
       match writeLenStdlib dir "second"
         Err e => fail e
         Ok _ =>
           expectEqual
             ([("measure", ["len"])], (True, False), [], [("measure", ["len"])])
-            (first, parsed, kept, stdlibExportsReader dir ["len"]))
+            (first, parsed, kept, stdlibExportsReader [dir] ["len"]))
 
 -- The names stdlib module [mid] exports that the reader's text test would not
 -- find in its source, each as `module.name`.
@@ -2615,7 +2615,7 @@ test "many unbound names find the modules that spell one of them as a word" = wi
     Err e => fail e
     Ok _ =>
       let absent = map (i => "gone\{intToString i}") [1..=20]
-      let found = stdlibExportsReader dir (absent ++ ["len", "+++"])
+      let found = stdlibExportsReader [dir] (absent ++ ["len", "+++"])
       expectEqual
         ([("measure", ["len"])], True, False)
         (

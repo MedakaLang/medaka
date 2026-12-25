@@ -527,16 +527,21 @@ resErrorHelp e = match resErrorDidYouMean e
 -- exports, for the errors that know of one.
 resImportHelp : ResError -> Option String
 resImportHelp (UnboundVariableExported n ms _) =
-  Some "add \{importChoices n ms}\{preludeNameNote n}"
-resImportHelp (UnknownTypeExported n ms _) = Some "add \{importChoices n ms}"
+  map (choices => "add \{choices}\{preludeNameNote n}") (importChoices n ms)
+resImportHelp (UnknownTypeExported n ms _) =
+  map ("add " ++ _) (importChoices n ms)
 resImportHelp (InterfaceAsType n iface _) =
   Some
     "`\{iface}` is an interface, not a type\{haskellNote n iface}: write a type variable and constrain it, as in `\{iface} a => …`"
 resImportHelp (CtorTypeNotImported _ homes _) =
-  Some "add \{orChoices (map ctorImport homes)}"
+  match filter (isImportSpelling << fst) homes
+    [] => None
+    importable => Some "add \{orChoices (map ctorImport importable)}"
 resImportHelp (PrivateNameElsewhere n _ ms _) =
-  Some
-    "it is exported by \{orChoices (map backticked ms)}: write \{importChoices n ms}"
+  map
+    (choices =>
+      "it is exported by \{orChoices (map backticked (filter isImportSpelling ms))}: write \{choices}")
+    (importChoices n ms)
 resImportHelp _ = None
 
 -- A resolve error as one text for a report that prints no caret block: the
@@ -549,7 +554,7 @@ resErrorText e = match resErrorHelp e
 
 resSuggestionAdvice : ResError -> String -> String -> String
 resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
-  " add \{importChoices sug ms}"
+  optionOr "" (map (" add " ++ _) (importChoices sug ms))
 resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownConstructor _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
@@ -3938,8 +3943,42 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
 backticked : String -> String
 backticked s = "`" ++ s ++ "`"
 
-importChoices : String -> List String -> String
-importChoices n ms = orChoices (map (m => "`import \{m}.{\{n}}`") ms)
+-- None when no import can write any of the modules.
+importChoices : String -> List String -> Option String
+importChoices n ms = match filter isImportSpelling ms
+  [] => None
+  importable => Some (orChoices (map (m => "`import \{m}.{\{n}}`") importable))
+
+-- Whether an import can write the module [m] by its id.  A module the loader
+-- keyed by its file has a path there, which no import spells.
+isImportSpelling : String -> Bool
+isImportSpelling m = not (S.contains "/" m)
+
+-- [e] with each module its remedy tells the reader to import from named by
+-- [spellingOf] its id: the spelling an import of the project writes it with, which
+-- for a module keyed by its file is not its id.  The module a message says holds or
+-- lacks a name keeps its id, which tells two modules of one spelling apart.
+export
+spellImports : (String -> String) -> ResError -> ResError
+spellImports spellingOf (UnboundVariableExported n ms l) =
+  UnboundVariableExported n (map spellingOf ms) l
+spellImports spellingOf (UnboundVariableRenamed n sug ms l) =
+  UnboundVariableRenamed n sug (map spellingOf ms) l
+spellImports spellingOf (UnknownTypeExported n ms l) =
+  UnknownTypeExported n (map spellingOf ms) l
+spellImports spellingOf (PrivateNameElsewhere n m ms l) =
+  PrivateNameElsewhere n m (map spellingOf ms) l
+spellImports spellingOf (CtorTypeNotImported n homes l) =
+  CtorTypeNotImported n (map ((m, t) => (spellingOf m, t)) homes) l
+spellImports spellingOf (TypeOnlyCtor n t m l) =
+  TypeOnlyCtor n t (spellingOf m) l
+spellImports spellingOf (BareCtorImport n t homes l) =
+  BareCtorImport n t (map ((m, d) => (m, spellingOf d)) homes) l
+spellImports spellingOf (NoExportedConstructors n m l (Some (d, DeclData))) =
+  NoExportedConstructors n m l (Some (spellingOf d, DeclData))
+spellImports spellingOf (SettledConstructors n m d l) =
+  SettledConstructors n m (spellingOf d) l
+spellImports _ e = e
 
 -- Remedies of which any one will do, as a phrase: `a`, `a or b`, `a, b or c`.
 orChoices : List String -> String
@@ -3999,7 +4038,10 @@ ppResError (UnboundVariableIsModule n _) =
 ppResError (UnboundVariableIsUnimportedModule n ms _) =
   let valueNote = match ms
     [] => ""
-    _ => "; for a value named `\{n}`, add \{importChoices n ms}"
+    _ =>
+      optionOr
+        ""
+        (map ("; for a value named `\{n}`, add " ++ _) (importChoices n ms))
   "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}` and `\{moduleQualifier n}.name`, or `import \{n}.{name}` to bind a name of it\{valueNote}"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
@@ -4156,7 +4198,7 @@ ppResError (MisplacedContext OnAlias ifaces _) =
 ppResError (MisplacedContext OnField ifaces _) =
   "the \{contextPhrase ifaces} is written on a constructor's field, which cannot carry one; write it on the signatures of the functions that use the field"
 ppResError (AmbiguousEffect n mods _) =
-  "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; name the one you mean in one import, \{importChoices n mods}, and in no other"
+  "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; name the one you mean in one import\{optionOr "" (map (choices => ", \{choices},") (importChoices n mods))} and in no other"
 ppResError (AmbiguousInterface n mods _) =
   "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
 ppResError (InternalExternAccess n cls _) =

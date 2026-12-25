@@ -55,14 +55,14 @@ import driver.loader.{
   scratchOwnership, LoadedDecls, loadedSourceOf, loadedSourceDigest,
   noteStandIn, readTargetE, stdinPath
 }
-import driver.front_gate.{cliStdlibExports, loadFailureDiag, loadFailureText}
+import driver.front_gate.{loadFailureDiag, loadFailureText}
 import driver.diagnostics.{
-  preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
-  FrontPolicy(..), FrontOutput(..), ppDiagCliLines, ppDiagBuckets,
-  diagOfTypeError, srcLinesArr, Diag(..), Severity(..), flushRunEnvelope,
-  readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf, siblingPairsAt,
-  readFileSafe, diagIsError, diagIsWarn, residualOrGeneric, mainEntryError,
-  relDiagTriple, sourceReadDiag, withModulesHelp
+  stdlibExportsReader, preludeDriveInputs, frontEnd, frontNamedProgram,
+  FrontInput(..), FrontPolicy(..), FrontOutput(..), ppDiagCliLines,
+  ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..), Severity(..),
+  flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf,
+  siblingPairsAt, readFileSafe, diagIsError, diagIsWarn, residualOrGeneric,
+  mainEntryError, relDiagTriple, sourceReadDiag, withModulesHelp
 }
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
@@ -720,7 +720,7 @@ prepareInvocation invocation sourcesMatch argv =
             EntryKey { moduleId = "async", binding = "runMain" }
           let frontOf drove =
             frontEnd
-              (cliStdlibExports stdlibDir)
+              (stdlibExportsReader roots)
               (d => elaborateRun runAbort drove seeded.slIds d executionDriver)
               FrontInput {
                 fiInputs = inputs,

@@ -1919,6 +1919,17 @@ moduleFileOf deps roots spelling =
     Found file _ => Some file
     _ => None
 
+-- Whether an `import` spelled [mid], the id of a module of the stdlib, reads that
+-- module in a load over the search [roots], whose last is the stdlib: a project's
+-- own file of the spelling is read before it.  No dependency has such a name.
+export
+readsStdlib : List String -> String -> <IO> Bool
+readsStdlib roots mid = match last roots
+  Some stdlibDir =>
+    map canonicalOrSelf (moduleFileOf [] roots mid)
+      == Some (canonicalOrSelf (fileOfModuleId stdlibDir mid))
+  None => False
+
 -- The spelling an `import` in a load with `deps` and the search `roots` reaches
 -- the file at `path` by: the first of its paths below a dependency's root
 -- (prefixed by the dependency's name), then below a search root, written with

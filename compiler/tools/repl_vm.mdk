@@ -99,7 +99,7 @@ openHost stdlibDir prelude trust = do
     settings = preludeDriveInputs !selectedProfile rsrc csrc False [] [],
     compile = compileSessionObject stdlibDir link,
     libraries = loadLibraries stdlibDir (importRoots stdlibDir) (Ref omEmpty),
-    exportsFor = stdlibExportsReader stdlibDir,
+    exportsFor = stdlibExportsReader (importRoots stdlibDir),
   }
 
 -- A session of [host] with nothing declared.

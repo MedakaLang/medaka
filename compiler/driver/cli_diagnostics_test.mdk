@@ -1830,6 +1830,97 @@ test "a program that declares an Ordering and a Foldable is refused for the inte
       ))
       verbs)
 
+-- ── an import remedy, followed ────────────────────────────────────────────
+
+-- A project's own `test.mdk`, which every `import test` of the project reads in
+-- place of the library's.
+ownTest : String
+ownTest =
+  """
+export shout : String -> String
+shout s = "\\{s}!"
+
+public export data Loud = Loud Int
+"""
+
+-- A project that holds [ownTest], with the entry [body].
+besideOwnTest : String -> Files
+besideOwnTest body = [("test.mdk", ownTest), ("main.mdk", body)]
+
+-- The entry [body] beside [ownTest] is refused with [error] and offered [helps],
+-- and [followed] in its place checks.
+ownTestAdvises : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+ownTestAdvises body error helps followed =
+  advises (besideOwnTest body) [error] helps (besideOwnTest followed)
+
+test "a remedy names a project module by the import that reads it, not by its file" = expectEach
+  [
+    (
+      "a value",
+      ownTestAdvises
+        "import test\nmain = println (shout \"x\")\n"
+        "error: main.mdk:2:16: unbound variable `shout`"
+        ["add `import test.{shout}`"]
+        "import test.{shout}\nmain = println (shout \"x\")\n",
+    ),
+    (
+      "a type",
+      ownTestAdvises
+        "import test\nf : Loud -> Int\nf _ = 1\nmain = ()\n"
+        "error: main.mdk:2:4: unknown type `Loud`"
+        ["add `import test.{Loud}`"]
+        "import test.{Loud}\nf : Loud -> Int\nf _ = 1\nmain = ()\n",
+    ),
+    (
+      "a constructor",
+      ownTestAdvises
+        "import test\nf = Loud 1\nmain = ()\n"
+        "error: main.mdk:2:4: unknown constructor `Loud`"
+        ["add `import test.{Loud(..)}`"]
+        "import test.{Loud(..)}\nf = Loud 1\nmain = ()\n",
+    ),
+    (
+      "a constructor whose type is imported",
+      ownTestAdvises
+        "import test.{Loud}\nf = Loud 1\nmain = ()\n"
+        "error: main.mdk:2:4: unknown constructor `Loud`: importing the type `Loud` without `(..)` binds none of its constructors; write `import test.{Loud(..)}`"
+        []
+        "import test.{Loud(..)}\nf = Loud 1\nmain = ()\n",
+    ),
+  ]
+
+test "a library module a project hides is no remedy, for no import reads it" = expectEach
+  [
+    (
+      "imported from the module that hides it",
+      ownTestAdvises
+        "import test.{expectEqual}\nmain = ()\n"
+        "error: main.mdk:1:13: module `test.mdk` has no export `expectEqual`"
+        []
+        "import test.{shout}\nmain = ()\n",
+    ),
+    (
+      "with no import",
+      ownTestAdvises
+        "f = expectEqual 1 1\nmain = ()\n"
+        "error: main.mdk:1:4: unbound variable `expectEqual`"
+        []
+        "main = ()\n",
+    ),
+    (
+      "hidden by nothing",
+      advises
+        (only "f = expectEqual 1 1\nmain = ()\n")
+        ["error: main.mdk:1:4: unbound variable `expectEqual`"]
+        ["add `import test.{expectEqual}`"]
+        (only "import test.{expectEqual}\nf = expectEqual 1 1\nmain = ()\n"),
+    ),
+  ]
+
 -- ── two declarations under one name ───────────────────────────────────────
 
 -- Two modules that each declare `Unit2`, under `main.mdk` with [body].

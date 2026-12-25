@@ -35,17 +35,16 @@ import driver.interface_files.{
 }
 import driver.diagnostic_value.{Diag}
 import driver.diagnostics.{
-  analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery, ppDiagCliSrc,
-  diagIsError, chainKeyOf, desugaredModPairs, graphIdOf, GraphId(..), frontEnd,
-  FrontDriveIn(..), FrontInput(..), FrontOutput(..), FrontPolicy(..),
-  FrontProgram(..), ChainSteps(..), preludeDriveInputs, siblingPairsOf,
-  rawPassRows
+  stdlibExportsReader, analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery,
+  ppDiagCliSrc, diagIsError, chainKeyOf, desugaredModPairs, graphIdOf,
+  GraphId(..), frontEnd, FrontDriveIn(..), FrontInput(..), FrontOutput(..),
+  FrontPolicy(..), FrontProgram(..), ChainSteps(..), preludeDriveInputs,
+  siblingPairsOf, rawPassRows
 }
 import driver.loader.{
   isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
   dropPathTriple
 }
-import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
 import support.ordmap.{
@@ -230,7 +229,7 @@ driveUnder inputs modulePath profile =
 -- none, the diagnostics of the trivial program driven after it.
 driveCore : PreludeInputs -> <IO> (List Diag, List Diag)
 driveCore inputs =
-  let exports = cliStdlibExports inputs.pnStdlibDir
+  let exports = stdlibExportsReader [inputs.pnStdlibDir]
   let runtimeSrc = inputs.pnRuntimeSrc
   let coreSrc = inputs.pnCoreSrc
   let errors =
@@ -396,7 +395,7 @@ driveModules inputs probe profile = withProfile profile (_ =>
 
 probeDiagnostics : PreludeInputs -> Probe -> <IO> List (String, List Diag)
 probeDiagnostics inputs probe =
-  let exports = cliStdlibExports inputs.pnStdlibDir
+  let exports = stdlibExportsReader probe.pbRoots
   let entry = probe.pbEntry
   let roots = probe.pbRoots
   let rt = inputs.pnRuntimeSrc

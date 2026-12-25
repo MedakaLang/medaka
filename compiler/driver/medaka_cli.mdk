@@ -149,7 +149,6 @@ import driver.loader.{
 }
 import driver.front_gate.{
   GateAsk(..),
-  cliStdlibExports,
   envelopeWithNotes,
   entryParseErrorText,
   loadFailureText,
@@ -611,14 +610,6 @@ unknownSubcommand sub =
 
 -- ── check ─────────────────────────────────────────────────────────────────
 
--- The CLI's import-hint reader: `cliStdlibExports` (compiler/driver/front_gate.mdk)
--- under the stdlib root every verb resolves `stdlib/` against, read at each call.
-cliStdlibExportsEnv : List String -> <IO> List (String, List String)
-cliStdlibExportsEnv names =
-  cliStdlibExports
-    (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib")
-    names
-
 -- Reads <MEDAKA_ROOT>/stdlib/{runtime,core}.mdk + the target, runs
 -- check.runCheck, prints schemes/diagnostics.  Mirrors check_main.mdk; exit 0
 -- (runCheck reports diagnostics in-band, like the interpreted driver).
@@ -990,7 +981,7 @@ checkRoute foreignOf stored inputs served typesMode allowInternal trusted classe
         target
         roots
     None => checkFrontDrive target roots
-  let front = frontEnd cliStdlibExportsEnv drive FrontInput {
+  let front = frontEnd (stdlibExportsReader roots) drive FrontInput {
     fiInputs = inputs,
     fiAllowInternal = allowInternal,
     fiTrusted = trusted,
@@ -2946,7 +2937,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   takeShippedPrelude unstaged prelude
   let front =
     frontEnd
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader roots)
       (d =>
         analyzeProgramReport
           d.fdInputs

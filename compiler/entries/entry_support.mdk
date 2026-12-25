@@ -81,7 +81,6 @@ import driver.module_store.{
 }
 import driver.front_gate.{
   JsonFront(..),
-  cliStdlibExports,
   diagJsonPathOfEnv,
   frontGateUsing,
   frontGateJson,
@@ -114,6 +113,7 @@ import support.stage_count.{stageExit}
 export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
+  stdlibExportsReader,
   CheckJson,
   Diag,
   FrontInput(..),
@@ -572,7 +572,7 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
                     (sibling =>
                       let resolved =
                         resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-                      refuseResolved role (dirOf coreP) from mods resolved
+                      refuseResolved role roots from mods resolved
                       EmitResolved resolved)
                     coreP
                     from
@@ -597,7 +597,7 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
                   (sibling =>
                     let resolved =
                       resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-                    refuseResolved role (dirOf coreP) entry mods resolved
+                    refuseResolved role roots entry mods resolved
                     EmitResolved resolved)
                   coreP
                   entry
@@ -619,14 +619,14 @@ emitStoreOfEnv () = match moduleStoreOfEnv ()
 -- gate prints for the same program, under the same exit code.  An oracle probe
 -- has none.
 refuseResolved : EmitRole ->
-  String ->
+  List String ->
   String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   <IO> Unit
 refuseResolved OracleProbe _ _ _ _ = ()
-refuseResolved EmitterChild stdlibDir entry mods resolved =
-  match resolveRefusal stdlibDir entry mods resolved
+refuseResolved EmitterChild roots entry mods resolved =
+  match resolveRefusal roots entry mods resolved
     None => ()
     Some msg => refuseBuild msg
 
@@ -1081,7 +1081,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
     EmitJson _ front =>
       let program = frontNamedProgram modsWithPath modules
       frontEnd
-        (cliStdlibExports front.jfStdlibDir)
+        (stdlibExportsReader front.jfRoots)
         drive
         FrontInput {
           fiInputs = emitDriveInputs !selectedProfile ask,
