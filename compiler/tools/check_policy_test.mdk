@@ -359,6 +359,15 @@ test "--allow and the policy file's reader agree on what is quoted, blank and a 
     expectErrContains
       "a single-quoted key or string is not read"
       (allowed "Store=[\"a\",x'b,Exec,c']"),
+    -- A `#` or a `'` that is part of an element goes in double quotes.
+    expectErrContains "a `#` comment is not read" (allowed "Net=a.com/#top"),
+    expectEqual (Ok ["Net \"a.com/#top\""]) (allowed "Net=\"a.com/#top\""),
+    expectErrContains
+      "a single-quoted key or string is not read"
+      (allowed "FileRead=docs/'old'/*"),
+    expectEqual
+      (Ok ["FileRead \"docs/'old'/*\""])
+      (allowed "FileRead=\"docs/'old'/*\""),
     -- A primed name is a name, of a label and of an axis.
     expectEqual (Ok ["Store' \"a\""]) (allowed "Store'=a"),
     expectEqual

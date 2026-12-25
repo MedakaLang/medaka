@@ -105,8 +105,11 @@ that file would refuse is refused here. A label granted whole is its bare name: 
 `Exec = true` is `--allow Exec`, and `--allow Exec=true` grants the program
 named `true`. An entry that opens with a double quote, or holds a line break,
 is lines of a policy file's `[agent.capabilities]` as written, where
-`Exec = true` is the whole label. A `#` comment and a single-quoted key are
-refused in such a list. A text in which a line opens a table is no list of
+`Exec = true` is the whole label. A `#` and a `'` are read inside double
+quotes only: an element that holds one is written `--allow 'Net="a.com/#top"'`,
+and a comment or a single-quoted string is refused. The one `'` read outside
+them is a name's prime, straight after a letter, a digit or `_` (`Store'`).
+A text in which a line opens a table is no list of
 entries: it is a policy file whole (`--allow "$(cat policy.toml)"`), read as
 `medaka run --policy` reads it, commas and comments included.
 Entries for one label grant what any of them grants, two tables of a Product
