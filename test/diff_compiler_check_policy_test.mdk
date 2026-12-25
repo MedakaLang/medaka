@@ -6,7 +6,7 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads
    fixtures, neither of which the interpreter binds. -}
 
-import test_process.{medakaBin, underRoot, boundedVerb}
+import test_process.{medakaBin, underRoot, boundedVerb, scratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectGolden, expectEqualText,
   expectTextContainsAll, expectTrue, fail, pass
@@ -548,4 +548,122 @@ test "the prelude's own source as the entry is refused with a located error, not
       refused overlap ["check-policy", core, "--allow", "Stdout", "--fn", "map"],
     ),
     ("run", refused "no `main` in this file" ["run", "--allow-internal", core]),
+  ]
+
+-- A program whose row states both axes of a product: `A` under `pub/`, `B`
+-- outside it.
+twoAxes : String
+twoAxes =
+  """
+effect Two Product (A : Prefix, B : Prefix)
+
+two : (a : String) -> (b : String) -> <Two A=a B=b, Stdout> Unit
+two a b = println (a ++ " " ++ b)
+
+main = two "pub/1" "secret"
+"""
+
+-- A program whose own label has a host label's name, so its manifest key is
+-- the quoted `"own_label.FileRead"`.
+ownLabel : String
+ownLabel =
+  """
+effect FileRead Prefix
+
+rd : (p : String) -> <FileRead p, Stdout> Unit
+rd p = println p
+
+main = rd "own/x"
+"""
+
+-- The verdict of `check-policy --fn main` on [source] under [allow]: the exit
+-- code, and every needle in the report.
+verdictOf : String ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileWrite> Expectation
+verdictOf name source allow want needles = match scratchDir ()
+  Err e => fail "no scratch directory: \{e}"
+  Ok dir =>
+    let path = "\{dir}/\{name}.mdk"
+    match writeFile path source
+      Err e => fail "could not write \{path}: \{e}"
+      Ok _ =>
+        match (boundedVerb (medakaBin ()) [
+          "check-policy", path, "--allow", allow, "--fn", "main"
+        ])
+          Err e => fail "could not spawn: \{e}"
+          Ok (code, out, err) =>
+            if code /= want then
+              fail
+                "--allow '\{allow}': rc \{intToString code}, want \{intToString want}: \{out ++ err}"
+            else
+              expectTextContainsAll needles (out ++ err)
+
+test "diff_compiler_check_policy: a table's pattern stays on the axis it names" = expectEach
+  [
+    (
+      "a one-axis table bounds its own axis, not the first",
+      verdictOf "two_axes" twoAxes "Stdout,Two={ B = \"pub/*\" }" 1 [
+        "rejected.", "Two B=\"pub/*\""
+      ],
+    ),
+    (
+      "the same table in an array",
+      verdictOf "two_axes" twoAxes "Stdout,Two=[{ B = \"pub/*\" }]" 1 [
+        "rejected.", "Two B=\"pub/*\""
+      ],
+    ),
+    (
+      "a one-axis table that covers the row's value on that axis",
+      verdictOf "two_axes" twoAxes "Stdout,Two={ B = \"sec*\" }" 0 ["accepted."],
+    ),
+    (
+      "an axis granted whole beside a bounded one",
+      verdictOf "two_axes" twoAxes "Stdout,Two={ A = \"pub/*\", B = true }" 0 [
+        "accepted.",
+      ],
+    ),
+    (
+      "a misspelled axis granted whole is no grant",
+      verdictOf "two_axes" twoAxes "Stdout,Two={ Bz = true }" 1 [
+        "rejected.", "unknown product axis `Bz`; declared axes: A, B"
+      ],
+    ),
+    (
+      "a misspelled axis beside a good one",
+      verdictOf "two_axes" twoAxes "Stdout,Two={ A = \"pub/*\", Bz = true }" 1 [
+        "rejected.", "unknown product axis `Bz`; declared axes: A, B"
+      ],
+    ),
+    (
+      "a misspelled axis with a pattern",
+      verdictOf "two_axes" twoAxes "Stdout,Two={ Bz = \"pub/*\" }" 1 [
+        "rejected.", "unknown product axis `Bz`; declared axes: A, B"
+      ],
+    ),
+  ]
+
+test "diff_compiler_check_policy: --allow reads a quoted key as the manifest prints it" = expectEach
+  [
+    (
+      "the quoted key admits its own element",
+      verdictOf
+        "own_label"
+        ownLabel
+        "Stdout,\"own_label.FileRead\" = \"own/x\""
+        0
+        ["accepted."],
+    ),
+    (
+      "and refuses another",
+      verdictOf
+        "own_label"
+        ownLabel
+        "Stdout,\"own_label.FileRead\" = \"other/x\""
+        1
+        ["rejected.", "own_label.FileRead \"other/x\""],
+    ),
   ]

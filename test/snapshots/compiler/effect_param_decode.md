@@ -55,7 +55,7 @@ writtenParam top _ = top
 -- An axis as the schema check reads it: a named argument stands for any
 -- value of its axis, and its binder is checked where it is bound.
 checkedAxis : List (String, Param) -> (String, EffParamTy) -> (String, Param)
-checkedAxis schema (name, EPName _) = match lookupAxis name schema
+checkedAxis schema (name, EPName _ | EPTop) = match lookupAxis name schema
   Some top => (name, subTopOf top)
   None => (name, PUnit)
 checkedAxis _ a = writtenAxis a
@@ -350,7 +350,7 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "writtenParam" ((PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "productOver") (EVar "schema")) (EApp (EApp (EVar "map") (EVar "writtenAxis")) (EVar "axes"))))
 (DFunDef false "writtenParam" ((PVar "top") PWild) (EVar "top"))
 (DTypeSig false "checkedAxis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (PCon "EPName" PWild))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "schema")) (arm (PCon "Some" (PVar "top")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "None") () (ETuple (EVar "name") (EVar "PUnit")))))
+(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (POr (PCon "EPName" PWild) (PCon "EPTop")))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "schema")) (arm (PCon "Some" (PVar "top")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "None") () (ETuple (EVar "name") (EVar "PUnit")))))
 (DFunDef false "checkedAxis" (PWild (PVar "a")) (EApp (EVar "writtenAxis") (EVar "a")))
 (DTypeSig true "writtenAxis" (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param"))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPLit" (PVar "s")))) (ETuple (EVar "name") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
@@ -455,7 +455,7 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "writtenParam" ((PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "productOver") (EVar "schema")) (EApp (EApp (EMethodRef "map") (EVar "writtenAxis")) (EVar "axes"))))
 (DFunDef false "writtenParam" ((PVar "top") PWild) (EVar "top"))
 (DTypeSig false "checkedAxis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (PCon "EPName" PWild))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "schema")) (arm (PCon "Some" (PVar "top")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "None") () (ETuple (EVar "name") (EVar "PUnit")))))
+(DFunDef false "checkedAxis" ((PVar "schema") (PTuple (PVar "name") (POr (PCon "EPName" PWild) (PCon "EPTop")))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "schema")) (arm (PCon "Some" (PVar "top")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "None") () (ETuple (EVar "name") (EVar "PUnit")))))
 (DFunDef false "checkedAxis" (PWild (PVar "a")) (EApp (EVar "writtenAxis") (EVar "a")))
 (DTypeSig true "writtenAxis" (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyTuple (TyCon "String") (TyCon "Param"))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPLit" (PVar "s")))) (ETuple (EVar "name") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))

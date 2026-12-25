@@ -5,7 +5,7 @@ import tools.check_policy.{
   policyLabels, unresolvedWhy
 }
 import types.effect_authority.{Authority(..), authConsts, authHasVars}
-import frontend.ast.{TyConOrigin(..)}
+import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{Param(..), pathClimbs}
 import types.effect_rows.{Atom(..), EffLabel(..), atomAuth}
 
@@ -27,6 +27,11 @@ test "manifest keys qualify a label only when two origins spell it" = expectAll
     expectEqual "\"m.Store\"" (qualifiedKey (storeAt "m" "a/*")),
   ]
 
+-- The axes a policy entry names, granted whole or not.
+axisNames : (String, EffParamTy) -> List String
+axisNames (_, EPProduct axes) = map fst axes
+axisNames _ = []
+
 -- The entries `--allow` states, as a reject report renders them.
 allowed : String -> Result String (List String)
 allowed text = map policyLabels (parsePolicy (== "Env") text)
@@ -46,41 +51,62 @@ test "a separator inside a quoted pattern of --allow is part of the pattern" = e
     expectEqual (Ok ["Http Host=\"a.com/*\""]) (allowed "Http=Host=\"a.com/*\""),
   ]
 
-test "--allow reads a value as a manifest writes it" = expectAll [
-  expectEqual
-    (Ok ["Stdout", "FileRead \"a\"", "FileRead \"b, c\""])
-    (allowed "Stdout, FileRead = [\"a\", \"b, c\"]"),
-  expectEqual
-    (Ok ["FileRead \"back\\\\slash\"", "Exec"])
-    (allowed "FileRead=\"back\\\\slash\",Exec"),
-  expectEqual
-    (Ok ["FileRead \"tab\\tx\"", "FileRead \"q\\\"x,y\""])
-    (allowed "FileRead=\"tab\\u0009x\",FileRead=\"q\\\"x,y\""),
-  expectEqual
-    (Ok ["Env {\"HOME\", \"PATH\"}"])
-    (allowed "Env=[\"HOME\", \"PATH\"]"),
-  expectEqual (Ok ["Exec \"true\""]) (allowed "Exec=true"),
-  expectEqual
-    (Ok ["FileRead \"a[1].txt\"", "Exec"])
-    (allowed "FileRead=a[1].txt,Exec"),
-  expectEqual (Ok []) (allowed "FileRead=[]"),
-  expectEqual
-    (Ok ["Stdout", "Web Host=\"a.com/*\" Method={\"GET\"}"])
-    (allowed "Stdout,Web = { Host = \"a.com/*\", Method = [\"GET\"] }"),
-  expectEqual
-    (Ok [
-      "Web Host=\"a.com/*\"", "Web Host=\"b.com/*\" Method={\"GET\", \"PUT\"}"
-    ])
-    (allowed
-      "Web = [{ Host = \"a.com/*\", Method = true }, { Host = \"b.com/*\", Method = [\"GET\", \"PUT\"] }]"),
-  expectErrContains "a table of axes" (allowed "Web = { Host = 3 }"),
-  expectErrContains
-    "policy entry 'FileRead=\"a\\qb\"'"
-    (allowed "FileRead=\"a\\qb\""),
-  expectErrContains
-    "only an array of strings is read"
-    (allowed "FileRead=[1, 2]"),
-]
+test "--allow reads a value as a manifest writes it" = expectAll
+  [
+    expectEqual
+      (Ok ["Stdout", "FileRead \"a\"", "FileRead \"b, c\""])
+      (allowed "Stdout, FileRead = [\"a\", \"b, c\"]"),
+    expectEqual
+      (Ok ["FileRead \"back\\\\slash\"", "Exec"])
+      (allowed "FileRead=\"back\\\\slash\",Exec"),
+    expectEqual
+      (Ok ["FileRead \"tab\\tx\"", "FileRead \"q\\\"x,y\""])
+      (allowed "FileRead=\"tab\\u0009x\",FileRead=\"q\\\"x,y\""),
+    expectEqual
+      (Ok ["Env {\"HOME\", \"PATH\"}"])
+      (allowed "Env=[\"HOME\", \"PATH\"]"),
+    expectEqual (Ok ["Exec \"true\""]) (allowed "Exec=true"),
+    expectEqual
+      (Ok ["FileRead \"a[1].txt\"", "Exec"])
+      (allowed "FileRead=a[1].txt,Exec"),
+    expectEqual (Ok []) (allowed "FileRead=[]"),
+    expectEqual
+      (Ok ["Stdout", "Web Host=\"a.com/*\" Method={\"GET\"}"])
+      (allowed "Stdout,Web = { Host = \"a.com/*\", Method = [\"GET\"] }"),
+    expectEqual
+      (Ok [
+        "Web Host=\"a.com/*\"", "Web Host=\"b.com/*\" Method={\"GET\", \"PUT\"}"
+      ])
+      (allowed
+        "Web = [{ Host = \"a.com/*\", Method = true }, { Host = \"b.com/*\", Method = [\"GET\", \"PUT\"] }]"),
+    -- A table of one axis is a table: the pattern stays on the axis it names.
+    expectEqual
+      (Ok ["Web Method={\"GET\"}", "Stdout"])
+      (allowed "Web = { Method = [\"GET\"] },Stdout"),
+    expectEqual
+      (Ok ["Web Path=\"pub/*\""])
+      (allowed "Web = { Path = \"pub/*\" }"),
+    expectEqual
+      (Ok ["Web Path=\"pub/*\""])
+      (allowed "Web = [{ Path = \"pub/*\" }]"),
+    -- An axis granted whole keeps its name for the label's axes to be checked
+    -- against, and is not written in a row.
+    expectEqual
+      (Ok [["Hots"]])
+      (map (map axisNames) (parsePolicy (== "Env") "Web = { Hots = true }")),
+    expectEqual (Ok ["Web"]) (allowed "Web = { Host = true, Method = true }"),
+    -- A key a manifest quotes names the label inside the quotes.
+    expectEqual
+      (Ok ["m.Store \"a/*\"", "Stdout"])
+      (allowed "\"m.Store\" = \"a/*\",Stdout"),
+    expectErrContains "a table of axes" (allowed "Web = { Host = 3 }"),
+    expectErrContains
+      "policy entry 'FileRead=\"a\\qb\"'"
+      (allowed "FileRead=\"a\\qb\""),
+    expectErrContains
+      "only an array of strings is read"
+      (allowed "FileRead=[1, 2]"),
+  ]
 
 test "manifest quotes effect parameters as valid TOML strings" = expectAll [
   expectEqual

@@ -188,7 +188,8 @@ parsePolicyTok isSet spelled =
     Some i =>
       let cs = stringToChars tok
       let n = arrayLength cs
-      let label = trim (sliceStr cs 0 i)
+      -- A key a manifest quotes (`"m.Store"`) names the label inside the quotes.
+      let label = unquote (trim (sliceStr cs 0 i))
       let rhs = trim (sliceStr cs (i + 1) n)
       if isManifestValue rhs then
         manifestEntries isSet tok label rhs
@@ -212,8 +213,10 @@ manifestEntries : (String -> Bool) ->
   String ->
   Result String (List (String, EffParamTy))
 manifestEntries isSet tok label rhs = match parseKeepingRepeats "value = \{rhs}"
-  Ok (Toml [(_, TString element)]) => Ok [(label, EPLit element)]
-  Ok (Toml [(_, TArray elements)]) =>
+  -- Only the key `value` itself is the label's own value: a table of one axis
+  -- is one row too, keyed `value.<axis>`, and is read as a table below.
+  Ok (Toml [("value", TString element)]) => Ok [(label, EPLit element)]
+  Ok (Toml [("value", TArray elements)]) =>
     if isSet label then
       Ok [(label, EPSet elements)]
     else
@@ -254,8 +257,8 @@ productEntry tok label rhs = match allOk (map policyAxis (splitSemi rhs))
 -- The Product elements a manifest's value states, as the reader gives its
 -- rows: one table `{ Host = "a.com/*", Method = ["GET"] }`, or an array of
 -- them, each row keyed by its table's index.  An axis granted whole
--- (`Host = true`) is left out, as `--allow`'s own form leaves it.  None for a
--- row that is no axis of a table.
+-- (`Host = true`) is kept at `EPTop`, so its name is checked against the
+-- label's axes like any other.  None for a row that is no axis of a table.
 axisTables : List (String, TomlValue) ->
   Option (List (List (String, EffParamTy)))
 axisTables rows = map (tables => map snd tables) (go rows [])
@@ -266,15 +269,14 @@ axisTables rows = map (tables => map snd tables) (go rows [])
       ([_, index, axis], Some term) => go rest (inTable index axis term tables)
       _ => None
     inTable index axis term tables = match tables
-      (i, axes) :: older if i == index =>
-        (i, axes ++ toList (map (t => (axis, t)) term)) :: older
-      _ => (index, toList (map (t => (axis, t)) term)) :: tables
+      (i, axes) :: older if i == index => (i, axes ++ [(axis, term)]) :: older
+      _ => (index, [(axis, term)]) :: tables
 
--- One axis of a table: its term, `Some None` for the whole axis.
-axisTerm : TomlValue -> Option (Option EffParamTy)
-axisTerm (TString element) = Some (Some (EPLit element))
-axisTerm (TArray elements) = Some (Some (EPSet elements))
-axisTerm (TBool True) = Some None
+-- One axis of a table: its term, `EPTop` for the whole axis.
+axisTerm : TomlValue -> Option EffParamTy
+axisTerm (TString element) = Some (EPLit element)
+axisTerm (TArray elements) = Some (EPSet elements)
+axisTerm (TBool True) = Some EPTop
 axisTerm _ = None
 
 -- A pattern written quoted (`Host="a.com/*"`) or bare (`a.com/*`).
@@ -344,7 +346,19 @@ export
 policyLabels : List (String, EffParamTy) -> List String
 policyLabels [] = []
 policyLabels ((l, p) :: rest) =
-  l ++ effParamSurface quoteTok p :: policyLabels rest
+  l ++ effParamSurface quoteTok (statedAxes p) :: policyLabels rest
+
+-- A product without the axes it grants whole, which a row does not write.
+statedAxes : EffParamTy -> EffParamTy
+statedAxes (EPProduct axes) =
+  match filterList (axis => not (isWholeAxis (snd axis))) axes
+    [] => EPTop
+    stated => EPProduct stated
+statedAxes p = p
+
+isWholeAxis : EffParamTy -> Bool
+isWholeAxis EPTop = True
+isWholeAxis _ = False
 
 -- ── 7. accept: run the plugin on a sample request with stub capabilities ─────
 -- Synthetic stub funDefs that shadow the user-declared platform externs.  Parsed
