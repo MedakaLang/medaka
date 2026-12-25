@@ -1,0 +1,73 @@
+-- A text is judged on the elements the authority has when it is appended,
+-- whatever made one a pattern: a `let` as an operand, a branch that another
+-- absorbs, a literal that is itself a pattern.  A definition nested in
+-- another, or in a branch, is its own and no other's.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+nestedKey : Bool -> String -> <FileRead "a/*", Stdout> Unit
+nestedKey c n =
+  let p =
+    let x = "a/x"
+    let y = "a/y"
+    let z = "a/z"
+    if c then x else if c then y else z
+  let q = n
+  rf (if c then p else q)
+
+nestedSeen : (d : String @FileRead*) -> Bool -> <FileRead d, Stdout> Unit
+nestedSeen d c =
+  let p =
+    let x = "/x"
+    let y = "/y"
+    let z = "/z"
+    x ++ y ++ z
+  let q = if c then "/." else "/w"
+  rf (d ++ p ++ q ++ "./b")
+
+letOperand : Unit -> <FileRead "a/*", Stdout> Unit
+letOperand _ =
+  let up =
+    let top = "../.."
+    "/\{top}/z"
+  rf "a/x\{up}"
+
+letProgram : Unit -> <Exec "git*", Stdout> Unit
+letProgram _ = ex ("git" ++ (let u = "/x" in u))
+
+absorbed : Bool -> String -> <FileRead "a/*", Stdout> Unit
+absorbed c n =
+  let stem = if c then "a/." else "a/\{n}"
+  rf "\{stem}./z"
+
+starred : Unit -> <FileRead "a/*", Stdout> Unit
+starred _ =
+  let name = "x*"
+  let dot = "."
+  rf "a/\{name}/.\{dot}/z"
+
+nestedArms : Bool -> String -> <FileRead "a/*", Stdout> Unit
+nestedArms c n =
+  let v = match c
+    True =>
+      let x = "a/x"
+      let y = x
+      y
+    False =>
+      let x = n
+      let y = x
+      y
+  rf v
+
+main : <FileRead "a/*", Exec "git*", Stdout> Unit
+main =
+  nestedKey False "../z"
+  nestedSeen "a/v" True
+  letOperand ()
+  letProgram ()
+  absorbed True "n"
+  starred ()
+  nestedArms False "../z"

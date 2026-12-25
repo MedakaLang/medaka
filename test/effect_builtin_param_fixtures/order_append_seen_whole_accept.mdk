@@ -1,0 +1,59 @@
+-- Text that shows no `..` component widens nothing, wherever it is bound: two
+-- dots that end one name and begin the next text are part of a name.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+marked : String -> <FileRead "a/*", Stdout> Unit
+marked n =
+  let mark = "/.."
+  rf "a/\{n}\{mark}cache"
+
+dotsNamed : String -> <FileRead "a/*", Stdout> Unit
+dotsNamed n =
+  let dots = ".."
+  rf ("a/" ++ n ++ dots ++ "x")
+
+nested : Bool -> <FileRead "a/*", Stdout> Unit
+nested c =
+  let p =
+    let x = "a/x"
+    let y = "a/y"
+    if c then x else y
+  let q = "a/q"
+  rf (if c then p else q)
+
+letOperand : String -> <FileRead "a/*", Stdout> Unit
+letOperand n = rf ("a/x" ++ (let u = "/y/" in u) ++ n)
+
+letProgram : String -> <Exec "git*", Stdout> Unit
+letProgram n = ex ("git" ++ (let u = "-" in u) ++ n)
+
+leading : String -> <FileRead "../*", Stdout> Unit
+leading n = rf ("../.." ++ n)
+
+-- An exact text takes a `..` into itself, where the bound's order reads it.
+exactDots : String -> <FileRead "cfg/sub/../*", Stdout> Unit
+exactDots n = rf ("cfg/sub/../" ++ n)
+
+-- Definitions nested in two right-hand sides, each read as its own.
+nestedTwice : Bool -> String -> <FileRead "a/*", Stdout> Unit
+nestedTwice c n =
+  let p =
+    let x1 = "a/1"
+    let x2 = "a/" ++ n
+    if c then x1 else x2
+  rf (let u = p in let v = "a/v" in if c then u else v)
+
+main : <FileRead "a/*", FileRead "../*", FileRead "cfg/sub/../*", Exec "git*", Stdout> Unit
+main =
+  marked "n"
+  dotsNamed "n"
+  nested True
+  letOperand "n"
+  letProgram "lfs"
+  leading "/x"
+  exactDots "n"
+  nestedTwice False "n"

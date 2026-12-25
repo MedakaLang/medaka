@@ -1262,6 +1262,22 @@ test "a text element is held to a path or a program bound wherever the two meet"
       expectCheckAccept (fixture "order_append_seen_text_accept.mdk"),
     ),
     (
+      "a text is judged on the elements the authority has when it is appended",
+      expectCheckReject (fixture "order_append_seen_whole_reject.mdk") [
+        "order_append_seen_whole_reject.mdk:19:5: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_seen_whole_reject.mdk:29:5: `nestedSeen` reaches the whole domain where only d is admitted",
+        "order_append_seen_whole_reject.mdk:36:5: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_seen_whole_reject.mdk:39:18: performs <Exec> where only <Exec \"git*\", Stdout> is allowed",
+        "order_append_seen_whole_reject.mdk:44:5: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_seen_whole_reject.mdk:50:5: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_seen_whole_reject.mdk:63:5: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "two dots that are part of a name widen nothing, wherever they are bound",
+      expectCheckAccept (fixture "order_append_seen_whole_accept.mdk"),
+    ),
+    (
       "an instance and a given compare indices in both orders",
       expectCheckReject (fixture "order_text_index_instance_reject.mdk") [
         "order_text_index_instance_reject.mdk:20:13: no impl of Conv for (Db (\"a/*\" | \"a/../x\")) (Db \"a/*\")",

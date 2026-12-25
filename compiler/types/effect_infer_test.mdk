@@ -446,6 +446,36 @@ test "the text a value shows is read whole" =
           [dot]
           (cat (cat (cat dir (str "/")) (EVar "leaf")) (EVar "dot"))),
     ),
+    (
+      "two dots a name is bound to, between a name and a text",
+      expectEqual
+        "\"a/*\""
+        (alphaPathIn
+          [("dots", ALet (str ".."))]
+          (cat (cat (cat (str "a/") (EVar "leaf")) (EVar "dots")) (str "x"))),
+    ),
+    (
+      "a `..` an exact text stops on, before a part not seen",
+      expectEqual
+        "\"a/x/..*\""
+        (alphaPathIn [] (cat (str "a/x/..") (EVar "leaf"))),
+    ),
+    (
+      "the `..` components a value begins with",
+      expectEqual
+        "\"../shared/*\""
+        (alphaPathIn [] (cat (str "../shared/") (EVar "leaf"))),
+    ),
+    (
+      "an exact branch beside a pattern one",
+      expectEqual
+        "top"
+        (alphaPathIn
+          []
+          (cat
+            (EIf (EVar "c") (str "a/.") (cat (str "a/") (EVar "leaf")))
+            (str "./z"))),
+    ),
   ]
 
 stringTy : Ty

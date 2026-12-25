@@ -833,22 +833,32 @@ value through: a parenthesis, an annotation, an interpolated part, another
 append, a `let` or a `where` of the same body, a block, and each branch of an
 `if` or a `match`. Anything else (a parameter, a function's result, a field, a
 name bound outside the body) is a part of unknown text between the texts it
-does see. A `..` component in the text shown after the first such part takes a
-pattern to the whole domain, whichever operands its halves stand in and
-whatever is between them: `((dir ++ "/.") : String) ++ "./x"`,
-`let stem = dir ++ "/."` followed by `stem ++ "./x"`, `dir ++ up` where `up` is
-bound to `"/../x"`, `dir ++ (name ++ "/../../x")`, and `dir ++ "/" ++ dot ++ dot`
-with `dot` bound to `"."` each do, as `dir ++ "/../x"` does. At a program label
-a `/` shown there does the same to a program name's pattern, as
-`prog ++ "/x"` does: `prog ++ (if c then "/x" else "y")`. The edge of a text
-beside a part not seen is a component's edge, as it is for a written suffix,
-and a `.` that a `/` does not set apart is part of a name:
-`stem ++ "./x"` with `stem` bound to `dir ++ "/v1."` is within `dir`. The text
-before the first part not seen is the exact element's own, which its order
-reads. A right operand seen to begin with a text extends the left operand by
-that text first, so `"a/" ++ ("b/" ++ name)` is within `"a/b/*"`. The reading
-of one value is bounded (4,000 expressions); past the bound the rest is a part
-not seen. What the checker does not see stays the runtime's to judge.
+does see. With the authority of a value it keeps where the component its text
+stops in stands: at an edge, on a `.`, on a `..`, or in a name. A text
+appended next is read from there, so a `..` component takes a pattern to the
+whole domain whichever operands its halves stand in and whatever is between
+them: `((dir ++ "/.") : String) ++ "./x"`, `let stem = dir ++ "/."` followed
+by `stem ++ "./x"`, `dir ++ up` where `up` is bound to `"/../x"`,
+`dir ++ (name ++ "/../../x")`, and `dir ++ "/" ++ dot ++ dot` with `dot` bound
+to `"."` each do, as `dir ++ "/../x"` does. At a program label a `/` does the
+same to a program name's pattern, as `prog ++ "/x"` does:
+`prog ++ (if c then "/x" else "y")`. A `..` counts when a `/`, a part not
+seen, or the end of the value closes it; the edge of a text beside a part not
+seen is a component's edge, as it is for a written suffix, and a `.` that a
+`/` does not set apart is part of a name: `stem ++ "./x"` with `stem` bound to
+`dir ++ "/v1."` is within `dir`, and so is `"a/" ++ name ++ dots ++ "x"` with
+`dots` bound to `".."`. A text is judged on the elements the authority has
+when it is appended. An exact element takes the text into itself, where its
+order reads the `..` in it: `"cfg/sub/../" ++ name` is the pattern
+`"cfg/sub/../*"`. A pattern is held to the text whatever made it a pattern: a
+part not seen, a branch whose pattern holds another branch's exact element, a
+literal that is itself a pattern, a join too wide to keep. A right operand
+seen to begin with a text extends the left operand's exact elements by that
+text first, so `"a/" ++ ("b/" ++ name)` is within `"a/b/*"`; a right operand
+that is a branch or a `let` is read as one part, and an exact element it
+extends is held to all it shows. The reading of such a part is bounded (20,000
+expressions); past the bound it is taken to show a `..` and a `/`. What the
+checker does not see stays the runtime's to judge.
 
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to
