@@ -68,6 +68,39 @@ typedUnder d =
     d => d ++ "/"
   rf (root ++ "x")
 
+data Held = Held { root : String @FileRead "a/*", other : String }
+
+rootOf : String -> String @FileRead "a/*"
+rootOf _ = "a/k"
+
+heldOf : String -> Held
+heldOf n = Held { root = "a/k", other = n }
+
+-- A name a `let` binds at a type keeps it under an arm that names it again.
+typedLet : String -> <FileRead "a/*", Stdout> Unit
+typedLet n =
+  let d = rootOf n
+  let root = match d
+    "" => d
+    d => d ++ "/"
+  rf (root ++ "x")
+
+typedArm : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+typedArm d = match d
+  "k0" => ()
+  d =>
+    let root = match d
+      "" => d
+      d => d ++ "/"
+    rf (root ++ "x")
+
+typedField : String -> <FileRead "a/*", Stdout> Unit
+typedField n =
+  let r = heldOf n
+  let p = match r.root
+    r => r ++ "/x"
+  rf p
+
 main : <FileRead "a/*", FileRead "../*", FileRead "cfg/sub/../*", Exec "git*", Stdout> Unit
 main =
   marked "n"
@@ -81,3 +114,6 @@ main =
   rebound "n"
   twoArms False "a/k"
   typedUnder "a/k"
+  typedLet "n"
+  typedArm "a/k"
+  typedField "n"

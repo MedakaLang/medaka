@@ -835,11 +835,11 @@ append, a `let` or a `where` of the same body, a block, and each branch of an
 name bound outside the body) is a part of unknown text between the texts it
 does see. A name is read through the binding that is in scope where it is
 written: `let up = up ++ "/q"` reads the definition of `up` that it hides, and
-an arm that only names its scrutinee reads the scrutinee. A parameter is read
-by its type where no later binding of its name stands between it and the
-append; a `let` that hides a parameter (`let d = d ++ "/q"`) reads the hidden
-`d` as text it does not see and with no type, so the value is the whole
-label. With the authority of a value it keeps where the component its text
+an arm that only names its scrutinee reads the scrutinee. A parameter, and a
+`let` whose definition shows no text (`let d = rootOf n`), is read by its
+type where no later `let` of its name stands between it and the append; a
+`let` that hides a parameter (`let d = d ++ "/q"`) reads the hidden `d` as
+text it does not see and with no type, so the value is the whole label. With the authority of a value it keeps where the component its text
 stops in stands: at an edge, on a `.`, on a `..`, or in a name. A text
 appended next is read from there, so a `..` component takes a pattern to the
 whole domain whichever operands its halves stand in and whatever is between

@@ -764,10 +764,9 @@ varAuthority : Param ->
 varAuthority top env lets x = match letInScope x lets
   Some (ALet rhs, older) => match letAuthority top env lets x rhs older
     Some q => Some q
-    None => typedAuthority top env x
+    None => scopedAuthority top env lets x
   Some (AOpaque, _) => None
-  Some (AParam, _) =>
-    mapOption notSeen (typeQualifier top env (scopeType env lets x))
+  Some (AParam, _) => scopedAuthority top env lets x
   None => typedAuthority top env x
 
 -- What the definition [rhs] of [x] comes to, in the scope [older] it was bound in.
@@ -852,7 +851,9 @@ nameType : AlphaEnv -> List (String, AlphaBinder) -> String -> Option Mono
 nameType env lets x = match (env.aeVarType x, letInScope x lets)
   (_, Some (AOpaque, _)) => None
   (None, Some (ALet rhs, older)) =>
-    receiverType (untyped (map fst (boundSince x lets)) env) older rhs
+    match receiverType (untyped (map fst (boundSince x lets)) env) older rhs
+      Some ty => Some ty
+      None => scopeType env lets x
   (None, Some (AParam, _)) => scopeType env lets x
   (ty, _) => ty
 
@@ -880,6 +881,15 @@ boundSince _ [] = []
 boundSince x (entry :: rest)
   | fst entry == x = [entry]
   | otherwise = entry :: boundSince x rest
+
+-- The authority the type of [x] states, as the scope [lets] binds it.
+scopedAuthority : Param ->
+  AlphaEnv ->
+  List (String, AlphaBinder) ->
+  String ->
+  Option Shown
+scopedAuthority top env lets x =
+  mapOption notSeen (typeQualifier top env (scopeType env lets x))
 
 typedAuthority : Param -> AlphaEnv -> String -> Option Shown
 typedAuthority top env x =
