@@ -1,5 +1,5 @@
 # META
-source_lines=1902
+source_lines=1889
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
@@ -757,11 +757,9 @@ lookupDefiner k ((n, d) :: rest) =
 -- surface offers an importer, its own and whatever its `export import`s carry.
 -- The definer is the DECLARING module, because a ctor's rename target is
 -- `<definer>__<ctor>`: bmod's row can offer `Wid` (declared in `amod`)
--- without bmod ever defining an `@amod__Wid`-shaped symbol.  A type row's
--- definer is the first of the type's declaring modules (`expTypeOrigins`) that
--- also declares every ctor in the row (`expCtorOrigins`): two carried types may
--- share a type name, and two may share a ctor spelling, so neither name alone
--- identifies the declaration.  Two carried types sharing both are not told apart.
+-- without bmod ever defining an `@amod__Wid`-shaped symbol.  Two carried types may
+-- share a type name, and two may share a ctor spelling, so the surface states each
+-- type row's module (`TypeCtors`).
 --
 -- This answers a scope question, "may an IMPORTER name this constructor?", not
 -- "does this constructor exist?".  The unit's OWN constructors are mangled from a
@@ -790,10 +788,7 @@ unitCtorExports : OrdMap (OrdMap Unit) ->
   (String, ModuleExports) ->
   (String, List (String, String, List String))
 unitCtorExports newtypeCtors (mid, exp) =
-  let typeDefiners = multiMapOf exp.expTypeOrigins
-  let ctorDefiners = multiMapOf exp.expCtorOrigins
-  let typed =
-    map (typeRowDefiner typeDefiners ctorDefiners mid) exp.expTypeCtors
+  let typed = map (r => (r.tcType, r.tcModule, r.tcCtors)) exp.expTypeCtors
   let covered = multiMapOf (flatMap rowCtorDefiners typed)
   let loose =
     dedupBy
@@ -809,15 +804,6 @@ unitCtorExports newtypeCtors (mid, exp) =
 
 definersOf : OrdMap (List String) -> String -> List String
 definersOf definers n = optionOr [] (omLookup n definers)
-
-typeRowDefiner : OrdMap (List String) ->
-  OrdMap (List String) ->
-  String ->
-  (String, List String) ->
-  (String, String, List String)
-typeRowDefiner typeDefiners ctorDefiners mid (ty, cs) =
-  let declaresRow = d => all (c => contains d (definersOf ctorDefiners c)) cs
-  (ty, optionOr mid (find declaresRow (definersOf typeDefiners ty)), cs)
 
 rowCtorDefiners : (String, String, List String) -> List (String, String)
 rowCtorDefiners (_, d, cs) = map (c => (c, d)) cs
@@ -968,7 +954,7 @@ useCtorPathEntries ctorExportsPerUnit path =
 
 -- a UseGroup member → ctor entries.  `UseMember name True` (`name(..)`) expands to
 -- all of type `name`'s ctors and ALSO enters `name` itself iff `name` is one of M's
--- exported ctors; a plain member enters nothing.
+-- exported ctors and none of that type's; a plain member enters nothing.
 --
 -- The `(..)` branch is ADDITIVE to the bare-name lookup rather than an alternative
 -- to it (#1300).  `typeEntries` is keyed by TYPE name, so the first half asks "is
@@ -985,9 +971,8 @@ useCtorPathEntries ctorExportsPerUnit path =
 --   * `UseMember name True`, miss → binds `name`                (bare only)
 -- In the hit case resolve binds the member name too, which matters when `name` is
 -- both a type of M and a ctor of some other type of M; the bare check is what
--- decides, exactly as it does for a non-wild member.  When the type and its sole
--- ctor share a spelling (`data Foo = Foo Int`) both halves yield the SAME pair, and
--- the rename map's `omFromPairs` collapses the duplicate.
+-- decides, exactly as it does for a non-wild member.  A type with a ctor of its own
+-- spelling (`data Foo = Foo Int`) means that one, whatever other `Foo` M exports.
 --
 -- Mirroring the arms is not mirroring the table.  These arms only ask questions;
 -- `ctorExportsFrom` answers them, from the export surface resolve reads, so the
@@ -1001,10 +986,12 @@ ctorMemberEntry : List (String, String, List String) ->
 ctorMemberEntry typeEntries (UseMember name wild _ _)
   | not wild = []
   | otherwise =
-    bareCtorMemberEntry typeEntries name
-      ++ flatMap
-        typeCtorEntries
-        (filterList ((t, _, _) => t == name) typeEntries)
+    let named = filterList ((t, _, _) => t == name) typeEntries
+    let own = flatMap typeCtorEntries named
+    if any ((_, _, ctors) => contains name ctors) named then
+      own
+    else
+      bareCtorMemberEntry typeEntries name ++ own
 
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the
@@ -2020,11 +2007,9 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "surfaceNewtypeCtors" (TyFun (TyTuple (TyCon "String") (TyCon "ModuleExports")) (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "surfaceNewtypeCtors" ((PTuple (PVar "mid") (PVar "exp"))) (ETuple (EVar "mid") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors"))) (EVar "omEmpty"))))
 (DTypeSig false "unitCtorExports" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyTuple (TyCon "String") (TyCon "ModuleExports")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "unitCtorExports" ((PVar "newtypeCtors") (PTuple (PVar "mid") (PVar "exp"))) (EBlock (DoLet false false (PVar "typeDefiners") (EApp (EVar "multiMapOf") (EFieldAccess (EVar "exp") "expTypeOrigins"))) (DoLet false false (PVar "ctorDefiners") (EApp (EVar "multiMapOf") (EFieldAccess (EVar "exp") "expCtorOrigins"))) (DoLet false false (PVar "typed") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "typeRowDefiner") (EVar "typeDefiners")) (EVar "ctorDefiners")) (EVar "mid"))) (EFieldAccess (EVar "exp") "expTypeCtors"))) (DoLet false false (PVar "covered") (EApp (EVar "multiMapOf") (EApp (EApp (EVar "flatMap") (EVar "rowCtorDefiners")) (EVar "typed")))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "dedupBy") (ELam ((PTuple (PVar "c") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "c")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "c") (PVar "d"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EApp (EApp (EVar "definersOf") (EVar "covered")) (EVar "c")))))) (EFieldAccess (EVar "exp") "expCtorOrigins")))) (DoExpr (ETuple (EVar "mid") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "typeCtorRow") (EVar "newtypeCtors"))) (EVar "typed")) (EApp (EApp (EVar "flatMap") (EApp (EVar "looseCtorRow") (EVar "newtypeCtors"))) (EVar "loose")))))))
+(DFunDef false "unitCtorExports" ((PVar "newtypeCtors") (PTuple (PVar "mid") (PVar "exp"))) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EFieldAccess (EVar "r") "tcType") (EFieldAccess (EVar "r") "tcModule") (EFieldAccess (EVar "r") "tcCtors")))) (EFieldAccess (EVar "exp") "expTypeCtors"))) (DoLet false false (PVar "covered") (EApp (EVar "multiMapOf") (EApp (EApp (EVar "flatMap") (EVar "rowCtorDefiners")) (EVar "typed")))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "dedupBy") (ELam ((PTuple (PVar "c") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "c")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "c") (PVar "d"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EApp (EApp (EVar "definersOf") (EVar "covered")) (EVar "c")))))) (EFieldAccess (EVar "exp") "expCtorOrigins")))) (DoExpr (ETuple (EVar "mid") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "typeCtorRow") (EVar "newtypeCtors"))) (EVar "typed")) (EApp (EApp (EVar "flatMap") (EApp (EVar "looseCtorRow") (EVar "newtypeCtors"))) (EVar "loose")))))))
 (DTypeSig false "definersOf" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "definersOf" ((PVar "definers") (PVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "definers"))))
-(DTypeSig false "typeRowDefiner" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "typeRowDefiner" ((PVar "typeDefiners") (PVar "ctorDefiners") (PVar "mid") (PTuple (PVar "ty") (PVar "cs"))) (EBlock (DoLet false false (PVar "declaresRow") (ELam ((PVar "d")) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (EVar "d")) (EApp (EApp (EVar "definersOf") (EVar "ctorDefiners")) (EVar "c"))))) (EVar "cs")))) (DoExpr (ETuple (EVar "ty") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EApp (EVar "find") (EVar "declaresRow")) (EApp (EApp (EVar "definersOf") (EVar "typeDefiners")) (EVar "ty")))) (EVar "cs")))))
 (DTypeSig false "rowCtorDefiners" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "rowCtorDefiners" ((PTuple PWild (PVar "d") (PVar "cs"))) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "d")))) (EVar "cs")))
 (DTypeSig false "typeCtorRow" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2059,7 +2044,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "useCtorPathEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "useCtorPathEntries" ((PVar "ctorExportsPerUnit") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "lookupCtorExports") (EVar "mid")) (EVar "ctorExportsPerUnit")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "typeEntries")) () (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EVar "flatMap") (EApp (EVar "ctorMemberEntry") (EVar "typeEntries"))) (EVar "members"))) (arm (PCon "UseName" PWild) () (EListLit)) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "flatMap") (EVar "ctorIdentEntries")) (EVar "typeEntries"))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EVar "flatMap") (EVar "typeCtorEntries")) (EVar "typeEntries"))))))))))
 (DTypeSig false "ctorMemberEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "ctorMemberEntry" ((PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")) (EApp (EApp (EVar "flatMap") (EVar "typeCtorEntries")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "t") PWild PWild)) (EBinOp "==" (EVar "t") (EVar "name")))) (EVar "typeEntries")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ctorMemberEntry" ((PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "t") PWild PWild)) (EBinOp "==" (EVar "t") (EVar "name")))) (EVar "typeEntries"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "flatMap") (EVar "typeCtorEntries")) (EVar "named"))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PTuple PWild PWild (PVar "ctors"))) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")))) (EVar "named")) (EVar "own") (EBinOp "++" (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")) (EVar "own"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bareCtorMemberEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "bareCtorMemberEntry" ((PList) PWild) (EListLit))
 (DFunDef false "bareCtorMemberEntry" ((PCons (PTuple PWild (PVar "definer") (PVar "ctors")) (PVar "rest")) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")) (EApp (EApp (EVar "originCtorEntry") (EVar "definer")) (EVar "name")) (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "rest")) (EVar "name"))))
@@ -2438,11 +2423,9 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "surfaceNewtypeCtors" (TyFun (TyTuple (TyCon "String") (TyCon "ModuleExports")) (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "surfaceNewtypeCtors" ((PTuple (PVar "mid") (PVar "exp"))) (ETuple (EVar "mid") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors"))) (EVar "omEmpty"))))
 (DTypeSig false "unitCtorExports" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyTuple (TyCon "String") (TyCon "ModuleExports")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "unitCtorExports" ((PVar "newtypeCtors") (PTuple (PVar "mid") (PVar "exp"))) (EBlock (DoLet false false (PVar "typeDefiners") (EApp (EVar "multiMapOf") (EFieldAccess (EVar "exp") "expTypeOrigins"))) (DoLet false false (PVar "ctorDefiners") (EApp (EVar "multiMapOf") (EFieldAccess (EVar "exp") "expCtorOrigins"))) (DoLet false false (PVar "typed") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "typeRowDefiner") (EVar "typeDefiners")) (EVar "ctorDefiners")) (EVar "mid"))) (EFieldAccess (EVar "exp") "expTypeCtors"))) (DoLet false false (PVar "covered") (EApp (EVar "multiMapOf") (EApp (EApp (EDictApp "flatMap") (EVar "rowCtorDefiners")) (EVar "typed")))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "dedupBy") (ELam ((PTuple (PVar "c") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "c")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "c") (PVar "d"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EApp (EApp (EVar "definersOf") (EVar "covered")) (EVar "c")))))) (EFieldAccess (EVar "exp") "expCtorOrigins")))) (DoExpr (ETuple (EVar "mid") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "typeCtorRow") (EVar "newtypeCtors"))) (EVar "typed")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "looseCtorRow") (EVar "newtypeCtors"))) (EVar "loose")))))))
+(DFunDef false "unitCtorExports" ((PVar "newtypeCtors") (PTuple (PVar "mid") (PVar "exp"))) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EFieldAccess (EVar "r") "tcType") (EFieldAccess (EVar "r") "tcModule") (EFieldAccess (EVar "r") "tcCtors")))) (EFieldAccess (EVar "exp") "expTypeCtors"))) (DoLet false false (PVar "covered") (EApp (EVar "multiMapOf") (EApp (EApp (EDictApp "flatMap") (EVar "rowCtorDefiners")) (EVar "typed")))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "dedupBy") (ELam ((PTuple (PVar "c") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "c")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "c") (PVar "d"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "d")) (EApp (EApp (EVar "definersOf") (EVar "covered")) (EVar "c")))))) (EFieldAccess (EVar "exp") "expCtorOrigins")))) (DoExpr (ETuple (EVar "mid") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "typeCtorRow") (EVar "newtypeCtors"))) (EVar "typed")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "looseCtorRow") (EVar "newtypeCtors"))) (EVar "loose")))))))
 (DTypeSig false "definersOf" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "definersOf" ((PVar "definers") (PVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "definers"))))
-(DTypeSig false "typeRowDefiner" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "typeRowDefiner" ((PVar "typeDefiners") (PVar "ctorDefiners") (PVar "mid") (PTuple (PVar "ty") (PVar "cs"))) (EBlock (DoLet false false (PVar "declaresRow") (ELam ((PVar "d")) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (EVar "d")) (EApp (EApp (EVar "definersOf") (EVar "ctorDefiners")) (EVar "c"))))) (EVar "cs")))) (DoExpr (ETuple (EVar "ty") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EApp (EDictApp "find") (EVar "declaresRow")) (EApp (EApp (EVar "definersOf") (EVar "typeDefiners")) (EVar "ty")))) (EVar "cs")))))
 (DTypeSig false "rowCtorDefiners" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "rowCtorDefiners" ((PTuple PWild (PVar "d") (PVar "cs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "d")))) (EVar "cs")))
 (DTypeSig false "typeCtorRow" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2477,7 +2460,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "useCtorPathEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "useCtorPathEntries" ((PVar "ctorExportsPerUnit") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "lookupCtorExports") (EVar "mid")) (EVar "ctorExportsPerUnit")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "typeEntries")) () (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ctorMemberEntry") (EVar "typeEntries"))) (EVar "members"))) (arm (PCon "UseName" PWild) () (EListLit)) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EDictApp "flatMap") (EVar "ctorIdentEntries")) (EVar "typeEntries"))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EDictApp "flatMap") (EVar "typeCtorEntries")) (EVar "typeEntries"))))))))))
 (DTypeSig false "ctorMemberEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "ctorMemberEntry" ((PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")) (EApp (EApp (EDictApp "flatMap") (EVar "typeCtorEntries")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "t") PWild PWild)) (EBinOp "==" (EVar "t") (EVar "name")))) (EVar "typeEntries")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ctorMemberEntry" ((PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "t") PWild PWild)) (EBinOp "==" (EVar "t") (EVar "name")))) (EVar "typeEntries"))) (DoLet false false (PVar "own") (EApp (EApp (EDictApp "flatMap") (EVar "typeCtorEntries")) (EVar "named"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild PWild (PVar "ctors"))) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")))) (EVar "named")) (EVar "own") (EBinOp "++" (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")) (EVar "own"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bareCtorMemberEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "bareCtorMemberEntry" ((PList) PWild) (EListLit))
 (DFunDef false "bareCtorMemberEntry" ((PCons (PTuple PWild (PVar "definer") (PVar "ctors")) (PVar "rest")) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")) (EApp (EApp (EVar "originCtorEntry") (EVar "definer")) (EVar "name")) (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "rest")) (EVar "name"))))

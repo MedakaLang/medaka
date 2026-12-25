@@ -13,7 +13,6 @@ autoPrintEvidence : ModuleCtx -> String -> ScopeId -> IfaceRef -> Mono -> EvId
 autoPrintWanted : ModuleCtx -> Bool -> Option String -> List DrainFinding -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List Decl -> List (String, List Decl) -> (List DrainFinding, Option EvId)
 bindingGrantArity : DriveOutputs -> String -> Scheme -> Int
 buildDispositions : GraphCtx -> DeclEnvs -> DispositionTable
-captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 chainArgs : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> DriveArgs
 chainFullKey : Int -> Int -> String -> String
 chainKeyed : String -> StepKeys -> Option (Int, Int) -> Option (String, StepKeys)

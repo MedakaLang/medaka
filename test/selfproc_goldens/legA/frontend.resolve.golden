@@ -275,7 +275,7 @@ ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
 ownInterfaceMethods : List Decl -> List (String, List String)
 ownValueNames : List Decl -> List String
 ownedBy : String -> List (String, String) -> List (String, (String, String))
-ownedFieldOwners : ModuleExports -> List (String, String) -> List (String, (String, String))
+ownedFieldOwners : ModuleExports -> List (String, (String, String))
 ownersOf : String -> Map String (List (String, String)) -> List (String, String)
 ownsAField : (String, String) -> Map String (List (String, String)) -> Bool
 padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
