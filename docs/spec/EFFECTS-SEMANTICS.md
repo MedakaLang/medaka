@@ -1107,7 +1107,9 @@ host boundary renders it conservatively (a manifest charges the label). A
 variable a binding's type mentions is not decided this way inside a binding
 group: its scheme may quantify it, and each use supplies it. The module root
 decides every variable left, a monomorphic top-level binding's included, as
-the least solution over the module's own uses; a binding the module keeps
+the least solution over the module's own uses. It does so once, when every
+binding and every `impl`, default, `prop` and `test` body of the module has
+been read, so no use is too late to count; a binding the module keeps
 private takes `⊥` for an authority nothing in the module bounds below. An
 EXPORTED binding whose type holds such an authority is refused
 (`T-EXPORT-UNSOLVED-AUTHORITY`): the value restriction keeps it from being
@@ -1129,13 +1131,22 @@ arm through the solve. An obligation over a variable no binding owns — a value
 monomorphic by the value restriction — is decided once over every use in the
 module. An unresolved constraint remains an obligation; it is not successful
 coverage. At a definition, universally bound `κ` is rigid: an unrelated literal
-cannot establish `literal ⊑ κ`, and an obligation naming a binder of the
-group being closed (one of its own universals, or a variable its schemes
-generalize) is decided there, as a residual or a failure, never handed to an
-enclosing scope: outside the group the binder means nothing, and the
-enclosing scope would solve it as a flexible variable. An obligation naming
-an enclosing function's universal moves to that function's scope with the
-rest. An honest wrapper may forward the argument or
+cannot establish `literal ⊑ κ`, and an obligation naming a variable the
+schemes of the group being closed generalize is decided there, as a residual
+or a failure, never handed to an enclosing scope: outside the group the
+binder means nothing, and the enclosing scope would solve it as a flexible
+variable. An obligation that names a universal of the declaration being
+closed (a signed binding's, a method's or a default's), or an authority one
+of its patterns opened, beside a variable of an enclosing scope leaves the
+declaration without it. It has to hold for every authority the universal can
+stand for, so its lower side reads the universal as its domain's top and its
+upper side reads it as `⊥`; a member of the lower side the upper side already
+holds is left out first, so `κ ⊔ p ⊑ p` asks `κ ⊑ ⊥`. A signed function that
+writes a caller's `String @p` into a module-level cell therefore makes the cell
+the whole domain, and one that returns the cell's content at `String @p` asks
+the cell to hold nothing. A failure names the obligation as it was written.
+An obligation naming an enclosing function's universal moves to that
+function's scope with the rest. An honest wrapper may forward the argument or
 perform a domain-preserving operation on it. Publication quantifies an authority
 variable only where the published type gives a caller a way to supply it, a
 qualified argument slot; a variable occurring only in rows has no source and

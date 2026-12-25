@@ -21,6 +21,19 @@ tested = Ref []
 
 unread = Ref []
 
+mixed = Ref []
+
+late = Ref []
+
+elsewhere : String @FileRead "etc/*"
+elsewhere = "etc/x"
+
+seed : Unit -> Unit
+seed _ = mixed := [one]
+
+lateRead : Unit -> List C
+lateRead _ = !late
+
 interface Q a where
   pl : a -> List C
   wr : a -> Unit
@@ -37,6 +50,8 @@ impl Q Bool where
   wr _ =
     stored := [one]
     unread := ["etc/anything"]
+    mixed := [elsewhere]
+    late := [one]
   rd _ = match !stored
     s :: _ => shown s
     [] => ()

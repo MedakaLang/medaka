@@ -259,6 +259,7 @@ The tables below stay as narrative.
 | `T-INCOMPLETE-IMPL` | live | incomplete impl |
 | `T-INFINITE-TYPE` | live | infinite type |
 | `T-INTERNAL-ORDINAL` | live | unknown module ordinal (internal) |
+| `T-INTERNAL-ROOT` | live | an authority obligation left undecided when the module closed (internal) |
 | `T-INTERNAL-STAMP` | live | a stamped body breaks a scope invariant (internal) |
 | `T-MAIN-USED` | live | a top-level `main`, of any module and under any spelling, used by another declaration |
 | `T-MANIFEST-ENTRY` | live | the manifest entry binding was not found |
@@ -503,6 +504,7 @@ kinds (enumerated from the message families):
 | empty record update | `empty record update` | `T-EMPTY-RECORD-UPDATE` |
 | unsupported (internal) | `typecheck: unsupported expression/pattern/operator …` | `T-UNSUPPORTED` |
 | unknown module ordinal (internal) | `internal error: this module was checked with an unknown module ordinal …` (`ordinalSentinelMsg`) — `checkBodyImpl` (at its entry, before any module-keyed read) or `runFinalChecks` (at its tail; the two collapse to one report) was handed `declEnvsOrdOf`'s miss sentinel (`0 - 1`). **Unreachable from its callers** (every driver passes a module id over the very list `buildDeclEnvs` indexed, and the core pass's `""`) and the guard exists so a new driver cannot arrive silently: at `-1` all four members — `checkCoherence` (`cohRowsOwnedBy`), `checkInterfaceCycles`/`checkPhantomMethods` (`ceRowsVisibleAt`/`ceRowsOwnedBy`) and `checkSuperImpls` (`ceLookupAt` for the supers) — abstain and the whole tail degrades to a silent accept. `declEnvsOrdOf`'s own header prescribes exactly this remedy: abstain loudly at the READER, never a sentinel that means "everything". ⚠️ It cannot see a valid-but-WRONG ordinal, and `globalCoherenceConflict` takes no ordinal at all (SA-6, sprint repair round) | `T-INTERNAL-ORDINAL` |
+| authority obligation left undecided at the module's end (internal) | `internal error: an authority obligation was left undecided when the module closed …` (`rootUnsettledMsg`) — `checkBodyImpl`, after `settleRoot` | `T-INTERNAL-ROOT` |
 | stamped body breaks a scope invariant (internal) | `internal error: the stamped reference … names binder …` / `… held by a local binder in scope but was left unstamped` / `… stamped as a top-level name but a local binder in scope holds it` / `two binders of one scope … share binder …` (`refFaultMessage`, `frontend/resolved_check.mdk`) — a `Local` naming a binder that is not the innermost of its spelling in scope, a `Global` stamp or an `EVar` on a name a local binder holds, or two binders of one scope sharing a `BinderId` | `T-INTERNAL-STAMP` |
 | **non-exhaustive match** (warning) | `non-exhaustive match — some values may not be covered` (`:4644`) | `W-NONEXHAUSTIVE` |
 | **unreachable match arm** (warning) | `unreachable match arm — this pattern is already covered by an earlier arm` | `W-UNREACHABLE-ARM` |
