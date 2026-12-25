@@ -105,7 +105,8 @@ is easiest to quote as a raw string, `r"""…"""`, in which a backslash is just 
 backslash, and `dedent` removes the indentation the quoting needed. A raw block
 keeps every space as written, where a plain `"""…"""` block removes that
 indentation by itself. A raw block ends at the first `"""`, so its text cannot
-end in a `"`:
+end in a `"` or hold `"""`. A text that does goes in `r#"…"#`, which ends only at
+`"#` and runs over as many lines as it needs:
 
 ```medaka
 import fs.{editFile}
@@ -176,7 +177,8 @@ which pair failed. `replaceExactly n old new text` is the asserted edit for a te
 that is there `n` times. `insertAfter anchor new text` and `insertBefore` put text
 beside an anchor that is there once. `editFiles` takes a list of paths, each with
 its function, and writes no file unless every function succeeded, so a script
-that fails halfway leaves nothing half-edited:
+that fails halfway leaves nothing half-edited. The old and new texts for the `host`
+line end in a quote, so they are written as `r#"…"#`:
 
 ```medaka
 import fs.{editFile, editFiles}
@@ -199,11 +201,9 @@ serverEdits : List (String, String)
 serverEdits = [
   ("port = 8080", "port = 9090"),
   (
-    r"""host = "localhost"
-""",
-    r"""host = "0.0.0.0"
-workers = 4
-""",
+    r#"host = "localhost""#,
+    r#"host = "0.0.0.0"
+workers = 4"#,
   ),
 ]
 
