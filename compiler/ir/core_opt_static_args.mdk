@@ -1,7 +1,9 @@
 import frontend.ast.{
   Addr(..), BinderId(..), Loc(..), Pat(..), Route(..), noBinderId, noDeclLoc
 }
+import frontend.route.{anyRoute}
 import ir.core_ir.{
+  isGivenRooted,
   BinderSite(..),
   CBind(..),
   CClause(..),
@@ -32,6 +34,7 @@ import ir.core_ir.{
 }
 import ir.core_ir_sexp.{cexprSexp, faithfulSexpMode}
 import ir.core_opt_inline.{abortingExterns, entryClause, isSited}
+import ir.core_opt_static.{isFunctionBind}
 import ir.occurrence_work.{OccurrenceWork, occurrenceWork, occurrenceRuns}
 import ir.core_walk.{
   bindName,
@@ -91,7 +94,8 @@ import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- A local function of a copied function that reads no local but its own
 -- parameters becomes one top-level function with a name of its own, which every
 -- copy calls, as GHC floats a closed binding out: copies differ only in what
--- reads the value.
+-- reads the value.  A local value stays, closed or not, since a call makes its
+-- own (`core_opt_static.isFunctionBind`).
 --
 -- Identical values reuse one copy.  The copies are bounded by `maxCopyBody`
 -- nodes of the function's body and `maxCopiedNodes` nodes in all, and are never
@@ -178,7 +182,7 @@ foreignReads binds impls =
 noteRead : List Read -> CExpr -> List Read
 noteRead acc (CVar f _) = ReadName f :: acc
 noteRead acc (CMethod m ev) = match ev.meDispatch
-  RKey word _ _ => ReadRow m word :: acc
+  RKey _ word _ _ => ReadRow m word :: acc
   _ => acc
 noteRead acc _ = acc
 
@@ -342,15 +346,16 @@ floatGroup _ _ _ e = e
 -- A local function that reads no name [scope] binds and no sibling but itself,
 -- and no dictionary but its own parameters.
 closedMember : OrdMap Unit -> List String -> CBind -> Bool
-closedMember scope siblings (CBind name clauses _ _) =
-  all
-    ((CClause pats body) =>
-      let params = flatMap patBinders pats
-      all
-          (x => x == name || not (omHasKey x scope || elem x siblings))
-          (freeNames params body)
-        && not (readsDictionaryBesides params body))
-    clauses
+closedMember scope siblings (b@(CBind name clauses _ _)) =
+  isFunctionBind b
+    && all
+      ((CClause pats body) =>
+        let params = flatMap patBinders pats
+        all
+            (x => x == name || not (omHasKey x scope || elem x siblings))
+            (freeNames params body)
+          && not (readsDictionaryBesides params body))
+      clauses
 
 readsDictionaryBesides : List String -> CExpr -> Bool
 readsDictionaryBesides params body =
@@ -360,10 +365,9 @@ readsDictionaryBesides params body =
         || (match e
           CMethod _ ev =>
             any
-              (r => any (n => not (elem n params)) (givenNames r))
-              (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
-          CDict _ routes =>
-            any (r => any (n => not (elem n params)) (givenNames r)) routes
+              (n => not (elem n params))
+              (givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
+          CDict _ routes => any (n => not (elem n params)) (givenNames routes)
           _ => False))
     False
     body
@@ -561,7 +565,7 @@ isSelfRef _ _ _ = False
 -- Evidence that selects its instance statically and supplies no dictionary.
 closedEvidence : MethodEvidence -> Bool
 closedEvidence ev = match ev.meDispatch
-  RKey _ _ _ => isEmpty ev.mePrereqs && isEmpty ev.meContext
+  RKey _ _ _ _ => isEmpty ev.mePrereqs && isEmpty ev.meContext
   _ => False
 
 -- What tells a known function from an expression that computes one.
@@ -692,7 +696,7 @@ targetAt : OrdMap Target -> OrdMap Unit -> CExpr -> Option Target
 targetAt table scope (CVar f _) =
   if omHasKey f scope then None else omLookup f table
 targetAt table _ (CMethod m ev) = match ev.meDispatch
-  RKey word _ _ if closedEvidence ev => omLookup (rowKey m word) table
+  RKey _ word _ _ if closedEvidence ev => omLookup (rowKey m word) table
   _ => None
 targetAt _ _ _ = None
 
@@ -750,9 +754,8 @@ readsGivenOrAssigns e = foldExpr (acc n => acc || givenOrAssign n) False e
 
 givenOrAssign : CExpr -> Bool
 givenOrAssign (CMethod _ ev) =
-  not (isEmpty (givenNames ev.meDispatch))
-    || any (r => not (isEmpty (givenNames r))) (ev.mePrereqs ++ ev.meContext)
-givenOrAssign (CDict _ routes) = any (r => not (isEmpty (givenNames r))) routes
+  anyRoute isGivenRooted (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+givenOrAssign (CDict _ routes) = anyRoute isGivenRooted routes
 givenOrAssign (CBlock stmts) = any isAssign stmts
 givenOrAssign _ = False
 

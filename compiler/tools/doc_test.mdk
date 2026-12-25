@@ -7,14 +7,15 @@
 import string.{countOccurrences, lines}
 import test.{expectAll, expectEqual, expectTextContainsAll}
 import tools.doc.{
-  docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), expandBlockLines,
-  renderIndex, renderInventory, renderModulePage
+  docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), PageKind(..),
+  expandBlockLines, renderIndex, renderInventory, renderModulePage
 }
 
 -- `data HmacKey` at line 3, `hmacKey` at line 9: same slug `hmackey`.
 collidingPage : ModuleDoc
 collidingPage =
   ModuleDoc
+    ProjectPage
     "m"
     "A module."
     [
@@ -45,6 +46,7 @@ test "the index gives a value's type and a type's declaration line after the lin
 interfacePage : ModuleDoc
 interfacePage =
   ModuleDoc
+    ProjectPage
     "m"
     ""
     [
@@ -83,6 +85,7 @@ test "the inventory has a line for each name, an interface's methods after it" =
     ]
     (inventoryLines [
       ModuleDoc
+        ProjectPage
         "m"
         ""
         [
@@ -108,6 +111,7 @@ test "an instance in the inventory cites the heading it is listed under" =
     ]
     (renderInventory [
       ModuleDoc
+        LibraryPage
         "m"
         ""
         [
@@ -131,17 +135,26 @@ test "the inventory carries the foreign names that resolve answers" = expectAll
         "\"signature\":\"split : Int\",\"aliases\":[\"splitOn\"]",
         "\"signature\":\"size : Int\",\"aliases\":[\"len\"]",
       ]
+      (renderInventory
+        [
+          ModuleDoc
+            LibraryPage
+            "list"
+            ""
+            (map valueNamed ["unique", "split", "size", "length"])
+            [],
+        ]),
+    -- A project's own `list` is not the library's.
+    expectTextContainsAll
+      ["\"signature\":\"split : Int\",\"page\""]
       (renderInventory [
-        ModuleDoc
-          "list"
-          ""
-          (map valueNamed ["unique", "split", "size", "length"])
-          [],
+        ModuleDoc ProjectPage "list" "" [valueNamed "split"] [],
       ]),
     expectTextContainsAll
       ["\"aliases\":[\"Just\",\"Nothing\",\"Maybe\"]"]
       (renderInventory [
         ModuleDoc
+          PreludePage
           "core"
           ""
           [
@@ -159,7 +172,13 @@ test "the inventory carries the foreign names that resolve answers" = expectAll
 
 -- A function named like its module collides with the page title heading.
 titlePage : ModuleDoc
-titlePage = ModuleDoc "m" "" [DocEntry "m" "m : Int" "" "A value." KPlain 2] []
+titlePage =
+  ModuleDoc
+    ProjectPage
+    "m"
+    ""
+    [DocEntry "m" "m : Int" "" "A value." KPlain 2]
+    []
 
 test "an entry named like the page title skips the title's anchor" =
   expectTextContainsAll ["[`m`](m.md#m-1)"] (renderIndex [titlePage])
@@ -174,6 +193,7 @@ test "page headings are unchanged by the disambiguation" =
 instancePage : ModuleDoc
 instancePage =
   ModuleDoc
+    ProjectPage
     "m"
     ""
     [
@@ -220,6 +240,7 @@ test "a parsing source reports no error" =
 trailingSectionPage : ModuleDoc
 trailingSectionPage =
   ModuleDoc
+    ProjectPage
     "m"
     ""
     [
@@ -245,6 +266,7 @@ test "a trailing impl-only section keeps the sections that hold entries" =
 sameNamePage : ModuleDoc
 sameNamePage =
   ModuleDoc
+    ProjectPage
     "m"
     ""
     [
@@ -269,6 +291,7 @@ test "a dropped section leaves no anchor row behind" = expectAll [
 emptyMiddlePage : ModuleDoc
 emptyMiddlePage =
   ModuleDoc
+    ProjectPage
     "m"
     ""
     [
@@ -295,6 +318,7 @@ test "an empty middle section and an empty last section render no heading" =
 reexportingPage : ModuleDoc
 reexportingPage =
   ModuleDoc
+    ProjectPage
     "m"
     ""
     [

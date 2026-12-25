@@ -222,7 +222,7 @@ import types.tc_solve.{
   dictAppsSince,
   goalsMark,
   improveByUniqueImpl,
-  returnPosMethodNames,
+  settleDeterminedReads,
   declaredHeadInstance,
   DeclaredHeadInstance(..),
   solvedOnWalk,
@@ -1059,20 +1059,17 @@ cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (
 -- F-3d, on these same two paths — so narrowing it here would be an unrelated
 -- behaviour change riding this one, and one that moves error goldens.
 -- The answer depends on the sweep, not on the shape of the module ids: the
--- per-module sweep's rows carry real module ids, so an intra-module pair arrives
--- as `(m, m)` with `m /= ""`, and a blank-id test would drop every intra-module
--- `W-INCOMPARABLE-IMPLS` (a diagnostic-only loss no value golden can see).
+-- per-module sweep's intra-module pair arrives as `(m, m)`, and a test of the ids
+-- would drop it.
 --
 -- The sweep tag says outright what the mid shapes were being read to infer:
 --   * `CohSweepOwn` — the per-module sweep.  Its input is ONE module's own rows, so
 --     every pair it sees is intra-module BY CONSTRUCTION and it owns all of them.
 --     It answers `True` unconditionally.
 --   * `CohSweepGlobal` — the whole-graph sweep.  It owns only the pair that SPANS two
---     modules; the intra-module ones already belong to the sweep above.  The `"" ""`
---     arm answers `True` for a degenerate global input in which both ids are blank.
+--     modules; the intra-module ones already belong to the sweep above.
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohSoftInScope CohSweepOwn _ _ = True
-cohSoftInScope (CohSweepGlobal _) "" "" = True
 cohSoftInScope (CohSweepGlobal _) mid1 mid2 = cohIsCrossModule mid1 mid2
 
 -- Whether an incomparable pair sits in two modules neither of which imports the
@@ -1134,8 +1131,7 @@ cohKeepFirst : Option a -> Option a -> Option a
 cohKeepFirst (Some x) _ = Some x
 cohKeepFirst None y = y
 
--- HARD wording.  When the two impls come from DIFFERENT modules (mid1 /= mid2, both
--- non-empty), the message names BOTH owning modules (the cross-module global-
+-- HARD wording.  When the two impls come from DIFFERENT modules (mid1 /= mid2), the message names BOTH owning modules (the cross-module global-
 -- coherence case, D3/WS-2 — which is exactly the duplicate-instance class).
 cohHardMsg : CohImpl -> List Mono -> List Mono -> String -> String -> String
 cohHardMsg e1 xs ys mid1 mid2
@@ -1150,7 +1146,7 @@ cohPairsPrelude : String -> String -> Bool
 cohPairsPrelude mid1 mid2 = mid1 == preludeModuleId || mid2 == preludeModuleId
 
 cohIsCrossModule : String -> String -> Bool
-cohIsCrossModule mid1 mid2 = mid1 /= "" && mid2 /= "" && mid1 /= mid2
+cohIsCrossModule mid1 mid2 = mid1 /= mid2
 
 -- SOFT wording (`W-INCOMPARABLE-IMPLS`).  Carries the "Warning: " prefix the
 -- `matchWarnings` channel's text renderers expect and `stripWarnPrefix` removes for
@@ -1811,17 +1807,12 @@ inferDefaultClauses env iface sig mname xs0 = go xs0
 -- method declarations come from the identity-keyed ClassEnv row at [cur].
 -- Each impl is inferred at the span `locatedImpls` paired it with.
 export
-inferImplBodies : TcEnv ->
-  List String ->
-  ClassEnv ->
-  Int ->
-  List (Option Loc, Decl) ->
-  Unit
-inferImplBodies env rpNames ce cur xs0 = go xs0
+inferImplBodies : TcEnv -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit
+inferImplBodies env ce cur xs0 = go xs0
   where
     go [] = ()
     go ((loc, d) :: rest) =
-      inferOneImpl (envAtIfSome loc env) rpNames ce cur d
+      inferOneImpl (envAtIfSome loc env) ce cur d
       go rest
 
 -- #1114 (DICT-SEMANTICS §4.2 D1): would `checkOneCallObligation` reach a VERDICT on this
@@ -1861,20 +1852,14 @@ uOblIsDecidableNow gctx o =
   isNonEmptyL args && allConcreteHeads args
 
 export
-inferUserImplBodies : TcEnv -> List Decl -> ClassEnv -> Int -> List Decl -> Unit
-inferUserImplBodies env allProg ce cur decls =
-  let rpNames = returnPosMethodNames allProg
+inferUserImplBodies : TcEnv -> ClassEnv -> Int -> List Decl -> Unit
+inferUserImplBodies env ce cur decls =
   -- GROUND heads (#760/#777): infer their bodies and KEEP the obligations they record
   -- — a ground impl only calls methods on CONCRETE field types, so every obligation is
   -- concrete and checkImplObligations either finds the impl or emits a genuine
   -- `No impl of <iface> for <field>` reject.
   let impls = locatedImpls None decls
-  inferImplBodies
-    env
-    rpNames
-    ce
-    cur
-    (filterList (i => implHeadGround (snd i)) impls)
+  inferImplBodies env ce cur (filterList (i => implHeadGround (snd i)) impls)
   -- PARAMETRIC heads (#781, S0): a parametric impl head (`impl Sig (List a)`) is never
   -- reached by the ground filter, so a genuine non-literal type mismatch inside its
   -- method body (`sig _ = idInt "str"`, `idInt : Int -> Int` in a String-returning
@@ -1919,7 +1904,6 @@ inferUserImplBodies env allProg ce cur decls =
   let callSnap = wSnapshot env.teDyn.dcModule.mcCells.obls
   inferImplBodies
     env
-    rpNames
     ce
     cur
     (filterList (i => implHeadParametric (snd i)) impls)
@@ -1983,8 +1967,8 @@ implDeclLoc (DAttrib _ d) = implDeclLoc d
 implDeclLoc (DImpl { implSource, ... }) = Some (implIfaceLoc implSource)
 implDeclLoc _ = None
 
-inferOneImpl : TcEnv -> List String -> ClassEnv -> Int -> Decl -> Unit
-inferOneImpl env rpNames ce cur x0 = go x0
+inferOneImpl : TcEnv -> ClassEnv -> Int -> Decl -> Unit
+inferOneImpl env ce cur x0 = go x0
   where
     go (DAttrib _ d) = go d
     -- [implOrigin] is bound here, not dropped by the `...`: the impl-body signature
@@ -1996,8 +1980,7 @@ inferOneImpl env rpNames ce cur x0 = go x0
       let iref = IfaceRef { irName = iface, irOrigin = implOrigin }
       match reqs
         [] => inferPlainImpl env ce cur iref tys methods implSource
-        _ =>
-          inferRequiresImpl env rpNames ce cur iref tys reqs methods implSource
+        _ => inferRequiresImpl env ce cur iref tys reqs methods implSource
     go _ = ()
 
 -- D3a: a NON-`requires` impl body, inferred on every path (single elaboration mode)
@@ -2058,7 +2041,6 @@ noteImplMethods mctx implTvMap tys source methods =
 -- method body against the method type instantiated at the head; THEN register the
 -- requires as givens of each body's scope, the parameters `$dict_<method>_<slot>`.
 inferRequiresImpl : TcEnv ->
-  List String ->
   ClassEnv ->
   Int ->
   IfaceRef ->
@@ -2067,7 +2049,7 @@ inferRequiresImpl : TcEnv ->
   List ImplMethod ->
   ImplSource ->
   Unit
-inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
+inferRequiresImpl env ce cur iface tys reqs methods source =
   enterLevel env.teDyn.dcModule ()
   let (implTvMap, headSig, headMonos) =
     implBodyHead env.teDyn.dcModule iface tys
@@ -2095,7 +2077,6 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
     iface
     headSig
     implTvMap
-    rpNames
     reqs
     scopedMethods
   exitLevel env.teDyn.dcModule ()
@@ -2317,6 +2298,17 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- arrow: a certified-pure value performs IO — the #814 laundering vein the
   -- per-arrow #803 walk is structurally blind to).  Runs BEFORE body-local
   -- defaulting so a Num default can never mask a pin.
+  let heldIds =
+    _ =>
+      monoRootIdSet
+        (headMonos ++ [inst.mbiExpected] ++ map snd inst.mbiNamedVars)
+  settleDeterminedReads
+    env.teDyn
+    heldIds
+    heldIds
+    (_ =>
+      wWindow env.teDyn.dcModule.mcCells.implObls oblN0
+        ++ callUOblsWindow env.teDyn.dcModule callN0)
   -- [addedObls] (this body's obligation window, also fed to the numeric boundary
   -- below) carries the CONSTRAINT axis: a body whose pin is a *constrained
   -- var* rather than a constructed type (`mk d = 42` pins b to a Num-obligated
@@ -2338,8 +2330,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- receiver's variables too.  It runs before the rigidity and head-prerequisite
   -- checks so that a predicate determination moves onto a head variable is read
   -- by them, and before the surviving roots are snapshotted.
-  let bodyRigidIds =
-    monoRootIdSet (headMonos ++ [inst.mbiExpected] ++ map snd inst.mbiNamedVars)
+  let bodyRigidIds = heldIds ()
   let bodyObls = addedObls ++ callUOblsWindow env.teDyn.dcModule callN0
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
   determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls

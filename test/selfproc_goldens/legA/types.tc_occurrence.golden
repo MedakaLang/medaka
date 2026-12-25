@@ -51,6 +51,7 @@ methodReturnProbeRequest : ModuleCtx -> MethodSchemeRow -> MethodReturnRequest
 methodReturnRequest : ModuleCtx -> MethodSchemeRow -> Mono -> MethodInstantiationSubst -> Option EvId -> MethodReturnRequest
 methodSlotSubst : List Int -> List Int -> List (Int, Mono) -> Option (List (Int, Mono))
 mintMethodCellRaw : ModuleCtx -> String -> Option Int -> Route -> List Route -> EvId
+missedOccurrence : ModuleCtx -> String -> String -> Mono
 mkMethodOccObl : IfaceRef -> List String -> Ty -> Mono -> List (String, Mono) -> Provenance -> Option Loc -> ScopeId -> UObligation
 moduleRejected : ModuleCtx -> Bool
 notAnOpSite : EvId -> a

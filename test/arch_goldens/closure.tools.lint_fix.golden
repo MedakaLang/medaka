@@ -36,6 +36,7 @@ frontend.parser
 frontend.recovery_result
 frontend.resolve
 frontend.resolved_check
+frontend.route
 frontend.runtime_constructors
 frontend.syntax_source
 frontend.visibility

@@ -85,7 +85,8 @@ requiresRouteWalkCut : GraphCtx -> ReqStep -> List Route
 routeOfD : SiteCtx -> IfaceRef -> String -> ScopeId -> Undetermined -> Mono -> List Mono -> ReqWalk -> Route
 routeUndeterminedTop : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> Route
 routeWalkMemoized : SiteCtx -> String -> ScopeId -> List Mono -> ImplRow -> ReqWalk -> (SiteCtx -> List Route) -> List Route
-routeWalkRecorded : IfaceRef -> List Mono -> ImplRow -> String -> ScopeId -> List RouteWalkEntry -> Option RouteWalkEntry
+routeWalkRecorded : IfaceRef -> List Mono -> Option ImplRow -> String -> ScopeId -> List RouteWalkEntry -> Option RouteWalkEntry
+routesMemoized : SiteCtx -> String -> ScopeId -> IfaceRef -> List Mono -> Option ImplRow -> String -> WalkMemo -> (SiteCtx -> List Route) -> List Route
 rowCountsFor : List Mono -> ImplRow -> Bool
 rowFollowUps : SiteCtx -> ImplRow -> List Mono -> List (IfaceRef, List Mono)
 rowHeadMatches : List Mono -> ImplRow -> Bool
@@ -107,8 +108,10 @@ stableGoalReach : ModuleCtx -> List Int -> IfaceRef -> List Mono -> GoalReach
 stableMinimum : List Mono -> List ImplRow -> ImplRow -> Bool
 stampOpRouteVal : SiteCtx -> Bool -> String -> ScopeId -> String -> Mono -> String -> Route
 stampPredicateOpRouteVal : SiteCtx -> String -> ScopeId -> String -> Mono -> ClassPredicate -> Route
+superDictionary : SiteCtx -> String -> ScopeId -> ReqWalk -> IfaceRef -> List Mono -> (SiteCtx -> Route) -> Route
+superGoalKey : ReqWalk -> IfaceRef -> List Mono -> String
 superParamsOf : Super -> List String
-superRouteAt : SiteCtx -> String -> ScopeId -> ReqWalk -> (IfaceRef, Option (List Mono)) -> Route
+superRouteAt : SiteCtx -> String -> ScopeId -> ReqWalk -> Bool -> (IfaceRef, Option (List Mono)) -> Route
 superRoutesAt : SiteCtx -> IfaceRef -> String -> ScopeId -> List Mono -> ReqWalk -> List Route
 tyIsQualified : Ty -> Bool
 tyWritesRow : Ty -> Bool

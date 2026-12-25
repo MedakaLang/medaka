@@ -11,7 +11,7 @@
 -- oracle eval_typed_main uses.
 
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarPrelude}
 import eval.eval.{evalModulesOutputFacts}
 import types.program_facts.{emptyFacts}
 import entries.entry_support.{rootsOrDefault, desugarPair, loadModulesLocated}
@@ -33,7 +33,7 @@ run coreP entry roots = match readFile coreP
       putStr
         (evalModulesOutputFacts
           emptyFacts
-          (desugar (parse csrc))
+          (desugarPrelude (parse csrc))
           (map desugarPair mods))
 
 main = oracleMain ()

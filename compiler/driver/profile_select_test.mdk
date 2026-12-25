@@ -53,7 +53,7 @@ analyzedIn rsrc csrc manifestText = do
   let selected = carryProjectProfile None stdlibDir entry
   let results =
     analyzeProject
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader [stdlibDir])
       (openQuery (freshLoad (_ => None) entry [dir, stdlibDir] rsrc csrc))
   let msgs = flatMap (r => map diagMessage (snd r)) results
   let _ = cleanupTempDir dir

@@ -1,5 +1,5 @@
 # META
-source_lines=747
+source_lines=741
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -28,14 +28,15 @@ stages=DESUGAR,MARK
 
 import frontend.lexer.{Comment, commentLine, commentText}
 import frontend.ast.{
-  Decl(..), Expr(..), UsePath(..), preludeAlias, preludeQualified, programIsCore
+  Decl(..), Expr(..), UsePath(..), preludeAlias, preludeQualified
 }
 import frontend.parser.{parseLocatedResult, parseErrorMessage}
-import frontend.desugar.{desugar, moduleAliases, qualifyAliasRefsWith}
+import frontend.desugar.{desugarStamped, moduleAliases, qualifyAliasRefsWith}
 import frontend.import_qualifier.{qualifierAliases}
-import frontend.name_scope.{declaredValueSets}
-import support.util.{listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL}
-import support.ordmap.{OrdMap, omHasKey, omLookup}
+import support.util.{
+  listLen, reverseL, joinNl, startsWith, splitNl, isEmptyL, preludeModuleId
+}
+import support.ordmap.{OrdMap, omLookup}
 import json.{Json(..)}
 import regex.{Regex, compileOrPanic, isMatch, find}
 import int.{toStringRadix}
@@ -472,32 +473,26 @@ rawSynth name ex = "\{name} () = \{exampleInput ex}"
 -- module can declare, so no declaration of a module collides with an example or
 -- is read for it, by resolve or by the interpreter.
 export
-buildSynthResults : List Decl ->
+buildSynthResults : String ->
+  List Decl ->
   List Example ->
   List (Result String (List Decl))
-buildSynthResults targetDecls examples = go 0 examples
+buildSynthResults targetId targetDecls examples = go 0 examples
   where
     aliases = moduleAliases targetDecls
-    rendering = renderingOf targetDecls
+    rendering = renderingOf targetId
     go _ [] = []
     go i (ex :: rest) =
-      synthOne targetDecls aliases rendering i ex :: go (i + 1) rest
+      synthOne targetId targetDecls aliases rendering i ex :: go (i + 1) rest
 
--- The function the result of an example of [targetDecls] is rendered by: the
+-- The function the result of an example of the module [targetId] is rendered by: the
 -- prelude's `debug`, under the reserved alias desugar reaches the prelude
--- through, which no declaration of the file shadows.  A file with the prelude's
--- shape has no prelude to reach, so there it is the file's own `debug`, and
--- without one no example can be judged.
-renderingOf : List Decl -> Result String Expr
-renderingOf targetDecls
-  | not (programIsCore targetDecls) = Ok (EVar (preludeQualified "debug"))
-  | omHasKey "debug" (fst bound) || omHasKey "debug" (snd bound) =
-    Ok (EVar "debug")
-  | otherwise =
-    Err
-      "a file that declares both `data Ordering` and `interface Foldable` is read as the prelude itself, with no other prelude beside it; a doctest's result is written by `debug`, which this file does not define"
-  where
-    bound = declaredValueSets targetDecls
+-- through, which no declaration of the file shadows.  The prelude cannot import
+-- itself, so its own examples name its own `debug`.
+renderingOf : String -> Expr
+renderingOf targetId
+  | targetId == preludeModuleId = EVar "debug"
+  | otherwise = EVar (preludeQualified "debug")
 
 -- The examples one run selected, each beside the binding made for it or the
 -- error that kept it from having one.  The two lists align.
@@ -506,12 +501,13 @@ public export data DoctestBatch = DoctestBatch {
   bindings : List (Result String (List Decl)),
 }
 
--- [examples] of a file that declares [targetDecls], with their bindings.
+-- [examples] of the module [targetId], which declares [targetDecls], with their
+-- bindings.
 export
-doctestBatch : List Decl -> List Example -> DoctestBatch
-doctestBatch targetDecls examples = DoctestBatch {
+doctestBatch : String -> List Decl -> List Example -> DoctestBatch
+doctestBatch targetId targetDecls examples = DoctestBatch {
   examples = examples,
-  bindings = buildSynthResults targetDecls examples,
+  bindings = buildSynthResults targetId targetDecls examples,
 }
 
 -- A qualifier the module's imports derive and only the example writes is bound
@@ -520,13 +516,14 @@ doctestBatch targetDecls examples = DoctestBatch {
 --
 -- The binding is parsed from the example alone and its rendering is put on the
 -- parse, so no source text has to spell the renderer.
-synthOne : List Decl ->
+synthOne : String ->
+  List Decl ->
   List String ->
-  Result String Expr ->
+  Expr ->
   Int ->
   Example ->
   Result String (List Decl)
-synthOne targetDecls aliases rendering i ex =
+synthOne targetId targetDecls aliases rendering i ex =
   let pad = repeat (exampleLine ex - 1) "\n"
   let judged = isSome (exampleExpected ex)
   let src =
@@ -535,13 +532,10 @@ synthOne targetDecls aliases rendering i ex =
     else
       rawSynth "example" ex
   match parseLocatedResult (pad ++ src)
-    Ok ds => do
-      shown <- if judged then
-        map (render => bindExample i (EApp render) ds) rendering
-      else
-        Ok (bindExample i identity ds)
+    Ok ds =>
+      let shown = bindExample i (if judged then EApp rendering else identity) ds
       let bound = shown ++ qualifierAliases shown targetDecls
-      Ok (desugar (qualifyAliasRefsWith aliases bound))
+      Ok (desugarStamped targetId "" (qualifyAliasRefsWith aliases bound))
     Err e => Err ("parse error: " ++ parseErrorMessage e)
 
 -- Example [i]'s parsed function under its own binder, with [shown] around its
@@ -752,13 +746,12 @@ isUse _ = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseErrorMessage" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "moduleAliases" false) (mem "qualifyAliasRefsWith" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false) (mem "moduleAliases" false) (mem "qualifyAliasRefsWith" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierAliases" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredValueSets" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "startsWith" false) (mem "splitNl" false) (mem "isEmptyL" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "startsWith" false) (mem "splitNl" false) (mem "isEmptyL" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("int") ((mem "toStringRadix" false))))
@@ -878,15 +871,15 @@ isUse _ = False
 (DFunDef false "synthSrcNamed" ((PVar "shown") (PVar "name") (PVar "ex")) (EMatch (EApp (EVar "exampleExpected") (EVar "ex")) (arm (PCon "Some" PWild) () (EIf (EApp (EVar "severalLines") (EVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "rawSynth") (EBinOp "++" (EVar "name") (ELit (LString "v")))) (EVar "ex")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "v ())"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))))) (arm (PCon "None") () (EApp (EApp (EVar "rawSynth") (EVar "name")) (EVar "ex")))))
 (DTypeSig false "rawSynth" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyCon "String"))))
 (DFunDef false "rawSynth" ((PVar "name") (PVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ""))))
-(DTypeSig true "buildSynthResults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "buildSynthResults" ((PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "rendering" (clause () (EApp (EVar "renderingOf") (EVar "targetDecls")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetDecls")) (EVar "aliases")) (EVar "rendering")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
-(DTypeSig false "renderingOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr"))))
-(DFunDef false "renderingOf" ((PVar "targetDecls")) (ELetGroup ((lgb "bound" (clause () (EApp (EVar "declaredValueSets") (EVar "targetDecls"))))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "targetDecls"))) (EApp (EVar "Ok") (EApp (EVar "EVar") (EApp (EVar "preludeQualified") (ELit (LString "debug"))))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (ELit (LString "debug"))) (EApp (EVar "fst") (EVar "bound"))) (EApp (EApp (EVar "omHasKey") (ELit (LString "debug"))) (EApp (EVar "snd") (EVar "bound")))) (EApp (EVar "Ok") (EApp (EVar "EVar") (ELit (LString "debug")))) (EIf (EVar "otherwise") (EApp (EVar "Err") (ELit (LString "a file that declares both `data Ordering` and `interface Foldable` is read as the prelude itself, with no other prelude beside it; a doctest's result is written by `debug`, which this file does not define"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig true "buildSynthResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "buildSynthResults" ((PVar "targetId") (PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "rendering" (clause () (EApp (EVar "renderingOf") (EVar "targetId")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetId")) (EVar "targetDecls")) (EVar "aliases")) (EVar "rendering")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
+(DTypeSig false "renderingOf" (TyFun (TyCon "String") (TyCon "Expr")))
+(DFunDef false "renderingOf" ((PVar "targetId")) (EIf (EBinOp "==" (EVar "targetId") (EVar "preludeModuleId")) (EApp (EVar "EVar") (ELit (LString "debug"))) (EIf (EVar "otherwise") (EApp (EVar "EVar") (EApp (EVar "preludeQualified") (ELit (LString "debug")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Public "DoctestBatch" () ((variant "DoctestBatch" (ConNamed (field "examples" (TyApp (TyCon "List") (TyCon "Example"))) (field "bindings" (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
-(DTypeSig true "doctestBatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "DoctestBatch"))))
-(DFunDef false "doctestBatch" ((PVar "targetDecls") (PVar "examples")) (ERecordCreate "DoctestBatch" ((fa "examples" (EVar "examples")) (fa "bindings" (EApp (EApp (EVar "buildSynthResults") (EVar "targetDecls")) (EVar "examples"))))))
-(DTypeSig false "synthOne" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr")) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "synthOne" ((PVar "targetDecls") (PVar "aliases") (PVar "rendering") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoLet false false (PVar "judged") (EApp (EVar "isSome") (EApp (EVar "exampleExpected") (EVar "ex")))) (DoLet false false (PVar "src") (EIf (EBinOp "&&" (EVar "judged") (EApp (EVar "not") (EApp (EVar "severalLines") (EVar "ex")))) (EBinOp "++" (EBinOp "++" (ELit (LString "example () = (")) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))) (EApp (EApp (EVar "rawSynth") (ELit (LString "example"))) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EVar "src"))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EApp (EVar "$core.andThen") (EIf (EVar "judged") (EApp (EApp (EVar "map") (ELam ((PVar "render")) (EApp (EApp (EApp (EVar "bindExample") (EVar "i")) (EApp (EVar "EApp") (EVar "render"))) (EVar "ds")))) (EVar "rendering")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "bindExample") (EVar "i")) (EVar "identity")) (EVar "ds"))))) (ELam ((PVar "shown")) (ELet false (PVar "bound") (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "qualifierAliases") (EVar "shown")) (EVar "targetDecls"))) (EApp (EVar "Ok") (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "bound")))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
+(DTypeSig true "doctestBatch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "DoctestBatch")))))
+(DFunDef false "doctestBatch" ((PVar "targetId") (PVar "targetDecls") (PVar "examples")) (ERecordCreate "DoctestBatch" ((fa "examples" (EVar "examples")) (fa "bindings" (EApp (EApp (EApp (EVar "buildSynthResults") (EVar "targetId")) (EVar "targetDecls")) (EVar "examples"))))))
+(DTypeSig false "synthOne" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "synthOne" ((PVar "targetId") (PVar "targetDecls") (PVar "aliases") (PVar "rendering") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoLet false false (PVar "judged") (EApp (EVar "isSome") (EApp (EVar "exampleExpected") (EVar "ex")))) (DoLet false false (PVar "src") (EIf (EBinOp "&&" (EVar "judged") (EApp (EVar "not") (EApp (EVar "severalLines") (EVar "ex")))) (EBinOp "++" (EBinOp "++" (ELit (LString "example () = (")) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))) (EApp (EApp (EVar "rawSynth") (ELit (LString "example"))) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EVar "src"))) (arm (PCon "Ok" (PVar "ds")) () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "bindExample") (EVar "i")) (EIf (EVar "judged") (EApp (EVar "EApp") (EVar "rendering")) (EVar "identity"))) (EVar "ds"))) (DoLet false false (PVar "bound") (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "qualifierAliases") (EVar "shown")) (EVar "targetDecls")))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "desugarStamped") (EVar "targetId")) (ELit (LString ""))) (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "bound"))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
 (DTypeSig false "bindExample" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "bindExample" ((PVar "i") (PVar "shown") (PCons (PCon "DFunDef" (PVar "pub") PWild (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EVar "synthBinderName") (EVar "i"))) (EVar "ps")) (EApp (EVar "shown") (EVar "body"))) (EVar "loc")) (EVar "bid")) (EVar "rest")))
 (DFunDef false "bindExample" (PWild PWild (PVar "ds")) (EVar "ds"))
@@ -958,13 +951,12 @@ isUse _ = False
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseErrorMessage" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "moduleAliases" false) (mem "qualifyAliasRefsWith" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false) (mem "moduleAliases" false) (mem "qualifyAliasRefsWith" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierAliases" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredValueSets" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "startsWith" false) (mem "splitNl" false) (mem "isEmptyL" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "startsWith" false) (mem "splitNl" false) (mem "isEmptyL" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false) (mem "find" false))))
 (DUse false (UseGroup ("int") ((mem "toStringRadix" false))))
@@ -1084,15 +1076,15 @@ isUse _ = False
 (DFunDef false "synthSrcNamed" ((PVar "shown") (PVar "name") (PVar "ex")) (EMatch (EApp (EVar "exampleExpected") (EVar "ex")) (arm (PCon "Some" PWild) () (EIf (EApp (EVar "severalLines") (EVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "rawSynth") (EBinOp "++" (EVar "name") (ELit (LString "v")))) (EVar "ex")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "v ())"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))))) (arm (PCon "None") () (EApp (EApp (EVar "rawSynth") (EVar "name")) (EVar "ex")))))
 (DTypeSig false "rawSynth" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyCon "String"))))
 (DFunDef false "rawSynth" ((PVar "name") (PVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ""))))
-(DTypeSig true "buildSynthResults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "buildSynthResults" ((PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "rendering" (clause () (EApp (EVar "renderingOf") (EVar "targetDecls")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetDecls")) (EVar "aliases")) (EVar "rendering")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
-(DTypeSig false "renderingOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr"))))
-(DFunDef false "renderingOf" ((PVar "targetDecls")) (ELetGroup ((lgb "bound" (clause () (EApp (EVar "declaredValueSets") (EVar "targetDecls"))))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "targetDecls"))) (EApp (EVar "Ok") (EApp (EVar "EVar") (EApp (EVar "preludeQualified") (ELit (LString "debug"))))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (ELit (LString "debug"))) (EApp (EVar "fst") (EVar "bound"))) (EApp (EApp (EVar "omHasKey") (ELit (LString "debug"))) (EApp (EVar "snd") (EVar "bound")))) (EApp (EVar "Ok") (EApp (EVar "EVar") (ELit (LString "debug")))) (EIf (EVar "otherwise") (EApp (EVar "Err") (ELit (LString "a file that declares both `data Ordering` and `interface Foldable` is read as the prelude itself, with no other prelude beside it; a doctest's result is written by `debug`, which this file does not define"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig true "buildSynthResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "buildSynthResults" ((PVar "targetId") (PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "rendering" (clause () (EApp (EVar "renderingOf") (EVar "targetId")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetId")) (EVar "targetDecls")) (EVar "aliases")) (EVar "rendering")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
+(DTypeSig false "renderingOf" (TyFun (TyCon "String") (TyCon "Expr")))
+(DFunDef false "renderingOf" ((PVar "targetId")) (EIf (EBinOp "==" (EVar "targetId") (EVar "preludeModuleId")) (EApp (EVar "EVar") (ELit (LString "debug"))) (EIf (EVar "otherwise") (EApp (EVar "EVar") (EApp (EVar "preludeQualified") (ELit (LString "debug")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DData Public "DoctestBatch" () ((variant "DoctestBatch" (ConNamed (field "examples" (TyApp (TyCon "List") (TyCon "Example"))) (field "bindings" (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
-(DTypeSig true "doctestBatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "DoctestBatch"))))
-(DFunDef false "doctestBatch" ((PVar "targetDecls") (PVar "examples")) (ERecordCreate "DoctestBatch" ((fa "examples" (EVar "examples")) (fa "bindings" (EApp (EApp (EVar "buildSynthResults") (EVar "targetDecls")) (EVar "examples"))))))
-(DTypeSig false "synthOne" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr")) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "synthOne" ((PVar "targetDecls") (PVar "aliases") (PVar "rendering") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoLet false false (PVar "judged") (EApp (EVar "isSome") (EApp (EVar "exampleExpected") (EVar "ex")))) (DoLet false false (PVar "src") (EIf (EBinOp "&&" (EVar "judged") (EApp (EVar "not") (EApp (EVar "severalLines") (EVar "ex")))) (EBinOp "++" (EBinOp "++" (ELit (LString "example () = (")) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))) (EApp (EApp (EVar "rawSynth") (ELit (LString "example"))) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EVar "src"))) (arm (PCon "Ok" (PVar "ds")) () (EApp (EApp (EVar "$core.andThen") (EIf (EVar "judged") (EApp (EApp (EMethodRef "map") (ELam ((PVar "render")) (EApp (EApp (EApp (EVar "bindExample") (EVar "i")) (EApp (EVar "EApp") (EVar "render"))) (EVar "ds")))) (EVar "rendering")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "bindExample") (EVar "i")) (EVar "identity")) (EVar "ds"))))) (ELam ((PVar "shown")) (ELet false (PVar "bound") (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "qualifierAliases") (EVar "shown")) (EVar "targetDecls"))) (EApp (EVar "Ok") (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "bound")))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
+(DTypeSig true "doctestBatch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "DoctestBatch")))))
+(DFunDef false "doctestBatch" ((PVar "targetId") (PVar "targetDecls") (PVar "examples")) (ERecordCreate "DoctestBatch" ((fa "examples" (EVar "examples")) (fa "bindings" (EApp (EApp (EApp (EVar "buildSynthResults") (EVar "targetId")) (EVar "targetDecls")) (EVar "examples"))))))
+(DTypeSig false "synthOne" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "synthOne" ((PVar "targetId") (PVar "targetDecls") (PVar "aliases") (PVar "rendering") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoLet false false (PVar "judged") (EApp (EVar "isSome") (EApp (EVar "exampleExpected") (EVar "ex")))) (DoLet false false (PVar "src") (EIf (EBinOp "&&" (EVar "judged") (EApp (EVar "not") (EApp (EVar "severalLines") (EVar "ex")))) (EBinOp "++" (EBinOp "++" (ELit (LString "example () = (")) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))) (EApp (EApp (EVar "rawSynth") (ELit (LString "example"))) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EVar "src"))) (arm (PCon "Ok" (PVar "ds")) () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "bindExample") (EVar "i")) (EIf (EVar "judged") (EApp (EVar "EApp") (EVar "rendering")) (EVar "identity"))) (EVar "ds"))) (DoLet false false (PVar "bound") (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "qualifierAliases") (EVar "shown")) (EVar "targetDecls")))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "desugarStamped") (EVar "targetId")) (ELit (LString ""))) (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "bound"))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
 (DTypeSig false "bindExample" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "bindExample" ((PVar "i") (PVar "shown") (PCons (PCon "DFunDef" (PVar "pub") PWild (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EVar "synthBinderName") (EVar "i"))) (EVar "ps")) (EApp (EVar "shown") (EVar "body"))) (EVar "loc")) (EVar "bid")) (EVar "rest")))
 (DFunDef false "bindExample" (PWild PWild (PVar "ds")) (EVar "ds"))

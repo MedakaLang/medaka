@@ -607,12 +607,12 @@ test "head rows split into the blob-head rows and the headless row" =
         (r => instRefSeq (ieRowInst r))
         (ieHeadRows
           (Some ieProbeBlobHead)
-          (buildFlatImplEnv ieHeadProbeDecls))),
+          (buildFlatImplEnv "m" ieHeadProbeDecls))),
     expectEqual
       [3]
       (map
         (r => instRefSeq (ieRowInst r))
-        (ieHeadRows None (buildFlatImplEnv ieHeadProbeDecls))),
+        (ieHeadRows None (buildFlatImplEnv "m" ieHeadProbeDecls))),
   ]
 
 -- 1. WHOLE-GRAPH POPULATION: two rows, build order.

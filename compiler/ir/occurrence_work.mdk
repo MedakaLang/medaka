@@ -97,7 +97,7 @@ maxForwards = 8
 runsWithin : Int -> OccurrenceWork -> CExpr -> Bool
 runsWithin 0 _ _ = True
 runsWithin fuel work (CMethod name ev) = match ev.meDispatch
-  RKey key _ _ => match omLookup (entryArityKey name key) work.owEntries
+  RKey _ key _ _ => match omLookup (entryArityKey name key) work.owEntries
     Some body => bodyRuns fuel work body
     None => omLookup (entryArityKey name key) work.owLinked.ltEntries == Some 0
   route if isGivenRooted route =>
@@ -144,6 +144,6 @@ isAtomicArg work scope arg = go arg
     go (e@(CDict name routes)) = match omLookup name scope
       Some arity => optionOr 0 arity > length routes
       None => not (occurrenceRuns work e)
-    go (CApp (CMethod "fromInt" (MethodEvidence _ _ (RKey key _ _) _ _)) [CLit _] _) =
+    go (CApp (CMethod "fromInt" (MethodEvidence _ _ (RKey _ key _ _) _ _)) [CLit _] _) =
       key == numFloatWord || key == numIntWord
     go _ = False

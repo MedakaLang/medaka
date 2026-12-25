@@ -140,11 +140,9 @@ Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First 
 Family: a sprint that changes which declaration a bare name means, or which constraint row an import
 carries, in `compiler/types/`. First sighting: `tc-s0-1-the-prelude-is-a-module` (#5212, PR #5217, 2026-11-11).
 
-- **The prelude has two identities.** `core` in the definer and export tables, `""` in the fn-side qual
-  constraint tables and in `selfDeclArities` (#5224). A census or packet that locates a row by key probes both
-  keys: the census looked for `("core", f)`, the rows were under `("", f)`, and the first definer slice was
-  refused. A new reader of a qual table forms its key through `qualKey` (in `tc_env.mdk`); it never compares a held module
-  id with a row's module directly.
+- **The prelude has one identity, `core`,** in every table of `compiler/types/` (`preludeModuleId`, #5224). The
+  one `""` left is desugar's owner in a `BinderId` of a tree it was given no module for. A user file is never
+  keyed `core`: the loader keys a file whose spelling is a stdlib module's by its canonical path.
 - **A packet in this family states its premise per engine** (`check`, `run`, `run --engine vm`, `build`, wasm),
   each with a measured verdict. `run` resolves bare names in the eval engine and builds its module frames from
   impl-method names, outside `compiler/types`, so a typechecker fix does not move it (the first scope-class

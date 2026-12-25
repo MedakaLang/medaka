@@ -16,6 +16,8 @@
 # (path=closed) or a nonzero libraryFrames is never ledgerable. Every other program must
 # report path=linked and agree with the references.
 
+llvmT/rep_all_nullary refused:types:1:3624942487-36 check:prelude-ctor the VM probe refuses a program constructor that reuses the prelude constructor `Lt`, as `medaka run` and the native build do; only the check-free closed-object oracle accepts it
+llvmT/rep_two_split refused:types:1:3624942487-36 check:prelude-ctor the VM probe refuses a program constructor that reuses the prelude constructor `None`, as `medaka run` and the native build do; only the check-free closed-object oracle accepts it
 link:llvm/s13_run_command refused:run:1:3753610297-487 vm:extern `medaka run` refuses the built-in runCommand before the VM starts, unless a policy that grants `Exec` is given (`--policy`); the closed object, which no policy check precedes, executes it; a default grant remains #4414
 link:llvmT/rep_all_nullary refused:run:1:149474693-636 check:prelude-ctor `medaka run` refuses a program constructor that reuses the prelude constructor `Lt`; the native build refuses it with the same message, and only the check-free closed-object oracle accepts it
 link:llvmT/rep_two_split refused:run:1:3213643128-851 check:prelude-ctor `medaka run` refuses a program constructor that reuses the prelude constructor `None`; the native build refuses it with the same message, and only the check-free closed-object oracle accepts it

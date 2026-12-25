@@ -1,4 +1,5 @@
 import types.program_facts.{withSymbolOrigins}
+import frontend.route.{instanceRoute}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
 import backend.wasm_emit.{inputCtorFloatFieldsW}
@@ -1409,7 +1410,7 @@ implSelfProgram tag base depth =
   let n = CVar "n" (ALocal 0 1)
   let recurse = mkApp (mkApp (CMethod
     "walk"
-    (MethodEvidence tag 2 (RKey tag [] []) [] [])) [
+    (MethodEvidence tag 2 (instanceRoute tag [] []) [] [])) [
     self,
   ]) [
     CBinPrim "-" n (CLit (LInt 1)) "Int" noDeclLoc,
@@ -1558,7 +1559,12 @@ defaultStateInputU = makeWasmEmitInput RawUnchecked PreludeFreeRuntime []
 defaultStateCall : String -> CExpr
 defaultStateCall tag = mkApp (CMethod
   "synthDefault"
-  (MethodEvidence "DefaultFace" 1 (RKey "DefaultFace|\{tag}|" [] []) [] [])) [
+  (MethodEvidence
+    "DefaultFace"
+    1
+    (instanceRoute "DefaultFace|\{tag}|" [] [])
+    []
+    [])) [
   CLit LUnit,
 ]
 

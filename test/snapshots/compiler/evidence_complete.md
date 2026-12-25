@@ -1,5 +1,5 @@
 # META
-source_lines=246
+source_lines=230
 stages=DESUGAR,MARK
 # SOURCE
 -- The completeness judgment over the solver's final evidence: does every
@@ -34,14 +34,14 @@ stages=DESUGAR,MARK
 -- An engine arm that treats a value as a hole may consume only what this
 -- predicate flags; a value it lets through must keep a defined meaning there.
 --
--- Below the top.  The solver shares one sub-route between every path that reaches
--- it, so a walk of a row's routes can be exponential in their depth.  The judgment
--- therefore reads only a row's top-level routes and the words of their children,
--- and takes everything deeper from an `Inner` the solver noted while it built the
--- destination: whether an `RNone`, or an `RKey` naming a head, occurs below that
--- depth.  the sibling test derives the same summary by walking, for a row built by
--- hand.
+-- Below the top.  The judgment is made once per destination, and many destinations
+-- can hold one deep route.  It therefore reads only a row's top-level routes and the
+-- words of their children, and takes everything deeper from an `Inner` the solver
+-- noted while it built the destination: whether an `RNone`, or an `RKey` naming a
+-- head, occurs below that depth.  The sibling test derives the same summary by
+-- walking, for a row built by hand.
 
+import frontend.route.{anyRoute, routeWords}
 import frontend.ast.{Route(..)}
 import list.{drop, findIndex}
 import string.{contains, split}
@@ -180,13 +180,13 @@ isInstanceKey key = contains "|" key
 -- The routes directly inside [r]: an `RKey`'s dictionary lists, an
 -- `RProj`'s base.
 routeChildren : Route -> List Route
-routeChildren (RKey _ ds ms) = ds ++ ms
+routeChildren (RKey _ _ ds ms) = ds ++ ms
 routeChildren (RProj r _) = [r]
 routeChildren _ = []
 
 -- [r]'s own word names a head.
 wordNamesHead : Route -> Bool
-wordNamesHead (RKey key _ _) = not (isInstanceKey key)
+wordNamesHead (RKey _ key _ _) = not (isInstanceKey key)
 wordNamesHead _ = False
 
 -- [r]'s own word, or a child's, names a head.
@@ -198,33 +198,17 @@ shallowUnrouted : Route -> Bool
 shallowUnrouted r = anyList isUnrouted (routeChildren r)
 
 namesHead : Route -> Bool
-namesHead (RKey key ds ms) =
-  not (isInstanceKey key) || anyList namesHead ds || anyList namesHead ms
-namesHead (RProj r _) = namesHead r
-namesHead (RNone | RDict _ | RDictFwd _ | RScalar _) = False
+namesHead r = anyRoute wordNamesHead [r]
 
 hasUnroutedPart : Route -> Bool
-hasUnroutedPart (RKey _ ds ms) = anyList unroutedWithin (ds ++ ms)
-hasUnroutedPart (RProj r _) = unroutedWithin r
-hasUnroutedPart _ = False
-
--- [r] is `RNone` or has an unrouted part.
-unroutedWithin : Route -> Bool
-unroutedWithin r = isUnrouted r || hasUnroutedPart r
+hasUnroutedPart r = anyRoute isUnrouted (routeChildren r)
 
 -- The first type head named anywhere in [routes], unqualified.
 headOf : List Route -> String
-headOf routes = match firstHead routes
-  Some key => bareName "." key
-  None => "?"
-
-firstHead : List Route -> Option String
-firstHead [] = None
-firstHead ((RKey key ds ms) :: rest)
-  | not (isInstanceKey key) = Some key
-  | otherwise = firstHead (ds ++ ms ++ rest)
-firstHead ((RProj r _) :: rest) = firstHead (r :: rest)
-firstHead (_ :: rest) = firstHead rest
+headOf routes =
+  match find (word => not (isInstanceKey word)) (routeWords routes)
+    Some key => bareName "." key
+    None => "?"
 
 -- The last [sep]-separated segment of [word]: the unqualified name.
 bareName : String -> String -> String
@@ -250,6 +234,7 @@ slotIface ifaces routes bad = match findIndex bad routes
   None => "a"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false) (mem "routeWords" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findIndex" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "split" false))))
@@ -298,33 +283,22 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig true "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
-(DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
+(DFunDef false "routeChildren" ((PCon "RKey" PWild PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
 (DFunDef false "routeChildren" ((PCon "RProj" (PVar "r") PWild)) (EListLit (EVar "r")))
 (DFunDef false "routeChildren" (PWild) (EListLit))
 (DTypeSig false "wordNamesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "wordNamesHead" ((PCon "RKey" (PVar "key") PWild PWild)) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))))
+(DFunDef false "wordNamesHead" ((PCon "RKey" PWild (PVar "key") PWild PWild)) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))))
 (DFunDef false "wordNamesHead" (PWild) (EVar "False"))
 (DTypeSig false "shallowHead" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "shallowHead" ((PVar "r")) (EBinOp "||" (EApp (EVar "wordNamesHead") (EVar "r")) (EApp (EApp (EVar "anyList") (EVar "wordNamesHead")) (EApp (EVar "routeChildren") (EVar "r")))))
 (DTypeSig false "shallowUnrouted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "shallowUnrouted" ((PVar "r")) (EApp (EApp (EVar "anyList") (EVar "isUnrouted")) (EApp (EVar "routeChildren") (EVar "r"))))
 (DTypeSig false "namesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "namesHead" ((PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ms"))))
-(DFunDef false "namesHead" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "namesHead") (EVar "r")))
-(DFunDef false "namesHead" ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EVar "False"))
+(DFunDef false "namesHead" ((PVar "r")) (EApp (EApp (EVar "anyRoute") (EVar "wordNamesHead")) (EListLit (EVar "r"))))
 (DTypeSig false "hasUnroutedPart" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "hasUnroutedPart" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EApp (EApp (EVar "anyList") (EVar "unroutedWithin")) (EBinOp "++" (EVar "ds") (EVar "ms"))))
-(DFunDef false "hasUnroutedPart" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "unroutedWithin") (EVar "r")))
-(DFunDef false "hasUnroutedPart" (PWild) (EVar "False"))
-(DTypeSig false "unroutedWithin" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "unroutedWithin" ((PVar "r")) (EBinOp "||" (EApp (EVar "isUnrouted") (EVar "r")) (EApp (EVar "hasUnroutedPart") (EVar "r"))))
+(DFunDef false "hasUnroutedPart" ((PVar "r")) (EApp (EApp (EVar "anyRoute") (EVar "isUnrouted")) (EApp (EVar "routeChildren") (EVar "r"))))
 (DTypeSig false "headOf" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "String")))
-(DFunDef false "headOf" ((PVar "routes")) (EMatch (EApp (EVar "firstHead") (EVar "routes")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "bareName") (ELit (LString "."))) (EVar "key"))) (arm (PCon "None") () (ELit (LString "?")))))
-(DTypeSig false "firstHead" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "firstHead" ((PList)) (EVar "None"))
-(DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "firstHead" ((PCons (PCon "RProj" (PVar "r") PWild) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "::" (EVar "r") (EVar "rest"))))
-(DFunDef false "firstHead" ((PCons PWild (PVar "rest"))) (EApp (EVar "firstHead") (EVar "rest")))
+(DFunDef false "headOf" ((PVar "routes")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "word")) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "word"))))) (EApp (EVar "routeWords") (EVar "routes"))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "bareName") (ELit (LString "."))) (EVar "key"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DTypeSig false "bareName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "bareName" ((PVar "sep") (PVar "word")) (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "split") (EVar "sep")) (EVar "word"))) (arm (PCon "Some" (PTuple PWild (PVar "last"))) () (EVar "last")) (arm (PCon "None") () (EVar "word"))))
 (DTypeSig false "noImplFor" (TyFun (TyCon "String") (TyCon "String")))
@@ -337,6 +311,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "slotIface" ((PVar "ifaces") (PVar "routes") (PVar "bad")) (EMatch (EApp (EApp (EVar "findIndex") (EVar "bad")) (EVar "routes")) (arm (PCon "Some" (PVar "i")) () (EMatch (EApp (EApp (EVar "drop") (EVar "i")) (EVar "ifaces")) (arm (PCons (PVar "iface") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`")))) (arm (PList) () (ELit (LString "a"))))) (arm (PCon "None") () (ELit (LString "a")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false) (mem "routeWords" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findIndex" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "split" false))))
@@ -385,33 +360,22 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig true "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
-(DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
+(DFunDef false "routeChildren" ((PCon "RKey" PWild PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
 (DFunDef false "routeChildren" ((PCon "RProj" (PVar "r") PWild)) (EListLit (EVar "r")))
 (DFunDef false "routeChildren" (PWild) (EListLit))
 (DTypeSig false "wordNamesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "wordNamesHead" ((PCon "RKey" (PVar "key") PWild PWild)) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))))
+(DFunDef false "wordNamesHead" ((PCon "RKey" PWild (PVar "key") PWild PWild)) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))))
 (DFunDef false "wordNamesHead" (PWild) (EVar "False"))
 (DTypeSig false "shallowHead" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "shallowHead" ((PVar "r")) (EBinOp "||" (EApp (EVar "wordNamesHead") (EVar "r")) (EApp (EApp (EVar "anyList") (EVar "wordNamesHead")) (EApp (EVar "routeChildren") (EVar "r")))))
 (DTypeSig false "shallowUnrouted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "shallowUnrouted" ((PVar "r")) (EApp (EApp (EVar "anyList") (EVar "isUnrouted")) (EApp (EVar "routeChildren") (EVar "r"))))
 (DTypeSig false "namesHead" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "namesHead" ((PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ds"))) (EApp (EApp (EVar "anyList") (EVar "namesHead")) (EVar "ms"))))
-(DFunDef false "namesHead" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "namesHead") (EVar "r")))
-(DFunDef false "namesHead" ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RScalar" PWild))) (EVar "False"))
+(DFunDef false "namesHead" ((PVar "r")) (EApp (EApp (EVar "anyRoute") (EVar "wordNamesHead")) (EListLit (EVar "r"))))
 (DTypeSig false "hasUnroutedPart" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "hasUnroutedPart" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EApp (EApp (EVar "anyList") (EVar "unroutedWithin")) (EBinOp "++" (EVar "ds") (EVar "ms"))))
-(DFunDef false "hasUnroutedPart" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "unroutedWithin") (EVar "r")))
-(DFunDef false "hasUnroutedPart" (PWild) (EVar "False"))
-(DTypeSig false "unroutedWithin" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "unroutedWithin" ((PVar "r")) (EBinOp "||" (EApp (EVar "isUnrouted") (EVar "r")) (EApp (EVar "hasUnroutedPart") (EVar "r"))))
+(DFunDef false "hasUnroutedPart" ((PVar "r")) (EApp (EApp (EVar "anyRoute") (EVar "isUnrouted")) (EApp (EVar "routeChildren") (EVar "r"))))
 (DTypeSig false "headOf" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "String")))
-(DFunDef false "headOf" ((PVar "routes")) (EMatch (EApp (EVar "firstHead") (EVar "routes")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "bareName") (ELit (LString "."))) (EVar "key"))) (arm (PCon "None") () (ELit (LString "?")))))
-(DTypeSig false "firstHead" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "firstHead" ((PList)) (EVar "None"))
-(DFunDef false "firstHead" ((PCons (PCon "RKey" (PVar "key") (PVar "ds") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "key"))) (EApp (EVar "Some") (EVar "key")) (EIf (EVar "otherwise") (EApp (EVar "firstHead") (EBinOp "++" (EBinOp "++" (EVar "ds") (EVar "ms")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "firstHead" ((PCons (PCon "RProj" (PVar "r") PWild) (PVar "rest"))) (EApp (EVar "firstHead") (EBinOp "::" (EVar "r") (EVar "rest"))))
-(DFunDef false "firstHead" ((PCons PWild (PVar "rest"))) (EApp (EVar "firstHead") (EVar "rest")))
+(DFunDef false "headOf" ((PVar "routes")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "word")) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "word"))))) (EApp (EVar "routeWords") (EVar "routes"))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "bareName") (ELit (LString "."))) (EVar "key"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DTypeSig false "bareName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "bareName" ((PVar "sep") (PVar "word")) (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "split") (EVar "sep")) (EVar "word"))) (arm (PCon "Some" (PTuple PWild (PVar "last"))) () (EVar "last")) (arm (PCon "None") () (EVar "word"))))
 (DTypeSig false "noImplFor" (TyFun (TyCon "String") (TyCon "String")))

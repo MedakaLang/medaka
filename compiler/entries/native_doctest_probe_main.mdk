@@ -23,6 +23,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.lexer.{collectComments}
+import frontend.resolve.{userModuleId}
 import tools.doctest.{
   RunResult,
   doctestBatch,
@@ -57,8 +58,7 @@ runProbe target = match readFile target
             NativeProbe
             target
             tsrc
-            userDecls
-            (doctestBatch userDecls examples))
+            (doctestBatch userModuleId userDecls examples))
 
 -- Same rendering as `medaka test`'s own doctest phase — deliberately, through
 -- the SAME printer (`tools/doctest.mdk`): the point of Stage 3's differential is

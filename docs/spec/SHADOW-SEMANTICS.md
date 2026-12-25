@@ -146,8 +146,9 @@ An `export import m.{...}` carries constructors only through `T(..)`.
   that interface which the source's surface binds, and no other declaration of their spellings.
   A namespace is settled by itself: an own type `T` hides a carried type `T` and leaves that
   type's constructor `C` on the surface unless the module exports a constructor `C` of its own.
-  `T(..)` names the constructors that the types the surface binds `T` to have there, and a
-  constructor spelled `T`; it is refused when an own constructor hides them all, and a member
+  `T(..)` names the constructors that the types the surface binds `T` to have there, each of them
+  that type's and no other constructor of its spelling, and, where none of them is spelled `T`,
+  a constructor spelled `T`; it is refused when an own constructor hides them all, and a member
   that names a constructor `C` whose type the surface does not bind is refused with an import
   of the declaring module. A record's fields belong to its constructor and go where the
   constructor goes. (b) A qualified

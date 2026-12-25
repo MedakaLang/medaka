@@ -753,11 +753,9 @@ lookupDefiner k ((n, d) :: rest) =
 -- surface offers an importer, its own and whatever its `export import`s carry.
 -- The definer is the DECLARING module, because a ctor's rename target is
 -- `<definer>__<ctor>`: bmod's row can offer `Wid` (declared in `amod`)
--- without bmod ever defining an `@amod__Wid`-shaped symbol.  A type row's
--- definer is the first of the type's declaring modules (`expTypeOrigins`) that
--- also declares every ctor in the row (`expCtorOrigins`): two carried types may
--- share a type name, and two may share a ctor spelling, so neither name alone
--- identifies the declaration.  Two carried types sharing both are not told apart.
+-- without bmod ever defining an `@amod__Wid`-shaped symbol.  Two carried types may
+-- share a type name, and two may share a ctor spelling, so the surface states each
+-- type row's module (`TypeCtors`).
 --
 -- This answers a scope question, "may an IMPORTER name this constructor?", not
 -- "does this constructor exist?".  The unit's OWN constructors are mangled from a
@@ -786,10 +784,7 @@ unitCtorExports : OrdMap (OrdMap Unit) ->
   (String, ModuleExports) ->
   (String, List (String, String, List String))
 unitCtorExports newtypeCtors (mid, exp) =
-  let typeDefiners = multiMapOf exp.expTypeOrigins
-  let ctorDefiners = multiMapOf exp.expCtorOrigins
-  let typed =
-    map (typeRowDefiner typeDefiners ctorDefiners mid) exp.expTypeCtors
+  let typed = map (r => (r.tcType, r.tcModule, r.tcCtors)) exp.expTypeCtors
   let covered = multiMapOf (flatMap rowCtorDefiners typed)
   let loose =
     dedupBy
@@ -805,15 +800,6 @@ unitCtorExports newtypeCtors (mid, exp) =
 
 definersOf : OrdMap (List String) -> String -> List String
 definersOf definers n = optionOr [] (omLookup n definers)
-
-typeRowDefiner : OrdMap (List String) ->
-  OrdMap (List String) ->
-  String ->
-  (String, List String) ->
-  (String, String, List String)
-typeRowDefiner typeDefiners ctorDefiners mid (ty, cs) =
-  let declaresRow = d => all (c => contains d (definersOf ctorDefiners c)) cs
-  (ty, optionOr mid (find declaresRow (definersOf typeDefiners ty)), cs)
 
 rowCtorDefiners : (String, String, List String) -> List (String, String)
 rowCtorDefiners (_, d, cs) = map (c => (c, d)) cs
@@ -964,7 +950,7 @@ useCtorPathEntries ctorExportsPerUnit path =
 
 -- a UseGroup member → ctor entries.  `UseMember name True` (`name(..)`) expands to
 -- all of type `name`'s ctors and ALSO enters `name` itself iff `name` is one of M's
--- exported ctors; a plain member enters nothing.
+-- exported ctors and none of that type's; a plain member enters nothing.
 --
 -- The `(..)` branch is ADDITIVE to the bare-name lookup rather than an alternative
 -- to it (#1300).  `typeEntries` is keyed by TYPE name, so the first half asks "is
@@ -981,9 +967,8 @@ useCtorPathEntries ctorExportsPerUnit path =
 --   * `UseMember name True`, miss → binds `name`                (bare only)
 -- In the hit case resolve binds the member name too, which matters when `name` is
 -- both a type of M and a ctor of some other type of M; the bare check is what
--- decides, exactly as it does for a non-wild member.  When the type and its sole
--- ctor share a spelling (`data Foo = Foo Int`) both halves yield the SAME pair, and
--- the rename map's `omFromPairs` collapses the duplicate.
+-- decides, exactly as it does for a non-wild member.  A type with a ctor of its own
+-- spelling (`data Foo = Foo Int`) means that one, whatever other `Foo` M exports.
 --
 -- Mirroring the arms is not mirroring the table.  These arms only ask questions;
 -- `ctorExportsFrom` answers them, from the export surface resolve reads, so the
@@ -997,10 +982,12 @@ ctorMemberEntry : List (String, String, List String) ->
 ctorMemberEntry typeEntries (UseMember name wild _ _)
   | not wild = []
   | otherwise =
-    bareCtorMemberEntry typeEntries name
-      ++ flatMap
-        typeCtorEntries
-        (filterList ((t, _, _) => t == name) typeEntries)
+    let named = filterList ((t, _, _) => t == name) typeEntries
+    let own = flatMap typeCtorEntries named
+    if any ((_, _, ctors) => contains name ctors) named then
+      own
+    else
+      bareCtorMemberEntry typeEntries name ++ own
 
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the

@@ -5,9 +5,10 @@
 -- a type's constructors are numbered in declaration order (`(k field...)`, or
 -- the bare `k` for a constructor with no fields); a type with one constructor
 -- is just its fields in a list; a placeholder `Loc` is `z`; an `EvId` or
--- `BinderId` of module `""` is its bare ordinal; a `Bool` is `t` or `f`; a
+-- `BinderId` of module `""` and an `EvId` of the prelude are bare ordinals; a `Bool` is `t` or `f`; a
 -- `Float` is the two 32-bit halves of its IEEE 754 bits as a pair, so NaN
--- payloads and signed zeros survive.
+-- payloads and signed zeros survive. A `Route` is a graph (`frontend/route.mdk`): an
+-- `RKey` with parts that the route has already spelled is a tag and its number.
 --
 -- Every writer match is exhaustive with no wildcard arm, so a new constructor
 -- in `frontend.ast` stops this module compiling until it is given a tag.
@@ -16,6 +17,10 @@
 -- node; the cursor records the first refusal and `readDecls` and
 -- `readEvEntries` turn it into an `Err` rather than a half-read value.
 
+import frontend.route.{
+  instanceRoute, RoutesWritten, routesWritten, writtenNumber, noteWritten,
+  RoutesRead, routesRead, readBack, noteRead
+}
 import frontend.ast.*
 import array.{fromList}
 import list.{splitAt}
@@ -111,7 +116,9 @@ sexpLoc (Loc "" 1 0 1 0) = SAtom "z"
 sexpLoc (Loc f a b c d) =
   SList [SAtom f, sexpInt a, sexpInt b, sexpInt c, sexpInt d]
 
+-- A bare ordinal is one of the prelude's sites, or, when negative, no site.
 sexpEvId : EvId -> SExp
+sexpEvId (EvId "core" n) = sexpInt n
 sexpEvId (EvId "" n) = sexpInt n
 sexpEvId (EvId m n) = SList [SAtom m, sexpInt n]
 
@@ -243,7 +250,8 @@ readEvId cur =
     cursorClose cur
     EvId m n
   else
-    EvId "" (readInt cur)
+    let n = readInt cur
+    if n < 0 then unminted else EvId "core" n
 
 readOpPlace : SexpCursor -> OpPlace
 readOpPlace cur =
@@ -404,6 +412,10 @@ tagRScalar : Unit -> Int
 tagRScalar () = 5
 tagRProj : Unit -> Int
 tagRProj () = 6
+
+-- An `RKey` the route's text has already spelled, by number.
+tagRouteAgain : Unit -> Int
+tagRouteAgain () = 7
 
 -- EvVal
 tagEvOne : Unit -> Int
@@ -747,19 +759,28 @@ sexpKindAnn (KindAuthority a0 a1 a2 a3) = SList [
 sexpKindAnn (KindArrow a0 a1) =
   SList [tagAtom (tagKindArrow ()), sexpKindAnn a0, sexpKindAnn a1]
 
+-- Each route is a text of its own (`route.RoutesWritten`).
 sexpRoute : Route -> SExp
-sexpRoute RNone = tagAtom (tagRNone ())
-sexpRoute (RKey a0 a1 a2) = SList [
-  tagAtom (tagRKey ()),
-  sexpString a0,
-  sexpList sexpRoute a1,
-  sexpList sexpRoute a2,
+sexpRoute route = sexpRouteIn (routesWritten ()) route
+
+sexpRouteIn : RoutesWritten -> Route -> SExp
+sexpRouteIn _ RNone = tagAtom (tagRNone ())
+sexpRouteIn written (route@(RKey _ a0 a1 a2)) =
+  match writtenNumber written route
+    Some number => SList [tagAtom (tagRouteAgain ()), sexpInt number]
+    None =>
+      let reqs = sexpList (sexpRouteIn written) a1
+      let supers = sexpList (sexpRouteIn written) a2
+      noteWritten written route
+      SList [tagAtom (tagRKey ()), sexpString a0, reqs, supers]
+sexpRouteIn _ (RDict a0) = SList [tagAtom (tagRDict ()), sexpString a0]
+sexpRouteIn _ (RDictFwd a0) = SList [tagAtom (tagRDictFwd ()), sexpString a0]
+sexpRouteIn _ (RScalar a0) = SList [tagAtom (tagRScalar ()), sexpString a0]
+sexpRouteIn written (RProj a0 a1) = SList [
+  tagAtom (tagRProj ()),
+  sexpRouteIn written a0,
+  sexpList sexpInt a1,
 ]
-sexpRoute (RDict a0) = SList [tagAtom (tagRDict ()), sexpString a0]
-sexpRoute (RDictFwd a0) = SList [tagAtom (tagRDictFwd ()), sexpString a0]
-sexpRoute (RScalar a0) = SList [tagAtom (tagRScalar ()), sexpString a0]
-sexpRoute (RProj a0 a1) =
-  SList [tagAtom (tagRProj ()), sexpRoute a0, sexpList sexpInt a1]
 
 sexpEvVal : EvVal -> SExp
 sexpEvVal (EvOne a0) = SList [tagAtom (tagEvOne ()), sexpRoute a0]
@@ -1463,20 +1484,26 @@ readKindAnnTagged t cur
   | otherwise = cursorFail cur dfltKindAnn
 
 readRoute : SexpCursor -> Route
-readRoute cur = readTagged readRouteTagged readRouteBare cur
+readRoute cur = readRouteIn (routesRead ()) cur
+
+readRouteIn : RoutesRead -> SexpCursor -> Route
+readRouteIn read cur = readTagged (readRouteTagged read) readRouteBare cur
 
 readRouteBare : Int -> SexpCursor -> Route
 readRouteBare t cur
   | t == tagRNone () = RNone
   | otherwise = cursorFail cur dfltRoute
 
-readRouteTagged : Int -> SexpCursor -> Route
-readRouteTagged t cur
+readRouteTagged : RoutesRead -> Int -> SexpCursor -> Route
+readRouteTagged read t cur
   | t == tagRKey () =
     let a0 = readString cur
-    let a1 = cursorList readRoute cur
-    let a2 = cursorList readRoute cur
-    RKey a0 a1 a2
+    let a1 = cursorList (readRouteIn read) cur
+    let a2 = cursorList (readRouteIn read) cur
+    noteRead read (instanceRoute a0 a1 a2)
+  | t == tagRouteAgain () = match readBack read (readInt cur)
+    Some route => route
+    None => cursorFail cur dfltRoute
   | t == tagRDict () =
     let a0 = readString cur
     RDict a0
@@ -1487,7 +1514,7 @@ readRouteTagged t cur
     let a0 = readString cur
     RScalar a0
   | t == tagRProj () =
-    let a0 = readRoute cur
+    let a0 = readRouteIn read cur
     let a1 = cursorList readInt cur
     RProj a0 a1
   | otherwise = cursorFail cur dfltRoute

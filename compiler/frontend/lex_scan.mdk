@@ -330,10 +330,12 @@ scanBacktick : ScanCursor ->
   RawTok
 scanBacktick ctx src len pos depth id =
   let e = btClose src len (pos + 1)
+  -- With no closing backtick the token ends where the source does.
+  let end = min (e + 1) len
   emitOne
     ctx
-    (RTok (TBacktickIdent (copyCharRange src (pos + 1) e)) pos (e + 1))
-    (e + 1)
+    (RTok (TBacktickIdent (copyCharRange src (pos + 1) e)) pos end)
+    end
     depth
     id
 

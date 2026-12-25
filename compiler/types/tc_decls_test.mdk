@@ -120,9 +120,9 @@ test "visibility seeds the prelude without traversing its synthetic import edges
   ]
   let reached mid = map omKeys (omLookup mid rows)
   expectAll [
-    expectEqual (Some ["", "core", "hidden"]) (reached "core"),
-    expectEqual (Some ["", "a", "core"]) (reached "a"),
-    expectEqual (Some ["", "a", "b", "core"]) (reached "b"),
+    expectEqual (Some ["core", "hidden"]) (reached "core"),
+    expectEqual (Some ["a", "core"]) (reached "a"),
+    expectEqual (Some ["a", "b", "core"]) (reached "b"),
   ]
 
 -- The envelope of a prelude-free graph of the modules [mods] (id, source), in dependency
@@ -402,6 +402,31 @@ test "rejectCyclicAliases reports a cycle of aliases and accepts a chain" =
   expectAll [
     expectEqual ["T-RECURSIVE-ALIAS"] (unique (codesOf m1)),
     expectEqual [] (codesOf m2),
+  ]
+
+test "rejectCyclicAliases reports every member of two cycles that share a member" =
+  let decls =
+    parse
+      """
+    type T4 = T7
+    type T3 = T6
+    type T6 = T4
+    type T7 = (T6, T3)
+    type Beside = T4
+    """
+  let m = fresh ()
+  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  rejectCyclicAliases m decls
+  expectAll [
+    expectEqual
+      [
+        "T-RECURSIVE-ALIAS", "T-RECURSIVE-ALIAS", "T-RECURSIVE-ALIAS",
+        "T-RECURSIVE-ALIAS"
+      ]
+      (codesOf m),
+    expectEqual
+      ["Beside"]
+      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value),
   ]
 
 test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cycle's" =

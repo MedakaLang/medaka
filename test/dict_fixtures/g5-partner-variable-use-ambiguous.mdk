@@ -1,0 +1,17 @@
+-- §4.1 G5: a use of `od` that leaves `?k`, a variable of its partner's type alone,
+-- to two instances is ambiguous at the use.  Hand-derived: REJECT on all three
+-- verbs, T-AMBIGUOUS-INSTANCE at the use.
+interface Tag k a where
+  tag : List k -> a -> String
+
+impl Tag Int Char where
+  tag _ _ = "int-char"
+
+impl Tag Bool Char where
+  tag _ _ = "bool-char"
+
+ev n ks j = if n == 0 then tag ks j else od (n - 1) j
+
+od n j = ev n [] j
+
+main = println (od 3 'c')

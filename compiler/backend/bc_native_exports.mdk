@@ -1,4 +1,5 @@
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
+import frontend.route.{routeWords}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
 import backend.package_plan.{bindingKind, PackageBindingKind(..)}
@@ -594,11 +595,6 @@ fieldRefs : RecPatField -> List String
 fieldRefs (RecPatField _ _ _ (Some p)) = patRefs p
 fieldRefs _ = []
 
-routeRefs : Route -> List String
-routeRefs (RKey word reqs sups) = word :: flatMap routeRefs (reqs ++ sups)
-routeRefs (RProj r _) = routeRefs r
-routeRefs _ = []
-
 armRefs : CArm -> List String
 armRefs (CArm p guards _) = patRefs p ++ flatMap guardRefs guards
 armRefs (CArmAlt p guards _) = patRefs p ++ flatMap guardRefs guards
@@ -623,8 +619,8 @@ nodeRefs (CRecord name _) = [name]
 nodeRefs (CVariantUpdate name _ _) = [name]
 nodeRefs (CBlock stmts) = flatMap stmtRefs stmts
 nodeRefs (CMethod _ ev) =
-  flatMap routeRefs (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
-nodeRefs (CDict name routes) = name :: flatMap routeRefs routes
+  routeWords (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+nodeRefs (CDict name routes) = name :: routeWords routes
 nodeRefs _ = []
 
 stmtRefs : CStmt -> List String

@@ -340,11 +340,7 @@ public export data Obligation = Obligation {
 -- accessor exists.
 --
 -- ORDINALS.  The prelude is 0; then each module of the loader's dependency-first
--- list, in that order.  The prelude is indexed under BOTH `"core"` — the spelling
--- the export index `meExports` keys it under — and `""`, which
--- is the `mid` both drivers actually pass for the core pass (`checkModuleFull` →
--- `checkModuleFullImpl ""`; `elabModuleStamp ""`), so `declEnvsOrdOf` cannot miss on
--- either spelling.
+-- list, in that order.
 --
 -- A-3.2+ will add fields to `DeclEnvs`, so read this before you do.  The one
 -- interior comment on each record below is LOAD-BEARING against #829 (REOPENED),
@@ -996,12 +992,14 @@ public export data DriveInputs = DriveInputs {
 -- record head at `NsCtor`; [saPrelude] is
 -- the same answer from the prelude rung alone over the prelude a drive checks
 -- the program after, for the runtime catalog, which no module's scope holds.
--- [saRuntime] is the runtime catalog the prelude rung answers its externs from.
+-- [saSpellings] are the spellings a module's scope binds in a namespace other than the
+-- values'.  [saRuntime] is the runtime catalog the prelude rung answers its externs from.
 public export data ScopeAnswers = ScopeAnswers {
   saScopeClass : String -> String -> ScopeClass,
   saAliasKey : String -> String -> AliasKeyBinding,
   saReference : String -> String -> Option NameRef,
   saNamespace : String -> Ns -> String -> Option NameRef,
+  saSpellings : String -> Ns -> List String,
   saPrelude : List Decl -> PreludeAnswer,
   saRuntime : List Decl,
 }
@@ -2284,6 +2282,7 @@ public export data ModuleCells = ModuleCells {
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
   bindersWarned : Ref (OrdMap Unit),  -- where each binding with a refutable pattern already warned about is (`locKey`)
+  indexDiscardsHeld : Ref (List (Mono, ModuleCtx, Expr)),  -- statements that assign to an index of a container whose type was unknown where they stand, each with its container's type (`settleIndexDiscards`)
   fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads and record updates whose receiver type was unknown where they stand while several record types declare the field, newest first (`settleFieldReads`)
   numlitRanges : Ref (List (Mono, Int, Option Loc)),  -- every source integer literal's (var, value, loc), for the fixed-width range check (`checkFixedWidthLiterals`)
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`
@@ -2292,6 +2291,7 @@ public export data ModuleCells = ModuleCells {
   numlitCtxTags : Ref (Map (List Int) JoinContext),  -- by `locSpanKey`, the last join to reach the literal
   localBindRefs : Ref (List LocalBinder),
   localSchemesOut : Ref (List (String, PubScheme, Option Loc)),  -- each local with the context its binder generalized under; not frozen
+  ctorsOut : Ref (SpellingPop Scheme),  -- the constructors the module's bodies were checked against
   seedOut : Ref ModuleSeed,
   funPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
   funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, or alongside the cons at setFunConstraintEntry
@@ -2335,8 +2335,7 @@ public export data ModuleCells = ModuleCells {
   matchWarnings : Ref (List TcDiag),
   sigNameSetRef : Ref (OrdMap Unit),
   sigTyMapRef : Ref (OrdMap Ty),
-  -- #2544 (M4): the module whose body `checkBodyImpl` is inferring (`""` for the
-  -- prelude).  Read by `recordTypeError` to tag each residual diagnostic with its
+  -- #2544 (M4): the module whose body `checkBodyImpl` is inferring.  Read by `recordTypeError` to tag each residual diagnostic with its
   -- module, since a `Loc` carries no file on the elaborate path and the graph's
   -- residual would otherwise be unattributable.
   currentModuleRef : Ref String,
@@ -2401,12 +2400,13 @@ public export data SolvedGoalEntry = SolvedGoalEntry {
   sgeResiduals : List (IfaceRef, List Mono),
 }
 
--- The prerequisite routes the route walk built below one goal, with everything they
--- were built from.
+-- The routes the route walk built below one goal, with everything they were built
+-- from: the prerequisites of the goal's selected instance [rweRow], or, where there is
+-- none, the one dictionary of the goal as a super.
 public export data RouteWalkEntry = RouteWalkEntry {
   rweIface : IfaceRef,
   rweGoals : List Mono,
-  rweRow : ImplRow,
+  rweRow : Option ImplRow,
   rweEncl : String,
   rweScope : ScopeId,
   rweRoutes : List Route,
@@ -2951,9 +2951,7 @@ public export data MethodTemplateGivenResult =
 -- a user impl, reduced to what coherence needs: iface + head-arg monos (fresh
 -- vars).
 -- CohImpl iface head-tys ownerModuleId headLoc.  The 3rd field is the id of the
--- module that PHYSICALLY declares this impl ("" for the single-file / entry path, so
--- its goldens stay byte-identical — only the global cross-module check threads a real
--- module id and uses it to name BOTH modules in a conflict).  The 4th is the span of
+-- module that PHYSICALLY declares this impl, which names BOTH modules in a cross-module conflict.  The 4th is the span of
 -- the impl's head type constructor (#414), so a conflict can point AT an impl instead
 -- of fabricating a file-start caret; `None` for a synthesized impl with no source
 -- span (e.g. desugar's `deriving` lowering, which builds `tyConUnresolved tyName None`).
@@ -3057,12 +3055,7 @@ public export data CohScan =
   CohScan (Option (String, Option Loc)) (Option (String, Option Loc))
 
 -- Which sweep is running, threaded as a value instead of inferred from
--- the shape of the module ids.  `cohSoftInScope` used to answer "am I the per-module
--- sweep?" by testing `mid1 == "" && mid2 == ""`, which was only ever a PROXY: the
--- per-module input was built by a helper that stamped `""` because it had no
--- module id to stamp.  The proxy is correct exactly while that holds and silently
--- wrong the moment the per-module sweep is fed rows that carry a real id — which is
--- what pointing it at `IE` does.  See `cohSoftInScope` for the failure it prevents.
+-- the module ids, which say nothing about it (`cohSoftInScope`).
 -- The whole-graph sweep carries `deReach` (module id to its transitive imports):
 -- an incomparable pair is an error there when neither module reaches the other
 -- (DICT-SEMANTICS §8 I5.4).
@@ -3741,7 +3734,7 @@ public export data StampStep =
 -- That call graph includes the closure `scInit` holds, whose body is `tc_module`'s
 -- (`initStepOf`): it reads what it captured when the module closed, never this record.
 --
--- Three run fields are empty as well: `localBindRefs`, `localSchemesOut` and `seedOut`
+-- Four run fields are empty as well: `localBindRefs`, `localSchemesOut`, `ctorsOut` and `seedOut`
 -- (`moduleCtxFrom`'s [entry] class).  The module's check writes them, and they are read
 -- before it queues its context (`globalStanding`) or from the live record of the last
 -- module checked (`captureEntryTables`); held here, every module's hover locals and
@@ -3782,16 +3775,14 @@ public export data DrainFinding = DrainFinding {
 -- `elaborateModules` alike — solving is not optional, so both drivers mark, and
 -- they must mark the same tree the same way.
 --
--- `msMarkRpNames` (the unsplit set: return-position + method-constrained methods +
--- the graph-wide standalone shadows) is what CORE is marked with; the split halves
--- `msMarkSharedNames`/`msGraphShadowNames` let `moduleMarkCtx` scope the
--- shadow component per user module (#1354).  `msArgNames` is the arg-dispatch NAME
+-- `msMarkSharedNames` holds the return-position and method-constrained methods,
+-- `msGraphShadowNames` the graph-wide standalone shadows; `moduleMarkCtx` scopes each
+-- to the module it marks.  `msArgNames` is the arg-dispatch NAME
 -- set (names only — the indices are answered by the identity-keyed
 -- `argDispatchIdxByIdRef`, written here so a marked tree can be inferred by
 -- whichever driver marked it). `msPreludeDictNames` holds the dictionary functions
 -- available from the implicit prelude.
 public export data MarkSets = MarkSets {
-  msMarkRpNames : List String,
   msMarkSharedNames : List String,
   msGraphShadowNames : List String,
   msArgNames : List String,
@@ -3811,6 +3802,9 @@ public export data MarkSets = MarkSets {
   -- Nothing when the scope binds none or two; a head no constructor binds is
   -- rejected by resolve.
   msNamespace : String -> Ns -> String -> Option NameRef,
+  -- The spellings a module's scope binds in one namespace, by module id
+  -- (`ScopeAnswers.saSpellings`).
+  msSpellings : String -> Ns -> List String,
   -- Whether the module graph declares the identity: a value, interface method
   -- or constructor of the module it names, private declarations included.
   msDeclared : Ident -> Bool,

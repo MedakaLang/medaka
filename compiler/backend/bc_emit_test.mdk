@@ -2,6 +2,7 @@ import backend.bc_emit.{
   NativeSiteEncoding(..), emitObject, emitProgramObject,
   emitProgramObjectWithNatives, emitProgramObjectLinked
 }
+import frontend.route.{instanceRoute}
 import backend.bc_native_exports.{linkedNativeSelections}
 import backend.bc_emit_state.{
   EmitFault(..), newState, literal, orderedConstants, sourceSite
@@ -1730,7 +1731,7 @@ test "inherited defaults still require their superclass witnesses" =
       main = derived True
       """
   let corrupt = rewriteMethodEvidence (evidence => match evidence.meDispatch
-    RKey key reqs _ => { evidence | meDispatch = RKey key reqs [] }
+    RKey _ key reqs _ => { evidence | meDispatch = instanceRoute key reqs [] }
     _ => evidence)
   expectErrContains
     "dictionary route disagrees with template witness counts"

@@ -1592,6 +1592,22 @@ table = [
     diag = "takes 1 argument",
   },
   accepts
+    "i159_importer_dotdot_member_of_one_of_two_types/main.mdk"
+    "L10(a): `T(..)` names the constructors of the type `T` alone, so of two constructors `X` a hub carries it brings T's, on every verb"
+    "1 2 X\n",
+  rejects
+    "i159_importer_dotdot_member_of_one_of_two_types/both.mdk"
+    "L10(a), NS3: `T(..)` and `U(..)` of one import bring two constructors `X`, a located ambiguity at the occurrence that names the module of each"
+    "`X` is brought into scope by both `a` and `b`",
+  accepts
+    "i160_importer_dotdot_member_two_hops/main.mdk"
+    "L10(a): a hub carries one type `R` and, over a second hop, another type's constructor `R`; `R(..)` brings the constructor of the type it names, so `f R` is 1"
+    "1\n",
+  accepts
+    "i161_importer_dotdot_member_record_fields/main.mdk"
+    "L10(a): the i160 shape with record constructors; the fields a constructor owns are its own type's, so `x` reads, builds and updates a's `R`: 4 + 5 + 4"
+    "13\n",
+  accepts
     "x4_prelude_standalone_live_impl_receiver.mdk"
     "L2 rung 2 over rung 5, L5: the own method `isEven` dispatches to its Int impl"
     "True\n",

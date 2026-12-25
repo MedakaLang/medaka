@@ -236,6 +236,7 @@ import types.tc_occurrence.{
   recordUnopSite,
   siteHeadCell,
   siteRouteCell,
+  missedOccurrence,
   unboundVarFresh,
 }
 import types.tc_groups.{
@@ -375,6 +376,7 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
+  reverseL,
   zipL,
   filterList,
 }
@@ -397,7 +399,7 @@ import frontend.exhaust.{
 }
 import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.module_interface.{forgetLocalRows}
-import list.{findMap, last, somes}
+import list.{findMap, last, partition, somes}
 import types.effect_values.{joinProducedEnvelope}
 import types.scopes as Scopes
 import map as IdMap
@@ -490,6 +492,9 @@ infer env (EDoOrigin l e) =
   }
   infer { env | teDyn = { env.teDyn | dcDo = Some doCtx } } e
 
+-- A pattern written as an expression, which resolve refuses.  An editor's drive types a
+-- refused module too, and its other names keep their types.
+infer env (EAsPat _ _ | EOrPat _) = freshVar env.teDyn.dcModule ()
 infer _env _ = panic "typecheck: unsupported expression"
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
@@ -596,7 +601,7 @@ inferDictAt env name ev
 
 inferGlobalDictAt : TcEnv -> String -> EvId -> Mono
 inferGlobalDictAt env name ev = match lookupVar env name
-  None => panic ("unbound constrained fn: " ++ name)
+  None => missedOccurrence env.teDyn.dcModule "unbound constrained fn" name
   Some scheme =>
     let inst = instantiateValueTracked env.teDyn.dcModule name scheme
     let occurrence = (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)
@@ -630,7 +635,8 @@ inferBlock env want [s] = inferLastStmt env want s
 inferBlock env want (s :: rest) = inferBlock (inferStmt env s) want rest
 
 inferLastStmt : TcEnv -> Option Mono -> DoStmt -> Mono
-inferLastStmt env want (DoExpr e) = inferTails env want e
+inferLastStmt env want (DoExpr e) =
+  inferTails (envAtIfSome (exprSpanLoc e) env) want e
 inferLastStmt env _ s =
   let _ = inferStmt env s
   tconBuiltin "Unit"
@@ -704,10 +710,36 @@ checkStmtNotDiscarded dyn stmtObls t e
         -- "a number"; pinning it to `Unit` instead fails as `No impl of Num for Unit`.
         if containsI id (numConstrainedIds stmtObls) then
           pushDiscardedValueDesc dyn.dcModule "a number" e
+        else if isSetIndexMethod e then
+          dyn.dcModule.mcCells.indexDiscardsHeld :=
+            (t, dyn.dcModule, e) :: dyn.dcModule.mcCells.indexDiscardsHeld.value
         else
           unifyIn dyn t (tconBuiltin "Unit")
       Link _ => panic "checkStmtNotDiscarded: normalize left a Link"
     nt => pushDiscardedValueError dyn.dcModule nt e
+
+-- Judges each held statement whose container has a type by now, and with [final] every
+-- one.  Whether an index assignment may stand alone is a property of the container's
+-- type (`isInPlaceIndexAssign`), so an unknown one decides nothing at the statement; one
+-- that never becomes known may be a container whose `setIndex` returns the only copy of
+-- the update, and is refused.
+export
+settleIndexDiscards : ModuleCtx -> Bool -> Unit
+settleIndexDiscards mctx final = match mctx.mcCells.indexDiscardsHeld.value
+  [] => ()
+  held =>
+    let (due, kept) =
+      partition
+        ((container, _, _) =>
+          final || isSome (headTyconMono (normalize container)))
+        held
+    mctx.mcCells.indexDiscardsHeld := kept
+    each judgeIndexDiscard (reverseL due)
+
+judgeIndexDiscard : (Mono, ModuleCtx, Expr) -> Unit
+judgeIndexDiscard (container, at, e) = match normalize container
+  TCon "Unit" _ => ()
+  nt => if not (isInPlaceIndexAssign nt e) then pushDiscardedValueError at nt e
 
 -- `a[i] := v` desugars to `setIndex a i v` (`rewriteAssignIndex`, desugar.mdk), and
 -- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container.  The
@@ -771,6 +803,10 @@ otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
 otherDiscardHelp nt e
   | isTestExpectation nt = (
     "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
+    None,
+  )
+  | isSetIndexMethod e && isNone (headTyconMono nt) = (
+    "the container's type is not known here, and assigning to an index of one that is not changed in place loses the update; annotate it, as in `(c : Array Int)`",
     None,
   )
   | isSetIndexMethod e = (
@@ -997,11 +1033,22 @@ reportedRead mctx =
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdFieldRead env te isValue read =
   let result = freshVar env.teDyn.dcModule ()
-  let settle _ = bindFrom env.teDyn result (read (normalize te))
+  let settle = settledInBinding env.teDyn.dcModule (_ =>
+    bindFrom env.teDyn result (read (normalize te)))
   env.teDyn.dcModule.mcCells.fieldReadsHeld :=
     HeldFieldRead te [result] isValue settle
       :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
   result
+
+-- [settle] run later as part of the binding it stands in, which its reports name.
+settledInBinding : ModuleCtx -> (Unit -> Unit) -> Unit -> Unit
+settledInBinding mctx settle =
+  let binding = mctx.mcCells.currentFn.value
+  _ =>
+    let later = mctx.mcCells.currentFn.value
+    mctx.mcCells.currentFn := binding
+    settle ()
+    mctx.mcCells.currentFn := later
 
 -- `x.value` is two reads.  On a record that declares a field `value` it is
 -- that field.  On anything else it projects a `Ref`'s contents, by unifying the
@@ -1078,7 +1125,8 @@ inferRecordUpdateField env base fields fn ev =
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 holdRecordUpdate env bt fields fn ev =
   let typed = map (inferFieldAssign env) fields
-  let settle _ = settleRecordUpdate env (normalize bt) typed fn ev
+  let settle = settledInBinding env.teDyn.dcModule (_ =>
+    settleRecordUpdate env (normalize bt) typed fn ev)
   env.teDyn.dcModule.mcCells.fieldReadsHeld :=
     HeldFieldRead bt (map snd typed) False settle
       :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value

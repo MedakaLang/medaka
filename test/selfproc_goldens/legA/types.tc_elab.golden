@@ -91,6 +91,7 @@ nameArgument : GrantState -> Expr -> (List (String, Expr), Expr)
 nameArguments : GrantState -> Expr -> (List (String, Expr), Expr)
 negatedI32Lit : Expr -> Option Int
 negatedInI32 : Int -> Option Int
+operatorGoalKind : GraphCtx -> Bool -> String -> Mono -> EntailKind
 ownedBy : String -> ModuleCtx -> ModuleCtx
 passIndex : PassEvidence -> EvIndex
 passMethodFacts : EvVal -> PassMethod
@@ -117,7 +118,6 @@ rewriteBinopExpr : ModuleCtx -> PassEvidence -> Expr -> Expr
 rewriteLocalDictExpr : GraphCtx -> Expr -> Expr
 rewriteLocalDoStmt : GraphCtx -> DoStmt -> DoStmt
 rewriteLocalLetBind : GraphCtx -> LetBind -> LetBind
-routeRDictName : Route -> List String
 saturateGrants : GrantState -> Expr -> Int -> List Expr -> List Expr -> Expr
 scopeMethodPredicateSlots : List ((String, String), List MethodPredicateSlot) -> Map String Unit -> List (String, List MethodPredicateSlot)
 scopeNameFacts : List String -> (String -> (Bool, Bool)) -> Map String (Bool, Bool) -> Map String (Bool, Bool)
@@ -127,7 +127,7 @@ scopePredicateSlots : List ((String, String), List PredicateSlot) -> Map String 
 scopeSlotPlan : List Decl -> List (String, List Decl) -> List ((String, String), List PredicateSlot) -> Map String Unit -> ScopeSlotPlan
 scopeSlotsFor : ScopeSlotPlan -> List ((String, String), List PredicateSlot) -> Map String Unit -> List Decl -> List (String, List PredicateSlot)
 selfDeclArities : String -> List Decl -> List ((String, String), a) -> List (String, a) -> List (String, a)
-selfDeclMask : String -> List Decl -> Map String Unit
+selfDeclMask : List Decl -> Map String Unit
 selfQualEntries : String -> Map String Unit -> List ((String, String), a) -> List (String, a)
 setOccurrenceArity : GraphCtx -> PassEvidence -> EvId -> Int -> Unit
 sigPredicateSlot : (IfaceRef, List String) -> PredicateSlot

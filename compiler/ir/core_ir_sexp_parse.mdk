@@ -1,4 +1,5 @@
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
+import frontend.route.{instanceRoute}
 import types.capability_manifest.{
   EntryKey(..),
   ManifestRequest(..),
@@ -322,7 +323,7 @@ toAddr other = panic ("core_ir_sexp_parse: bad Addr: " ++ sexprToStr other)
 
 toRoute : SExp -> Route
 toRoute (SAtom "RNone") = RNone
-toRoute (SList ((SAtom "RKey") :: [k])) = RKey (toStr k) [] []
+toRoute (SList ((SAtom "RKey") :: [k])) = instanceRoute (toStr k) [] []
 toRoute (SList ((SAtom "RDict") :: [d])) = RDict (toStr d)
 toRoute (SList ((SAtom "RDictFwd") :: [d])) = RDictFwd (toStr d)
 toRoute (SList ((SAtom "RScalar") :: [s])) = RScalar (toStr s)

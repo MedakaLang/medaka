@@ -1,4 +1,5 @@
 import frontend.ast.{Loc(..)}
+import frontend.route.{instanceRoute}
 import backend.package_identity.{IdentityPlan(..)}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.wasm_emit_test_support_test.{funcBlock, linesWith}
@@ -45,7 +46,7 @@ import test.{
   pass,
 }
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import list.{drop, take}
 import string.{endsWith}
 import ir.core_walk.{clauseBody, foldExpr}
@@ -1526,7 +1527,7 @@ test "(v) a dispatch node's evidence denotes dictionaries its callee binds" = ex
           "dispatch evidence: method show projects from a route that is not a given dictionary [in main]",
         ]
         (validateDispatchEvidence
-          (evidenceProg (evidenceOf (RProj (RKey "K" [] []) [0])))),
+          (evidenceProg (evidenceOf (RProj (instanceRoute "K" [] []) [0])))),
     ),
     (
       "a head instance key with no entry is refused",
@@ -1535,7 +1536,7 @@ test "(v) a dispatch node's evidence denotes dictionaries its callee binds" = ex
           "dispatch evidence: method show names instance `Nope` that has no entry for `show` [in main]",
         ]
         (validateDispatchEvidence
-          (evidenceProg (evidenceOf (RKey "Nope" [] [])))),
+          (evidenceProg (evidenceOf (instanceRoute "Nope" [] [])))),
     ),
     (
       "a dictionary application with an extra slot is refused",
@@ -1678,7 +1679,7 @@ dropPrereqsExpr _ (e@(CLit _ | CVar _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ 
   e
 
 dropReqs : Route -> Route
-dropReqs (RKey key _ sups) = RKey key [] sups
+dropReqs (RKey _ key _ sups) = instanceRoute key [] sups
 dropReqs r = r
 
 test "(w) a built dictionary matches the declarations, and a dispatch names its interface" = expectEach
@@ -1690,7 +1691,7 @@ test "(w) a built dictionary matches the declarations, and a dispatch names its 
           "dispatch evidence: g (constrained) builds instance `K` from 1 prerequisite dictionaries, it requires 0 [in main]",
         ]
         (validateDispatchEvidence
-          (evidenceProg (CDict "g" [RKey "K" [RDict "$dict_m_0"] []]))),
+          (evidenceProg (CDict "g" [instanceRoute "K" [RDict "$dict_m_0"] []]))),
     ),
     (
       "a dictionary built without its interface's super is refused",
@@ -1698,7 +1699,8 @@ test "(w) a built dictionary matches the declarations, and a dispatch names its 
         [
           "dispatch evidence: g (constrained) builds instance `S` with 0 super dictionaries, `S` has 1 [in main]",
         ]
-        (validateDispatchEvidence (evidenceProg (CDict "g" [RKey "S" [] []]))),
+        (validateDispatchEvidence
+          (evidenceProg (CDict "g" [instanceRoute "S" [] []]))),
     ),
     (
       "a dictionary of an undeclared instance stores nothing",
@@ -1707,7 +1709,7 @@ test "(w) a built dictionary matches the declarations, and a dispatch names its 
           "dispatch evidence: g (constrained) builds instance `Q` from 1 prerequisite dictionaries, it requires 0 [in main]",
         ]
         (validateDispatchEvidence
-          (evidenceProg (CDict "g" [RKey "Q" [RDict "$dict_m_0"] []]))),
+          (evidenceProg (CDict "g" [instanceRoute "Q" [RDict "$dict_m_0"] []]))),
     ),
     (
       "a dispatch through a given with no interface word is refused",
@@ -1841,7 +1843,7 @@ loweredSource src = do
     elaborateOneFacts
       defaultDriveInputs
       (resolveFile
-        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        (openWalk (desugar (parse rsrc)) (desugarPrelude (parse csrc)))
         "main"
         (grantWholeDomain (desugar (parse src))))
   Ok (lowerProgramEmitWith facts decls)

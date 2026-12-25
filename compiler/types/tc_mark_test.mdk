@@ -630,11 +630,10 @@ prop "the shadows of a program do not depend on the order its standalones are de
 
 -- ── methodMarkCtx ─────────────────────────────────────────────────────────
 
--- Mark sets over the return-position method names [rp], the constrained names [shared] and the
--- argument names [args].
-marksOf : List String -> List String -> List String -> MarkSets
-marksOf rp shared args = { placeholderMarkSets |
-  msMarkRpNames = rp,
+-- Mark sets over the constrained names [shared], return-position methods among them, and
+-- the argument names [args].
+marksOf : List String -> List String -> MarkSets
+marksOf shared args = { placeholderMarkSets |
   msMarkSharedNames = shared,
   msArgNames = args,
 }
@@ -655,24 +654,19 @@ test "a module marked over a graph with no interface index may name every method
   let ctx =
     methodMarkCtx
       (probeGraphCtx ())
-      (marksOf [] ["size", "zap"] ["size", "zap"])
+      (marksOf ["size", "zap"] ["size", "zap"])
       "m"
       []
   expectEqual
     (["size", "zap"], ["size", "zap"])
     (sort (omKeys ctx.mcRp), sort (omKeys ctx.mcAn))
 
-test "the prelude marked over a graph with no interface index keeps the return-position and argument names whole" =
-  let ctx =
-    methodMarkCtx (probeGraphCtx ()) (marksOf ["size"] ["zap"] ["arg"]) "" []
-  expectEqual (["size"], ["arg"]) (omKeys ctx.mcRp, omKeys ctx.mcAn)
-
 test "the prelude marked over an interface index names only the methods of an interface core declares" =
   let ctx =
     methodMarkCtx
       (withCoreIndex (probeGraphCtx ()))
-      (marksOf ["size", "zap"] [] ["size", "zap"])
-      ""
+      (marksOf ["size", "zap"] ["size", "zap"])
+      "core"
       []
   expectEqual (["size"], ["size"]) (omKeys ctx.mcRp, omKeys ctx.mcAn)
 
@@ -684,7 +678,7 @@ interface Zap a where
   let ctx =
     methodMarkCtx
       (withCoreIndex (probeGraphCtx ()))
-      (marksOf [] ["size", "zap", "other"] ["size", "zap", "other"])
+      (marksOf ["size", "zap", "other"] ["size", "zap", "other"])
       "m"
       own
   expectEqual
@@ -697,7 +691,7 @@ interface Zap a where
 -- names [args].
 markedWith : List String -> List String -> List Decl -> MarkCtx
 markedWith rp args prog =
-  moduleMarkCtx (probeGraphCtx ()) (marksOf [] rp args) "m" prog
+  moduleMarkCtx (probeGraphCtx ()) (marksOf rp args) "m" prog
 
 test "a name the module declares as an extern is never a method occurrence in it" =
   let ctx =
@@ -918,11 +912,7 @@ test "a spelling names the declaration the scope of the module id asked binds it
         (Some (declRef NsValue "core" "coreV"))
         (reference "core" "coreV"),
     ),
-    (
-      "the prelude pass's id, as core",
-      expectEqual (reference "core" "coreV") (reference "" "coreV"),
-    ),
-    ("a name core's scope does not bind", expectNone (reference "" "libV")),
+    ("a name core's scope does not bind", expectNone (reference "core" "libV")),
   ]
 
 -- `ext` exports `map`, which `m` imports; the prelude declares `map` and `Option` too.
@@ -954,7 +944,7 @@ map x = x
 public export data Option a = Some a | None
 """
 
-test "core's scope answers the prelude pass's id and core's alike, and a module under its own id keeps its own answer" =
+test "core's scope answers the prelude's id, and a module under its own id keeps its own answer" =
   let reference = (answersOf coreKeyPrelude coreKeyUnits).saReference
   expectEach [
     (
@@ -962,18 +952,14 @@ test "core's scope answers the prelude pass's id and core's alike, and a module 
       expectEqual (Some (declRef NsValue "ext" "map")) (reference "m" "map"),
     ),
     (
-      "the prelude pass's id",
-      expectEqual (Some (declRef NsValue "core" "map")) (reference "" "map"),
+      "the prelude's id",
+      expectEqual (Some (declRef NsValue "core" "map")) (reference "core" "map"),
     ),
-    ("core's id", expectEqual (reference "" "map") (reference "core" "map")),
     (
-      "a constructor under both ids",
+      "a constructor of the prelude",
       expectEqual
-        [
-          Some (declRef NsCtor "core" "Some"),
-          Some (declRef NsCtor "core" "Some"),
-        ]
-        [reference "" "Some", reference "core" "Some"],
+        (Some (declRef NsCtor "core" "Some"))
+        (reference "core" "Some"),
     ),
   ]
 

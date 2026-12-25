@@ -1,0 +1,76 @@
+-- Tests for tools/name_places.mdk: the place of each name of a source, by its tokens.
+
+import test.{expectEach, expectEqual}
+import tools.name_places.{NamePlace(..), placedIdentifiers}
+
+-- The names of [src] that stand at [place], in order.
+at : NamePlace -> String -> List String
+at place src =
+  placedIdentifiers src
+    |> filter ((_, p) => p == place)
+    |> map ((tok, _) => tok.tkText)
+
+declared : String
+declared =
+  """
+  public export data R a =
+    | A (List Int)
+    | B { x : Int, y : a }
+    deriving (Eq)
+  newtype N = N Int
+  type P = (R Int, N)
+  """
+
+written : String
+written =
+  """
+  import lib.{R(..), pick}
+  f : R Int ->
+    <Net> N
+  f (B { x = A n }) =
+    let v : N = N x
+    { r | x = v, y }
+  g r
+    | ok = [z, A (w : Int)]
+  """
+
+test "names in declarations" = expectEach [
+  (
+    "a type's own name and parameters",
+    expectEqual ["R", "a", "N", "P"] (at PlaceTypeHead declared),
+  ),
+  ("constructors", expectEqual ["A", "B", "N"] (at PlaceConstructor declared)),
+  ("labels", expectEqual ["x", "y"] (at PlaceField declared)),
+  (
+    "types",
+    expectEqual
+      ["List", "Int", "Int", "a", "Eq", "Int", "R", "Int", "N"]
+      (at PlaceType declared),
+  ),
+]
+
+test "names in signatures and bodies" = expectEach [
+  ("an import's", expectEqual ["lib", "R", "pick"] (at PlaceImport written)),
+  (
+    "types",
+    expectEqual ["R", "Int", "Net", "N", "N", "Int"] (at PlaceType written),
+  ),
+  ("labels", expectEqual ["x", "x"] (at PlaceField written)),
+  (
+    "values and constructors",
+    expectEqual
+      [
+        "f", "f", "B", "A", "n", "v", "N", "x", "r", "v", "y", "g", "r", "ok",
+        "z", "A", "w"
+      ]
+      (at PlaceValue written),
+  ),
+]
+
+test "a text that does not parse has places" = expectEach [
+  ("a type begun", expectEqual ["H", "X"] (at PlaceType "f : H.X\ng = 1\n")),
+  (
+    "an argument begun",
+    expectEqual ["g", "f", "H", "X", "h"] (at PlaceValue "g = f (H.X\nh = 1\n"),
+  ),
+]

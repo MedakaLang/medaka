@@ -36,7 +36,7 @@
 -- pipeline validator). For min-of-K timings the gate runs this driver K times.
 
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import eval.eval.{evalModulesOutputFacts}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import types.program_facts.{emptyFacts}
@@ -74,7 +74,7 @@ runStaged on csrc tsrc =
   let tPP0 = now ()
   let aPP0 = allocSnap ()
   let oPP0 = opSnap ()
-  let coreDecls = desugar (parse csrc)
+  let coreDecls = desugarPrelude (parse csrc)
   let tPP1 = now ()
   emitPhaseAO
     on

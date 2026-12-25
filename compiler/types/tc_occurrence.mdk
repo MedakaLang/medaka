@@ -795,18 +795,22 @@ moduleRejected : ModuleCtx -> Bool
 moduleRejected mctx =
   contains mctx.mcCells.currentModuleRef.value mctx.mcGraph.graphRejected
 
+-- The type of an occurrence the environment has no row for.  A miss in a module resolve
+-- rejected, or one that imports such a module (`graphRejected`, from
+-- `frontend.resolve.resolvedRejectedModules`), is resolve's finding: answered as a
+-- value nothing binds is.  In any other module the occurrence passed resolve, so the
+-- miss is the typechecker's own defect, a panic that says [what].
+export
+missedOccurrence : ModuleCtx -> String -> String -> Mono
+missedOccurrence mctx what name =
+  if moduleRejected mctx then
+    unboundVarFresh mctx name
+  else
+    panic "\{what}: \{name}"
+
 inferMethodAt env node name ifaceRef arityRef tagRef implRef methodRef innerRef =
   match lookupVar env name
-    None =>
-      -- A miss in a module resolve rejected, or one that imports such a module
-      -- (`graphRejected`, from `frontend.resolve.resolvedRejectedModules`), is
-      -- resolve's finding: answered as a value nothing binds is.  In any other
-      -- module the occurrence passed resolve, so the miss is the typechecker's
-      -- own defect and stays a panic.
-      if moduleRejected env.teDyn.dcModule then
-        unboundVarFresh env.teDyn.dcModule name
-      else
-        panic ("unbound method: " ++ name)
+    None => missedOccurrence env.teDyn.dcModule "unbound method" name
     Some s =>
       let inst = instantiateMethodTracked env.teDyn.dcModule s
       let occurrence = inst.mtiBody
@@ -2165,7 +2169,8 @@ methodReturnProbeCodes : ModuleCtx ->
 methodReturnProbeCodes prev ownedRow impls =
   let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
   let mctx = carryModuleCtx gctx prev
-  let _ = methodReturnProbeScope mctx "return-owner-checker"
+  let probeId = "return-owner-checker"
+  let _ = methodReturnProbeScope mctx probeId
   let foreignRow =
     firstMethodRow
       (ifaceMethodSchemeRows mctx [
@@ -2177,8 +2182,8 @@ methodReturnProbeCodes prev ownedRow impls =
   let request = methodReturnProbeRequest mctx ownedRow
   methodReturnProbeSpelling mctx foreignRow
   let _ = recordExactMethodObligation mctx request
-  let universe = buildImplUniverse impls
-  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv impls
+  let universe = buildImplUniverse probeId impls
+  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv probeId impls
   checkCallObligationsU mctx True universe (wAll mctx.mcCells.implObls)
   (
     map

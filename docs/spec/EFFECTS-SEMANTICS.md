@@ -1886,7 +1886,9 @@ reached through another function's context. It holds also where no call
 poses the goal: a member of an unsigned recursive group that calls its
 partner owes the partner's goals, and one on a variable its own type does not
 mention (`od n = ev n []`, where `ev`'s goal is on the element type of its
-list) is the member's to answer from the instance that reaches it. A use of
+list) is the member's to answer from the instance that reaches it: the one the
+verdict on the goal counts, the group's other goals having ruled out the rest
+(`test/effect_param_fixtures/group_sibling_goal_reject.mdk`). A use of
 that member from outside the group owes the same goal, and is held in the same
 way (`test/effect_param_fixtures/group_partner_goal_reject.mdk`).
 

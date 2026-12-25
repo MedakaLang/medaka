@@ -1,4 +1,8 @@
 import backend.package_identity.{IdentityPlan(..), packSite}
+import frontend.route.{
+  routeMemo, RouteMemo, routeAnswer, noteRoute, routeOnce, sharedRoutes,
+  routeCount
+}
 import ir.constructor_facts.{
   ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal,
   declaredRuntimeType
@@ -3595,7 +3599,7 @@ emitMethodRef : Prog ->
 -- with no value parameter has no such closure: its call computes the head, and is
 -- made once the arguments are evaluated.  A dynamic
 -- mode names no selected entry's arity, and keeps the direct call.
-emitMethodRef prog env d name iface siteArity (route@(RKey _tag _ _)) implRoutes methRoutes args mode end =
+emitMethodRef prog env d name iface siteArity (route@(RKey _ _tag _ _)) implRoutes methRoutes args mode end =
   if missesArity mode then
     let head =
       emitMethodValueRef
@@ -3640,7 +3644,7 @@ emitMethodRef prog env d name iface _ (RDictFwd dpar) _ methRoutes args _ end =
 -- parameter's.
 emitMethodRef prog env d name iface _ (route@(RProj r path)) _ methRoutes args _ end =
   let local = projLocalName r path
-  routeWitness prog env d route
+  routeWitnesses prog env [route]
     ++ ["local.set $" ++ gname local]
     ++ emitDictRoutedRef
       prog
@@ -3704,7 +3708,7 @@ emitMethodRKeyCallRef prog env d name iface siteArity route implRoutes methRoute
         staticEntryDictRoutesW
           entry
           (MethodEvidence iface siteArity route implRoutes methRoutes)
-      let keptWords = flatMap (routeWitness prog env d) kept
+      let keptWords = routeWitnesses prog env kept
       keptWords
         ++ argInstrs
         ++ [
@@ -3768,7 +3772,7 @@ emitDictRoutedRef prog env d name iface dpar methRoutes args end =
       if envHas dpar env then
         let operands =
           ["local.get $" ++ gname dpar]
-            ++ flatMap (routeWitness prog env d) methRoutes
+            ++ routeWitnesses prog env methRoutes
             ++ flatMap (a => emitRefExpr prog env d a) args
         if listLen args == slot.valueArity then
           slotNullCheckW dpar
@@ -3852,19 +3856,54 @@ takeRoutesW n _
 takeRoutesW _ [] = []
 takeRoutesW n (r :: rest) = r :: takeRoutesW (n - 1) rest
 
--- materialize a Route as its leading dict witness instruction(s): a concrete RKey
+-- The dictionaries of one site.  It builds each once: a closed one that occurs again
+-- is a global every occurrence names, an open one a local the later occurrences read.
+data DictSite = DictSite {
+  -- the dictionaries the site holds more than once
+  dsShared : RouteMemo Unit,
+  -- each one's constant expression as a field of another, `None` for an open one
+  dsClosed : RouteMemo (Option String),
+  -- the local of each open one already built, and how many there are
+  dsLocals : RouteMemo String,
+  dsCount : Ref Int,
+}
+
+-- The witnesses of the dictionaries [routes], in order: a concrete RKey
 -- builds the instance's method table (`[hdr | supers ++ requires | slots]`, the
 -- $dict type); a forwarded RDict/RDictFwd re-pushes the in-scope dict param.
-routeWitness : Prog -> Env -> Int -> Route -> List String
+routeWitnesses : Prog -> Env -> List Route -> List String
+routeWitnesses prog env routes =
+  let site = DictSite {
+    dsShared = sharedRoutes routes,
+    dsClosed = routeMemo (),
+    dsLocals = routeMemo (),
+    dsCount = Ref 0,
+  }
+  flatMap (routeWitness prog env site) routes
+
+-- The local the [i]-th open dictionary a site holds more than once is kept in.  A
+-- site reads its locals before it evaluates an argument, so two sites use the same.
+dictLocalName : Int -> String
+dictLocalName i = "$ev$\{intToString i}"
+
+-- Enough of those locals for a site of [routes]: closed dictionaries take none.
+dictLocalNames : List Route -> List String
+dictLocalNames routes =
+  map dictLocalName (range 0 (routeCount (sharedRoutes routes)))
+
+routeWitness : Prog -> Env -> DictSite -> Route -> List String
 -- The array holds the dictionary's direct supers first, then its requires (the
 -- LLVM cell's order), so a projection indexes the same field whichever instance
 -- the dictionary is.
-routeWitness prog env d route0 = go route0
+routeWitness prog env site = witness
   where
-    go (route@(RKey tag reqs sups)) = match closedDictW prog route
+    witness route = match routeAnswer site.dsLocals route
+      Some local => ["local.get $" ++ gname local]
+      None => go route
+    go (route@(RKey _ tag reqs sups)) = match closedInitW prog site route
       Some initBody => wConstDict prog initBody
       None =>
-        let fieldWitnesses = flatMap (routeWitness prog env d) (sups ++ reqs)
+        let fieldWitnesses = flatMap witness (sups ++ reqs)
         ["i32.const " ++ intToString (dictTag tag)]
           ++ fieldWitnesses
           ++ [
@@ -3873,8 +3912,9 @@ routeWitness prog env d route0 = go route0
           ]
           ++ slotArraysW prog tag
           ++ ["struct.new $dict"]
+          ++ keptDictW site route
     -- a super projected out of a dictionary: a dictionary with supers is always a table
-    go (RProj r path) = go r ++ flatMap superFieldW path
+    go (RProj r path) = witness r ++ flatMap superFieldW path
     go (RDict dpar) =
       if envHas dpar env then
         ["local.get $" ++ gname dpar]
@@ -3893,6 +3933,16 @@ routeWitness prog env d route0 = go route0
     -- `dictWordOfRoute _ _ RNone = "0"`.
     go RNone = ["i32.const 0", "ref.i31"]
     go (RScalar _) = ["i32.const 0", "ref.i31"]
+
+-- Keep the open dictionary on the stack for [route]'s later occurrences, if any.
+keptDictW : DictSite -> Route -> List String
+keptDictW site route = match routeAnswer site.dsShared route
+  Some () =>
+    let local = dictLocalName !site.dsCount
+    site.dsCount := !site.dsCount + 1
+    noteRoute site.dsLocals route local
+    ["local.tee $" ++ gname local]
+  None => []
 
 superFieldW : Int -> List String
 superFieldW i = [
@@ -3939,9 +3989,9 @@ instanceFillsW prog key =
 -- The constant expression of a dictionary built from known instances only: a
 -- concrete route, its supers and `requires` likewise, and the null word of an
 -- unconstrained witness.
-closedDictW : Prog -> Route -> Option String
-closedDictW prog (RKey tag reqs sups) = do
-  fields <- allSomeW (map (closedDictW prog) (sups ++ reqs))
+closedInitW : Prog -> DictSite -> Route -> Option String
+closedInitW prog site (RKey _ tag reqs sups) = do
+  fields <- allSomeW (map (closedFieldW prog site) (sups ++ reqs))
   let fills = instanceFillsW prog tag
   let functions = flatMap (slotFunctionW prog tag) fills
   let closures = flatMap (slotClosureW prog tag) fills
@@ -3950,9 +4000,20 @@ closedDictW prog (RKey tag reqs sups) = do
   let closureText = constArrayW "$dictarr" (map foldedW closures)
   Some
     "(struct.new $dict (i32.const \{tag32}) \{constArrayW "$dictarr" fields} \{slotText} \{closureText})"
-closedDictW _ RNone = Some "(ref.i31 (i32.const 0))"
-closedDictW _ (RScalar _) = Some "(ref.i31 (i32.const 0))"
-closedDictW _ (RDict _ | RDictFwd _ | RProj _ _) = None
+closedInitW _ _ RNone = Some "(ref.i31 (i32.const 0))"
+closedInitW _ _ (RScalar _) = Some "(ref.i31 (i32.const 0))"
+closedInitW _ _ (RDict _ | RDictFwd _ | RProj _ _) = None
+
+-- The same as a field of another's: one the site holds again is named by its global.
+closedFieldW : Prog -> DictSite -> Route -> Option String
+closedFieldW prog site = routeOnce site.dsClosed (route =>
+  map
+    (initBody =>
+      if isSome (routeAnswer site.dsShared route) then
+        joinWith "" (map foldedW (wConstDict prog initBody))
+      else
+        initBody)
+    (closedInitW prog site route))
 
 -- the constant array of type [ty] holding [elements], each a folded expression
 constArrayW : String -> List String -> String
@@ -4175,7 +4236,7 @@ emitDictRef prog env d name routes args mode end =
     -- applies every arg through $__mdk_apply (whose over-application arm chains into
     -- the returned closure).
     if isExactCall mode then
-      let dictWords = flatMap (routeWitness prog env d) routes
+      let dictWords = routeWitnesses prog env routes
       let argInstrs = flatMap (a => emitRefExpr prog env d a) args
       dictWords
         ++ argInstrs
@@ -4205,7 +4266,7 @@ emitLocalDictRef : Prog ->
   CallEndW ->
   List String
 emitLocalDictRef prog env d name routes args end =
-  let dictWords = flatMap (routeWitness prog env d) routes
+  let dictWords = routeWitnesses prog env routes
   let argInstrs = flatMap (a => emitRefExpr prog env d a) args
   emitVarRef prog env d name
     ++ dictWords
@@ -5697,7 +5758,7 @@ emitAppRef prog env d app =
       else if f0 == siteSentinelName then
         emitLeafExternRef prog env d noDeclLoc siteSentinelName args
       else if f0 == intNumTestName then
-        emitIntNumTestW prog env d args
+        emitIntNumTestW prog env args
       else if hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "Ref" then
         emitRefBoxNew prog env d args
       else if isRefSetW prog f0 then
@@ -5754,9 +5815,9 @@ emitAppRef prog env d app =
 
 -- Whether the dictionary of the method occurrence in the arguments is
 -- `Num Int`'s: its header is that instance key's tag.
-emitIntNumTestW : Prog -> Env -> Int -> List CExpr -> List String
-emitIntNumTestW prog env d [CMethod _ ev] =
-  routeWitness prog env d ev.meDispatch
+emitIntNumTestW : Prog -> Env -> List CExpr -> List String
+emitIntNumTestW prog env [CMethod _ ev] =
+  routeWitnesses prog env [ev.meDispatch]
     ++ [
       "ref.cast (ref $dict)",
       "struct.get $dict 0",
@@ -5764,7 +5825,7 @@ emitIntNumTestW prog env d [CMethod _ ev] =
       "i32.eq",
       "ref.i31",
     ]
-emitIntNumTestW prog _ _ _ =
+emitIntNumTestW prog _ _ =
   missLP prog "wasm: a Num Int test takes one method occurrence"
 
 -- A string extern called at [loc].  The byte slice is the one that can refuse
@@ -7569,7 +7630,7 @@ emitWDispLeaf prog env root loopLbl rootArity members entries other =
 -- tail call of the function [target] names (`wDispEdgeTarget`).
 emitWDispEdge : Prog -> Env -> String -> List Route -> List CExpr -> List String
 emitWDispEdge prog env target routes args =
-  flatMap (routeWitness prog env 0) routes
+  routeWitnesses prog env routes
     ++ flatMap (a => emitRefExpr prog env 0 a) args
     ++ [callFnW prog CallTailW target (listLen routes + listLen args)]
 
@@ -10377,10 +10438,14 @@ collectExprLocals (CLetGroup binds body) =
     ++ flatMap collectLgValLocals binds
     ++ collectExprLocals body
 -- a method dispatched on a projected super dictionary reads it through a local
-collectExprLocals (CMethod _ (MethodEvidence _ _ (RProj r path) _ _)) =
-  [projLocalName r path]
+collectExprLocals (CMethod _ (ev@(MethodEvidence _ _ (RProj r path) _ _))) =
+  projLocalName r path :: dictLocalNames (receiverEvidence ev :: ev.meContext)
+-- an open dictionary the site holds twice is read from a local
+collectExprLocals (CMethod _ ev) =
+  dictLocalNames (receiverEvidence ev :: ev.meContext)
+collectExprLocals (CDict _ routes) = dictLocalNames routes
 collectExprLocals (CStatic e) = collectExprLocals e
-collectExprLocals (CMethod _ _ | CLit _ | CVar _ _ | CLam _ _ | CDict _ _) = []
+collectExprLocals (CLit _ | CVar _ _ | CLam _ _) = []
 
 collectFieldLocals : CField -> List String
 collectFieldLocals (CField _ _ value) = collectExprLocals value

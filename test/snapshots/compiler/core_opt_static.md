@@ -1,8 +1,26 @@
 # META
-source_lines=154
+source_lines=182
 stages=DESUGAR,MARK
 # SOURCE
--- compiler/ir/core_opt_static.mdk — mark the immutable constant data in Core IR.
+-- compiler/ir/core_opt_static.mdk — what may be evaluated once for the whole run,
+-- and the pass that marks the constant data among it.
+--
+-- A local value may leave its function, to be evaluated once instead of once a
+-- call, only when no run of the program can tell.  That rules out an allocation
+-- with identity or state (`Ref`, an array, whatever is built of one), an
+-- effect, an expression that can trap or not end, which would then run earlier
+-- or where it never ran, and a value of a size the program text does not bound,
+-- which would live as long as the run.  An unknown call may be any of these, so
+-- nothing is judged by what it calls.  Two shapes meet the rule:
+--
+-- - a function that reads no local (`isFunctionBind`): evaluating it builds a
+--   closure without captures, and its body runs at each call as before;
+-- - constant data (`isStaticData`), which holds no call and no cell.
+--
+-- A pass that moves a binding out of its function moves functions alone.  A
+-- value stays, whatever it is: the initialisation order has no place for one a
+-- pass makes, and `markStaticData` has its constant data built once where it
+-- stands.
 --
 -- `markStaticData` wraps each maximal constant data NODE in `CStatic`.  The marker
 -- changes no meaning: every engine evaluates `CStatic e` as `e`.  It records that
@@ -29,6 +47,7 @@ import ir.core_ir.{
   CClause(..),
   CProgram(..),
   i31Bound,
+  leadingDictParams,
   unwrapStatic,
 }
 import ir.core_walk.{fieldExpr, rewriteProgramScoped}
@@ -36,6 +55,15 @@ import ir.constructor_facts.{ConstructorFacts, declaredCtorArity}
 import frontend.ast.{Lit(..), noDeclLoc}
 import list.{reverse, splitAt, takeWhile}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+
+-- Whether naming [b] runs nothing: each clause takes a parameter that is no
+-- dictionary.  A binding with none is computed where it is bound, and one of
+-- dictionaries alone at each occurrence (`occurrence_work`).
+export
+isFunctionBind : CBind -> Bool
+isFunctionBind (CBind _ clauses _ _) =
+  not (isEmpty clauses)
+    && all ((CClause pats _) => leadingDictParams pats < length pats) clauses
 
 -- Wrap every maximal constant data node of the program in `CStatic`.  A list
 -- literal with a non-constant element keeps that prefix and gives its constant
@@ -157,12 +185,14 @@ mapKids f (CRecord name fields) =
   CRecord name (map ((CField k o e) => CField k o (f e)) fields)
 mapKids _ e = e
 # DESUGAR
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CProgram" true) (mem "i31Bound" false) (mem "unwrapStatic" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CProgram" true) (mem "i31Bound" false) (mem "leadingDictParams" false) (mem "unwrapStatic" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "splitAt" false) (mem "takeWhile" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DTypeSig true "isFunctionBind" (TyFun (TyCon "CBind") (TyCon "Bool")))
+(DFunDef false "isFunctionBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "clauses"))) (EApp (EApp (EVar "all") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EBinOp "<" (EApp (EVar "leadingDictParams") (EVar "pats")) (EApp (EVar "length") (EVar "pats"))))) (EVar "clauses"))))
 (DTypeSig true "markStaticData" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "markStaticData" ((PVar "facts") (PVar "p")) (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "markNode") (EApp (EApp (EVar "StaticEnv") (EVar "facts")) (EApp (EVar "functionNames") (EVar "p"))))) (EVar "p")))
 (DData Private "StaticEnv" () ((variant "StaticEnv" (ConNamed (field "seFacts" (TyCon "ConstructorFacts")) (field "seFns" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
@@ -219,12 +249,14 @@ mapKids _ e = e
 (DFunDef false "mapKids" ((PVar "f") (PCon "CRecord" (PVar "name") (PVar "fields"))) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EVar "map") (ELam ((PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EVar "f") (EVar "e"))))) (EVar "fields"))))
 (DFunDef false "mapKids" (PWild (PVar "e")) (EVar "e"))
 # MARK
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CProgram" true) (mem "i31Bound" false) (mem "unwrapStatic" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CProgram" true) (mem "i31Bound" false) (mem "leadingDictParams" false) (mem "unwrapStatic" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "splitAt" false) (mem "takeWhile" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DTypeSig true "isFunctionBind" (TyFun (TyCon "CBind") (TyCon "Bool")))
+(DFunDef false "isFunctionBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "clauses"))) (EApp (EApp (EDictApp "all") (ELam ((PCon "CClause" (PVar "pats") PWild)) (EBinOp "<" (EApp (EVar "leadingDictParams") (EVar "pats")) (EApp (EMethodRef "length") (EVar "pats"))))) (EVar "clauses"))))
 (DTypeSig true "markStaticData" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "markStaticData" ((PVar "facts") (PVar "p")) (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "markNode") (EApp (EApp (EVar "StaticEnv") (EVar "facts")) (EApp (EVar "functionNames") (EVar "p"))))) (EVar "p")))
 (DData Private "StaticEnv" () ((variant "StaticEnv" (ConNamed (field "seFacts" (TyCon "ConstructorFacts")) (field "seFns" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())

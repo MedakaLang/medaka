@@ -5,13 +5,14 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.ast.{Decl(..), Ty(..), TyConOrigin(..), mapTyInDecl}
 import string.{contains, countOccurrences}
-import support.util.{splitNl, filterList, listLen}
+import support.path.{dirOf}
+import support.util.{splitNl, filterList, listLen, preludeModuleId}
+import tools.target_parse.{targetDesugared}
 import tools.native_props.{
-  runNativePlannedPropRequests, classifyNativeFields, desugarProps,
-  duplicateSelectedPropName, indexNativeChunks, nativePropsSettled,
-  plannedOutcomes, plannedRequests, plannedRoot, plannedSection, plannedText,
-  probeTarget, plannedRunnable, propProbePrefixes, propSection, requestIndex,
-  NativePropPlan, Indexed(..)
+  runNativePlannedPropRequests, classifyNativeFields, duplicateSelectedPropName,
+  indexNativeChunks, nativePropsSettled, plannedOutcomes, plannedRequests,
+  plannedRoot, plannedSection, plannedText, plannedRunnable, propProbePrefixes,
+  propSection, requestIndex, NativePropPlan, Indexed(..)
 }
 import tools.prop_plan.{PlanModule(..), buildPlanEnvModules, planErrorText}
 import tools.probe_backend.{ProbeBackend(..)}
@@ -297,35 +298,33 @@ test "native runtime failures retain the requested replay seed and budget" = wit
           ]
           _ => fail "expected one native runtime failure")
 
--- The probe splices this target, so the probe declares the prelude's shape too.
-coreShapedSource : String
-coreShapedSource =
+-- Only the prelude's own file goes unspliced, and its module id tells it: a file
+-- merely named `core.mdk` is spliced like any other.
+namedCoreSource : String
+namedCoreSource =
   """
-data Ordering = LT | EQ | GT
-
-interface Foldable f where
-  foldr : (a -> b -> b) -> b -> f a -> b
-
 id2 : a -> a
 id2 x = x
 
 prop "id" (xs : List Int) (a : Array Int) = id2 xs == xs && arrayLength a >= 0
 """
 
-test "a target declaring the prelude's shape runs its laws natively" = withTarget
-  (target => match writeFile target coreShapedSource
-    Err message => fail message
-    Ok _ =>
-      expectEqual
-        [("id", 3, 20, True, "")]
-        (map
-          rowOf
-          (runNativePlannedPropRequests
-            NativeProbe
-            target
-            coreShapedSource
-            (nativeModules coreShapedSource)
-            [PropRequest "id" 3 20])))
+test "a target whose file is named core.mdk runs its laws natively" = withTarget
+  (main =>
+    let target = "\{dirOf main}/core.mdk"
+    match writeFile target namedCoreSource
+      Err message => fail message
+      Ok _ =>
+        expectEqual
+          [("id", 3, 20, True, "")]
+          (map
+            rowOf
+            (runNativePlannedPropRequests
+              NativeProbe
+              target
+              namedCoreSource
+              (nativeModules namedCoreSource)
+              [PropRequest "id" 3 20])))
 
 rendered : String -> Result String String
 rendered text = renderedFor ["shape"] text
@@ -333,7 +332,6 @@ rendered text = renderedFor ["shape"] text
 renderedFor : List String -> String -> Result String String
 renderedFor names text =
   renderNativePlannedProbe
-    "/tmp/native_props_render.mdk"
     text
     (nativeModules text)
     (map (name => PropRequest name 1 1) names)
@@ -679,12 +677,11 @@ classifyOn backend chunks note request i =
 -- checked directly.  The execution path above and this renderer share the
 -- same planning and closed-graph construction.
 renderNativePlannedProbe : String ->
-  String ->
   List PlanModule ->
   List PropRequest ->
   Result String String
-renderNativePlannedProbe target tsrc modules requests =
-  let props = filterProps (desugarProps tsrc)
+renderNativePlannedProbe tsrc modules requests =
+  let props = filterProps (targetDesugared (plannedRoot modules) tsrc)
   do
     index <- requestIndex requests omEmpty
     match duplicateSelectedPropName props index omEmpty
@@ -699,9 +696,8 @@ renderNativePlannedProbe target tsrc modules requests =
             Err "native property runner: no selected property could be rendered"
           else
             let nonce = freshProbeNonce "source_check" propProbePrefixes tsrc
-            let kind = probeTarget target tsrc
             Ok
               (plannedText
-                target
+                (plannedRoot modules == preludeModuleId)
                 tsrc
-                (plannedSection nonce kind omEmpty modules env jobs))
+                (plannedSection nonce omEmpty modules env jobs))

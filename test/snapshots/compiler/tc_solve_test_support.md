@@ -120,7 +120,7 @@ evidenceWords (EvEntry _ val) = match val
 
 routeWords : Route -> List String
 routeWords RNone = []
-routeWords (RKey word a b) = word :: flatMap routeWords (a ++ b)
+routeWords (RKey _ word a b) = word :: flatMap routeWords (a ++ b)
 routeWords (RDict name) = ["dict:\{name}"]
 routeWords (RDictFwd name) = ["dictfwd:\{name}"]
 routeWords (RScalar name) = ["scalar:\{name}"]
@@ -236,7 +236,7 @@ dispositionText d =
 export
 routeText : Route -> String
 routeText RNone = "none"
-routeText (RKey w ds sups) = "key(\{w};\{routesText ds};\{routesText sups})"
+routeText (RKey _ w ds sups) = "key(\{w};\{routesText ds};\{routesText sups})"
 routeText (RDict d) = "dict(\{d})"
 routeText (RDictFwd d) = "fwd(\{d})"
 routeText (RScalar s) = "scalar(\{s})"
@@ -361,7 +361,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DFunDef false "evidenceWords" ((PCon "EvEntry" PWild (PVar "val"))) (EMatch (EVar "val") (arm (PCon "EvOne" (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvMany" (PVar "rs")) () (EApp (EApp (EVar "flatMap") (EVar "routeWords")) (EVar "rs"))) (arm (PCon "EvMethod" PWild PWild (PVar "r") (PVar "pre") (PVar "post")) () (EBinOp "++" (EApp (EVar "routeWords") (EVar "r")) (EApp (EApp (EVar "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "pre") (EVar "post"))))) (arm (PCon "EvLit" PWild (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvHead" PWild) () (EListLit))))
 (DTypeSig false "routeWords" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "routeWords" ((PCon "RNone")) (EListLit))
-(DFunDef false "routeWords" ((PCon "RKey" (PVar "word") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "word") (EApp (EApp (EVar "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "a") (EVar "b")))))
+(DFunDef false "routeWords" ((PCon "RKey" PWild (PVar "word") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "word") (EApp (EApp (EVar "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "a") (EVar "b")))))
 (DFunDef false "routeWords" ((PCon "RDict" (PVar "name"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "dict:")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DFunDef false "routeWords" ((PCon "RDictFwd" (PVar "name"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "dictfwd:")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DFunDef false "routeWords" ((PCon "RScalar" (PVar "name"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
@@ -394,7 +394,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DFunDef false "dispositionText" ((PVar "d")) (EBlock (DoLet false false (PVar "kind") (EMatch (EVar "d") (arm (PRec "Supplied" () false) () (ELit (LString "supplied"))) (arm (PRec "InheritedDefault" () false) () (ELit (LString "inherited"))))) (DoLet false false (PVar "key") (EApp (EApp (EVar "dispositionKey") (EApp (EVar "dispositionInstance") (EVar "d"))) (EApp (EVar "dispositionMethod") (EVar "d")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "disp ")) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EApp (EVar "dispositionIface") (EVar "d")) "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))))
 (DTypeSig true "routeText" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeText" ((PCon "RNone")) (ELit (LString "none")))
-(DFunDef false "routeText" ((PCon "RKey" (PVar "w") (PVar "ds") (PVar "sups"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "key(")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "ds")))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "sups")))) (ELit (LString ")"))))
+(DFunDef false "routeText" ((PCon "RKey" PWild (PVar "w") (PVar "ds") (PVar "sups"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "key(")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "ds")))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "sups")))) (ELit (LString ")"))))
 (DFunDef false "routeText" ((PCon "RDict" (PVar "d"))) (EBinOp "++" (EBinOp "++" (ELit (LString "dict(")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ")"))))
 (DFunDef false "routeText" ((PCon "RDictFwd" (PVar "d"))) (EBinOp "++" (EBinOp "++" (ELit (LString "fwd(")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ")"))))
 (DFunDef false "routeText" ((PCon "RScalar" (PVar "s"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar(")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ")"))))
@@ -473,7 +473,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DFunDef false "evidenceWords" ((PCon "EvEntry" PWild (PVar "val"))) (EMatch (EVar "val") (arm (PCon "EvOne" (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvMany" (PVar "rs")) () (EApp (EApp (EDictApp "flatMap") (EVar "routeWords")) (EVar "rs"))) (arm (PCon "EvMethod" PWild PWild (PVar "r") (PVar "pre") (PVar "post")) () (EBinOp "++" (EApp (EVar "routeWords") (EVar "r")) (EApp (EApp (EDictApp "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "pre") (EVar "post"))))) (arm (PCon "EvLit" PWild (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvHead" PWild) () (EListLit))))
 (DTypeSig false "routeWords" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "routeWords" ((PCon "RNone")) (EListLit))
-(DFunDef false "routeWords" ((PCon "RKey" (PVar "word") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "word") (EApp (EApp (EDictApp "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "a") (EVar "b")))))
+(DFunDef false "routeWords" ((PCon "RKey" PWild (PVar "word") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "word") (EApp (EApp (EDictApp "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "a") (EVar "b")))))
 (DFunDef false "routeWords" ((PCon "RDict" (PVar "name"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "dict:")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DFunDef false "routeWords" ((PCon "RDictFwd" (PVar "name"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "dictfwd:")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
 (DFunDef false "routeWords" ((PCon "RScalar" (PVar "name"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
@@ -506,7 +506,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DFunDef false "dispositionText" ((PVar "d")) (EBlock (DoLet false false (PVar "kind") (EMatch (EVar "d") (arm (PRec "Supplied" () false) () (ELit (LString "supplied"))) (arm (PRec "InheritedDefault" () false) () (ELit (LString "inherited"))))) (DoLet false false (PVar "key") (EApp (EApp (EVar "dispositionKey") (EApp (EVar "dispositionInstance") (EVar "d"))) (EApp (EVar "dispositionMethod") (EVar "d")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "disp ")) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EApp (EVar "dispositionIface") (EVar "d")) "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))))
 (DTypeSig true "routeText" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeText" ((PCon "RNone")) (ELit (LString "none")))
-(DFunDef false "routeText" ((PCon "RKey" (PVar "w") (PVar "ds") (PVar "sups"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "key(")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "ds")))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "sups")))) (ELit (LString ")"))))
+(DFunDef false "routeText" ((PCon "RKey" PWild (PVar "w") (PVar "ds") (PVar "sups"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "key(")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "ds")))) (ELit (LString ";"))) (EApp (EVar "$core.display") (EApp (EVar "routesText") (EVar "sups")))) (ELit (LString ")"))))
 (DFunDef false "routeText" ((PCon "RDict" (PVar "d"))) (EBinOp "++" (EBinOp "++" (ELit (LString "dict(")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ")"))))
 (DFunDef false "routeText" ((PCon "RDictFwd" (PVar "d"))) (EBinOp "++" (EBinOp "++" (ELit (LString "fwd(")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ")"))))
 (DFunDef false "routeText" ((PCon "RScalar" (PVar "s"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar(")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ")"))))

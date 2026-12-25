@@ -122,7 +122,7 @@ import types.tc_env.{
   tyTabKey,
   useModuleId,
 }
-import types.tc_diag.{pushTypeErrorOnce}
+import types.tc_diag.{pushTypeErrorOncePerSite}
 import types.tc_scope.{importFormRows}
 import types.tc_unify.{
   atomsEscape,
@@ -222,7 +222,6 @@ import frontend.ast.{
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono, ppTy}
 import support.ordmap.{
-  omDelete,
   omEmpty,
   omFromNames,
   omFromPairs,
@@ -236,6 +235,7 @@ import support.ordmap.{
   OrdMap,
 }
 import types.effect_domain.{Param(..)}
+import support.scc.{tarjanSCCs}
 import support.util.{
   allList,
   anyList,
@@ -248,6 +248,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
   zipL,
+  preludeModuleId,
 }
 import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
@@ -355,7 +356,7 @@ buildDeclEnvs gctx acc coreRow modRows =
       snd
         (declEnvRowAtomsChain gctx (snd a.daPolarity) mods (
           omEmpty,
-          omInsert "" omEmpty omEmpty,
+          omEmpty,
         )),
     deOwnersBefore = a.daSeeds.dsOwners,
     -- #1597: the two halves of the field-owner REACHABILITY filter.  Both are
@@ -603,10 +604,9 @@ declEnvVariantOwnerModules mid (_ :: rest) acc =
 -- was factored for, which is what these two lines LEFT.
 --
 -- Keyed by the loader MODULE ID, the same string `buildDeclEnvs` stamped the chain
--- under, so no ordinal arithmetic happens at the read.  The core pass arrives as
--- `""` — the spelling both drivers pass for it — and `buildDeclEnvs` registers that
--- key explicitly, exactly as `declEnvOrdIndex` does, so ordinal 0's empty seed is a
--- HIT rather than a miss that happens to agree.
+-- under, so no ordinal arithmetic happens at the read.  The prelude is a row like
+-- any other, so ordinal 0's empty seed is a HIT rather than a miss that happens to
+-- agree.
 --
 -- A miss yields the empty seed, and the two halves then fail in opposite
 -- DIRECTIONS.  Do not read this as one fail-CLOSED story — an earlier version of
@@ -878,14 +878,6 @@ tyConNamesInConstraint : Constraint -> List String
 tyConNamesInConstraint (Constraint { constraintHead = iname, constraintArgs = tys }) =
   iname :: flatMap tyConNamesInTy tys
 
--- Collect all elements from the HEAD of a list up to and including `target`.
--- The on-stack list is newest-first; when a back-edge to `target` is detected,
--- everything from the head down to `target` (inclusive) is on the cycle path.
-takeUntilInclusiveS : String -> List String -> List String
-takeUntilInclusiveS _ [] = []
-takeUntilInclusiveS target (x :: xs) =
-  if x == target then [x] else x :: takeUntilInclusiveS target xs
-
 -- An alias as a node of the dependency graph: its key in `aliasTableRef`, rendered.
 -- The expansion seam looks an occurrence up by the same key, so the graph has an edge
 -- exactly where expansion would step, and two modules' aliases of one name stay two.
@@ -904,86 +896,28 @@ buildAliasGraphEntry aliasSet (key, (_, rhs)) = (
     |> filterList (k => omHasKey k aliasSet),
 )
 
--- DFS over the alias dependency graph.  Detects back-edges (a node is reached
--- while it is already on the current path) → cycle.  On a back-edge to `target`,
--- marks every node on the stack from the head down to and including `target` as
--- cyclic (they are all on the same cycle path).
--- `onStackRef` keeps the path in order (for `takeUntilInclusiveS`); `onStackSetRef`
--- mirrors it as a set for the membership test.  Both are updated together.
-aliasDfsVisit : OrdMap (List String) ->
-  Ref (OrdMap Unit) ->
-  Ref (List String) ->
-  Ref (OrdMap Unit) ->
-  Ref (List String) ->
-  String ->
-  Unit
-aliasDfsVisit graph visitedRef onStackRef onStackSetRef cyclicOut name =
-  if omHasKey name !visitedRef then
-    ()
-  else if omHasKey name !onStackSetRef then
-    cyclicOut := dedup (takeUntilInclusiveS name !onStackRef ++ !cyclicOut)
-  else
-    let path = !onStackRef
-    onStackRef := name :: path
-    onStackSetRef := omInsert name () !onStackSetRef
-    aliasDfsVisitNeighbors
-      graph
-      visitedRef
-      onStackRef
-      onStackSetRef
-      cyclicOut
-      (optionOr [] (omLookup name graph))
-    onStackRef := path
-    onStackSetRef := omDelete name !onStackSetRef
-    visitedRef := omInsert name () !visitedRef
-
-aliasDfsVisitNeighbors : OrdMap (List String) ->
-  Ref (OrdMap Unit) ->
-  Ref (List String) ->
-  Ref (OrdMap Unit) ->
-  Ref (List String) ->
-  List String ->
-  Unit
-aliasDfsVisitNeighbors g vis stk stkSet cyc xs0 = go xs0
-  where
-    go [] = ()
-    go (n :: ns) =
-      aliasDfsVisit g vis stk stkSet cyc n
-      go ns
-
-aliasDfsVisitAll : OrdMap (List String) ->
-  Ref (OrdMap Unit) ->
-  Ref (List String) ->
-  Ref (OrdMap Unit) ->
-  Ref (List String) ->
-  List String ->
-  Unit
-aliasDfsVisitAll g vis stk stkSet cyc xs0 = go xs0
-  where
-    go [] = ()
-    go (k :: ks) =
-      aliasDfsVisit g vis stk stkSet cyc k
-      go ks
+-- The nodes of [graph] that lie on a cycle: the members of each strongly connected
+-- component of two or more, and each node with an edge to itself.
+cyclicNodes : OrdMap (List String) -> List String -> List String
+cyclicNodes graph nodes =
+  let onCycle group = match group
+    [n] => if contains n (optionOr [] (omLookup n graph)) then [n] else []
+    _ => group
+  flatMap onCycle (tarjanSCCs nodes graph)
 
 -- Each report is located at the alias's right-hand side, the type that refers
 -- back to it, when the reading module declares the alias; an alias another
 -- module declares is reported at the import that brings it in ([prog] is the
 -- reading module's declarations), since its right-hand side is in another file.
+--
+-- Two aliases of one name in two modules are two reports, told apart by where each
+-- is located.
 emitCyclicAliasErrors : ModuleCtx ->
   List Decl ->
   List (TabKey, (List String, Ty)) ->
-  List String ->
   Unit
-emitCyclicAliasErrors mctx prog table xs0 = go xs0
+emitCyclicAliasErrors mctx prog cyclic = each report (filterList ((key, _) => reportsAlias mctx key) cyclic)
   where
-    go [] = ()
-    go (node :: rest) =
-      each
-        report
-        (find
-          ((key, _) => aliasNode key == node && reportsAlias mctx key)
-          table)
-      go rest
     report (key, (_, rhs)) =
       let loc =
         if aliasDeclaredBy mctx.mcCells.currentModuleRef.value key then
@@ -991,9 +925,10 @@ emitCyclicAliasErrors mctx prog table xs0 = go xs0
         else do
           owner <- tabKeyModule key
           importLocFor mctx.mcGraph.declEnvsRef.value.deReach prog owner
-      pushTypeErrorOnce
-        (mctxAtIfSome loc mctx)
+      pushTypeErrorOncePerSite
+        mctx
         TRecursiveAlias
+        loc
         "type alias `\{tabKeyName key}` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
 
 -- Whether the module being checked reports a cycle through the alias keyed [key]: one of
@@ -1052,19 +987,14 @@ rejectCyclicAliases mctx prog =
   -- first entry wins a duplicate key, as `lookupAssoc` did over the list
   let graph =
     omFromPairs (reverseL (map (buildAliasGraphEntry aliasSet) table)) omEmpty
-  let visitedRef = Ref omEmpty
-  let onStackRef = Ref []
-  let onStackSetRef = Ref omEmpty
-  let cyclicOut = Ref []
-  aliasDfsVisitAll graph visitedRef onStackRef onStackSetRef cyclicOut aliasKeys
-  let cyclic = !cyclicOut
-  emitCyclicAliasErrors mctx prog table cyclic
-  if isNonEmptyL cyclic then
-    let cyclicSet = omFromNames cyclic omEmpty
-    mctx.mcCells.aliasTableRef :=
-      filterList
-        (entry => not (omHasKey (aliasNode (fst entry)) cyclicSet))
-        whole
+  match cyclicNodes graph aliasKeys
+    [] => ()
+    cyclic =>
+      let cyclicSet = omFromNames cyclic omEmpty
+      let isCyclic entry = omHasKey (aliasNode (fst entry)) cyclicSet
+      -- The table lists the later declaration first.
+      emitCyclicAliasErrors mctx prog (reverseL (filterList isCyclic table))
+      mctx.mcCells.aliasTableRef := filterList (e => not (isCyclic e)) whole
 
 -- The entries of [table] that a cycle can hold: those spelled like an alias whose
 -- right-hand side names some alias's spelling.  Few do, and the test renders no key,
@@ -2656,6 +2586,8 @@ declEnvImportIndex (m :: rest) acc
       rest
       (omInsert m.demId (flatMap useModuleId m.demDecls) acc)
 
+-- A module reaches itself and the prelude, which no module writes a `DUse` for: a
+-- closure without the prelude would drop every prelude record's vote in silence.
 declEnvReachGo : OrdMap (List String) ->
   List DeclEnvModule ->
   OrdMap (OrdMap Unit) ->
@@ -2667,16 +2599,12 @@ declEnvReachGo edges (m :: rest) acc =
     rest
     (omInsert
       m.demId
-      (declEnvImportClosure edges acc m.demId (declEnvReachSeed m.demId))
+      (declEnvImportClosure
+        edges
+        acc
+        m.demId
+        (omInsert m.demId () (omInsert preludeModuleId () omEmpty)))
       acc)
-
--- The reader's OWN module is reachable from itself, and so is the PRELUDE under both
--- spellings the drivers use for it (`"core"` here, `""` from `declEnvOrdIndex`): no
--- module writes a `DUse` for the implicit prelude, so a closure that did not seed it
--- would silently disenfranchise every prelude record.
-declEnvReachSeed : String -> OrdMap Unit
-declEnvReachSeed mid =
-  omInsert mid () (omInsert "" () (omInsert "core" () omEmpty))
 
 -- ── the per-graph derivation of `deDefiners`, built once by `buildDeclEnvs` ────────────
 --

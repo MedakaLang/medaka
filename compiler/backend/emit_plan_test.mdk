@@ -1,4 +1,5 @@
 import backend.package_identity.{IdentityPlan(..)}
+import frontend.route.{instanceRoute}
 import frontend.ast.{Loc(..)}
 import backend.impl_groups.{ImplClauseGroup}
 import backend.wasm_demand.{JsImport(..)}
@@ -815,7 +816,8 @@ test "the emit-route entries are exactly the pinned roster and each builds its p
 -- impl m for Bool = 3 (no route names the instance)
 -- Units: 3 binds + 2 impls = 5; reach keeps main, g and the m impl = 3.
 methodRef : String -> CExpr
-methodRef name = CMethod name (MethodEvidence "I" 0 (RKey "Int" [] []) [] [])
+methodRef name =
+  CMethod name (MethodEvidence "I" 0 (instanceRoute "Int" [] []) [] [])
 
 implOf : String -> String -> CExpr -> CImplEntry
 implOf method key body =
@@ -1109,7 +1111,7 @@ dictFamily headOf evensArgs = [
       (prim
         "::"
         (ref "n")
-        (mkApp (CDict "odds" [RKey "K" [] [], RDict "$dict_Num_a"]) [
+        (mkApp (CDict "odds" [instanceRoute "K" [] [], RDict "$dict_Num_a"]) [
           ref "n",
           ref "xs",
         ]))),
@@ -1123,7 +1125,7 @@ dictFamily headOf evensArgs = [
         "::"
         headOf
         (mkApp (CDict "evens" [RDict "$dict_Num_a"]) evensArgs))),
-  val "main" (mkApp (CDict "evens" [RKey "N" [] []]) [int 0, CList []]),
+  val "main" (mkApp (CDict "evens" [instanceRoute "N" [] []]) [int 0, CList []]),
 ]
 
 dictGroups : List CBind -> List (String, List String, List String)
@@ -1134,8 +1136,13 @@ dictGroups binds =
 
 test "a cons family that passes dictionaries is one dispatch group" =
   let args = [ref "n", ref "xs"]
-  let oddsAt a =
-    mkApp (CDict "odds" [RKey "K" [] [], RKey "N" [] []]) [int a, CList []]
+  let oddsAt a = mkApp (CDict "odds" [
+    instanceRoute "K" [] [],
+    instanceRoute "N" [] [],
+  ]) [
+    int a,
+    CList [],
+  ]
   expectEach [
     (
       "grouped",
@@ -1166,7 +1173,8 @@ test "a cons family that passes dictionaries is one dispatch group" =
 -- self-call, so its group is not.
 uptoImpl : String -> CImplEntry
 uptoImpl word =
-  let self = CMethod "upto" (MethodEvidence "Upto" 2 (RKey word [] []) [] [])
+  let self =
+    CMethod "upto" (MethodEvidence "Upto" 2 (instanceRoute word [] []) [] [])
   let leaf =
     prim "::" (ref "lo") (mkApp self [prim "+" (ref "lo") (int 1), ref "hi"])
   let body = CIf (prim ">" (ref "lo") (ref "hi")) (CList []) leaf

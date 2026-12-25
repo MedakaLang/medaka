@@ -108,7 +108,6 @@ noPreludeFacts = PreludeMarkFacts {
 export
 placeholderMarkSets : MarkSets
 placeholderMarkSets = MarkSets {
-  msMarkRpNames = [],
   msMarkSharedNames = [],
   msGraphShadowNames = [],
   msArgNames = [],
@@ -117,6 +116,7 @@ placeholderMarkSets = MarkSets {
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
   msNamespace = _ _ _ => None,
+  msSpellings = _ _ => [],
   msDeclared = _ => True,
 }
 
@@ -126,7 +126,7 @@ routeTag : Route -> String
 routeTag (RScalar tag) = "scalar:\{tag}"
 routeTag RNone = "none"
 routeTag (RDict d) = "dict:\{d}"
-routeTag (RKey word _ _) = "key:\{word}"
+routeTag (RKey _ word _ _) = "key:\{word}"
 routeTag _ = "other"
 
 -- A source position and a variable pattern at it, for tests that build syntax by hand.

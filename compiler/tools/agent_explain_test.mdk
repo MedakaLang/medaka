@@ -126,6 +126,7 @@ committed why = FromInstance InstanceFacts {
     implSource = WrittenImpl None,
   },
   insCandidates = None,
+  insShown = False,
   insRequires = [Premise (goal "Int") (NoEvidence why)],
   insSupers = [],
 }

@@ -137,8 +137,7 @@ freeName b x acc = if omHasKey x b then acc else x :: acc
 
 -- the given dictionary names [routes] read that [b] does not bind
 freeGivens : OrdMap Unit -> List Route -> List String
-freeGivens b routes =
-  filterList (d => not (omHasKey d b)) (flatMap givenNames routes)
+freeGivens b routes = filterList (d => not (omHasKey d b)) (givenNames routes)
 
 freeVarsFields : OrdMap Unit -> List CField -> List String -> List String
 freeVarsFields b fields acc = go fields
@@ -469,7 +468,7 @@ receiverSaturated _ _ _ _ = False
 -- supers and `requires` are its own fields in order); 0 for any other call, which
 -- no value-arity count then saturates
 receiverDictCount : CExpr -> Int
-receiverDictCount (CMethod _ (MethodEvidence _ _ (RKey _ _ sups) implRoutes methRoutes)) =
+receiverDictCount (CMethod _ (MethodEvidence _ _ (RKey _ _ _ sups) implRoutes methRoutes)) =
   if dictRoutesForwarded methRoutes && ownFields (sups ++ implRoutes) 0 "" then
     listLen methRoutes + 1
   else

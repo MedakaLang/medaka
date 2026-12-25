@@ -1,5 +1,5 @@
 # META
-source_lines=1774
+source_lines=1773
 stages=DESUGAR,MARK
 # SOURCE
 -- TRMC eligibility analysis (TRMC-DESIGN.md §"Phase 1 scope" + §"Backend portability").
@@ -141,8 +141,7 @@ freeName b x acc = if omHasKey x b then acc else x :: acc
 
 -- the given dictionary names [routes] read that [b] does not bind
 freeGivens : OrdMap Unit -> List Route -> List String
-freeGivens b routes =
-  filterList (d => not (omHasKey d b)) (flatMap givenNames routes)
+freeGivens b routes = filterList (d => not (omHasKey d b)) (givenNames routes)
 
 freeVarsFields : OrdMap Unit -> List CField -> List String -> List String
 freeVarsFields b fields acc = go fields
@@ -473,7 +472,7 @@ receiverSaturated _ _ _ _ = False
 -- supers and `requires` are its own fields in order); 0 for any other call, which
 -- no value-arity count then saturates
 receiverDictCount : CExpr -> Int
-receiverDictCount (CMethod _ (MethodEvidence _ _ (RKey _ _ sups) implRoutes methRoutes)) =
+receiverDictCount (CMethod _ (MethodEvidence _ _ (RKey _ _ _ sups) implRoutes methRoutes)) =
   if dictRoutesForwarded methRoutes && ownFields (sups ++ implRoutes) 0 "" then
     listLen methRoutes + 1
   else
@@ -1822,7 +1821,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig false "freeName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "freeName" ((PVar "b") (PVar "x") (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EVar "acc") (EBinOp "::" (EVar "x") (EVar "acc"))))
 (DTypeSig false "freeGivens" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeGivens" ((PVar "b") (PVar "routes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "b"))))) (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EVar "routes"))))
+(DFunDef false "freeGivens" ((PVar "b") (PVar "routes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "b"))))) (EApp (EVar "givenNames") (EVar "routes"))))
 (DTypeSig false "freeVarsFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "freeVarsFields" ((PVar "b") (PVar "fields") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
 (DTypeSig false "freeVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1882,7 +1881,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "receiverSaturated" ((PCon "SelfByMethod" PWild PWild (PVar "n")) (PVar "arity") (PVar "hd") (PVar "args")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "receiverDictCount") (EVar "hd")) (EVar "n"))) (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "args")) (EVar "n")) (EVar "arity"))))
 (DFunDef false "receiverSaturated" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "receiverDictCount" (TyFun (TyCon "CExpr") (TyCon "Int")))
-(DFunDef false "receiverDictCount" ((PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild PWild (PVar "sups")) (PVar "implRoutes") (PVar "methRoutes")))) (EIf (EBinOp "&&" (EApp (EVar "dictRoutesForwarded") (EVar "methRoutes")) (EApp (EApp (EApp (EVar "ownFields") (EBinOp "++" (EVar "sups") (EVar "implRoutes"))) (ELit (LInt 0))) (ELit (LString "")))) (EBinOp "+" (EApp (EVar "listLen") (EVar "methRoutes")) (ELit (LInt 1))) (ELit (LInt 0))))
+(DFunDef false "receiverDictCount" ((PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild PWild PWild (PVar "sups")) (PVar "implRoutes") (PVar "methRoutes")))) (EIf (EBinOp "&&" (EApp (EVar "dictRoutesForwarded") (EVar "methRoutes")) (EApp (EApp (EApp (EVar "ownFields") (EBinOp "++" (EVar "sups") (EVar "implRoutes"))) (ELit (LInt 0))) (ELit (LString "")))) (EBinOp "+" (EApp (EVar "listLen") (EVar "methRoutes")) (ELit (LInt 1))) (ELit (LInt 0))))
 (DFunDef false "receiverDictCount" (PWild) (ELit (LInt 0)))
 (DTypeSig false "ownFields" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "ownFields" ((PList) PWild PWild) (EVar "True"))
@@ -2181,7 +2180,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig false "freeName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "freeName" ((PVar "b") (PVar "x") (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EVar "acc") (EBinOp "::" (EVar "x") (EVar "acc"))))
 (DTypeSig false "freeGivens" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeGivens" ((PVar "b") (PVar "routes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "b"))))) (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EVar "routes"))))
+(DFunDef false "freeGivens" ((PVar "b") (PVar "routes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "b"))))) (EApp (EVar "givenNames") (EVar "routes"))))
 (DTypeSig false "freeVarsFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "freeVarsFields" ((PVar "b") (PVar "fields") (PVar "acc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "acc")) (clause ((PCons (PCon "CField" PWild PWild (PVar "ex")) (PVar "rest"))) (EApp (EApp (EApp (EVar "freeVarsOnto") (EVar "b")) (EVar "ex")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
 (DTypeSig false "freeVarsList" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2241,7 +2240,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "receiverSaturated" ((PCon "SelfByMethod" PWild PWild (PVar "n")) (PVar "arity") (PVar "hd") (PVar "args")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "receiverDictCount") (EVar "hd")) (EVar "n"))) (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "args")) (EVar "n")) (EVar "arity"))))
 (DFunDef false "receiverSaturated" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "receiverDictCount" (TyFun (TyCon "CExpr") (TyCon "Int")))
-(DFunDef false "receiverDictCount" ((PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild PWild (PVar "sups")) (PVar "implRoutes") (PVar "methRoutes")))) (EIf (EBinOp "&&" (EApp (EVar "dictRoutesForwarded") (EVar "methRoutes")) (EApp (EApp (EApp (EVar "ownFields") (EBinOp "++" (EVar "sups") (EVar "implRoutes"))) (ELit (LInt 0))) (ELit (LString "")))) (EBinOp "+" (EApp (EVar "listLen") (EVar "methRoutes")) (ELit (LInt 1))) (ELit (LInt 0))))
+(DFunDef false "receiverDictCount" ((PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild PWild PWild (PVar "sups")) (PVar "implRoutes") (PVar "methRoutes")))) (EIf (EBinOp "&&" (EApp (EVar "dictRoutesForwarded") (EVar "methRoutes")) (EApp (EApp (EApp (EVar "ownFields") (EBinOp "++" (EVar "sups") (EVar "implRoutes"))) (ELit (LInt 0))) (ELit (LString "")))) (EBinOp "+" (EApp (EVar "listLen") (EVar "methRoutes")) (ELit (LInt 1))) (ELit (LInt 0))))
 (DFunDef false "receiverDictCount" (PWild) (ELit (LInt 0)))
 (DTypeSig false "ownFields" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "ownFields" ((PList) PWild PWild) (EVar "True"))

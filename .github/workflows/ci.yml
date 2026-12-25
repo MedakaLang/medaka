@@ -1970,8 +1970,11 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      # The step has hung under `sudo` past the job's own limit (run 51818617694), and a
+      # stuck job holds the merge queue.
       - name: MCP collector privileged behavior
-        run: sudo env MEDAKA_MCP_REQUIRE_AUTHORITY=1 sh test/diff_compiler_mcp_collector.sh
+        timeout-minutes: 5
+        run: sudo timeout -k 10 240 env MEDAKA_MCP_REQUIRE_AUTHORITY=1 sh test/diff_compiler_mcp_collector.sh
 
       - name: Setup medaka (toolchain + downloaded binary)
         if: ${{ needs.detect.result != 'success' || (needs.detect.outputs.docs_only != 'true' && (needs.detect.outputs.compiler_touched == 'true' || needs.detect.outputs.soundness_corpora == 'true')) }}

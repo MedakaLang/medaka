@@ -179,11 +179,13 @@ def collector_problems(doc, jobs):
             or {k: str(v) for k, v in checkout_with.items() if k != '__line__'}
                != {'fetch-depth': '0', 'filter': 'blob:none'}):
         problems.append('compiler-soundness must begin with the pinned checkout configuration')
-    command = 'sudo env MEDAKA_MCP_REQUIRE_AUTHORITY=1 sh test/diff_compiler_mcp_collector.sh'
+    command = 'sudo timeout -k 10 240 env MEDAKA_MCP_REQUIRE_AUTHORITY=1 sh test/diff_compiler_mcp_collector.sh'
     command_steps = [s for s in steps if isinstance(s, dict) and s.get('run') == command]
     if step.get('run') != command or len(command_steps) != 1:
         problems.append('compiler-soundness must have exactly one strict MCP collector command in the named step')
-    extra = set(step) - {'name', 'run', '__line__'}
+    if str(step.get('timeout-minutes')) != '5':
+        problems.append('compiler-soundness MCP collector step must end after 5 minutes: it has hung and held the merge queue')
+    extra = set(step) - {'name', 'run', 'timeout-minutes', '__line__'}
     if extra:
         problems.append(f'compiler-soundness MCP collector step has unexpected fields: {sorted(extra)}')
     if 'continue-on-error' in job:

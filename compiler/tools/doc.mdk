@@ -62,12 +62,15 @@ import types.repr.{Scheme(..), ppScheme}
 import types.publish.{pubSchemes}
 import frontend.resolve.{internalExterns}
 import support.util.{
-  zipL, joinWith, reverseL, escStr, splitNl, lookupAssoc, startsWith, dedupBy
+  zipL, joinWith, preludeModuleId, reverseL, escStr, splitNl, lookupAssoc,
+  startsWith, dedupBy
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
 import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
-import driver.loader.{canonicalPathId, loadProgramFilesLocatedE, readSource}
+import driver.loader.{
+  canonicalPathId, loadProgramFilesLocatedE, readSource, stdlibHolds
+}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
@@ -494,14 +497,14 @@ ppIfaceMethod (IfaceMethod mname mty _ _) = "  \{mname} : \{ppTyDoc mty}"
 --
 -- The leading `Bool` is the doc-bare-externs flag (S-doc-surface-truth hole (c)): when
 -- True, an UNEXPORTED `extern` is documented anyway.  It is set for exactly one
--- module — `runtime` (`preludeOnlyModule` below) — because `export` status is
+-- module — the stdlib's `runtime` (`PrimitivePage` below) — because `export` status is
 -- MEANINGLESS there, verified first-hand rather than assumed: `stdlib/runtime.mdk`
 -- contains no `export` at all, and a selective import of one of its names is a
 -- hard error ("Module 'runtime' has no exported name 'stringLength'"), so nothing
 -- can reach those 138 externs by importing them — they are visible only because
 -- runtime.mdk IS the prelude.  Every OTHER module's `pub = False` decls are
 -- genuinely private helpers and stay undocumented, which is why this is a
--- per-module exception (keyed on the derived module name) and not a global
+-- per-module exception (keyed on which file it is) and not a global
 -- "ignore `pub`" relaxation.
 renderSig : Bool -> Decl -> List (String, Scheme) -> Option (String, String)
 renderSig _ (DTypeSig True name ty _) schemes =
@@ -628,13 +631,24 @@ dataVisAbstract : DataVis -> Bool
 dataVisAbstract VisAbstract = True
 dataVisAbstract _ = False
 
--- The one module whose unexported `extern`s are documented anyway (hole (c)).
--- Keyed on the DERIVED module name (post `baseOf`/`chopExt`, the same value
--- that becomes the page's heading and filename) — a fixture module named
--- `runtime` gets the same treatment, so the rule is testable without touching
--- `stdlib/runtime.mdk`.
-preludeOnlyModule : String -> Bool
-preludeOnlyModule moduleName = moduleName == "runtime"
+-- Which module a page documents, where that decides what the page says: the stdlib's
+-- catalog of host externs, whose unexported `extern`s are documented anyway (hole (c)),
+-- its prelude, another of its modules, or a file outside it, whatever that file's name.
+public export data PageKind =
+  | PrimitivePage
+  | PreludePage
+  | LibraryPage
+  | ProjectPage
+  deriving (Eq)
+
+pageKindOf : List String -> String -> <IO> PageKind
+pageKindOf roots filename = match last roots
+  Some stdlibDir if stdlibHolds
+    stdlibDir
+    filename => match docModuleName roots filename
+    "runtime" => PrimitivePage
+    name => if name == preludeModuleId then PreludePage else LibraryPage
+  _ => ProjectPage
 
 -- ── attribution: what kind of declaration is this? (hole (b)) ───────────────
 
@@ -1229,8 +1243,8 @@ collectHeaderLines tbl line = match lookupLineLast tbl line
 -- that type, and otherwise in the closing section's list,
 -- grouped by type.  An impl WITH prose of its own is also rendered as an
 -- entry inside the closing section, and the listings link to it.
-renderMarkdown : String -> String -> List DocEntry -> String
-renderMarkdown moduleName header entries =
+renderMarkdown : PageKind -> String -> String -> List DocEntry -> String
+renderMarkdown kind moduleName header entries =
   let titleBlock = "# " ++ moduleName ++ "\n\n"
   let headerProse = renderDocProse header
   let headerBlock = if headerProse == "" then "" else headerProse ++ "\n\n"
@@ -1238,7 +1252,7 @@ renderMarkdown moduleName header entries =
   let tbl = pageAnchors moduleName entries
   stringConcat
     (titleBlock
-      :: primitiveLayerBanner moduleName
+      :: primitiveLayerBanner kind
       :: headerBlock
       :: renderRun tbl entries main ++ [renderInstancesSection tbl entries])
 
@@ -1254,12 +1268,10 @@ renderRun tbl entries run = go False run
 
 -- The prelude-only page publishes host externs whose `<type><Op>` names sit
 -- beside the library layer's (`stringToUpper` / `string.toUpperAscii`); the page
--- says which layer it is so the two do not read as rival APIs.  Rendered from
--- the module name, so it reaches library mode and single-file `medaka doc`
--- alike.
-primitiveLayerBanner : String -> String
-primitiveLayerBanner moduleName
-  | preludeOnlyModule moduleName =
+-- says which layer it is so the two do not read as rival APIs.
+primitiveLayerBanner : PageKind -> String
+primitiveLayerBanner kind
+  | kind == PrimitivePage =
     "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `float.parse`), and reach for a name on this\n> page only when no library module covers it.\n\n"
   | otherwise = ""
 
@@ -1407,10 +1419,11 @@ export
 runDoc : String -> String -> String -> String -> List String -> <IO> String
 runDoc runtimeSrc coreSrc src filename roots =
   match computeModuleDoc runtimeSrc coreSrc src filename roots
-    ModuleDoc name header entries _ => renderMarkdown name header entries
+    ModuleDoc kind name header entries _ =>
+      renderMarkdown kind name header entries
 
 -- ── library mode (S-doc-library-mode) ───────────────────────────────────────
--- A module's full extracted doc: name (page/index title, page filename minus
+-- A module's full extracted doc: which module it is, name (page/index title, page filename minus
 -- `.md`), header (lead paragraph, from `moduleHeaderFrom`), entries, and the
 -- type names the module DECLARES — public or private, straight off the raw
 -- decls, which is the ownership evidence `rebucketLibraryImpls` reads (S2-1;
@@ -1419,11 +1432,11 @@ runDoc runtimeSrc coreSrc src filename roots =
 -- build pages; `medaka_cli.mdk`'s library-mode driver still reads it only
 -- through `mdName` + `renderModulePage`/`renderIndex`/`renderInventory`.
 public export data ModuleDoc =
-  ModuleDoc String String (List DocEntry) (List String)
+  ModuleDoc PageKind String String (List DocEntry) (List String)
 
 export
 mdName : ModuleDoc -> String
-mdName (ModuleDoc n _ _ _) = n
+mdName (ModuleDoc _ n _ _ _) = n
 
 -- Extern names the prelude-only `runtime` page omits, on top of the resolver's
 -- `internalExterns`. `isInternalExtern` drops an extern found in either list.
@@ -1505,7 +1518,8 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
   let moduleName = docModuleName roots filename
   let tbl = buildCommentTbl comments
   let header = moduleHeaderFrom (firstDeclLine rawDecls positions) tbl
-  let primitiveLayer = preludeOnlyModule moduleName
+  let kind = pageKindOf roots filename
+  let primitiveLayer = kind == PrimitivePage
   let entries =
     dropInternalExterns
       primitiveLayer
@@ -1517,6 +1531,7 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
         origins
         comments)
   ModuleDoc
+    kind
     moduleName
     header
     (insertSections (sectionsFrom tbl) entries)
@@ -1524,8 +1539,8 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
 
 export
 renderModulePage : ModuleDoc -> String
-renderModulePage (ModuleDoc name header entries _) =
-  renderMarkdown name header entries
+renderModulePage (ModuleDoc kind name header entries _) =
+  renderMarkdown kind name header entries
 
 -- ── impl rebucketing: file an impl under the TYPE's page (hole (b)) ─────────
 --
@@ -1593,12 +1608,12 @@ rebucketLibraryImpls mds =
 -- Clause 1's evidence: every (typeName, declaringModule) pair in the library,
 -- from the raw declarations — private `data`/`newtype` included.
 typeOwnersOf : ModuleDoc -> List (String, String)
-typeOwnersOf (ModuleDoc n _ _ tyNames) = map (t => (t, n)) tyNames
+typeOwnersOf (ModuleDoc _ n _ _ tyNames) = map (t => (t, n)) tyNames
 
 -- Clause 2's evidence, per module: the module's name paired with the text its
 -- own entries render, which is where a mention of the type has to show up.
 moduleMentionIndex : ModuleDoc -> (String, List String)
-moduleMentionIndex (ModuleDoc n _ es _) = (n, map entrySigOf es)
+moduleMentionIndex (ModuleDoc _ n _ es _) = (n, map entrySigOf es)
 
 entrySigOf : DocEntry -> String
 entrySigOf (DocEntry _ sig _ _ _ _) = sig
@@ -1660,7 +1675,7 @@ movedFrom : List (String, String) ->
   List (String, List String) ->
   ModuleDoc ->
   List (String, DocEntry)
-movedFrom owners mentions (ModuleDoc here _ es _) =
+movedFrom owners mentions (ModuleDoc _ here _ es _) =
   concatMapDoc (movedEntry owners mentions here) es
 
 movedEntry : List (String, String) ->
@@ -1680,10 +1695,10 @@ rebucketOne : List (String, String) ->
   List (String, DocEntry) ->
   ModuleDoc ->
   ModuleDoc
-rebucketOne owners mentions moved (ModuleDoc here header es tyNames) =
+rebucketOne owners mentions moved (ModuleDoc kind here header es tyNames) =
   let kept = filter (e => isNoneDoc (entryTarget owners mentions here e)) es
   let incoming = concatMapDoc (takeForModule here) moved
-  ModuleDoc here header (kept ++ incoming) tyNames
+  ModuleDoc kind here header (kept ++ incoming) tyNames
 
 takeForModule : String -> (String, DocEntry) -> List DocEntry
 takeForModule here (m, e) = if m == here then [e] else []
@@ -1799,14 +1814,14 @@ renderInventory mds =
   "[\n\{joinWith ",\n" (map render (concatMapDoc inventoryEntriesFor mds))}\n]\n"
 
 inventoryEntriesFor : ModuleDoc -> List Json
-inventoryEntriesFor (ModuleDoc moduleName _ entries _) =
+inventoryEntriesFor (ModuleDoc kind moduleName _ entries _) =
   let tbl = pageAnchors moduleName entries
   let exported =
     S.fromList
       (concatMapDoc
         exportedNames
         (filter (e => not (isSection e) && not (isImpl e)) entries))
-  let held = heldAliases moduleName exported
+  let held = heldAliases kind moduleName exported
   let headed = headedNames entries
   concatMapDoc
     (e =>
@@ -1971,11 +1986,13 @@ newtypeCtorRe = compileOrPanic "^newtype [^=]*= [A-Z][A-Za-z0-9_']*"
 
 -- The foreign names that stand for a module's exports, from the tables
 -- `resolve` answers unbound names with, and by the same rule: a row holds only
--- where the module does not export the foreign name itself.
-heldAliases : String -> S.Set String -> List (String, String)
-heldAliases moduleName exported =
-  let prelude = moduleName == "core" || preludeOnlyModule moduleName
-  (if prelude then preludeAliases else []) ++ exportAliases moduleName
+-- where the module does not export the foreign name itself.  `exportAliases` names the
+-- stdlib's modules, so a project's is asked for by no name.
+heldAliases : PageKind -> String -> S.Set String -> List (String, String)
+heldAliases kind moduleName exported =
+  let prelude = kind == PreludePage || kind == PrimitivePage
+  let id = if kind == ProjectPage then "" else moduleName
+  (if prelude then preludeAliases else []) ++ exportAliases id
     |> filter ((written, answer) =>
       S.has answer exported && not (S.has written exported))
 
@@ -1999,7 +2016,7 @@ renderIndex mds =
   stringConcat ("# Library Index\n\n" :: map renderIndexModule mds)
 
 renderIndexModule : ModuleDoc -> String
-renderIndexModule (ModuleDoc name header entries _) =
+renderIndexModule (ModuleDoc _ name header entries _) =
   let head = "## [`\{name}`](\{name}.md)\n\n"
   let summary = firstSentence (renderDocProse header)
   let summaryBlock = if summary == "" then "" else summary ++ "\n\n"

@@ -364,7 +364,11 @@ type a module declares, and the text says it after the goal, the prelude's left 
 rows say more than `withheld`, which shows no goal either, since an error can change what
 the compiler chose anywhere; `errorCount` and `withheldBecause` say so. A `superinterfaces`
 entry can be `not_carried`: the call does not read it, which says nothing about whether it
-holds. An impl's `range` is the interface name in its header, or in the `deriving` clause
+holds. A dictionary is often named along several paths, as where two of an impl's
+`requires` each need both on the type below. Its own `requires` and `superinterfaces` are
+in a row where it first occurs, reading `requires` before `superinterfaces`; an entry for
+the same goal after that has the impl and `shownAbove: true` without them, and the text
+says "as above". An impl's `range` is the interface name in its header, or in the `deriving` clause
 when `derived` is true, which is also where the dispatches of a derived impl's own body are;
 an impl of the prelude has a `uri` and no `range`, because the prelude is parsed without
 positions.

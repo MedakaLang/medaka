@@ -28,6 +28,7 @@ import string.{
   toChars,
   join,
   lines,
+  replaceAll,
   replaceFirst,
   startsWith,
   stripPrefix,
@@ -489,6 +490,26 @@ test "arch_boundaries: hook field count matches hooks.golden" =
 
 test "arch_boundaries: ast.mdk declares no Ref field matches ast_cells.golden" =
   pin "ast_cells.golden" ["ast_ref_fields\t\{astRefFields (loadModules ())}"]
+
+-- `frontend.route.instanceRoute` gives equal evidence one node, and a route built
+-- beside it would have no true id. So outside that module an `RKey` is a pattern
+-- that ignores the id, and `RouteId` is not named.
+buildsRoute : String -> Bool
+buildsRoute line = isCodeLine line && go (tokens line)
+  where
+    tokens text = split " " (fold (acc b => replaceAll b " " acc) text brackets)
+    brackets = ["(", ")", "[", "]", ","]
+    go ("RKey" :: "_" :: rest) = go rest
+    go (word :: rest) = elem word ["RKey", "RouteId"] || go rest
+    go [] = False
+
+test "arch_boundaries: only frontend.route builds an instance's route" =
+  let offends (m, ls) =
+    if elem m ["frontend.ast", "frontend.route"] || endsWith "_test" m then
+      []
+    else
+      map (l => "\{m}: \{trimLeft l}") (filter buildsRoute ls)
+  expectEqual [] (flatMap offends (loadModules ()))
 
 test "arch_boundaries: no types/ module outside the allowlist reaches support.hooks" =
   let g = buildGraph (loadModules ())
@@ -1772,7 +1793,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 100 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 102 (length (filter (startsWith "ModuleCells.") fields)),
       expectEqual
         []
         (symmetricDifference

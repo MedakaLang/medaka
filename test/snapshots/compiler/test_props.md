@@ -1,5 +1,5 @@
 # META
-source_lines=504
+source_lines=498
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_props.mdk — the property phase: planning a file's
@@ -10,10 +10,10 @@ stages=DESUGAR,MARK
 -- which plans with the functions here.
 
 import frontend.ast.{Decl, Loc(..)}
-import tools.target_parse.{TestTarget, targetDesugared}
+import tools.target_parse.{TestTarget}
 import types.typecheck.{TcDiag(..)}
 import tools.doctest.{Engine(..), engineName}
-import tools.native_props.{propLines, runNativePlannedPropRequests}
+import tools.native_props.{runNativePlannedPropRequests}
 import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
 import tools.probe_backend.{probeBackendOf}
 import tools.prop_plan.{
@@ -62,12 +62,6 @@ planProps target trees requests =
   let props = elaboratedRootProps trees.modules target.decls
   perfRow "prop-plan" root (_ =>
     preparePlannedPropRequests root modules requests props)
-
--- The line of each `prop "…"` declaration.  Matched by name, not by position, so two properties of one name are
--- not told apart.
-export
-propLineTests : String -> List (String, Int)
-propLineTests tsrc = propLines (targetDesugared tsrc)
 
 -- Prop phase as pure data: same single-file/multi-module split as the human
 -- path, with raw engine outcomes graded only after both engines complete.
@@ -509,10 +503,10 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetDesugared" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
-(DUse false (UseGroup ("tools" "native_props") ((mem "propLines" false) (mem "runNativePlannedPropRequests" false))))
+(DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "armResultsFor" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "probeBackendOf" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "CustomPlan" true) (mem "GenPlan" false) (mem "PlanEnv" false) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "customPlansReachable" false) (mem "planErrorText" false))))
@@ -529,8 +523,6 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "planProps" (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "planProps" ((PVar "target") (PVar "trees") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "modules") (EApp (EVar "planModules") (EVar "trees"))) (DoLet false false (PVar "props") (EApp (EApp (EVar "elaboratedRootProps") (EFieldAccess (EVar "trees") "modules")) (EFieldAccess (EVar "target") "decls"))) (DoExpr (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "prop-plan"))) (EVar "root")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "preparePlannedPropRequests") (EVar "root")) (EVar "modules")) (EVar "requests")) (EVar "props")))))))
-(DTypeSig true "propLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "propLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
 (DTypeSig true "propsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "propsReportPinned" ((PVar "options") (PVar "target") (PVar "pins") (PVar "trees") (PVar "rows")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EFieldAccess (EVar "target") "decls"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "trees") (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "program")) () (EApp (EApp (EApp (EVar "nativePropRowsOr") (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "rows") "merged")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "program")) (EFieldAccess (EVar "rows") "worker")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "nativePropRowsOr" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))
@@ -632,10 +624,10 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetDesugared" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
-(DUse false (UseGroup ("tools" "native_props") ((mem "propLines" false) (mem "runNativePlannedPropRequests" false))))
+(DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "armResultsFor" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "probeBackendOf" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "CustomPlan" true) (mem "GenPlan" false) (mem "PlanEnv" false) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "customPlansReachable" false) (mem "planErrorText" false))))
@@ -652,8 +644,6 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DData Public "HelperValidation" () ((variant "HelperValidation" (ConNamed (field "trees" (TyCon "ProgramTrees")) (field "helpers" (TyApp (TyCon "List") (TyCon "PropHelper"))) (field "rejected" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fault" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "planProps" (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "planProps" ((PVar "target") (PVar "trees") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "modules") (EApp (EVar "planModules") (EVar "trees"))) (DoLet false false (PVar "props") (EApp (EApp (EVar "elaboratedRootProps") (EFieldAccess (EVar "trees") "modules")) (EFieldAccess (EVar "target") "decls"))) (DoExpr (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "prop-plan"))) (EVar "root")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "preparePlannedPropRequests") (EVar "root")) (EVar "modules")) (EVar "requests")) (EVar "props")))))))
-(DTypeSig true "propLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "propLineTests" ((PVar "tsrc")) (EApp (EVar "propLines") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
 (DTypeSig true "propsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "propsReportPinned" ((PVar "options") (PVar "target") (PVar "pins") (PVar "trees") (PVar "rows")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EFieldAccess (EVar "target") "decls"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "trees") (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "program")) () (EApp (EApp (EApp (EVar "nativePropRowsOr") (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "rows") "merged")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "program")) (EFieldAccess (EVar "rows") "worker")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "nativePropRowsOr" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))

@@ -13,7 +13,8 @@
 import support.stage_count.{stageBump}
 import support.content_digest.{sha256Hex}
 import support.path.{
-  hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf
+  hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf,
+  joinPath
 }
 import fs.{errCode}
 import support.ordmap.{
@@ -1918,6 +1919,17 @@ moduleFileOf deps roots spelling =
     Found file _ => Some file
     _ => None
 
+-- Whether an `import` spelled [mid], the id of a module of the stdlib, reads that
+-- module in a load over the search [roots], whose last is the stdlib: a project's
+-- own file of the spelling is read before it.  No dependency has such a name.
+export
+readsStdlib : List String -> String -> <IO> Bool
+readsStdlib roots mid = match last roots
+  Some stdlibDir =>
+    map canonicalOrSelf (moduleFileOf [] roots mid)
+      == Some (canonicalOrSelf (fileOfModuleId stdlibDir mid))
+  None => False
+
 -- The spelling an `import` in a load with `deps` and the search `roots` reaches
 -- the file at `path` by: the first of its paths below a dependency's root
 -- (prefixed by the dependency's name), then below a search root, written with
@@ -2140,13 +2152,19 @@ rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 directImports : List Decl -> List ImportSpelling
 directImports [] = []
 directImports ((DUse _ path _) :: rest) =
-  let m = useModId path
-  if m == "core" then
+  if namesPrelude path then
     directImports rest
   else
-    importSpelling m path :: directImports rest
+    importSpelling (useModId path) path :: directImports rest
 directImports ((DAttrib _ d) :: rest) = directImports (d :: rest)
 directImports (_ :: rest) = directImports rest
+
+-- Whether [path] can name the prelude alone.  `import core.b` reads the module
+-- `core.b` when there is one, as every `import a.b` does.
+export
+namesPrelude : UsePath -> Bool
+namesPrelude (UseName (_ :: _ :: _)) = False
+namesPrelude path = useModId path == "core"
 
 -- The module an import may read.  `import a.b` reads the module `a.b` when
 -- there is one, and otherwise takes the name `b` from the module `a`; every
@@ -2164,6 +2182,7 @@ importSpellings : List Decl -> List (List String)
 importSpellings prog = map spelled (directImports prog)
   where
     spelled (ReadsModule m) = [m]
+    spelled (ModuleElseName whole "core") = [whole]
     spelled (ModuleElseName whole m) = [whole, m]
 
 -- One import of a module as the walk carries it, with the spelling it was
@@ -2183,6 +2202,8 @@ data ImportEdge =
     homeRoot : String,
   }
   | EdgeMissing String String ImportTarget
+  -- an `import core.b` that names `b` of the prelude, which no load visits
+  | EdgeToPrelude
 
 -- The import edges of a module's decls, in import order, each resolved once
 -- from [ctx], the context of the module's own root [ownRoot].
@@ -2198,6 +2219,7 @@ importEdges scope graph roots ownRoot ctx prog = map edgeOf (directImports prog)
     edgeOf (ReadsModule m) = edgeTo False m (resolveImport ctx m)
     edgeOf (ModuleElseName whole m) = match resolveImport ctx whole
       target@(Found _ _) => edgeTo True whole target
+      _ if m == "core" => EdgeToPrelude
       _ => edgeTo False m (resolveImport ctx m)
     edgeTo nested m (Found file found) =
       let (id, homeRoot) = mintImported scope file found
@@ -2223,13 +2245,13 @@ rewriteDecls edges prog =
 importKeyChanged : ImportEdge -> Bool
 importKeyChanged (EdgeTo { written, nested, id }) =
   nested || moduleKey id /= written
-importKeyChanged (EdgeMissing _ _ _) = False
+importKeyChanged (EdgeMissing _ _ _ | EdgeToPrelude) = False
 
 rewriteImports : List ImportEdge -> List Decl -> List Decl
 rewriteImports [] prog = prog
 rewriteImports _ [] = []
 rewriteImports (edges@(e :: rest)) (d :: ds) = match bareDecl d
-  DUse exported path loc if useModId path /= "core" =>
+  DUse exported path loc if not (namesPrelude path) =>
     DUse exported (rewrittenPath e path) loc :: rewriteImports rest ds
   _ => d :: rewriteImports edges ds
 
@@ -2238,7 +2260,7 @@ rewrittenPath (EdgeTo { nested = True, id }) _ = UseName [moduleKey id]
 rewrittenPath (EdgeTo { written, id }) path =
   let key = moduleKey id
   if key == written then path else rewriteUsePath key path
-rewrittenPath (EdgeMissing _ _ _) path = path
+rewrittenPath (EdgeMissing _ _ _ | EdgeToPrelude) path = path
 
 -- [prog] with each import naming the key [keyOf] answers for the module it reads, by
 -- the rules `importEdges` and `rewriteDecls` apply in a load: `import a.b` reads the
@@ -2250,7 +2272,7 @@ rekeyImports keyOf prog = map rekeyed prog
   where
     rekeyed (DUse exported path loc) =
       let m = useModId path
-      if m == "core" then
+      if namesPrelude path then
         DUse exported path loc
       else
         DUse exported (rekeyedPath (importSpelling m path) path) loc
@@ -2538,6 +2560,13 @@ stdlibHolds : String -> String -> <IO> Bool
 stdlibHolds stdlibRoot file =
   underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file)
 
+-- Is [file] the prelude of the stdlib at [stdlibRoot]?  A load answers by the id
+-- it mints; this is for a file read without one.
+export
+isPreludeFile : String -> String -> <IO> Bool
+isPreludeFile stdlibRoot file =
+  canonicalOrSelf file == canonicalOrSelf (joinPath stdlibRoot "core.mdk")
+
 -- `stdlibOwnership` of the one file [file], checked under the module id [mid]
 -- with no graph loaded.
 export
@@ -2777,7 +2806,7 @@ testImportViolation importer (EdgeTo { written, file }) =
         "import `\{written}` in \{importer}: `\{written}` is a test module; only `*_test.mdk` files may import one. Move the shared code out of the test file."
         importer
         (importSiteOf importer written))
-testImportViolation _ (EdgeMissing _ _ _) = None
+testImportViolation _ (EdgeMissing _ _ _ | EdgeToPrelude) = None
 
 isTestFile : String -> <IO> Bool
 isTestFile path = endsWith testFileSuffix (canonicalOrSelf path)
@@ -3295,6 +3324,7 @@ visitModChecked : ModuleParser ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
 visitModChecked _ _ _ graph roots _ _ _ importer (EdgeMissing written root target) =
   Err (missingImport graph roots importer written root target)
+visitModChecked _ _ _ _ _ _ visited acc _ EdgeToPrelude = Ok (visited, acc)
 visitModChecked parseFn read scope graph roots stack visited acc importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
   let key = moduleKey id
   if elem id visited then

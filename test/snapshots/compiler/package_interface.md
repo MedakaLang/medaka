@@ -1,5 +1,5 @@
 # META
-source_lines=477
+source_lines=493
 stages=DESUGAR,MARK
 # SOURCE
 -- A package's facts as one value with one digest that survives the process
@@ -8,6 +8,10 @@ stages=DESUGAR,MARK
 -- identity travels through its own codec as one quoted atom, so its integrity
 -- check and ABI gate stay where they are.
 
+import frontend.route.{
+  instanceRoute, routesWritten, writtenNumber, noteWritten, routesRead,
+  readBack, noteRead
+}
 import backend.package_identity.{PackageIdentity(..), packageFileMark}
 import backend.package_identity_sexp.{
   encodePackageIdentity, decodeEmbeddedIdentity, renderPackageIdentityError,
@@ -145,19 +149,23 @@ addrNode : Addr -> SExp
 addrNode AGlobal = SAtom "global"
 addrNode (ALocal frame slot) = SList [SAtom "local", int frame, int slot]
 
+-- Each route is a text of its own (`route.RoutesWritten`): a dictionary with parts it
+-- has already spelled is `same` and that node's number.
 routeNode : Route -> SExp
-routeNode RNone = SAtom "none"
-routeNode (RKey word reqs sups) = SList [
-  SAtom "key",
-  SAtom word,
-  SList (map routeNode reqs),
-  SList (map routeNode sups),
-]
-routeNode (RDict d) = SList [SAtom "given", SAtom d]
-routeNode (RDictFwd d) = SList [SAtom "forward", SAtom d]
-routeNode (RScalar t) = SList [SAtom "scalar", SAtom t]
-routeNode (RProj r path) =
-  SList [SAtom "proj", routeNode r, SList (map int path)]
+routeNode route0 = go route0
+  where
+    written = routesWritten ()
+    go RNone = SAtom "none"
+    go (route@(RKey _ word reqs sups)) = match writtenNumber written route
+      Some number => SList [SAtom "same", int number]
+      None =>
+        let parts = [SList (map go reqs), SList (map go sups)]
+        noteWritten written route
+        SList (SAtom "key" :: SAtom word :: parts)
+    go (RDict d) = SList [SAtom "given", SAtom d]
+    go (RDictFwd d) = SList [SAtom "forward", SAtom d]
+    go (RScalar t) = SList [SAtom "scalar", SAtom t]
+    go (RProj r path) = SList [SAtom "proj", go r, SList (map int path)]
 
 -- The hash of the rendered body: equal digests mean equal interfaces,
 -- whichever process rendered them.
@@ -315,19 +323,27 @@ readAddr (SList [SAtom "local", frame, slot]) = do
 readAddr _ = shapeErr "invalid unfolding row"
 
 readRoute : SExp -> Result String Route
-readRoute (SAtom "none") = Ok RNone
-readRoute (SList [SAtom "key", SAtom word, reqs, sups]) = do
-  rs <- readList readRoute reqs
-  ss <- readList readRoute sups
-  Ok (RKey word rs ss)
-readRoute (SList [SAtom "given", SAtom d]) = Ok (RDict d)
-readRoute (SList [SAtom "forward", SAtom d]) = Ok (RDictFwd d)
-readRoute (SList [SAtom "scalar", SAtom t]) = Ok (RScalar t)
-readRoute (SList [SAtom "proj", r, path]) = do
-  root <- readRoute r
-  steps <- readList (n => sexpErr (atomInt "projection" n)) path
-  Ok (RProj root steps)
-readRoute _ = shapeErr "invalid unfolding row"
+readRoute node0 = go node0
+  where
+    read = routesRead ()
+    go (SAtom "none") = Ok RNone
+    go (SList [SAtom "key", SAtom word, reqs, sups]) = do
+      rs <- readList go reqs
+      ss <- readList go sups
+      Ok (noteRead read (instanceRoute word rs ss))
+    go (SList [SAtom "same", number]) = do
+      n <- sexpErr (atomInt "route number" number)
+      match readBack read n
+        Some route => Ok route
+        None => shapeErr "invalid unfolding row"
+    go (SList [SAtom "given", SAtom d]) = Ok (RDict d)
+    go (SList [SAtom "forward", SAtom d]) = Ok (RDictFwd d)
+    go (SList [SAtom "scalar", SAtom t]) = Ok (RScalar t)
+    go (SList [SAtom "proj", r, path]) = do
+      root <- go r
+      steps <- readList (n => sexpErr (atomInt "projection" n)) path
+      Ok (RProj root steps)
+    go _ = shapeErr "invalid unfolding row"
 
 readList : (SExp -> Result String a) -> SExp -> Result String (List a)
 readList f (SList xs) = traverse f xs
@@ -481,6 +497,7 @@ describe PackageGlobal = "a value"
 describe (PackageFunction n) = "a function of arity \{intToString n}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false) (mem "routesRead" false) (mem "readBack" false) (mem "noteRead" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" true) (mem "packageFileMark" false))))
 (DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "encodePackageIdentity" false) (mem "decodeEmbeddedIdentity" false) (mem "renderPackageIdentityError" false) (mem "hash" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true) (mem "PackageBinding" true) (mem "PackageBindingKind" true) (mem "PackageInstance" true) (mem "PackageMethod" true))))
@@ -536,12 +553,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "addrNode" ((PCon "AGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
 (DFunDef false "addrNode" ((PCon "ALocal" (PVar "frame") (PVar "slot"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "local"))) (EApp (EVar "int") (EVar "frame")) (EApp (EVar "int") (EVar "slot")))))
 (DTypeSig false "routeNode" (TyFun (TyCon "Route") (TyCon "SExp")))
-(DFunDef false "routeNode" ((PCon "RNone")) (EApp (EVar "SAtom") (ELit (LString "none"))))
-(DFunDef false "routeNode" ((PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "key"))) (EApp (EVar "SAtom") (EVar "word")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "routeNode")) (EVar "reqs"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "routeNode")) (EVar "sups"))))))
-(DFunDef false "routeNode" ((PCon "RDict" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "given"))) (EApp (EVar "SAtom") (EVar "d")))))
-(DFunDef false "routeNode" ((PCon "RDictFwd" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "forward"))) (EApp (EVar "SAtom") (EVar "d")))))
-(DFunDef false "routeNode" ((PCon "RScalar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "scalar"))) (EApp (EVar "SAtom") (EVar "t")))))
-(DFunDef false "routeNode" ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "proj"))) (EApp (EVar "routeNode") (EVar "r")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "int")) (EVar "path"))))))
+(DFunDef false "routeNode" ((PVar "route0")) (ELetGroup ((lgb "written" (clause () (EApp (EVar "routesWritten") (ELit LUnit)))) (lgb "go" (clause ((PCon "RNone")) (EApp (EVar "SAtom") (ELit (LString "none")))) (clause ((PAs "route" (PCon "RKey" PWild (PVar "word") (PVar "reqs") (PVar "sups")))) (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "written")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "same"))) (EApp (EVar "int") (EVar "number"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "parts") (EListLit (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "go")) (EVar "reqs"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "go")) (EVar "sups"))))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "written")) (EVar "route"))) (DoExpr (EApp (EVar "SList") (EBinOp "::" (EApp (EVar "SAtom") (ELit (LString "key"))) (EBinOp "::" (EApp (EVar "SAtom") (EVar "word")) (EVar "parts"))))))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "given"))) (EApp (EVar "SAtom") (EVar "d"))))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "forward"))) (EApp (EVar "SAtom") (EVar "d"))))) (clause ((PCon "RScalar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "scalar"))) (EApp (EVar "SAtom") (EVar "t"))))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "proj"))) (EApp (EVar "go") (EVar "r")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "int")) (EVar "path")))))))) (EApp (EVar "go") (EVar "route0"))))
 (DTypeSig true "interfaceDigest" (TyFun (TyCon "PackageInterface") (TyCon "String")))
 (DFunDef false "interfaceDigest" ((PVar "p")) (EApp (EVar "hash") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))))
 (DTypeSig true "encodeInterface" (TyFun (TyCon "PackageInterface") (TyCon "String")))
@@ -605,13 +617,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "readAddr" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "local"))) (PVar "frame") (PVar "slot")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "frame"))) (EVar "frame")))) (ELam ((PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "slot"))) (EVar "slot")))) (ELam ((PVar "s")) (EApp (EVar "Ok") (EApp (EApp (EVar "ALocal") (EVar "f")) (EVar "s"))))))))
 (DFunDef false "readAddr" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
 (DTypeSig false "readRoute" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Route"))))
-(DFunDef false "readRoute" ((PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "RNone")))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "key"))) (PCon "SAtom" (PVar "word")) (PVar "reqs") (PVar "sups")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "reqs"))) (ELam ((PVar "rs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "sups"))) (ELam ((PVar "ss")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "rs")) (EVar "ss"))))))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "given"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDict") (EVar "d"))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "forward"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDictFwd") (EVar "d"))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "scalar"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "RScalar") (EVar "t"))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "proj"))) (PVar "r") (PVar "path")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readRoute") (EVar "r"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (ELam ((PVar "n")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "projection"))) (EVar "n"))))) (EVar "path"))) (ELam ((PVar "steps")) (EApp (EVar "Ok") (EApp (EApp (EVar "RProj") (EVar "root")) (EVar "steps"))))))))
-(DFunDef false "readRoute" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DFunDef false "readRoute" ((PVar "node0")) (ELetGroup ((lgb "read" (clause () (EApp (EVar "routesRead") (ELit LUnit)))) (lgb "go" (clause ((PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "RNone"))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "key"))) (PCon "SAtom" (PVar "word")) (PVar "reqs") (PVar "sups")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "go")) (EVar "reqs"))) (ELam ((PVar "rs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "go")) (EVar "sups"))) (ELam ((PVar "ss")) (EApp (EVar "Ok") (EApp (EApp (EVar "noteRead") (EVar "read")) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "word")) (EVar "rs")) (EVar "ss"))))))))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "same"))) (PVar "number")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "route number"))) (EVar "number")))) (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "readBack") (EVar "read")) (EVar "n")) (arm (PCon "Some" (PVar "route")) () (EApp (EVar "Ok") (EVar "route"))) (arm (PCon "None") () (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row")))))))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "given"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDict") (EVar "d")))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "forward"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDictFwd") (EVar "d")))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "scalar"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "RScalar") (EVar "t")))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "proj"))) (PVar "r") (PVar "path")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "r"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (ELam ((PVar "n")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "projection"))) (EVar "n"))))) (EVar "path"))) (ELam ((PVar "steps")) (EApp (EVar "Ok") (EApp (EApp (EVar "RProj") (EVar "root")) (EVar "steps")))))))) (clause (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row")))))) (EApp (EVar "go") (EVar "node0"))))
 (DTypeSig false "readList" (TyFun (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "readList" ((PVar "f") (PCon "SList" (PVar "xs"))) (EApp (EApp (EVar "traverse") (EVar "f")) (EVar "xs")))
 (DFunDef false "readList" (PWild PWild) (EApp (EVar "shapeErr") (ELit (LString "expected a list of rows"))))
@@ -643,6 +649,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "describe" ((PCon "PackageFunction" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a function of arity ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false) (mem "routesRead" false) (mem "readBack" false) (mem "noteRead" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" true) (mem "packageFileMark" false))))
 (DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "encodePackageIdentity" false) (mem "decodeEmbeddedIdentity" false) (mem "renderPackageIdentityError" false) (mem "hash" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true) (mem "PackageBinding" true) (mem "PackageBindingKind" true) (mem "PackageInstance" true) (mem "PackageMethod" true))))
@@ -698,12 +705,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "addrNode" ((PCon "AGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
 (DFunDef false "addrNode" ((PCon "ALocal" (PVar "frame") (PVar "slot"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "local"))) (EApp (EVar "int") (EVar "frame")) (EApp (EVar "int") (EVar "slot")))))
 (DTypeSig false "routeNode" (TyFun (TyCon "Route") (TyCon "SExp")))
-(DFunDef false "routeNode" ((PCon "RNone")) (EApp (EVar "SAtom") (ELit (LString "none"))))
-(DFunDef false "routeNode" ((PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "key"))) (EApp (EVar "SAtom") (EVar "word")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "routeNode")) (EVar "reqs"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "routeNode")) (EVar "sups"))))))
-(DFunDef false "routeNode" ((PCon "RDict" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "given"))) (EApp (EVar "SAtom") (EVar "d")))))
-(DFunDef false "routeNode" ((PCon "RDictFwd" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "forward"))) (EApp (EVar "SAtom") (EVar "d")))))
-(DFunDef false "routeNode" ((PCon "RScalar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "scalar"))) (EApp (EVar "SAtom") (EVar "t")))))
-(DFunDef false "routeNode" ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "proj"))) (EApp (EVar "routeNode") (EVar "r")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "int")) (EVar "path"))))))
+(DFunDef false "routeNode" ((PVar "route0")) (ELetGroup ((lgb "written" (clause () (EApp (EVar "routesWritten") (ELit LUnit)))) (lgb "go" (clause ((PCon "RNone")) (EApp (EVar "SAtom") (ELit (LString "none")))) (clause ((PAs "route" (PCon "RKey" PWild (PVar "word") (PVar "reqs") (PVar "sups")))) (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "written")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "same"))) (EApp (EVar "int") (EVar "number"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "parts") (EListLit (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "go")) (EVar "reqs"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "go")) (EVar "sups"))))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "written")) (EVar "route"))) (DoExpr (EApp (EVar "SList") (EBinOp "::" (EApp (EVar "SAtom") (ELit (LString "key"))) (EBinOp "::" (EApp (EVar "SAtom") (EVar "word")) (EVar "parts"))))))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "given"))) (EApp (EVar "SAtom") (EVar "d"))))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "forward"))) (EApp (EVar "SAtom") (EVar "d"))))) (clause ((PCon "RScalar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "scalar"))) (EApp (EVar "SAtom") (EVar "t"))))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "proj"))) (EApp (EVar "go") (EVar "r")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "int")) (EVar "path")))))))) (EApp (EVar "go") (EVar "route0"))))
 (DTypeSig true "interfaceDigest" (TyFun (TyCon "PackageInterface") (TyCon "String")))
 (DFunDef false "interfaceDigest" ((PVar "p")) (EApp (EMethodRef "hash") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))))
 (DTypeSig true "encodeInterface" (TyFun (TyCon "PackageInterface") (TyCon "String")))
@@ -767,13 +769,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "readAddr" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "local"))) (PVar "frame") (PVar "slot")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "frame"))) (EVar "frame")))) (ELam ((PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "slot"))) (EVar "slot")))) (ELam ((PVar "s")) (EApp (EVar "Ok") (EApp (EApp (EVar "ALocal") (EVar "f")) (EVar "s"))))))))
 (DFunDef false "readAddr" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
 (DTypeSig false "readRoute" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Route"))))
-(DFunDef false "readRoute" ((PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "RNone")))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "key"))) (PCon "SAtom" (PVar "word")) (PVar "reqs") (PVar "sups")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "reqs"))) (ELam ((PVar "rs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "sups"))) (ELam ((PVar "ss")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "rs")) (EVar "ss"))))))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "given"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDict") (EVar "d"))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "forward"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDictFwd") (EVar "d"))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "scalar"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "RScalar") (EVar "t"))))
-(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "proj"))) (PVar "r") (PVar "path")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readRoute") (EVar "r"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (ELam ((PVar "n")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "projection"))) (EVar "n"))))) (EVar "path"))) (ELam ((PVar "steps")) (EApp (EVar "Ok") (EApp (EApp (EVar "RProj") (EVar "root")) (EVar "steps"))))))))
-(DFunDef false "readRoute" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DFunDef false "readRoute" ((PVar "node0")) (ELetGroup ((lgb "read" (clause () (EApp (EVar "routesRead") (ELit LUnit)))) (lgb "go" (clause ((PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "RNone"))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "key"))) (PCon "SAtom" (PVar "word")) (PVar "reqs") (PVar "sups")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "go")) (EVar "reqs"))) (ELam ((PVar "rs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "go")) (EVar "sups"))) (ELam ((PVar "ss")) (EApp (EVar "Ok") (EApp (EApp (EVar "noteRead") (EVar "read")) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "word")) (EVar "rs")) (EVar "ss"))))))))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "same"))) (PVar "number")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "route number"))) (EVar "number")))) (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "readBack") (EVar "read")) (EVar "n")) (arm (PCon "Some" (PVar "route")) () (EApp (EVar "Ok") (EVar "route"))) (arm (PCon "None") () (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row")))))))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "given"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDict") (EVar "d")))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "forward"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDictFwd") (EVar "d")))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "scalar"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "RScalar") (EVar "t")))) (clause ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "proj"))) (PVar "r") (PVar "path")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "r"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (ELam ((PVar "n")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "projection"))) (EVar "n"))))) (EVar "path"))) (ELam ((PVar "steps")) (EApp (EVar "Ok") (EApp (EApp (EVar "RProj") (EVar "root")) (EVar "steps")))))))) (clause (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row")))))) (EApp (EVar "go") (EVar "node0"))))
 (DTypeSig false "readList" (TyFun (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "readList" ((PVar "f") (PCon "SList" (PVar "xs"))) (EApp (EApp (EMethodRef "traverse") (EVar "f")) (EVar "xs")))
 (DFunDef false "readList" (PWild PWild) (EApp (EVar "shapeErr") (ELit (LString "expected a list of rows"))))

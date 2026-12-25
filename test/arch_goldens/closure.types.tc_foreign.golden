@@ -2,6 +2,7 @@ frontend.ast
 frontend.ast_walk
 frontend.exhaust
 frontend.import_qualifier
+frontend.route
 frontend.visibility
 support.char
 support.diag_codes

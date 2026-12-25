@@ -77,6 +77,7 @@ internalTrustedRoots : Bool -> List String -> String -> <IO> List String
 isGitLine : DepLine -> Bool
 isImportSegment : String -> Bool
 isKeyFaultAt : DepLine -> PackageError -> Bool
+isPreludeFile : String -> String -> <IO> Bool
 isRefused : OwnKey -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
@@ -136,6 +137,7 @@ nameStep : DepLine -> Unnamed -> String -> String
 namelessFault : String -> Option LoadError
 namesDependency : List String -> List String -> Bool
 namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
+namesPrelude : UsePath -> Bool
 nestedImportNote : List String -> String -> List Decl -> <IO> String
 noImportNotes : ImportNotes
 noLoadRecords : LoadRecords
@@ -197,6 +199,7 @@ readTargetE : String -> <FileRead> Result (Option String) String
 readVerbTarget : String -> String -> <FileRead> Result String String
 readsFile : List (String, String) -> List String -> String -> String -> <IO> Bool
 readsOther : List (String, String) -> List String -> String -> <IO> String
+readsStdlib : List String -> String -> <IO> Bool
 rekeyImports : (String -> <IO> Option String) -> List Decl -> <IO> List Decl
 relUnderRoots : List String -> String -> String
 renameEither : DepLine -> DepLine -> String

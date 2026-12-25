@@ -13,15 +13,27 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
 import types.tc_elab.{grantWholeDomain}
-import types.program_facts.{emptyFacts}
+import types.program_facts.{ProgramFacts, emptyFacts}
+import ir.core_opt_unfold_test.{elaboratedWith}
+import frontend.ast.{Decl}
 import ir.core_ir_lower.{ctorFieldTypeNames, lowerProgramEmitWith}
 
 -- the emitted LLVM IR of `src`, as the prelude-free entry would print it
 export
 llOf : String -> String
 llOf src =
-  let decls = annotateProgram (grantWholeDomain (desugar (parse src)))
-  let cp = lowerProgramEmitWith emptyFacts decls
+  llFrom emptyFacts (annotateProgram (grantWholeDomain (desugar (parse src))))
+
+-- the emitted LLVM IR of `src` with its dictionaries, over an empty prelude
+export
+llWithEvidence : String -> String
+llWithEvidence src =
+  let (decls, facts) = elaboratedWith "" "sample" src
+  llFrom facts decls
+
+llFrom : ProgramFacts -> List Decl -> String
+llFrom facts decls =
+  let cp = lowerProgramEmitWith facts decls
   let input =
     makeEmitInput
       RawUnchecked

@@ -20,7 +20,7 @@
 
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocated}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{openWalk, resolveGraph}
 import eval.eval.{evalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
@@ -50,7 +50,7 @@ run runtimeP coreP entry roots = match readFile runtimeP
         runElab
           (loadedInputs coreP entry roots mods)
           (desugar (parseLocated rsrc))
-          (desugar (parseLocated csrc))
+          (desugarPrelude (parseLocated csrc))
           (map desugarPair mods)
 
 runElab : DriveInputs ->

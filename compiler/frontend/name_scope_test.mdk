@@ -7,7 +7,7 @@
 -- classes of its decision table, section 3.
 
 import test.{expectEach, expectEqual, expectNone}
-import list.{take}
+import list.{sort, take}
 import frontend.ast.{
   Decl(..),
   Expr(..),
@@ -30,6 +30,7 @@ import frontend.name_scope.{
   NameScope,
   PreludeNames,
   ambiguousSpaceImporters,
+  spellingsIn,
   bareBinding,
   bindingImporters,
   declaredNames,
@@ -1185,6 +1186,39 @@ main = 0
         (map ((ns, n) => ambiguousSpaceImporters swapped ns n) spaceSpellings),
     ),
     ("no collision", expectEqual [] (collisionRows first)),
+  ]
+
+test "one import that brings two constructors of a spelling is ambiguous between their modules" =
+  let scope =
+    scopeOf
+      [
+        ("a", "public export data T = X | Y\n"),
+        ("b", "public export data U = X | Z\n"),
+        ("hub", "export import a.*\nexport import b.*\n"),
+      ]
+      """
+import hub.{T(..), U(..)}
+import b as B
+main = 0
+"""
+  expectEach [
+    (
+      "the contested one",
+      expectEqual (Some ["a", "b"]) (ambiguousSpaceImporters scope NsCtor "X"),
+    ),
+    (
+      "one a single type has",
+      expectNone (ambiguousSpaceImporters scope NsCtor "Y"),
+    ),
+    (
+      "every spelling the scope binds is listed, a contested one included",
+      expectEqual
+        ["B.X", "B.Z", "X", "Y", "Z"]
+        (sort
+          (filter
+            (n => elem n ["B.X", "B.Z", "X", "Y", "Z", "B.Y", "U"])
+            (spellingsIn scope NsCtor))),
+    ),
   ]
 
 test "one declaration reached by two paths is one binding in every namespace" =

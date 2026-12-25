@@ -44,7 +44,7 @@ import frontend.ast.{externDecls, Decl}
 import ir.core_ir.{CProgram}
 import frontend.parser.{parse, parseWithPositions}
 import tools.lint.{lintProgram, allRules, emptyStdlibIndex}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import frontend.marker.{markWithPrelude}
 import types.typecheck.{
@@ -126,7 +126,7 @@ runStaged on targetPath rsrc csrc tsrc =
   let rRaw = parse rsrc
   let cRaw = parse csrc
   let rDecls = desugar rRaw
-  let cDecls = desugar cRaw
+  let cDecls = desugarPrelude cRaw
   let tPP1 = now ()
   emitPhaseAO
     on

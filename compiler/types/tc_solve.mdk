@@ -19,6 +19,7 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import frontend.route.{instanceRoute}
 import types.tc_types.{
   methodPredicateSlotsFor,
   Provenance(..),
@@ -105,6 +106,7 @@ import types.tc_mono.{
 import types.tc_state.{
   currentScopeStore,
   moduleWindow,
+  wMark,
 }
 import types.tc_env.{
   anyArgMentions,
@@ -131,6 +133,9 @@ import types.tc_unify.{
   instantiateMethodTracked,
   monoUnboundVarLevels,
   predicateSlotArgs,
+  resolveShapedJoins,
+  settleFieldReads,
+  settleReadyReads,
   unify,
   unifyIn,
 }
@@ -883,7 +888,7 @@ exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
     [],
   )
   (Solved (InstanceEvidence _ args prerequisites _), Some row) => (
-    RKey
+    instanceRoute
       (rowRouteKey row)
       []
       (selectedCallSupers sx name (Some row) encl scope args),
@@ -924,7 +929,7 @@ methodReturnEvidenceRoute sx encl scope prerequisite =
 
 export
 numericReturnRoute : Route -> List Route -> Route
-numericReturnRoute (RKey key _ sups) routes = RKey key routes sups
+numericReturnRoute (RKey _ key _ sups) routes = instanceRoute key routes sups
 numericReturnRoute route _ = route
 
 methodPredicateTemplateArgs : List (Option Mono) -> Option (List Mono)
@@ -1452,6 +1457,76 @@ determineByUniqueInstance mctx rigidIds obls =
     mctx
     HeldVars { hvConstant = rigidIds, hvRigid = rigidIds }
     obls
+
+-- The field reads still held where a boundary closes, whose receiver can be a type only
+-- the instance of a goal gives: in `rows[0].name` it is the element `Index` determines.
+-- Improvement and determination run over the boundary's own [goals], as they will once
+-- more after it; a branch they give a type decides the join it is an alternative of, and
+-- each read they give a receiver is resolved, which can pose the goals another read waits
+-- for.  A read they leave without one stays held.
+export
+settleDeterminedReads : DynCtx ->
+  (Unit -> OrdMap Unit) ->
+  (Unit -> OrdMap Unit) ->
+  (Unit -> List UObligation) ->
+  Unit
+settleDeterminedReads dyn sigIds unownedIds goals = go ()
+  where
+    mctx = dyn.dcModule
+    -- What is still held: its count falls in every round but the last.
+    held _ =
+      listLen mctx.mcCells.fieldReadsHeld.value
+        + listLen mctx.mcCells.pendingJoinsRef.value
+    go _ =
+      settleFieldReads mctx False
+      if isNonEmptyL mctx.mcCells.fieldReadsHeld.value then
+        let before = held ()
+        let window = goals ()
+        improveByUniqueImpl dyn (sigIds ()) window
+        determineSettlingReads mctx unownedIds window
+        if held () == before then
+          determineByUniqueInstance mctx (unownedIds ()) window
+        resolveShapedJoins dyn
+        settleFieldReads mctx False
+        if held () < before then go ()
+
+-- One sweep of determination over [newestFirst], the oldest goal first, each read a
+-- commit gives a receiver resolved before the next goal.  A read binds variables of
+-- other goals: those are taken next, the window is filed again, and the variables
+-- the boundary does not own are read again when it could bind one of those.  A goal a
+-- read poses is in no window yet, and could refute a later commit, so it ends the sweep.
+-- PERF: a chain of N reads (`rows[0].next[0].next`), whose every step poses the goal of
+-- the next, then takes one round of `settleDeterminedReads` in place of N, each over
+-- every goal of the boundary.
+determineSettlingReads : ModuleCtx ->
+  (Unit -> OrdMap Unit) ->
+  List UObligation ->
+  Unit
+determineSettlingReads mctx unownedIds newestFirst = go (unownedIds ()) (reverseL window.gwGoals)
+  where
+    window = goalWindowOf mctx.mcGraph newestFirst
+    posed _ = wMark mctx.mcCells.implObls + wMark mctx.mcCells.obls
+    posedAtStart = posed ()
+    go _ [] = ()
+    go unowned ((_, o) :: rest) =
+      let args = map normalize (uOblArgs mctx.mcGraph o)
+      let held = HeldVars { hvConstant = unowned, hvRigid = unowned }
+      if determineGoal mctx held window o args then
+        let reached = settleReadyReads mctx
+        let woken =
+          filterMap
+            (i => map (g => (i, g)) (IdMap.get i window.gwByIndex))
+            (dedupI (flatMap (goalsOnVar window) reached))
+        refileGoals mctx.mcGraph window reached
+        if posed () == posedAtStart then
+          go
+            (if anyList (i => omHasKey (intToString i) unowned) reached then
+              unownedIds ()
+            else
+              unowned)
+            (woken ++ rest)
+      else
+        go unowned rest
 
 -- The variables a determination binds none of, and those of them it matches as rigid.
 -- One that is held and not rigid can still take another type later, so an instance that
@@ -2312,7 +2387,7 @@ methodReturnProbeSpelling mctx row =
 
 export
 methodReturnProbeRouteKey : Route -> String
-methodReturnProbeRouteKey (RKey key _ _) = key
+methodReturnProbeRouteKey (RKey _ key _ _) = key
 methodReturnProbeRouteKey _ = ""
 
 export

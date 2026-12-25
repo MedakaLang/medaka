@@ -16,7 +16,7 @@ import frontend.ast.{SiblingPair(..)}
 import frontend.ast_codec.{declsSExp, evEntriesSExp}
 import eval.eval.{evalModulesOutputFacts}
 import types.program_facts.{factsOfChecked}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
 import list.{filter, drop, take, sort, indexed, zip}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omKeys, omLookup}
@@ -254,7 +254,7 @@ liveDrive : String -> String -> String -> String -> String -> (List String, Int)
 liveDrive runtime core chainKey libText userText =
   let entryText = joinNl ["import lr_user.{u}", "entry = u"]
   let ((report, outputs), _) = keyedDrive 4641 chainKey (desugar
-    (parse runtime)) (desugar (parse core)) [
+    (parse runtime)) (desugarPrelude (parse core)) [
     ("lr_lib", libText),
     ("lr_user", userText),
     ("lr_entry", entryText),
@@ -322,7 +322,7 @@ liveGraph runtime core chainKey seed userText =
     "entry = (u, fa 1, fb 1)",
   ]
   let ((report, outputs), _) = keyedDrive seed chainKey (desugar
-    (parse runtime)) (desugar (parse core)) [
+    (parse runtime)) (desugarPrelude (parse core)) [
     ("lp_lib", openLib),
     ("lp_a", "export fa x = (x, [x])"),
     ("lp_b", "export fb x = (x, [x], 2)"),
@@ -667,7 +667,8 @@ preludePair _ = match (
   readFile "stdlib/runtime.mdk",
   readFile "stdlib/core.mdk",
 )
-  (Ok runtime, Ok core) => Some (desugar (parse runtime), desugar (parse core))
+  (Ok runtime, Ok core) =>
+    Some (desugar (parse runtime), desugarPrelude (parse core))
   _ => None
 
 -- A library with return-position methods, a module whose impl's only use of its

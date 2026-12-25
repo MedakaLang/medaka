@@ -746,7 +746,7 @@ lookupDictCallee inliner scope f count =
 -- supplies no dictionary.
 lookupEntry : Inliner -> String -> MethodEvidence -> Option Callee
 lookupEntry inliner method ev = match ev.meDispatch
-  RKey word _ _ =>
+  RKey _ word _ _ =>
     if isEmpty ev.mePrereqs
       && isEmpty
         ev.meContext then match (omLookup
@@ -1266,10 +1266,10 @@ readsDictionaries names body =
 readsDictionaryHere : List String -> CExpr -> Bool
 readsDictionaryHere names (CMethod _ ev) =
   any
-    (r => any (n => elem n names) (givenNames r))
-    (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+    (n => elem n names)
+    (givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
 readsDictionaryHere names (CDict _ routes) =
-  any (r => any (n => elem n names) (givenNames r)) routes
+  any (n => elem n names) (givenNames routes)
 readsDictionaryHere names (CVar x _) = elem x names
 readsDictionaryHere _ _ = False
 

@@ -1,4 +1,5 @@
 import frontend.ast.{Addr(..), Pat(..), Route(..), noBinderId, noDeclLoc}
+import frontend.route.{instanceRoute}
 import ir.core_ir.{
   CBind(..),
   CClause(..),
@@ -124,7 +125,7 @@ main = f 4
 """
 
 test "a local with no value parameter keeps its dictionary" =
-  let slot = RKey "core::Num|Int|" [] []
+  let slot = instanceRoute "core::Num|Int|" [] []
   let value =
     CLetGroup
       [
@@ -243,8 +244,8 @@ test "a local that recurses, is called or is read twice stays a function" =
   expectAll (map (expectUntouched "12") srcs)
 
 test "a projection of a known instance names the super it lists" =
-  let parent = RKey "Same|Int|" [] []
-  let child = RKey "Order|Int|" [] [parent]
+  let parent = instanceRoute "Same|Int|" [] []
+  let child = instanceRoute "Order|Int|" [] [parent]
   let stands d = if d == "$d" then Some child else None
   let keyOf route = flatMap closedKey (substituteRoute stands route)
   expectAll [

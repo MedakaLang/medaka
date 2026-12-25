@@ -450,7 +450,7 @@ test "a computed out-of-range fixed-width value panics on run and build, never s
 
 -- A verb that compiled the copy as the prelude itself would report an operator's
 -- missing instance, or nothing, and not the interface.
-test "a copy of the prelude with a main is refused by check, run and build, at its first interface" = withScratchDir
+test "a copy of the prelude with a main is refused by check, run and build, for the names it reuses" = withScratchDir
   (dir =>
     let entry = "\{dir}/copy.mdk"
     let written = match readFile "\{medakaRoot ()}/stdlib/core.mdk"

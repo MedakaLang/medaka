@@ -8,6 +8,7 @@ import ir.core_ir.{
   MethodEvidence(..),
   undecidedCall,
 }
+import frontend.route.{instanceRoute}
 import ir.core_opt_unfold_test.{loweredWith}
 import ir.core_walk.{bindName, foldExpr}
 import frontend.ast.{Lit(..), Route(..)}
@@ -148,7 +149,9 @@ test "a literal converted at Int or Float may be read later, at another Num not"
   let work = occurrenceWork (loweredWith "" subject)
   let literalAt key =
     CApp
-      (CMethod "fromInt" (MethodEvidence "core::Num" 1 (RKey key [] []) [] []))
+      (CMethod
+        "fromInt"
+        (MethodEvidence "core::Num" 1 (instanceRoute key [] []) [] []))
       [CLit (LInt 0)]
       undecidedCall
   expectEqual

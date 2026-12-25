@@ -1,8 +1,9 @@
 # META
-source_lines=1286
+source_lines=1289
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
+import frontend.route.{instanceRoute, foldRoutes}
 import types.capability_manifest.{CapabilityManifest}
 -- Core IR — STAGE2-DESIGN §2.1.  A serializable, backend-neutral intermediate
 -- representation lowered from the elaborated (desugared + typed + dict-routed)
@@ -166,17 +167,19 @@ public export data MethodEvidence = MethodEvidence {
   meContext : List Route,
 }
 
--- Every given dictionary name [r] reads, in order: a given's own name, the givens
+-- Every given dictionary name [routes] read, in order: a given's own name, the givens
 -- a dictionary built at the site nests in its requires and supers, the given a
--- projection reads.
+-- projection reads.  A dictionary the site holds twice is read once.
 export
-givenNames : Route -> List String
-givenNames (RDict d) = [d]
-givenNames (RDictFwd d) = [d]
-givenNames (RKey _ reqs sups) = flatMap givenNames (reqs ++ sups)
-givenNames (RProj r _) = givenNames r
-givenNames RNone = []
-givenNames (RScalar _) = []
+givenNames : List Route -> List String
+givenNames routes = reverseL (foldRoutes noteGiven [] routes)
+  where
+    noteGiven names (RDict d) = d :: names
+    noteGiven names (RDictFwd d) = d :: names
+    noteGiven names (RKey _ _ _ _) = names
+    noteGiven names (RProj _ _) = names
+    noteGiven names RNone = names
+    noteGiven names (RScalar _) = names
 
 -- [r] is answered by a dictionary that is only known at run time: a given, or a
 -- projection out of one.  Accepts any projection without checking its root;
@@ -186,14 +189,14 @@ isGivenRooted : Route -> Bool
 isGivenRooted (RDict _) = True
 isGivenRooted (RDictFwd _) = True
 isGivenRooted (RProj _ _) = True
-isGivenRooted (RKey _ _ _) = False
+isGivenRooted (RKey _ _ _ _) = False
 isGivenRooted RNone = False
 isGivenRooted (RScalar _) = False
 
 -- The canonical key of the instance [r] selects statically, if it selects one.
 export
 instanceWord : Route -> Option String
-instanceWord (RKey word _ _) = Some word
+instanceWord (RKey _ word _ _) = Some word
 instanceWord _ = None
 
 -- The dictionary of the instance an occurrence selects statically: its word, the
@@ -202,8 +205,8 @@ instanceWord _ = None
 -- instance statically is its own dispatch answer.
 export
 receiverEvidence : MethodEvidence -> Route
-receiverEvidence (MethodEvidence _ _ (RKey word _ sups) prereqs _) =
-  RKey word prereqs sups
+receiverEvidence (MethodEvidence _ _ (RKey _ word _ sups) prereqs _) =
+  instanceRoute word prereqs sups
 receiverEvidence ev = ev.meDispatch
 
 -- How an application is made, from its head's defined arity k and its n
@@ -1291,6 +1294,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" false) (mem "SymbolOrigin" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" false) (mem "Route" true) (mem "BinderId" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omKeys" false) (mem "omSize" false) (mem "omHasKey" false))))
@@ -1299,25 +1303,20 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DData Public "CExpr" () ((variant "CLit" (ConPos (TyCon "Lit"))) (variant "CVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "CApp" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallSite"))) (variant "CLam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CLetGroup" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "CExpr"))) (variant "CMatch" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")))) (variant "CDecision" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "CIf" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CBinPrim" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CUnOp" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CTuple" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CList" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CFieldAccess" (ConPos (TyCon "CExpr") (TyCon "String") (TyCon "String") (TyCon "Int"))) (variant "CRecordUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CVariantUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CArray" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRangeList" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CRangeArray" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CBlock" (ConPos (TyApp (TyCon "List") (TyCon "CStmt")))) (variant "CMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "CDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (variant "CStatic" (ConPos (TyCon "CExpr")))) ())
 (DData Public "MethodEvidence" () ((variant "MethodEvidence" (ConNamed (field "meIface" (TyCon "String")) (field "meArity" (TyCon "Int")) (field "meDispatch" (TyCon "Route")) (field "mePrereqs" (TyApp (TyCon "List") (TyCon "Route"))) (field "meContext" (TyApp (TyCon "List") (TyCon "Route")))))) ())
-(DTypeSig true "givenNames" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "givenNames" ((PCon "RDict" (PVar "d"))) (EListLit (EVar "d")))
-(DFunDef false "givenNames" ((PCon "RDictFwd" (PVar "d"))) (EListLit (EVar "d")))
-(DFunDef false "givenNames" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "givenNames" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "givenNames") (EVar "r")))
-(DFunDef false "givenNames" ((PCon "RNone")) (EListLit))
-(DFunDef false "givenNames" ((PCon "RScalar" PWild)) (EListLit))
+(DTypeSig true "givenNames" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "givenNames" ((PVar "routes")) (ELetGroup ((lgb "noteGiven" (clause ((PVar "names") (PCon "RDict" (PVar "d"))) (EBinOp "::" (EVar "d") (EVar "names"))) (clause ((PVar "names") (PCon "RDictFwd" (PVar "d"))) (EBinOp "::" (EVar "d") (EVar "names"))) (clause ((PVar "names") (PCon "RKey" PWild PWild PWild PWild)) (EVar "names")) (clause ((PVar "names") (PCon "RProj" PWild PWild)) (EVar "names")) (clause ((PVar "names") (PCon "RNone")) (EVar "names")) (clause ((PVar "names") (PCon "RScalar" PWild)) (EVar "names")))) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "foldRoutes") (EVar "noteGiven")) (EListLit)) (EVar "routes")))))
 (DTypeSig true "isGivenRooted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isGivenRooted" ((PCon "RDict" PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RDictFwd" PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RProj" PWild PWild)) (EVar "True"))
-(DFunDef false "isGivenRooted" ((PCon "RKey" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "isGivenRooted" ((PCon "RKey" PWild PWild PWild PWild)) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RNone")) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RScalar" PWild)) (EVar "False"))
 (DTypeSig true "instanceWord" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "instanceWord" ((PCon "RKey" (PVar "word") PWild PWild)) (EApp (EVar "Some") (EVar "word")))
+(DFunDef false "instanceWord" ((PCon "RKey" PWild (PVar "word") PWild PWild)) (EApp (EVar "Some") (EVar "word")))
 (DFunDef false "instanceWord" (PWild) (EVar "None"))
 (DTypeSig true "receiverEvidence" (TyFun (TyCon "MethodEvidence") (TyCon "Route")))
-(DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
+(DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
 (DFunDef false "receiverEvidence" ((PVar "ev")) (EFieldAccess (EVar "ev") "meDispatch"))
 (DData Public "CallMode" () ((variant "CallExact" (ConPos)) (variant "CallPartial" (ConPos (TyCon "Int"))) (variant "CallOver" (ConPos (TyCon "Int"))) (variant "CallDynamic" (ConPos))) ())
 (DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool") (TyCon "Loc")))) ())
@@ -1568,6 +1567,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" false) (mem "SymbolOrigin" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" false) (mem "Route" true) (mem "BinderId" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omKeys" false) (mem "omSize" false) (mem "omHasKey" false))))
@@ -1576,25 +1576,20 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DData Public "CExpr" () ((variant "CLit" (ConPos (TyCon "Lit"))) (variant "CVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "CApp" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallSite"))) (variant "CLam" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CLet" (ConPos (TyCon "Bool") (TyCon "Pat") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CLetGroup" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "CExpr"))) (variant "CMatch" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")))) (variant "CDecision" (ConPos (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree"))) (variant "CIf" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "CExpr"))) (variant "CBinPrim" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CUnOp" (ConPos (TyCon "String") (TyCon "CExpr") (TyCon "String") (TyCon "Loc"))) (variant "CTuple" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CList" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CFieldAccess" (ConPos (TyCon "CExpr") (TyCon "String") (TyCon "String") (TyCon "Int"))) (variant "CRecordUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CVariantUpdate" (ConPos (TyCon "String") (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CField")))) (variant "CArray" (ConPos (TyApp (TyCon "List") (TyCon "CExpr")))) (variant "CRangeList" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CRangeArray" (ConPos (TyCon "CExpr") (TyCon "CExpr") (TyCon "Bool"))) (variant "CBlock" (ConPos (TyApp (TyCon "List") (TyCon "CStmt")))) (variant "CMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "CDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (variant "CStatic" (ConPos (TyCon "CExpr")))) ())
 (DData Public "MethodEvidence" () ((variant "MethodEvidence" (ConNamed (field "meIface" (TyCon "String")) (field "meArity" (TyCon "Int")) (field "meDispatch" (TyCon "Route")) (field "mePrereqs" (TyApp (TyCon "List") (TyCon "Route"))) (field "meContext" (TyApp (TyCon "List") (TyCon "Route")))))) ())
-(DTypeSig true "givenNames" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "givenNames" ((PCon "RDict" (PVar "d"))) (EListLit (EVar "d")))
-(DFunDef false "givenNames" ((PCon "RDictFwd" (PVar "d"))) (EListLit (EVar "d")))
-(DFunDef false "givenNames" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "givenNames" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "givenNames") (EVar "r")))
-(DFunDef false "givenNames" ((PCon "RNone")) (EListLit))
-(DFunDef false "givenNames" ((PCon "RScalar" PWild)) (EListLit))
+(DTypeSig true "givenNames" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "givenNames" ((PVar "routes")) (ELetGroup ((lgb "noteGiven" (clause ((PVar "names") (PCon "RDict" (PVar "d"))) (EBinOp "::" (EVar "d") (EVar "names"))) (clause ((PVar "names") (PCon "RDictFwd" (PVar "d"))) (EBinOp "::" (EVar "d") (EVar "names"))) (clause ((PVar "names") (PCon "RKey" PWild PWild PWild PWild)) (EVar "names")) (clause ((PVar "names") (PCon "RProj" PWild PWild)) (EVar "names")) (clause ((PVar "names") (PCon "RNone")) (EVar "names")) (clause ((PVar "names") (PCon "RScalar" PWild)) (EVar "names")))) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "foldRoutes") (EVar "noteGiven")) (EListLit)) (EVar "routes")))))
 (DTypeSig true "isGivenRooted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isGivenRooted" ((PCon "RDict" PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RDictFwd" PWild)) (EVar "True"))
 (DFunDef false "isGivenRooted" ((PCon "RProj" PWild PWild)) (EVar "True"))
-(DFunDef false "isGivenRooted" ((PCon "RKey" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "isGivenRooted" ((PCon "RKey" PWild PWild PWild PWild)) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RNone")) (EVar "False"))
 (DFunDef false "isGivenRooted" ((PCon "RScalar" PWild)) (EVar "False"))
 (DTypeSig true "instanceWord" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "instanceWord" ((PCon "RKey" (PVar "word") PWild PWild)) (EApp (EVar "Some") (EVar "word")))
+(DFunDef false "instanceWord" ((PCon "RKey" PWild (PVar "word") PWild PWild)) (EApp (EVar "Some") (EVar "word")))
 (DFunDef false "instanceWord" (PWild) (EVar "None"))
 (DTypeSig true "receiverEvidence" (TyFun (TyCon "MethodEvidence") (TyCon "Route")))
-(DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
+(DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
 (DFunDef false "receiverEvidence" ((PVar "ev")) (EFieldAccess (EVar "ev") "meDispatch"))
 (DData Public "CallMode" () ((variant "CallExact" (ConPos)) (variant "CallPartial" (ConPos (TyCon "Int"))) (variant "CallOver" (ConPos (TyCon "Int"))) (variant "CallDynamic" (ConPos))) ())
 (DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool") (TyCon "Loc")))) ())

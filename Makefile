@@ -270,7 +270,7 @@ inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
 
 inlang-tools-mcp-lsp-tests:
-	./medaka test compiler/tools/mcp_test.mdk compiler/tools/request_id_test.mdk compiler/tools/lsp_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_actions_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/index_wire_test.mdk compiler/tools/index_maker_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/change_check_test.mdk compiler/tools/agent_rename_test.mdk compiler/tools/field_uses_test.mdk compiler/tools/lsp_harness_test.mdk
+	./medaka test compiler/tools/mcp_test.mdk compiler/tools/request_id_test.mdk compiler/tools/lsp_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/name_places_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_actions_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/index_wire_test.mdk compiler/tools/index_maker_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/change_check_test.mdk compiler/tools/agent_rename_test.mdk compiler/tools/field_uses_test.mdk compiler/tools/lsp_harness_test.mdk
 
 inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
@@ -648,8 +648,12 @@ inlang-frontend-parser-test:
 ##
 ## compiler/frontend/let_order_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the order a `where` group runs in.
+##
+## compiler/frontend/route_test.mdk is a `*_test.mdk` sibling, outside every entry's
+## import closure ([W-MODULE-BLIND]): it pins that equal evidence is one node and that
+## a reader answers each node once.
 inlang-frontend-ast-tests:
-	./medaka test compiler/frontend/ast_test.mdk compiler/frontend/ast_codec_test.mdk compiler/frontend/decl_heads_test.mdk compiler/frontend/import_qualifier_test.mdk compiler/frontend/observed_decls_test.mdk compiler/frontend/let_order_test.mdk
+	./medaka test compiler/frontend/ast_test.mdk compiler/frontend/ast_codec_test.mdk compiler/frontend/decl_heads_test.mdk compiler/frontend/import_qualifier_test.mdk compiler/frontend/observed_decls_test.mdk compiler/frontend/let_order_test.mdk compiler/frontend/route_test.mdk
 
 ## compiler/frontend/ast_walk_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it is what turns a constructor

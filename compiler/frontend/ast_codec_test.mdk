@@ -9,6 +9,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTrue, fail, labelFail
 }
 import test_process.{underRoot}
+import frontend.route.{instanceRoute}
 import frontend.ast.*
 import frontend.ast_codec.{
   declsSExp, decodeDecls, evEntriesSExp, decodeEvEntries, readDecls, decodeAll,
@@ -363,8 +364,18 @@ handSample = Sample {
   smLabel = "hand-built",
   smDecls =
     [DFunDef False "hand" [] handBody (Loc "m.mdk" 3 4 3 9) (BinderId "m" 7)],
-  smEvidence = [EvEntry (EvId "" 2) (EvOne (RProj (RDictFwd "s") [1]))],
+  smEvidence = [
+    EvEntry (EvId "core" 2) (EvOne (RProj (RDictFwd "s") [1])),
+    EvEntry (EvId "core" 8) (EvMany [sharedRoute, RProj sharedRoute [0]]),
+  ],
 }
+
+-- A dictionary with parts that two others hold.
+sharedRoute : Route
+sharedRoute =
+  let part = instanceRoute "p" [RDict "d"] []
+  let left = instanceRoute "l" [part] []
+  instanceRoute "top" [left, part] [instanceRoute "r" [] [part, left]]
 
 handBody : Expr
 handBody =
@@ -382,9 +393,9 @@ handBody =
     ERef "g" (Global ownIdent),
     ERef "p" (Global builtinIdent),
     EMethodAt "m" (Global ownIdent) (EvId "m" 4),
-    EMethodAt "n" (Global builtinIdent) (EvId "" 5),
+    EMethodAt "n" (Global builtinIdent) (EvId "core" 5),
     EDictAt "d" (Local (BinderId "m" 3)) (EvId "m" 6),
-    EDictAt "h" (Global ownIdent) (EvId "" 7),
+    EDictAt "h" (Global ownIdent) (EvId "core" 7),
     EDo False [DoAssign "x" e],
     ERecordCreate "R" (OriginModule "m") [FieldAssign "f" e],
     EVariantUpdate "V" OriginBuiltin e [FieldAssign "f" e],
@@ -560,7 +571,7 @@ floatBits : Float -> List Int
 floatBits f = toList (floatToBytes64 f)
 
 floatRow : Float -> EvEntry
-floatRow f = EvEntry (EvId "" 1) (EvLit (Some f) RNone)
+floatRow f = EvEntry (EvId "core" 1) (EvLit (Some f) RNone)
 
 floatBack : Float -> Option (List Int)
 floatBack f = match decodeEvEntries (evidenceText [floatRow f])
@@ -583,7 +594,7 @@ floatString f = "bits \{debug (floatBits f)}"
 
 test "ids and locations keep their module and span" =
   let rows = [
-    EvEntry (EvId "" 7) (EvHead "x"),
+    EvEntry (EvId "core" 7) (EvHead "x"),
     EvEntry (EvId "m" 7) (EvHead "x"),
     EvEntry (EvId "a.b" 0) (EvHead ""),
   ]
@@ -594,7 +605,7 @@ test "ids and locations keep their module and span" =
 test "strings with escapes, quotes and unicode round-trip" =
   let names =
     ["a b", "", "q\"uote", "back\\slash", "tab\tnew\nline", "naïve ✓", "(", ")"]
-  let rows = map (n => EvEntry (EvId "" 1) (EvHead n)) names
+  let rows = map (n => EvEntry (EvId "core" 1) (EvHead n)) names
   match decodeEvEntries (evidenceText rows)
     Err e => fail (debug e)
     Ok back => expectEqual (dumpEvidence rows) (dumpEvidence back)
@@ -757,7 +768,7 @@ dumpKindAnn (KindArrow a0 a1) =
 
 dumpRoute : Route -> SExp
 dumpRoute RNone = SList [SAtom "ctor:Route.RNone"]
-dumpRoute (RKey a0 a1 a2) = SList [
+dumpRoute (RKey _ a0 a1 a2) = SList [
   SAtom "ctor:Route.RKey",
   dumpString a0,
   dumpList dumpRoute a1,

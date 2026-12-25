@@ -76,7 +76,6 @@ import frontend.ast.{
   qualifiedLocal,
   TabKey(..),
   lookupTab,
-  programIsCore,
 }
 import types.repr.{
   Tyvar(..),
@@ -163,10 +162,7 @@ import types.publish.{
   tcLoc,
   TcReport(..),
   PartialAnalysis,
-  EntryTables(..),
-  noEntryTables,
   partialAnalysis,
-  freezePub,
   freezeRows,
   freezeModDiags,
   graphReportWithOutcome,
@@ -241,6 +237,7 @@ import support.util.{
   isNonEmptyL,
   dedup,
   lenKey,
+  preludeModuleId,
   sortUniqS,
 }
 -- Stage A-2 unit A-2.2 (#1111): the head-tycon projections below return a key
@@ -352,7 +349,6 @@ import types.tc_env.{
   ordOfIndex,
   publicDataDecls,
 }
-import types.tc_diag.{typeScopeIn}
 import types.tc_diag_text.{
   prependConflict,
   prependIncomparable,
@@ -434,9 +430,8 @@ import types.tc_module.{
   checkGraphFinish,
   checkModuleFull,
   checkModuleFullDiags,
-  elabModuleStamp,
   externSchemesGo,
-  seedRows,
+  captureEntryTables,
   settleClosedBody,
 }
 import types.tc_stamp.{
@@ -608,26 +603,6 @@ coreOwnContexts mctx =
   omFromPairs
     (map (kv => (fst (fst kv), snd kv)) mctx.mcCells.schemeObligationsRef.value)
     omEmpty
-
--- The last module of [modules], checked in [mctx]: its locals and its import seed,
--- frozen with their contexts.  [coreContexts] is `graphPreamble`'s snapshot of the
--- prelude's.
-captureEntryTables : ModuleCtx ->
-  OrdMap (List VecObl) ->
-  List (String, List Decl) ->
-  EntryTables
-captureEntryTables mctx coreContexts modules = match last modules
-  None => noEntryTables
-  Some (mid, _) => EntryTables {
-    etModule = mid,
-    etLocals =
-      map
-        ((n, p, loc) => (n, freezePub p.psScheme p.psContext, loc))
-        mctx.mcCells.localSchemesOut.value,
-    etSeed = freezeRows (seedRows mctx coreContexts),
-    etImported = mctx.mcCells.seedOut.value.msImportedNames,
-    etTypeScope = typeScopeIn mctx.mcGraph mid,
-  }
 
 -- How many grants a top-level binding with this scheme takes ahead of its value
 -- arguments.
@@ -1456,7 +1431,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- restore of `GraphCtx.graphRun`, never before, which is what keeps a minted cell indexing
   -- the table it was minted into.  `markSetsOf` publishes the sets to
   -- `checkBodyImpl` and writes `argDispatchIdxByIdRef`.
-  -- The split of the mark set (`msMarkRpNames` vs `msMarkSharedNames`) and every
+  -- The shared part of the mark set (`msMarkSharedNames`) and every
   -- input that can become an `EMethodAt` are enumerated in `moduleMarkCtx`; the
   -- return-position/non-nameable axis it scopes is expressed by
   -- `test/shadow_fixtures/d24_definer_return_pos_not_nameable/`.
@@ -1517,7 +1492,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
         )
       None =>
         let (bindings, tree, coreCtx) =
-          elabModuleStamp initial "" runtimeSeed coreDecls coreDecls
+          checkModuleFull initial runtimeSeed coreDecls
         (bindings, None, coreOwnContexts coreCtx, tree, coreCtx)
   GraphPreamble {
     gpRuntimeSeed = runtimeSeed,
@@ -1554,12 +1529,12 @@ treeArmHit inputs coreDecls gctx = do
 --
 -- #1508 (U2a): it calls `checkModuleFullImpl` with the module id `foldModules` hands
 -- it, so every user module reaches `checkBodyImpl`'s Module arm under its own id
--- (`declEnvsOrdOf`), as `graphModuleWorker` does through `checkModuleFullDiags`; only
--- the prelude is `""`, and a user module keyed `""` loses the qualified cross-module
--- tables (below).  The perf-gate path reads neither accumulator.
+-- (`declEnvsOrdOf`), as `graphModuleWorker` does through `checkModuleFullDiags`; and
+-- a user module keyed by any other loses the qualified cross-module tables (below).
+-- The perf-gate path reads neither accumulator.
 --
 -- 🚨 THIS IS NOT ATTRIBUTION-ONLY, AND THE FIRST DRAFT OF THIS COMMENT SAID IT WAS.
--- The `""` key made `crossModuleSchemeOblsQualRef` and its three sibling qual tables
+-- Another key makes `crossModuleSchemeOblsQualRef` and its three sibling qual tables
 -- unreadable on this driver — their readers derive `src` from a real import path
 -- (`useModId`), so they missed universally — which means an INFERRED
 -- cross-module obligation was SILENTLY DROPPED from the importer's scheme.  MEASURED,
@@ -2029,10 +2004,11 @@ freezeFrom n rows = take n rows ++ map freezeModDiags (drop n rows)
 -- every method of its interface's `CeRow`, exactly one row: `Supplied` when the
 -- impl names the method, `InheritedDefault` when it does not and the method is
 -- not in `ceRowRequired` (a required method with no default and no override is
--- rejected upstream, M1 — never reaches this walk at all).
+-- rejected upstream, M1 — never reaches this walk at all).  A program resolve rejected can
+-- write a method twice, and nothing lowers it: it has no row.
 buildDispositions : GraphCtx -> DeclEnvs -> DispositionTable
 buildDispositions gctx envs =
-  let impls = ieRowsAll envs.deImpls
+  let impls = if isEmpty gctx.graphRejected then ieRowsAll envs.deImpls else []
   let table =
     buildDispositionTableWithShapes
       (dispositionRowsOfImpls envs.deImpls impls envs.deIfaces)
@@ -2667,21 +2643,12 @@ entryReportOut inputs valueMain preludeKey resolved =
 checkModulesEntryFullReportKGraph : DriveArgs ->
   ((TcReport, DriveOutputs), GraphCtx)
 checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKey keyed runtimeDecls coreDecls0 modules0) =
-  -- The single-file front door loads stdlib/core.mdk twice: once as its prelude and
-  -- once as the singleton `__user__` module.  Resolve already owns the syntactic
-  -- self-test that prevents double-seeding core.  Apply that same authority before
-  -- identity stamping, so one declaration graph is not stamped once as `core` and
-  -- again as `__user__`.  `None` also prevents the empty prelude pass from sharing a
-  -- memo key with the separately loaded declarations we deliberately dropped.
-  -- Partial lookalikes remain ordinary because `programIsCore` requires BOTH halves.
-  let (effectivePreludeKey, effectiveCoreDecls0, effectiveModules0) =
-    match modules0
-      [(_, prog)] =>
-        if programIsCore prog then
-          (None, [], [("core", prog)])
-        else
-          (preludeKey, coreDecls0, modules0)
-      _ => (preludeKey, coreDecls0, modules0)
+  -- A drive of the prelude alone has no other prelude beside it, so its declarations
+  -- are not stamped twice.  `None` keeps its empty prelude pass from sharing a memo
+  -- key with the declarations dropped here.
+  let (effectivePreludeKey, effectiveCoreDecls0) = match modules0
+    [(mid, _)] if mid == preludeModuleId => (None, [])
+    _ => (preludeKey, coreDecls0)
   let g =
     driveGraphK
       GOutDiags
@@ -2693,7 +2660,7 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKe
         keyed
         runtimeDecls
         effectiveCoreDecls0
-        effectiveModules0)
+        modules0)
   ((g.gdReport, g.gdOutputs), g.gdGraph)
 
 -- `checkModulesEntryReport` beside the outputs of its drive.

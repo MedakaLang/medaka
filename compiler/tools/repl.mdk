@@ -363,7 +363,7 @@ runSession session imported combined =
       (imported.modules ++ [(sessionModuleId, combined)])
   let resErrs =
     hintResErrors
-      (stdlibExportsReader session.seStdlibDir)
+      (stdlibExportsReader (importRoots session.seStdlibDir))
       (resolvedErrors resolved)
   match resErrs
     _ :: _ => (map resDiagText resErrs, [], [])

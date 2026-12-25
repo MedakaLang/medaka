@@ -1,4 +1,5 @@
 frontend.ast
+frontend.route
 frontend.runtime_constructors
 ir.constructor_facts
 ir.core_ir

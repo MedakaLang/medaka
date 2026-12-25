@@ -3,6 +3,7 @@ frontend.ast_walk
 frontend.desugar
 frontend.exhaust
 frontend.import_qualifier
+frontend.route
 frontend.runtime_constructors
 frontend.visibility
 ir.constructor_facts

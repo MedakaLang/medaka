@@ -4,6 +4,7 @@ backend.bc_frames
 backend.bc_isa
 backend.bc_object
 frontend.ast
+frontend.route
 ir.core_ir
 ir.core_walk
 ir.extern_types

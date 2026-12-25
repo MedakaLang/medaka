@@ -1,0 +1,27 @@
+-- An index assignment is a statement of its own when its container is changed in place.
+-- The container's type decides that, and it is known here only from what follows the
+-- statement, from a caller's use of a local function, or from the instance that answers
+-- an `Index` goal (DICT-SEMANTICS §3, improvement).
+total : Array Int -> Int
+total xs = xs[0] + 10 * xs[1] + 100 * xs[2]
+
+later y =
+  y[1] := 4
+  total y
+
+nested : Array (Array Int) -> Int
+nested m =
+  m[0][1] := 5
+  total m[0]
+
+localUse : Array Int -> Int
+localUse y =
+  let bump c =
+    c[2] := 7
+    0
+  bump y + total y
+
+main =
+  println (later [|1, 2, 3|])
+  println (nested [|[|1, 2, 3|]|])
+  println (localUse [|1, 2, 3|])

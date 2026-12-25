@@ -40,8 +40,8 @@ import types.scopes.{
 }
 import types.scopes as Scopes
 import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
-import support.ordmap.{omEmpty, omInsert, omKeys}
-import support.util.{joinWith}
+import support.ordmap.{omEmpty, omKeys}
+import support.util.{joinWith, preludeModuleId}
 import types.effect_rows.{Atom}
 import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
 import types.runtime_types.{emptyBinderTypes}
@@ -213,17 +213,15 @@ emptyDeclEnvs = DeclEnvs {
   deOverlayIdx = omEmpty,
 }
 
--- The `""` seeds mirror `declEnvOrdIndex`'s: the core pass arrives under that
--- spelling and its seed is empty because nothing precedes ordinal 0.
 export
 emptyDeclEnvSeedAcc : DeclEnvSeedAcc
 emptyDeclEnvSeedAcc = DeclEnvSeedAcc {
   dsKAcc = [],
   dsOAcc = omEmpty,
   dsNAcc = omEmpty,
-  dsKinds = omInsert "" [] omEmpty,
-  dsOwners = omInsert "" omEmpty omEmpty,
-  dsNames = omInsert "" omEmpty omEmpty,
+  dsKinds = omEmpty,
+  dsOwners = omEmpty,
+  dsNames = omEmpty,
 }
 
 export
@@ -913,12 +911,14 @@ freshModuleCells seed mid = ModuleCells {
   patLitDeferred = Ref [],
   matchChecksDeferred = Ref [],
   bindersWarned = Ref omEmpty,
+  indexDiscardsHeld = Ref [],
   fieldReadsHeld = Ref [],
   numlitOpen = Ref M.empty,
   numlitOpLocs = Ref [],
   numlitCtxTags = Ref M.empty,
   localBindRefs = Ref [],
   localSchemesOut = Ref [],
+  ctorsOut = Ref spEmpty,
   seedOut = Ref (plainModuleSeed []),
   funPredicateSlotsRef = Ref [],
   funPredicateSlotsIdxRef = Ref (predicateSlotIndexOf []),
@@ -961,11 +961,12 @@ freshModuleCells seed mid = ModuleCells {
   ownPopsRef = Ref (spEmpty, spEmpty),
 }
 
--- The record a drive starts from in the graph record [gctx]: no module, an empty
--- oracle, no warnings.
+-- The record a drive starts from in the graph record [gctx]: the prelude's, whose
+-- declarations the runtime catalog's signatures read, with an empty oracle and no
+-- warnings.
 export
 initialModuleCtx : GraphCtx -> ModuleCtx
-initialModuleCtx gctx = blankModuleCtx gctx ""
+initialModuleCtx gctx = blankModuleCtx gctx preludeModuleId
 
 -- A fresh record for the module [mid] in [gctx], with an empty oracle and no warnings.
 export
@@ -994,7 +995,7 @@ blankModuleCtx gctx mid =
 --   [ident] — the module id and the invocation view.  As [tables].
 --   [entry] — what no stamper reads: a module's own check does, and a drive's caller
 --     from the record of the last module checked (`captureEntryTables`): the locals a
---     hover shows (`localBindRefs`, `localSchemesOut`) and the import seed (`seedOut`).  A
+--     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed (`seedOut`).  A
 --     carry takes a fresh record's; a stamp context drops them, since every module's
 --     would otherwise stay live until the drain; the drain's enter takes the stamp
 --     context's.
@@ -1040,6 +1041,7 @@ moduleCellsFrom detach run tables drain ident entry = { run |
   invocationBasisRef = refFrom detach ident.invocationBasisRef,
   localBindRefs = refFrom detach entry.localBindRefs,
   localSchemesOut = refFrom detach entry.localSchemesOut,
+  ctorsOut = refFrom detach entry.ctorsOut,
   seedOut = refFrom detach entry.seedOut,
 }
 

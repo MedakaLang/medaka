@@ -1,5 +1,5 @@
 # META
-source_lines=1840
+source_lines=1825
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_init: the initialisation graph of one module's top-level values, the two rules read off
@@ -24,6 +24,7 @@ stages=DESUGAR,MARK
 -- not import `tc_groups`, which imports it, nor `tc_module`, `tc_stamp`, `tc_global`,
 -- `typecheck`, or anything in `backend/`, `ir/`, `eval/`, `driver/` or `tools/`.
 
+import frontend.route.{anyRoute, routeWords}
 import frontend.ast.{
   OpPlace(..),
   Arm(..),
@@ -956,29 +957,13 @@ narrowMention sets impls m
     filter (_ => any (i => i.limplName == m.mentionTarget) impls) [m]
 
 -- The dictionary words of [routes], `None` once any part is unsolved.  A word without a
--- type part names a head, not an instance, and a scalar tag is no dictionary.  The solver
--- shares one sub-route between every path that reaches it, so a walk is exponential in
--- the depth of a branching `requires` chain: past `routeReadLimit` routes the site
--- counts as unsolved and keeps its edges.  `evidence_complete` ("Below the top") answers
--- the same hazard by reading only the top routes and a summary the solver noted.
+-- type part names a head, not an instance, and a scalar tag is no dictionary.
 solvedRouteWords : List Route -> Option (List String)
-solvedRouteWords routes0 = go routeReadLimit routes0 []
+solvedRouteWords routes = if anyRoute unsolved routes then None else Some (routeWords routes)
   where
-    go _ [] ws = Some ws
-    go 0 _ _ = None
-    go n ((RKey word reqs sups) :: rest) ws =
-      if isInstanceKey word then
-        go (n - 1) (reqs ++ sups ++ rest) (word :: ws)
-      else
-        None
-    go n ((RScalar _) :: rest) ws = go (n - 1) rest ws
-    go _ (RNone :: _) _ = None
-    go _ ((RDict _) :: _) _ = None
-    go _ ((RDictFwd _) :: _) _ = None
-    go _ ((RProj _ _) :: _) _ = None
-
-routeReadLimit : Int
-routeReadLimit = 256
+    unsolved (RKey _ word _ _) = not (isInstanceKey word)
+    unsolved (RScalar _) = False
+    unsolved (RNone | RDict _ | RDictFwd _ | RProj _ _) = True
 
 -- A nullary binding is a value unless it carries a class constraint (I6).
 classify : InitInputs -> RawNode -> RawNode
@@ -1844,6 +1829,7 @@ kahn g members dependents indegree ready out = match M.minView ready
     kahn g members dependents indegree2 ready2 out2
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false) (mem "routeWords" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" false) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Route" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ifaceIdentity" false) (mem "isUnminted" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false) (mem "span" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -2014,9 +2000,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "narrowMention" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "LocalImpl")) (TyFun (TyCon "InitMention") (TyApp (TyCon "List") (TyCon "InitMention"))))))
 (DFunDef false "narrowMention" ((PVar "sets") (PVar "impls") (PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "mentionTarget")) (EVar "sets")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ERecordUpdate (EVar "m") ((fa "mentionTarget" (EFieldAccess (EVar "i") "limplName")))))) (EApp (EApp (EVar "filter") (ELam ((PVar "i")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "m") "mentionTarget") (EVar "everyImpl")) (EBinOp "==" (EFieldAccess (EVar "m") "mentionTarget") (EFieldAccess (EVar "i") "limplSet"))))) (EVar "impls"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filter") (ELam (PWild) (EApp (EApp (EVar "any") (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "limplName") (EFieldAccess (EVar "m") "mentionTarget")))) (EVar "impls")))) (EListLit (EVar "m"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "solvedRouteWords" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "solvedRouteWords" ((PVar "routes0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "ws")) (EApp (EVar "Some") (EVar "ws"))) (clause ((PLit (LInt 0)) PWild PWild) (EVar "None")) (clause ((PVar "n") (PCons (PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups")) (PVar "rest")) (PVar "ws")) (EIf (EApp (EVar "isInstanceKey") (EVar "word")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "++" (EBinOp "++" (EVar "reqs") (EVar "sups")) (EVar "rest"))) (EBinOp "::" (EVar "word") (EVar "ws"))) (EVar "None"))) (clause ((PVar "n") (PCons (PCon "RScalar" PWild) (PVar "rest")) (PVar "ws")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EVar "ws"))) (clause (PWild (PCons (PCon "RNone") PWild) PWild) (EVar "None")) (clause (PWild (PCons (PCon "RDict" PWild) PWild) PWild) (EVar "None")) (clause (PWild (PCons (PCon "RDictFwd" PWild) PWild) PWild) (EVar "None")) (clause (PWild (PCons (PCon "RProj" PWild PWild) PWild) PWild) (EVar "None")))) (EApp (EApp (EApp (EVar "go") (EVar "routeReadLimit")) (EVar "routes0")) (EListLit))))
-(DTypeSig false "routeReadLimit" (TyCon "Int"))
-(DFunDef false "routeReadLimit" () (ELit (LInt 256)))
+(DFunDef false "solvedRouteWords" ((PVar "routes")) (ELetGroup ((lgb "unsolved" (clause ((PCon "RKey" PWild (PVar "word") PWild PWild)) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "word")))) (clause ((PCon "RScalar" PWild)) (EVar "False")) (clause ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RProj" PWild PWild))) (EVar "True")))) (EIf (EApp (EApp (EVar "anyRoute") (EVar "unsolved")) (EVar "routes")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "routeWords") (EVar "routes"))))))
 (DTypeSig false "classify" (TyFun (TyCon "InitInputs") (TyFun (TyCon "RawNode") (TyCon "RawNode"))))
 (DFunDef false "classify" ((PVar "inputs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "FunctionNode")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (ERecordUpdate (EVar "n") ((fa "rnodeKind" (EVar "ValueNode")))) (EVar "n")))
 (DTypeSig false "walkNodes" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyFun (TyApp (TyCon "List") (TyCon "InitNode")) (TyApp (TyCon "List") (TyCon "InitNode"))))))))
@@ -2228,6 +2212,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "kahn" ((PVar "g") (PVar "members") (PVar "dependents") (PVar "indegree") (PVar "ready") (PVar "out")) (EMatch (EApp (EVar "M.minView") (EVar "ready")) (arm (PCon "None") () (EVar "out")) (arm (PCon "Some" (PTuple PWild (PVar "s") (PVar "rest"))) () (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "s")) (EVar "members")))) (DoLet false false (PVar "out2") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EApp (EApp (EVar "isInitialised") (EVar "g")) (EVar "n")) (EBinOp "::" (EFieldAccess (EVar "n") "inodeName") (EVar "acc")) (EVar "acc")))) (EVar "out")) (EVar "ms"))) (DoLet false false (PTuple (PVar "indegree2") (PVar "ready2")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "st") (PVar "d")) (EMatch (EVar "st") (arm (PTuple (PVar "deg") (PVar "rdy")) () (EBlock (DoLet false false (PVar "left") (EBinOp "-" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "M.get") (EVar "d")) (EVar "deg"))) (ELit (LInt 1)))) (DoLet false false (PVar "deg2") (EApp (EApp (EApp (EVar "M.insert") (EVar "d")) (EVar "left")) (EVar "deg"))) (DoExpr (EIf (EBinOp "==" (EVar "left") (ELit (LInt 0))) (ETuple (EVar "deg2") (EApp (EApp (EApp (EVar "M.insert") (EApp (EApp (EVar "turnOf") (EVar "g")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "d")) (EVar "members"))))) (EVar "d")) (EVar "rdy"))) (ETuple (EVar "deg2") (EVar "rdy"))))))))) (ETuple (EVar "indegree") (EVar "rest"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "s")) (EVar "dependents"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kahn") (EVar "g")) (EVar "members")) (EVar "dependents")) (EVar "indegree2")) (EVar "ready2")) (EVar "out2")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false) (mem "routeWords" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" false) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Route" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ifaceIdentity" false) (mem "isUnminted" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false) (mem "span" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -2398,9 +2383,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "narrowMention" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "LocalImpl")) (TyFun (TyCon "InitMention") (TyApp (TyCon "List") (TyCon "InitMention"))))))
 (DFunDef false "narrowMention" ((PVar "sets") (PVar "impls") (PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "mentionTarget")) (EVar "sets")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ERecordUpdate (EVar "m") ((fa "mentionTarget" (EFieldAccess (EVar "i") "limplName")))))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "i")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "m") "mentionTarget") (EVar "everyImpl")) (EBinOp "==" (EFieldAccess (EVar "m") "mentionTarget") (EFieldAccess (EVar "i") "limplSet"))))) (EVar "impls"))) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "filter") (ELam (PWild) (EApp (EApp (EDictApp "any") (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "limplName") (EFieldAccess (EVar "m") "mentionTarget")))) (EVar "impls")))) (EListLit (EVar "m"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "solvedRouteWords" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "solvedRouteWords" ((PVar "routes0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "ws")) (EApp (EVar "Some") (EVar "ws"))) (clause ((PLit (LInt 0)) PWild PWild) (EVar "None")) (clause ((PVar "n") (PCons (PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups")) (PVar "rest")) (PVar "ws")) (EIf (EApp (EVar "isInstanceKey") (EVar "word")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "++" (EBinOp "++" (EVar "reqs") (EVar "sups")) (EVar "rest"))) (EBinOp "::" (EVar "word") (EVar "ws"))) (EVar "None"))) (clause ((PVar "n") (PCons (PCon "RScalar" PWild) (PVar "rest")) (PVar "ws")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (EVar "ws"))) (clause (PWild (PCons (PCon "RNone") PWild) PWild) (EVar "None")) (clause (PWild (PCons (PCon "RDict" PWild) PWild) PWild) (EVar "None")) (clause (PWild (PCons (PCon "RDictFwd" PWild) PWild) PWild) (EVar "None")) (clause (PWild (PCons (PCon "RProj" PWild PWild) PWild) PWild) (EVar "None")))) (EApp (EApp (EApp (EVar "go") (EVar "routeReadLimit")) (EVar "routes0")) (EListLit))))
-(DTypeSig false "routeReadLimit" (TyCon "Int"))
-(DFunDef false "routeReadLimit" () (ELit (LInt 256)))
+(DFunDef false "solvedRouteWords" ((PVar "routes")) (ELetGroup ((lgb "unsolved" (clause ((PCon "RKey" PWild (PVar "word") PWild PWild)) (EApp (EVar "not") (EApp (EVar "isInstanceKey") (EVar "word")))) (clause ((PCon "RScalar" PWild)) (EVar "False")) (clause ((POr (PCon "RNone") (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RProj" PWild PWild))) (EVar "True")))) (EIf (EApp (EApp (EVar "anyRoute") (EVar "unsolved")) (EVar "routes")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "routeWords") (EVar "routes"))))))
 (DTypeSig false "classify" (TyFun (TyCon "InitInputs") (TyFun (TyCon "RawNode") (TyCon "RawNode"))))
 (DFunDef false "classify" ((PVar "inputs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "FunctionNode")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (ERecordUpdate (EVar "n") ((fa "rnodeKind" (EVar "ValueNode")))) (EVar "n")))
 (DTypeSig false "walkNodes" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyFun (TyApp (TyCon "List") (TyCon "InitNode")) (TyApp (TyCon "List") (TyCon "InitNode"))))))))

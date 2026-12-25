@@ -1,5 +1,5 @@
 # META
-source_lines=2589
+source_lines=2593
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -679,8 +679,8 @@ boundTyvarIds boundIds (d :: rest) = match normalize d
 -- names (`builtinNames`' `bnTypes`) on the LOWEST rung — so membership alone would not
 -- stop an own/prelude/import rung from overriding a name this mint still calls builtin.
 -- What actually closes it is that `primitiveTypes` is ALSO refused as a type name:
--- `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes` (unconditionally,
--- whatever `programIsCore` says), so NO module — not even `stdlib/core.mdk` — can
+-- `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes` (in every
+-- module, `stdlib/core.mdk` included), so none can
 -- declare a TYPE of that name.  `data List a = …`, `data Int = Foo`, `data Ref a = …`
 -- each give "'<N>' is a built-in type".  The higher rungs are therefore empty at these
 -- names: the prelude rung answers core's declarations ahead of the builtin names, and
@@ -722,13 +722,17 @@ tconFrom o n = TCon n o
 
 -- A head this site genuinely has NO identity source for — the `Ty` that carried
 -- one was already projected to a bare `String` frames above, or the name is
--- fabricated by the checker itself.  Exactly two callers, both commented at the
--- call.  Deliberately NOT spelled `tconBuiltin`: these heads are not builtin,
+-- fabricated by the checker itself.  Deliberately NOT spelled `tconBuiltin`: these heads are not builtin,
 -- and collapsing "no identity available" into "program-global identity" is the
 -- empty-string-sentinel defect with a nicer type (§8 I6.3).
 export
 tconUnresolved : String -> Mono
 tconUnresolved n = TCon n OriginUnresolved
+
+-- The type of a `test` body: the `Expectation` of the library's `test`.
+export
+testExpectation : Mono
+testExpectation = tconFrom (OriginModule "test") "Expectation"
 
 -- ── effect variables + rows (Phase 79/146) ────────────────────────────────
 
@@ -2755,6 +2759,8 @@ implDeclWithReqs _ = []
 (DFunDef false "tconFrom" ((PVar "o") (PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))
 (DTypeSig true "tconUnresolved" (TyFun (TyCon "String") (TyCon "Mono")))
 (DFunDef false "tconUnresolved" ((PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "OriginUnresolved")))
+(DTypeSig true "testExpectation" (TyCon "Mono"))
+(DFunDef false "testExpectation" () (EApp (EApp (EVar "tconFrom") (EApp (EVar "OriginModule") (ELit (LString "test")))) (ELit (LString "Expectation"))))
 (DTypeSig true "newEffvarId" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Int"))))
 (DFunDef false "newEffvarId" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EVar "n"))))
 (DTypeSig true "effvarLevel" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Int")))
@@ -3428,6 +3434,8 @@ implDeclWithReqs _ = []
 (DFunDef false "tconFrom" ((PVar "o") (PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))
 (DTypeSig true "tconUnresolved" (TyFun (TyCon "String") (TyCon "Mono")))
 (DFunDef false "tconUnresolved" ((PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "OriginUnresolved")))
+(DTypeSig true "testExpectation" (TyCon "Mono"))
+(DFunDef false "testExpectation" () (EApp (EApp (EVar "tconFrom") (EApp (EVar "OriginModule") (ELit (LString "test")))) (ELit (LString "Expectation"))))
 (DTypeSig true "newEffvarId" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Int"))))
 (DFunDef false "newEffvarId" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "effvarCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EVar "n"))))
 (DTypeSig true "effvarLevel" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Int")))

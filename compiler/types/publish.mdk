@@ -289,7 +289,8 @@ public export data LiveCell =
 -- module the drive checked, which is not the entry when resolve blocked it.  A
 -- local's `Loc` is `None` where its binding site has none to give.  The seed has one
 -- row a name, and `paImported` holds the names an import, not the prelude, binds.
--- `paTypeScope` is what a bare type name means in that module.
+-- `paTypeScope` is what a bare type name means in that module, and `paNames` are the
+-- capitalised names it can write.
 public export data PartialAnalysis = PartialAnalysis {
   paModule : String,
   paSchemes : List (String, List (String, PubScheme)),
@@ -298,7 +299,22 @@ public export data PartialAnalysis = PartialAnalysis {
   paSeed : List (String, PubScheme),
   paImported : OrdMap Unit,
   paTypeScope : TypeScope,
+  paNames : Unit -> ScopeNames,
 }
+
+-- The capitalised names a module can write, as it writes them, dotted ones included,
+-- each with one meaning there: the constructors with their schemes, then the types,
+-- the interfaces and the effect labels.
+public export data ScopeNames = ScopeNames {
+  snCtors : List (String, PubScheme),
+  snTypes : List String,
+  snIfaces : List String,
+  snLabels : List String,
+}
+
+noScopeNames : ScopeNames
+noScopeNames =
+  ScopeNames { snCtors = [], snTypes = [], snIfaces = [], snLabels = [] }
 
 -- The last-checked module's id, locals and import seed, each frozen with its own
 -- context, taken while the typechecker's per-module tables are still that module's.
@@ -308,6 +324,10 @@ public export data EntryTables = EntryTables {
   etSeed : List (String, PubScheme),
   etImported : OrdMap Unit,
   etTypeScope : TypeScope,
+  etNames : Unit -> ScopeNames,
+  -- Resolve rejected a module of the program.  Its bodies are typed as far as they go
+  -- and hold occurrences no declaration answers, so its evidence is not whole.
+  etRejected : Bool,
 }
 
 -- A drive that checked no module.
@@ -319,6 +339,8 @@ noEntryTables = EntryTables {
   etSeed = [],
   etImported = omEmpty,
   etTypeScope = anyScope,
+  etNames = _ => noScopeNames,
+  etRejected = False,
 }
 
 export
@@ -334,6 +356,7 @@ partialAnalysis schemes core tables = PartialAnalysis {
   paSeed = tables.etSeed,
   paImported = tables.etImported,
   paTypeScope = tables.etTypeScope,
+  paNames = tables.etNames,
 }
 
 public export data CheckedProgram = CheckedProgram {
@@ -604,8 +627,8 @@ freezeNewest n rows
 -- the graph.  Every report `frontEnd` returns also withholds it on an error the
 -- raw-tree passes add outside the drive (`R-CANNOT-DERIVE`); only a bare
 -- `typecheckPassReport` does not.  The evidence table is built only for a drive
--- with no error, link or open summary: an ill-typed drive has no checked program
--- to carry it.  `trEvidenceFaults` is what the table failed against the trees,
+-- of a program resolve accepts with no error, link or open summary: any other drive has
+-- no checked program to carry it.  `trEvidenceFaults` is what the table failed against the trees,
 -- empty when it was not built.
 -- `tables` fill the partial analysis whether or not the program is checked.
 export
@@ -649,7 +672,8 @@ graphReportWithOutcome outcome manifests manifestDiags perMod core residual evid
   let schemes = map (m => (fst m, modSchemes (snd m))) perMod
   let cells = graphCells (core :: map snd schemes)
   let judged =
-    if isEmpty residual
+    if not tables.etRejected
+      && isEmpty residual
       && isEmpty manifestDiags
       && noModErrors perMod
       && all isWeak cells then

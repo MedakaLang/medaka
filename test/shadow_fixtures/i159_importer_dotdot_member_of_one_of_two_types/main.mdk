@@ -1,0 +1,7 @@
+import h.{T(..)}
+
+f : T -> Int
+f X = 1
+f Y = 2
+
+main = println "\{f X} \{f Y} \{debug X}"

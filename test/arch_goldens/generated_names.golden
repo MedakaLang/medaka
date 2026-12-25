@@ -54,6 +54,7 @@ backend.wasm_demand intOpName "mul" spellable	1
 backend.wasm_demand intOpName "sub" spellable	1
 backend.wasm_demand reservedTypeRootName "T_" unspellable	1
 backend.wasm_demand slotTypeName "slot" spellable	1
+backend.wasm_emit dictLocalName "$ev$\{intToString i}" unspellable	1
 backend.wasm_emit headCtorStructName "C_Cons" unspellable	1
 backend.wasm_emit headCtorStructName "C_Nil" unspellable	1
 backend.wasm_emit intChkName "add" spellable	1

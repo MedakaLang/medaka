@@ -107,6 +107,7 @@ joinValueEqual : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
 joinValueInto : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
 joinValueTypes : DynCtx -> JoinContext -> List (Option Loc, Mono) -> Mono
 keepFieldReadsMonomorphic : ModuleCtx -> Unit
+keepIndexDiscardsMonomorphic : ModuleCtx -> Unit
 labelKeyName : String -> String
 labelsMissing : List Atom -> List Atom -> List Atom
 leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
@@ -179,6 +180,7 @@ reportAuthorityFailure : ModuleCtx -> Option Loc -> Option String -> Authority -
 reportIndexFailure : ModuleCtx -> Bool -> Option Loc -> Authority -> Authority -> Unit
 resolvePendingJoin : DynCtx -> PendingJoin -> Unit
 resolvePendingJoins : DynCtx -> Int -> Unit
+resolveShapedJoins : DynCtx -> Unit
 rowFreeAuthvars : ModuleCtx -> EffRow -> List Int
 rowFreeEffvars : ModuleCtx -> EffRow -> List Int
 rowHasRigid : ModuleCtx -> EffRow -> Bool
@@ -192,6 +194,7 @@ settlePatLitsDeclared : DynCtx -> List Mono -> Unit
 settlePatLitsSince : DynCtx -> Int -> List Mono -> Unit
 settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
 settlePendingJoins : DynCtx -> Int -> Unit
+settleReadyReads : ModuleCtx -> List Int
 settleShapedJoins : DynCtx -> List PendingJoin -> Unit
 sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)
 sharedAtomRests : ModuleCtx -> List Atom -> List Atom -> List (Option Atom)

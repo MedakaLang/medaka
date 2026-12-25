@@ -6,6 +6,7 @@ frontend.import_qualifier
 frontend.let_order
 frontend.name_scope
 frontend.resolve
+frontend.route
 frontend.visibility
 support.char
 support.diag_codes

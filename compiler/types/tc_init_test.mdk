@@ -15,6 +15,7 @@
 -- component is read when called (`guard`); a direct lambda argument of a `Deferred*` call in
 -- guarded position is delayed (`delay`).  An edge renders as `target kind position`.
 
+import frontend.route.{instanceRoute}
 import frontend.ast.{Decl, Loc(..), Route(..), binopDispatchMethod, unopMethod}
 import frontend.desugar.{desugar}
 import frontend.exhaust.{oracleAccEmpty}
@@ -915,8 +916,9 @@ numLiteralModules =
 -- the local impl's.
 test "a literal solved to an imported impl reaches no local impl, to a local one it" =
   let g = graphOf numLiteralModules ["fromInt"]
-  let imported = _ => Some [RKey "lib::Num|Meter|" [] []]
-  let local = _ => Some (map (w => RKey w [] []) (omKeys g.igraphImplWords))
+  let imported = _ => Some [instanceRoute "lib::Num|Meter|" [] []]
+  let local =
+    _ => Some (map (w => instanceRoute w [] []) (omKeys g.igraphImplWords))
   expectAll [
     expectEqual [] (edgesOf (narrowSolvedSites imported g) "count"),
     expectEqual
@@ -927,18 +929,18 @@ test "a literal solved to an imported impl reaches no local impl, to a local one
 -- A `requires` chain [depth] levels deep over the imported impl's word, each level's two
 -- branches sharing one sub-route as the solver shares them.
 branchingRoute : Int -> Route
-branchingRoute 0 = RKey "lib::Num|Meter|" [] []
+branchingRoute 0 = instanceRoute "lib::Num|Meter|" [] []
 branchingRoute depth =
   let sub = branchingRoute (depth - 1)
-  RKey "lib::Num|Meter|" [sub, sub] []
+  instanceRoute "lib::Num|Meter|" [sub, sub] []
 
-test "a site whose dictionaries nest past the read bound keeps every local impl" =
+test "a site whose dictionaries nest deep reaches the impls they name, and no other" =
   let g = graphOf numLiteralModules ["fromInt"]
   let narrowed depth =
     edgesOf (narrowSolvedSites (_ => Some [branchingRoute depth]) g) "count"
   expectAll [
     expectEqual [] (narrowed 4),
-    expectEqual ["impl#0:Num operator deref"] (narrowed 9),
+    expectEqual [] (narrowed 400),
   ]
 
 test "a literal whose dictionary is a parameter reaches every local impl" =

@@ -10,6 +10,7 @@
 -- observed through `types.typecheck` in `typecheck_test`, which reads the method-return trace
 -- and memo views through the two readers exported here.
 
+import frontend.route.{instanceRoute}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue
 }
@@ -376,10 +377,10 @@ test "a numeric return's selected word takes the element routes it is given and 
   [
     expectEqual
       "key:W"
-      (routeKeyOf (numericReturnRoute (RKey "W" [] []) [RDict "e"])),
+      (routeKeyOf (numericReturnRoute (instanceRoute "W" [] []) [RDict "e"])),
     expectEqual
       ["dict:e"]
-      (routeDictsOf (numericReturnRoute (RKey "W" [] []) [RDict "e"])),
+      (routeDictsOf (numericReturnRoute (instanceRoute "W" [] []) [RDict "e"])),
     expectEqual
       "dict:d"
       (routeKeyOf (numericReturnRoute (RDict "d") [RDict "e"])),
@@ -388,13 +389,13 @@ test "a numeric return's selected word takes the element routes it is given and 
 -- The head of a route as text: `key:` and its word for an instance, `dict:` and its name for a
 -- dictionary, `other` for the rest.
 routeKeyOf : Route -> String
-routeKeyOf (RKey word _ _) = "key:\{word}"
+routeKeyOf (RKey _ word _ _) = "key:\{word}"
 routeKeyOf (RDict d) = "dict:\{d}"
 routeKeyOf _ = "other"
 
 -- The element routes an instance route carries, each by its head.
 routeDictsOf : Route -> List String
-routeDictsOf (RKey _ reqs _) = map routeKeyOf reqs
+routeDictsOf (RKey _ _ reqs _) = map routeKeyOf reqs
 routeDictsOf _ = []
 
 test "a walk has followed the goal it noted, under the same interface and arguments only" =
@@ -664,7 +665,7 @@ methodReturnMemoEvidence goal evidence = match lookupTraceEvidence goal evidence
 
 methodReturnMemoRoute : Route -> String
 methodReturnMemoRoute RNone = "none"
-methodReturnMemoRoute (RKey key prerequisites supers) =
+methodReturnMemoRoute (RKey _ key prerequisites supers) =
   "key:\{key}[\{join "," (map methodReturnMemoRoute prerequisites)}]\{methodReturnMemoSupers supers}"
 methodReturnMemoRoute (RDict name) = "given:\{name}"
 methodReturnMemoRoute (RDictFwd name) = "forwarded:\{name}"

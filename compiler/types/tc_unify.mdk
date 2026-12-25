@@ -92,9 +92,7 @@ import types.tc_state.{
   wPush,
   currentScopeStore,
 }
-import types.tc_env.{
-  appliedKinds, declTopFnNames, domainHasPatterns, qualKey, tyTabKey
-}
+import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
 import types.tc_diag.{
   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
@@ -214,6 +212,7 @@ import support.util.{
   orElseOpt,
   reverseL,
   splitOnChar,
+  preludeModuleId,
 }
 import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
@@ -274,11 +273,12 @@ enterLevel mctx _ =
 export
 exitLevel : ModuleCtx -> Unit -> Unit
 exitLevel mctx _ =
-  settleFieldReadsWhere
-    mctx
-    (refReadClosing (mctx.mcCells.currentLevel.value - 1))
+  let outer = mctx.mcCells.currentLevel.value - 1
+  settleFieldReadsWhere mctx (read =>
+    heldReceiverKnown read || refReadClosing outer read)
   mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value - 1
   keepFieldReadsMonomorphic mctx
+  keepIndexDiscardsMonomorphic mctx
 
 -- #821: a rigid method effect variable (its cell id is in the current impl
 -- body's rigid set) must never be identified with another tail; two such tails
@@ -2597,9 +2597,23 @@ defaultPatLitVarsIn dyn quantified xs0 = go xs0
 -- empty throughout a program that has none.
 export
 settleFieldReads : ModuleCtx -> Bool -> Unit
-settleFieldReads mctx final = settleFieldReadsWhere mctx (_ => final)
+settleFieldReads mctx final =
+  settleFieldReadsWhere mctx (read => heldReceiverKnown read || final)
 
--- [due] says a read whose receiver is still a variable is resolved all the same.
+-- `settleFieldReads`, not final, answering the variables the resolved reads could bind:
+-- those of each one's receiver and of the types it unifies through.
+export
+settleReadyReads : ModuleCtx -> List Int
+settleReadyReads mctx =
+  let reached = Ref []
+  settleFieldReadsWhere mctx (read => match read
+    HeldFieldRead receiver through _ _ if heldReceiverKnown read =>
+      reached := flatMap monoUnboundIds (receiver :: through) ++ reached.value
+      True
+    _ => False)
+  reached.value
+
+-- [due] says whether a read is resolved now, asked just before it is.
 settleFieldReadsWhere : ModuleCtx -> (HeldFieldRead -> Bool) -> Unit
 settleFieldReadsWhere mctx due = match mctx.mcCells.fieldReadsHeld.value
   [] => ()
@@ -2615,7 +2629,7 @@ settleFieldReadsGo : (HeldFieldRead -> Bool) ->
   List HeldFieldRead
 settleFieldReadsGo _ [] = []
 settleFieldReadsGo due (read :: rest) =
-  if heldReceiverKnown read || due read then
+  if due read then
     settleHeldFieldRead read
     settleFieldReadsGo due rest
   else
@@ -2665,6 +2679,17 @@ lowerHeldFieldRead mctx (HeldFieldRead receiver through _ _) =
   lowerToCurrent mctx receiver
   each (lowerToCurrent mctx) through
 
+-- A local binding does not quantify the container of an index assignment it discards
+-- (`settleIndexDiscards`): the type its uses give the container decides whether the
+-- update is lost.  At level 0 a top-level binding has closed, whose container is its
+-- callers' to choose and so has no type to decide by.
+keepIndexDiscardsMonomorphic : ModuleCtx -> Unit
+keepIndexDiscardsMonomorphic mctx =
+  if mctx.mcCells.currentLevel.value > 0 then
+    each
+      ((container, _, _) => lowerToCurrent mctx container)
+      mctx.mcCells.indexDiscardsHeld.value
+
 export
 unifyAll : DynCtx -> Mono -> List Mono -> Unit
 unifyAll dyn t xs0 = go xs0
@@ -2698,7 +2723,7 @@ qualPredicateSlots gctx src origin =
     gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value)
     Some slots => Some slots
     None =>
-      if src == "" && isPreludeDictName gctx origin then
+      if src == preludeModuleId && isPreludeDictName gctx origin then
         panic
           "internal error: the prelude function '\{origin}' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary"
       else
@@ -2748,12 +2773,10 @@ export
 qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualConstraintKey mctx name =
   map
-    (src =>
-      qualKey
-        src
-        (optionOr
-          name
-          (omLookup name mctx.mcCells.currentImportOriginsRef.value)))
+    (src => (
+      src,
+      optionOr name (omLookup name mctx.mcCells.currentImportOriginsRef.value),
+    ))
     (omLookup name mctx.mcCells.currentImportDefinersRef.value)
 
 -- first-match lookup in a `(definer module, exported name)`-keyed qual table.
@@ -3485,6 +3508,22 @@ resolvePendingJoins dyn level = go ()
           resolvePendingJoin dyn pj
           go ()
       [] => ()
+
+-- Decide the joins of the closing scope that have an alternative with a shape by now,
+-- keeping the others.
+export
+resolveShapedJoins : DynCtx -> Unit
+resolveShapedJoins dyn =
+  let mctx = dyn.dcModule
+  let level = mctx.mcCells.currentLevel.value
+  let (shaped, kept) =
+    partition
+      (pj =>
+        pj.pjLevel >= level
+          && anyList (value => not (isUnshaped (snd value))) pj.pjValues)
+      mctx.mcCells.pendingJoinsRef.value
+  mctx.mcCells.pendingJoinsRef := kept
+  each (resolvePendingJoin dyn) shaped
 
 -- Settle the joins a local binding scope recorded before the binding
 -- generalizes.  A join whose alternatives are all still unshaped variables of
