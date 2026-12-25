@@ -160,38 +160,47 @@ diagKeyOf : String -> Diag -> String
 diagKeyOf path (Diag _ code msg _ _ _) = "\{path}::\{diagIdText code}::\{msg}"
 
 -- ── 0. the stdlib index is built only when a reader of it can matter ─────────
-test "the edit rules ask for the index only on a wildcard import" = expectEach [
-  (
-    "reimpl disabled",
-    expectFalse
-      (stdlibIndexNeeded [] [
-        "rule-stdlib-reimpl",
-        "rule-let-underscore-unit",
-        "rule-discarded-result",
-        "rule-foldable-on-result",
-        "rule-walker-wildcard",
-        "rule-comment-stale-backtick",
-        "rule-unused-import",
-      ]),
-  ),
-  ("reimpl active", expectTrue (stdlibIndexNeeded [] [])),
-  ("edit rules active", expectTrue (wildIndexNeeded [] ["rule-stdlib-reimpl"])),
-  ("only reimpl", expectFalse (wildIndexNeeded ["rule-stdlib-reimpl"] [])),
-  (
-    "no wildcard",
-    expectFalse (sourceHasWildImport """
+test "the edit rules that read no signatures ask for the index only on a wildcard import" = expectEach
+  [
+    (
+      "reimpl disabled",
+      expectFalse
+        (stdlibIndexNeeded [] [
+          "rule-stdlib-reimpl",
+          "rule-bool-simplify",
+          "rule-concat-to-interp",
+          "rule-double-reverse",
+          "rule-fuse-list-pipeline",
+          "rule-match-to-map",
+          "rule-let-underscore-unit",
+          "rule-discarded-result",
+          "rule-foldable-on-result",
+          "rule-walker-wildcard",
+          "rule-comment-stale-backtick",
+          "rule-unused-import",
+        ]),
+    ),
+    ("reimpl active", expectTrue (stdlibIndexNeeded [] [])),
+    (
+      "edit rules active",
+      expectTrue (wildIndexNeeded [] ["rule-stdlib-reimpl"]),
+    ),
+    ("only reimpl", expectFalse (wildIndexNeeded ["rule-stdlib-reimpl"] [])),
+    (
+      "no wildcard",
+      expectFalse (sourceHasWildImport """
 import map.{Map, get}
 main = 1
 """),
-  ),
-  (
-    "wildcard",
-    expectTrue (sourceHasWildImport """
+    ),
+    (
+      "wildcard",
+      expectTrue (sourceHasWildImport """
 import list.{map}
 import map.*
 """),
-  ),
-]
+    ),
+  ]
 
 -- ── 1. the per-file-only gap, pinned ────────────────────────────────────────
 test "the old per-file-only triple builder never carries a duplicate-body finding" =
@@ -563,7 +572,7 @@ fixedSource path = match readFile path
   Err _ => None
   Ok src => match lintParseSource src
     Err _ => None
-    Ok (decls, pos) => Some (fst (applyFixes [] [] src decls pos))
+    Ok (decls, pos) => Some (fst (applyFixes Unsafe [] [] src decls pos))
 
 fixResult : String -> String -> <FileRead> Expectation
 fixResult path fixedPath = match readFile fixedPath

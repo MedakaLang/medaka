@@ -416,13 +416,16 @@ test "--fix past the pass limit says so and exits non-zero" = withScratchDir
         ),
         (
           "the file is settled",
-          expectEqual (Ok "deep x = x\n") (readFile "\{dir}/p5/deep.mdk"),
+          expectEqual
+            (Ok "deep : Bool -> Bool\ndeep x = x\n")
+            (readFile "\{dir}/p5/deep.mdk"),
         ),
       ])
 
--- `deep x = x == True == ... == True` with `n` comparisons.
+-- `deep x = x == True == ... == True` with `n` comparisons, under its signature.
 deepChain : Int -> String
-deepChain n = "deep x = x" ++ concat (replicate n " == True") ++ "\n"
+deepChain n =
+  "deep : Bool -> Bool\ndeep x = x" ++ concat (replicate n " == True") ++ "\n"
 
 -- The declaration index keys a file by its canonical path, so the verdict on a
 -- callee declared in the linted file must not depend on how the path is typed.

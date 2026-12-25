@@ -1,0 +1,174 @@
+-- compiler/tools/lint_pins.mdk — whether a rewrite that drops an operation from around
+-- an expression leaves the expression's type decided.  `if c then True else False` makes
+-- `c` a `Bool`; `c` alone does not, and in a function without a signature a call that
+-- passes a value of no decided type (`def`, `fromInt 3`) is then ambiguous.  Such a fix
+-- is `Safe` only where something else decides the type.
+
+import list.{findMap}
+import frontend.ast.{
+  Decl(..), Expr(..), ExternDecl(..), IfaceMethod(..), LetBind(..), Loc(..),
+  Section(..), Ty(..), bareDecl
+}
+import frontend.ast_walk.{DeclBody(..), declBodies}
+import hash_map as HM
+import hash_map.{HashMap}
+import tools.lint_core.{
+  Applicability(..), Ctx(..), FileFacts, Memo, StdlibIndex, factDeclLocs,
+  factScopes, memoGet, memoNew, projectIndexOf
+}
+import tools.lint_index.{IndexRow(..), Ns(..), rowSig, stdlibRowsNamed}
+import tools.lint_scope.{
+  Binder(..), BinderKind(..), NameSite(..), binderOf, ownerNameSites
+}
+import tools.lint_shared.{tyVarsOf, isCtorName, unwrapLoc, varSite}
+import support.util.{joinWith}
+
+-- What the declarations of one file say about types.  [dtTyped] holds the first line of
+-- each declaration whose type is written: a signed function, an `impl`, an interface, a
+-- `test` or a `prop`, which nothing calls.  [dtParams] holds the places of the
+-- parameters of declarations, and not of functions inside them.
+data DeclTypes = DeclTypes {
+  dtTyped : HashMap Int Unit,
+  dtParams : HashMap (Int, Int) Unit,
+  dtSigs : HashMap String Ty,
+}
+
+-- The type facts of one file, beside the index and the facts of its rules.
+public export data Pins = Pins {
+  pnIndex : StdlibIndex,
+  pnFacts : FileFacts,
+  pnTypes : Memo DeclTypes,
+}
+
+-- The type facts are read when a fix first asks.
+export
+pinsOf : StdlibIndex -> FileFacts -> Pins
+pinsOf idx facts = Pins {
+  pnIndex = idx,
+  pnFacts = facts,
+  pnTypes = memoNew (_ => declTypesOf (factDeclLocs facts)),
+}
+
+declTypesOf : List (Decl, Option Loc) -> DeclTypes
+declTypesOf located =
+  let sigs = HM.fromList (flatMap (writtenTypes << fst) located)
+  let sites = flatMap (paramSites << fst) located
+  DeclTypes {
+    dtTyped = HM.fromList (flatMap (typedLine sigs) located),
+    dtParams = HM.fromList (map (site => (site, ())) sites),
+    dtSigs = sigs,
+  }
+
+writtenTypes : Decl -> List (String, Ty)
+writtenTypes d = match bareDecl d
+  DTypeSig _ name ty _ => [(name, ty)]
+  DExtern e => [(e.edName, e.edTy)]
+  DInterface { methods, ... } =>
+    map ((IfaceMethod name ty _ _) => (name, ty)) methods
+  _ => []
+
+typedLine : HashMap String Ty -> (Decl, Option Loc) -> List (Int, Unit)
+typedLine _ (_, None) = []
+typedLine sigs (d, Some (Loc _ line _ _ _)) =
+  if typeWritten sigs (bareDecl d) then [(line, ())] else []
+
+typeWritten : HashMap String Ty -> Decl -> Bool
+typeWritten sigs (DFunDef _ name _ _ _ _) = HM.has name sigs
+typeWritten sigs (DLetGroup _ binds) =
+  all ((LetBind name _ _ _) => HM.has name sigs) binds
+typeWritten _ (DImpl {} | DInterface {} | DTest _ _ _ _ | DProp _ _ _ _ _) =
+  True
+typeWritten _ _ = False
+
+paramSites : Decl -> List (Int, Int)
+paramSites d =
+  flatMap
+    ((DeclBody owner _) =>
+      map ((NameSite _ loc _) => placeOf loc) (ownerNameSites owner))
+    (declBodies d)
+
+placeOf : Loc -> (Int, Int)
+placeOf (Loc _ line col _ _) = (line, col)
+
+-- How far a fix may be trusted that leaves [e] without an operation that decided its
+-- type.
+export
+trustUnpinned : Pins -> Ctx -> Expr -> Applicability
+trustUnpinned pins ctx e = if typeDecided pins ctx e then Safe else Unsafe
+
+-- Is the outermost constructor of the type of [e] decided by [e] itself, or by the
+-- signature of the declaration around it?  What this file cannot tell, such as the
+-- type of an imported function outside the standard library, counts as decided under a
+-- signature and as open without one.
+export
+typeDecided : Pins -> Ctx -> Expr -> Bool
+typeDecided pins ctx e0 = go e0
+  where
+    typed = match ctx.ctxDeclLoc
+      Some (Loc _ line _ _ _) => HM.has line (memoGet pins.pnTypes).dtTyped
+      None => False
+    go e = match unwrapLoc e
+      ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EStringInterp _ => True
+      ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ => True
+      ERangeArray _ _ _ | ELam _ _ | ERecordCreate _ _ _ => True
+      EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | ESection _ => True
+      EAnnot _ _ | EHeadAnnot _ _ => True
+      EBinOp op a b _ => operator op a b
+      EVar _ | EApp _ _ => spine e 0
+      _ => typed
+    operator op a b
+      | elem op ["==", "/=", "<", ">", "<=", ">=", "&&", "||", "::"] = True
+      | op == "++" = go a || go b
+      | elem op ["+", "-", "*", "/", "%"] = typed || fixes a || fixes b
+      | otherwise = typed
+    -- A number is of every numeric type.
+    fixes e = match unwrapLoc e
+      ENumLit _ _ _ => False
+      _ => go e
+    spine e given = match unwrapLoc e
+      EApp f _ => spine f (given + 1)
+      EVar n => if isCtorName n then True else nameDecided pins typed n e given
+      _ => typed
+
+-- The same of a call of [n] with [given] arguments, in a declaration whose type is
+-- written or not ([typed]).
+nameDecided : Pins -> Bool -> String -> Expr -> Int -> Bool
+nameDecided pins typed n site given =
+  let known = memoGet pins.pnTypes
+  let written ty = resultDecided typed ty given
+  let declared modules member =
+    optionOr typed (map written (stdlibType pins.pnIndex modules member))
+  match andThen (varSite site) (binderOf (factScopes pins.pnFacts))
+    Some b => match b.binderKind
+      BParam => typed && HM.has (placeOf b.binderSpan) known.dtParams
+      BTopLevel => optionOr typed (map written (HM.get n known.dtSigs))
+      BImport => declared [joinWith "." b.binderFrom] b.binderOrigin
+      _ => typed
+    None => declared ["core", "runtime"] n
+
+-- The type written for a value or method [n] of one of [modules].
+stdlibType : StdlibIndex -> List String -> String -> Option Ty
+stdlibType idx modules n =
+  findMap
+    (row => if elem row.ixrModule modules then rowSig row else None)
+    (stdlibRowsNamed (projectIndexOf idx) NsValue n)
+
+-- Does a function of type [ty], given [given] arguments, answer a type whose head is
+-- decided?  A variable that is also an argument's is as decided as the argument, which
+-- counts under a signature only; one that is no argument's is the caller's to choose.
+resultDecided : Bool -> Ty -> Int -> Bool
+resultDecided typed ty0 given0 = go [] ty0 given0
+  where
+    go args ty given = match ty
+      TyConstrained _ t | TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _ =>
+        go args t given
+      TyFun a b if given > 0 => go (a :: args) b (given - 1)
+      _ => match headVar ty
+        Some v => typed && any (elem v << tyVarsOf) args
+        None => True
+
+headVar : Ty -> Option String
+headVar (TyVar v) = Some v
+headVar (TyApp f _) = headVar f
+headVar (TyNamed _ t _ | TyQual t _ _ | TyEffect _ _ t) = headVar t
+headVar _ = None

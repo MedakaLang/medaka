@@ -3,10 +3,10 @@
 -- directive parser, and the stdlib path predicates.
 
 import frontend.ast.{
-  Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
-  Pat(..), UseMember(..), Guard(..), Arm(..), patBoundNames, ImplMethod(..),
-  DoStmt(..), Section(..), InterpPart(..), GuardArm(..), FieldAssign(..),
-  LetBind(..), FunClause(..), Ns(..), bareDecl, guardMissName
+  Constraint(..), Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc,
+  Ty(..), Pat(..), UseMember(..), Guard(..), Arm(..), patBoundNames,
+  ImplMethod(..), DoStmt(..), Section(..), InterpPart(..), GuardArm(..),
+  FieldAssign(..), LetBind(..), FunClause(..), Ns(..), bareDecl, guardMissName
 }
 import frontend.name_scope.{spellingNs}
 import frontend.parser.{
@@ -623,6 +623,19 @@ tyHeadName (TyCon { tyConName = n }) = Some n
 tyHeadName (TyApp f _) = tyHeadName f
 tyHeadName _ = None
 
+-- The type variables of a type, in order and with repeats.
+export
+tyVarsOf : Ty -> List String
+tyVarsOf (TyVar v) = [v]
+tyVarsOf (TyCon {} | TyRow _ _ _ | TyAuth _ _) = []
+tyVarsOf (TyApp a b | TyFun a b) = tyVarsOf a ++ tyVarsOf b
+tyVarsOf (TyTuple ts) = flatMap tyVarsOf ts
+tyVarsOf (TyConstrained cs t) = flatMap constrTyVars cs ++ tyVarsOf t
+tyVarsOf (TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _) = tyVarsOf t
+
+constrTyVars : Constraint -> List String
+constrTyVars c = flatMap tyVarsOf c.constraintArgs
+
 export
 topDefNameL : (Decl, Option Loc) -> List (String, Option Loc)
 topDefNameL (DFunDef _ name _ _ _ _, loc) = [(name, loc)]
@@ -1134,6 +1147,27 @@ usesPreludeName idx facts hd = match varSite hd
     isNone (binderOf (factScopes facts) l)
       && not (wildBinds idx facts (varName hd))
   None => False
+
+-- Whether the use `hd` means the export of the library module [home] so named: the file
+-- lists it, under that name, in an import of [home], or has `import home.*` and no other
+-- wildcard import that may bring the name.  A project's own module [home] is not the
+-- library's.
+export
+usesModuleName : StdlibIndex -> FileFacts -> String -> Expr -> Bool
+usesModuleName idx facts home hd = match varSite hd
+  None => False
+  Some l =>
+    not (elem home facts.ffLocalMods)
+      && (match binderOf (factScopes facts) l
+        Some b =>
+          b.binderKind == BImport
+            && b.binderFrom == [home]
+            && b.binderOrigin == varName hd
+        None =>
+          filter
+              (wildMayBind idx facts.ffLocalMods (varName hd))
+              (wildImports (factScopes facts))
+            == [[home]])
 
 -- Whether the file binds `name` anywhere, or a wildcard import may.
 export

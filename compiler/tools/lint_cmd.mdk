@@ -153,6 +153,7 @@ lintHelpText = stringConcat [
   "  medaka lint --explain <rule>\n", "\n",
   "  --fix                 rewrite fixable findings in-place\n",
   "  --unsafe-fixes        with --fix: also apply fixes that may change behavior\n",
+  "                       or leave a type to be annotated\n",
   "  --json                emit the {\"files\":[...]} structured-diagnostics\n",
   "                       envelope instead of human text (--fix is ignored)\n",
   "  --cache                reuse per-file results for files whose content is\n",

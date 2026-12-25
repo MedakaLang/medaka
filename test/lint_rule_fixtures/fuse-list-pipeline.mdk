@@ -5,8 +5,10 @@
 -- `filterMap`; `lint_hints_test.mdk` pins that guard.
 
 import bytes as B
+import list.{somes}
 
 -- POSITIVE: somes over map.
+keptRows : (Int -> Option Int) -> List Int -> List Int
 -- expect-next-line rule-fuse-list-pipeline
 keptRows f xs = somes (map f xs)
 
@@ -127,3 +129,7 @@ mapOfFilter f p xs = map f (filter p xs)
 headOfMap f xs = head (map f xs)
 emptyOfMap f xs = isEmpty (map f xs)
 oneMap f xs = map f xs
+
+-- Without a signature nothing else makes `xs` a list, so the fix is unsafe.
+-- expect-next-line rule-fuse-list-pipeline unfixed
+unsignedRows f xs = somes (map f xs)

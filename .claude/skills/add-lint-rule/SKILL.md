@@ -131,7 +131,7 @@ every top-level directory, not only `compiler stdlib sqlite`.
 
 A fix is a span edit. The visitor attaches a `Fix` (`fixApplicability`, `fixEdits : List FixEdit`,
 `fixMessage`) to each finding; `fixSource` in `tools/lint.mdk` runs the edit loop over the rules that
-emit edits, then the decl-rewrite adapter. `compiler/tools/lint_fix.mdk` validates every edit against
+emit edits, then the decl-rewrite adapter, in rounds until the adapter finds nothing. `compiler/tools/lint_fix.mdk` validates every edit against
 the source snapshot, applies a non-overlapping subset, re-parses, and repeats for at most 32 passes.
 A rule whose fix cannot be expressed as span edits stays on the decl-rewrite adapter (`exprRuleFix`
 in `lint_shared.mdk`).
@@ -140,6 +140,12 @@ in `lint_shared.mdk`).
 `Unsafe` (applied only under `--unsafe-fixes`), `SuggestOnly` is `Suggest` (never applied).
 `grep -ln 'FixableUnsafe\|SuggestOnly' compiler/tools/lint_rule_*.mdk` lists the rules that use the
 last two.
+
+**A `Safe` fix never stops a program from compiling.** A rewrite that drops the operation which made
+an operand a `Bool`, a `String` or a list (`if c then True else False` to `c`) leaves a function
+without a signature open to more types. Take its applicability from `trustUnpinned` in
+`compiler/tools/lint_pins.mdk`; in a hint row, add `Unpins "a"` for the metavariable `a`. A rewrite
+that asks for an instance the code did not need is `Unsafe`.
 
 **Build the fix.** In the visitor, with the detector's rewritten node `rewritten` and the node `e`:
 

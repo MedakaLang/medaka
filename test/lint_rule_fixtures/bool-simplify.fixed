@@ -4,12 +4,14 @@
 -- directly above that line, and one in an interface default sits in the
 -- interface.
 
+ifTrueFalse : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 ifTrueFalse c = c
 
 -- expect-next-line rule-bool-simplify
 ifFalseTrue c = not c
 
+eqTrue : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 eqTrue x = x
 
@@ -19,6 +21,7 @@ eqFalse x = not x
 -- expect-next-line rule-bool-simplify
 neTrue x = not x
 
+doubleNot : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 doubleNot x = x
 
@@ -28,8 +31,8 @@ test "redundant if in a test body" = expectTrue (1 < 2)
 -- expect-next-line rule-bool-simplify
 prop "redundant comparison in a prop body" (b : Bool) = b == b
 
--- expect-next-line rule-bool-simplify
-let rec loop b = b
+-- expect-next-line rule-bool-simplify unfixed
+let rec loop b = not (not b)
 
 interface Flag a where
   flag : a -> Bool
@@ -59,25 +62,30 @@ interface Plain a where
 -- Fixture for rule-bool-simplify: redundant boolean shapes.
 
 -- POSITIVE: if selecting the two bool literals.
+ifTF : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 ifTF c = c
 -- expect-next-line rule-bool-simplify
 ifFT c = not c
 
 -- POSITIVE: comparison against a bool literal (either side).
+eqT : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 eqT x = x
 -- expect-next-line rule-bool-simplify
 eqF x = not x
 -- expect-next-line rule-bool-simplify
 neT x = not x
+neF : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 neF x = x
+tEq : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 tEq x = x
 
 -- POSITIVE: double negation (`not` only — `!` is Ref-deref since #1739 half A,
 -- so `!!x` below is a NEGATIVE case).
+notNot : Bool -> Bool
 -- expect-next-line rule-bool-simplify
 notNot x = x
 bangBang x = !!x
@@ -110,7 +118,32 @@ inChain x y = y && not x && y
 -- expect-next-line rule-bool-simplify unfixed
 commentInside c = if c then {- kept -} True else False
 
+commentOutside : Bool -> Bool
 commentOutside c =
   -- explains the choice
   -- expect-next-line rule-bool-simplify
   c
+
+-- Without a signature nothing else makes `c` a `Bool`, so the fix is unsafe; a
+-- comparison is a `Bool` by itself, and `not c` still makes `c` one.
+-- expect-next-line rule-bool-simplify unfixed
+unsigned c = if c then True else False
+-- expect-next-line rule-bool-simplify
+unsignedComparison n = n < 1
+-- expect-next-line rule-bool-simplify
+unsignedNot c = not c
+
+-- The parameter of a local function has no written type either.
+localParam : Bool -> Bool
+localParam b = go b
+  where
+    -- expect-next-line rule-bool-simplify unfixed
+    go x = x == True
+
+-- `pick` answers the type its caller asks for.
+interface Pick a where
+  pick : Int -> a
+
+answersAny : Int -> Bool
+-- expect-next-line rule-bool-simplify unfixed
+answersAny n = pick n == True
