@@ -35,7 +35,8 @@ import types.module_interface_sexp.{
   decodeModuleSectionGatedWith, decodeModuleSectionCarriedWith,
   encodeModuleFile, encodeModuleFileCarrying, factsFileCodec,
   factsFileCodecReading, factsSectionReader, fullSectionReader, keyDifference,
-  moduleFormatVersion, readModuleFileKey, sectionLine, diagNode
+  moduleFormatVersion, readModuleFileKey, sectionBody, sectionLine, diagNode,
+  interfaceNode, joinsNode
 }
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{Atom, atomWith, builtinLabel}
@@ -330,7 +331,21 @@ standalonesOf mi = map ((_, fe) => map ppPubScheme fe.feStandalone) mi.miExports
 
 -- The section line of [mi] alone.
 lineOf : ModuleInterface -> String
-lineOf mi = sectionLine ModuleSection { msJoins = [], msInterface = mi }
+lineOf mi = sectionLine [] (sectionBody mi)
+
+-- A writer puts a section together from a text it wrote once
+-- (`encodeModuleFileOf`), so the line over that text is held to the rendering
+-- of the section's whole node, which is what a reader parses.
+test "a section line over a written interface is the rendering of the section's node" =
+  let _ = richDrive "sn" 7811 "sn-k"
+  match interfaceOf "sn_lib"
+    None => fail "the drive recorded no interface"
+    Some mi =>
+      let joins = [joinOf "Stdout", []]
+      expectEqual
+        (renderSExp (SList [SAtom "section", joinsNode joins, interfaceNode mi])
+          ++ "\n")
+        (sectionLine joins (sectionBody mi))
 
 test "a standalone alternative that renders as the scheme is written as same and read back equal" =
   let _ = richDrive "sa" 7801 "sa-k"
@@ -1043,9 +1058,7 @@ test "a file's sections are the lines the writer renders, each under its entry's
       Some (one, oneFile) => expectEach [
         (
           "the sections follow the index as sectionLine renders them",
-          expectEqual
-            (sectionLine ModuleSection { msJoins = [], msInterface = one })
-            (sectionsText oneFile),
+          expectEqual (lineOf one) (sectionsText oneFile),
         ),
         (
           "the index is one line",
@@ -1492,7 +1505,8 @@ sectionsReadBy reader f text = do
 
 -- The section lines of [read], or its refusal.
 sectionLinesOf : Result InterfaceFault (List ModuleSection) -> List String
-sectionLinesOf (Ok sections) = map sectionLine sections
+sectionLinesOf (Ok sections) =
+  map (s => sectionLine s.msJoins (sectionBody s.msInterface)) sections
 sectionLinesOf (Err fault) = [verdict (Err fault)]
 
 -- The number of binder rows the full reader finds in the file [text].

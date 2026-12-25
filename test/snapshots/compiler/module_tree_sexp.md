@@ -1,5 +1,5 @@
 # META
-source_lines=265
+source_lines=274
 stages=DESUGAR,MARK
 # SOURCE
 -- The tree arm's additional rows. Declarations and both evidence tables use
@@ -217,21 +217,30 @@ treeFileCodec facts =
   let digest = F.sha256Hex facts
   ModuleFileCodec {
     mfTag = treeFileTag,
-    mfEncode = treeSectionLine digest,
+    mfBody =
+      mi =>
+        optionOrPanic "tree section without recorded trees" (treePayloadOf mi),
+    mfLine = treeSectionLine digest,
     mfDecode = readTreeSection facts digest,
   }
 
-treeSectionLine : String -> ModuleSection -> String
-treeSectionLine digest s = match s.msInterface.miTrees
-  Some trees =>
-    let header =
-      renderSExp
-        (tagged "marked" [
-          SAtom digest,
-          tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
-        ])
-    "\{header}\n\{encodeTreePayload trees s.msInterface.miEvTable}\n"
-  None => panic "tree section without recorded trees"
+-- The trees [mi] recorded, as a tree section holds them under its header;
+-- none when the drive recorded no trees.  No facts file is in the text, so a
+-- writer has it before the facts file the section is bound to.
+export
+treePayloadOf : ModuleInterface -> Option String
+treePayloadOf mi =
+  map (trees => encodeTreePayload trees mi.miEvTable) mi.miTrees
+
+treeSectionLine : String -> List (List Atom) -> String -> String
+treeSectionLine digest joins payload =
+  let header =
+    renderSExp
+      (tagged "marked" [
+        SAtom digest,
+        tagged "joins" [listSExp (listSExp atomSExp) joins],
+      ])
+  "\{header}\n\{payload}\n"
 
 treeHeader : Reader (String, List (List Atom))
 treeHeader path (SList [SAtom "marked", SAtom digest, js]) =
@@ -313,9 +322,11 @@ readTreeSection facts digest key path text = match F.splitAfterLine text
 (DTypeSig true "treeFileTag" (TyCon "String"))
 (DFunDef false "treeFileTag" () (ELit (LString "medaka-module-trees")))
 (DTypeSig true "treeFileCodec" (TyFun (TyCon "String") (TyCon "ModuleFileCodec")))
-(DFunDef false "treeFileCodec" ((PVar "facts")) (EBlock (DoLet false false (PVar "digest") (EApp (EVar "F.sha256Hex") (EVar "facts"))) (DoExpr (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "treeFileTag")) (fa "mfEncode" (EApp (EVar "treeSectionLine") (EVar "digest"))) (fa "mfDecode" (EApp (EApp (EVar "readTreeSection") (EVar "facts")) (EVar "digest"))))))))
-(DTypeSig false "treeSectionLine" (TyFun (TyCon "String") (TyFun (TyCon "ModuleSection") (TyCon "String"))))
-(DFunDef false "treeSectionLine" ((PVar "digest") (PVar "s")) (EMatch (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miTrees") (arm (PCon "Some" (PVar "trees")) () (EBlock (DoLet false false (PVar "header") (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "marked"))) (EListLit (EApp (EVar "SAtom") (EVar "digest")) (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "encodeTreePayload") (EVar "trees")) (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miEvTable")))) (ELit (LString "\n")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "tree section without recorded trees"))))))
+(DFunDef false "treeFileCodec" ((PVar "facts")) (EBlock (DoLet false false (PVar "digest") (EApp (EVar "F.sha256Hex") (EVar "facts"))) (DoExpr (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "treeFileTag")) (fa "mfBody" (ELam ((PVar "mi")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "tree section without recorded trees"))) (EApp (EVar "treePayloadOf") (EVar "mi"))))) (fa "mfLine" (EApp (EVar "treeSectionLine") (EVar "digest"))) (fa "mfDecode" (EApp (EApp (EVar "readTreeSection") (EVar "facts")) (EVar "digest"))))))))
+(DTypeSig true "treePayloadOf" (TyFun (TyCon "ModuleInterface") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "treePayloadOf" ((PVar "mi")) (EApp (EApp (EVar "map") (ELam ((PVar "trees")) (EApp (EApp (EVar "encodeTreePayload") (EVar "trees")) (EFieldAccess (EVar "mi") "miEvTable")))) (EFieldAccess (EVar "mi") "miTrees")))
+(DTypeSig false "treeSectionLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "treeSectionLine" ((PVar "digest") (PVar "joins") (PVar "payload")) (EBlock (DoLet false false (PVar "header") (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "marked"))) (EListLit (EApp (EVar "SAtom") (EVar "digest")) (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EVar "joins")))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "payload"))) (ELit (LString "\n"))))))
 (DTypeSig false "treeHeader" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "treeHeader" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "marked"))) (PCon "SAtom" (PVar "digest")) (PVar "js")))) (EApp (EApp (EVar "map") (ELam ((PVar "joins")) (ETuple (EVar "digest") (EVar "joins")))) (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "marked"))) (ELit (LInt 2)))) (EVar "js"))))
 (DFunDef false "treeHeader" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "marked")) (ELit (LInt 2))))) (EVar "node")))
@@ -367,9 +378,11 @@ readTreeSection facts digest key path text = match F.splitAfterLine text
 (DTypeSig true "treeFileTag" (TyCon "String"))
 (DFunDef false "treeFileTag" () (ELit (LString "medaka-module-trees")))
 (DTypeSig true "treeFileCodec" (TyFun (TyCon "String") (TyCon "ModuleFileCodec")))
-(DFunDef false "treeFileCodec" ((PVar "facts")) (EBlock (DoLet false false (PVar "digest") (EApp (EVar "F.sha256Hex") (EVar "facts"))) (DoExpr (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "treeFileTag")) (fa "mfEncode" (EApp (EVar "treeSectionLine") (EVar "digest"))) (fa "mfDecode" (EApp (EApp (EVar "readTreeSection") (EVar "facts")) (EVar "digest"))))))))
-(DTypeSig false "treeSectionLine" (TyFun (TyCon "String") (TyFun (TyCon "ModuleSection") (TyCon "String"))))
-(DFunDef false "treeSectionLine" ((PVar "digest") (PVar "s")) (EMatch (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miTrees") (arm (PCon "Some" (PVar "trees")) () (EBlock (DoLet false false (PVar "header") (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "marked"))) (EListLit (EApp (EVar "SAtom") (EVar "digest")) (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "encodeTreePayload") (EVar "trees")) (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miEvTable")))) (ELit (LString "\n")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "tree section without recorded trees"))))))
+(DFunDef false "treeFileCodec" ((PVar "facts")) (EBlock (DoLet false false (PVar "digest") (EApp (EVar "F.sha256Hex") (EVar "facts"))) (DoExpr (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "treeFileTag")) (fa "mfBody" (ELam ((PVar "mi")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "tree section without recorded trees"))) (EApp (EVar "treePayloadOf") (EVar "mi"))))) (fa "mfLine" (EApp (EVar "treeSectionLine") (EVar "digest"))) (fa "mfDecode" (EApp (EApp (EVar "readTreeSection") (EVar "facts")) (EVar "digest"))))))))
+(DTypeSig true "treePayloadOf" (TyFun (TyCon "ModuleInterface") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "treePayloadOf" ((PVar "mi")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "trees")) (EApp (EApp (EVar "encodeTreePayload") (EVar "trees")) (EFieldAccess (EVar "mi") "miEvTable")))) (EFieldAccess (EVar "mi") "miTrees")))
+(DTypeSig false "treeSectionLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "treeSectionLine" ((PVar "digest") (PVar "joins") (PVar "payload")) (EBlock (DoLet false false (PVar "header") (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "marked"))) (EListLit (EApp (EVar "SAtom") (EVar "digest")) (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EVar "joins")))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "header"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "payload"))) (ELit (LString "\n"))))))
 (DTypeSig false "treeHeader" (TyApp (TyCon "Reader") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "treeHeader" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "marked"))) (PCon "SAtom" (PVar "digest")) (PVar "js")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "joins")) (ETuple (EVar "digest") (EVar "joins")))) (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "marked"))) (ELit (LInt 2)))) (EVar "js"))))
 (DFunDef false "treeHeader" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "marked")) (ELit (LInt 2))))) (EVar "node")))

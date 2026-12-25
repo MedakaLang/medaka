@@ -857,6 +857,14 @@ one-stage build that links starts the write with the linked binary while that bi
 stdlib package it is then linked with (`iface_begin`), where the two used to run one
 after the other; that package emit reads no interface file (`MEDAKA_NO_INTERFACE=1`).
 
+The write itself checks the modules once a profile, and it does so in a process a profile: every
+profile but the last is driven by a copy of the writer made before its own drive
+(`drivesOf` in `compiler/tools/interface_cmd.mdk`), which hands back the sections it recorded, already
+written. Each drive then starts from the same ids, so a module the profiles judge alike has one
+section under both joins where a second drive in the same process gave it a second section that
+differed in its ids alone. `MEDAKA_INTERFACE_JOBS=1` has one process drive at a time and writes the
+same files. A copy whose drive has an error leaves nothing, and the writer makes that drive itself.
+
 `interface write` also writes `stdlib/core.mdke` beside `core.mdki`: core elaborated once, the
 dict-passed trees the tree arm (`run`, the emitter child, `medaka test`'s eval drives) continues from
 instead of re-elaborating core. It has the same key components as `core.mdki` and its own format tag

@@ -1,0 +1,2 @@
+old writer, profiles reversed: exit 0
+files 182 {'full equal': 182, 'full differs': 0, 'full absent in old': 0, 'other equal': 180, 'other differs': 0, 'other absent in old': 0}
