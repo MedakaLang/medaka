@@ -6,7 +6,7 @@
 import backend.llvm_emit_test_support_test.{llOf}
 import backend.wasm_emit_test_support_test.{watOf}
 import list.{drop}
-import string.{lines, unlines}
+import string.{lines, trimLeft, unlines}
 import test.{Expectation, expectAll, expectEqual, labelFail}
 
 -- [sizeOf] measures the program [srcAt] gives.
@@ -78,6 +78,36 @@ test "an arm that every constructor's leaf selects" = expectAll [
   labelFail "Wasm" (expectLinear watLines 10 wildcardOf),
   labelFail "LLVM" (expectLinear llLines 10 wildcardOf),
 ]
+
+-- Arms with a leaf under each of two heads and a body apiece.
+sharedOf : Int -> String
+sharedOf n =
+  unlines
+    (["data O = N | S Int", "", "data T", "  = C100"]
+      ++ drop 1 (numbered (i => "  | C\{i}") n)
+      ++ ["", "h x = if x > 900 then h (x - 1) else x", ""]
+      ++ ["g a m x = match (a, m)", "  (S 1, _) => 1"]
+      ++ numbered
+        (i =>
+          "  (_, C\{i}) => \{joinPlus (map (k => "h (x + \{i + k})") [0..12])}")
+        n
+      ++ ["", "main = g N C101 3"])
+
+deepestIndent : String -> Int
+deepestIndent src =
+  let indentOf line = stringLength line - stringLength (trimLeft line)
+  fold (acc line => max acc (indentOf line)) 0 (lines src)
+
+test "arms that two leaves select" = expectAll [
+  labelFail "Wasm" (expectLinear watLines 10 sharedOf),
+  labelFail "LLVM" (expectLinear llLines 10 sharedOf),
+]
+
+-- A level of indentation for each arm is a copy of the tree's lines for each arm.
+test "the text of one shared arm's block is not nested in the next's" =
+  expectEqual
+    (deepestIndent (watOf (sharedOf 2)))
+    (deepestIndent (watOf (sharedOf 12)))
 
 -- Matches in the last arm of one another, each with two leaves that select it.
 nestedOf : Int -> String

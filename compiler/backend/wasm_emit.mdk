@@ -8681,17 +8681,11 @@ emitDecisionTail prog env arity scrut arms tree =
   let treeCode = emitTreeTail progT env arity 1 occ0 [occ0] arms tree
   st
     ++ ["local.set $" ++ scrutL]
-    ++ fold (inner a => orBlockTail prog env arity a inner) treeCode shared
-
--- A tail tree's code wrapped in the block of the shared arm [a], the arm's body
--- after the block.  Every path out of the tree but a leaf's branch returns
--- or branches further out, so nothing falls into the body.
-orBlockTail : Prog -> Env -> Int -> OrArm -> List String -> List String
-orBlockTail prog env arity a inner =
-  orBlockOpen a
-    ++ indent (inner ++ ["unreachable"])
-    ++ orBlockClose a
-    ++ emitRefTail prog (orBodyEnv env a) arity a.oaBody
+    ++ withOrBodies
+      ["unreachable"]
+      (a => emitRefTail prog (orBodyEnv env a) arity a.oaBody)
+      treeCode
+      shared
 
 -- the decision tree, with arm LEAVES emitted in tail position.  Structurally mirrors
 -- emitTreeRef but: leaves → emitRefTail (return_call / value+return), and switches do
@@ -9660,23 +9654,26 @@ emitTreeShared prog env d decLabel occ0 arms tree =
   let shared = orArms ("$or" ++ intToString d) arms tree
   let progT = progWithOrBlocks shared prog
   let treeCode = emitTreeRef progT env d decLabel occ0 [occ0] arms tree
-  if isEmptyL shared then
+  withOrBodies
+    ["br " ++ decLabel]
+    (a => emitRefExpr prog (orBodyEnv env a) d a.oaBody)
     treeCode
-  else
-    fold
-      (inner a => orBlockRef prog env d decLabel a inner)
-      (treeCode ++ ["br " ++ decLabel])
-      shared
+    shared
 
--- [inner] wrapped in the block of the shared arm [a], the arm's body after the
--- block.
-orBlockRef : Prog -> Env -> Int -> String -> OrArm -> List String -> List String
-orBlockRef prog env d decLabel a inner =
-  orBlockOpen a
-    ++ indent inner
-    ++ orBlockClose a
-    ++ emitRefExpr prog (orBodyEnv env a) d a.oaBody
-    ++ ["br " ++ decLabel]
+-- [tree] in the blocks of the arms [shared], the first arm's innermost, and each arm's
+-- body after the `end` of its block.  [leave] ends the tree and each body, so none
+-- falls into the next.  The blocks open side by side: nesting the text of one in the
+-- next would copy the tree once for each arm.
+withOrBodies : List String ->
+  (OrArm -> List String) ->
+  List String ->
+  List OrArm ->
+  List String
+withOrBodies _ _ tree [] = tree
+withOrBodies leave bodyOf tree shared =
+  flatMap orBlockOpen (reverseL shared)
+    ++ indent (tree ++ leave)
+    ++ flatMap (a => orBlockClose a ++ bodyOf a ++ leave) shared
 
 -- An arm whose body several leaves share (`sharedArms`): its index, its block's
 -- label, the variables a candidate's leaf carries out of the block, in order,
