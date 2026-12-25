@@ -1,5 +1,5 @@
 # META
-source_lines=663
+source_lines=667
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -202,7 +202,7 @@ foldKids g acc (CApp h args _) = foldEach g (g acc h) args
 foldKids g acc (CLam _ body) = g acc body
 foldKids g acc (CLet _ _ rhs body) = g (g acc rhs) body
 foldKids g acc (CLetGroup binds body) =
-  g (fold (foldBindBodies g) acc binds) body
+  g (fold (foldBindClauses g) acc binds) body
 foldKids g acc (CMatch scrut arms) = fold (foldArm g) (g acc scrut) arms
 foldKids g acc (CDecision scrut arms _) = fold (foldArm g) (g acc scrut) arms
 foldKids g acc (CIf c t e) = g (g (g acc c) t) e
@@ -235,7 +235,11 @@ foldEach g acc0 es0 = go acc0 es0
 -- `foldExpr` over the body of each clause of a binding.
 export
 foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
-foldBindBodies g acc (CBind _ clauses _ _) =
+foldBindBodies f = foldBindClauses (foldExpr f)
+
+-- Fold [g] over the body of each clause of a binding, the bodies' roots only.
+foldBindClauses : (a -> CExpr -> a) -> a -> CBind -> a
+foldBindClauses g acc (CBind _ clauses _ _) =
   fold (acc' clause => g acc' (clauseBody clause)) acc clauses
 
 foldArm : (a -> CExpr -> a) -> a -> CArm -> a
@@ -753,7 +757,7 @@ spineOf e = (e, [])
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "h"))) (EVar "args")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "body")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "rhs"))) (EVar "body")))
-(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldBindBodies") (EVar "g"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldBindClauses") (EVar "g"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "c"))) (EVar "t"))) (EVar "e")))
@@ -775,7 +779,9 @@ spineOf e = (e, [])
 (DTypeSig false "foldEach" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyVar "a")))))
 (DFunDef false "foldEach" ((PVar "g") (PVar "acc0") (PVar "es0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "e") (PVar "es"))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "e"))) (EVar "es"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "es0"))))
 (DTypeSig true "foldBindBodies" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
-(DFunDef false "foldBindBodies" ((PVar "g") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
+(DFunDef false "foldBindBodies" ((PVar "f")) (EApp (EVar "foldBindClauses") (EApp (EVar "foldExpr") (EVar "f"))))
+(DTypeSig false "foldBindClauses" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
+(DFunDef false "foldBindClauses" ((PVar "g") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
 (DTypeSig false "foldArm" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CArm") (TyVar "a")))))
 (DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EVar "guard"))))) (EVar "acc")) (EVar "guards"))) (EVar "body")))
 (DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EVar "guard"))))) (EVar "acc")) (EVar "guards")))
@@ -1041,7 +1047,7 @@ spineOf e = (e, [])
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "h"))) (EVar "args")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "body")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "rhs"))) (EVar "body")))
-(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldBindBodies") (EVar "g"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldBindClauses") (EVar "g"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "c"))) (EVar "t"))) (EVar "e")))
@@ -1063,7 +1069,9 @@ spineOf e = (e, [])
 (DTypeSig false "foldEach" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyVar "a")))))
 (DFunDef false "foldEach" ((PVar "g") (PVar "acc0") (PVar "es0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "e") (PVar "es"))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "e"))) (EVar "es"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "es0"))))
 (DTypeSig true "foldBindBodies" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
-(DFunDef false "foldBindBodies" ((PVar "g") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
+(DFunDef false "foldBindBodies" ((PVar "f")) (EApp (EVar "foldBindClauses") (EApp (EVar "foldExpr") (EVar "f"))))
+(DTypeSig false "foldBindClauses" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
+(DFunDef false "foldBindClauses" ((PVar "g") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
 (DTypeSig false "foldArm" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CArm") (TyVar "a")))))
 (DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EDictApp "guard"))))) (EVar "acc")) (EVar "guards"))) (EVar "body")))
 (DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EDictApp "guard"))))) (EVar "acc")) (EVar "guards")))

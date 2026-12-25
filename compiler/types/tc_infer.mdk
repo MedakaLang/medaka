@@ -2993,11 +2993,12 @@ checkMatchExhaustive mctx scrutTy arms =
     -- A let-bound function is nested one-parameter lambdas that share the
     -- binding's location; the first refutable parameter's warning is the one.
     let key = if binder then locKey mctx.mcLoc else ""
-    if key /= "" && contains key mctx.mcCells.bindersWarned.value then
+    if key /= "" && omHasKey key mctx.mcCells.bindersWarned.value then
       ()
     else
       if key /= "" then
-        mctx.mcCells.bindersWarned := key :: mctx.mcCells.bindersWarned.value
+        mctx.mcCells.bindersWarned :=
+          omInsert key () mctx.mcCells.bindersWarned.value
       let at = if binder then binderPlace arms else None
       let warning =
         TcDiag WNonexhaustive 2 (orElseLoc at mctx.mcLoc) msg help None

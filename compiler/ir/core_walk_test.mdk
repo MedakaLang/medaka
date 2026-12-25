@@ -40,6 +40,7 @@ import ir.core_walk.{
   bindPat,
   bindPats,
   clauseBody,
+  foldBindBodies,
   foldExpr,
   freeNames,
   nodeCount,
@@ -218,6 +219,24 @@ test "foldExpr visits a node before its children, left to right" =
           _ => acc)
         []
         (CApp (v "a") [v "b"] site)))
+
+test "foldBindBodies visits every node of every clause body, not only its root" =
+  expectEqual
+    ["a", "b", "c"]
+    (reverseL
+      (foldBindBodies
+        (acc e => match e
+          CVar x _ => x :: acc
+          _ => acc)
+        []
+        (CBind
+          "f"
+          [
+            CClause [] (CApp (v "a") [v "b"] site),
+            CClause [] (CApp (v "c") [] site),
+          ]
+          noDeclLoc
+          noBinderId)))
 
 varOrder : CExpr -> List String
 varOrder e =

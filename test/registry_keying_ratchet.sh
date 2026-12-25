@@ -1202,6 +1202,7 @@ aliasTableRef W -- assoc list keyed by TabKey, identity-bearing; seeded from the
 ambiguitySitesRef W -- OrdMap keyed by source span of this module`s own diagnostics
 explainedSpans W -- List of source spans of this module`s own goals
 ambiguityVarsRef - -- Map keyed by variable id; ids are run-unique
+bindersWarned W -- OrdMap keyed by source span of this module`s own bindings, file included
 bodyImplEnvRef W -- one graph-global IE value, not a keyed table of this record
 curEffect - -- stack of effect rows of the walk; not keyed
 currentFn W -- one String; not a table

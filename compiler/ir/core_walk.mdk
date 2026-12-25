@@ -198,7 +198,7 @@ foldKids g acc (CApp h args _) = foldEach g (g acc h) args
 foldKids g acc (CLam _ body) = g acc body
 foldKids g acc (CLet _ _ rhs body) = g (g acc rhs) body
 foldKids g acc (CLetGroup binds body) =
-  g (fold (foldBindBodies g) acc binds) body
+  g (fold (foldBindClauses g) acc binds) body
 foldKids g acc (CMatch scrut arms) = fold (foldArm g) (g acc scrut) arms
 foldKids g acc (CDecision scrut arms _) = fold (foldArm g) (g acc scrut) arms
 foldKids g acc (CIf c t e) = g (g (g acc c) t) e
@@ -231,7 +231,11 @@ foldEach g acc0 es0 = go acc0 es0
 -- `foldExpr` over the body of each clause of a binding.
 export
 foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
-foldBindBodies g acc (CBind _ clauses _ _) =
+foldBindBodies f = foldBindClauses (foldExpr f)
+
+-- Fold [g] over the body of each clause of a binding, the bodies' roots only.
+foldBindClauses : (a -> CExpr -> a) -> a -> CBind -> a
+foldBindClauses g acc (CBind _ clauses _ _) =
   fold (acc' clause => g acc' (clauseBody clause)) acc clauses
 
 foldArm : (a -> CExpr -> a) -> a -> CArm -> a
