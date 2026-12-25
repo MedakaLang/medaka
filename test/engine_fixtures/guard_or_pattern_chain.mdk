@@ -1,0 +1,59 @@
+-- Guard binds whose or-patterns overlap, one after another.  A guard that fails is
+-- tried again under the next matching alternative of the bind before it, the last
+-- bind's alternatives fastest.
+-- Expected, derived from the source:
+-- pick 12: 1+3+5 = 9, 1+3+6 = 10, 1+4+5 = 10, 1+4+6 = 11, 2+3+5 = 10, 2+3+6 = 11,
+-- 2+4+5 = 11, 2+4+6 = 12 -> `246`.  pick 10 stops at the second -> `136`.
+-- pick 13: none -> `0`.
+-- inner: x = 1.5 gives 15.0 and 30.0, x = 2.5 gives 25.0 and 50.0; only the last is
+-- above 30 -> `50.0`.
+-- bytes: b'a' is 97: 97 + 1 = 98, 97 + 2 = 99 -> `99`.
+-- seenAll: `run 1 3`, `run 1 4`, `run 2 3`, `run 2 4`, all false -> `0`.
+-- long: every bind takes its first alternative and the last guard holds -> `1`.
+import u8.*
+
+pick : Int -> Int
+pick k = match (1, 2)
+  p if ((a, _) | (_, a)) <- p, ((b, _) | (_, b)) <- (
+    3,
+    4,
+  ), ((c, _) | (_, c)) <- (5, 6), a + b + c == k => a * 100 + b * 10 + c
+  _ => 0
+
+inner : (Float, Float) -> Float
+inner p = match p
+  _ if ((x, _) | (_, x)) <- p, ((x, _) | (_, x)) <- (x * 10.0, x * 20.0), x
+    > 30.0 => x
+  _ => 0.0
+
+bytes : (U8, U8) -> U8
+bytes p = match p
+  _ if ((x, _) | (_, x)) <- p, ((y, _) | (_, y)) <- (b'a', x), x + y == b'c' =>
+    x + y
+  _ => b'z'
+
+seenAll : (Int, Int) -> <IO> Int
+seenAll p = match p
+  _ if ((x, _) | (_, x)) <- p, ((y, _) | (_, y)) <- (3, 4), run x y => x + y
+  _ => 0
+
+run : Int -> Int -> <IO> Bool
+run x y =
+  println "run \{x} \{y}"
+  x > y
+
+long : Int -> Int -> Int
+long a t = match t
+  0 => 5
+  _ if (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, (1 | _) <- a, t
+    > 5 => 1
+  _ => 2
+
+main =
+  println (pick 12)
+  println (pick 10)
+  println (pick 13)
+  println (inner (1.5, 2.5))
+  println (bytes (b'\x01', b'\x02'))
+  println (seenAll (1, 2))
+  println (long 1 9)
