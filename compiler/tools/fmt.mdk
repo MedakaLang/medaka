@@ -476,11 +476,12 @@ takeGroupFor idx ((i, cs) :: rest) =
   if i == idx then (cs, rest) else ([], (i, cs) :: rest)
 
 -- Render each comment in `cs` as its own line, indented to match `ln`'s own
--- leading whitespace.
+-- leading whitespace, or to the fields' when `ln` closes them.
 standaloneLinesFor : String -> List Comment -> List String
 standaloneLinesFor ln cs =
   let ind = leadingSpaces ln
-  map (c => ind ++ commentText c) cs
+  let inside = if stringSlice 0 1 (trimLeft ln) == "}" then "  " else ""
+  map (c => ind ++ inside ++ commentText c) cs
 
 leadingSpaceCount : String -> Int
 leadingSpaceCount s = leadingSpaceCountGo (stringToChars s) 0 (stringLength s)

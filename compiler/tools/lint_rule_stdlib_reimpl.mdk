@@ -33,6 +33,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
+  tyVarsOf,
   appSpineOf,
   childExprs,
   clausesOf,
@@ -558,24 +559,6 @@ stdlibFinding name modName stdName loc = Finding {
 -- how a canonical form starts answering `a -> b` and `a b` the same way.
 tyCanon : Ty -> String
 tyCanon t = tyCanonIn (dedup (tyVarsOf t)) (dedup (rowVarsOf t)) t
-
--- type variables, in first-occurrence order (with repeats; `dedup` above keeps
--- the first of each).
-tyVarsOf : Ty -> List String
-tyVarsOf (TyVar v) = [v]
-tyVarsOf (TyCon { tyConName = _ }) = []
-tyVarsOf (TyApp f x) = tyVarsOf f ++ tyVarsOf x
-tyVarsOf (TyFun a b) = tyVarsOf a ++ tyVarsOf b
-tyVarsOf (TyTuple ts) = flatMap tyVarsOf ts
-tyVarsOf (TyEffect _ _ t) = tyVarsOf t
-tyVarsOf (TyConstrained cs t) = flatMap constrTyVars cs ++ tyVarsOf t
-tyVarsOf (TyRow _ _ _) = []
-tyVarsOf (TyAuth _ _) = []
-tyVarsOf (TyNamed _ t _) = tyVarsOf t
-tyVarsOf (TyQual t _ _) = tyVarsOf t
-
-constrTyVars : Constraint -> List String
-constrTyVars (Constraint { constraintArgs = args }) = flatMap tyVarsOf args
 
 -- effect-ROW variables (a row TAIL, `<Stdout | e>`), a namespace of their own:
 -- an `e` here and an `e` in type position are different binders, so they get

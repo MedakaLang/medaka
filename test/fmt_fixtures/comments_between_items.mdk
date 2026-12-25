@@ -1,0 +1,24 @@
+-- Each of these declarations is laid out anew, and every comment stays beside what it
+-- was beside.
+import list.{
+    sort, -- the prelude has none
+  -- for the totals
+  unique }
+
+data   Size = Size {
+  width : Int,
+  height  : Int
+  -- in pixels
+}
+
+report : Int ->   <Stdout> Unit
+report n =
+  println   n
+  -- the rest is the caller's
+  ()
+
+-- The brackets of an indexed record or map literal are its own.
+first = (Size { width =   1, height = 2 })[0]
+second s = ({ s | width =   1 })[0]
+
+main = println   (sort (unique [2, 1]))

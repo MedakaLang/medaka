@@ -33,13 +33,13 @@ rule =
       summary =
         "a traversal with a single stdlib name: `somes (map f xs)`, `length (filter p xs)`, `length xs == 0`, `xs == []`",
       doc =
-        "Several traversals build an intermediate list, or count a whole list to learn whether it is empty, where one stdlib name does the work in one pass.\n\nBefore:\n  length (filter p xs)\n  length xs == 0\n  xs == []\nAfter:\n  count p xs\n  isEmpty xs\n  isEmpty xs",
+        "Several traversals build an intermediate list, or count a whole list to learn whether it is empty, where one stdlib name does the work in one pass. The fix for `somes (map f xs)` (`somes` of `list`) drops what made `xs` a list, so it is unsafe unless the enclosing declaration has a signature or `xs` says its own type.\n\nBefore:\n  length (filter p xs)\n  length xs == 0\n  xs == []\nAfter:\n  count p xs\n  isEmpty xs\n  isEmpty xs",
       category = Perf,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = Fixable,
-      needs = [NeedsScopes, NeedsWildIndex],
+      needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     (idx path facts pos decls =>
       hintVisitors
@@ -57,7 +57,8 @@ rule =
 -- Each row has one receiver type the pattern can match without types: the
 -- `[]` of `xs == []` and the `somes` of `somes (map f xs)` pin a `List`, and
 -- `length`, `isEmpty`, `filter` and `count` are the prelude's `Foldable` and
--- `Filterable` methods, so a qualified `B.length` never matches.  `Safe` rows
+-- `Filterable` methods, so a qualified `B.length` never matches.  `filterMap` takes any
+-- `Filterable`, so the first row drops the `List`.  `Safe` rows
 -- keep the value, the effects and their order.  `isEmpty (filter p xs)` is
 -- `Unsafe`: `filter` applies `p` to every element and `any` stops at the first
 -- hit, so a `p` that performs an effect or panics on a later element differs.
@@ -76,7 +77,7 @@ hintRows = [
     rowMessage = "`somes` over `map` builds an intermediate list",
     rowFix = "use filterMap",
     rowApplicability = Safe,
-    rowConds = [],
+    rowConds = [HeadFrom "list" "somes", Unpins "a"],
   },
   HintRow {
     rowText = "length (filter p a) ==> count p a",

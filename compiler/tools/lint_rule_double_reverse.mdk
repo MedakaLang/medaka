@@ -32,13 +32,13 @@ rule =
       name = ruleNameDoubleReverse,
       summary = "`reverse (reverse x)` is `x`. Drop the double reversal",
       doc =
-        "Reversing a list twice returns the original list after two traversals.\n\nBefore:\n  reverse (reverse xs)\nAfter:\n  xs",
+        "Reversing a list twice returns the original list after two traversals. `reverse` is the one of `list`. The fix drops what made the value a list, so it is unsafe unless the enclosing declaration has a signature or the value says its own type.\n\nBefore:\n  reverse (reverse xs)\nAfter:\n  xs",
       category = Complexity,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = Fixable,
-      needs = [NeedsScopes, NeedsWildIndex],
+      needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     (idx path facts pos decls =>
       hintVisitors
@@ -54,8 +54,8 @@ rule =
 
 -- ── rule: double-reverse ──────────────────────────────────────────────────────
 -- `reverse (reverse x)` → `x` (`reverse` is an involution).  Both `reverse`
--- heads must be the prelude's: a `reverse` the file binds is not the list
--- involution the rule knows, and its fix is withheld.
+-- heads must be `list`'s: another `reverse` need not be an involution, and its fix is
+-- withheld.
 export
 hintRows : List HintRow
 hintRows = [
@@ -64,7 +64,7 @@ hintRows = [
     rowMessage = "`reverse (reverse …)` is a no-op",
     rowFix = "drop the double reversal",
     rowApplicability = Safe,
-    rowConds = [],
+    rowConds = [HeadFrom "list" "reverse", Unpins "a"],
   },
 ]
 

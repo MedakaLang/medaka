@@ -29,6 +29,7 @@ import tools.lint_core.{
   Visitor,
   mkVisitorRule,
 }
+import tools.lint_pins.{Pins, pinsOf, trustUnpinned}
 import tools.lint_shared.{
   etaNameFn,
   bindingOf,
@@ -42,6 +43,7 @@ import tools.lint_shared.{
   noExcl,
   replaceFix,
   ruleNameMatchToMap,
+  unwrapLoc,
 }
 
 export
@@ -53,13 +55,13 @@ rule =
       summary =
         "2-arm `match` on Option/Result that reconstructs the failure ctor and re-wraps the success ctor. That IS a functor `map` (hlint 'use fmap')",
       doc =
-        "A two-arm `match` on an `Option` or `Result` that passes the failure constructor through and re-wraps the success value is `map` (hlint \"use fmap\").\n\nBefore:\n  match r\n    Ok v => Ok (f v)\n    Err e => Err e\nAfter:\n  map f r",
+        "A two-arm `match` on an `Option` or `Result` that passes the failure constructor through and re-wraps the success value is `map` (hlint \"use fmap\"). The constructors say what type is matched on and `map` does not, so the fix is unsafe unless the enclosing declaration has a signature or the scrutinee says its own type.\n\nBefore:\n  match r\n    Ok v => Ok (f v)\n    Err e => Err e\nAfter:\n  map f r",
       category = Style,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = Fixable,
-      needs = [NeedsScopes, NeedsWildIndex],
+      needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     ruleMatchToMap
     None
@@ -120,7 +122,7 @@ ruleMatchToMap idx _ facts _ _ =
   exprRuleEditVisitors
     noExcl
     matchToMapOf
-    (matchToMapEdit idx facts)
+    (matchToMapEdit idx facts (pinsOf idx facts))
     matchToMapFinding
 
 matchToMapFinding : Option Loc -> Expr -> Memo (Option Fix) -> Finding
@@ -137,16 +139,28 @@ matchToMapFinding loc rewritten fix = Finding {
 
 -- The fix replaces the whole `match` with the `map` call.  The call is `map`, so the
 -- fix is withheld where the file binds `map`, which would capture it.  The arms'
--- constructors are not rebindable and need no guard.
-matchToMapEdit : StdlibIndex -> FileFacts -> Ctx -> Expr -> Expr -> Option Fix
-matchToMapEdit idx facts ctx e rewritten =
+-- constructors are not rebindable and need no guard.  They made the value matched on
+-- an `Option` or a `Result`; `map` takes any `Mappable`.
+matchToMapEdit : StdlibIndex ->
+  FileFacts ->
+  Pins ->
+  Ctx ->
+  Expr ->
+  Expr ->
+  Option Fix
+matchToMapEdit idx facts pins ctx e rewritten =
   if rebinds idx facts ctx "map" then
     None
   else
     replaceFix
-      Safe
+      (mapTrust pins ctx e)
       "use map"
       (matchSpan facts ctx e)
       (bindingOf rewritten)
       ctx
       (exprToString rewritten)
+
+mapTrust : Pins -> Ctx -> Expr -> Applicability
+mapTrust pins ctx e = match unwrapLoc e
+  EMatch scrut _ => trustUnpinned pins ctx scrut
+  _ => Unsafe

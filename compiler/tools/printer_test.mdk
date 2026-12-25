@@ -386,6 +386,12 @@ test "a record update keeps its parentheses after a bare constructor" = expectEa
     ],
   ]
 
+test "a negative operand of `!` keeps its parentheses" = expectEach [
+  unchanged "as an argument" ["v = f !(-1)"],
+  unchanged "alone" ["v = !(-x)"],
+  unchanged "a positive one needs none" ["v = f !x"],
+]
+
 test "a comment between a body and its `where` stays between them" = expectEach
   [
     unchanged "after a match body" [

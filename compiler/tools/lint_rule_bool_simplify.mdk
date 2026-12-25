@@ -23,6 +23,7 @@ import tools.lint_core.{
   fixLater,
   mkVisitorRule,
 }
+import tools.lint_pins.{Pins, pinsOf, trustUnpinned}
 import tools.lint_shared.{
   rebinds,
   isBoolLit,
@@ -44,13 +45,13 @@ rule =
       summary =
         "redundant boolean shape (`if c then True else False`, `x == True`, `not (not x)`, …). Simplify",
       doc =
-        "A boolean expression with a redundant shape: `if c then True else False`, `x == True`, `not (not x)`. Each simplifies to a shorter equivalent.\n\nBefore:\n  if ok then True else False\nAfter:\n  ok",
+        "A boolean expression with a redundant shape: `if c then True else False`, `x == True`, `not (not x)`. Each simplifies to a shorter equivalent. A fix that leaves an operand without the operation that made it a `Bool` is unsafe unless the enclosing declaration has a signature or the operand says its own type.\n\nBefore:\n  if ok then True else False\nAfter:\n  ok",
       category = Complexity,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = Fixable,
-      needs = [NeedsScopes, NeedsWildIndex],
+      needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     ruleBoolSimplify
     None
@@ -101,15 +102,16 @@ ruleBoolSimplify : StdlibIndex ->
   Positions ->
   List Decl ->
   List Visitor
-ruleBoolSimplify idx _ facts _ _ = [OnAnyExpr (boolSimplifyAt idx facts)]
+ruleBoolSimplify idx _ facts _ _ =
+  [OnAnyExpr (boolSimplifyAt idx facts (pinsOf idx facts))]
 
-boolSimplifyAt : StdlibIndex -> FileFacts -> Ctx -> Expr -> List Finding
-boolSimplifyAt idx facts ctx e = match boolSimplifyOf e
+boolSimplifyAt : StdlibIndex -> FileFacts -> Pins -> Ctx -> Expr -> List Finding
+boolSimplifyAt idx facts pins ctx e = match boolSimplifyOf e
   Some rewritten => [
     boolSimplifyFinding
       (nodeLoc ctx e)
       rewritten
-      (fixLater (_ => boolSimplifyFix idx facts ctx e rewritten)),
+      (fixLater (_ => boolSimplifyFix idx facts pins ctx e rewritten)),
   ]
   None => []
 
@@ -127,13 +129,23 @@ boolSimplifyFinding loc rewritten fix = Finding {
 
 -- A rewrite that reads or writes a call to `not` is withheld where the file
 -- binds `not` anywhere: the call it introduces could land inside that binding's
--- scope, and the one it removes could be the file's own.
-boolSimplifyFix : StdlibIndex -> FileFacts -> Ctx -> Expr -> Expr -> Option Fix
-boolSimplifyFix idx facts ctx e rewritten =
+-- scope, and the one it removes could be the file's own.  A rewrite that is no call
+-- of `not` leaves nothing that makes its operand a `Bool`.
+boolSimplifyFix : StdlibIndex ->
+  FileFacts ->
+  Pins ->
+  Ctx ->
+  Expr ->
+  Expr ->
+  Option Fix
+boolSimplifyFix idx facts pins ctx e rewritten =
   if touchesNot e rewritten && rebinds idx facts ctx "not" then
     None
   else
-    replaceNodeFix Safe "simplify the boolean expression" ctx e rewritten
+    let trust = match notArgOf rewritten
+      Some _ => Safe
+      None => trustUnpinned pins ctx rewritten
+    replaceNodeFix trust "simplify the boolean expression" ctx e rewritten
 
 touchesNot : Expr -> Expr -> Bool
 touchesNot e rewritten = isSome (notArgOf e) || isSome (notArgOf rewritten)

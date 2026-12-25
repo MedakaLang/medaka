@@ -12,11 +12,14 @@
 --
 -- Side conditions.  Every lowercase literal name of `lhs` is a head: each use
 -- the row matches must resolve to the prelude's binding (`usesPreludeName`),
--- else the finding is reported without a fix.  A literal name matches the
+-- else the finding is reported without a fix.  `HeadFrom m n` says that the head `n`
+-- is an export of the library module `m` instead.  A literal name matches the
 -- unqualified spelling only.  `Atomic m` makes the row match only where
 -- `m` is bound to a name or a literal.  `NotInDefOf names` withholds the fix
 -- inside the definition of a function so named, where the rewrite would call
--- the function from its own body.  A lowercase name the right side writes is
+-- the function from its own body.  `Unpins m` says that the left side decides the type
+-- of `m` and the right side does not, so a `Safe` fix is `Unsafe` where nothing else
+-- decides it (`lint_pins`).  A lowercase name the right side writes is
 -- introduced into the file: when the file binds it (or a wildcard import may),
 -- or it is the enclosing definition, the finding is reported without a fix, and
 -- its message says that the name it writes is the prelude's.
@@ -45,12 +48,15 @@ import tools.lint_core.{
   Visitor(..),
   fixLater,
 }
+import tools.lint_pins.{Pins(..), pinsOf, trustUnpinned}
 import tools.lint_shared.{
+  calledName,
   nodeLoc,
   oneLine,
   rebinds,
   replaceNodeFix,
   unwrapLoc,
+  usesModuleName,
   usesPreludeName,
 }
 import list.{unique}
@@ -58,7 +64,11 @@ import list.{unique}
 -- A metavariable test and a definition exclusion: two kinds of side condition, so
 -- the shape is not Option's `Some`/`None` and not Result's `Ok`/`Err`.
 -- lint-disable-next-line rule-clone-type
-public export data HintCond = Atomic String | NotInDefOf (List String)
+public export data HintCond =
+  | Atomic String
+  | NotInDefOf (List String)
+  | HeadFrom String String
+  | Unpins String
 
 public export data HintRow = HintRow {
   rowText : String,
@@ -172,7 +182,7 @@ rootKind (EBinOp _ _ _ _) = Some KBinOp
 rootKind _ = None
 
 condMeta : HintCond -> Option String
-condMeta (Atomic m) = Some m
+condMeta (Atomic m | Unpins m) = Some m
 condMeta _ = None
 
 -- Compile one row, or say why it cannot be.
@@ -338,35 +348,27 @@ hintVisitors : String ->
   List Decl ->
   List Visitor
 hintVisitors name severity hints idx _ facts _ _ =
-  [OnExpr (hintKinds hints) (hintsAt name severity hints idx facts)]
+  [OnExpr (hintKinds hints) (hintsAt name severity hints (pinsOf idx facts))]
 
-hintsAt : String ->
-  Severity ->
-  List Hint ->
-  StdlibIndex ->
-  FileFacts ->
-  Ctx ->
-  Expr ->
-  List Finding
-hintsAt _ _ [] _ _ _ _ = []
-hintsAt name severity (h :: rest) idx facts ctx e =
-  hintsKeyed (nodeKey e) name severity (h :: rest) idx facts ctx e
+hintsAt : String -> Severity -> List Hint -> Pins -> Ctx -> Expr -> List Finding
+hintsAt _ _ [] _ _ _ = []
+hintsAt name severity (h :: rest) pins ctx e =
+  hintsKeyed (nodeKey e) name severity (h :: rest) pins ctx e
 
 hintsKeyed : String ->
   String ->
   Severity ->
   List Hint ->
-  StdlibIndex ->
-  FileFacts ->
+  Pins ->
   Ctx ->
   Expr ->
   List Finding
-hintsKeyed key name severity hints0 idx facts ctx e = go hints0
+hintsKeyed key name severity hints0 pins ctx e = go hints0
   where
     go [] = []
     go (h :: rest) =
       if h.hintKey == "" || h.hintKey == key then match matchHint h e
-        Some found => [hintFinding name severity h found idx facts ctx e]
+        Some found => [hintFinding name severity h found pins ctx e]
         None => go rest
       else
         go rest
@@ -375,49 +377,69 @@ hintFinding : String ->
   Severity ->
   Hint ->
   Found ->
-  StdlibIndex ->
-  FileFacts ->
+  Pins ->
   Ctx ->
   Expr ->
   Finding
-hintFinding name severity h found idx facts ctx e =
+hintFinding name severity h found pins ctx e =
   let rewritten = instantiate h found
   Finding {
     rule = name,
     message =
-      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'\{reboundNote idx facts ctx h}",
+      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'\{reboundNote pins ctx h}",
     severity = severity,
     loc = nodeLoc ctx e,
-    fix = fixLater (_ => hintFix h found idx facts ctx e rewritten),
+    fix = fixLater (_ => hintFix h found pins ctx e rewritten),
   }
 
 -- The rewrite as printed would call the file's binding of a name it writes,
 -- so the message names the binding that is meant and why no fix comes with it.
-reboundNote : StdlibIndex -> FileFacts -> Ctx -> Hint -> String
-reboundNote idx facts ctx h = match filter (rebinds idx facts ctx) h.hintIntro
+reboundNote : Pins -> Ctx -> Hint -> String
+reboundNote pins ctx h = match filter (reboundIn pins ctx) h.hintIntro
   [] => ""
   n :: _ =>
     ", meaning the prelude's `\{n}`; this file binds or may import another `\{n}`, so no fix is offered"
 
-hintFix : Hint ->
-  Found ->
-  StdlibIndex ->
-  FileFacts ->
-  Ctx ->
-  Expr ->
-  Expr ->
-  Option Fix
-hintFix h found idx facts ctx e rewritten =
-  if allHeadsPrelude idx facts found
-    && not (any (rebinds idx facts ctx) h.hintIntro)
+reboundIn : Pins -> Ctx -> String -> Bool
+reboundIn pins ctx name = rebinds pins.pnIndex pins.pnFacts ctx name
+
+hintFix : Hint -> Found -> Pins -> Ctx -> Expr -> Expr -> Option Fix
+hintFix h found pins ctx e rewritten =
+  if allHeadsMeant h pins found
+    && not (any (reboundIn pins ctx) h.hintIntro)
     && not (inOwnDefinition h ctx) then
-    replaceNodeFix h.hintRow.rowApplicability h.hintRow.rowFix ctx e rewritten
+    replaceNodeFix (hintTrust h found pins ctx) h.hintRow.rowFix ctx e rewritten
   else
     None
 
-allHeadsPrelude : StdlibIndex -> FileFacts -> Found -> Bool
-allHeadsPrelude idx facts found =
-  all (usesPreludeName idx facts) found.foundHeads
+-- How far the fix may be trusted: the row's own word, and no more than `Unsafe` where
+-- it takes from around a subexpression what decided its type.
+hintTrust : Hint -> Found -> Pins -> Ctx -> Applicability
+hintTrust h found pins ctx =
+  if h.hintRow.rowApplicability == Safe
+    && any (openAfter found pins ctx) h.hintRow.rowConds then
+    Unsafe
+  else
+    h.hintRow.rowApplicability
+
+openAfter : Found -> Pins -> Ctx -> HintCond -> Bool
+openAfter found pins ctx (Unpins m) = match lookupAssoc m found.foundBinds
+  Some e => trustUnpinned pins ctx e == Unsafe
+  None => False
+openAfter _ _ _ _ = False
+
+allHeadsMeant : Hint -> Pins -> Found -> Bool
+allHeadsMeant h pins found =
+  all (headMeant h.hintRow.rowConds pins) found.foundHeads
+
+headMeant : List HintCond -> Pins -> Expr -> Bool
+headMeant conds pins head = match filterMap (headHome (calledName head)) conds
+  home :: _ => usesModuleName pins.pnIndex pins.pnFacts home head
+  [] => usesPreludeName pins.pnIndex pins.pnFacts head
+
+headHome : String -> HintCond -> Option String
+headHome n (HeadFrom home m) = if m == n then Some home else None
+headHome _ _ = None
 
 -- Inside the definition of a function the row names, the rewrite would call it
 -- from its own body.  A test's or prop's owner name is its description.

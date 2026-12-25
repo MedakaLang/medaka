@@ -5,4 +5,4 @@ error: test/error_quality_fixtures/resolve/haskell_monad.mdk:1:4: unknown type `
   |
 1 | f : Monad -> Int
   |     ^
-  help: did you mean `Thenable`? (Haskell's `Monad` is `Thenable` in Medaka)
+  help: `Thenable` is an interface, not a type (Haskell's `Monad` is `Thenable` in Medaka): write a type variable and constrain it, as in `Thenable a => …`

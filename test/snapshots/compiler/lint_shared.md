@@ -1,5 +1,5 @@
 # META
-source_lines=1425
+source_lines=1459
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -7,10 +7,10 @@ stages=DESUGAR,MARK
 -- directive parser, and the stdlib path predicates.
 
 import frontend.ast.{
-  Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
-  Pat(..), UseMember(..), Guard(..), Arm(..), patBoundNames, ImplMethod(..),
-  DoStmt(..), Section(..), InterpPart(..), GuardArm(..), FieldAssign(..),
-  LetBind(..), FunClause(..), Ns(..), bareDecl, guardMissName
+  Constraint(..), Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc,
+  Ty(..), Pat(..), UseMember(..), Guard(..), Arm(..), patBoundNames,
+  ImplMethod(..), DoStmt(..), Section(..), InterpPart(..), GuardArm(..),
+  FieldAssign(..), LetBind(..), FunClause(..), Ns(..), bareDecl, guardMissName
 }
 import frontend.name_scope.{spellingNs}
 import frontend.parser.{
@@ -627,6 +627,19 @@ tyHeadName (TyCon { tyConName = n }) = Some n
 tyHeadName (TyApp f _) = tyHeadName f
 tyHeadName _ = None
 
+-- The type variables of a type, in order and with repeats.
+export
+tyVarsOf : Ty -> List String
+tyVarsOf (TyVar v) = [v]
+tyVarsOf (TyCon {} | TyRow _ _ _ | TyAuth _ _) = []
+tyVarsOf (TyApp a b | TyFun a b) = tyVarsOf a ++ tyVarsOf b
+tyVarsOf (TyTuple ts) = flatMap tyVarsOf ts
+tyVarsOf (TyConstrained cs t) = flatMap constrTyVars cs ++ tyVarsOf t
+tyVarsOf (TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _) = tyVarsOf t
+
+constrTyVars : Constraint -> List String
+constrTyVars c = flatMap tyVarsOf c.constraintArgs
+
 export
 topDefNameL : (Decl, Option Loc) -> List (String, Option Loc)
 topDefNameL (DFunDef _ name _ _ _ _, loc) = [(name, loc)]
@@ -1139,6 +1152,27 @@ usesPreludeName idx facts hd = match varSite hd
       && not (wildBinds idx facts (varName hd))
   None => False
 
+-- Whether the use `hd` means the export of the library module [home] so named: the file
+-- lists it, under that name, in an import of [home], or has `import home.*` and no other
+-- wildcard import that may bring the name.  A project's own module [home] is not the
+-- library's.
+export
+usesModuleName : StdlibIndex -> FileFacts -> String -> Expr -> Bool
+usesModuleName idx facts home hd = match varSite hd
+  None => False
+  Some l =>
+    not (elem home facts.ffLocalMods)
+      && (match binderOf (factScopes facts) l
+        Some b =>
+          b.binderKind == BImport
+            && b.binderFrom == [home]
+            && b.binderOrigin == varName hd
+        None =>
+          filter
+              (wildMayBind idx facts.ffLocalMods (varName hd))
+              (wildImports (factScopes facts))
+            == [[home]])
+
 -- Whether the file binds `name` anywhere, or a wildcard import may.
 export
 bindsName : StdlibIndex -> FileFacts -> String -> Bool
@@ -1429,7 +1463,7 @@ isCodeText : String -> Bool
 isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "patBoundNames" false) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "patBoundNames" false) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
@@ -1654,6 +1688,15 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tyHeadName" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "tyHeadName" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "tyHeadName") (EVar "f")))
 (DFunDef false "tyHeadName" (PWild) (EVar "None"))
+(DTypeSig true "tyVarsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "tyVarsOf" ((PCon "TyVar" (PVar "v"))) (EListLit (EVar "v")))
+(DFunDef false "tyVarsOf" ((POr (PRec "TyCon" () false) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
+(DFunDef false "tyVarsOf" ((POr (PCon "TyApp" (PVar "a") (PVar "b")) (PCon "TyFun" (PVar "a") (PVar "b")))) (EBinOp "++" (EApp (EVar "tyVarsOf") (EVar "a")) (EApp (EVar "tyVarsOf") (EVar "b"))))
+(DFunDef false "tyVarsOf" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EVar "tyVarsOf")) (EVar "ts")))
+(DFunDef false "tyVarsOf" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "constrTyVars")) (EVar "cs")) (EApp (EVar "tyVarsOf") (EVar "t"))))
+(DFunDef false "tyVarsOf" ((POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) (EApp (EVar "tyVarsOf") (EVar "t")))
+(DTypeSig false "constrTyVars" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "constrTyVars" ((PVar "c")) (EApp (EApp (EVar "flatMap") (EVar "tyVarsOf")) (EFieldAccess (EVar "c") "constraintArgs")))
 (DTypeSig true "topDefNameL" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "topDefNameL" ((PTuple (PCon "DFunDef" PWild (PVar "name") PWild PWild PWild PWild) (PVar "loc"))) (EListLit (ETuple (EVar "name") (EVar "loc"))))
 (DFunDef false "topDefNameL" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc"))) (EApp (EVar "topDefNameL") (ETuple (EVar "d") (EVar "loc"))))
@@ -1798,6 +1841,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "varName" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EVar "n")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "usesPreludeName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "usesPreludeName" ((PVar "idx") (PVar "facts") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EApp (EVar "varName") (EVar "hd")))))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "usesModuleName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
+(DFunDef false "usesModuleName" ((PVar "idx") (PVar "facts") (PVar "home") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "home")) (EFieldAccess (EVar "facts") "ffLocalMods"))) (EMatch (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l")) (arm (PCon "Some" (PVar "b")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BImport")) (EBinOp "==" (EFieldAccess (EVar "b") "binderFrom") (EListLit (EVar "home")))) (EBinOp "==" (EFieldAccess (EVar "b") "binderOrigin") (EApp (EVar "varName") (EVar "hd"))))) (arm (PCon "None") () (EBinOp "==" (EApp (EApp (EVar "filter") (EApp (EApp (EApp (EVar "wildMayBind") (EVar "idx")) (EFieldAccess (EVar "facts") "ffLocalMods")) (EApp (EVar "varName") (EVar "hd")))) (EApp (EVar "wildImports") (EApp (EVar "factScopes") (EVar "facts")))) (EListLit (EListLit (EVar "home"))))))))))
 (DTypeSig true "bindsName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "bindsName" ((PVar "idx") (PVar "facts") (PVar "name")) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EVar "bindersNamed") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "name")))) (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EVar "name"))))
 (DTypeSig true "rebinds" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyCon "Bool"))))))
@@ -1887,7 +1932,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "isCodeText" ((PVar "l")) (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "l")) (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EApp (EVar "trim") (EVar "l"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "patBoundNames" false) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "patBoundNames" false) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
@@ -2112,6 +2157,15 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tyHeadName" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "tyHeadName" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "tyHeadName") (EVar "f")))
 (DFunDef false "tyHeadName" (PWild) (EVar "None"))
+(DTypeSig true "tyVarsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "tyVarsOf" ((PCon "TyVar" (PVar "v"))) (EListLit (EVar "v")))
+(DFunDef false "tyVarsOf" ((POr (PRec "TyCon" () false) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
+(DFunDef false "tyVarsOf" ((POr (PCon "TyApp" (PVar "a") (PVar "b")) (PCon "TyFun" (PVar "a") (PVar "b")))) (EBinOp "++" (EApp (EVar "tyVarsOf") (EVar "a")) (EApp (EVar "tyVarsOf") (EVar "b"))))
+(DFunDef false "tyVarsOf" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EVar "tyVarsOf")) (EVar "ts")))
+(DFunDef false "tyVarsOf" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "constrTyVars")) (EVar "cs")) (EApp (EVar "tyVarsOf") (EVar "t"))))
+(DFunDef false "tyVarsOf" ((POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) (EApp (EVar "tyVarsOf") (EVar "t")))
+(DTypeSig false "constrTyVars" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "constrTyVars" ((PVar "c")) (EApp (EApp (EDictApp "flatMap") (EVar "tyVarsOf")) (EFieldAccess (EVar "c") "constraintArgs")))
 (DTypeSig true "topDefNameL" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "topDefNameL" ((PTuple (PCon "DFunDef" PWild (PVar "name") PWild PWild PWild PWild) (PVar "loc"))) (EListLit (ETuple (EVar "name") (EVar "loc"))))
 (DFunDef false "topDefNameL" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc"))) (EApp (EVar "topDefNameL") (ETuple (EVar "d") (EVar "loc"))))
@@ -2256,6 +2310,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "varName" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EVar "n")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "usesPreludeName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "usesPreludeName" ((PVar "idx") (PVar "facts") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EApp (EVar "varName") (EVar "hd")))))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "usesModuleName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
+(DFunDef false "usesModuleName" ((PVar "idx") (PVar "facts") (PVar "home") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "home")) (EFieldAccess (EVar "facts") "ffLocalMods"))) (EMatch (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l")) (arm (PCon "Some" (PVar "b")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BImport")) (EBinOp "==" (EFieldAccess (EVar "b") "binderFrom") (EListLit (EVar "home")))) (EBinOp "==" (EFieldAccess (EVar "b") "binderOrigin") (EApp (EVar "varName") (EVar "hd"))))) (arm (PCon "None") () (EBinOp "==" (EApp (EApp (EMethodRef "filter") (EApp (EApp (EApp (EVar "wildMayBind") (EVar "idx")) (EFieldAccess (EVar "facts") "ffLocalMods")) (EApp (EVar "varName") (EVar "hd")))) (EApp (EVar "wildImports") (EApp (EVar "factScopes") (EVar "facts")))) (EListLit (EListLit (EVar "home"))))))))))
 (DTypeSig true "bindsName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "bindsName" ((PVar "idx") (PVar "facts") (PVar "name")) (EBinOp "||" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "bindersNamed") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "name")))) (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EVar "name"))))
 (DTypeSig true "rebinds" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyCon "Bool"))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=430
+source_lines=452
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_hints.mdk — the rewrite-hint engine: a rule that rewrites
@@ -16,11 +16,14 @@ stages=DESUGAR,MARK
 --
 -- Side conditions.  Every lowercase literal name of `lhs` is a head: each use
 -- the row matches must resolve to the prelude's binding (`usesPreludeName`),
--- else the finding is reported without a fix.  A literal name matches the
+-- else the finding is reported without a fix.  `HeadFrom m n` says that the head `n`
+-- is an export of the library module `m` instead.  A literal name matches the
 -- unqualified spelling only.  `Atomic m` makes the row match only where
 -- `m` is bound to a name or a literal.  `NotInDefOf names` withholds the fix
 -- inside the definition of a function so named, where the rewrite would call
--- the function from its own body.  A lowercase name the right side writes is
+-- the function from its own body.  `Unpins m` says that the left side decides the type
+-- of `m` and the right side does not, so a `Safe` fix is `Unsafe` where nothing else
+-- decides it (`lint_pins`).  A lowercase name the right side writes is
 -- introduced into the file: when the file binds it (or a wildcard import may),
 -- or it is the enclosing definition, the finding is reported without a fix, and
 -- its message says that the name it writes is the prelude's.
@@ -49,12 +52,15 @@ import tools.lint_core.{
   Visitor(..),
   fixLater,
 }
+import tools.lint_pins.{Pins(..), pinsOf, trustUnpinned}
 import tools.lint_shared.{
+  calledName,
   nodeLoc,
   oneLine,
   rebinds,
   replaceNodeFix,
   unwrapLoc,
+  usesModuleName,
   usesPreludeName,
 }
 import list.{unique}
@@ -62,7 +68,11 @@ import list.{unique}
 -- A metavariable test and a definition exclusion: two kinds of side condition, so
 -- the shape is not Option's `Some`/`None` and not Result's `Ok`/`Err`.
 -- lint-disable-next-line rule-clone-type
-public export data HintCond = Atomic String | NotInDefOf (List String)
+public export data HintCond =
+  | Atomic String
+  | NotInDefOf (List String)
+  | HeadFrom String String
+  | Unpins String
 
 public export data HintRow = HintRow {
   rowText : String,
@@ -176,7 +186,7 @@ rootKind (EBinOp _ _ _ _) = Some KBinOp
 rootKind _ = None
 
 condMeta : HintCond -> Option String
-condMeta (Atomic m) = Some m
+condMeta (Atomic m | Unpins m) = Some m
 condMeta _ = None
 
 -- Compile one row, or say why it cannot be.
@@ -342,35 +352,27 @@ hintVisitors : String ->
   List Decl ->
   List Visitor
 hintVisitors name severity hints idx _ facts _ _ =
-  [OnExpr (hintKinds hints) (hintsAt name severity hints idx facts)]
+  [OnExpr (hintKinds hints) (hintsAt name severity hints (pinsOf idx facts))]
 
-hintsAt : String ->
-  Severity ->
-  List Hint ->
-  StdlibIndex ->
-  FileFacts ->
-  Ctx ->
-  Expr ->
-  List Finding
-hintsAt _ _ [] _ _ _ _ = []
-hintsAt name severity (h :: rest) idx facts ctx e =
-  hintsKeyed (nodeKey e) name severity (h :: rest) idx facts ctx e
+hintsAt : String -> Severity -> List Hint -> Pins -> Ctx -> Expr -> List Finding
+hintsAt _ _ [] _ _ _ = []
+hintsAt name severity (h :: rest) pins ctx e =
+  hintsKeyed (nodeKey e) name severity (h :: rest) pins ctx e
 
 hintsKeyed : String ->
   String ->
   Severity ->
   List Hint ->
-  StdlibIndex ->
-  FileFacts ->
+  Pins ->
   Ctx ->
   Expr ->
   List Finding
-hintsKeyed key name severity hints0 idx facts ctx e = go hints0
+hintsKeyed key name severity hints0 pins ctx e = go hints0
   where
     go [] = []
     go (h :: rest) =
       if h.hintKey == "" || h.hintKey == key then match matchHint h e
-        Some found => [hintFinding name severity h found idx facts ctx e]
+        Some found => [hintFinding name severity h found pins ctx e]
         None => go rest
       else
         go rest
@@ -379,49 +381,69 @@ hintFinding : String ->
   Severity ->
   Hint ->
   Found ->
-  StdlibIndex ->
-  FileFacts ->
+  Pins ->
   Ctx ->
   Expr ->
   Finding
-hintFinding name severity h found idx facts ctx e =
+hintFinding name severity h found pins ctx e =
   let rewritten = instantiate h found
   Finding {
     rule = name,
     message =
-      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'\{reboundNote idx facts ctx h}",
+      "\{h.hintRow.rowMessage}. Rewrite as '\{oneLine (exprToString rewritten)}'\{reboundNote pins ctx h}",
     severity = severity,
     loc = nodeLoc ctx e,
-    fix = fixLater (_ => hintFix h found idx facts ctx e rewritten),
+    fix = fixLater (_ => hintFix h found pins ctx e rewritten),
   }
 
 -- The rewrite as printed would call the file's binding of a name it writes,
 -- so the message names the binding that is meant and why no fix comes with it.
-reboundNote : StdlibIndex -> FileFacts -> Ctx -> Hint -> String
-reboundNote idx facts ctx h = match filter (rebinds idx facts ctx) h.hintIntro
+reboundNote : Pins -> Ctx -> Hint -> String
+reboundNote pins ctx h = match filter (reboundIn pins ctx) h.hintIntro
   [] => ""
   n :: _ =>
     ", meaning the prelude's `\{n}`; this file binds or may import another `\{n}`, so no fix is offered"
 
-hintFix : Hint ->
-  Found ->
-  StdlibIndex ->
-  FileFacts ->
-  Ctx ->
-  Expr ->
-  Expr ->
-  Option Fix
-hintFix h found idx facts ctx e rewritten =
-  if allHeadsPrelude idx facts found
-    && not (any (rebinds idx facts ctx) h.hintIntro)
+reboundIn : Pins -> Ctx -> String -> Bool
+reboundIn pins ctx name = rebinds pins.pnIndex pins.pnFacts ctx name
+
+hintFix : Hint -> Found -> Pins -> Ctx -> Expr -> Expr -> Option Fix
+hintFix h found pins ctx e rewritten =
+  if allHeadsMeant h pins found
+    && not (any (reboundIn pins ctx) h.hintIntro)
     && not (inOwnDefinition h ctx) then
-    replaceNodeFix h.hintRow.rowApplicability h.hintRow.rowFix ctx e rewritten
+    replaceNodeFix (hintTrust h found pins ctx) h.hintRow.rowFix ctx e rewritten
   else
     None
 
-allHeadsPrelude : StdlibIndex -> FileFacts -> Found -> Bool
-allHeadsPrelude idx facts found =
-  all (usesPreludeName idx facts) found.foundHeads
+-- How far the fix may be trusted: the row's own word, and no more than `Unsafe` where
+-- it takes from around a subexpression what decided its type.
+hintTrust : Hint -> Found -> Pins -> Ctx -> Applicability
+hintTrust h found pins ctx =
+  if h.hintRow.rowApplicability == Safe
+    && any (openAfter found pins ctx) h.hintRow.rowConds then
+    Unsafe
+  else
+    h.hintRow.rowApplicability
+
+openAfter : Found -> Pins -> Ctx -> HintCond -> Bool
+openAfter found pins ctx (Unpins m) = match lookupAssoc m found.foundBinds
+  Some e => trustUnpinned pins ctx e == Unsafe
+  None => False
+openAfter _ _ _ _ = False
+
+allHeadsMeant : Hint -> Pins -> Found -> Bool
+allHeadsMeant h pins found =
+  all (headMeant h.hintRow.rowConds pins) found.foundHeads
+
+headMeant : List HintCond -> Pins -> Expr -> Bool
+headMeant conds pins head = match filterMap (headHome (calledName head)) conds
+  home :: _ => usesModuleName pins.pnIndex pins.pnFacts home head
+  [] => usesPreludeName pins.pnIndex pins.pnFacts head
+
+headHome : String -> HintCond -> Option String
+headHome n (HeadFrom home m) = if m == n then Some home else None
+headHome _ _ = None
 
 -- Inside the definition of a function the row names, the rewrite would call it
 -- from its own body.  A test's or prop's owner name is its description.
@@ -444,9 +466,10 @@ ownsName _ _ = False
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "fixLater" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "nodeLoc" false) (mem "oneLine" false) (mem "rebinds" false) (mem "replaceNodeFix" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
+(DUse false (UseGroup ("tools" "lint_pins") ((mem "Pins" true) (mem "pinsOf" false) (mem "trustUnpinned" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "calledName" false) (mem "nodeLoc" false) (mem "oneLine" false) (mem "rebinds" false) (mem "replaceNodeFix" false) (mem "unwrapLoc" false) (mem "usesModuleName" false) (mem "usesPreludeName" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
-(DData Public "HintCond" () ((variant "Atomic" (ConPos (TyCon "String"))) (variant "NotInDefOf" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DData Public "HintCond" () ((variant "Atomic" (ConPos (TyCon "String"))) (variant "NotInDefOf" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "HeadFrom" (ConPos (TyCon "String") (TyCon "String"))) (variant "Unpins" (ConPos (TyCon "String")))) ())
 (DData Public "HintRow" () ((variant "HintRow" (ConNamed (field "rowText" (TyCon "String")) (field "rowMessage" (TyCon "String")) (field "rowFix" (TyCon "String")) (field "rowApplicability" (TyCon "Applicability")) (field "rowConds" (TyApp (TyCon "List") (TyCon "HintCond")))))) ())
 (DData Private "Tmpl" () ((variant "TMeta" (ConPos (TyCon "String"))) (variant "TName" (ConPos (TyCon "String") (TyCon "Bool"))) (variant "TApp" (ConPos (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TBin" (ConPos (TyCon "String") (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TLeaf" (ConPos (TyCon "String")))) ())
 (DData Public "Hint" () ((variant "Hint" (ConNamed (field "hintRow" (TyCon "HintRow")) (field "hintKind" (TyCon "ExprKind")) (field "hintLhs" (TyCon "Tmpl")) (field "hintRhs" (TyCon "Expr")) (field "hintIntro" (TyApp (TyCon "List") (TyCon "String"))) (field "hintKey" (TyCon "String"))))) ())
@@ -491,7 +514,7 @@ ownsName _ _ = False
 (DFunDef false "rootKind" ((PCon "EBinOp" PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "KBinOp")))
 (DFunDef false "rootKind" (PWild) (EVar "None"))
 (DTypeSig false "condMeta" (TyFun (TyCon "HintCond") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "condMeta" ((PCon "Atomic" (PVar "m"))) (EApp (EVar "Some") (EVar "m")))
+(DFunDef false "condMeta" ((POr (PCon "Atomic" (PVar "m")) (PCon "Unpins" (PVar "m")))) (EApp (EVar "Some") (EVar "m")))
 (DFunDef false "condMeta" (PWild) (EVar "None"))
 (DTypeSig false "compileHint" (TyFun (TyCon "HintRow") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Hint"))))
 (DFunDef false "compileHint" ((PVar "row")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " ==> "))) (EFieldAccess (EVar "row") "rowText")) (arm (PList (PVar "lhsText") (PVar "rhsText")) () (EMatch (ETuple (EApp (EVar "exprOfText") (EVar "lhsText")) (EApp (EVar "exprOfText") (EVar "rhsText"))) (arm (PTuple (PCon "Ok" (PVar "l")) (PCon "Ok" (PVar "r"))) () (EMatch (ETuple (EApp (EVar "templateOf") (EVar "l")) (EApp (EVar "templateOf") (EVar "r"))) (arm (PTuple (PCon "Ok" (PVar "lhs")) (PCon "Ok" (PVar "rhs"))) () (EApp (EApp (EApp (EVar "checkHint") (EVar "row")) (EVar "lhs")) (EVar "rhs"))) (arm (PTuple (PCon "Err" (PVar "m")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))) (arm (PTuple PWild (PCon "Err" (PVar "m"))) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))))) (arm (PTuple (PCon "Err" (PVar "m")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))) (arm (PTuple PWild (PCon "Err" (PVar "m"))) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (ELit (LString "expected exactly one ` ==> `")))))))
@@ -539,20 +562,32 @@ ownsName _ _ = False
 (DTypeSig false "addKind" (TyFun (TyApp (TyCon "List") (TyCon "ExprKind")) (TyFun (TyCon "ExprKind") (TyApp (TyCon "List") (TyCon "ExprKind")))))
 (DFunDef false "addKind" ((PVar "seen") (PVar "k")) (EIf (EApp (EApp (EVar "elem") (EVar "k")) (EVar "seen")) (EVar "seen") (EBinOp "++" (EVar "seen") (EListLit (EVar "k")))))
 (DTypeSig true "hintVisitors" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))))
-(DFunDef false "hintVisitors" ((PVar "name") (PVar "severity") (PVar "hints") (PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EApp (EVar "hintKinds") (EVar "hints"))) (EApp (EApp (EApp (EApp (EApp (EVar "hintsAt") (EVar "name")) (EVar "severity")) (EVar "hints")) (EVar "idx")) (EVar "facts")))))
-(DTypeSig false "hintsAt" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))))))
-(DFunDef false "hintsAt" (PWild PWild (PList) PWild PWild PWild PWild) (EListLit))
-(DFunDef false "hintsAt" ((PVar "name") (PVar "severity") (PCons (PVar "h") (PVar "rest")) (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintsKeyed") (EApp (EVar "nodeKey") (EVar "e"))) (EVar "name")) (EVar "severity")) (EBinOp "::" (EVar "h") (EVar "rest"))) (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "e")))
-(DTypeSig false "hintsKeyed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "hintsKeyed" ((PVar "key") (PVar "name") (PVar "severity") (PVar "hints0") (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "h") (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (EVar "key"))) (EMatch (EApp (EApp (EVar "matchHint") (EVar "h")) (EVar "e")) (arm (PCon "Some" (PVar "found")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFinding") (EVar "name")) (EVar "severity")) (EVar "h")) (EVar "found")) (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "e")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "hints0"))))
-(DTypeSig false "hintFinding" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyCon "Finding"))))))))))
-(DFunDef false "hintFinding" ((PVar "name") (PVar "severity") (PVar "h") (PVar "found") (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e")) (EBlock (DoLet false false (PVar "rewritten") (EApp (EApp (EVar "instantiate") (EVar "h")) (EVar "found"))) (DoExpr (ERecordCreate "Finding" ((fa "rule" (EVar "name")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowMessage"))) (ELit (LString ". Rewrite as '"))) (EApp (EVar "$core.display") (EApp (EVar "oneLine") (EApp (EVar "exprToString") (EVar "rewritten"))))) (ELit (LString "'"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "reboundNote") (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "h")))) (ELit (LString "")))) (fa "severity" (EVar "severity")) (fa "loc" (EApp (EApp (EVar "nodeLoc") (EVar "ctx")) (EVar "e"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFix") (EVar "h")) (EVar "found")) (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "e")) (EVar "rewritten"))))))))))
-(DTypeSig false "reboundNote" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Hint") (TyCon "String"))))))
-(DFunDef false "reboundNote" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "h")) (EMatch (EApp (EApp (EVar "filter") (EApp (EApp (EApp (EVar "rebinds") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ", meaning the prelude's `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; this file binds or may import another `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, so no fix is offered"))))))
-(DTypeSig false "hintFix" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))))))))
-(DFunDef false "hintFix" ((PVar "h") (PVar "found") (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "allHeadsPrelude") (EVar "idx")) (EVar "facts")) (EVar "found")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EApp (EApp (EApp (EVar "rebinds") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")))) (EApp (EVar "not") (EApp (EApp (EVar "inOwnDefinition") (EVar "h")) (EVar "ctx")))) (EApp (EApp (EApp (EApp (EApp (EVar "replaceNodeFix") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowApplicability")) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowFix")) (EVar "ctx")) (EVar "e")) (EVar "rewritten")) (EVar "None")))
-(DTypeSig false "allHeadsPrelude" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Found") (TyCon "Bool")))))
-(DFunDef false "allHeadsPrelude" ((PVar "idx") (PVar "facts") (PVar "found")) (EApp (EApp (EVar "all") (EApp (EApp (EVar "usesPreludeName") (EVar "idx")) (EVar "facts"))) (EFieldAccess (EVar "found") "foundHeads")))
+(DFunDef false "hintVisitors" ((PVar "name") (PVar "severity") (PVar "hints") (PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EApp (EVar "hintKinds") (EVar "hints"))) (EApp (EApp (EApp (EApp (EVar "hintsAt") (EVar "name")) (EVar "severity")) (EVar "hints")) (EApp (EApp (EVar "pinsOf") (EVar "idx")) (EVar "facts"))))))
+(DTypeSig false "hintsAt" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
+(DFunDef false "hintsAt" (PWild PWild (PList) PWild PWild PWild) (EListLit))
+(DFunDef false "hintsAt" ((PVar "name") (PVar "severity") (PCons (PVar "h") (PVar "rest")) (PVar "pins") (PVar "ctx") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintsKeyed") (EApp (EVar "nodeKey") (EVar "e"))) (EVar "name")) (EVar "severity")) (EBinOp "::" (EVar "h") (EVar "rest"))) (EVar "pins")) (EVar "ctx")) (EVar "e")))
+(DTypeSig false "hintsKeyed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))))))
+(DFunDef false "hintsKeyed" ((PVar "key") (PVar "name") (PVar "severity") (PVar "hints0") (PVar "pins") (PVar "ctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "h") (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (EVar "key"))) (EMatch (EApp (EApp (EVar "matchHint") (EVar "h")) (EVar "e")) (arm (PCon "Some" (PVar "found")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFinding") (EVar "name")) (EVar "severity")) (EVar "h")) (EVar "found")) (EVar "pins")) (EVar "ctx")) (EVar "e")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "hints0"))))
+(DTypeSig false "hintFinding" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyCon "Finding")))))))))
+(DFunDef false "hintFinding" ((PVar "name") (PVar "severity") (PVar "h") (PVar "found") (PVar "pins") (PVar "ctx") (PVar "e")) (EBlock (DoLet false false (PVar "rewritten") (EApp (EApp (EVar "instantiate") (EVar "h")) (EVar "found"))) (DoExpr (ERecordCreate "Finding" ((fa "rule" (EVar "name")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowMessage"))) (ELit (LString ". Rewrite as '"))) (EApp (EVar "$core.display") (EApp (EVar "oneLine") (EApp (EVar "exprToString") (EVar "rewritten"))))) (ELit (LString "'"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "reboundNote") (EVar "pins")) (EVar "ctx")) (EVar "h")))) (ELit (LString "")))) (fa "severity" (EVar "severity")) (fa "loc" (EApp (EApp (EVar "nodeLoc") (EVar "ctx")) (EVar "e"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFix") (EVar "h")) (EVar "found")) (EVar "pins")) (EVar "ctx")) (EVar "e")) (EVar "rewritten"))))))))))
+(DTypeSig false "reboundNote" (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Hint") (TyCon "String")))))
+(DFunDef false "reboundNote" ((PVar "pins") (PVar "ctx") (PVar "h")) (EMatch (EApp (EApp (EVar "filter") (EApp (EApp (EVar "reboundIn") (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ", meaning the prelude's `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; this file binds or may import another `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, so no fix is offered"))))))
+(DTypeSig false "reboundIn" (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "reboundIn" ((PVar "pins") (PVar "ctx") (PVar "name")) (EApp (EApp (EApp (EApp (EVar "rebinds") (EFieldAccess (EVar "pins") "pnIndex")) (EFieldAccess (EVar "pins") "pnFacts")) (EVar "ctx")) (EVar "name")))
+(DTypeSig false "hintFix" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix")))))))))
+(DFunDef false "hintFix" ((PVar "h") (PVar "found") (PVar "pins") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "allHeadsMeant") (EVar "h")) (EVar "pins")) (EVar "found")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EApp (EApp (EVar "reboundIn") (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")))) (EApp (EVar "not") (EApp (EApp (EVar "inOwnDefinition") (EVar "h")) (EVar "ctx")))) (EApp (EApp (EApp (EApp (EApp (EVar "replaceNodeFix") (EApp (EApp (EApp (EApp (EVar "hintTrust") (EVar "h")) (EVar "found")) (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowFix")) (EVar "ctx")) (EVar "e")) (EVar "rewritten")) (EVar "None")))
+(DTypeSig false "hintTrust" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyCon "Applicability"))))))
+(DFunDef false "hintTrust" ((PVar "h") (PVar "found") (PVar "pins") (PVar "ctx")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowApplicability") (EVar "Safe")) (EApp (EApp (EVar "any") (EApp (EApp (EApp (EVar "openAfter") (EVar "found")) (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowConds"))) (EVar "Unsafe") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowApplicability")))
+(DTypeSig false "openAfter" (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "HintCond") (TyCon "Bool"))))))
+(DFunDef false "openAfter" ((PVar "found") (PVar "pins") (PVar "ctx") (PCon "Unpins" (PVar "m"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "m")) (EFieldAccess (EVar "found") "foundBinds")) (arm (PCon "Some" (PVar "e")) () (EBinOp "==" (EApp (EApp (EApp (EVar "trustUnpinned") (EVar "pins")) (EVar "ctx")) (EVar "e")) (EVar "Unsafe"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "openAfter" (PWild PWild PWild PWild) (EVar "False"))
+(DTypeSig false "allHeadsMeant" (TyFun (TyCon "Hint") (TyFun (TyCon "Pins") (TyFun (TyCon "Found") (TyCon "Bool")))))
+(DFunDef false "allHeadsMeant" ((PVar "h") (PVar "pins") (PVar "found")) (EApp (EApp (EVar "all") (EApp (EApp (EVar "headMeant") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowConds")) (EVar "pins"))) (EFieldAccess (EVar "found") "foundHeads")))
+(DTypeSig false "headMeant" (TyFun (TyApp (TyCon "List") (TyCon "HintCond")) (TyFun (TyCon "Pins") (TyFun (TyCon "Expr") (TyCon "Bool")))))
+(DFunDef false "headMeant" ((PVar "conds") (PVar "pins") (PVar "head")) (EMatch (EApp (EApp (EVar "filterMap") (EApp (EVar "headHome") (EApp (EVar "calledName") (EVar "head")))) (EVar "conds")) (arm (PCons (PVar "home") PWild) () (EApp (EApp (EApp (EApp (EVar "usesModuleName") (EFieldAccess (EVar "pins") "pnIndex")) (EFieldAccess (EVar "pins") "pnFacts")) (EVar "home")) (EVar "head"))) (arm (PList) () (EApp (EApp (EApp (EVar "usesPreludeName") (EFieldAccess (EVar "pins") "pnIndex")) (EFieldAccess (EVar "pins") "pnFacts")) (EVar "head")))))
+(DTypeSig false "headHome" (TyFun (TyCon "String") (TyFun (TyCon "HintCond") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "headHome" ((PVar "n") (PCon "HeadFrom" (PVar "home") (PVar "m"))) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (EVar "home")) (EVar "None")))
+(DFunDef false "headHome" (PWild PWild) (EVar "None"))
 (DTypeSig false "inOwnDefinition" (TyFun (TyCon "Hint") (TyFun (TyCon "Ctx") (TyCon "Bool"))))
 (DFunDef false "inOwnDefinition" ((PVar "h") (PVar "ctx")) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "ctx") "ctxInTest")) (EApp (EApp (EVar "any") (EApp (EVar "ownsName") (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowConds"))))
 (DTypeSig false "ownsName" (TyFun (TyCon "Ctx") (TyFun (TyCon "HintCond") (TyCon "Bool"))))
@@ -570,9 +605,10 @@ ownsName _ _ = False
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "fixLater" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "nodeLoc" false) (mem "oneLine" false) (mem "rebinds" false) (mem "replaceNodeFix" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
+(DUse false (UseGroup ("tools" "lint_pins") ((mem "Pins" true) (mem "pinsOf" false) (mem "trustUnpinned" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "calledName" false) (mem "nodeLoc" false) (mem "oneLine" false) (mem "rebinds" false) (mem "replaceNodeFix" false) (mem "unwrapLoc" false) (mem "usesModuleName" false) (mem "usesPreludeName" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
-(DData Public "HintCond" () ((variant "Atomic" (ConPos (TyCon "String"))) (variant "NotInDefOf" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DData Public "HintCond" () ((variant "Atomic" (ConPos (TyCon "String"))) (variant "NotInDefOf" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "HeadFrom" (ConPos (TyCon "String") (TyCon "String"))) (variant "Unpins" (ConPos (TyCon "String")))) ())
 (DData Public "HintRow" () ((variant "HintRow" (ConNamed (field "rowText" (TyCon "String")) (field "rowMessage" (TyCon "String")) (field "rowFix" (TyCon "String")) (field "rowApplicability" (TyCon "Applicability")) (field "rowConds" (TyApp (TyCon "List") (TyCon "HintCond")))))) ())
 (DData Private "Tmpl" () ((variant "TMeta" (ConPos (TyCon "String"))) (variant "TName" (ConPos (TyCon "String") (TyCon "Bool"))) (variant "TApp" (ConPos (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TBin" (ConPos (TyCon "String") (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TLeaf" (ConPos (TyCon "String")))) ())
 (DData Public "Hint" () ((variant "Hint" (ConNamed (field "hintRow" (TyCon "HintRow")) (field "hintKind" (TyCon "ExprKind")) (field "hintLhs" (TyCon "Tmpl")) (field "hintRhs" (TyCon "Expr")) (field "hintIntro" (TyApp (TyCon "List") (TyCon "String"))) (field "hintKey" (TyCon "String"))))) ())
@@ -617,7 +653,7 @@ ownsName _ _ = False
 (DFunDef false "rootKind" ((PCon "EBinOp" PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "KBinOp")))
 (DFunDef false "rootKind" (PWild) (EVar "None"))
 (DTypeSig false "condMeta" (TyFun (TyCon "HintCond") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "condMeta" ((PCon "Atomic" (PVar "m"))) (EApp (EVar "Some") (EVar "m")))
+(DFunDef false "condMeta" ((POr (PCon "Atomic" (PVar "m")) (PCon "Unpins" (PVar "m")))) (EApp (EVar "Some") (EVar "m")))
 (DFunDef false "condMeta" (PWild) (EVar "None"))
 (DTypeSig false "compileHint" (TyFun (TyCon "HintRow") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Hint"))))
 (DFunDef false "compileHint" ((PVar "row")) (EMatch (EApp (EApp (EVar "split") (ELit (LString " ==> "))) (EFieldAccess (EVar "row") "rowText")) (arm (PList (PVar "lhsText") (PVar "rhsText")) () (EMatch (ETuple (EApp (EVar "exprOfText") (EVar "lhsText")) (EApp (EVar "exprOfText") (EVar "rhsText"))) (arm (PTuple (PCon "Ok" (PVar "l")) (PCon "Ok" (PVar "r"))) () (EMatch (ETuple (EApp (EVar "templateOf") (EVar "l")) (EApp (EVar "templateOf") (EVar "r"))) (arm (PTuple (PCon "Ok" (PVar "lhs")) (PCon "Ok" (PVar "rhs"))) () (EApp (EApp (EApp (EVar "checkHint") (EVar "row")) (EVar "lhs")) (EVar "rhs"))) (arm (PTuple (PCon "Err" (PVar "m")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))) (arm (PTuple PWild (PCon "Err" (PVar "m"))) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))))) (arm (PTuple (PCon "Err" (PVar "m")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))) (arm (PTuple PWild (PCon "Err" (PVar "m"))) () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (EVar "m")))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EVar "rowFailure") (EVar "row")) (ELit (LString "expected exactly one ` ==> `")))))))
@@ -665,20 +701,32 @@ ownsName _ _ = False
 (DTypeSig false "addKind" (TyFun (TyApp (TyCon "List") (TyCon "ExprKind")) (TyFun (TyCon "ExprKind") (TyApp (TyCon "List") (TyCon "ExprKind")))))
 (DFunDef false "addKind" ((PVar "seen") (PVar "k")) (EIf (EApp (EApp (EDictApp "elem") (EVar "k")) (EVar "seen")) (EVar "seen") (EBinOp "++" (EVar "seen") (EListLit (EVar "k")))))
 (DTypeSig true "hintVisitors" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))))
-(DFunDef false "hintVisitors" ((PVar "name") (PVar "severity") (PVar "hints") (PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EApp (EVar "hintKinds") (EVar "hints"))) (EApp (EApp (EApp (EApp (EApp (EVar "hintsAt") (EVar "name")) (EVar "severity")) (EVar "hints")) (EVar "idx")) (EVar "facts")))))
-(DTypeSig false "hintsAt" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))))))
-(DFunDef false "hintsAt" (PWild PWild (PList) PWild PWild PWild PWild) (EListLit))
-(DFunDef false "hintsAt" ((PVar "name") (PVar "severity") (PCons (PVar "h") (PVar "rest")) (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintsKeyed") (EApp (EVar "nodeKey") (EVar "e"))) (EVar "name")) (EVar "severity")) (EBinOp "::" (EVar "h") (EVar "rest"))) (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "e")))
-(DTypeSig false "hintsKeyed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "hintsKeyed" ((PVar "key") (PVar "name") (PVar "severity") (PVar "hints0") (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "h") (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (EVar "key"))) (EMatch (EApp (EApp (EVar "matchHint") (EVar "h")) (EVar "e")) (arm (PCon "Some" (PVar "found")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFinding") (EVar "name")) (EVar "severity")) (EVar "h")) (EVar "found")) (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "e")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "hints0"))))
-(DTypeSig false "hintFinding" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyCon "Finding"))))))))))
-(DFunDef false "hintFinding" ((PVar "name") (PVar "severity") (PVar "h") (PVar "found") (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e")) (EBlock (DoLet false false (PVar "rewritten") (EApp (EApp (EVar "instantiate") (EVar "h")) (EVar "found"))) (DoExpr (ERecordCreate "Finding" ((fa "rule" (EVar "name")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowMessage"))) (ELit (LString ". Rewrite as '"))) (EApp (EVar "$core.display") (EApp (EVar "oneLine") (EApp (EVar "exprToString") (EVar "rewritten"))))) (ELit (LString "'"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "reboundNote") (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "h")))) (ELit (LString "")))) (fa "severity" (EVar "severity")) (fa "loc" (EApp (EApp (EVar "nodeLoc") (EVar "ctx")) (EVar "e"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFix") (EVar "h")) (EVar "found")) (EVar "idx")) (EVar "facts")) (EVar "ctx")) (EVar "e")) (EVar "rewritten"))))))))))
-(DTypeSig false "reboundNote" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Hint") (TyCon "String"))))))
-(DFunDef false "reboundNote" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "h")) (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EApp (EApp (EVar "rebinds") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ", meaning the prelude's `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; this file binds or may import another `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, so no fix is offered"))))))
-(DTypeSig false "hintFix" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))))))))
-(DFunDef false "hintFix" ((PVar "h") (PVar "found") (PVar "idx") (PVar "facts") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "allHeadsPrelude") (EVar "idx")) (EVar "facts")) (EVar "found")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EApp (EApp (EApp (EVar "rebinds") (EVar "idx")) (EVar "facts")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")))) (EApp (EVar "not") (EApp (EApp (EVar "inOwnDefinition") (EVar "h")) (EVar "ctx")))) (EApp (EApp (EApp (EApp (EApp (EVar "replaceNodeFix") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowApplicability")) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowFix")) (EVar "ctx")) (EVar "e")) (EVar "rewritten")) (EVar "None")))
-(DTypeSig false "allHeadsPrelude" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Found") (TyCon "Bool")))))
-(DFunDef false "allHeadsPrelude" ((PVar "idx") (PVar "facts") (PVar "found")) (EApp (EApp (EDictApp "all") (EApp (EApp (EVar "usesPreludeName") (EVar "idx")) (EVar "facts"))) (EFieldAccess (EVar "found") "foundHeads")))
+(DFunDef false "hintVisitors" ((PVar "name") (PVar "severity") (PVar "hints") (PVar "idx") PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EApp (EVar "hintKinds") (EVar "hints"))) (EApp (EApp (EApp (EApp (EVar "hintsAt") (EVar "name")) (EVar "severity")) (EVar "hints")) (EApp (EApp (EVar "pinsOf") (EVar "idx")) (EVar "facts"))))))
+(DTypeSig false "hintsAt" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
+(DFunDef false "hintsAt" (PWild PWild (PList) PWild PWild PWild) (EListLit))
+(DFunDef false "hintsAt" ((PVar "name") (PVar "severity") (PCons (PVar "h") (PVar "rest")) (PVar "pins") (PVar "ctx") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintsKeyed") (EApp (EVar "nodeKey") (EVar "e"))) (EVar "name")) (EVar "severity")) (EBinOp "::" (EVar "h") (EVar "rest"))) (EVar "pins")) (EVar "ctx")) (EVar "e")))
+(DTypeSig false "hintsKeyed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyApp (TyCon "List") (TyCon "Hint")) (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))))))
+(DFunDef false "hintsKeyed" ((PVar "key") (PVar "name") (PVar "severity") (PVar "hints0") (PVar "pins") (PVar "ctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "h") (PVar "rest"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "h") "hintKey") (EVar "key"))) (EMatch (EApp (EApp (EVar "matchHint") (EVar "h")) (EVar "e")) (arm (PCon "Some" (PVar "found")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFinding") (EVar "name")) (EVar "severity")) (EVar "h")) (EVar "found")) (EVar "pins")) (EVar "ctx")) (EVar "e")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "hints0"))))
+(DTypeSig false "hintFinding" (TyFun (TyCon "String") (TyFun (TyCon "Severity") (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyCon "Finding")))))))))
+(DFunDef false "hintFinding" ((PVar "name") (PVar "severity") (PVar "h") (PVar "found") (PVar "pins") (PVar "ctx") (PVar "e")) (EBlock (DoLet false false (PVar "rewritten") (EApp (EApp (EVar "instantiate") (EVar "h")) (EVar "found"))) (DoExpr (ERecordCreate "Finding" ((fa "rule" (EVar "name")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowMessage"))) (ELit (LString ". Rewrite as '"))) (EApp (EVar "$core.display") (EApp (EVar "oneLine") (EApp (EVar "exprToString") (EVar "rewritten"))))) (ELit (LString "'"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "reboundNote") (EVar "pins")) (EVar "ctx")) (EVar "h")))) (ELit (LString "")))) (fa "severity" (EVar "severity")) (fa "loc" (EApp (EApp (EVar "nodeLoc") (EVar "ctx")) (EVar "e"))) (fa "fix" (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hintFix") (EVar "h")) (EVar "found")) (EVar "pins")) (EVar "ctx")) (EVar "e")) (EVar "rewritten"))))))))))
+(DTypeSig false "reboundNote" (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Hint") (TyCon "String")))))
+(DFunDef false "reboundNote" ((PVar "pins") (PVar "ctx") (PVar "h")) (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EApp (EVar "reboundIn") (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")) (arm (PList) () (ELit (LString ""))) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ", meaning the prelude's `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; this file binds or may import another `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, so no fix is offered"))))))
+(DTypeSig false "reboundIn" (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "reboundIn" ((PVar "pins") (PVar "ctx") (PVar "name")) (EApp (EApp (EApp (EApp (EVar "rebinds") (EFieldAccess (EVar "pins") "pnIndex")) (EFieldAccess (EVar "pins") "pnFacts")) (EVar "ctx")) (EVar "name")))
+(DTypeSig false "hintFix" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix")))))))))
+(DFunDef false "hintFix" ((PVar "h") (PVar "found") (PVar "pins") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "allHeadsMeant") (EVar "h")) (EVar "pins")) (EVar "found")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EApp (EApp (EVar "reboundIn") (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EVar "h") "hintIntro")))) (EApp (EVar "not") (EApp (EApp (EVar "inOwnDefinition") (EVar "h")) (EVar "ctx")))) (EApp (EApp (EApp (EApp (EApp (EVar "replaceNodeFix") (EApp (EApp (EApp (EApp (EVar "hintTrust") (EVar "h")) (EVar "found")) (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowFix")) (EVar "ctx")) (EVar "e")) (EVar "rewritten")) (EVar "None")))
+(DTypeSig false "hintTrust" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyCon "Applicability"))))))
+(DFunDef false "hintTrust" ((PVar "h") (PVar "found") (PVar "pins") (PVar "ctx")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowApplicability") (EVar "Safe")) (EApp (EApp (EDictApp "any") (EApp (EApp (EApp (EVar "openAfter") (EVar "found")) (EVar "pins")) (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowConds"))) (EVar "Unsafe") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowApplicability")))
+(DTypeSig false "openAfter" (TyFun (TyCon "Found") (TyFun (TyCon "Pins") (TyFun (TyCon "Ctx") (TyFun (TyCon "HintCond") (TyCon "Bool"))))))
+(DFunDef false "openAfter" ((PVar "found") (PVar "pins") (PVar "ctx") (PCon "Unpins" (PVar "m"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "m")) (EFieldAccess (EVar "found") "foundBinds")) (arm (PCon "Some" (PVar "e")) () (EBinOp "==" (EApp (EApp (EApp (EVar "trustUnpinned") (EVar "pins")) (EVar "ctx")) (EVar "e")) (EVar "Unsafe"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "openAfter" (PWild PWild PWild PWild) (EVar "False"))
+(DTypeSig false "allHeadsMeant" (TyFun (TyCon "Hint") (TyFun (TyCon "Pins") (TyFun (TyCon "Found") (TyCon "Bool")))))
+(DFunDef false "allHeadsMeant" ((PVar "h") (PVar "pins") (PVar "found")) (EApp (EApp (EDictApp "all") (EApp (EApp (EVar "headMeant") (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowConds")) (EVar "pins"))) (EFieldAccess (EVar "found") "foundHeads")))
+(DTypeSig false "headMeant" (TyFun (TyApp (TyCon "List") (TyCon "HintCond")) (TyFun (TyCon "Pins") (TyFun (TyCon "Expr") (TyCon "Bool")))))
+(DFunDef false "headMeant" ((PVar "conds") (PVar "pins") (PVar "head")) (EMatch (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "headHome") (EApp (EVar "calledName") (EVar "head")))) (EVar "conds")) (arm (PCons (PVar "home") PWild) () (EApp (EApp (EApp (EApp (EVar "usesModuleName") (EFieldAccess (EVar "pins") "pnIndex")) (EFieldAccess (EVar "pins") "pnFacts")) (EVar "home")) (EVar "head"))) (arm (PList) () (EApp (EApp (EApp (EVar "usesPreludeName") (EFieldAccess (EVar "pins") "pnIndex")) (EFieldAccess (EVar "pins") "pnFacts")) (EVar "head")))))
+(DTypeSig false "headHome" (TyFun (TyCon "String") (TyFun (TyCon "HintCond") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "headHome" ((PVar "n") (PCon "HeadFrom" (PVar "home") (PVar "m"))) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (EVar "home")) (EVar "None")))
+(DFunDef false "headHome" (PWild PWild) (EVar "None"))
 (DTypeSig false "inOwnDefinition" (TyFun (TyCon "Hint") (TyFun (TyCon "Ctx") (TyCon "Bool"))))
 (DFunDef false "inOwnDefinition" ((PVar "h") (PVar "ctx")) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "ctx") "ctxInTest")) (EApp (EApp (EDictApp "any") (EApp (EVar "ownsName") (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "h") "hintRow") "rowConds"))))
 (DTypeSig false "ownsName" (TyFun (TyCon "Ctx") (TyFun (TyCon "HintCond") (TyCon "Bool"))))

@@ -59,8 +59,8 @@ import support.char.{isHexDigit}
 import support.manifest.{
   ManifestLine(..), linesOfKey, manifestThere, readManifestAt
 }
-import support.path.{canonicalOrSelf, hostText, hostTextAt}
-import support.replace_file.{replaceWith}
+import support.path.{canonicalOrSelf, hostTextAt}
+import support.replace_file.{rewriteSource}
 
 export
 addHelpText : String
@@ -496,20 +496,8 @@ withoutNotFetched e = e
 
 -- ── the write ────────────────────────────────────────────────────────────────
 
--- Replace the manifest [file], which must still hold [seen], with [text]: the
--- text goes to a file of its own beside it, at the manifest's mode, and is
--- renamed over it, so the manifest is the old text or the new and never part
--- of either.  A manifest that changed since it was read is left as it is.
+-- Replace the manifest [file], which must still hold [seen], with [text].
 replaceText : String -> String -> String -> <IO> Result String Unit
-replaceText file seen text =
-  mapErr hostText (replaceWith file text (_ => unchanged file seen))
-
--- Whether [file] still holds [seen].
-unchanged : String -> String -> <IO> Result String Unit
-unchanged file seen = match readFile file
-  Ok now =>
-    if now == seen then
-      Ok ()
-    else
-      Err "\{file} changed while medaka add ran; nothing was written"
-  Err why => Err "could not read \{file} again: \{why}"
+replaceText file seen text = match rewriteSource file seen text
+  Ok _ => Ok ()
+  Err why => Err "\{file}: \{hostTextAt file why}"

@@ -1,11 +1,11 @@
 # META
-source_lines=152
+source_lines=181
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/fmt_faithful.mdk — whether formatted text still says what its source
 -- says: the same declarations, with every comment beside the code it was beside.
 
-import frontend.ast.{Decl}
+import frontend.ast.{Decl(..), KindAnn, bareDecl, kindAnnSource}
 import frontend.lexer.{
   Comment, Token(..), collectComments, commentCol, commentLine, commentText,
   tokenToString, tokenizeWithOffsetPairs
@@ -14,7 +14,7 @@ import frontend.parser.{parseResultPairs}
 import char.{isSpace}
 import hash_map as HM
 import ir.sexp.{programToSexp}
-import list.{zip}
+import list.{reverse, zip}
 import string.{trim}
 import support.source_index.{SourceIndex, indexSource, sourcePositionToOffset}
 
@@ -24,13 +24,33 @@ sameProgram : List Decl -> String -> Bool
 sameProgram decls text =
   let (toks, pairs) = tokenizeWithOffsetPairs text
   match parseResultPairs text toks pairs
-    Ok again => programToSexp again == programToSexp decls
+    Ok again =>
+      programToSexp again == programToSexp decls
+        && map kindsOf again == map kindsOf decls
     Err _ => False
 
 -- Are two declarations one, places aside?
 export
 sameDecl : Decl -> Decl -> Bool
-sameDecl a b = programToSexp [a] == programToSexp [b]
+sameDecl a b = programToSexp [a] == programToSexp [b] && kindsOf a == kindsOf b
+
+-- The kinds a declaration writes for its parameters and its constructors' own type
+-- variables, which `programToSexp` leaves out.
+kindsOf : Decl -> List String
+kindsOf d = match bareDecl d
+  DData { dataParamKinds, dataCtorBinders, ... } =>
+    map paramKind dataParamKinds ++ flatMap (map binderKind) dataCtorBinders
+  DNewtype { newtypeParamKinds, newtypeCtorBinders, ... } =>
+    map paramKind newtypeParamKinds ++ map binderKind newtypeCtorBinders
+  DTypeAlias { tyAliasParamKinds, ... } => map paramKind tyAliasParamKinds
+  DInterface { typaramKinds, ... } => map paramKind typaramKinds
+  _ => []
+
+paramKind : Option KindAnn -> String
+paramKind kind = option "" kindAnnSource kind
+
+binderKind : (String, KindAnn) -> String
+binderKind (name, kind) = "\{name} : \{kindAnnSource kind}"
 
 -- A code token as a comment's neighbour: the token, and how many equal to it come before
 -- it, so that one of two like tokens is told from the other.
@@ -93,8 +113,7 @@ placedComments : String -> List Placed
 placedComments source =
   let index = indexSource source
   let (toks, pairs) = tokenizeWithOffsetPairs source
-  let isCode (tok, _) = not (isPunctuation tok)
-  let code = numbered (filter isCode (zip toks pairs))
+  let code = numbered (codeTokens (zip toks pairs))
   placeAll source Edge Edge code (map (located index) (collectComments source))
 
 -- A comment with the offsets of its line and of its own start.
@@ -103,6 +122,16 @@ located index c =
   let offsetOf col =
     optionOr 0 (sourcePositionToOffset index (commentLine c) col)
   (offsetOf 0, offsetOf (commentCol c), commentText c)
+
+-- The tokens a comment can stand beside.  `()` is a value, so its brackets count.
+codeTokens : List (Token, (Int, Int)) -> List (Token, (Int, Int))
+codeTokens toks0 = go toks0 []
+  where
+    go ((TLParen, p) :: (TRParen, q) :: rest) acc =
+      go rest ((TRParen, q) :: (TLParen, p) :: acc)
+    go (tok :: rest) acc =
+      go rest (if isPunctuation (fst tok) then acc else tok :: acc)
+    go [] acc = reverse acc
 
 -- Tokens the formatter adds, drops and moves.
 isPunctuation : Token -> Bool
@@ -155,19 +184,26 @@ placeAll source behind0 before0 code0 comments0 = go behind0 before0 code0 comme
         }
         :: go behind before code comments
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "KindAnn" false) (mem "bareDecl" false) (mem "kindAnnSource" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "Token" true) (mem "collectComments" false) (mem "commentCol" false) (mem "commentLine" false) (mem "commentText" false) (mem "tokenToString" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResultPairs" false))))
 (DUse false (UseGroup ("char") ((mem "isSpace" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("ir" "sexp") ((mem "programToSexp" false))))
-(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "trim" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false))))
 (DTypeSig true "sameProgram" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "sameProgram" ((PVar "decls") (PVar "text")) (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "text"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "text")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Ok" (PVar "again")) () (EBinOp "==" (EApp (EVar "programToSexp") (EVar "again")) (EApp (EVar "programToSexp") (EVar "decls")))) (arm (PCon "Err" PWild) () (EVar "False"))))))
+(DFunDef false "sameProgram" ((PVar "decls") (PVar "text")) (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "text"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "text")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Ok" (PVar "again")) () (EBinOp "&&" (EBinOp "==" (EApp (EVar "programToSexp") (EVar "again")) (EApp (EVar "programToSexp") (EVar "decls"))) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "kindsOf")) (EVar "again")) (EApp (EApp (EVar "map") (EVar "kindsOf")) (EVar "decls"))))) (arm (PCon "Err" PWild) () (EVar "False"))))))
 (DTypeSig true "sameDecl" (TyFun (TyCon "Decl") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "sameDecl" ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "programToSexp") (EListLit (EVar "a"))) (EApp (EVar "programToSexp") (EListLit (EVar "b")))))
+(DFunDef false "sameDecl" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "programToSexp") (EListLit (EVar "a"))) (EApp (EVar "programToSexp") (EListLit (EVar "b")))) (EBinOp "==" (EApp (EVar "kindsOf") (EVar "a")) (EApp (EVar "kindsOf") (EVar "b")))))
+(DTypeSig false "kindsOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "kindsOf" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PRec "DData" ((rf "dataParamKinds" None) (rf "dataCtorBinders" None)) true) () (EBinOp "++" (EApp (EApp (EVar "map") (EVar "paramKind")) (EVar "dataParamKinds")) (EApp (EApp (EVar "flatMap") (EApp (EVar "map") (EVar "binderKind"))) (EVar "dataCtorBinders")))) (arm (PRec "DNewtype" ((rf "newtypeParamKinds" None) (rf "newtypeCtorBinders" None)) true) () (EBinOp "++" (EApp (EApp (EVar "map") (EVar "paramKind")) (EVar "newtypeParamKinds")) (EApp (EApp (EVar "map") (EVar "binderKind")) (EVar "newtypeCtorBinders")))) (arm (PRec "DTypeAlias" ((rf "tyAliasParamKinds" None)) true) () (EApp (EApp (EVar "map") (EVar "paramKind")) (EVar "tyAliasParamKinds"))) (arm (PRec "DInterface" ((rf "typaramKinds" None)) true) () (EApp (EApp (EVar "map") (EVar "paramKind")) (EVar "typaramKinds"))) (arm PWild () (EListLit))))
+(DTypeSig false "paramKind" (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyCon "String")))
+(DFunDef false "paramKind" ((PVar "kind")) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "kindAnnSource")) (EVar "kind")))
+(DTypeSig false "binderKind" (TyFun (TyTuple (TyCon "String") (TyCon "KindAnn")) (TyCon "String")))
+(DFunDef false "binderKind" ((PTuple (PVar "name") (PVar "kind"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "kind")))) (ELit (LString ""))))
 (DData Private "Neighbour" () ((variant "Edge" (ConPos)) (variant "Neighbour" (ConPos (TyCon "Token") (TyCon "Int")))) ())
 (DTypeSig false "sameNeighbour" (TyFun (TyCon "Neighbour") (TyFun (TyCon "Neighbour") (TyCon "Bool"))))
 (DFunDef false "sameNeighbour" ((PCon "Edge") (PCon "Edge")) (EVar "True"))
@@ -183,9 +219,11 @@ placeAll source behind0 before0 code0 comments0 = go behind0 before0 code0 comme
 (DTypeSig false "whereDropped" (TyFun (TyCon "Placed") (TyFun (TyCon "Placed") (TyCon "Bool"))))
 (DFunDef false "whereDropped" ((PVar "was") (PVar "now")) (EMatch (EFieldAccess (EVar "was") "before") (arm (PCon "Neighbour" (PCon "TWhere") PWild) () (EApp (EApp (EVar "sameNeighbour") (EFieldAccess (EVar "was") "behind")) (EFieldAccess (EVar "now") "before"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "placedComments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Placed"))))
-(DFunDef false "placedComments" ((PVar "source")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "source"))) (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "source"))) (DoLet false true (PVar "isCode") (ELam ((PTuple (PVar "tok") PWild)) (EApp (EVar "not") (EApp (EVar "isPunctuation") (EVar "tok"))))) (DoLet false false (PVar "code") (EApp (EVar "numbered") (EApp (EApp (EVar "filter") (EVar "isCode")) (EApp (EApp (EVar "zip") (EVar "toks")) (EVar "pairs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "placeAll") (EVar "source")) (EVar "Edge")) (EVar "Edge")) (EVar "code")) (EApp (EApp (EVar "map") (EApp (EVar "located") (EVar "index"))) (EApp (EVar "collectComments") (EVar "source")))))))
+(DFunDef false "placedComments" ((PVar "source")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "source"))) (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "source"))) (DoLet false false (PVar "code") (EApp (EVar "numbered") (EApp (EVar "codeTokens") (EApp (EApp (EVar "zip") (EVar "toks")) (EVar "pairs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "placeAll") (EVar "source")) (EVar "Edge")) (EVar "Edge")) (EVar "code")) (EApp (EApp (EVar "map") (EApp (EVar "located") (EVar "index"))) (EApp (EVar "collectComments") (EVar "source")))))))
 (DTypeSig false "located" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Comment") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")))))
 (DFunDef false "located" ((PVar "index") (PVar "c")) (EBlock (DoLet false true (PVar "offsetOf") (ELam ((PVar "col")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EApp (EVar "commentLine") (EVar "c"))) (EVar "col"))))) (DoExpr (ETuple (EApp (EVar "offsetOf") (ELit (LInt 0))) (EApp (EVar "offsetOf") (EApp (EVar "commentCol") (EVar "c"))) (EApp (EVar "commentText") (EVar "c"))))))
+(DTypeSig false "codeTokens" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyTuple (TyCon "Int") (TyCon "Int")))) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "codeTokens" ((PVar "toks0")) (ELetGroup ((lgb "go" (clause ((PCons (PTuple (PCon "TLParen") (PVar "p")) (PCons (PTuple (PCon "TRParen") (PVar "q")) (PVar "rest"))) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (ETuple (EVar "TRParen") (EVar "q")) (EBinOp "::" (ETuple (EVar "TLParen") (EVar "p")) (EVar "acc"))))) (clause ((PCons (PVar "tok") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EIf (EApp (EVar "isPunctuation") (EApp (EVar "fst") (EVar "tok"))) (EVar "acc") (EBinOp "::" (EVar "tok") (EVar "acc"))))) (clause ((PList) (PVar "acc")) (EApp (EVar "reverse") (EVar "acc"))))) (EApp (EApp (EVar "go") (EVar "toks0")) (EListLit))))
 (DTypeSig false "isPunctuation" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isPunctuation" ((POr (PCon "TNewline") (PCon "TIndent") (PCon "TDedent") (PCon "TEof"))) (EVar "True"))
 (DFunDef false "isPunctuation" ((POr (PCon "TLParen") (PCon "TRParen") (PCon "TComma") (PCon "TPipe") (PCon "TEqual"))) (EVar "True"))
@@ -197,19 +235,26 @@ placeAll source behind0 before0 code0 comments0 = go behind0 before0 code0 comme
 (DTypeSig false "placeAll" (TyFun (TyCon "String") (TyFun (TyCon "Neighbour") (TyFun (TyCon "Neighbour") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Neighbour") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "Placed"))))))))
 (DFunDef false "placeAll" ((PVar "source") (PVar "behind0") (PVar "before0") (PVar "code0") (PVar "comments0")) (ELetGroup ((lgb "chars" (clause () (EApp (EVar "stringToChars") (EVar "source")))) (lgb "go" (clause (PWild PWild PWild (PList)) (EListLit)) (clause (PWild (PVar "before") (PCons (PTuple (PVar "tok") (PVar "at")) (PVar "code")) (PAs "comments" (PCons (PTuple PWild (PVar "start") PWild) PWild))) (EIf (EBinOp "<" (EVar "at") (EVar "start")) (EApp (EApp (EApp (EApp (EVar "go") (EVar "before")) (EVar "tok")) (EVar "code")) (EVar "comments")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "behind") (PVar "before") (PVar "code") (PCons (PTuple (PVar "lineStart") (PVar "start") (PVar "text")) (PVar "comments"))) (EBinOp "::" (ERecordCreate "Placed" ((fa "text" (EVar "text")) (fa "alone" (EBinOp "==" (EApp (EVar "trim") (EApp (EApp (EApp (EVar "stringSlice") (EVar "lineStart")) (EVar "start")) (EVar "source"))) (ELit (LString "")))) (fa "opened" (EBinOp "==" (EApp (EApp (EVar "charBefore") (EVar "chars")) (EVar "start")) (EApp (EVar "Some") (ELit (LChar "("))))) (fa "behind" (EVar "behind")) (fa "before" (EVar "before")) (fa "after" (EMatch (EVar "code") (arm (PCons (PTuple (PVar "tok") PWild) PWild) () (EVar "tok")) (arm (PList) () (EVar "Edge")))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "behind")) (EVar "before")) (EVar "code")) (EVar "comments")))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "behind0")) (EVar "before0")) (EVar "code0")) (EVar "comments0"))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "KindAnn" false) (mem "bareDecl" false) (mem "kindAnnSource" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "Token" true) (mem "collectComments" false) (mem "commentCol" false) (mem "commentLine" false) (mem "commentText" false) (mem "tokenToString" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResultPairs" false))))
 (DUse false (UseGroup ("char") ((mem "isSpace" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("ir" "sexp") ((mem "programToSexp" false))))
-(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "trim" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false))))
 (DTypeSig true "sameProgram" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "sameProgram" ((PVar "decls") (PVar "text")) (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "text"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "text")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Ok" (PVar "again")) () (EBinOp "==" (EApp (EVar "programToSexp") (EVar "again")) (EApp (EVar "programToSexp") (EVar "decls")))) (arm (PCon "Err" PWild) () (EVar "False"))))))
+(DFunDef false "sameProgram" ((PVar "decls") (PVar "text")) (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "text"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "text")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Ok" (PVar "again")) () (EBinOp "&&" (EBinOp "==" (EApp (EVar "programToSexp") (EVar "again")) (EApp (EVar "programToSexp") (EVar "decls"))) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "kindsOf")) (EVar "again")) (EApp (EApp (EMethodRef "map") (EVar "kindsOf")) (EVar "decls"))))) (arm (PCon "Err" PWild) () (EVar "False"))))))
 (DTypeSig true "sameDecl" (TyFun (TyCon "Decl") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "sameDecl" ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "programToSexp") (EListLit (EVar "a"))) (EApp (EVar "programToSexp") (EListLit (EVar "b")))))
+(DFunDef false "sameDecl" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "programToSexp") (EListLit (EVar "a"))) (EApp (EVar "programToSexp") (EListLit (EVar "b")))) (EBinOp "==" (EApp (EVar "kindsOf") (EVar "a")) (EApp (EVar "kindsOf") (EVar "b")))))
+(DTypeSig false "kindsOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "kindsOf" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PRec "DData" ((rf "dataParamKinds" None) (rf "dataCtorBinders" None)) true) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "paramKind")) (EVar "dataParamKinds")) (EApp (EApp (EDictApp "flatMap") (EApp (EMethodRef "map") (EVar "binderKind"))) (EVar "dataCtorBinders")))) (arm (PRec "DNewtype" ((rf "newtypeParamKinds" None) (rf "newtypeCtorBinders" None)) true) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "paramKind")) (EVar "newtypeParamKinds")) (EApp (EApp (EMethodRef "map") (EVar "binderKind")) (EVar "newtypeCtorBinders")))) (arm (PRec "DTypeAlias" ((rf "tyAliasParamKinds" None)) true) () (EApp (EApp (EMethodRef "map") (EVar "paramKind")) (EVar "tyAliasParamKinds"))) (arm (PRec "DInterface" ((rf "typaramKinds" None)) true) () (EApp (EApp (EMethodRef "map") (EVar "paramKind")) (EVar "typaramKinds"))) (arm PWild () (EListLit))))
+(DTypeSig false "paramKind" (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyCon "String")))
+(DFunDef false "paramKind" ((PVar "kind")) (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "kindAnnSource")) (EVar "kind")))
+(DTypeSig false "binderKind" (TyFun (TyTuple (TyCon "String") (TyCon "KindAnn")) (TyCon "String")))
+(DFunDef false "binderKind" ((PTuple (PVar "name") (PVar "kind"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "kind")))) (ELit (LString ""))))
 (DData Private "Neighbour" () ((variant "Edge" (ConPos)) (variant "Neighbour" (ConPos (TyCon "Token") (TyCon "Int")))) ())
 (DTypeSig false "sameNeighbour" (TyFun (TyCon "Neighbour") (TyFun (TyCon "Neighbour") (TyCon "Bool"))))
 (DFunDef false "sameNeighbour" ((PCon "Edge") (PCon "Edge")) (EVar "True"))
@@ -225,9 +270,11 @@ placeAll source behind0 before0 code0 comments0 = go behind0 before0 code0 comme
 (DTypeSig false "whereDropped" (TyFun (TyCon "Placed") (TyFun (TyCon "Placed") (TyCon "Bool"))))
 (DFunDef false "whereDropped" ((PVar "was") (PVar "now")) (EMatch (EFieldAccess (EVar "was") "before") (arm (PCon "Neighbour" (PCon "TWhere") PWild) () (EApp (EApp (EVar "sameNeighbour") (EFieldAccess (EVar "was") "behind")) (EFieldAccess (EVar "now") "before"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "placedComments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Placed"))))
-(DFunDef false "placedComments" ((PVar "source")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "source"))) (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "source"))) (DoLet false true (PVar "isCode") (ELam ((PTuple (PVar "tok") PWild)) (EApp (EVar "not") (EApp (EVar "isPunctuation") (EVar "tok"))))) (DoLet false false (PVar "code") (EApp (EVar "numbered") (EApp (EApp (EMethodRef "filter") (EVar "isCode")) (EApp (EApp (EVar "zip") (EVar "toks")) (EVar "pairs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "placeAll") (EVar "source")) (EVar "Edge")) (EVar "Edge")) (EVar "code")) (EApp (EApp (EMethodRef "map") (EApp (EVar "located") (EMethodRef "index"))) (EApp (EVar "collectComments") (EVar "source")))))))
+(DFunDef false "placedComments" ((PVar "source")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "source"))) (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "source"))) (DoLet false false (PVar "code") (EApp (EVar "numbered") (EApp (EVar "codeTokens") (EApp (EApp (EVar "zip") (EVar "toks")) (EVar "pairs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "placeAll") (EVar "source")) (EVar "Edge")) (EVar "Edge")) (EVar "code")) (EApp (EApp (EMethodRef "map") (EApp (EVar "located") (EMethodRef "index"))) (EApp (EVar "collectComments") (EVar "source")))))))
 (DTypeSig false "located" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Comment") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")))))
 (DFunDef false "located" ((PVar "index") (PVar "c")) (EBlock (DoLet false true (PVar "offsetOf") (ELam ((PVar "col")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EApp (EVar "commentLine") (EVar "c"))) (EVar "col"))))) (DoExpr (ETuple (EApp (EVar "offsetOf") (ELit (LInt 0))) (EApp (EVar "offsetOf") (EApp (EVar "commentCol") (EVar "c"))) (EApp (EVar "commentText") (EVar "c"))))))
+(DTypeSig false "codeTokens" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyTuple (TyCon "Int") (TyCon "Int")))) (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "codeTokens" ((PVar "toks0")) (ELetGroup ((lgb "go" (clause ((PCons (PTuple (PCon "TLParen") (PVar "p")) (PCons (PTuple (PCon "TRParen") (PVar "q")) (PVar "rest"))) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (ETuple (EVar "TRParen") (EVar "q")) (EBinOp "::" (ETuple (EVar "TLParen") (EVar "p")) (EVar "acc"))))) (clause ((PCons (PVar "tok") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EIf (EApp (EVar "isPunctuation") (EApp (EVar "fst") (EVar "tok"))) (EVar "acc") (EBinOp "::" (EVar "tok") (EVar "acc"))))) (clause ((PList) (PVar "acc")) (EApp (EVar "reverse") (EVar "acc"))))) (EApp (EApp (EVar "go") (EVar "toks0")) (EListLit))))
 (DTypeSig false "isPunctuation" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isPunctuation" ((POr (PCon "TNewline") (PCon "TIndent") (PCon "TDedent") (PCon "TEof"))) (EVar "True"))
 (DFunDef false "isPunctuation" ((POr (PCon "TLParen") (PCon "TRParen") (PCon "TComma") (PCon "TPipe") (PCon "TEqual"))) (EVar "True"))
