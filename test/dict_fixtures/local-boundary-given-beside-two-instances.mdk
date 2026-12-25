@@ -1,0 +1,44 @@
+-- §3, §4.1 G4: `Pk Int b` is given beside two instances, `Pk a a` and `Pk Int Tag`, and
+-- `pk 5 : b` is the given's, whether a `let` binds it, a local function returns it or it
+-- is used where it stands.  At `b = Tag` the given is `impl Pk Int Tag`, 5 + 100.
+-- Hand-derived: ACCEPT on all three verbs, 105 three times, then 6.
+interface Pk a b where
+  pk : a -> b
+
+impl Pk a a where
+  pk x = x
+
+data Tag = Tag Int
+
+impl Pk Int Tag where
+  pk n = Tag (n + 100)
+
+two : a -> a -> a
+two x y = x
+
+number : Tag -> Int
+number (Tag n) = n
+
+byValue : Pk Int b => b -> b
+byValue z =
+  let v = pk 5
+  two v z
+
+byFunction : Pk Int b => b -> b
+byFunction z =
+  let v u = pk 5
+  two (v ()) z
+
+inPlace : Pk Int b => b -> b
+inPlace z = two (pk 5) z
+
+captured : Pk a b => a -> b -> b
+captured a z =
+  let v u = pk a
+  two (v ()) z
+
+main =
+  println (number (byValue (Tag 1)))
+  println (number (byFunction (Tag 1)))
+  println (number (inPlace (Tag 1)))
+  println (captured 6 8)

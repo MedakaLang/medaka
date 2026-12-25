@@ -1,0 +1,59 @@
+-- §3 determination at a local boundary fixes no type its uses or its enclosing binder
+-- still choose, whichever instances are in scope.  `Mk` has one instance, `Int`, and
+-- each function below is general in `b`: its caller passes the dictionary, through a
+-- `let` value, a local function, a `where` helper, an unsigned caller and an impl body.
+-- `free` is inferred as `Mk a => a -> a`, so `viaFree` may call it at its own `b`.
+-- Hand-derived: ACCEPT on all three verbs; `mk` at Int is 7, so 7 six times, then [7].
+interface Mk a where
+  mk : Unit -> a
+
+impl Mk Int where
+  mk _ = 7
+
+two : a -> a -> a
+two x y = x
+
+byValue : Mk b => b -> b
+byValue z =
+  let v = mk ()
+  two v z
+
+byFunction : Mk b => b -> b
+byFunction z =
+  let x u = mk ()
+  two (x ()) z
+
+byWhere : Mk b => b -> b
+byWhere z = two (x ()) z
+  where
+    x u = mk ()
+
+free y =
+  let x = mk ()
+  two x y
+
+viaFree : Mk b => b -> b
+viaFree z = free z
+
+twice : (Mk b, Mk c) => b -> c -> (b, c)
+twice z w =
+  let x u = mk ()
+  (two (x ()) z, two (x ()) w)
+
+interface S a where
+  s : a -> a
+
+impl S (List a) requires Mk a where
+  s z =
+    let x u = [mk ()]
+    two (x ()) z
+
+main =
+  println (byValue 1)
+  println (byFunction 1)
+  println (byWhere 1)
+  println (viaFree 1)
+  let (p, q) = twice 1 2
+  println p
+  println q
+  println (s [3])

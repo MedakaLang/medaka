@@ -5467,6 +5467,61 @@ table = [
     codes = [],
   },
   Row {
+    entry = "local-boundary-keeps-uses-choice.mdk",
+    label =
+      "§3 determination at a local boundary fixes no type its uses or its enclosing binder still choose, whichever instances are in scope. Hand-derived: 7 six times, then [7]",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n7\n7\n7\n7\n7\n[7]\n",
+    codes = [],
+  },
+  Row {
+    entry = "local-boundary-given-beside-instance.mdk",
+    label =
+      "§3 a predicate in scope that a goal can still become keeps the one instance from improving or determining it. Hand-derived: 5 three times, then 6",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n5\n5\n6\n",
+    codes = [],
+  },
+  Row {
+    entry = "local-boundary-given-beside-two-instances.mdk",
+    label =
+      "§4.1 G4 the given answers a local goal beside two instances, wherever the goal is bound. Hand-derived: 105 three times, then 6",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "105\n105\n105\n6\n",
+    codes = [],
+  },
+  Row {
+    entry = "local-boundary-given-ambiguous-rejected.mdk",
+    label =
+      "§3 Reject: a local boundary takes neither the given nor the instance that both answer a goal nothing fixes",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "where-literal-through-constrained-callee.mdk",
+    label =
+      "§6.3 D3 a `where` component hands over a numeral that reaches it as the `Num` of a constrained sibling. Hand-derived: 5, 6",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n6\n",
+    codes = [],
+  },
+  Row {
     entry = "local-boundary-element-mismatch-rejected.mdk",
     label =
       "§6.3 D3 the element literal of a local `let` defaults at its close, so a use at Float is a located mismatch",
@@ -7057,7 +7112,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 628
+tableRows = 633
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

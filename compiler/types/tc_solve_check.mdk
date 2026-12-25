@@ -653,14 +653,14 @@ finalizeNumBoundary dyn boundary =
           dyn.dcModule
           owner
           (monoUnboundIds member)
-          boundary.nbDefaultObls
+          boundary.nbGuard.ngGoals
       _ => panic "NumBoundaryOwnedMember must carry exactly one member"
     NumBoundaryOwnedGroup owner =>
       handOffNumVars
         dyn.dcModule
         owner
         (groupArrowUnboundIds boundary.nbMembers)
-        boundary.nbDefaultObls
+        boundary.nbGuard.ngGoals
       handOffPartialVars
         dyn.dcModule
         owner
@@ -707,17 +707,19 @@ finalizeNumBoundary dyn boundary =
 -- settles, and it determines before it defaults.  A numeral a `where` value holds
 -- (`scale = 100`) has one type, which a sibling or the enclosing body fixes.  They are lowered to the enclosing level, as `lowerToCurrent` lowers
 -- a value-restricted type, so that boundary owns them.  A deeper root is an inner
--- binding's and stays where it is.
+-- binding's and stays where it is.  [goals] are those of both windows: a use of a
+-- constrained local poses its `Num` as a call's.
 handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
-handOffNumVars mctx owner keptIds obls =
+handOffNumVars mctx owner keptIds goals =
   each
-    (id =>
-      if containsI id keptIds then
-        ()
-      else match liveNumVarGo id obls
-        Some m => lowerOwnedRoot mctx owner m
-        None => ())
-    (dedupI (numConstrainedIds obls))
+    (o =>
+      if o.pred.iface.irName == "Num" then
+        each
+          (cell =>
+            if not (containsI (tyvarId cell) keptIds) then
+              lowerOwnedRoot mctx owner (TVar cell))
+          (flatMap monoVarCells (uOblArgs mctx.mcGraph o)))
+    goals
 
 -- A `where` component's members take one dictionary prefix (DICT-SEMANTICS §4
 -- `gen-rec`), so a goal on a variable the type of some member lacks has no use that
@@ -836,7 +838,12 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
   }
   let open =
     filterList (o => not (monoVectorClosed (uOblArgs mctx.mcGraph o))) goals
-  settleLocalGoals dyn members open
+  let settle _ =
+    settleLocalGoals
+      dyn
+      (chosenByLocalUses mctx (disposition owner) members guard addedObls)
+      open
+  settle ()
   let _ = finalizeNumBoundary dyn NumBoundary {
     nbDisposition = disposition owner,
     nbMembers = members,
@@ -845,7 +852,33 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
     nbAmbiguityObls = addedObls,
     nbGuard = guard,
   }
-  settleLocalGoals dyn members open
+  settle ()
+
+-- The variables of a local boundary's member types that what follows the boundary
+-- chooses: a generalized member's uses, or, for one that keeps a single type, the
+-- enclosing boundary.  An instance that happens to be the only one in scope fixes none
+-- of them.  The one exception is a variable numeric defaulting would fix here
+-- (`defaultAmbiguousNumWith`), which determination may settle first.
+chosenByLocalUses : ModuleCtx ->
+  NumBoundaryDisposition ->
+  List Mono ->
+  NumGuard ->
+  List UObligation ->
+  OrdMap Unit
+chosenByLocalUses mctx disposition members guard obls =
+  let typed = dedupI (flatMap monoUnboundIds members)
+  let defaulted = match disposition
+    NumBoundaryOwnedMember _ if isNonEmptyL typed =>
+      let argIds = groupArgUnboundIds members
+      filterList
+        (id => not (containsI id argIds))
+        (unprotectedNumCandidates
+          (tiedSurvivors mctx.mcGraph members guard omEmpty)
+          obls)
+    _ => []
+  omFromNames
+    (map intToString (filterList (id => not (containsI id defaulted)) typed))
+    omEmpty
 
 connectedTiedIds : GraphCtx ->
   List Int ->
