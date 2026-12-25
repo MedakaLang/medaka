@@ -18,8 +18,8 @@ import types.symbol_origins.{
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders, spineOf}
 import ir.match_decision.{
-  boundedDecision, carmPat, eraseByteGuard, eraseBytePat, treeFailSite,
-  treeFailSiteOpt, withFailSite
+  armCandidates, boundedDecision, carmPat, eraseByteGuard, eraseBytePat,
+  treeFailSite, treeFailSiteOpt, withFailSite
 }
 import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor, inlineRound}
@@ -90,7 +90,6 @@ import frontend.ast.{
   patHasOr,
   orCandidates,
   paramCandidates,
-  armCandidates,
   armHasOr,
 }
 -- B-2.2-e: the ONE route-word mint.  There is no `eval.eval.implKeyOf` mirror:

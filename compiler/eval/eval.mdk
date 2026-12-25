@@ -59,7 +59,7 @@ import frontend.ast.{
   defaultReceiverDict,
   patBindings,
   paramCandidates,
-  armCandidates,
+  orCandidates,
   armHasOr,
 }
 -- The ONE route-word mint, shared with `types/typecheck.mdk` (the caller side of
@@ -2196,7 +2196,7 @@ evalMatch site env sv arms0 = go arms0
       runtimePanic ENonexhaustiveMatch "non-exhaustive match"
     go ((Arm pat guards body) :: rest)
       | isNonEmptyL guards && armHasOr pat guards =
-        evalOrArm site env sv (armCandidates pat guards) body rest
+        evalOrArm site env sv (orCandidates pat) guards body rest
     go ((Arm pat guards body) :: rest) = match matchPat pat sv
       None => go rest
       Some binds => match runGuards (extendEnv env binds) guards
@@ -2210,14 +2210,15 @@ evalMatch site env sv arms0 = go arms0
 evalOrArm : Loc ->
   EvalEnv (Value e) ->
   Value e ->
-  List (Pat, List Guard) ->
+  List Pat ->
+  List Guard ->
   Expr ->
   List Arm ->
   <e> Value e
-evalOrArm site env sv cands0 body rest = go cands0
+evalOrArm site env sv cands0 guards body rest = go cands0
   where
     go [] = evalMatch site env sv rest
-    go ((pat, guards) :: cands) = match matchPat pat sv
+    go (pat :: cands) = match matchPat pat sv
       None => go cands
       Some binds => match runGuards (extendEnv env binds) guards
         Some env2 => eval env2 body
@@ -2229,9 +2230,24 @@ runGuards env ((GBool g) :: qs) = match eval env g
   VBool True => runGuards env qs
   VCon "True" [] => runGuards env qs
   _ => None
-runGuards env ((GBind p e) :: qs) = match matchPat p (eval env e)
-  Some b => runGuards (extendEnv env b) qs
-  None => None
+runGuards env ((GBind p e) :: qs) =
+  runGuardBind env (orCandidates p) (eval env e) qs
+
+-- A guard bind over the value [v]: the guards after it run under each alternative
+-- that matches, until they pass.
+runGuardBind : EvalEnv (Value e) ->
+  List Pat ->
+  Value e ->
+  List Guard ->
+  <e> Option (EvalEnv (Value e))
+runGuardBind env ps0 v qs = go ps0
+  where
+    go [] = None
+    go (p :: ps) = match matchPat p v
+      Some b => match runGuards (extendEnv env b) qs
+        None => go ps
+        passed => passed
+      None => go ps
 
 evalIf : EvalEnv (Value e) -> Value e -> Expr -> Expr -> <e> Value e
 evalIf env (VBool True) t _ = eval env t
