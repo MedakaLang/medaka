@@ -369,6 +369,12 @@ test "An instance selected for a goal with a type variable is held to its head" 
     ),
   ]
 
+test "An update that waited for its record's type is reported in its own binding" = expectCheckReject
+  (fixture "held_update_authority_reject.mdk")
+  [
+    "`widen` reaches the whole domain where its declared bound admits only \"a/*\"",
+  ]
+
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes
   "recursive_group_shared_relation.mdk"
   [

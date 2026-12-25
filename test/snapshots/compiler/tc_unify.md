@@ -1,5 +1,5 @@
 # META
-source_lines=3701
+source_lines=3715
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -277,9 +277,9 @@ enterLevel mctx _ =
 export
 exitLevel : ModuleCtx -> Unit -> Unit
 exitLevel mctx _ =
-  settleFieldReadsWhere
-    mctx
-    (refReadClosing (mctx.mcCells.currentLevel.value - 1))
+  let outer = mctx.mcCells.currentLevel.value - 1
+  settleFieldReadsWhere mctx (read =>
+    heldReceiverKnown read || refReadClosing outer read)
   mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value - 1
   keepFieldReadsMonomorphic mctx
   keepIndexDiscardsMonomorphic mctx
@@ -2601,9 +2601,23 @@ defaultPatLitVarsIn dyn quantified xs0 = go xs0
 -- empty throughout a program that has none.
 export
 settleFieldReads : ModuleCtx -> Bool -> Unit
-settleFieldReads mctx final = settleFieldReadsWhere mctx (_ => final)
+settleFieldReads mctx final =
+  settleFieldReadsWhere mctx (read => heldReceiverKnown read || final)
 
--- [due] says a read whose receiver is still a variable is resolved all the same.
+-- `settleFieldReads`, not final, answering the variables the resolved reads could bind:
+-- those of each one's receiver and of the types it unifies through.
+export
+settleReadyReads : ModuleCtx -> List Int
+settleReadyReads mctx =
+  let reached = Ref []
+  settleFieldReadsWhere mctx (read => match read
+    HeldFieldRead receiver through _ _ if heldReceiverKnown read =>
+      reached := flatMap monoUnboundIds (receiver :: through) ++ reached.value
+      True
+    _ => False)
+  reached.value
+
+-- [due] says whether a read is resolved now, asked just before it is.
 settleFieldReadsWhere : ModuleCtx -> (HeldFieldRead -> Bool) -> Unit
 settleFieldReadsWhere mctx due = match mctx.mcCells.fieldReadsHeld.value
   [] => ()
@@ -2619,7 +2633,7 @@ settleFieldReadsGo : (HeldFieldRead -> Bool) ->
   List HeldFieldRead
 settleFieldReadsGo _ [] = []
 settleFieldReadsGo due (read :: rest) =
-  if heldReceiverKnown read || due read then
+  if due read then
     settleHeldFieldRead read
     settleFieldReadsGo due rest
   else
@@ -3753,7 +3767,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "enterLevel" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "enterLevel" ((PVar "mctx") PWild) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "+" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))))
 (DTypeSig true "exitLevel" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "exitLevel" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (EApp (EVar "refReadClosing") (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (DoExpr (EApp (EVar "keepFieldReadsMonomorphic") (EVar "mctx"))) (DoExpr (EApp (EVar "keepIndexDiscardsMonomorphic") (EVar "mctx")))))
+(DFunDef false "exitLevel" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "outer") (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EApp (EApp (EVar "refReadClosing") (EVar "outer")) (EVar "read")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (DoExpr (EApp (EVar "keepFieldReadsMonomorphic") (EVar "mctx"))) (DoExpr (EApp (EVar "keepIndexDiscardsMonomorphic") (EVar "mctx")))))
 (DTypeSig false "isRigidCell" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
 (DFunDef false "isRigidCell" ((PVar "mctx") (PVar "cell")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "effvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")))
 (DTypeSig true "performEffect" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
@@ -4155,12 +4169,14 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "defaultPatLitVarsIn" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit")))))
 (DFunDef false "defaultPatLitVarsIn" ((PVar "dyn") (PVar "quantified") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "a") PWild PWild) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "quantified")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EApp (EVar "tconBuiltin") (ELit (LString "Int")))) (EVar "a")) (ELit LUnit))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "settleFieldReads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "Unit"))))
-(DFunDef false "settleFieldReads" ((PVar "mctx") (PVar "final")) (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam (PWild) (EVar "final"))))
+(DFunDef false "settleFieldReads" ((PVar "mctx") (PVar "final")) (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EVar "final")))))
+(DTypeSig true "settleReadyReads" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "settleReadyReads" ((PVar "mctx")) (EBlock (DoLet false false (PVar "reached") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EMatch (EVar "read") (arm (PCon "HeldFieldRead" (PVar "receiver") (PVar "through") PWild PWild) ((GBool (EApp (EVar "heldReceiverKnown") (EVar "read")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "reached")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EBinOp "::" (EVar "receiver") (EVar "through"))) (EFieldAccess (EVar "reached") "value")))) (DoExpr (EVar "True")))) (arm PWild () (EVar "False")))))) (DoExpr (EFieldAccess (EVar "reached") "value"))))
 (DTypeSig false "settleFieldReadsWhere" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "HeldFieldRead") (TyCon "Bool")) (TyCon "Unit"))))
 (DFunDef false "settleFieldReadsWhere" ((PVar "mctx") (PVar "due")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "held") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld")) (EListLit))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EApp (EVar "reverseL") (EVar "held")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld")) (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value") (EApp (EVar "reverseL") (EVar "kept")))))))))
 (DTypeSig false "settleFieldReadsGo" (TyFun (TyFun (TyCon "HeldFieldRead") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "HeldFieldRead")) (TyApp (TyCon "List") (TyCon "HeldFieldRead")))))
 (DFunDef false "settleFieldReadsGo" (PWild (PList)) (EListLit))
-(DFunDef false "settleFieldReadsGo" ((PVar "due") (PCons (PVar "read") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EApp (EVar "due") (EVar "read"))) (EBlock (DoExpr (EApp (EVar "settleHeldFieldRead") (EVar "read"))) (DoExpr (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))) (EBinOp "::" (EVar "read") (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))))
+(DFunDef false "settleFieldReadsGo" ((PVar "due") (PCons (PVar "read") (PVar "rest"))) (EIf (EApp (EVar "due") (EVar "read")) (EBlock (DoExpr (EApp (EVar "settleHeldFieldRead") (EVar "read"))) (DoExpr (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))) (EBinOp "::" (EVar "read") (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))))
 (DTypeSig false "heldReceiverKnown" (TyFun (TyCon "HeldFieldRead") (TyCon "Bool")))
 (DFunDef false "heldReceiverKnown" ((PCon "HeldFieldRead" (PVar "receiver") PWild PWild PWild)) (EMatch (EApp (EVar "normalize") (EVar "receiver")) (arm (PCon "TVar" PWild) () (EVar "False")) (arm PWild () (EVar "True"))))
 (DTypeSig false "settleHeldFieldRead" (TyFun (TyCon "HeldFieldRead") (TyCon "Unit")))
@@ -4407,7 +4423,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig true "enterLevel" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "enterLevel" ((PVar "mctx") PWild) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "+" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))))
 (DTypeSig true "exitLevel" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "exitLevel" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (EApp (EVar "refReadClosing") (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (DoExpr (EApp (EVar "keepFieldReadsMonomorphic") (EVar "mctx"))) (DoExpr (EApp (EVar "keepIndexDiscardsMonomorphic") (EVar "mctx")))))
+(DFunDef false "exitLevel" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "outer") (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EApp (EApp (EVar "refReadClosing") (EVar "outer")) (EVar "read")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (DoExpr (EApp (EVar "keepFieldReadsMonomorphic") (EVar "mctx"))) (DoExpr (EApp (EVar "keepIndexDiscardsMonomorphic") (EVar "mctx")))))
 (DTypeSig false "isRigidCell" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
 (DFunDef false "isRigidCell" ((PVar "mctx") (PVar "cell")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "effvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")))
 (DTypeSig true "performEffect" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
@@ -4809,12 +4825,14 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "defaultPatLitVarsIn" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit")))))
 (DFunDef false "defaultPatLitVarsIn" ((PVar "dyn") (PVar "quantified") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "a") PWild PWild) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "quantified")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EApp (EVar "tconBuiltin") (ELit (LString "Int")))) (EVar "a")) (ELit LUnit))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "settleFieldReads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "Unit"))))
-(DFunDef false "settleFieldReads" ((PVar "mctx") (PVar "final")) (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam (PWild) (EVar "final"))))
+(DFunDef false "settleFieldReads" ((PVar "mctx") (PVar "final")) (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EVar "final")))))
+(DTypeSig true "settleReadyReads" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "settleReadyReads" ((PVar "mctx")) (EBlock (DoLet false false (PVar "reached") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EMatch (EVar "read") (arm (PCon "HeldFieldRead" (PVar "receiver") (PVar "through") PWild PWild) ((GBool (EApp (EVar "heldReceiverKnown") (EVar "read")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "reached")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EBinOp "::" (EVar "receiver") (EVar "through"))) (EFieldAccess (EVar "reached") "value")))) (DoExpr (EVar "True")))) (arm PWild () (EVar "False")))))) (DoExpr (EFieldAccess (EVar "reached") "value"))))
 (DTypeSig false "settleFieldReadsWhere" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "HeldFieldRead") (TyCon "Bool")) (TyCon "Unit"))))
 (DFunDef false "settleFieldReadsWhere" ((PVar "mctx") (PVar "due")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "held") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld")) (EListLit))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EApp (EVar "reverseL") (EVar "held")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld")) (EBinOp "++" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value") (EApp (EVar "reverseL") (EVar "kept")))))))))
 (DTypeSig false "settleFieldReadsGo" (TyFun (TyFun (TyCon "HeldFieldRead") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "HeldFieldRead")) (TyApp (TyCon "List") (TyCon "HeldFieldRead")))))
 (DFunDef false "settleFieldReadsGo" (PWild (PList)) (EListLit))
-(DFunDef false "settleFieldReadsGo" ((PVar "due") (PCons (PVar "read") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EApp (EVar "due") (EVar "read"))) (EBlock (DoExpr (EApp (EVar "settleHeldFieldRead") (EVar "read"))) (DoExpr (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))) (EBinOp "::" (EVar "read") (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))))
+(DFunDef false "settleFieldReadsGo" ((PVar "due") (PCons (PVar "read") (PVar "rest"))) (EIf (EApp (EVar "due") (EVar "read")) (EBlock (DoExpr (EApp (EVar "settleHeldFieldRead") (EVar "read"))) (DoExpr (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))) (EBinOp "::" (EVar "read") (EApp (EApp (EVar "settleFieldReadsGo") (EVar "due")) (EVar "rest")))))
 (DTypeSig false "heldReceiverKnown" (TyFun (TyCon "HeldFieldRead") (TyCon "Bool")))
 (DFunDef false "heldReceiverKnown" ((PCon "HeldFieldRead" (PVar "receiver") PWild PWild PWild)) (EMatch (EApp (EVar "normalize") (EVar "receiver")) (arm (PCon "TVar" PWild) () (EVar "False")) (arm PWild () (EVar "True"))))
 (DTypeSig false "settleHeldFieldRead" (TyFun (TyCon "HeldFieldRead") (TyCon "Unit")))

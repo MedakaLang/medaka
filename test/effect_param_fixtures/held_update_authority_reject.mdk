@@ -1,0 +1,11 @@
+-- `Dir` and `Port` both declare `at`, so the update waits for the element's type, which
+-- the group's close gives.  What it reports then still names the binding it stands in.
+data Dir = Dir { at : String @FileRead "a/*", size : Int }
+data Port = Port { at : Int }
+
+widen : String -> Array Dir -> Array Dir
+widen name dirs =
+  dirs[0] := { dirs[0] | at = name }
+  dirs
+
+main = println (length (widen "/etc/passwd" [|Dir { at = "a/b", size = 1 }|]))

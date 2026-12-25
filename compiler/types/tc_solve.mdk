@@ -106,6 +106,7 @@ import types.tc_mono.{
 import types.tc_state.{
   currentScopeStore,
   moduleWindow,
+  wMark,
 }
 import types.tc_env.{
   anyArgMentions,
@@ -134,6 +135,7 @@ import types.tc_unify.{
   predicateSlotArgs,
   resolveShapedJoins,
   settleFieldReads,
+  settleReadyReads,
   unify,
   unifyIn,
 }
@@ -1481,10 +1483,50 @@ settleDeterminedReads dyn sigIds unownedIds goals = go ()
         let before = held ()
         let window = goals ()
         improveByUniqueImpl dyn (sigIds ()) window
-        determineByUniqueInstance mctx (unownedIds ()) window
+        determineSettlingReads mctx unownedIds window
+        if held () == before then
+          determineByUniqueInstance mctx (unownedIds ()) window
         resolveShapedJoins dyn
         settleFieldReads mctx False
         if held () < before then go ()
+
+-- One sweep of determination over [newestFirst], the oldest goal first, each read a
+-- commit gives a receiver resolved before the next goal.  A read binds variables of
+-- other goals: those are taken next, the window is filed again, and the variables
+-- the boundary does not own are read again when it could bind one of those.  A goal a
+-- read poses is in no window yet, and could refute a later commit, so it ends the sweep.
+-- PERF: a chain of N reads (`rows[0].next[0].next`), whose every step poses the goal of
+-- the next, then takes one round of `settleDeterminedReads` in place of N, each over
+-- every goal of the boundary.
+determineSettlingReads : ModuleCtx ->
+  (Unit -> OrdMap Unit) ->
+  List UObligation ->
+  Unit
+determineSettlingReads mctx unownedIds newestFirst = go (unownedIds ()) (reverseL window.gwGoals)
+  where
+    window = goalWindowOf mctx.mcGraph newestFirst
+    posed _ = wMark mctx.mcCells.implObls + wMark mctx.mcCells.obls
+    posedAtStart = posed ()
+    go _ [] = ()
+    go unowned ((_, o) :: rest) =
+      let args = map normalize (uOblArgs mctx.mcGraph o)
+      let held = HeldVars { hvConstant = unowned, hvRigid = unowned }
+      if determineGoal mctx held window o args then
+        let reached = settleReadyReads mctx
+        let woken =
+          filterMap
+            (i => map (g => (i, g)) (IdMap.get i window.gwByIndex))
+            (dedupI (flatMap (goalsOnVar window) reached))
+        refileGoals mctx.mcGraph window reached
+        if posed () == posedAtStart then
+          go
+            (if anyList (i => omHasKey (intToString i) unowned) reached then
+              unownedIds ()
+            else
+              unowned)
+            (woken ++ rest)
+      else
+        go unowned rest
 
 -- The variables a determination binds none of, and those of them it matches as rigid.
 -- One that is held and not rigid can still take another type later, so an instance that

@@ -194,6 +194,7 @@ settlePatLitsDeclared : DynCtx -> List Mono -> Unit
 settlePatLitsSince : DynCtx -> Int -> List Mono -> Unit
 settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
 settlePendingJoins : DynCtx -> Int -> Unit
+settleReadyReads : ModuleCtx -> List Int
 settleShapedJoins : DynCtx -> List PendingJoin -> Unit
 sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)
 sharedAtomRests : ModuleCtx -> List Atom -> List Atom -> List (Option Atom)

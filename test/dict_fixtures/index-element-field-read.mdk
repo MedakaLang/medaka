@@ -24,8 +24,31 @@ impl Report (Array a) requires Report a where
 impl Report Int where
   report n = n * 10
 
+-- Each step of a chain waits for the one before it, whichever way the steps are written.
+data Link = Link { next : Array Link, count : Int }
+data Stop = Stop { next : Int }
+
+chained : Array Link -> Int
+chained links = links[0].next[1].next[0].count
+
+stepped : Array Link -> Int
+stepped links =
+  let one = links[0].next
+  let two = one[1].next
+  two[0].count
+
+leaf : Int -> Link
+leaf n = Link { next = [||], count = n }
+
+links : Array Link
+links = [|
+  Link { next = [|leaf 1, Link { next = [|leaf 6|], count = 2 }|], count = 3 },
+|]
+
 main =
   println (first [|Jar { count = 4, lid = True }|])
   println (inner [|[|Box { count = 1, tag = 0 }, Box { count = 2, tag = 0 }|]|])
   println (either False [||] [|[||], [|Jar { count = 8, lid = False }|]|])
   println (report [|3|])
+  println (chained links)
+  println (stepped links + 1)

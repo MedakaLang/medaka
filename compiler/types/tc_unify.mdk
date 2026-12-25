@@ -273,9 +273,9 @@ enterLevel mctx _ =
 export
 exitLevel : ModuleCtx -> Unit -> Unit
 exitLevel mctx _ =
-  settleFieldReadsWhere
-    mctx
-    (refReadClosing (mctx.mcCells.currentLevel.value - 1))
+  let outer = mctx.mcCells.currentLevel.value - 1
+  settleFieldReadsWhere mctx (read =>
+    heldReceiverKnown read || refReadClosing outer read)
   mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value - 1
   keepFieldReadsMonomorphic mctx
   keepIndexDiscardsMonomorphic mctx
@@ -2597,9 +2597,23 @@ defaultPatLitVarsIn dyn quantified xs0 = go xs0
 -- empty throughout a program that has none.
 export
 settleFieldReads : ModuleCtx -> Bool -> Unit
-settleFieldReads mctx final = settleFieldReadsWhere mctx (_ => final)
+settleFieldReads mctx final =
+  settleFieldReadsWhere mctx (read => heldReceiverKnown read || final)
 
--- [due] says a read whose receiver is still a variable is resolved all the same.
+-- `settleFieldReads`, not final, answering the variables the resolved reads could bind:
+-- those of each one's receiver and of the types it unifies through.
+export
+settleReadyReads : ModuleCtx -> List Int
+settleReadyReads mctx =
+  let reached = Ref []
+  settleFieldReadsWhere mctx (read => match read
+    HeldFieldRead receiver through _ _ if heldReceiverKnown read =>
+      reached := flatMap monoUnboundIds (receiver :: through) ++ reached.value
+      True
+    _ => False)
+  reached.value
+
+-- [due] says whether a read is resolved now, asked just before it is.
 settleFieldReadsWhere : ModuleCtx -> (HeldFieldRead -> Bool) -> Unit
 settleFieldReadsWhere mctx due = match mctx.mcCells.fieldReadsHeld.value
   [] => ()
@@ -2615,7 +2629,7 @@ settleFieldReadsGo : (HeldFieldRead -> Bool) ->
   List HeldFieldRead
 settleFieldReadsGo _ [] = []
 settleFieldReadsGo due (read :: rest) =
-  if heldReceiverKnown read || due read then
+  if due read then
     settleHeldFieldRead read
     settleFieldReadsGo due rest
   else
