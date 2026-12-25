@@ -1639,6 +1639,34 @@ int64_t ctVbits(int64_t v) {
   return (int64_t)vbits;
 }
 
+/* Hex text of key k between a space and a newline, upper case for k = 1 and
+   with a letter past 'f' for k = 3, whose digits are key 0's. The 64 digits
+   are marked undefined; the two whitespace bytes stay defined. */
+static uint8_t text[66];
+
+int64_t ctTextLoad(int64_t k) {
+  const char *digits = k == 1 ? "0123456789ABCDEF" : "0123456789abcdef";
+  const uint8_t *key = ct_keys[k == 3 ? 0 : k];
+  text[0] = ' ';
+  text[65] = '\n';
+  for (int i = 0; i < 32; i++) {
+    text[1 + 2 * i] = digits[key[i] >> 4];
+    text[2 + 2 * i] = digits[key[i] & 15];
+  }
+  if (k == 3) text[40] = 'g';
+  VALGRIND_MAKE_MEM_UNDEFINED(text + 1, 64);
+  return 0;
+}
+
+int64_t ctTextByte(int64_t i) { return text[i]; }
+
+/* Writes a section line into memcheck's log, so a report belongs to the
+   section whose line precedes it. */
+int64_t ctSection(int64_t n) {
+  VALGRIND_PRINTF("ct-section %d\n", (int)n);
+  return 0;
+}
+
 int64_t ctGcCount(int64_t unused) { (void)unused; return (int64_t)GC_get_gc_no(); }
 
 /* The run-time address of ctTaintLoad; minus its link-time address, the
@@ -1800,10 +1828,161 @@ if grep -F -q 'mdk.user.6d36633639363232653733363336313663363137325f5f' "$WORK/t
   fail 'memcheck run mentions no scalar function'
 fi
 pass "linked -O2 signing path for keys $TAINT_KEYS has zero key-tainted memcheck reports, none in a scalar function"
+# ── Memcheck taint over a secret's hex text (#5124) ───────────────────────
+#
+# The same harness over `pds/lib/secret_text.mdk`: the 64 digits of a secret
+# file are undefined, and finding the digits, decoding them, counting distinct
+# bytes and writing the digits back must give no report. The probe calls the
+# functions that return a verdict as a value and declassifies the whitespace
+# counts and the validity bit itself, as the Result-returning wrappers do by
+# branching on them.
+#
+# Sections 1 to 4 are those four steps. Sections 5 and 6 are controls that must
+# report in every build: `hex.decode` on the same digits, and a table indexed
+# by secret bytes, which is what counting distinct bytes with a table does.
+#
+# That the server's secret files go through this module is check 7 of
+# pds/test/lib_boundary_test.mdk.
+
+INGRESS_PROBE="$WORK/pds/test/constant_time_ingress_probe_main.mdk"
+
+cat > "$INGRESS_PROBE" <<'EOF'
+import bytes as B
+import bytes.{Bytes, fromArrayAssumeByteDomain}
+import hex as Hex
+import u8 as U8
+import lib.secret_text.{
+  decodeDigits, distinctAtLeastBit, hexDigitBytes, hexLayout
+}
+
+extern ctTextLoad : Int -> <FFI "c"> Int
+extern ctTextByte : Int -> <FFI "c"> Int
+extern ctSection : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+declassifyAll : Bytes -> <FFI "c*"> Bytes
+declassifyAll bytes =
+  fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (i => ctDeclassify (U8.toInt bytes[i])))
+
+probeText : Int -> <IO, FFI "c*"> Unit
+probeText k =
+  let _ = ctTextLoad k
+  let text = fromArrayAssumeByteDomain (arrayMakeWith 66 ctTextByte)
+  let _ = ctSection 1
+  let (leading, trailing) = hexLayout text
+  let start = ctDeclassify leading
+  let count = (66 - start - ctDeclassify trailing) / 2
+  let _ = ctSection 2
+  let (validBit, bytes) = decodeDigits text start count
+  let _ = ctSection 3
+  let distinctBit = distinctAtLeastBit 8 bytes
+  let _ = ctSection 4
+  let digits = hexDigitBytes bytes
+  let _ = ctSection 0
+  let () =
+    println
+      "vbits \{ctVbits (U8.toInt text[1])} \{ctVbits leading} \{ctVbits validBit} \{ctVbits (U8.toInt bytes[0])} \{ctVbits distinctBit} \{ctVbits (U8.toInt digits[0])}"
+  if ctDeclassify validBit == 1 then
+    println
+      "text \{k} start \{start} count \{count} distinct \{ctDeclassify distinctBit} bytes \{Hex.encode (declassifyAll bytes)} digits \{B.decodeUtf8Lossy (declassifyAll digits)}"
+  else
+    println "text \{k} start \{start} count \{count} invalid"
+
+controlDecode : Unit -> <IO, FFI "c*"> Unit
+controlDecode () =
+  let _ = ctTextLoad 0
+  let text =
+    fromArrayAssumeByteDomain (arrayMakeWith 64 (i => ctTextByte (i + 1)))
+  let string = B.decodeUtf8Lossy text
+  let _ = ctSection 5
+  match Hex.decode string
+    Ok _ => println "control decode"
+    Err message => println message
+
+controlTable : Unit -> <IO, FFI "c*"> Unit
+controlTable () =
+  let _ = ctTextLoad 0
+  let table = arrayMake 256 0
+  let _ = ctSection 6
+  println "control table \{ctDeclassify table[ctTextByte 1]}"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let () = probeText 0
+  let () = probeText 1
+  let () = probeText 2
+  let () = probeText 3
+  let () = controlDecode ()
+  let () = controlTable ()
+  let _ = ctSection 0
+  println "gc \{ctGcCount 0 - gc0}"
+EOF
+
+# The number of digit-tainted reports in section $2 of the run of binary $1.
+# The section's log lines are left in $1.section.
+ingress_reports() {
+  awk -v wanted="$2" '
+    /ct-section [0-9]+$/ { section = $NF; next }
+    section == wanted { print }
+  ' "$1.memcheck" > "$1.section"
+  memcheck_uninit_reports "$1.section" | awk -F '\t' '$3 != "other"' | wc -l | tr -d ' '
+}
+
+# The values are right, every verdict and decoded byte still carried taint
+# before it was declassified, no collection ran, and both controls reported.
+# The written digits are the last field and are checked on the unmutated build
+# only: a digit loaded from a constant table is defined, whatever its address.
+ingress_run_is_live() {
+  bin=$1
+  for k in 0 1 2; do
+    row=$(sed -n "$((k + 1))p" "$WORK/taint-keys.rows" | sed 's/0x//g; s/[^0-9a-f]//g')
+    grep -x -q "text $k start 1 count 32 distinct [01] bytes $row digits $row" "$bin.out" || return 1
+  done
+  grep -x -q 'text 3 start 1 count 32 invalid' "$bin.out" || return 1
+  grep -x -q 'gc 0' "$bin.out" || return 1
+  [ "$(awk '$1 == "vbits" && $2 && $3 && $4 && $5 && $6' "$bin.out" | wc -l)" -eq 4 ] || return 1
+  [ "$(ingress_reports "$bin" 5)" -gt 0 ] && [ "$(ingress_reports "$bin" 6)" -gt 0 ]
+}
+
+TAINT_PROBE=$INGRESS_PROBE
+apply_mutation M-ingress-layout "$WORK/pds/lib/secret_text.mdk" 'if left == 0 then' \
+  's/if left == 0 then/if left == 0 || open == 0 then/'
+apply_mutation M-ingress-decode "$WORK/pds/lib/secret_text.mdk" 'if i >= MB.length out then' \
+  's/if i >= MB\.length out then/if i >= MB.length out || valid == 0 then/'
+apply_mutation M-ingress-distinct "$WORK/pds/lib/secret_text.mdk" 'if i >= B.length bytes then' \
+  's/if i >= B\.length bytes then/if i >= B.length bytes || present == 1 then/'
+apply_mutation M-ingress-encode "$WORK/pds/lib/secret_text.mdk" 'digitChar n = U8.truncateU64 (n + 48 + 39 * inRangeBit 10 15 n)' \
+  's/^digitChar n = .*$/digitChar n = digitTable[U64.toIntTruncating n]\n\ndigitTable : Bytes\ndigitTable = encodeUtf8 "0123456789abcdef"/m'
+build_taint_probe "$WORK/ingress-mutant"
+cp "$ROOT/pds/lib/secret_text.mdk" "$WORK/pds/lib/secret_text.mdk"
+run_memcheck "$WORK/ingress-mutant"
+ingress_run_is_live "$WORK/ingress-mutant" || { cat "$WORK/ingress-mutant.out" >&2; fail 'M-ingress probe computes the right values from live taint, and its controls report'; }
+for section in 1 2 3 4; do
+  [ "$(ingress_reports "$WORK/ingress-mutant" "$section")" -gt 0 ] || fail "M-ingress planted secret branch or index in section $section unexpectedly unreported by memcheck"
+done
+pass 'M-ingress early exits and digit table in the secret text code are each caught by memcheck'
+
+cmp "$ROOT/pds/lib/secret_text.mdk" "$WORK/pds/lib/secret_text.mdk" >/dev/null || fail "secret text probe builds against the unmutated pds/lib/secret_text.mdk"
+build_taint_probe "$WORK/ingress-clean"
+run_memcheck "$WORK/ingress-clean"
+ingress_run_is_live "$WORK/ingress-clean" || { cat "$WORK/ingress-clean.out" >&2; fail 'secret text probe computes the right values from live taint, and its controls report'; }
+[ "$(awk '$1 == "vbits" && $7' "$WORK/ingress-clean.out" | wc -l)" -eq 4 ] || fail 'the written digits carry live taint'
+for section in 1 2 3 4; do
+  if [ "$(ingress_reports "$WORK/ingress-clean" "$section")" -ne 0 ]; then
+    cat "$WORK/ingress-clean.section" >&2
+    fail "secret text section $section has no memcheck report tainted by the digits"
+  fi
+done
+pass "linked -O2 secret text code has zero digit-tainted memcheck reports; hex.decode has $(ingress_reports "$WORK/ingress-clean" 5) and a secret-indexed table $(ingress_reports "$WORK/ingress-clean" 6)"
+
 printf 'receipt: %s\n' "$(valgrind --version)"
 printf 'receipt: memcheck %s\n' "$(grep 'ERROR SUMMARY' "$WORK/taint-clean.memcheck" | sed 's/^==[0-9]*== //')"
 
 printf 'receipt: target=%s %s\n' "$(uname -s)" "$(uname -m)"
 printf 'receipt: compiler=%s\n' "$(clang --version | sed -n '1p')"
-[ "$checked" -ge 25 ] || fail "assertion floor (expected at least 25, got $checked)"
+[ "$checked" -ge 54 ] || fail "assertion floor (expected at least 54, got $checked)"
 printf 'PASS: native signing constant-time closure — %s assertions\n' "$checked"

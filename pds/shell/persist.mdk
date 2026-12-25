@@ -46,6 +46,7 @@ import lib.credential.{
   credentialIterations,
   credentialSalt,
 }
+import lib.secret_text.{encodeSecretHex}
 import lib.store.{SessionRow(..)}
 import shell.blockfile.{blockFileRead, blockFileSweepStaging, blockFileWrite}
 import shell.datadir.{DataDir(..), replaceDurablyIn}
@@ -67,7 +68,7 @@ credentialPath (DataDir root) = "\{root}credential"
 -- The password is not among them and was never held here.
 credentialText : CredentialRecord -> String
 credentialText record =
-  "\{intToString (credentialIterations record)}\n\{encode (credentialSalt record)}\n\{encode (credentialDigest record)}\n"
+  "\{intToString (credentialIterations record)}\n\{encode (credentialSalt record)}\n\{encodeSecretHex (credentialDigest record)}\n"
 
 {- | Write the account's password credential, at mode 0600.
 

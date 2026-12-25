@@ -20,6 +20,7 @@ import fs.{isDir, writeFilePrivate}
 import hex.{encode}
 import lib.did_key.{didKeyFromPublicKey}
 import lib.jwt.{serverSecretBytes}
+import lib.secret_text.{encodeSecretHex}
 import lib.sign.{publicKeyCompressed, publicKeyForSecret, secretKeyFromBytes}
 import random.{secureBytes}
 
@@ -162,7 +163,7 @@ keygenWrite : String ->
   <FileRead path, FileWrite path> Result String Unit
 keygenWrite label path bytes = do
   _ <- keygenRefusePath label path
-  match writeFilePrivate path "\{encode bytes}\n"
+  match writeFilePrivate path "\{encodeSecretHex bytes}\n"
     Err message => Err "unwritable \{label} \{path}: \{message}"
     Ok () => Ok ()
 
