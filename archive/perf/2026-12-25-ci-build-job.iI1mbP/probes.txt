@@ -136,3 +136,44 @@
 +  86s  Finished uploading artifact content to blob storage!
 +  86s  Post job cleanup.
 
+== after, seed step in the build job: build medaka once, run 51847649727 (dispatch, probe 3, empty caches)
++   1s  ##[group]Run nohup sh -c 'sudo apt-get update -qq > "$1.log" 2>&1; echo "$?" > "$1.rc"' sh "$RUNNER_TEMP/medaka-apt-upda
++  10s  ##[group]Run ./.github/actions/setup-medaka
++  10s  package indexes: read beside the checkout (waited 0s here).
++  11s  0 upgraded, 0 newly installed, 0 to remove and 106 not upgraded.
++  11s  Ubuntu clang version 21.1.8 (6ubuntu1)
++  11s  ##[group]Run sh test/bootstrap_from_seed.sh 2>&1 | tee /tmp/seed.log
++  11s  bdwgc: building libgc 8.2.8 with /usr/lib/llvm-21/bin/clang
++  23s  bdwgc: built 8.2.8-3878941637
++  23s  step 1: clang(seed) -> seed_emitter (stack 0x20000000) ...
++  25s  step 2: seed_emitter re-emitting the build driver's graph ...
++  55s  step 4: clang(emitter2) -> /home/runner/work/medaka/medaka/medaka_emitter ...
++  65s  BOOTSTRAP-FROM-SEED PASS: built /home/runner/work/medaka/medaka/medaka_emitter from the gzipped seed.
++  65s  ##[group]Run set -eu
++  65s  package indexes: read beside the checkout (waited 0s here).
++  66s  0 upgraded, 0 newly installed, 0 to remove and 106 not upgraded.
++  66s  Ubuntu clang version 21.1.8 (6ubuntu1)
++  66s  ##[group]Run set -eu
++  66s  Cache not found for input keys: medaka-codegen-v2-3af5c31bab3410436ea56afdb7f3bf15ee85d4b9bb4a4d6f214c9b63f9491296-f5ba3
++  66s  ##[group]Run if [ "true" = true ] && [ -n "3af5c31bab3410436ea56afdb7f3bf15ee85d4b9bb4a4d6f214c9b63f9491296" ]; then
++  66s  build toolchain: Ubuntu clang version 21.1.8 (6ubuntu1) (4e9064cb869cc84ab302af50ced1470ae745a076e53438bfdf6c86fe1a764ba
++  69s  stage A: not taken — /home/runner/work/medaka/medaka/medaka_emitter is the seed's build of this tree's emitter and compi
++ 127s  stage B: package: compiled (20733276 bytes of IR; emit 7s, compiled 22s).
++ 206s    codegen: partition 5s; compile 25s (0 of 873 partitions from the partition cache); ThinLTO link 49s.
++ 206s  stage B: link done (thinlto-mod-auto-hot, 873 partitions, 79s).
++ 210s  ##[group]Run pid="$(cat "$RUNNER_TEMP/medaka-apt-fetch.pid")"
++ 210s  7 upgraded, 3 newly installed, 0 to remove and 99 not upgraded.
++ 210s  waited 0s after the build for the package archives.
++ 210s  ##[group]Run actions/upload-artifact@v4
++ 212s  Finished uploading artifact content to blob storage!
++ 212s  ##[group]Run python3 - <<'PY'
++ 213s  Cache saved with key: medaka-codegen-v2-3af5c31bab3410436ea56afdb7f3bf15ee85d4b9bb4a4d6f214c9b63f9491296-f5ba3bc3917ccd0
++ 213s  ##[group]Run test -f runtime/bdwgc/prefix/lib/libgc.a && test -f runtime/bdwgc/prefix/include/gc.h || {
++ 216s  Finished uploading artifact content to blob storage!
++ 216s  ##[group]Run actions/upload-artifact@v4
++ 217s  Finished uploading artifact content to blob storage!
++ 218s  Post job cleanup.
+
+== after, seed step in the build job: seed-health, run 51847649727
+build: success; its seed step: pass; docs-only: false   (job 5 s)
+

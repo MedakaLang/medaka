@@ -181,7 +181,7 @@ fi
 # ---- STEP 4: clang emitter2 -> the bootstrapped native emitter binary -------
 # The default is -O2, for a caller that keeps and reuses this emitter.  A caller
 # that runs it once and rebuilds it (the cold path of build_native_medaka.sh, CI's
-# seed-health) passes EMITTER_OPT=-O0: the -O2 compile costs more than the one emit
+# seed step) passes EMITTER_OPT=-O0: the -O2 compile costs more than the one emit
 # it speeds up.  The IR an emitter prints does not depend on this level.
 echo "step 4: clang(emitter2) -> $OUT ..."
 if ! "$CC" -pthread "${EMITTER_OPT:--O2}" $GC_CFLAGS "$EMITTER2" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS -lm -o "$OUT" 2>"$WORK/cc2.err"; then

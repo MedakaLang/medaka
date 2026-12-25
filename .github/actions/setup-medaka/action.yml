@@ -27,8 +27,8 @@ inputs:
     description: >-
       'false' to leave the distribution's libgc-dev out. Only for a job that
       builds the vendored libgc (runtime/bdwgc) or is handed its prefix, and
-      links nothing else: ci.yml's `seed-health` and `build`. With it, such a job
-      needs no package the runner image lacks, and installs none.
+      links nothing else: ci.yml's `build`, in both of its calls. With it, such a
+      job needs no package the runner image lacks, and installs none.
     required: false
     default: 'true'
   valgrind:
@@ -73,7 +73,8 @@ inputs:
   build-cache:
     description: >-
       'true' to reuse bounded partition and ThinLTO objects when binary is
-      'build'. The default is cold; seed-health must use the default.
+      'build'. The default is cold. The seed step of ci.yml's `build` runs before
+      the call that sets this, so nothing is restored ahead of it.
     required: false
     default: 'false'
   package-artifact:

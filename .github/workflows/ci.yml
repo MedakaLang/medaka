@@ -826,15 +826,20 @@ jobs:
   # heavy job below: a required consumer that `needs:` a skippable job can
   # dead-end, so this job always RUNS and always REPORTS.
   #
-  # `seed-health` deliberately does NOT consume this artifact — it asks whether
-  # the committed SEED still bootstraps, and must keep answering that from the
-  # seed itself. History/measurements: dossier `ci.md`.
+  # The seed check is this job's first compile. It asks whether the committed
+  # SEED still bootstraps and answers that from the seed itself: it runs before
+  # any cache is restored and takes no artifact. History/measurements: dossier
+  # `ci.md`.
   build:
     name: build medaka once
-    needs: [detect, seed-health]
+    needs: [detect]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      # `pass` once the seed built a working emitter: what the `seed-health` job,
+      # the required context, reports.
+      seed: ${{ steps.seed.outputs.health }}
     steps:
       # A job on the run's critical path that installs packages begins with this
       # step (`*read_indexes_beside`): the package indexes are read in the background
@@ -852,33 +857,62 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Download the independently bootstrapped seed emitter
+      # ── The seed, cold, before anything else ────────────────────────────────────
+      # The seed must still build a working emitter from this commit's sources. It is
+      # the first compile of this job and runs on a fresh runner with no cache
+      # restored and no artifact taken, which is what makes it an independent check;
+      # the codegen caches are restored after it, by the second call of the setup
+      # action. It was a job of its own until 2026-12-25: between its end and this
+      # job's first compile were an artifact upload, a runner pickup, a checkout and
+      # a download, about 20 s that every other job of the run waited through. The
+      # required context `seed-health` is the job below that reports this step.
+      - name: Setup medaka (toolchain only)
         if: needs.detect.outputs.docs_only != 'true'
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/setup-medaka
         with:
-          name: medaka-seed-emitter
-          path: ${{ runner.temp }}/medaka-seed
+          # bootstrap_from_seed.sh builds the vendored libgc and links it.
+          system-libgc: 'false'
 
-      - name: Verify and install the seed emitter for the current-source rebuild
+      - name: Seed must still build a working emitter (drift only warns)
+        id: seed
+        if: needs.detect.outputs.docs_only != 'true'
+        env:
+          # The emitter built here compiles ./medaka below, which then takes its
+          # name, so it is compiled for the one emit it runs.
+          EMITTER_OPT: -O0
+        run: |
+          sh test/bootstrap_from_seed.sh 2>&1 | tee /tmp/seed.log
+          # A seed that cannot do its job is a HARD failure — the script exits
+          # nonzero for that, and `set -e`-less `tee` would hide it, so check.
+          if ! grep -q 'BOOTSTRAP-FROM-SEED PASS' /tmp/seed.log; then
+            echo "::error::The seed can no longer build a working emitter. Re-mint: sh test/refresh_seed.sh"
+            exit 1
+          fi
+          # Drift is informative, not actionable-right-now. Surface it, don't block.
+          if grep -q 'C3a WARN' /tmp/seed.log; then
+            echo "::warning::Seed has DRIFTED from current emission (still works). Re-mint at the next checkpoint: sh test/refresh_seed.sh"
+          fi
+          echo "health=pass" >> "$GITHUB_OUTPUT"
+
+      # The bundle test/selfcompile_build_fixpoint.sh takes as its first emitter
+      # (MEDAKA_SEED_BUNDLE). Copied now: the build below puts ./medaka under the
+      # emitter's name.
+      - name: Package the successful cold-bootstrap result
         if: needs.detect.outputs.docs_only != 'true'
         run: |
           set -eu
           bundle="$RUNNER_TEMP/medaka-seed"
-          test "$(cat "$bundle/revision")" = "$GITHUB_SHA"
-          install -m 755 "$bundle/medaka_emitter" ./medaka_emitter
-          sha256sum -c "$bundle/inputs.sha256"
-          # No source or toolchain stamps travel with this bootstrap emitter.
+          mkdir -p "$bundle"
+          cp medaka_emitter "$bundle/medaka_emitter"
+          printf '%s\n' "$GITHUB_SHA" > "$bundle/revision"
+          sha256sum medaka_emitter compiler/seed/emitter.ll.gz > "$bundle/inputs.sha256"
+          # No source or toolchain stamps come with this bootstrap emitter.
           test ! -e .medaka_emitter.srcstamp
           test ! -e .medaka/emitter-toolchain.srcstamp
-          # It is the seed's build of this commit's emitter (the revision check
-          # above), so `make medaka` compiles ./medaka with it and takes no stage A:
-          # THE SEED'S EMITTER in test/build_native_medaka.sh.
+          # It is the seed's build of this commit's emitter, so `make medaka`
+          # compiles ./medaka with it and takes no stage A: THE SEED'S EMITTER in
+          # test/build_native_medaka.sh.
           echo "MEDAKA_EMITTER_FROM_SEED=1" >> "$GITHUB_ENV"
-          # seed-health's libgc. runtime/bdwgc/build.sh takes a prefix whose key is
-          # the one it derives and rebuilds any other.
-          if [ -f "$bundle/libgc-prefix.tar" ]; then
-            tar -C runtime/bdwgc -xf "$bundle/libgc-prefix.tar"
-          fi
 
       - name: Setup medaka (toolchain + build)
         if: needs.detect.outputs.docs_only != 'true'
@@ -887,7 +921,7 @@ jobs:
           binary: build
           build-cache: 'true'
           package-artifact: produce
-          # The build links the vendored libgc, which seed-health built.
+          # The build links the vendored libgc, which the seed step built.
           system-libgc: 'false'
 
       # Both stamps are HIDDEN files, so `include-hidden-files: true` is mandatory —
@@ -934,6 +968,15 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+
+      - name: Share the seed emitter with the fixpoint gate
+        if: needs.detect.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: medaka-seed-emitter
+          path: ${{ runner.temp }}/medaka-seed
+          retention-days: 1
+          if-no-files-found: error
 
   # ── Build the multicall oracle ONCE per run (#3965) ──────────────────────────
   # Every oracle in test/build_oracles.sh's ENTRIES except its MULTICALL_SINGLES
@@ -1502,8 +1545,8 @@ jobs:
           chmod +x test/bin/oracle_multicall
           sh test/build_oracles.sh --link-multicall
 
-      # selfcompile_build_fixpoint starts from the emitter seed-health built from
-      # the committed seed, instead of building that emitter again (~80 s). The
+      # selfcompile_build_fixpoint starts from the emitter the build job's seed step
+      # built from the committed seed, instead of building that emitter again (~80 s). The
       # gate uses it only after checking its commit, its seed and its own hash
       # (MEDAKA_SEED_BUNDLE), and builds from the seed when it does not verify, so
       # a failed download costs time, not coverage.
@@ -1988,61 +2031,34 @@ jobs:
             exit 1
           fi
 
+  # The required context for the seed. The check itself is the `seed` step of
+  # `build`, which says `pass` through that job's `seed` output; this job runs
+  # nothing of its own and reads it. `!cancelled()` because a plain `needs:` would
+  # skip this job when `build` fails, and a skipped required context counts as
+  # passing. A docs-only run skips the step there and passes here, as it did when
+  # this job ran the step; when `detect` failed, `docs_only` is empty, `build` ran
+  # its steps, and the output is what decides.
   seed-health:
-    needs: detect
+    needs: [detect, build]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
     steps:
-      - *read_indexes_beside
-
-      - uses: actions/checkout@v4
-      - name: Setup medaka (toolchain only)
-        if: needs.detect.outputs.docs_only != 'true'
-        uses: ./.github/actions/setup-medaka
-        with:
-          # bootstrap_from_seed.sh builds the vendored libgc and links it.
-          system-libgc: 'false'
-      - name: Seed must still build a working emitter (drift only warns)
-        if: needs.detect.outputs.docs_only != 'true'
+      - name: The seed built a working emitter (the `seed` step of `build`)
         env:
-          # The emitter built here compiles ./medaka in the `build` job, which then
-          # puts ./medaka under its name, so it is compiled for the one emit it runs.
-          EMITTER_OPT: -O0
+          SEED: ${{ needs.build.outputs.seed }}
+          BUILD: ${{ needs.build.result }}
+          DOCS_ONLY: ${{ needs.detect.outputs.docs_only }}
         run: |
-          sh test/bootstrap_from_seed.sh 2>&1 | tee /tmp/seed.log
-          # A seed that cannot do its job is a HARD failure — the script exits
-          # nonzero for that, and `set -e`-less `tee` would hide it, so check.
-          if ! grep -q 'BOOTSTRAP-FROM-SEED PASS' /tmp/seed.log; then
-            echo "::error::The seed can no longer build a working emitter. Re-mint: sh test/refresh_seed.sh"
+          echo "build: $BUILD; its seed step: ${SEED:-did not pass}; docs-only: ${DOCS_ONLY:-unknown}"
+          if [ "$DOCS_ONLY" = true ] && [ "$BUILD" = success ]; then
+            echo "docs-only change: the seed was not built."
+            exit 0
+          fi
+          if [ "$SEED" != pass ]; then
+            echo "::error::The seed did not build a working emitter: see the step 'Seed must still build a working emitter' of the job 'build medaka once'."
             exit 1
           fi
-          # Drift is informative, not actionable-right-now. Surface it, don't block.
-          if grep -q 'C3a WARN' /tmp/seed.log; then
-            echo "::warning::Seed has DRIFTED from current emission (still works). Re-mint at the next checkpoint: sh test/refresh_seed.sh"
-          fi
-
-      - name: Package the successful cold-bootstrap result
-        if: needs.detect.outputs.docs_only != 'true'
-        run: |
-          set -eu
-          bundle="$RUNNER_TEMP/medaka-seed"
-          mkdir -p "$bundle"
-          cp medaka_emitter "$bundle/medaka_emitter"
-          printf '%s\n' "$GITHUB_SHA" > "$bundle/revision"
-          sha256sum medaka_emitter compiler/seed/emitter.ll.gz > "$bundle/inputs.sha256"
-          # The vendored libgc this job built, for the build job to take.
-          if [ -f runtime/bdwgc/prefix/.medaka-libgc-key ]; then
-            tar -C runtime/bdwgc -cf "$bundle/libgc-prefix.tar" prefix
-          fi
-
-      - name: Share the seed emitter with the compiler-build job
-        if: needs.detect.outputs.docs_only != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: medaka-seed-emitter
-          path: ${{ runner.temp }}/medaka-seed
-          retention-days: 1
-          if-no-files-found: error
 
   # ── The in-language suite: doctests, properties, `test "..."` decls ───────────
   # `make test` runs in five shards (`INLANG_SHARD`, Makefile): shard 1 is the
