@@ -55,10 +55,15 @@ import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
-  seedCheckedLibraries, stdlibModuleParser, servedHeadsUnlessProfile
+  seedCheckedLibraries, seedNamedLibraries, stdlibModuleParser,
+  servedHeadsUnlessProfile
+}
+import driver.module_store.{
+  ModuleStore, CheckPending(..), checkStoreOfEnv, seedCheckStore, persistChecked
 }
 import support.util.{
   envOr,
+  initList,
   reverseL,
   testFileSuffix,
   joinNl,
@@ -72,7 +77,10 @@ import support.util.{
   schemeLineName,
 }
 import support.stage_count.{stageCountInit, stageDump, stageExit}
-import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
+import support.ordmap.{
+  OrdMap, omEmpty, omHasKey, omFromNames, omFromPairs, omLookup
+}
+import types.publish.{TcDiag}
 import support.path.{
   asArgument, baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt,
   pathFailure
@@ -148,15 +156,15 @@ import driver.front_gate.{
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
   CheckFiles(..), ppDiagOrBare, frontProgramOf, CheckDrive(..), CheckDump(..),
-  frontEnd, checkFrontDrive, FrontProgram(..), FrontInput(..), FrontPolicy(..),
-  FrontOutput(..), FrontDriveIn(..), ppDiagCliSrc, ppDiagCliLines,
-  mainEntryError, ppMainEntryError, readFileSafe, ppDiagBuckets,
-  stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..), diagIdIsSyntax,
-  Severity(..), Severity(..), cjAllToJson, pendingStaleNotice, sourceReadDiag,
-  pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
-  CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, joinedOrNone,
-  readDiagSrc, renderTripleErrors, renderTripleWarnings, residualOrGeneric,
-  mainShapeWarnings
+  frontEnd, checkFrontDrive, checkFrontDriveWith, ChainSteps(..), rawPassRows,
+  FrontProgram(..), FrontInput(..), FrontPolicy(..), FrontOutput(..),
+  FrontDriveIn(..), ppDiagCliSrc, ppDiagCliLines, mainEntryError,
+  ppMainEntryError, readFileSafe, ppDiagBuckets, stdlibExportsReader,
+  srcLinesArr, Diag(..), DiagId(..), diagIdIsSyntax, Severity(..), Severity(..),
+  cjAllToJson, pendingStaleNotice, sourceReadDiag, pendingEnvelopeExtras,
+  checkJsonFileParts, emitOverrideNotes, siblingPairsOf, CheckJson(..),
+  ppCheckJson, diagIsError, diagIsWarn, joinedOrNone, readDiagSrc,
+  renderTripleErrors, renderTripleWarnings, residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -637,7 +645,12 @@ checkHelpText = stringConcat [
   "                    files of its project that depend on it; takes no file\n",
   "                    and no other flag than --since\n",
   "  --since <rev>     with --changed: the commit to compare with (default:\n",
-  "                    HEAD)\n"
+  "                    HEAD)\n", "\n",
+  "A check of one file keeps what it found of each module that checked clean,\n",
+  "and the next check does not check that module again while its text and what\n",
+  "it reads of its imports are unchanged. The store is check/ under\n",
+  "$MEDAKA_CACHE_DIR, else $XDG_CACHE_HOME/medaka, else $HOME/.cache/medaka;\n",
+  "MEDAKA_CHECK_STORE=<dir> names another, MEDAKA_NO_CHECK_STORE=1 turns it off.\n"
 ]
 
 -- C2: `check`'s whole flag vocabulary, as `checkHelpText` documents it.
@@ -786,8 +799,37 @@ runCheckCmd argv =
                   -- one is stdlib-root ownership with no `allow-internal` opt-out.
                   let (flatStdlib, ownedStdlib) =
                     stdlibOwnership target roots stdlibDir mods
-                  let served =
-                    seedCheckedLibraries dieMsg prelude ownedStdlib modsWithPath
+                  let store = match checkStoreOfEnv ()
+                    Ok found => found
+                    Err msg =>
+                      dieMsg msg
+                      None
+                  -- A profile's target gate reads what a module's file does not
+                  -- hold, and a program whose modules before its entry are all
+                  -- served from the files beside the stdlib has nothing to
+                  -- store.
+                  let (served, stored) = match store
+                    Some held if isNone !selectedProfile =>
+                      let (libraries, named) =
+                        seedNamedLibraries
+                          dieMsg
+                          prelude
+                          ownedStdlib
+                          modsWithPath
+                      if all
+                        ((mid, _, _) => omHasKey mid named)
+                        (initList modsWithPath) then
+                        (libraries, None)
+                      else
+                        (libraries, Some (held, prelude, named))
+                    _ => (
+                      seedCheckedLibraries
+                        dieMsg
+                        prelude
+                        ownedStdlib
+                        modsWithPath,
+                      None,
+                    )
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
                     diSibling = siblingPairsOf roots modsWithPath,
                   }
@@ -799,6 +841,7 @@ runCheckCmd argv =
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute
                     (_ => foreignFiles target roots stdlibDir modsWithPath)
+                    stored
                     inputs
                     served
                     typesMode
@@ -909,6 +952,7 @@ checkChildReport _ file (Err e) =
 -- S-3/#164: the single-file arm analyses the loader's parsed, real-span `decls`
 -- for its one module, so the entry is not parsed a second time.
 checkRoute : (Unit -> <IO> OrdMap Unit) ->
+  Option (ModuleStore, PreludeInputs, OrdMap String) ->
   DriveInputs ->
   ServedLibraries ->
   Bool ->
@@ -922,13 +966,27 @@ checkRoute : (Unit -> <IO> OrdMap Unit) ->
   String ->
   List (String, String, List Decl) ->
   <IO> Unit
-checkRoute foreignOf inputs served typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
+checkRoute foreignOf stored inputs served typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
   -- One desugar per module for the whole check: resolve, the drive and the entry
   -- exhaust read these same trees.
   let program = frontProgramOf modsWithPath []
-  let front = frontEnd cliStdlibExportsEnv (checkFrontDrive
-    target
-    roots) FrontInput {
+  -- With a store the drive serves the modules the store holds as they are now
+  -- and records the rest, and what it recorded is written once the raw-tree
+  -- passes have given each module's rows.  A module's key is read off these
+  -- desugared trees before the front end runs.
+  let pending = match (stored, program)
+    (Some (store, prelude, libraries), FrontGraph mods pairs) =>
+      Some
+        (seedCheckStore store prelude inputs.diStdlibOwned libraries mods pairs)
+    _ => None
+  let drive = match pending
+    Some seeded =>
+      checkFrontDriveWith
+        (StoreSteps seeded.cpSeeded seeded.cpContent)
+        target
+        roots
+    None => checkFrontDrive target roots
+  let front = frontEnd cliStdlibExportsEnv drive FrontInput {
     fiInputs = inputs,
     fiAllowInternal = allowInternal,
     fiTrusted = trusted,
@@ -938,6 +996,10 @@ checkRoute foreignOf inputs served typesMode allowInternal trusted classes roots
     fiPolicy = CheckServedLibraries served,
     fiProgram = program,
   }
+  match pending
+    Some seeded =>
+      persistChecked seeded (checkedRows modsWithPath front.foDiags)
+    None => ()
   match program
     FrontFile (_, file, decls) | FrontNamedFile _ (_, file, decls) =>
       checkFileReport typesMode rsrc csrc tsrc target file decls front
@@ -952,6 +1014,21 @@ checkRoute foreignOf inputs served typesMode allowInternal trusted classes roots
         mods
         modPairs
         front
+
+-- The raw-tree rows of each module of [mods] by its id, from the front end's
+-- buckets by file: None for a module with an error, which a store does not
+-- hold.
+checkedRows : List (String, String, List Decl) ->
+  List (String, List Diag) ->
+  String ->
+  Option (List TcDiag)
+checkedRows mods buckets =
+  let byFile = omFromPairs buckets omEmpty
+  let files = omFromPairs (map ((mid, file, _) => (mid, file)) mods) omEmpty
+  mid => do
+    file <- omLookup mid files
+    let diags = optionOr [] (omLookup file byFile)
+    if any diagIsError diags then None else Some (rawPassRows diags)
 
 -- `check`'s single-file report over its front-end run.  `target` is the entry as
 -- typed; `file` is the entry as the loader spells it, which a diagnostic names.

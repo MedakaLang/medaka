@@ -19,7 +19,7 @@ import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..),
   fileKeysFromDigests, moduleInterfaceIdentity, moduleSourceKey,
-  seedModuleInterfaces, forgetModuleInterfaces, moduleKeyText
+  seedModuleInterfaces, forgetModuleInterfaces, moduleKeyText, fileKeyText
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), ModuleSection(..),
@@ -37,13 +37,13 @@ import frontend.desugar_cache.{
   desugaredPrelude, preludeGeneration, registerPreludeDecls
 }
 import frontend.desugar.{reserveBinderOrdinals}
-import frontend.ast.{Decl}
+import frontend.ast.{Decl, noBinderId, unminted}
 import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
 import frontend.decl_heads.{declHeads}
-import frontend.observed_decls.{observedDecls}
+import frontend.observed_decls.{observedDecls, observedRead, observedText}
 import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}
@@ -58,7 +58,7 @@ import types.prelude_interface.{
 import types.prelude_elab.{
   PreludeElab, elabKeyOf, readElabFileGated, readElabKeyGated, relocDecls,
   seedPreludeElab, heldPreludeEvCounter, binderSpan, ownedBinderSpan,
-  BinderRun(..)
+  BinderRun(..), mapTreeIds
 }
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), acceptedDeclsBody, declsKeyOf,
@@ -826,10 +826,29 @@ seedCheckedNotice : PreludeInputs ->
   List LoadedDecls ->
   <IO> (ServedLibraries, Option String)
 seedCheckedNotice inputs owned loaded =
-  let done = seedModuleFiles inputs owned loaded
+  let done = seedModuleFiles (FactFiles None False) inputs owned loaded
   (
     ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
     moduleStaleLine (reverse done.sdVerdicts),
+  )
+
+-- `seedCheckedLibraries` for a check that reads a store of checked modules
+-- (`seedStoredFactFiles`) after it: each seeded module is given an identity that
+-- is a digest of its file's key, the same in every process, where a seed alone
+-- gives the serial of this process.  Returns those identities beside what was
+-- served.
+export
+seedNamedLibraries : (String -> <IO> Unit) ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> (ServedLibraries, OrdMap String)
+seedNamedLibraries stop inputs owned loaded =
+  let done = seedModuleFiles (FactFiles None True) inputs owned loaded
+  reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
+  (
+    ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
+    done.sdSeeded,
   )
 
 -- [loaded] (the loader's triples, entry last) with each module of it that
@@ -878,12 +897,13 @@ headsBefore heads ((mid, path, decls) :: rest) =
 -- the seeded identities and file verdicts; `MEDAKA_NO_INTERFACE` disables
 -- every file.  The largest existential or pattern-authority id the files hold is
 -- raised to on this process (`tc_state.mdk:raiseHighWaterTo`).
-seedModuleFiles : PreludeInputs ->
+seedModuleFiles : SeedFiles ->
+  PreludeInputs ->
   List String ->
   List LoadedDecls ->
   <IO> SeedState
-seedModuleFiles inputs owned loaded =
-  let done = seedFilesFrom (FactFiles None) inputs owned loaded
+seedModuleFiles source inputs owned loaded =
+  let done = seedFilesFrom source inputs owned loaded
   -- Even a fresh header is insufficient when an import could not be seeded.
   forgetModuleInterfaces
     (filterMap
@@ -905,9 +925,15 @@ data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 -- `interface write` leaves.  [content] names each module the drive will name by
 -- what importers observe of it: such a module is seeded under the identities
 -- its files record (`observedPath`), whether or not its imports are seeded.
+-- [FactFiles memo named]: a module's facts file is the one beside its source;
+-- with [named] the module is given the identity `libraryIdentity` makes of its
+-- key.
+-- [StoreFacts base content]: a module's facts file is read at the path [base]
+-- gives its key, and [content] is as for `TreeFiles`.
 data SeedFiles =
-  | FactFiles (Option FactMemo)
+  | FactFiles (Option FactMemo) Bool
   | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String) (OrdMap String)
+  | StoreFacts (FileKey -> String) (OrdMap String)
 
 export
 seedSessionFacts : Ref (OrdMap FactReceipt) ->
@@ -924,7 +950,7 @@ seedSessionFacts cache notice inputs owned loaded =
     let kept = Ref omEmpty
     let done =
       seedFilesFrom
-        (FactFiles (Some (FactMemo !cache kept)))
+        (FactFiles (Some (FactMemo !cache kept)) False)
         inputs
         owned
         loaded
@@ -989,13 +1015,77 @@ emptySeed = SeedState {
 
 -- [keyed], modules in load order with their keys, seeded from [source].
 seedModules : SeedFiles -> List (LoadedModule, FileKey) -> <IO> SeedState
-seedModules _ [] = emptySeed
 seedModules source keyed =
+  seedModulesAfter
+    emptySeed
+    source
+    (omFromNames (map (p => (fst p).lmId) keyed) omEmpty)
+    keyed
+
+-- `seedModules` continuing the seed [before], [ids] naming every module of the
+-- load that a seed reads a file for.
+seedModulesAfter : SeedState ->
+  SeedFiles ->
+  OrdMap Unit ->
+  List (LoadedModule, FileKey) ->
+  <IO> SeedState
+seedModulesAfter before _ _ [] = before
+seedModulesAfter before source ids keyed =
   let join = driveJoin ()
-  let ids = omFromNames (map (p => (fst p).lmId) keyed) omEmpty
-  let done = fold (seedOne source join ids) emptySeed keyed
+  let done = fold (seedOne source join ids) before keyed
   raiseHighWaterTo done.sdHigh
   done
+
+-- `seedStoredTreeFiles` for a check, which reads no tree: every module of
+-- [loaded] before its entry that [libraries] does not name is a candidate, found
+-- by its source and the declarations its importers read of its imports, and its
+-- facts file hangs off the path [base] gives its key.  [libraries] holds the
+-- identity of each stdlib module a seed served from the file beside its source
+-- (`seedNamedLibraries`), which a candidate importing it was recorded against.
+-- [owned] names the modules the stdlib owns: the checker stamps an owned
+-- module's externs and words its impls' diagnostics as the stdlib's, so what an
+-- importer reads of a module says which it is.
+export
+seedStoredFactFiles : (FileKey -> String) ->
+  PreludeInputs ->
+  OrdMap Unit ->
+  OrdMap String ->
+  List LoadedDecls ->
+  List (String, List Decl) ->
+  <IO> FactSeed
+seedStoredFactFiles base inputs owned libraries loaded desugared =
+  let mods = filterMap loadedModuleOf (initList loaded)
+  let declarations = omFromPairs desugared omEmpty
+  let observed among mid decls =
+    (if omHasKey mid owned then "stdlib\n" else "")
+      ++ observedUnminted among mid decls
+  let (content, keys) = observedFileKeys observed inputs declarations mods
+  let keyed = filter ((m, _) => not (omHasKey m.lmId libraries)) (zip mods keys)
+  let done =
+    seedModulesAfter
+      { emptySeed | sdSeeded = libraries }
+      (StoreFacts base content)
+      (omFromNames (map (m => m.lmId) mods) omEmpty)
+      keyed
+  FactSeed {
+    fsSeeded = done.sdSeeded,
+    fsContent = content,
+    fsCarried = done.sdCarried,
+    fsKeyed = keyed,
+    fsGraph = map (m => (m.lmId, m.lmImports)) mods,
+  }
+
+-- What `seedStoredFactFiles` found: the identity of every seeded module, the
+-- libraries' among them, each module's digest of what importers read, the
+-- diagnostics each seeded file carries, each candidate with its key, and every
+-- module before the entry with its imports, imports first.
+public export data FactSeed = FactSeed {
+  fsSeeded : OrdMap String,
+  fsContent : OrdMap String,
+  fsCarried : OrdMap (List TcDiag),
+  fsKeyed : List (LoadedModule, FileKey),
+  fsGraph : List (String, List String),
+}
 
 -- `seedStdlibTreeFiles` for a store (`driver/module_store.mdk`): every module of
 -- [loaded] before its entry is a candidate, its files hang off the path [base]
@@ -1022,7 +1112,7 @@ seedStoredTreeFiles cutoff base inputs loaded desugared =
   let declarations = omFromPairs desugared omEmpty
   let (content, keys) =
     if cutoff then
-      observedFileKeys inputs declarations mods
+      observedFileKeys observedDecls inputs declarations mods
     else
       (omEmpty, moduleFileKeys inputs mods)
   let keyed = zip mods keys
@@ -1033,20 +1123,22 @@ seedStoredTreeFiles cutoff base inputs loaded desugared =
       ((seedModules source keyed).sdSeeded, content, keyed)
 
 -- `moduleFileKeys` with each import named by the declarations its importers
--- read, and each module's digest of those declarations.
-observedFileKeys : PreludeInputs ->
+-- read, and each module's digest of those declarations, [observed] giving
+-- their text.
+observedFileKeys : (OrdMap Unit -> String -> List Decl -> String) ->
+  PreludeInputs ->
   OrdMap (List Decl) ->
   List LoadedModule ->
   (OrdMap String, List FileKey)
-observedFileKeys inputs declarations mods =
+observedFileKeys observed inputs declarations mods =
   let among = omFromNames (omKeys declarations) omEmpty
   let digests =
     map
       (m => match omLookup m.lmId declarations
-        Some decls => sha256Hex (observedDecls among m.lmId decls)
+        Some decls => sha256Hex (observed among m.lmId decls)
         None => loadedSourceDigest m.lmPath m.lmSource)
       mods
-  let observed =
+  let keys =
     fileKeysFromDigests
       sha256Hex
       moduleFormatVersion
@@ -1064,8 +1156,23 @@ observedFileKeys inputs declarations mods =
       ((m, key) => { key |
         fkSource = loadedSourceDigest m.lmPath m.lmSource,
       })
-      (zip mods observed),
+      (zip mods keys),
   )
+
+-- `frontend.observed_decls.observedDecls` of trees `desugar` stamped under no
+-- module, as a check's are, with no binder or evidence id in it: such an id is
+-- an ordinal that counts what the process gave out before, so the same module
+-- has others in another graph, and after a module before it gained a binder.
+-- Trees stamped under their module (`desugarIn`, an emitter's) have ids
+-- `observedDecls` already writes without the ordinal's place.
+observedUnminted : OrdMap Unit -> String -> List Decl -> String
+observedUnminted among mid decls =
+  observedText
+    mid
+    (mapTreeIds
+      (_ => noBinderId)
+      (_ => unminted)
+      (observedRead among mid decls))
 
 loadedModuleOf : LoadedDecls -> <IO> Option LoadedModule
 loadedModuleOf (mid, path, decls) =
@@ -1142,22 +1249,24 @@ seedOne : SeedFiles ->
   <IO> SeedState
 seedOne source join ids st (m, key) =
   let beside = match source
-    FactFiles _ => m.lmPath
+    FactFiles _ _ => m.lmPath
     TreeFiles _ _ base _ => base m key
+    StoreFacts base _ => base key
   let path = match source
-    FactFiles _ => moduleInterfacePath beside
     TreeFiles _ _ _ _ => beside ++ "e"
+    _ => moduleInterfacePath beside
   let content = match source
-    FactFiles _ => omEmpty
+    FactFiles _ _ => omEmpty
     TreeFiles _ _ _ named => named
+    StoreFacts _ named => named
   if not
     (all
       (i =>
         omHasKey i st.sdSeeded || not (omHasKey i ids) || omHasKey i content)
       m.lmImports) then
     let header = match source
-      FactFiles _ => factsFileCodec
       TreeFiles _ _ _ _ => treeFileCodec ""
+      _ => factsFileCodec
     withVerdict st m (headerVerdict header key path)
   else match readFile path
     Err _ => withVerdict st m FileMissing
@@ -1190,7 +1299,11 @@ seedDecoded source join st m key beside text (Observed own imports) =
     Ok (high, Some (stored, carried)) => match seedValue source m stored
       None => withVerdict st m (FileStale "binder span")
       Some read =>
-        let mi = { read | miContent = own }
+        let mi = { read |
+          miContent = match source
+            FactFiles _ True => libraryIdentity key
+            _ => own,
+        }
         seedModuleInterfaces [mi]
         withVerdict
           { st |
@@ -1200,6 +1313,11 @@ seedDecoded source join st m key beside text (Observed own imports) =
           }
           m
           FileLoaded
+
+-- The identity of a stdlib module served from the file of key [key]: the file's
+-- content is a function of that key.
+libraryIdentity : FileKey -> String
+libraryIdentity key = sha256Hex "mdk-library-1\n\{fileKeyText key}"
 
 -- What a stored module's files record of the check that made them: the
 -- identity it was recorded under and that of each import it was checked
@@ -1270,8 +1388,9 @@ readSeedSection source path key join receiver text =
         receiver
         text
   match source
-    FactFiles None => decode (factsFileCodecReading factsSectionReader)
-    FactFiles (Some (FactMemo old kept)) =>
+    FactFiles None _ | StoreFacts _ _ =>
+      decode (factsFileCodecReading factsSectionReader)
+    FactFiles (Some (FactMemo old kept)) _ =>
       let decoded = match omLookup key.fkModule old
         Some (FactReceipt bytes valid high mi carried) if bytes == text
           && isNone (keyDifference key valid)
@@ -1294,7 +1413,8 @@ seedValue : SeedFiles ->
   LoadedModule ->
   ModuleInterface ->
   Option ModuleInterface
-seedValue (FactFiles _) _ mi = Some mi
+seedValue (FactFiles _ _) _ mi = Some mi
+seedValue (StoreFacts _ _) _ mi = Some mi
 seedValue (TreeFiles floor declarations _ _) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations

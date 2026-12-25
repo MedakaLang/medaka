@@ -1,10 +1,13 @@
 -- Sibling tests for `module_store.mdk`: which environment values name a store,
--- what names a stored file, and, through the built binary's emitter, which
--- drives over one store write and which are served.
+-- what names a stored file, and, through the built binary's emitter and its
+-- `check`, which drives over one store write and which are served.
 
 import driver.module_store.{
-  ModuleStore(..), storeAsked, storedModulePath, storedDeclsPath
+  ModuleStore(..), checkStoreAsked, soundModules, storeAsked, storedModulePath,
+  storedDeclsPath, trimVersions
 }
+import support.ordmap.{omKeys}
+import list.{partition, sort, zip}
 import string as S
 import int as Int
 import test.{
@@ -220,6 +223,13 @@ cutMidSrc =
 
   pick : Int -> Shape
   pick n = if n > 3 then Circle else Square
+
+  -- A derived impl binds parameters, which are numbered after `hub`'s binders.
+  data Held = Held Int deriving (Eq)
+
+  export
+  same : Int -> Bool
+  same n = Held n == Held 4
   """
 
 cutHubSrc : String
@@ -469,3 +479,496 @@ test "modules that solve one row of an import are not served apart" =
 
 test "modules that solve one row of an import are not served apart under the cutoff" =
   rowOverStore "1"
+
+-- ── a check over a store ───────────────────────────────────────
+
+-- `check` of the program at [root] over the check store [store], none when it
+-- is empty: its exit code, its output, and its error output in two parts, the
+-- diagnostics and the stage counts.
+data Checked = Checked Int String String String
+
+checkOver : String -> String -> <IO> Result String Checked
+checkOver = checkWith []
+
+-- `checkOver` with the flags [flags] before the file.
+checkWith : List String -> String -> String -> <IO> Result String Checked
+checkWith flags store =
+  checkIn
+    (if store == "" then
+      ["MEDAKA_NO_CHECK_STORE=1"]
+    else
+      ["MEDAKA_NO_CHECK_STORE=", "MEDAKA_CHECK_STORE=\{store}"])
+    flags
+
+-- A check of [root]'s `main.mdk` under the environment settings [settings],
+-- which say what store it has.
+checkIn : List String -> List String -> String -> <IO> Result String Checked
+checkIn settings flags root = do
+  (code, out, err) <- boundedVerbSeconds
+    300
+    "env"
+    (["-u", "MEDAKA_PERF", "MEDAKA_STAGE_COUNTS=1", "MEDAKA_NO_INTERFACE="]
+      ++ settings
+      ++ [medakaBin (), "check"]
+      ++ flags
+      ++ ["\{root}/main.mdk"])
+  let (counts, said) = partition (S.startsWith "[stage]\t") (S.lines err)
+  Ok (Checked code out (S.join "\n" said) (S.join "\n" counts))
+
+-- How many versions of modules the check store [store] holds.
+checkedEntries : String -> <IO> Int
+checkedEntries store = match listDir "\{store}/checked"
+  Ok names => length names
+  Err _ => 0
+
+-- [checked] typechecked [modules] modules, wrote [writes] and says what [plain],
+-- the same check with no store, says.
+expectChecked : Int -> Int -> Checked -> Checked -> Expectation
+expectChecked modules writes (Checked code out said counts) (Checked code0 out0 said0 _) = expectAll
+  [
+    labelFail
+      "modules typechecked"
+      (expectEqual modules (countOf "typecheck.module" counts)),
+    labelFail "writes" (expectEqual writes (countOf "modstore.write" counts)),
+    labelFail "exit code" (expectEqual code0 code),
+    labelFail "output" (expectEqual out0 out),
+    labelFail "diagnostics" (expectEqual said0 said),
+  ]
+
+-- The program of `stageCut` checked over one store: first with nothing held,
+-- then again, then after `hub` is edited from [old] to [new], then once more.
+-- Each expectation is of one of those four checks beside the same check with
+-- no store.
+data CheckRuns = CheckRuns (List (Checked, Checked))
+
+checkRuns : String -> String -> String -> <IO> Result String CheckRuns
+checkRuns dir old new =
+  let store = "\{dir}/store"
+  let root = "\{dir}/p"
+  let pair _ = do
+    over <- checkOver store root
+    plain <- checkOver "" root
+    Ok (over, plain)
+  do
+    _ <- stageCut root
+    first <- pair ()
+    second <- pair ()
+    _ <- writeFile "\{root}/hub.mdk" (S.replaceAll old new cutHubSrc)
+    third <- pair ()
+    fourth <- pair ()
+    Ok (CheckRuns [first, second, third, fourth])
+
+-- The four checks of `checkRuns` typecheck [modules] modules and write [writes]
+-- files, each in turn.
+expectCheckRuns : List (Int, Int) -> String -> String -> <IO> Expectation
+expectCheckRuns wanted old new = withScratchDir
+  (dir => match checkRuns dir old new
+    Err e => fail e
+    Ok (CheckRuns runs) =>
+      expectAll
+        ((if old == new || S.contains old cutHubSrc then
+            pass
+          else
+            fail "the edit names text the source does not hold")
+          :: map
+            (((modules, writes), (over, plain)) =>
+              expectChecked modules writes over plain)
+            (zip wanted runs)))
+
+test "a check over a store checks each module once and its entry every time" =
+  expectCheckRuns [(3, 2), (1, 0), (1, 0), (1, 0)] "scale" "scale"
+
+test "a check over a store checks an edited module again, and its importers when they observe the edit" = expectAll
+  [
+    labelFail
+      "a signed function's body"
+      (expectCheckRuns
+        [(3, 2), (1, 0), (2, 1), (1, 0)]
+        "scale n = n * 2"
+        "scale n = n * 3"),
+    labelFail
+      "a new private function, whose binders move every ordinal after it"
+      (expectCheckRuns
+        [(3, 2), (1, 0), (2, 1), (1, 0)]
+        "export\nscale"
+        "spare : Int -> Int\nspare n = n + 2\n\nexport\nscale"),
+    labelFail
+      "an unsigned function's body"
+      (expectCheckRuns
+        [(3, 2), (1, 0), (3, 2), (1, 0)]
+        "bump n = n + 1"
+        "bump n = n + 2"),
+    labelFail
+      "constructors reordered"
+      (expectCheckRuns
+        [(3, 2), (1, 0), (3, 2), (1, 0)]
+        "  | Circle\n  | Square\n"
+        "  | Square\n  | Circle\n"),
+  ]
+
+-- An error in `hub` has its importer checked under it, and neither is written:
+-- the store holds what it held, so the source that returns is served.
+test "a check over a store writes no module checked under an import's error" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let broken =
+      S.replaceAll "scale n = n * 2" "scale n = n * \"two\"" cutHubSrc
+    let run = do
+      _ <- stageCut root
+      _ <- checkOver store root
+      held <- Ok (checkedEntries store)
+      _ <- writeFile "\{root}/hub.mdk" broken
+      erred <- checkOver store root
+      plain <- checkOver "" root
+      after <- Ok (checkedEntries store)
+      _ <- writeFile "\{root}/hub.mdk" cutHubSrc
+      back <- checkOver store root
+      clean <- checkOver "" root
+      Ok (held, erred, plain, after, back, clean)
+    match run
+      Err e => fail e
+      Ok (held, erred, plain, after, back, clean) =>
+        let (Checked code _ _ _) = erred
+        expectAll [
+          labelFail "the error is one" (expectEqual 1 code),
+          labelFail "with the error" (expectChecked 3 0 erred plain),
+          labelFail "module versions held" (expectEqual held after),
+          labelFail "the source that returns" (expectChecked 1 0 back clean),
+        ])
+
+-- A module's warnings come from its file where it is served: they name the
+-- source of the program checked, not the one the file was written for.
+warnHubSrc : String
+warnHubSrc =
+  """
+  public export data Shape =
+    | Circle
+    | Square
+    | Line
+
+  export
+  sides : Shape -> Int
+  sides s = match s
+    Circle => 0
+    Square => 4
+
+  export
+  grade : Int -> String
+  grade n
+    | n > 3 = "big"
+    | n < 0 = "neg"
+  """
+
+warnMainSrc : String
+warnMainSrc =
+  """
+  import hub.{Shape(..), sides, grade}
+
+  main : <Stdout> Unit
+  main = println (grade (sides Circle))
+  """
+
+-- `relay` gives `passed` the type of `base`'s `step`, which no text of `relay`
+-- shows; `user`, no entry, reads `passed` at `Int`.
+stageRelay : String -> String -> <IO> Result String Unit
+stageRelay root result =
+  bestEffort "an earlier staging made it" (makeDir root)
+  do
+    _ <- writeFile
+      "\{root}/base.mdk"
+      "export\nstep : Int -> \{result}\nstep n = \{if result == "Int" then "n + 1" else "debug n"}\n"
+    _ <- writeFile
+      "\{root}/relay.mdk"
+      "import base.{step}\n\nexport\npassed = step\n"
+    _ <- writeFile
+      "\{root}/user.mdk"
+      "import relay.{passed}\n\nexport\ntotal : Int\ntotal = passed 1\n"
+    writeFile
+      "\{root}/main.mdk"
+      "import user.{total}\n\nmain : <Stdout> Unit\nmain = println (debug total)\n"
+
+-- `user`'s key holds what it reads of `relay`, whose text is the same before
+-- and after: it is `relay`'s identity, the interface its check gave, that
+-- tells `user`'s entry in the store from the module to check.
+test "a module is checked again when an import's interface moved under the same text" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- stageRelay root "Int"
+      _ <- checkOver store root
+      served <- checkOver store root
+      servedPlain <- checkOver "" root
+      _ <- stageRelay root "String"
+      moved <- checkOver store root
+      movedPlain <- checkOver "" root
+      _ <- stageRelay root "Int"
+      back <- checkOver store root
+      Ok (served, servedPlain, moved, movedPlain, back)
+    match run
+      Err e => fail e
+      Ok (served, servedPlain, moved, movedPlain, back) =>
+        let (Checked code _ said _) = moved
+        expectAll [
+          labelFail "held" (expectChecked 1 0 served servedPlain),
+          labelFail "moved" (expectChecked 4 2 moved movedPlain),
+          labelFail "the moved check's exit code" (expectEqual 1 code),
+          labelFail
+            "the moved check's diagnostics"
+            (expectTextContainsAll ["user.mdk:5", "type mismatch"] said),
+          labelFail "back" (expectChecked 1 0 back servedPlain),
+        ])
+
+-- A stdlib of `runtime`, `core` and one more module, under [root].
+stageLibrary : String -> String -> <IO> Result String Unit
+stageLibrary root extra = do
+  _ <- makeDir root
+  _ <- makeDir "\{root}/stdlib"
+  runtime <- readFile (underRoot "stdlib/runtime.mdk")
+  core <- readFile (underRoot "stdlib/core.mdk")
+  _ <- writeFile "\{root}/stdlib/runtime.mdk" runtime
+  _ <- writeFile "\{root}/stdlib/core.mdk" core
+  writeFile "\{root}/stdlib/spare.mdk" extra
+
+-- The checker stamps a stdlib module's externs and words its impls'
+-- diagnostics as the stdlib's, so the facts of a text checked as the stdlib's
+-- are not those of the same text checked as a program's.
+test "a module stored as the stdlib's is not served where it is a program's" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let spare = "export\ntwice : Int -> Int\ntwice n = n * 2\n"
+    let main =
+      "import spare.{twice}\n\nmain : <Stdout> Unit\nmain = println (debug (twice 2))\n"
+    let run = do
+      _ <- stageLibrary "\{dir}/root" spare
+      _ <- makeDir "\{dir}/owned"
+      _ <- writeFile "\{dir}/owned/main.mdk" main
+      _ <- makeDir "\{dir}/own"
+      _ <- writeFile "\{dir}/own/main.mdk" main
+      _ <- writeFile "\{dir}/own/spare.mdk" spare
+      _ <- checkIn (inLibrary "\{dir}/root" store) [] "\{dir}/owned"
+      held <- Ok (checkedEntries store)
+      over <- checkOver store "\{dir}/own"
+      plain <- checkOver "" "\{dir}/own"
+      again <- checkOver store "\{dir}/own"
+      Ok (held, over, plain, again)
+    match run
+      Err e => fail e
+      Ok (held, over, plain, again) => expectAll [
+        labelFail "module versions held as the stdlib's" (expectAtLeast 1 held),
+        labelFail "as the program's" (expectChecked 2 1 over plain),
+        labelFail "as the program's, again" (expectChecked 1 0 again plain),
+      ])
+
+-- A check over [store] whose stdlib is under [root].
+inLibrary : String -> String -> List String
+inLibrary root store = [
+  "MEDAKA_ROOT=\{root}",
+  "MEDAKA_NO_CHECK_STORE=",
+  "MEDAKA_CHECK_STORE=\{store}",
+]
+
+stageWarn : String -> <IO> Result String Unit
+stageWarn root = do
+  _ <- makeDir root
+  _ <- writeFile "\{root}/main.mdk" warnMainSrc
+  writeFile "\{root}/hub.mdk" warnHubSrc
+
+test "a module served to equal sources under another root gives its warnings at that root" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let run = do
+      _ <- stageWarn "\{dir}/a"
+      _ <- stageWarn "\{dir}/b"
+      first <- checkOver store "\{dir}/a"
+      served <- checkOver store "\{dir}/b"
+      plain <- checkOver "" "\{dir}/b"
+      Ok (first, served, plain)
+    match run
+      Err e => fail e
+      Ok (first, served, plain) =>
+        let (Checked _ _ said _) = plain
+        expectAll [
+          labelFail "the first check" (expectChecked 2 1 first first),
+          labelFail "the second check" (expectChecked 1 0 served plain),
+          expectTextContainsAll
+            [
+              "\{dir}/b/hub.mdk",
+              "guards may not be exhaustive",
+              "missing `Line`",
+            ]
+            said,
+        ])
+
+-- A profile's target gate reads each module's calls, which no file holds.
+test "a check under a target profile reads no store and writes none" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- stageCut root
+      _ <- checkOver store root
+      held <- Ok (checkedEntries store)
+      under <- checkWith ["--target", "native"] store root
+      plain <- checkWith ["--target", "native"] "" root
+      Ok (held, under, plain, checkedEntries store)
+    match run
+      Err e => fail e
+      Ok (held, under, plain, after) => expectAll [
+        labelFail "module versions held" (expectEqual 2 held),
+        labelFail "under the profile" (expectChecked 3 0 under plain),
+        labelFail "module versions after" (expectEqual held after),
+      ])
+
+-- A program of stdlib modules alone has no module to store.
+test "a check of a program with no module of its own beside the entry writes no store" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- makeDir root
+      _ <- writeFile
+        "\{root}/main.mdk"
+        "import list.{reverse}\n\nmain : <Stdout> Unit\nmain = println (debug (reverse [1, 2]))\n"
+      over <- checkOver store root
+      plain <- checkOver "" root
+      Ok (over, plain, checkedEntries store)
+    match run
+      Err e => fail e
+      Ok (over, plain, entries) =>
+        let (Checked _ _ _ counts) = plain
+        expectAll [
+          labelFail
+            "the check"
+            (expectChecked (countOf "typecheck.module" counts) 0 over plain),
+          labelFail "module versions" (expectEqual 0 entries),
+        ])
+
+-- The store a check has when the environment names none.  Such a check is
+-- not counted: a check that is has no store but a named one.
+defaultStore : String -> List String
+defaultStore cache = [
+  "MEDAKA_NO_CHECK_STORE=",
+  "MEDAKA_CHECK_STORE=",
+  "MEDAKA_STAGE_COUNTS=",
+  "MEDAKA_CACHE_DIR=\{cache}",
+]
+
+-- Whether [over] exits and prints as [plain], whatever either counted.
+expectSaysAs : Checked -> Checked -> Expectation
+expectSaysAs (Checked code out err _) (Checked plainCode plainOut plainErr _) = expectAll
+  [
+    labelFail "exit code" (expectEqual plainCode code),
+    labelFail "output" (expectEqual plainOut out),
+    labelFail "diagnostics" (expectEqual plainErr err),
+  ]
+
+test "a check with no store named keeps one under the cache directory" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- stageCut root
+      first <- checkIn (defaultStore cache) [] root
+      held <- Ok (checkedEntries "\{cache}/check")
+      again <- checkIn (defaultStore cache) [] root
+      plain <- checkOver "" root
+      Ok (first, held, again, plain)
+    match run
+      Err e => fail e
+      Ok (first, held, again, plain) => expectAll [
+        labelFail "an empty store" (expectSaysAs first plain),
+        labelFail "module versions" (expectEqual 2 held),
+        labelFail "the store filled" (expectSaysAs again plain),
+        labelFail
+          "module versions after"
+          (expectEqual 2 (checkedEntries "\{cache}/check")),
+      ])
+
+test "a counted check reads no store but a named one" = withScratchDir (dir =>
+  let cache = "\{dir}/cache"
+  let root = "\{dir}/p"
+  let run = do
+    _ <- stageCut root
+    _ <- checkIn (defaultStore cache) [] root
+    counted <- checkIn (defaultStore cache ++ ["MEDAKA_STAGE_COUNTS=1"]) [] root
+    plain <- checkOver "" root
+    Ok (counted, plain)
+  match run
+    Err e => fail e
+    Ok (counted, plain) => expectChecked 3 0 counted plain)
+
+-- The cache directory here is a file, so no directory can be made below it.
+test "a check whose store cannot be written says what a check without one says" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- stageCut root
+      _ <- writeFile cache "a file"
+      over <- checkIn (defaultStore cache) [] root
+      plain <- checkOver "" root
+      Ok (over, plain)
+    match run
+      Err e => fail e
+      Ok (over, plain) => expectSaysAs over plain)
+
+-- The directory of the store `checkStoreAsked` answers, "" for none.
+askedDir : Option String -> Option String -> String -> Result String String
+askedDir value root compiler =
+  map
+    (found => match found
+      Some store => store.stDir
+      None => "")
+    (checkStoreAsked value root compiler)
+
+test "the store of a check is the directory named, else `check` under the cache directory" = expectAll
+  [
+    expectEqual (Ok "/named") (askedDir (Some "/named") (Some "/c") "id"),
+    expectEqual (Ok "/c/check") (askedDir None (Some "/c") "id"),
+    expectEqual (Ok "/c/check") (askedDir (Some "") (Some "/c") "id"),
+    expectEqual (Ok "") (askedDir None (Some "relative") "id"),
+    expectEqual (Ok "") (askedDir None None "id"),
+    expectEqual (Ok "") (askedDir None (Some "/c") ""),
+    expectErrContains
+      "MEDAKA_CHECK_STORE must be an absolute directory"
+      (askedDir (Some "named") None "id"),
+  ]
+
+test "a trim of a store over its limit leaves half the limit, the newest" = withScratchDir
+  (dir =>
+    let version n = "\{dir}/v\{intToString n}"
+    let stage n = do
+      _ <- makeDir (version n)
+      _ <- writeFile "\{version n}/m.mdki" "facts"
+      writeFile "\{version n}/m.mdkp" "observed"
+    -- The versions are staged within one second, so the test gives their ages:
+    -- the third is the oldest and the rest are of one age, told by name.
+    let age path = if S.endsWith "v3" path then 0.0 else 1.0
+    match traverse stage [1..=5]
+      Err e => fail e
+      Ok _ =>
+        trimVersions age 6 dir
+        let within = map sort (listDir dir)
+        trimVersions age 4 dir
+        expectAll [
+          labelFail
+            "within the limit"
+            (expectEqual (Ok ["v1", "v2", "v3", "v4", "v5"]) within),
+          labelFail
+            "over the limit"
+            (expectEqual (Ok ["v4", "v5"]) (map sort (listDir dir))),
+        ])
+
+test "the modules a store may hold are those with no error at or below them" =
+  expectEqual
+    ["a", "d"]
+    (omKeys
+      (soundModules (/= "b") [
+        ("a", ["core"]),
+        ("b", ["a"]),
+        ("c", ["b"]),
+        ("d", ["a"]),
+        ("e", ["c", "d"]),
+      ]))

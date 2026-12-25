@@ -1,5 +1,5 @@
 # META
-source_lines=4581
+source_lines=4596
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -625,6 +625,14 @@ declEnvMarkReached [] seen = seen
 declEnvMarkReached (d :: rest) seen =
   declEnvMarkReached rest (omInsert d () seen)
 
+-- Whether module [from] reaches module [to] in [reach], the `deReach` table: itself,
+-- the prelude or a transitive import.  A module with no row reaches nothing.
+export
+moduleReaches : OrdMap (OrdMap Unit) -> String -> String -> Bool
+moduleReaches reach from to = match omLookup from reach
+  Some row => omHasKey to row
+  None => False
+
 -- The module ids row [mid] imports directly.  `useModuleId` is the same path→id
 -- mapping every other cross-module table in this file keys on, so a hit here is a hit
 -- in `deOwnerModules`.
@@ -1200,6 +1208,13 @@ ieScopeFor mid envs =
   optionOr
     (ScopeReach (ScopeMap.fromList [(0, ())]))
     (omLookup mid envs.deScopes)
+
+-- Whether module [mid] reaches the module of ordinal [o]: itself, the prelude or
+-- a transitive import.  The question `ieScopedFor` answers for impl rows, for a
+-- reader of interface or method rows.
+export
+reachesOrd : String -> DeclEnvs -> Int -> Bool
+reachesOrd mid envs o = ieInScope (ieScopeFor mid envs) o
 
 -- [env] as module [mid] reads it.  One record copy: the rows and buckets are shared
 -- with the whole-graph env, never rebuilt per module.
@@ -4671,6 +4686,8 @@ methodRowSameNameView rows =
 (DTypeSig false "declEnvMarkReached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "declEnvMarkReached" ((PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "declEnvMarkReached" ((PCons (PVar "d") (PVar "rest")) (PVar "seen")) (EApp (EApp (EVar "declEnvMarkReached") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "d")) (ELit LUnit)) (EVar "seen"))))
+(DTypeSig true "moduleReaches" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "moduleReaches" ((PVar "reach") (PVar "from") (PVar "to")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "from")) (EVar "reach")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EVar "omHasKey") (EVar "to")) (EVar "row"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "declEnvDirectImports" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declEnvDirectImports" ((PVar "edges") (PVar "mid")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "edges"))))
 (DTypeSig true "instRefMid" (TyFun (TyCon "InstRef") (TyCon "String")))
@@ -4780,6 +4797,8 @@ methodRowSameNameView rows =
 (DFunDef false "scopeOfReach" ((PVar "ords") (PVar "row")) (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EBinOp "::" (ETuple (ELit (LInt 0)) (ELit LUnit)) (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EApp (EApp (EVar "map") (ELam ((PVar "o")) (ETuple (EVar "o") (ELit LUnit)))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "ords"))))) (EApp (EVar "omKeys") (EVar "row")))))))
 (DTypeSig false "ieScopeFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "ImplScope"))))
 (DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EApp (EApp (EVar "optionOr") (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)))))) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deScopes"))))
+(DTypeSig true "reachesOrd" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "reachesOrd" ((PVar "mid") (PVar "envs") (PVar "o")) (EApp (EApp (EVar "ieInScope") (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))) (EVar "o")))
 (DTypeSig true "ieScopedFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieScopedFor" ((PVar "mid") (PVar "envs") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieScope" (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))))))
 (DTypeSig false "ieInsertRowKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
@@ -5576,6 +5595,8 @@ methodRowSameNameView rows =
 (DTypeSig false "declEnvMarkReached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "declEnvMarkReached" ((PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "declEnvMarkReached" ((PCons (PVar "d") (PVar "rest")) (PVar "seen")) (EApp (EApp (EVar "declEnvMarkReached") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "d")) (ELit LUnit)) (EVar "seen"))))
+(DTypeSig true "moduleReaches" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "moduleReaches" ((PVar "reach") (PVar "from") (PVar "to")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "from")) (EVar "reach")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EVar "omHasKey") (EVar "to")) (EVar "row"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "declEnvDirectImports" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declEnvDirectImports" ((PVar "edges") (PVar "mid")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "edges"))))
 (DTypeSig true "instRefMid" (TyFun (TyCon "InstRef") (TyCon "String")))
@@ -5685,6 +5706,8 @@ methodRowSameNameView rows =
 (DFunDef false "scopeOfReach" ((PVar "ords") (PVar "row")) (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EBinOp "::" (ETuple (ELit (LInt 0)) (ELit LUnit)) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (ETuple (EVar "o") (ELit LUnit)))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "ords"))))) (EApp (EVar "omKeys") (EVar "row")))))))
 (DTypeSig false "ieScopeFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "ImplScope"))))
 (DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EApp (EApp (EVar "optionOr") (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)))))) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deScopes"))))
+(DTypeSig true "reachesOrd" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "reachesOrd" ((PVar "mid") (PVar "envs") (PVar "o")) (EApp (EApp (EVar "ieInScope") (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))) (EVar "o")))
 (DTypeSig true "ieScopedFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieScopedFor" ((PVar "mid") (PVar "envs") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieScope" (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))))))
 (DTypeSig false "ieInsertRowKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))

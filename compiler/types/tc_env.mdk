@@ -621,6 +621,14 @@ declEnvMarkReached [] seen = seen
 declEnvMarkReached (d :: rest) seen =
   declEnvMarkReached rest (omInsert d () seen)
 
+-- Whether module [from] reaches module [to] in [reach], the `deReach` table: itself,
+-- the prelude or a transitive import.  A module with no row reaches nothing.
+export
+moduleReaches : OrdMap (OrdMap Unit) -> String -> String -> Bool
+moduleReaches reach from to = match omLookup from reach
+  Some row => omHasKey to row
+  None => False
+
 -- The module ids row [mid] imports directly.  `useModuleId` is the same path→id
 -- mapping every other cross-module table in this file keys on, so a hit here is a hit
 -- in `deOwnerModules`.
@@ -1196,6 +1204,13 @@ ieScopeFor mid envs =
   optionOr
     (ScopeReach (ScopeMap.fromList [(0, ())]))
     (omLookup mid envs.deScopes)
+
+-- Whether module [mid] reaches the module of ordinal [o]: itself, the prelude or
+-- a transitive import.  The question `ieScopedFor` answers for impl rows, for a
+-- reader of interface or method rows.
+export
+reachesOrd : String -> DeclEnvs -> Int -> Bool
+reachesOrd mid envs o = ieInScope (ieScopeFor mid envs) o
 
 -- [env] as module [mid] reads it.  One record copy: the rows and buckets are shared
 -- with the whole-graph env, never rebuilt per module.

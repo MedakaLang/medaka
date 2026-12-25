@@ -123,6 +123,7 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
+  moduleReaches,
   appliedKinds,
   tabNameLookup,
   anyKRow,
@@ -965,7 +966,10 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
     Some common =>
       let envs = mctx.mcGraph.declEnvsRef.value
       let reader =
-        if mid1 == mid2 || cohReaches envs.deReach mid1 mid2 then mid1 else mid2
+        if mid1 == mid2 || moduleReaches envs.deReach mid1 mid2 then
+          mid1
+        else
+          mid2
       let ranks row =
         cohSameIface iface (ieRowIface row)
           && (match cohImplOfRow mctx row
@@ -1078,13 +1082,8 @@ cohUnrelated : CohSweep -> String -> String -> Bool
 cohUnrelated CohSweepOwn _ _ = False
 cohUnrelated (CohSweepGlobal reach) mid1 mid2 =
   cohIsCrossModule mid1 mid2
-    && not (cohReaches reach mid1 mid2)
-    && not (cohReaches reach mid2 mid1)
-
-cohReaches : OrdMap (OrdMap Unit) -> String -> String -> Bool
-cohReaches reach from to = match omLookup from reach
-  Some row => omHasKey to row
-  None => False
+    && not (moduleReaches reach mid1 mid2)
+    && not (moduleReaches reach mid2 mid1)
 
 -- Which sweep OWNS a HARD (mutually-subsuming) pair.  #1449 / F8: the SAME rule as
 -- `cohSoftInScope`, and it is a delegation rather than a copy so the two classes can

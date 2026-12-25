@@ -21,15 +21,20 @@
 -- trees file holds of its interface.
 
 import string as S
-import support.path.{dirOf, joinPath}
-import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
+import list.{sortBy, take}
+import support.path.{cacheRootOf, dirOf, joinPath}
+import support.util.{envOr}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromPairs, omHasKey, omInsert, omLookup
+}
 import support.stage_count.{stageBump}
 import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
 import driver.prelude_write.{elaborateCore, writeAllAtomically}
 import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
   encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
-  loadPreludeElab, preludeInterfaceKey, seedStoredTreeFiles, shippedInputsFor
+  loadPreludeElab, preludeInterfaceKey, FactSeed(..), seedStoredFactFiles,
+  seedStoredTreeFiles, shippedInputsFor
 }
 import frontend.ast.{Decl}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -61,6 +66,7 @@ import types.prelude_interface.{
 import support.sexp_value.{SExp(..), renderSExp}
 import types.target_profile.{selectedProfile}
 import types.tc_state.{interfaceHighWater}
+import types.publish.{TcDiag}
 import types.tc_types.{StepKeys(..)}
 import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 
@@ -88,11 +94,18 @@ public export data ModuleStore = ModuleStore {
 -- whose files could not be told from another unstamped compiler's.
 export
 storeAsked : Option String -> String -> Result String (Option ModuleStore)
-storeAsked None _ = Ok None
-storeAsked (Some "") _ = Ok None
-storeAsked (Some dir) compiler
+storeAsked named compiler = storeNamedBy moduleStoreEnv named compiler
+
+-- `storeAsked` of the value of the environment variable [variable].
+storeNamedBy : String ->
+  Option String ->
+  String ->
+  Result String (Option ModuleStore)
+storeNamedBy _ None _ = Ok None
+storeNamedBy _ (Some "") _ = Ok None
+storeNamedBy variable (Some dir) compiler
   | not (S.startsWith "/" dir) =
-    Err "error: \{moduleStoreEnv} must be an absolute directory, not `\{dir}`"
+    Err "error: \{variable} must be an absolute directory, not `\{dir}`"
   | compiler == "" = Ok None
   | otherwise = Ok (Some ModuleStore { stDir = dir, stCompiler = compiler })
 
@@ -144,7 +157,11 @@ ensureDirs (d :: rest) =
 -- nothing else, so the first failure is said and the caller stops trying;
 -- [files] is a thunk so that nothing is encoded after that.
 storeWrite : Bool -> (Unit -> List (String, String)) -> <IO> Bool
-storeWrite writable files =
+storeWrite writable files = storeWriteSaying True writable files
+
+-- `storeWrite`, the failure said only when [said].
+storeWriteSaying : Bool -> Bool -> (Unit -> List (String, String)) -> <IO> Bool
+storeWriteSaying said writable files =
   if not writable then
     False
   else match writeAllAtomically (files ())
@@ -152,7 +169,7 @@ storeWrite writable files =
       stageBump "modstore.write"
       True
     Err e =>
-      ePutStrLn "module store: \{e}"
+      if said then ePutStrLn "module store: \{e}"
       False
 
 -- ── parsed declarations ──────────────────────────────────────────────────────
@@ -355,6 +372,244 @@ persistModule join recorded seeded writable (m, key, base) =
                 ),
               ]
           [("\{base}i", facts), ("\{base}e", trees)] ++ observed)
+
+-- ── a check's store ────────────────────────────────────────────
+
+-- A `check` keeps the facts file of each module it found clean and serves it to
+-- the next check of a program that holds the module unchanged, under the key
+-- `interface_files.seedStoredFactFiles` finds it by.  The store is `check` under
+-- the medaka cache directory (`support/path.cacheRootOf`), where the run cache
+-- and the runtime object cache live, or the absolute directory
+-- `MEDAKA_CHECK_STORE` names; `MEDAKA_NO_CHECK_STORE` set to anything turns it
+-- off, as `MEDAKA_NO_INTERFACE` does with every other saved file.  A check
+-- that is being measured (`MEDAKA_PERF`, `MEDAKA_STAGE_COUNTS`) has only a
+-- store that is named: its figures are a check's, not those of what the cache
+-- directory happened to hold.  Below the directory:
+--   checked/<key>/m.mdki    the module's `FileKey`
+-- with the file `observedPath` names beside it.  The key holds the module's id,
+-- which is no file name when the module is another package's.  The files hold
+-- no tree, and no emitter drive reads them.  A write that leaves more than
+-- `versionLimit` module versions removes the oldest (`trimChecked`).  A store
+-- that cannot be written leaves the check as it is without one, and only a
+-- store the environment named says so.
+checkStoreEnv : String
+checkStoreEnv = "MEDAKA_CHECK_STORE"
+
+checkStoreOffEnv : String
+checkStoreOffEnv = "MEDAKA_NO_CHECK_STORE"
+
+-- The check store of a binary whose build fingerprint is [compiler], when
+-- `MEDAKA_CHECK_STORE` holds [named] and the cache directory is [root]: the
+-- directory named, else `check` under an absolute [root], else none.  An
+-- unstamped binary has none, as with `storeAsked`.
+export
+checkStoreAsked : Option String ->
+  Option String ->
+  String ->
+  Result String (Option ModuleStore)
+checkStoreAsked (Some dir) _ compiler
+  | dir /= "" = storeNamedBy checkStoreEnv (Some dir) compiler
+checkStoreAsked _ (Some root) compiler
+  | S.startsWith "/" root =
+    storeNamedBy checkStoreEnv (Some (joinPath root "check")) compiler
+checkStoreAsked _ _ _ = Ok None
+
+export
+checkStoreOfEnv : Unit -> <IO> Result String (Option ModuleStore)
+checkStoreOfEnv () =
+  if interfacesDisabled () || envOr checkStoreOffEnv "" /= "" then
+    Ok None
+  else
+    let measured =
+      isSome (getEnv "MEDAKA_PERF") || envOr "MEDAKA_STAGE_COUNTS" "" /= ""
+    let root =
+      if measured then
+        None
+      else
+        cacheRootOf
+          (getEnv "MEDAKA_CACHE_DIR")
+          (getEnv "XDG_CACHE_HOME")
+          (getEnv "HOME")
+    checkStoreAsked (getEnv checkStoreEnv) root (buildFingerprint ())
+
+-- [owned] says whether the stdlib owns the module (`DriveInputs.diStdlibOwned`),
+-- which its key does not: the same text is checked otherwise as a program's.
+export
+checkedModulePath : ModuleStore -> Bool -> FileKey -> String
+checkedModulePath store owned key =
+  let named = if owned then "stdlib\n\{fileKeyText key}" else fileKeyText key
+  joinPath
+    (joinPath (joinPath store.stDir "checked") (shortDigest named))
+    "m.mdk"
+
+-- What a check owes its store when its drive ends: `StorePending`'s fields, the
+-- diagnostics the file of each seeded module carries, and every module before
+-- the entry with its imports, imports first.
+public export data CheckPending = CheckPending {
+  cpStore : ModuleStore,
+  cpModules : List (LoadedModule, FileKey, String),
+  cpSeeded : OrdMap String,
+  cpContent : OrdMap String,
+  cpCarried : OrdMap (List TcDiag),
+  cpGraph : List (String, List String),
+}
+
+-- Seed the module cache from [store] for the modules of [loaded] that
+-- [libraries] does not name (`interface_files.seedStoredFactFiles`); [owned]
+-- names the modules the stdlib owns.
+export
+seedCheckStore : ModuleStore ->
+  PreludeInputs ->
+  OrdMap Unit ->
+  OrdMap String ->
+  List LoadedDecls ->
+  List (String, List Decl) ->
+  <IO> CheckPending
+seedCheckStore store inputs owned libraries loaded desugared =
+  let base key = checkedModulePath store (omHasKey key.fkModule owned) key
+  let found : FactSeed =
+    seedStoredFactFiles base inputs owned libraries loaded desugared
+  CheckPending {
+    cpStore = store,
+    cpModules = map ((m, key) => (m, key, base key)) found.fsKeyed,
+    cpSeeded = found.fsSeeded,
+    cpContent = found.fsContent,
+    cpCarried = found.fsCarried,
+    cpGraph = found.fsGraph,
+  }
+
+-- Write the facts file of each module the drive just run checked and recorded,
+-- when neither it nor a module it imports, however far, has an error.  [rows]
+-- gives a module's raw-tree diagnostics (`diagnostics.rawPassRows`), which its
+-- file carries, or None for a module with an error.  A module checked after an
+-- import with an error was checked under that error, and a file of it would
+-- stand where the file of its check without the error does: the import's
+-- return to that state would find its importers recorded against another.  A
+-- module the drive served or left unrecorded has no file written either.
+export
+persistChecked : CheckPending -> (String -> Option (List TcDiag)) -> <IO> Unit
+persistChecked pending rows =
+  let store = pending.cpStore
+  let recorded =
+    omFromPairs
+      (map (mi => (mi.miKey.mkModule, mi)) (currentModuleInterfaces ()))
+      omEmpty
+  let sound = soundModules (mid => isSome (rows mid)) pending.cpGraph
+  let versions = joinPath store.stDir "checked"
+  let said = envOr checkStoreEnv "" /= ""
+  ensureDirs [dirOf store.stDir, store.stDir, versions]
+  let join = driveJoin ()
+  let _ =
+    fold
+      (ok (m, key, base) =>
+        if omHasKey m.lmId sound then
+          persistFacts said join recorded pending.cpSeeded rows ok (
+            m,
+            key,
+            base,
+          )
+        else
+          ok)
+      True
+      pending.cpModules
+  trimChecked versionLimit versions
+
+-- How many module versions the store keeps.  A trim that finds more removes
+-- the oldest down to half of this, so it runs once per that many new versions.
+-- A version of a module of the compiler's size is some 50 KiB, and a check of
+-- the compiler by a compiler built from other sources writes one of each of
+-- its modules.
+versionLimit : Int
+versionLimit = 16384
+
+-- Remove the oldest versions of [dir] when it holds more than [limit], leaving
+-- half of [limit].  A version is as old as its facts file; one another check
+-- removed, or is writing, is skipped.
+trimChecked : Int -> String -> <IO> Unit
+trimChecked limit dir = trimVersions versionAge limit dir
+
+-- `trimChecked`, a version's age read by [age] of its directory.
+export
+trimVersions : (String -> <IO> Float) -> Int -> String -> <IO> Unit
+trimVersions age limit dir = match listDir dir
+  Err _ => ()
+  Ok names =>
+    if length names > limit then
+      let dated = map (name => (age (joinPath dir name), name)) names
+      let byAge = sortBy (a b => compare a b) dated
+      removeVersions dir (map snd (take (length names - limit / 2) byAge))
+
+versionAge : String -> <IO> Float
+versionAge version = match statFile (joinPath version "m.mdki")
+  Ok (_, _, _, mtime) => mtime
+  Err _ => 0.0
+
+removeVersions : String -> List String -> <IO> Unit
+removeVersions _ [] = ()
+removeVersions dir (name :: rest) =
+  let base = joinPath (joinPath dir name) "m.mdk"
+  bestEffort "another check may have removed it" (removeFile "\{base}i")
+  bestEffort
+    "another check may have removed it"
+    (removeFile (observedPath base))
+  bestEffort "another check may be writing it" (removeDir (joinPath dir name))
+  removeVersions dir rest
+
+-- The modules of [graph] (each with its imports, imports first) that [clean]
+-- holds of and each of whose imports in [graph] is one of them.
+export
+soundModules : (String -> Bool) -> List (String, List String) -> OrdMap Unit
+soundModules clean graph =
+  let among = omFromPairs (map ((mid, _) => (mid, ())) graph) omEmpty
+  fold
+    (sound (mid, imports) =>
+      if clean mid
+        && all (i => not (omHasKey i among) || omHasKey i sound) imports then
+        omInsert mid () sound
+      else
+        sound)
+    omEmpty
+    graph
+
+persistFacts : Bool ->
+  List Atom ->
+  OrdMap ModuleInterface ->
+  OrdMap String ->
+  (String -> Option (List TcDiag)) ->
+  Bool ->
+  (LoadedModule, FileKey, String) ->
+  <IO> Bool
+persistFacts said join recorded seeded rows writable (m, key, base) = match (
+  omLookup m.lmId recorded,
+  rows m.lmId,
+)
+  (Some mi, Some carried) if omLookup m.lmId seeded
+      /= Some (moduleInterfaceIdentity mi)
+    && mi.miContent /= ""
+    && interfaceClean mi =>
+    ensureDirs [dirOf base]
+    storeWriteSaying said writable (_ =>
+      let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
+      let high = max (highWaterOfSections sections) (interfaceHighWater ())
+      let facts =
+        encodeModuleFileCarrying factsFileCodec key high carried sections
+      [
+        ("\{base}i", facts),
+        (
+          observedPath base,
+          encodeObserved
+            mi.miContent
+            (filter ((_, ident) => ident /= "") mi.miKey.mkImports)
+            facts,
+        ),
+      ])
+  _ => writable
+
+-- Whether the check that recorded [mi] gave its module no error.
+interfaceClean : ModuleInterface -> Bool
+interfaceClean mi =
+  let (_, (_, errs, _)) = mi.miRow
+  isEmpty errs
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite

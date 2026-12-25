@@ -280,6 +280,124 @@ test "an open goal two impls would accept is ambiguous, not without an impl" = e
     ),
   ]
 
+-- `reader` has an unsigned `r.zed` and imports no module that declares `zed`.
+-- A check of it may not turn on what else the program loads (#1597): the
+-- record of `holder`, which `reader` has no import path to, gives it no owner.
+unreachedField : String
+unreachedField =
+  "error: reader.mdk:1:9: no field `zed`: no record type in scope declares a field of that name"
+
+fieldReader : String -> String
+fieldReader imports =
+  "\{imports}bump r = r.zed + 1\n\nexport\nspare : Int\nspare = 1\n"
+
+fieldProgram : String -> String -> Files
+fieldProgram readerImports mainImports = [
+  ("holder.mdk", "public export data Held = Held { zed : Int }\n"),
+  ("reader.mdk", fieldReader readerImports),
+  (
+    "main.mdk",
+    "\{mainImports}\nmain : <Stdout> Unit\nmain = println (debug spare)\n",
+  ),
+]
+
+test "a record a module has no import path to owns no field of its reads" = expectEach
+  [
+    (
+      "the record's module loaded before the reader",
+      checks (fieldProgram "" "import holder\nimport reader.{spare}\n") [
+        unreachedField,
+      ],
+    ),
+    (
+      "the record's module loaded after the reader",
+      checks (fieldProgram "" "import reader.{spare}\nimport holder\n") [
+        unreachedField,
+      ],
+    ),
+    (
+      "the record's module not loaded",
+      checks (fieldProgram "" "import reader.{spare}\n") [unreachedField],
+    ),
+    (
+      "the reader imports the record's module",
+      checks (fieldProgram "import holder\n\n" "import reader.{spare}\n") [],
+    ),
+  ]
+
+-- The reader reaches a type spelled as the field's record is, in a module that
+-- declares no such field.
+namesakeProgram : String -> String -> String -> Files
+namesakeProgram params fieldType reader = [
+  (
+    "namesake.mdk",
+    "public export data Held\{params} = Held { other : \{fieldType} }\n\nexport\nk : Int\nk = 1\n",
+  ),
+  (
+    "holder.mdk",
+    "public export data Held\{params} = Held { zed : \{fieldType} }\n",
+  ),
+  (
+    "reader.mdk",
+    "import namesake.{k}\n\n\{reader}\n\nexport\nspare : Int\nspare = k\n",
+  ),
+  (
+    "main.mdk",
+    "import namesake\nimport holder\nimport reader.{spare}\n\nmain : <Stdout> Unit\nmain = println (debug spare)\n",
+  ),
+]
+
+test "a reached type of a record's spelling does not lend that record's fields" = expectEach
+  [
+    (
+      "a receiver of no known type",
+      checks (namesakeProgram "" "Int" "bump r = r.zed + 1") [
+        "error: reader.mdk:3:9: no field `zed`: no record type in scope declares a field of that name",
+      ],
+    ),
+    (
+      "a receiver whose type has a variable for its head",
+      checks (namesakeProgram
+        " a"
+        "a"
+        "lift : m a -> m a\nlift x = x\n\nbump r = (lift r).zed") [
+        "error: reader.mdk:6:9: no field `zed` in `a b`: no record type in scope declares a field of that name",
+      ],
+    ),
+  ]
+
+-- `reader.mdk` imports nothing of `apart.mdk`, which the entry loads before it.
+apartProgram : String -> String -> Files
+apartProgram apart reader = [
+  ("apart.mdk", apart),
+  ("reader.mdk", reader),
+  (
+    "main.mdk",
+    "import apart\nimport reader.{spare}\n\nmain : <Stdout> Unit\nmain = println (debug spare)\n",
+  ),
+]
+
+test "an interface a module has no import path to gives its names nothing to dispatch to" =
+  let files =
+    (
+        "shared.mdk",
+        "export interface Sized a where\n  size : a -> Int\n\nexport\nmeasure : a -> Int\nmeasure _ = 1\n",
+      )
+      :: apartProgram
+        "import shared.{Sized}\n\nexport interface Weighed a requires Sized a where\n  measure : a -> Int\n"
+        "import shared.{Sized, measure}\n\ndata T = T\n\nimpl Sized T where\n  size _ = held + 1\n\nheld : Int\nheld = measure T\n\nexport\nspare : Int\nspare = held\n"
+  checks files []
+
+recursiveAlias : String -> String
+recursiveAlias at =
+  "error: \{at}: type alias `Loop` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
+
+test "a recursive alias is reported by its module and at an import that reaches it, nowhere else" = checks
+  (apartProgram
+    "export type Loop = List Loop\n"
+    "export\nspare : Int\nspare = 1\n")
+  [recursiveAlias "apart.mdk:1:19", recursiveAlias "main.mdk:1:0"]
+
 test "a value main that cannot be printed is one error, at its body" =
   let program =
     params => [("main.mdk", "data Foo \{params} = Foo b\n\nmain = Foo ()\n")]

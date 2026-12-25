@@ -1,0 +1,27 @@
+# Parity sweep (evidence/sweep.py.txt <tree> <out> 4 5): `medaka check <file>` with
+# MEDAKA_NO_CHECK_STORE=1, over one store while it fills, and again over it filled.
+# Targets: every 5th tracked .mdk under test/, every 9th under compiler/, every 5th under
+# stdlib/, every 3rd under examples/, every 6th under pds/, every 2nd under agent-service/.
+1668 targets, 0 differ; the store holds 992 module versions
+
+# An earlier state of the change, same sweep at every 7th file under test/ (1243 targets),
+# found two differences, both fixed and now tests:
+#   test/cross_project_fixtures/graph/proottie/app/main.mdk   a dependency's module id is
+#     an absolute path, which the stored file's name held: "cannot make a staging directory"
+#   test/target_fixtures/project_subdir/src/main.mdk          under a target profile a served
+#     module's calls are unknown: "`main` performs <Net> via `main -> lookup`" lost its path
+
+# Mutations, each built and run against compiler/driver/module_store_test.mdk:
+#   keys read off trees with their binder ordinals  -> "a new private function, whose binders
+#     move every ordinal after it ... modules typechecked: expected 2 but got 3"
+#   the diagnostics row's schemes back in the observed interface text -> the same row fails
+#   a module written whatever errors lie below it   -> "a check over a store writes no module
+#     checked under an import's error ... writes: expected 0 but got 1"
+
+# The emitter's module store reads the same key and identity code.  Modules its drive
+# typechecked after an edit to support/util.mdk, base = main's emitter, new = the candidate's:
+#   a body edit that adds a binder (evidence/emitter-new-binder.sh.txt)
+base nobinder: typecheck.module 1   base binder: typecheck.module 1
+#   a new private signed function (evidence/emitter-private-function.sh.txt)
+base private: 1938 ms, cpu 0.94+0.68 s, typecheck.module 2
+new private:  2319 ms, cpu 1.13+0.75 s, typecheck.module 2

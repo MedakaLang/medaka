@@ -7,8 +7,8 @@ import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
 import frontend.ast.{Expr(..), Lit(..), Loc(..), TyConOrigin(..)}
 import types.tc_diag_text.{
-  aliasArityMsg, ambiguousFieldMsg, backticked, calleeSpelling, derivableIface,
-  discardedValueFix, discardedValueMsg, fieldOfFunctionMsg,
+  aliasArityMsg, ambiguousFieldDeclsMsg, backticked, calleeSpelling,
+  derivableIface, discardedValueFix, discardedValueMsg, fieldOfFunctionMsg,
   instanceQualifiersDifferMsg, kindName, locGoalKey, locKey, missingFieldMsg,
   containerArgHint, noImplFoundMsg, optionOfOtherHint, ordinalWord,
   overAppliedMsg, shapeMismatchHint, prependDiagOpt, quotedNames,
@@ -123,7 +123,7 @@ test "unbound variable, unknown constructor and field messages quote the name" =
 test "an ambiguous field message names every owner and the annotation to add" =
   expectEqual
     "ambiguous field `.x`: it is declared by `A` and `B` and the record type is undetermined; annotate the record, as in `(r : A).x`"
-    (ambiguousFieldMsg "x" ["A", "B"])
+    (ambiguousFieldDeclsMsg "" "x" ["A", "B"] [])
 
 test "argument counts agree in number: one argument, many arguments" = expectAll
   [

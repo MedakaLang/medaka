@@ -1,0 +1,37 @@
+#!/bin/sh
+# Timed checks of the compiler with and without a check store, in tree $1.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+M=$1
+ST=$S/chk/store
+cd "$M" || exit 1
+t() { lab=$1; shift; /usr/bin/time -f "%e s wall %U user %M KB" "$@" > $S/chk/$lab.out 2> $S/chk/$lab.err; rc=$?; grep -v 's wall\|^warning: this' $S/chk/$lab.err > $S/chk/$lab.diag; echo "$lab: rc=$rc $(tail -1 $S/chk/$lab.err) | out $(md5sum < $S/chk/$lab.out | cut -c1-8) diag $(md5sum < $S/chk/$lab.diag | cut -c1-8) entries $(ls $ST/checked 2>/dev/null | wc -l)"; }
+rm -rf /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/chk/store/checked
+t plain env MEDAKA_NO_CHECK_STORE=1 ./medaka check compiler/driver/medaka_cli.mdk
+t cold env MEDAKA_CHECK_STORE=$ST ./medaka check compiler/driver/medaka_cli.mdk
+t warm env MEDAKA_CHECK_STORE=$ST ./medaka check compiler/driver/medaka_cli.mdk
+t self env MEDAKA_CHECK_STORE=$ST ./medaka check compiler/tools/emit_units.mdk
+t selfplain env MEDAKA_NO_CHECK_STORE=1 ./medaka check compiler/tools/emit_units.mdk
+python3 - "$M" <<'PY'
+import sys,re
+p=sys.argv[1]+'/compiler/support/util.mdk'
+s=open(p).read()
+m=re.search(r'\njoinNl ([a-z]+) = (.*)\n',s)
+open(p,'w').write(s.replace(m.group(0), '\njoinNl %s =\n  let probe = 1\n  %s\n'%(m.group(1),m.group(2)),1))
+PY
+t hubbody env MEDAKA_CHECK_STORE=$ST ./medaka check compiler/driver/medaka_cli.mdk
+t hubbody2 env MEDAKA_CHECK_STORE=$ST ./medaka check compiler/driver/medaka_cli.mdk
+t hubplain env MEDAKA_NO_CHECK_STORE=1 ./medaka check compiler/driver/medaka_cli.mdk
+git -C "$M" checkout -q -- compiler/support/util.mdk
+python3 - "$M" <<'PY'
+import sys
+p=sys.argv[1]+'/compiler/frontend/exhaust.mdk'
+s=open(p).read()
+i=s.index('\ncheckGuardExhaustiveness ')
+j=s.index(' =',i)
+open(p,'w').write(s[:j]+' =\n  let probe = 1 + "x"\n '+s[j+2:])
+PY
+t err env MEDAKA_CHECK_STORE=$ST ./medaka check compiler/driver/medaka_cli.mdk
+t errplain env MEDAKA_NO_CHECK_STORE=1 ./medaka check compiler/driver/medaka_cli.mdk
+git -C "$M" checkout -q -- compiler/frontend/exhaust.mdk
+t back env MEDAKA_CHECK_STORE=$ST ./medaka check compiler/driver/medaka_cli.mdk
+uptime | sed 's/.*load/load/'
