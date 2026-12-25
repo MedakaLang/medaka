@@ -947,7 +947,8 @@ localSchemes = map ((n, s, _) => (n, s))
 
 -- An identifier under a cursor: its text and place, and as the source writes it,
 -- with the qualifier in front when it has one.  [wnField] marks a name after a
--- `.` that no qualifier is before: a record's field, which no scheme here is for.
+-- `.` that no qualifier is before, or a label in braces: a record's field, which no
+-- scheme here is for.
 -- [wnHead] marks the first name of a line, outside braces: where a clause of a
 -- `where` or `let` helper is named.
 data WrittenName = WrittenName {
@@ -957,6 +958,10 @@ data WrittenName = WrittenName {
   wnField : Bool,
   wnHead : Bool,
 }
+
+-- Whether [tok] names a field where a record is declared, built, updated or matched.
+isFieldLabel : Tok -> Bool
+isFieldLabel tok = tok.tkBraced && (tok.tkLabel || tok.tkBeforeEqual)
 
 -- The name that covers the (0-based) line and column, or None on a string's
 -- text, a comment, an operator or a blank.
@@ -972,7 +977,9 @@ writtenNameAt tokens (line, col) = go None 0 tokens
           wnText = tok.tkText,
           wnLoc = tok.tkLoc,
           wnQualified = map (q => "\{q}.\{tok.tkText}") qualifier,
-          wnField = tok.tkAfterDot && not tok.tkPath && isNone qualifier,
+          wnField =
+            tok.tkAfterDot && not tok.tkPath && isNone qualifier
+              || isFieldLabel tok,
           wnHead = above < l && not tok.tkInBrace,
         }
       Loc _ l _ _ _ =>

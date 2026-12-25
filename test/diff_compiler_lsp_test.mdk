@@ -76,7 +76,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b4-inlayhint` | didOpen, inlayHint over the buffer | one `: <ty>` hint per UNSIGNATURED top-level binding, at the real end-of-name column |
    | `b4-hover-shadowed-local` | didOpen, hover on a local shadowing a prelude name | the LOCAL's type (#2092, an S0: the prelude's scheme was answered instead) |
    | `b4-hover-no-local-control` | didOpen, hover where no local is in scope | the PRELUDE's scheme — proving #2092's fix is position-scoped, not "locals always win" |
-   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, and a string's text answer nothing; a `where` helper answers its own generalized type at its uses and at every clause of its definition |
+   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, at a use and at its label, and a string's text answer nothing; a `where` helper answers its own generalized type at its uses and at every clause of its definition |
    | `hover-own-profile` | hover, inlay hints and completion in a project after a second project was analysed | the row of the document's own target, not of the last one analysed (#4253) |
    | `kept-sibling-other-buffer` | didOpen a project entry, hover, didOpen its sibling with new text, hover | the second hover reads the sibling's BUFFER, not the analysis the entry's publish kept |
    | `hover-contexts` | hover on imported and local names | the constraints each was generalized under, and an imported `count`'s own type rather than the prelude's |
@@ -1172,6 +1172,8 @@ probes = [
             (13, 31, 4),
             (14, 32, 4),
             (15, 36, 4),
+            (16, 2, 13),
+            (17, 36, 11),
           ]
           ++ [bye],
     oracle = NoOracle,
@@ -1190,7 +1192,9 @@ probes = [
         hoverIs s 12 "both : Ord a => a -> b -> (a, b)",
         hoverIs s 13 "size : Int -> String",
         hoverIs s 14 "size : Int -> String",
-        hoverIs s 15 "size : R -> Int",
+        hoverIs s 15 "",
+        hoverIs s 16 "",
+        hoverIs s 17 "size : Int",
       ],
   },
   Probe {
