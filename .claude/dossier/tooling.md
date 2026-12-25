@@ -113,6 +113,12 @@ with its imports took 2.0 s, 3.3 s and 12 s in a warm server for a leaf, `types/
 `tools/mcp.mdk`, and 3.1 s, 4.5 s and 13.9 s as a new process under a load of 12. The server's
 gain is in the checks of dependents, which a hook after every edit cannot afford (21-47 s).
 
+Whether any of it is used is read from records, not from impressions: `scripts/agent_usage.py`
+(`docs/ops/MCP.md`, "Whether agents use it"). Its first reading, of 2026-12-22 to 2026-12-25 on the
+development box, before the supervisor was installed in most sessions: 27 session-days, none with a
+call of the server's tools, 20 in which the server did not connect, and 1,789 `medaka check`
+commands run in a shell. That is the number to compare a later reading with.
+
 The settings run it in the background, to wake the model on exit (asyncRewake): the edit does not wait, and exit code 2 hands standard
 error to the model as a reminder. A client that does not know the field runs the hook in the
 foreground, where exit code 2 does the same. Its tests are a section of `test/pr_helper_test.sh`,

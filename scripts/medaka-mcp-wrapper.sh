@@ -4,6 +4,23 @@ set -euo pipefail
 # server's env), else derive from this script's own location. Robust to cwd.
 ROOT="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
+# A record of the calls this connection makes, one file a connection: the tool,
+# how it ended, the time it took and the size of the answer, with no argument
+# and no answer in it (docs/ops/MCP.md, "Completion telemetry").
+# `scripts/agent_usage.py` reads it. MEDAKA_NO_USAGE_RECORD=1 leaves none, and a
+# MEDAKA_MCP_TRACE of the caller's is left as it is.
+if [ -z "${MEDAKA_NO_USAGE_RECORD:-}" ] && [ -z "${MEDAKA_MCP_TRACE:-}" ]; then
+  usage="${MEDAKA_USAGE_DIR:-}"
+  if [ -z "$usage" ] && [ -n "${XDG_STATE_HOME:-${HOME:-}}" ]; then
+    usage="${XDG_STATE_HOME:-$HOME/.local/state}/medaka/usage"
+  fi
+  if [ -n "$usage" ] && mkdir -p "$usage/mcp" 2>/dev/null; then
+    session="$(date -u +%Y%m%d)-$(basename "$ROOT" | tr -c 'A-Za-z0-9._\n-' '_')-$$"
+    export MEDAKA_MCP_TRACE="$usage/mcp/$session.jsonl"
+    export MEDAKA_MCP_TRACE_SESSION="$session"
+  fi
+fi
+
 # The supervisor `agent-service/install.sh` installs, when there is one: it
 # starts with nothing built here, and asks each checkout's own compiler. The
 # link is resolved once, so an update leaves this connection on its own files.
