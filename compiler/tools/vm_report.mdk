@@ -21,9 +21,9 @@ public export data VmReport = VmReport {
 
 entryTemplate : String -> Option Loc -> String
 entryTemplate file location =
-  render (cjFileEntry file "" [mkDiag SevError EPanic "MESSAGE" location])
+  render (cjFileEntry file "" [mkDiag SevError EPanic "\u{02}" location])
     |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
-    |> replaceAll "\"message\":\"MESSAGE\"" "\"message\":\"\u{02}\""
+    |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
 
 -- Ask the diagnostic serializer for the field order and coordinate convention.
 -- The four distinct numbers occur only in this fixed template.
