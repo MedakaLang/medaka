@@ -837,6 +837,10 @@ jobs:
   #   selfcompile_unit_build (nightly only)  a build outside CI links ./medaka from
   #       units, which no gate at merge runs: that binary must print the compiler's
   #       IR as the whole-program emitter does.
+  #   gc_generational (nightly only)  the collector's generational mode is off unless
+  #       the environment asks for it, so nothing at merge runs a partial collection:
+  #       built programs and the compiler's `check` print the same in the mode, with
+  #       the runtime's check of the write barrier on.
   # Every step runs even when an earlier one failed. PLAIN pass/fail.
   compiler-breadth:
     name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
@@ -916,6 +920,10 @@ jobs:
       - name: Unit-built compiler prints the compiler's IR
         if: success() || failure()
         run: sh test/selfcompile_unit_build.sh
+
+      - name: Generational collection, with the write barrier checked
+        if: success() || failure()
+        run: ./medaka test --native test/gc_generational_test.mdk
 
       - name: File or update the known-red issue on failure
         if: failure() || cancelled()

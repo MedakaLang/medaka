@@ -1,0 +1,17 @@
+-- The same move with no signature: the helper's result is `Dir *`, which is
+-- not the bound the caller declares.
+effect Store Prefix
+
+data Key (p : Authority Store) = Key (String @p)
+
+data Dir (p : Authority FileRead) = Dir (String @p)
+
+asDir (Key s) = Dir s
+
+key : Key "a/*"
+key = Key "a/x"
+
+dir : Dir "a/*"
+dir = asDir key
+
+main = println 1

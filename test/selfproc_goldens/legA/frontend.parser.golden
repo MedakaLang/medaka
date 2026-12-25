@@ -253,6 +253,8 @@ kindAuthorityP : ParserE <> KindAnn
 kindExpectedMsg : String
 kindP : ParserE <> KindAnn
 kvKVorElemFor : Expr -> Token -> ParserE <> KvItem
+labelledLiteralFor : String -> Token -> ParserE <> EffParamTy
+labelledTermP : ParserE <> EffParamTy
 lamBody : List Pat -> ParserE <> Expr
 lamParamPats : ParserE <> (List Pat)
 leadingColonKind : String -> Array Token -> Array Int -> Int -> ParseDiagnosticKind -> Int -> ParseDiagnosticKind
@@ -504,6 +506,10 @@ punField : (String, Loc) -> RecPatField
 punLabel : Expr -> Option (String, Loc)
 punLabels : List Expr -> Option (List (String, Loc))
 punName : Expr -> Option String
+qualJoinTail : ParserE <> (List EffParamTy)
+qualJoinTailFor : Token -> ParserE <> (List EffParamTy)
+qualTermFor : Token -> Token -> ParserE <> EffParamTy
+qualTermP : ParserE <> EffParamTy
 rangeAfter : Expr -> Bool -> ParserE <> Expr
 rangeHi : ParserE <> Expr
 rangeHiFor : Token -> ParserE <> Expr
@@ -574,6 +580,7 @@ tyParamP : ParserE <> (String, Option KindAnn)
 tyParamsP : ParserE <> (List (String, Option KindAnn))
 tyQualDone : Ty -> ParserE <> Ty
 tyQualDoneFor : Ty -> Token -> ParserE <> Ty
+tyQualLabelled : Ty -> Token -> ParserE <> Ty
 tyQualTail : Ty -> ParserE <> Ty
 tyQualTailFor : Ty -> Token -> Token -> ParserE <> Ty
 tyTupleOrSingle : List Ty -> Ty

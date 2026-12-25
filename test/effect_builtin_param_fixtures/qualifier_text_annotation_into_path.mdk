@@ -1,0 +1,31 @@
+-- A value of a text-indexed type, read at a path label inside a local
+-- function, is that label's whole domain.  An annotation on the value states
+-- its bound again, as text or under the label, and the call reads the
+-- annotation.
+effect Store Prefix
+
+data Db (p : Authority Store) = Db (String @p)
+
+mkDb : (x : String @Store) -> Db x
+mkDb x = Db x
+
+wr : (p : String) -> <FileWrite p, Stdout> Unit
+wr p = println p
+
+asText : Unit -> <FileWrite "a/*", Stdout> Unit
+asText () = match mkDb "a/x"
+  Db p =>
+    let go u = wr (p : String @"a/x")
+    go ()
+
+underLabel : Unit -> <FileWrite "a/*", Stdout> Unit
+underLabel () = match mkDb "a/x"
+  Db p =>
+    let q = (p : String @FileWrite "a/x")
+    let go u = wr q
+    go ()
+
+main : <FileWrite "a/*", Stdout> Unit
+main =
+  asText ()
+  underLabel ()

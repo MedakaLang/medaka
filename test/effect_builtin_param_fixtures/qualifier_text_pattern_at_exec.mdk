@@ -1,0 +1,36 @@
+-- A text qualifier at an `Exec` label.  An exact element and a pattern with a
+-- `/` are read as written.  A pattern with no `/` is the whole label there (it
+-- holds paths as well as names), and the labelled spelling names programs.
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+exact : Unit -> String @"git"
+exact _ = "git"
+
+runExact : Unit -> <Exec "git", Stdout> Unit
+runExact () = ex (exact ())
+
+under : Unit -> String @"bin/*"
+under _ = "bin/x"
+
+runUnder : Unit -> <Exec "bin/*", Stdout> Unit
+runUnder () = ex (under ())
+
+named : Unit -> String @Exec "usr*"
+named _ = "usrx"
+
+runNamed : Unit -> <Exec "usr*", Stdout> Unit
+runNamed () = ex (named ())
+
+anyText : Unit -> String @"usr*"
+anyText _ = "usr/x"
+
+runAny : Unit -> <Exec, Stdout> Unit
+runAny () = ex (anyText ())
+
+main : <Exec, Stdout> Unit
+main =
+  runExact ()
+  runUnder ()
+  runNamed ()
+  runAny ()

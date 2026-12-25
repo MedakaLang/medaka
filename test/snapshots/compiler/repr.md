@@ -1,5 +1,5 @@
 # META
-source_lines=916
+source_lines=917
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -20,7 +20,8 @@ stages=DESUGAR,MARK
 import types.effect_domain.{Param(..)}
 import types.effect_authority.{
   AuthBinder(..), Authority(..), Authvar(..), authvarBinder, authvarId,
-  authvarName, authNorm, authIsTop, authSub, renderAuthorityWith
+  authvarName, authNorm, authIsTop, authSub, renderAuthorityWith,
+  renderQualifierWith
 }
 import types.effect_rows.{
   renderAtoms,
@@ -615,14 +616,14 @@ ppQual ctx cnt prec inner q
   | otherwise =
     wrapIf (prec > 2) "\{ppGo ctx cnt 3 inner} @\{ppQualTerm ctx cnt q}"
 
--- A qualifier's term as `@` reads it: a name or a string bare, a set or a
--- product's axes in parentheses.
+-- A qualifier's term as `@` reads it: a name or a string bare, a path or a
+-- program name under its label, a set or a product's axes in parentheses.
 ppQualTerm : Ref TypeNames -> Ref Int -> Authority -> String
 ppQualTerm ctx cnt q = match authNorm q
   AConst (PSet _) => "(" ++ ppAuthority ctx cnt q ++ ")"
   AConst (PProduct _) => "(" ++ ppAuthority ctx cnt q ++ ")"
   AProduct _ => "(" ++ ppAuthority ctx cnt q ++ ")"
-  _ => ppAuthority ctx cnt q
+  _ => renderQualifierWith (ppAuthvarName ctx cnt) q
 
 -- The authority term without a leading space, under the shared naming context.
 export
@@ -921,7 +922,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authvarBinder" false) (mem "authvarId" false) (mem "authvarName" false) (mem "authNorm" false) (mem "authIsTop" false) (mem "authSub" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authvarBinder" false) (mem "authvarId" false) (mem "authvarName" false) (mem "authNorm" false) (mem "authIsTop" false) (mem "authSub" false) (mem "renderAuthorityWith" false) (mem "renderQualifierWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "renderAtoms" false) (mem "renderAtomsWith" false) (mem "Atom" true) (mem "effrowNorm" false) (mem "rowFlat" false) (mem "effvarId" false) (mem "isJoinCell" false) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "qualifierSource" false) (mem "authTermsSurface" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
@@ -1004,7 +1005,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppQual" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "String")))))))
 (DFunDef false "ppQual" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "inner") (PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "inner")) (EIf (EVar "otherwise") (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 2)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "inner")))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppQualTerm") (EVar "ctx")) (EVar "cnt")) (EVar "q")))) (ELit (LString "")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ppQualTerm" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
-(DFunDef false "ppQualTerm" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AConst" (PCon "PSet" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AConst" (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
+(DFunDef false "ppQualTerm" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AConst" (PCon "PSet" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AConst" (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EVar "renderQualifierWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "q")))))
 (DTypeSig true "ppAuthority" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppAuthority" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "renderAuthorityWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "q"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString " ")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "ppAuthvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")))))
@@ -1086,7 +1087,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authvarBinder" false) (mem "authvarId" false) (mem "authvarName" false) (mem "authNorm" false) (mem "authIsTop" false) (mem "authSub" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authvarBinder" false) (mem "authvarId" false) (mem "authvarName" false) (mem "authNorm" false) (mem "authIsTop" false) (mem "authSub" false) (mem "renderAuthorityWith" false) (mem "renderQualifierWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "renderAtoms" false) (mem "renderAtomsWith" false) (mem "Atom" true) (mem "effrowNorm" false) (mem "rowFlat" false) (mem "effvarId" false) (mem "isJoinCell" false) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "qualifierSource" false) (mem "authTermsSurface" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
@@ -1169,7 +1170,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppQual" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "String")))))))
 (DFunDef false "ppQual" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "inner") (PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "inner")) (EIf (EVar "otherwise") (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 2)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "inner")))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppQualTerm") (EVar "ctx")) (EVar "cnt")) (EVar "q")))) (ELit (LString "")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ppQualTerm" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
-(DFunDef false "ppQualTerm" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AConst" (PCon "PSet" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AConst" (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
+(DFunDef false "ppQualTerm" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AConst" (PCon "PSet" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AConst" (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EVar "renderQualifierWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "q")))))
 (DTypeSig true "ppAuthority" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppAuthority" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "renderAuthorityWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "q"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString " ")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "ppAuthvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")))))

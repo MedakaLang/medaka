@@ -107,6 +107,8 @@ kindJudgeOf : KindScope -> List (String, Kind) -> List (Option Kind, Ty) -> Kind
 kindReadsOf : KindScope -> KindReads
 kindScopeOf : ModuleCtx -> KindScope
 krowArgVarNames : List Kind -> List Ty -> List String
+labelledProblems : GraphCtx -> Param -> EffParamTy -> List String
+labelledTops : GraphCtx -> List EffParamTy -> List Param
 lastTyLoc : Ty -> Option Loc
 literalDomainTop : List EffParamTy -> Param
 namedArgTypes : Ty -> List (String, Ty)
@@ -128,7 +130,7 @@ qualifiedArgumentKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> 
 qualifiedConstraintKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List Constraint -> List (String, List Kind)
 qualifiedKindScope : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Kind)
 qualifierDomainTop : List Param -> List EffParamTy -> Param
-qualifierLiteralProblems : (String -> Option Param) -> List EffParamTy -> List String
+qualifierLiteralProblems : GraphCtx -> (String -> Option Param) -> List EffParamTy -> List String
 qualifierTermProblems : List String -> Param -> List EffParamTy -> List String
 qualifyBy : SigVars -> String -> Mono -> Mono
 qualifyByAll : SigVars -> List String -> Mono -> Mono
@@ -183,6 +185,7 @@ tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
 tyVarTypeOcc : ModuleCtx -> List (String, List Kind) -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> List (String, List Kind) -> String -> List Kind -> List Ty -> Bool
 typeHeadsOf : Ty -> List TabKey
+unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 varKindError : KindJudge -> Option Kind -> String -> Kind -> List Ty -> Option KindError
 writesIo : EffAtomTy -> Bool

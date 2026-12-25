@@ -839,6 +839,35 @@ test "a second authority qualifier after a type is refused at that @" =
       idp p = p
       """)
 
+test "a label before a qualifier's literal prints as it was written" =
+  let src = joinWith "\n" [
+    "f : Int -> String @FileRead \"a/*\"",
+    "f _ = \"a/x\"",
+    "",
+    "g : (p : String) -> String @(FileRead \"a/*\" | FileRead \"b/*\" | p)",
+    "g p = p",
+    "",
+    "h : Int -> List (String @Exec \"git\")",
+    "h _ = []",
+    "",
+  ]
+  expectEqual src (formatSource src)
+
+test "a label with no literal after a binder's type is still its domain" =
+  parsesOk
+    """
+    f : (p : String @FileRead) -> (q : String @FileRead "a/*") -> String @p
+    f p _ = p
+    """
+
+test "a label in a qualifier needs its literal" =
+  expectEqual
+    "error at 1:29: a label in a qualifier is followed by the pattern it reads, as in `@FileRead \"config/*\"`"
+    (attrOutcome """
+      f : Int -> String @(FileRead | "a/*")
+      f _ = "a/x"
+      """)
+
 test "a single authority qualifier before an attribute line still parses" =
   parsesOk """
     f : (p : String) -> String @p

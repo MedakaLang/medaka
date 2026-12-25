@@ -1,5 +1,5 @@
 # META
-source_lines=426
+source_lines=428
 stages=DESUGAR,MARK
 # SOURCE
 -- Structural S-expression dump of the AST. Tags are the
@@ -146,6 +146,7 @@ effAtomSexp a = match a.eatParam
 qualTermSexp : EffParamTy -> String
 qualTermSexp (EPName n) = escStr n
 qualTermSexp (EPLit s) = node "lit" [escStr s]
+qualTermSexp (EPIn l _ s) = node "in" [escStr l, escStr s]
 qualTermSexp p = effParamSexp p
 
 effParamSexp : EffParamTy -> String
@@ -155,6 +156,7 @@ effParamSexp (EPName n) = node "name" [escStr n]
 effParamSexp (EPSet xs) = node "set" (map escStr xs)
 effParamSexp (EPProduct axes) =
   node "product" (map (ax => node (fst ax) [effParamSexp (snd ax)]) axes)
+effParamSexp (EPIn l _ s) = node "in" [escStr l, escStr s]
 
 guardSexp : Guard -> String
 guardSexp (GBool e) = node "GBool" [exprSexp e]
@@ -493,6 +495,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DTypeSig false "qualTermSexp" (TyFun (TyCon "EffParamTy") (TyCon "String")))
 (DFunDef false "qualTermSexp" ((PCon "EPName" (PVar "n"))) (EApp (EVar "escStr") (EVar "n")))
 (DFunDef false "qualTermSexp" ((PCon "EPLit" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "lit"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
+(DFunDef false "qualTermSexp" ((PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "in"))) (EListLit (EApp (EVar "escStr") (EVar "l")) (EApp (EVar "escStr") (EVar "s")))))
 (DFunDef false "qualTermSexp" ((PVar "p")) (EApp (EVar "effParamSexp") (EVar "p")))
 (DTypeSig false "effParamSexp" (TyFun (TyCon "EffParamTy") (TyCon "String")))
 (DFunDef false "effParamSexp" ((PCon "EPTop")) (ELit (LString "None")))
@@ -500,6 +503,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "effParamSexp" ((PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "node") (ELit (LString "name"))) (EListLit (EApp (EVar "escStr") (EVar "n")))))
 (DFunDef false "effParamSexp" ((PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "node") (ELit (LString "set"))) (EApp (EApp (EVar "map") (EVar "escStr")) (EVar "xs"))))
 (DFunDef false "effParamSexp" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "node") (ELit (LString "product"))) (EApp (EApp (EVar "map") (ELam ((PVar "ax")) (EApp (EApp (EVar "node") (EApp (EVar "fst") (EVar "ax"))) (EListLit (EApp (EVar "effParamSexp") (EApp (EVar "snd") (EVar "ax"))))))) (EVar "axes"))))
+(DFunDef false "effParamSexp" ((PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "in"))) (EListLit (EApp (EVar "escStr") (EVar "l")) (EApp (EVar "escStr") (EVar "s")))))
 (DTypeSig false "guardSexp" (TyFun (TyCon "Guard") (TyCon "String")))
 (DFunDef false "guardSexp" ((PCon "GBool" (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "GBool"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")))))
 (DFunDef false "guardSexp" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "GBind"))) (EListLit (EApp (EVar "patSexp") (EVar "p")) (EApp (EVar "exprSexp") (EVar "e")))))
@@ -701,6 +705,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DTypeSig false "qualTermSexp" (TyFun (TyCon "EffParamTy") (TyCon "String")))
 (DFunDef false "qualTermSexp" ((PCon "EPName" (PVar "n"))) (EApp (EVar "escStr") (EVar "n")))
 (DFunDef false "qualTermSexp" ((PCon "EPLit" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "lit"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
+(DFunDef false "qualTermSexp" ((PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "in"))) (EListLit (EApp (EVar "escStr") (EVar "l")) (EApp (EVar "escStr") (EVar "s")))))
 (DFunDef false "qualTermSexp" ((PVar "p")) (EApp (EVar "effParamSexp") (EVar "p")))
 (DTypeSig false "effParamSexp" (TyFun (TyCon "EffParamTy") (TyCon "String")))
 (DFunDef false "effParamSexp" ((PCon "EPTop")) (ELit (LString "None")))
@@ -708,6 +713,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "effParamSexp" ((PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "node") (ELit (LString "name"))) (EListLit (EApp (EVar "escStr") (EVar "n")))))
 (DFunDef false "effParamSexp" ((PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "node") (ELit (LString "set"))) (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EVar "xs"))))
 (DFunDef false "effParamSexp" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "node") (ELit (LString "product"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ax")) (EApp (EApp (EVar "node") (EApp (EVar "fst") (EVar "ax"))) (EListLit (EApp (EVar "effParamSexp") (EApp (EVar "snd") (EVar "ax"))))))) (EVar "axes"))))
+(DFunDef false "effParamSexp" ((PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "in"))) (EListLit (EApp (EVar "escStr") (EVar "l")) (EApp (EVar "escStr") (EVar "s")))))
 (DTypeSig false "guardSexp" (TyFun (TyCon "Guard") (TyCon "String")))
 (DFunDef false "guardSexp" ((PCon "GBool" (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "GBool"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")))))
 (DFunDef false "guardSexp" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "GBind"))) (EListLit (EApp (EVar "patSexp") (EVar "p")) (EApp (EVar "exprSexp") (EVar "e")))))

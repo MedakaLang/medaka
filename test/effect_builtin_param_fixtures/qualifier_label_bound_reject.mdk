@@ -1,0 +1,23 @@
+-- A labelled bound is still a bound: a path outside it, a path that climbs
+-- out of it, and a string of no known authority are refused.
+data H (p : Authority FileRead) = H (String @p)
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H ".//a/x"
+
+narrower : List (String @FileRead "a/b/*")
+narrower = [un h]
+
+outside : String @FileRead "a/*"
+outside = "b/x"
+
+climbs : String @FileRead "a/*"
+climbs = "a/../x"
+
+keep : String -> String @FileRead "a/*"
+keep s = s
+
+main = println (keep "x")

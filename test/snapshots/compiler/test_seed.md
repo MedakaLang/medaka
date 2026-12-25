@@ -66,10 +66,10 @@ armAbortReport engines = match !testSeedRef
 -- unescaped.
 abortEnvelopeTemplate : Unit -> String
 abortEnvelopeTemplate _ =
-  let diag = mkDiag SevError EPanic "\u{02}" None
+  let diag = mkDiag SevError EPanic "MESSAGE" None
   cjAllToJsonWith (abortEnvelopeFields ()) [(!currentEvalFile, "", [diag])]
     |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
-    |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
+    |> replaceAll "\"message\":\"MESSAGE\"" "\"message\":\"\u{02}\""
 
 -- Printed once after the summary of a run in which something failed; a green
 -- run prints nothing.
@@ -123,7 +123,7 @@ dropSeedLine out = match !testSeedRef
 (DTypeSig true "armAbortReport" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Unit")))
 (DFunDef false "armAbortReport" ((PVar "engines")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) ((GBool (EApp (EVar "hasInterpEngine") (EVar "engines")))) (EIf (EUnOp "!" (EVar "runJsonMode")) (EApp (EApp (EVar "setAbortReport") (ELit (LString ""))) (EApp (EVar "abortEnvelopeTemplate") (ELit LUnit))) (EApp (EApp (EVar "setAbortReport") (EApp (EVar "testSeedLine") (EVar "n"))) (ELit (LString ""))))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "abortEnvelopeTemplate" (TyFun (TyCon "Unit") (TyCon "String")))
-(DFunDef false "abortEnvelopeTemplate" (PWild) (EBlock (DoLet false false (PVar "diag") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "None"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EApp (EVar "abortEnvelopeFields") (ELit LUnit))) (EListLit (ETuple (EUnOp "!" (EVar "currentEvalFile")) (ELit (LString "")) (EListLit (EVar "diag"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))))
+(DFunDef false "abortEnvelopeTemplate" (PWild) (EBlock (DoLet false false (PVar "diag") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "MESSAGE"))) (EVar "None"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EApp (EVar "abortEnvelopeFields") (ELit LUnit))) (EListLit (ETuple (EUnOp "!" (EVar "currentEvalFile")) (ELit (LString "")) (EListLit (EVar "diag"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"MESSAGE\""))) (ELit (LString "\"message\":\"\u{02}\"")))))))
 (DTypeSig true "printTestSeedLine" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printTestSeedLine" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "putStrLn") (EApp (EVar "testSeedLine") (EVar "n")))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "seedHintUnless" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -152,7 +152,7 @@ dropSeedLine out = match !testSeedRef
 (DTypeSig true "armAbortReport" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Unit")))
 (DFunDef false "armAbortReport" ((PVar "engines")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) ((GBool (EApp (EVar "hasInterpEngine") (EVar "engines")))) (EIf (EUnOp "!" (EVar "runJsonMode")) (EApp (EApp (EVar "setAbortReport") (ELit (LString ""))) (EApp (EVar "abortEnvelopeTemplate") (ELit LUnit))) (EApp (EApp (EVar "setAbortReport") (EApp (EVar "testSeedLine") (EVar "n"))) (ELit (LString ""))))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "abortEnvelopeTemplate" (TyFun (TyCon "Unit") (TyCon "String")))
-(DFunDef false "abortEnvelopeTemplate" (PWild) (EBlock (DoLet false false (PVar "diag") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "None"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EApp (EVar "abortEnvelopeFields") (ELit LUnit))) (EListLit (ETuple (EUnOp "!" (EVar "currentEvalFile")) (ELit (LString "")) (EListLit (EVar "diag"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))))
+(DFunDef false "abortEnvelopeTemplate" (PWild) (EBlock (DoLet false false (PVar "diag") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "MESSAGE"))) (EVar "None"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EApp (EVar "abortEnvelopeFields") (ELit LUnit))) (EListLit (ETuple (EUnOp "!" (EVar "currentEvalFile")) (ELit (LString "")) (EListLit (EVar "diag"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"MESSAGE\""))) (ELit (LString "\"message\":\"\u{02}\"")))))))
 (DTypeSig true "printTestSeedLine" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printTestSeedLine" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "putStrLn") (EApp (EVar "testSeedLine") (EVar "n")))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "seedHintUnless" (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Bool"))))

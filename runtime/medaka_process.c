@@ -85,6 +85,7 @@ static long long start_error_of(int op, int err, long long message, MdkProcess *
   tuple[0] = MDK_TUPLE_TAG; tuple[1] = box_int(op);
   tuple[2] = box_int(err); tuple[3] = message;
   tuple[4] = ticket ? mdk_some((long long)ticket) : mdk_none();
+  mdk_gc_wb(tuple);
   return mdk_err((long long)tuple);
 }
 static long long start_error(MdkProcessError error, MdkProcess *ticket) {
@@ -97,19 +98,22 @@ static long long launch_result(MdkLaunchStep step, MdkProcess *p, MdkProcessErro
   long long *tuple = mdk_alloc(4 * sizeof(long long));
   tuple[0] = MDK_TUPLE_TAG; tuple[1] = box_int(kind);
   tuple[2] = kind == 1 ? mdk_some((long long)p) : mdk_none();
+  mdk_gc_wb(tuple);
   tuple[3] = kind == 2 ? mdk_some(error_tuple(error.operation, error.error, error.message)) : mdk_none();
+  mdk_gc_wb(tuple);
   return mdk_ok((long long)tuple);
 }
 static void root(MdkProcess *p) {
   p->next = process_roots;
-  if (process_roots) process_roots->previous = p;
+  mdk_gc_wb(p);
+  if (process_roots) { process_roots->previous = p; mdk_gc_wb(process_roots); }
   process_roots = p;
 }
 static void unroot(MdkProcess *p) {
-  if (p->previous) p->previous->next = p->next;
+  if (p->previous) { p->previous->next = p->next; mdk_gc_wb(p->previous); }
   else if (process_roots == p) process_roots = p->next;
   else return;
-  if (p->next) p->next->previous = p->previous;
+  if (p->next) { p->next->previous = p->previous; mdk_gc_wb(p->next); }
   p->next = p->previous = NULL;
 }
 static int close_once(int *slot) {

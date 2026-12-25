@@ -16,7 +16,8 @@
 import types.effect_domain.{Param(..)}
 import types.effect_authority.{
   AuthBinder(..), Authority(..), Authvar(..), authvarBinder, authvarId,
-  authvarName, authNorm, authIsTop, authSub, renderAuthorityWith
+  authvarName, authNorm, authIsTop, authSub, renderAuthorityWith,
+  renderQualifierWith
 }
 import types.effect_rows.{
   renderAtoms,
@@ -611,14 +612,14 @@ ppQual ctx cnt prec inner q
   | otherwise =
     wrapIf (prec > 2) "\{ppGo ctx cnt 3 inner} @\{ppQualTerm ctx cnt q}"
 
--- A qualifier's term as `@` reads it: a name or a string bare, a set or a
--- product's axes in parentheses.
+-- A qualifier's term as `@` reads it: a name or a string bare, a path or a
+-- program name under its label, a set or a product's axes in parentheses.
 ppQualTerm : Ref TypeNames -> Ref Int -> Authority -> String
 ppQualTerm ctx cnt q = match authNorm q
   AConst (PSet _) => "(" ++ ppAuthority ctx cnt q ++ ")"
   AConst (PProduct _) => "(" ++ ppAuthority ctx cnt q ++ ")"
   AProduct _ => "(" ++ ppAuthority ctx cnt q ++ ")"
-  _ => ppAuthority ctx cnt q
+  _ => renderQualifierWith (ppAuthvarName ctx cnt) q
 
 -- The authority term without a leading space, under the shared naming context.
 export

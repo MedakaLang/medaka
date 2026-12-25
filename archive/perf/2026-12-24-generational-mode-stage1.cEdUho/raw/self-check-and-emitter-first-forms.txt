@@ -1,0 +1,22 @@
+# Rounds taken on earlier forms of the branch, against base f98f33bf2, with libgc built LOG_PHT_ENTRIES=21.
+abgc base1:  61911122726,,instructions:u,21997163807,100.00,, 21997.16,msec,task-clock,21997163807,100.00,1.242,CPUs utilized  2075244 KB 17.68 s
+abgc off1:  62005391088,,instructions:u,21274574018,100.00,, 21274.57,msec,task-clock,21274574018,100.00,1.285,CPUs utilized  2083324 KB 16.55 s
+abgc gen1:  57082878632,,instructions:u,20180523681,100.00,, 20180.52,msec,task-clock,20180523681,100.00,1.071,CPUs utilized  1440288 KB 18.84 s
+abgc base2:  61903429808,,instructions:u,22418057456,100.00,, 22418.06,msec,task-clock,22418057456,100.00,1.233,CPUs utilized  2075516 KB 18.18 s
+abgc off2:  61988846899,,instructions:u,21020428011,100.00,, 21020.43,msec,task-clock,21020428011,100.00,1.239,CPUs utilized  2082708 KB 16.96 s
+abgc gen2:  57633583595,,instructions:u,20487154277,100.00,, 20487.15,msec,task-clock,20487154277,100.00,1.082,CPUs utilized  1562588 KB 18.92 s
+abgc base3:  61907543778,,instructions:u,20856287785,100.00,, 20856.29,msec,task-clock,20856287785,100.00,1.273,CPUs utilized  2074828 KB 16.37 s
+abgc off3:  62009940593,,instructions:u,21766365177,100.00,, 21766.37,msec,task-clock,21766365177,100.00,1.245,CPUs utilized  2083300 KB 17.48 s
+abgc gen3:  57159175195,,instructions:u,18492140008,100.00,, 18492.14,msec,task-clock,18492140008,100.00,1.063,CPUs utilized  1455184 KB 17.39 s
+ab(collections off) base: 50575118444,,instructions:u,16151523956,100.00,, 10334004 KB 16.82 s
+ab(collections off) new: 50809588081,,instructions:u,15499357688,100.00,, 10334812 KB 15.93 s
+emit base1:  174435298876,,instructions:u,62123506770,100.00,, 62123.51,msec,task-clock,62123506770,100.00,1.254,CPUs utilized  3831124 KB 49.50 s
+emit off1:  179651018019,,instructions:u,63574081344,100.00,, 63574.08,msec,task-clock,63574081344,100.00,1.267,CPUs utilized  4239540 KB 50.15 s
+emit gen1:  169768785550,,instructions:u,56040872400,100.00,, 56040.87,msec,task-clock,56040872400,100.00,1.103,CPUs utilized  4265896 KB 50.78 s
+emit base2:  174183080957,,instructions:u,59939993750,100.00,, 59939.99,msec,task-clock,59939993750,100.00,1.227,CPUs utilized  3834852 KB 48.83 s
+emit off2:  177424516165,,instructions:u,56733997753,100.00,, 56734.00,msec,task-clock,56733997753,100.00,1.266,CPUs utilized  4489960 KB 44.81 s
+emit gen2:  171127547641,,instructions:u,57279130006,100.00,, 57279.13,msec,task-clock,57279130006,100.00,1.122,CPUs utilized  3557244 KB 51.05 s
+emit, final tree, off3:  175478709661,,instructions:u,62592618203,100.00,, 62592.62,msec,task-clock,62592618203,100.00,1.195,CPUs utilized  4103800 KB 52.37 s
+emit, final tree, gen3:  166875832566,,instructions:u,55090987821,100.00,, 55090.99,msec,task-clock,55090987821,100.00,1.110,CPUs utilized  3359452 KB 49.63 s
+emit, final tree, off4:  175468068303,,instructions:u,63476653764,100.00,, 63476.65,msec,task-clock,63476653764,100.00,1.227,CPUs utilized  4104044 KB 51.72 s
+emit, final tree, gen4:  167309756053,,instructions:u,55549292348,100.00,, 55549.29,msec,task-clock,55549292348,100.00,1.119,CPUs utilized  3366040 KB 49.64 s

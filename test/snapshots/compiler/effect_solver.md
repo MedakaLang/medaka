@@ -1,5 +1,5 @@
 # META
-source_lines=2190
+source_lines=2213
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -12,7 +12,7 @@ import types.effect_authority.{
   renderAuthority, renderAuthorityWith, Authority(..), Authvar(..), authvarId,
   authvarLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars,
   authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
-  markAuthvarPattern
+  markAuthvarPattern, authOrder, authTop, authvarDomain
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -1405,15 +1405,35 @@ solveClass nodes idOfName widen members =
   match map (id => fst (nodeOf id nodes)) ids
     [] => ()
     rep :: rest =>
-      linkCycle rep rest
-      let all = flatMap (id => snd (nodeOf id nodes)) ids
-      let kept =
-        filter
-          (q => not (isVar (authvarId rep) q))
-          (joinMembers (authJoinAll all))
-      match kept
-        [] => ()
-        _ => linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+      if mixedOrders rep rest then
+        topEach (rep :: rest)
+      else
+        linkCycle rep rest
+        let all = flatMap (id => snd (nodeOf id nodes)) ids
+        let kept =
+          filter
+            (q => not (isVar (authvarId rep) q))
+            (joinMembers (authJoinAll all))
+        match kept
+          [] => ()
+          _ => linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+
+-- Variables bounded by each other are one variable: the others link to [rep].  Each
+-- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
+-- when any is, since its solution is then the least pattern above the lower bounds
+-- (`linkAuthvar`).
+-- Variables of different orders are never one authority (EFFECTS-SEMANTICS
+-- §4.1), so a class that holds two orders has no solution in which each
+-- variable stands for the others.  Every member takes its own domain's top,
+-- which each lower bound lies within; an upper bound that is narrower then
+-- fails where it is checked.
+mixedOrders : Ref Authvar -> List (Ref Authvar) -> Bool
+mixedOrders rep others =
+  anyList (cell => authOrder (AVar cell) /= authOrder (AVar rep)) others
+
+topEach : List (Ref Authvar) -> Unit
+topEach cells =
+  each (cell => linkAuthvar cell (authTop (authvarDomain cell))) cells
 
 -- Variables bounded by each other are one variable: the others link to [rep].  Each
 -- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
@@ -1421,11 +1441,14 @@ solveClass nodes idOfName widen members =
 -- (`linkAuthvar`).
 linkCycle : Ref Authvar -> List (Ref Authvar) -> Unit
 linkCycle rep others =
-  let oldest =
-    fold (acc cell => min acc (authvarLevel cell)) (authvarLevel rep) others
-  retainAuthAt M.empty oldest rep
-  if anyList authvarIsPattern (rep :: others) then markAuthvarPattern rep
-  each (cell => linkAuthvar cell (AVar rep)) others
+  if mixedOrders rep others then
+    topEach (rep :: others)
+  else
+    let oldest =
+      fold (acc cell => min acc (authvarLevel cell)) (authvarLevel rep) others
+    retainAuthAt M.empty oldest rep
+    if anyList authvarIsPattern (rep :: others) then markAuthvarPattern rep
+    each (cell => linkAuthvar cell (AVar rep)) others
 
 -- Link the variables of [owned] that the unjoined bounds of [wanteds] make equal, and
 -- solve none.
@@ -2196,7 +2219,7 @@ relationProven escape rel =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthority" false) (mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthority" false) (mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false) (mem "authOrder" false) (mem "authTop" false) (mem "authvarDomain" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "atomsUnion" false) (mem "atomsDiff" false) (mem "atomKey" false) (mem "atomAuth" false) (mem "findAtom" false) (mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false) (mem "rowFlat" false) (mem "rowFlatMembers" false) (mem "rowHasSummary" false) (mem "linkRow" false) (mem "solveSummaryCell" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "anyList" false) (mem "allList" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -2374,9 +2397,13 @@ relationProven escape rel =
 (DTypeSig false "dependencies" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "dependencies" ((PVar "owned") (PVar "nodes") (PVar "ls")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "q")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "cell")) (EIf (EBinOp "&&" (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "nodes")) (EApp (EVar "owned") (EVar "cell"))) (EListLit (EApp (EVar "authvarId") (EVar "cell"))) (EListLit)))) (EApp (EVar "authVars") (EVar "q"))))) (EVar "ls")))
 (DTypeSig false "solveClass" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PVar "members")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "members"))) (DoExpr (EMatch (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "rep") (PVar "rest")) () (EBlock (DoExpr (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "rest"))) (DoLet false false (PVar "all") (EApp (EApp (EVar "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "rep"))) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EVar "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EApp (EVar "authvarLevel") (EVar "rep"))) (EApp (EVar "authJoinAll") (EVar "kept")))))))))))))
+(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PVar "members")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "members"))) (DoExpr (EMatch (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "rep") (PVar "rest")) () (EIf (EApp (EApp (EVar "mixedOrders") (EVar "rep")) (EVar "rest")) (EApp (EVar "topEach") (EBinOp "::" (EVar "rep") (EVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "rest"))) (DoLet false false (PVar "all") (EApp (EApp (EVar "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "rep"))) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EVar "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EApp (EVar "authvarLevel") (EVar "rep"))) (EApp (EVar "authJoinAll") (EVar "kept"))))))))))))))
+(DTypeSig false "mixedOrders" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Bool"))))
+(DFunDef false "mixedOrders" ((PVar "rep") (PVar "others")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "/=" (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "cell"))) (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "rep")))))) (EVar "others")))
+(DTypeSig false "topEach" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit")))
+(DFunDef false "topEach" ((PVar "cells")) (EApp (EApp (EVar "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell")))))) (EVar "cells")))
 (DTypeSig false "linkCycle" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit"))))
-(DFunDef false "linkCycle" ((PVar "rep") (PVar "others")) (EBlock (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "cell")) (EApp (EApp (EVar "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "others"))) (DoExpr (EApp (EApp (EApp (EVar "retainAuthAt") (EVar "M.empty")) (EVar "oldest")) (EVar "rep"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "authvarIsPattern")) (EBinOp "::" (EVar "rep") (EVar "others"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))) (EVar "others")))))
+(DFunDef false "linkCycle" ((PVar "rep") (PVar "others")) (EIf (EApp (EApp (EVar "mixedOrders") (EVar "rep")) (EVar "others")) (EApp (EVar "topEach") (EBinOp "::" (EVar "rep") (EVar "others"))) (EBlock (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "cell")) (EApp (EApp (EVar "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "others"))) (DoExpr (EApp (EApp (EApp (EVar "retainAuthAt") (EVar "M.empty")) (EVar "oldest")) (EVar "rep"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "authvarIsPattern")) (EBinOp "::" (EVar "rep") (EVar "others"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))) (EVar "others"))))))
 (DTypeSig false "linkCycles" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
 (DFunDef false "linkCycles" ((PVar "owned") (PVar "wanteds")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "lower")) (EMatch (EVar "lower") (arm (PCon "AVar" (PVar "other")) ((GBool (EApp (EVar "owned") (EVar "other")))) (EApp (EApp (EApp (EVar "insertBound") (EVar "cell")) (EVar "other")) (EVar "m"))) (arm PWild () (EVar "m"))))) (EVar "acc")) (EApp (EVar "joinMembers") (EFieldAccess (EVar "w") "awLower")))) (arm PWild () (EVar "acc"))))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") (PVar "node")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EVar "map") (ELam ((PVar "lower")) (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "lower"))))) (EApp (EVar "snd") (EVar "node")))) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "names")) (EMatch (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EApp (EApp (EVar "idOfVertex") (EVar "idOfName")) (EVar "n"))) (EVar "cells"))))) (EVar "names")) (arm (PCons (PVar "rep") (PVar "others")) ((GBool (EApp (EVar "isNonEmptyL") (EVar "others")))) (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "others"))) (arm PWild () (ELit LUnit))))) (EApp (EApp (EVar "tarjanSCCs") (EApp (EVar "M.keys") (EVar "edges"))) (EVar "edges"))))))
 (DTypeSig false "insertBound" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))))
@@ -2474,7 +2501,7 @@ relationProven escape rel =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthority" false) (mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "renderAuthority" false) (mem "renderAuthorityWith" false) (mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authBeyond" false) (mem "authNorm" false) (mem "authNormVars" false) (mem "authSub" false) (mem "authSubN" false) (mem "authVars" false) (mem "authJoinAll" false) (mem "linkAuthvar" false) (mem "authIsTop" false) (mem "authSplit" false) (mem "authvarIsPattern" false) (mem "markAuthvarPattern" false) (mem "authOrder" false) (mem "authTop" false) (mem "authvarDomain" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "atomsUnion" false) (mem "atomsDiff" false) (mem "atomKey" false) (mem "atomAuth" false) (mem "findAtom" false) (mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false) (mem "rowFlat" false) (mem "rowFlatMembers" false) (mem "rowHasSummary" false) (mem "linkRow" false) (mem "solveSummaryCell" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "anyList" false) (mem "allList" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -2652,9 +2679,13 @@ relationProven escape rel =
 (DTypeSig false "dependencies" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "dependencies" ((PVar "owned") (PVar "nodes") (PVar "ls")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "q")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "cell")) (EIf (EBinOp "&&" (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "nodes")) (EApp (EVar "owned") (EVar "cell"))) (EListLit (EApp (EVar "authvarId") (EVar "cell"))) (EListLit)))) (EApp (EVar "authVars") (EVar "q"))))) (EVar "ls")))
 (DTypeSig false "solveClass" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PVar "members")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EMethodRef "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "members"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "rep") (PVar "rest")) () (EBlock (DoExpr (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "rest"))) (DoLet false false (PVar "all") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "rep"))) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EDictApp "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EApp (EVar "authvarLevel") (EVar "rep"))) (EApp (EVar "authJoinAll") (EVar "kept")))))))))))))
+(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PVar "members")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EMethodRef "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "members"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "rep") (PVar "rest")) () (EIf (EApp (EApp (EVar "mixedOrders") (EVar "rep")) (EVar "rest")) (EApp (EVar "topEach") (EBinOp "::" (EVar "rep") (EVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "rest"))) (DoLet false false (PVar "all") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "rep"))) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EDictApp "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EApp (EVar "authvarLevel") (EVar "rep"))) (EApp (EVar "authJoinAll") (EVar "kept"))))))))))))))
+(DTypeSig false "mixedOrders" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Bool"))))
+(DFunDef false "mixedOrders" ((PVar "rep") (PVar "others")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EBinOp "/=" (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "cell"))) (EApp (EVar "authOrder") (EApp (EVar "AVar") (EVar "rep")))))) (EVar "others")))
+(DTypeSig false "topEach" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit")))
+(DFunDef false "topEach" ((PVar "cells")) (EApp (EApp (EDictApp "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell")))))) (EVar "cells")))
 (DTypeSig false "linkCycle" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit"))))
-(DFunDef false "linkCycle" ((PVar "rep") (PVar "others")) (EBlock (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "cell")) (EApp (EApp (EMethodRef "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "others"))) (DoExpr (EApp (EApp (EApp (EVar "retainAuthAt") (EVar "M.empty")) (EVar "oldest")) (EVar "rep"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "authvarIsPattern")) (EBinOp "::" (EVar "rep") (EVar "others"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))) (EVar "others")))))
+(DFunDef false "linkCycle" ((PVar "rep") (PVar "others")) (EIf (EApp (EApp (EVar "mixedOrders") (EVar "rep")) (EVar "others")) (EApp (EVar "topEach") (EBinOp "::" (EVar "rep") (EVar "others"))) (EBlock (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "cell")) (EApp (EApp (EMethodRef "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "others"))) (DoExpr (EApp (EApp (EApp (EVar "retainAuthAt") (EVar "M.empty")) (EVar "oldest")) (EVar "rep"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "authvarIsPattern")) (EBinOp "::" (EVar "rep") (EVar "others"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))) (EVar "others"))))))
 (DTypeSig false "linkCycles" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
 (DFunDef false "linkCycles" ((PVar "owned") (PVar "wanteds")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "lower")) (EMatch (EVar "lower") (arm (PCon "AVar" (PVar "other")) ((GBool (EApp (EVar "owned") (EVar "other")))) (EApp (EApp (EApp (EVar "insertBound") (EVar "cell")) (EVar "other")) (EVar "m"))) (arm PWild () (EVar "m"))))) (EVar "acc")) (EApp (EVar "joinMembers") (EFieldAccess (EVar "w") "awLower")))) (arm PWild () (EVar "acc"))))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") (PVar "node")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lower")) (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "lower"))))) (EApp (EVar "snd") (EVar "node")))) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "names")) (EMatch (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EApp (EApp (EVar "idOfVertex") (EVar "idOfName")) (EVar "n"))) (EVar "cells"))))) (EVar "names")) (arm (PCons (PVar "rep") (PVar "others")) ((GBool (EApp (EVar "isNonEmptyL") (EVar "others")))) (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "others"))) (arm PWild () (ELit LUnit))))) (EApp (EApp (EVar "tarjanSCCs") (EApp (EVar "M.keys") (EVar "edges"))) (EVar "edges"))))))
 (DTypeSig false "insertBound" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))))

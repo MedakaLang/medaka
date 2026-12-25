@@ -183,6 +183,16 @@ void mdk_signal_test_grace(long long ms);
 #endif
 
 void *mdk_alloc(long long n);
+/* The collector's write barrier: call after storing a pointer into a cell that
+ * the storing function did not hold since it allocated it (a cell read from
+ * another cell, or passed in).  `cell` is any address inside it.  Generated
+ * code calls the second, with the cell's start and the word it stored. */
+void mdk_gc_wb(void *cell);
+void mdk_gc_wb_val(void *base, long long value);
+void mdk_gc_barriers_emitted(void);
+void mdk_gc_generational_off(void);
+/* Set by a client that registers a 16-byte displacement with the collector. */
+extern int mdk_gc_displacement_16;
 long long mdk_none(void);
 long long mdk_some(long long value);
 long long mdk_ok(long long value);

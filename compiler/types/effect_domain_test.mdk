@@ -4,7 +4,7 @@ import list.{drop as listDrop}
 import types.effect_domain.{
   Param(..), djoin, drender, dsub, extendParam, appendParam, dantichain,
   setCardCap, writtenSetProblem, dsubAny, productPrimaryLift, PathRefusal(..),
-  pathRefusal
+  pathRefusal, retagParam, isSubTop
 }
 import types.effect_rows.{atomBuiltin, atomsDiff, atomsUnion, renderAtoms}
 import types.effect_authority.{Authority(..), authSub, authJoinAll}
@@ -469,3 +469,20 @@ test "a join keeps a name and a path of one spelling apart" = expectAll [
   expectEqual "" (drender (djoin (program "git") (program "./git"))),
   expectEqual "" (drender (djoin (program "git/x") (program "gitk"))),
 ]
+
+-- [text] read at a program label.
+atProgram : String -> Param
+atProgram text = retagParam (PProgram None) (PPrefix (Some text))
+
+test "a text element at a program label: as written, or the whole label for a pattern with no slash" = expectAll
+  [
+    expectTrue (dsub (atProgram "git") (program "git")),
+    expectTrue (dsub (program "git") (atProgram "git")),
+    expectTrue (dsub (atProgram "bin/*") (program "bin/*")),
+    expectTrue (dsub (program "bin/x") (atProgram "bin/*")),
+    expectTrue (isSubTop (atProgram "usr*")),
+    expectFalse (dsub (atProgram "usr*") (program "usr*")),
+    expectTrue (dsub (program "./x") (atProgram "*")),
+    expectFalse (isSubTop (retagParam (PPath None) (PPrefix (Some "usr*")))),
+    expectFalse (isSubTop (retagParam (PPrefix None) (PPrefix (Some "usr*")))),
+  ]

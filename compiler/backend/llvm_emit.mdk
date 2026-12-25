@@ -13882,6 +13882,24 @@ emitRefAlloc e env [x] =
   emitCtorAlloc e "$ref" [xw]
 emitRefAlloc e _env _ = gapE e "Ref expects exactly 1 argument"
 
+-- The collector's write barrier (runtime/medaka_rt.c, `mdk_gc_generational`),
+-- written after a store of `word` into a cell this function did not allocate:
+-- the cell at `cell` came out of another cell or was passed in, so a collection
+-- may have marked it, and a partial collection traces a marked cell again only
+-- when told the cell changed. `setRef` and `arraySetUnsafe` are the two such
+-- stores. A function that fills a cell it allocated itself (a constructor, an
+-- array builder, a tail-construction hole, the closures of a recursive group)
+-- writes no barrier, however many allocations lie between: it holds the cell
+-- all the while, and the collector takes every cell a stack holds as changed.
+--
+-- One call and no test: the runtime's function looks at the word's tag and at
+-- the mode, and is inlined when the program is linked. A test written here
+-- would put a branch on a stored word into the IR of functions whose source
+-- has none (pds/test/constant_time_signing.sh counts them).
+emitStoreBarrier : Emit -> String -> String -> Unit
+emitStoreBarrier e cell word =
+  emit e (rtLine e "" "void" "mdk_gc_wb_val" [("ptr", cell), ("i64", word)])
+
 emitSetRef : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
 emitSetRef e env [r, x] =
   let (rw, _) = emitExpr e env r
@@ -13891,6 +13909,7 @@ emitSetRef e env [r, x] =
   let fp = freshReg e
   emit e "  \{fp} = getelementptr i8, ptr \{p}, i64 8"
   emit e "  store i64 \{xw}, ptr \{fp}"
+  emitStoreBarrier e p xw
   ("1", LTInt)
 emitSetRef e _env _ = gapE e "setRef expects exactly 2 arguments"
 
@@ -14025,6 +14044,7 @@ storeFieldDyn e ptrWord idxRaw val =
   let fp = freshReg e
   emit e "  \{fp} = getelementptr i8, ptr \{p}, i64 \{off}"
   emit e "  store i64 \{val}, ptr \{fp}"
+  emitStoreBarrier e p val
   ()
 
 -- CRangeArray lo hi incl: compute count, alloc, fill with alloca-counter loop.
@@ -15337,6 +15357,9 @@ emitProgramMain e plan groups mainRhs =
   emit
     e
     (rtLine e "" "void" "mdk_set_args" [("i32", "%argc"), ("ptr", "%argv")])
+  -- Every unit of the program came from an emitter that writes the collector's
+  -- write barrier; the runtime arms its generational mode only on this call.
+  emit e (rtLine e "" "void" "mdk_gc_barriers_emitted" [])
   each
     (mid =>
       emit

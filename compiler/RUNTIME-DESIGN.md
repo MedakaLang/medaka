@@ -828,6 +828,60 @@ wall time quantified, not vibes; (c) the knob/atomic ladder above has been swept
 and logged in `compiler/PERF-RESULTS.md`. Until then, a custom GC is a solution
 ahead of its evidence.
 
+### 9.1 Generational mode (opt-in)
+
+`MEDAKA_GC_GENERATIONAL=1` runs Boehm in its generational mode with manual dirty
+bits: a partial collection traces the roots and the marked cells of the pages
+recorded dirty since the last collection, and keeps every other mark until the
+next full collection. The collector stays conservative and non-moving, so the
+emitter still carries no stack maps and the C externs no rooting. What the mode
+adds is a write barrier. The contract is in one place, the comment on
+`mdk_gc_generational` in `runtime/medaka_rt.c`; in short:
+
+- a cell is unmarked when it is handed out (the runtime empties its free lists
+  when marking starts);
+- a store into a cell the storing function did not allocate (a cell read out of
+  another cell, or passed in) is followed by a barrier call before the next
+  allocation. Generated code has two such stores, `setRef` and
+  `arraySetUnsafe`, and writes one call after each (`emitStoreBarrier`,
+  `compiler/backend/llvm_emit.mdk`). The call is `mdk_gc_wb_val`, which is
+  inlined at the link and tests the stored word's tag bit first, so a store of
+  an immediate reads no memory. The emitter writes no test of its own: that
+  would be a branch on a stored word in the IR of functions whose source has
+  none, which `pds/test/constant_time_signing.sh` counts in the signing
+  closure. The runtime's C helpers call `mdk_gc_wb` at their own stores;
+- a function that fills a cell it allocated and still holds writes no barrier,
+  however many allocations lie between: constructors, array builders,
+  tail-construction holes, the closures of a recursive group. That rests on
+  libgc, which in a threaded build records dirty every cell a stack or a
+  register points into when a collection runs (`GC_mark_and_push_stack`), for
+  exactly this pattern in its own clients.
+
+With the mode off a barrier is a test of the stored word, a load and a branch.
+The mode's own code, its check included, is compiled into the runtime only
+against the vendored libgc's headers: a program built against an installed
+libgc does not carry it.
+
+The mode is armed only when the program itself calls
+`mdk_gc_barriers_emitted`, which the emitter writes at the head of
+`@mdk_program_main`, so a binary emitted without barriers (the seed, a builder
+older than the barrier) runs with the mode off whatever the environment says.
+`runtime/vm/` stores without the barrier: loading a bytecode object turns the
+mode off for the process, so `medaka run` and `medaka test` take the ordinary
+collector. The mode needs the vendored libgc
+(`runtime/bdwgc/many-under-manual-vdb.patch`) and an ELF link; elsewhere it
+stays off.
+
+`MEDAKA_GC_GEN_VERIFY=1` checks the barrier at every collection (the comment
+on `mdk_gen_verify_marks`), `MDK_GC_STRESS=N` forces collections, partial ones
+included, and `MEDAKA_GC_GEN_NOBARRIER=1` is the fault the check must find.
+`test/gc_generational_test.mdk` runs all three nightly; two of its fixtures
+build lists and arrays and are stopped by the check when linked against a
+libgc without the stack rule. A new kind of store into an existing cell, in
+generated code or in a C helper, needs its barrier and a fixture there.
+
+Measured: `archive/perf/2026-12-24-generational-mode-stage1.cEdUho/REPORT.md`.
+
 ---
 
 ## 10. FFI value-crossing ABI — see `compiler/FFI-ABI.md`

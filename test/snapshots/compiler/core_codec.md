@@ -1,5 +1,5 @@
 # META
-source_lines=1389
+source_lines=1398
 stages=DESUGAR,MARK
 # SOURCE
 -- An exact text codec for Core IR function bodies, for the bodies a per-module
@@ -441,6 +441,11 @@ wEffParam w (EPSet ss) =
 wEffParam w (EPProduct fields) =
   wInt w 4
   wList wEffField w fields
+wEffParam w (EPIn label origin s) =
+  wInt w 5
+  wStr w label
+  wOrigin w origin
+  wStr w s
 
 wEffField : Writer -> (String, EffParamTy) -> Unit
 wEffField w (name, param) =
@@ -1108,6 +1113,10 @@ rEffParam r = match rInt r
   2 => EPName (rStr r)
   3 => EPSet (rList rStr r)
   4 => EPProduct (rList rEffField r)
+  5 =>
+    let label = rStr r
+    let origin = rOrigin r
+    EPIn label origin (rStr r)
   _ => refuse r "bad EffParamTy tag" EPTop
 
 rEffField : Reader -> (String, EffParamTy)
@@ -1512,6 +1521,7 @@ rImplSym r =
 (DFunDef false "wEffParam" ((PVar "w") (PCon "EPName" (PVar "s"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "s")))))
 (DFunDef false "wEffParam" ((PVar "w") (PCon "EPSet" (PVar "ss"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 3)))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wStr")) (EVar "w")) (EVar "ss")))))
 (DFunDef false "wEffParam" ((PVar "w") (PCon "EPProduct" (PVar "fields"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 4)))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wEffField")) (EVar "w")) (EVar "fields")))))
+(DFunDef false "wEffParam" ((PVar "w") (PCon "EPIn" (PVar "label") (PVar "origin") (PVar "s"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 5)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "label"))) (DoExpr (EApp (EApp (EVar "wOrigin") (EVar "w")) (EVar "origin"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "s")))))
 (DTypeSig false "wEffField" (TyFun (TyCon "Writer") (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyCon "Unit"))))
 (DFunDef false "wEffField" ((PVar "w") (PTuple (PVar "name") (PVar "param"))) (EBlock (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "wEffParam") (EVar "w")) (EVar "param")))))
 (DTypeSig false "wExpr" (TyFun (TyCon "Writer") (TyFun (TyCon "CExpr") (TyCon "Unit"))))
@@ -1650,7 +1660,7 @@ rImplSym r =
 (DTypeSig false "rEffAtom" (TyFun (TyCon "Reader") (TyCon "EffAtomTy")))
 (DFunDef false "rEffAtom" ((PVar "r")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoLet false false (PVar "param") (EApp (EVar "rEffParam") (EVar "r"))) (DoLet false false (PVar "loc") (EApp (EApp (EVar "rOpt") (EVar "rLoc")) (EVar "r"))) (DoLet false false (PVar "isPattern") (EApp (EVar "rBool") (EVar "r"))) (DoExpr (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "label")) (fa "eatOrigin" (EVar "origin")) (fa "eatParam" (EVar "param")) (fa "eatLoc" (EVar "loc")) (fa "eatPattern" (EVar "isPattern")))))))
 (DTypeSig false "rEffParam" (TyFun (TyCon "Reader") (TyCon "EffParamTy")))
-(DFunDef false "rEffParam" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "EPTop")) (arm (PLit (LInt 1)) () (EApp (EVar "EPLit") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 2)) () (EApp (EVar "EPName") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "EPSet") (EApp (EApp (EVar "rList") (EVar "rStr")) (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "EPProduct") (EApp (EApp (EVar "rList") (EVar "rEffField")) (EVar "r")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad EffParamTy tag"))) (EVar "EPTop")))))
+(DFunDef false "rEffParam" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "EPTop")) (arm (PLit (LInt 1)) () (EApp (EVar "EPLit") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 2)) () (EApp (EVar "EPName") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "EPSet") (EApp (EApp (EVar "rList") (EVar "rStr")) (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "EPProduct") (EApp (EApp (EVar "rList") (EVar "rEffField")) (EVar "r")))) (arm (PLit (LInt 5)) () (EBlock (DoLet false false (PVar "label") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "EPIn") (EVar "label")) (EVar "origin")) (EApp (EVar "rStr") (EVar "r")))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad EffParamTy tag"))) (EVar "EPTop")))))
 (DTypeSig false "rEffField" (TyFun (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))
 (DFunDef false "rEffField" ((PVar "r")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "param") (EApp (EVar "rEffParam") (EVar "r"))) (DoExpr (ETuple (EVar "name") (EVar "param")))))
 (DTypeSig false "rExpr" (TyFun (TyCon "Reader") (TyCon "CExpr")))
@@ -1808,6 +1818,7 @@ rImplSym r =
 (DFunDef false "wEffParam" ((PVar "w") (PCon "EPName" (PVar "s"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "s")))))
 (DFunDef false "wEffParam" ((PVar "w") (PCon "EPSet" (PVar "ss"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 3)))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wStr")) (EVar "w")) (EVar "ss")))))
 (DFunDef false "wEffParam" ((PVar "w") (PCon "EPProduct" (PVar "fields"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 4)))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wEffField")) (EVar "w")) (EVar "fields")))))
+(DFunDef false "wEffParam" ((PVar "w") (PCon "EPIn" (PVar "label") (PVar "origin") (PVar "s"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 5)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "label"))) (DoExpr (EApp (EApp (EVar "wOrigin") (EVar "w")) (EVar "origin"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "s")))))
 (DTypeSig false "wEffField" (TyFun (TyCon "Writer") (TyFun (TyTuple (TyCon "String") (TyCon "EffParamTy")) (TyCon "Unit"))))
 (DFunDef false "wEffField" ((PVar "w") (PTuple (PVar "name") (PVar "param"))) (EBlock (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "wEffParam") (EVar "w")) (EVar "param")))))
 (DTypeSig false "wExpr" (TyFun (TyCon "Writer") (TyFun (TyCon "CExpr") (TyCon "Unit"))))
@@ -1946,7 +1957,7 @@ rImplSym r =
 (DTypeSig false "rEffAtom" (TyFun (TyCon "Reader") (TyCon "EffAtomTy")))
 (DFunDef false "rEffAtom" ((PVar "r")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoLet false false (PVar "param") (EApp (EVar "rEffParam") (EVar "r"))) (DoLet false false (PVar "loc") (EApp (EApp (EVar "rOpt") (EVar "rLoc")) (EVar "r"))) (DoLet false false (PVar "isPattern") (EApp (EVar "rBool") (EVar "r"))) (DoExpr (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "label")) (fa "eatOrigin" (EVar "origin")) (fa "eatParam" (EVar "param")) (fa "eatLoc" (EVar "loc")) (fa "eatPattern" (EVar "isPattern")))))))
 (DTypeSig false "rEffParam" (TyFun (TyCon "Reader") (TyCon "EffParamTy")))
-(DFunDef false "rEffParam" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "EPTop")) (arm (PLit (LInt 1)) () (EApp (EVar "EPLit") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 2)) () (EApp (EVar "EPName") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "EPSet") (EApp (EApp (EVar "rList") (EVar "rStr")) (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "EPProduct") (EApp (EApp (EVar "rList") (EVar "rEffField")) (EVar "r")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad EffParamTy tag"))) (EVar "EPTop")))))
+(DFunDef false "rEffParam" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "EPTop")) (arm (PLit (LInt 1)) () (EApp (EVar "EPLit") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 2)) () (EApp (EVar "EPName") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "EPSet") (EApp (EApp (EVar "rList") (EVar "rStr")) (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "EPProduct") (EApp (EApp (EVar "rList") (EVar "rEffField")) (EVar "r")))) (arm (PLit (LInt 5)) () (EBlock (DoLet false false (PVar "label") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "EPIn") (EVar "label")) (EVar "origin")) (EApp (EVar "rStr") (EVar "r")))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad EffParamTy tag"))) (EVar "EPTop")))))
 (DTypeSig false "rEffField" (TyFun (TyCon "Reader") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))
 (DFunDef false "rEffField" ((PVar "r")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "param") (EApp (EVar "rEffParam") (EVar "r"))) (DoExpr (ETuple (EVar "name") (EVar "param")))))
 (DTypeSig false "rExpr" (TyFun (TyCon "Reader") (TyCon "CExpr")))

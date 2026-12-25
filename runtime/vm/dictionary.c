@@ -6,12 +6,15 @@
 #include <string.h>
 
 extern void *mdk_alloc(long long);
+/* runtime/medaka_rt.c: read by the generational mode's check of the marks. */
+extern int mdk_gc_displacement_16;
 
 static const char dictionary_identity = 0;
 static pthread_once_t displacement_once = PTHREAD_ONCE_INIT;
 
 static void register_displacement(void) {
   GC_register_displacement(2 * sizeof(mdk_vm_word));
+  mdk_gc_displacement_16 = 1;
 }
 
 static size_t prepared_bucket(const mdk_vm_program *p, mdk_vm_word value) {

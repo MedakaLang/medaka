@@ -424,24 +424,25 @@ test "writeFile cannot be declared with an empty effect row" = expectCheckReject
     "foreign declaration `writeFile` does not name the `FFI` effect in its result row",
   ]
 
-test "a program's own readFile is a foreign declaration, exported or bare" = expectAll [
-  expectCheckRejectLine (fixture "ffi_catalog_export_reject.mdk") [
-    "ffi_catalog_export_reject.mdk:4:",
-    "foreign declaration `readFile` does not name the `FFI` effect",
-  ],
-  expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
-    "ffi_catalog_bound_reject.mdk:3:",
-    "foreign declaration `readFile` does not name the `FFI` effect",
-  ],
-  expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
-    "ffi_catalog_bound_reject.mdk:5:",
-    "foreign declaration `rename` does not name the `FFI` effect",
-  ],
-  expectCheckRejectLine (fixture "ffi_catalog_bound_wider_reject.mdk") [
-    "ffi_catalog_bound_wider_reject.mdk:3:",
-    "foreign declaration `readFile` does not name the `FFI` effect",
-  ],
-]
+test "a program's own readFile is a foreign declaration, exported or bare" = expectAll
+  [
+    expectCheckRejectLine (fixture "ffi_catalog_export_reject.mdk") [
+      "ffi_catalog_export_reject.mdk:4:",
+      "foreign declaration `readFile` does not name the `FFI` effect",
+    ],
+    expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
+      "ffi_catalog_bound_reject.mdk:3:",
+      "foreign declaration `readFile` does not name the `FFI` effect",
+    ],
+    expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
+      "ffi_catalog_bound_reject.mdk:5:",
+      "foreign declaration `rename` does not name the `FFI` effect",
+    ],
+    expectCheckRejectLine (fixture "ffi_catalog_bound_wider_reject.mdk") [
+      "ffi_catalog_bound_wider_reject.mdk:3:",
+      "foreign declaration `readFile` does not name the `FFI` effect",
+    ],
+  ]
 
 test "a program calls the prelude's writeFile within its row" =
   expectCheckAccept (fixture "ffi_catalog_honest_accept.mdk")
@@ -994,6 +995,162 @@ test "an authority has the order of its label, and is none at a label of another
       ],
     ),
     ("one order", expectCheckAccept (fixture "authority_order_accept.mdk")),
+  ]
+
+test "a qualifier's literal is text, and a label reads it in its own domain" = expectEach
+  [
+    (
+      "labelled bounds hold paths and program names",
+      expectCheckAccept (fixture "qualifier_label_accept.mdk"),
+    ),
+    (
+      "a type renders a path and a program name under their labels",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "qualifier_label_accept.mdk"]
+        0
+        ""
+        [
+          "held : List (String @FileRead \"a/*\")",
+          "inferred : Bool -> String @(FileRead \"a/*\" | FileRead \"b/*\")",
+          "written : String @FileRead \"a/*\"",
+          "tool : String @Exec \"git\"",
+          "stored : String @\"a/*\"",
+        ],
+    ),
+    (
+      "a path under a constructor at a text bound",
+      expectCheckRejectLine (fixture "qualifier_text_bound_path_reject.mdk") [
+        "qualifier_text_bound_path_reject.mdk:18:",
+        "`xs` reaches \"a/*\", which compares paths, where its declared bound \"a/*\" compares text",
+        "`@FileRead \"a/*\"`",
+      ],
+    ),
+    (
+      "a path through an unsigned binding at a text bound",
+      expectCheckRejectLine (fixture "qualifier_text_bound_solved_reject.mdk") [
+        "qualifier_text_bound_solved_reject.mdk:14:",
+        "`leak` reaches the whole domain where its declared bound admits only \"a/*\"",
+      ],
+    ),
+    (
+      "one cell at a text index and a path index",
+      expectCheckRejectLine (fixture "qualifier_order_ref_reject.mdk") [
+        "qualifier_order_ref_reject.mdk:32:",
+        "authority index mismatch: \"a/*\" vs the whole domain",
+      ],
+    ),
+    (
+      "one cell at a path index and a program index",
+      expectCheckRejectLine (fixture "qualifier_order_exec_ref_reject.mdk") [
+        "qualifier_order_exec_ref_reject.mdk:25:",
+        "authority index mismatch: \"true\" vs the whole domain",
+      ],
+    ),
+    (
+      "a path reaching a text index through unsigned functions is the whole label",
+      expectCheckRejectLine (fixture "qualifier_order_unsigned_whole.mdk") [
+        "qualifier_order_unsigned_whole.mdk:27:",
+        "performs <Store> where only <Stdout, Store \"a/*\"> is allowed",
+      ],
+    ),
+    (
+      "a text authority at a path index is read as a path",
+      expectCheckAccept (fixture "qualifier_text_into_path_accept.mdk"),
+    ),
+    (
+      "one cell at a text index and, through a local function, a path index",
+      expectCheckRejectLine (fixture "qualifier_order_local_view_reject.mdk") [
+        "qualifier_order_local_view_reject.mdk:35:",
+        "performs <Store> where only <Stdout, Store \"a/*\"> is allowed",
+      ],
+    ),
+    (
+      "a text variable at a path index fits its own type and a written bound",
+      expectCheckAccept (fixture "qualifier_text_variable_into_path.mdk"),
+    ),
+    (
+      "a text variable at a path index is the whole domain",
+      expectCheckRejectLine (fixture
+        "qualifier_text_variable_into_path_reject.mdk") [
+        "qualifier_text_variable_into_path_reject.mdk:15:",
+        "authority index mismatch: \"a/*\" vs the whole domain",
+      ],
+    ),
+    (
+      "an annotation states a text-indexed value's bound at a path label",
+      expectCheckAccept (fixture "qualifier_text_annotation_into_path.mdk"),
+    ),
+    (
+      "an annotation the value is not within",
+      expectCheckRejectLine (fixture
+        "qualifier_text_annotation_into_path_reject.mdk") [
+        "qualifier_text_annotation_into_path_reject.mdk:16:",
+        "reaches \"a/x\" where its declared bound admits only \"b/x\"",
+      ],
+    ),
+    (
+      "a text qualifier at an Exec label: exact, under a directory, labelled",
+      expectCheckAccept (fixture "qualifier_text_pattern_at_exec.mdk"),
+    ),
+    (
+      "a text pattern with no slash is the whole Exec label",
+      expectCheckRejectLine (fixture
+        "qualifier_text_pattern_at_exec_reject.mdk") [
+        "qualifier_text_pattern_at_exec_reject.mdk:10:",
+        "performs <Exec> where only <Exec \"usr*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "a program-name pattern holds no path",
+      expectCheckRejectLine (fixture
+        "qualifier_program_pattern_holds_no_path_reject.mdk") [
+        "qualifier_program_pattern_holds_no_path_reject.mdk:3:",
+        "reaches \"usr/x\" where its declared bound admits only \"usr*\"",
+      ],
+    ),
+    (
+      "two written bounds of different orders in an invariant slot",
+      expectCheckRejectLine (fixture
+        "qualifier_order_written_invariant_reject.mdk") [
+        "qualifier_order_written_invariant_reject.mdk:4:",
+        "authority index mismatch: \"a/*\" compares program names and \"a/*\" compares paths",
+      ],
+    ),
+    (
+      "an unlabelled literal beside a labelled one",
+      expectCheckRejectLine (fixture
+        "qualifier_label_unlabelled_beside_reject.mdk") [
+        "qualifier_label_unlabelled_beside_reject.mdk:2:",
+        "the literal \"b/*\" has no label, so it compares text",
+        "write `FileRead \"b/*\"`",
+      ],
+    ),
+    (
+      "a labelled bound refuses what lies outside it",
+      expectCheckReject (fixture "qualifier_label_bound_reject.mdk") [
+        "`narrower` reaches \"a/*\" where its declared bound admits only \"a/b/*\"",
+        "`outside` reaches \"b/x\" where its declared bound admits only \"a/*\"",
+        "`climbs` reaches \"a/../x\" where its declared bound admits only \"a/*\"",
+        "`keep` reaches the whole domain where its declared bound admits only \"a/*\"",
+      ],
+    ),
+    (
+      "labels of two orders in one qualifier",
+      expectCheckRejectLine (fixture "qualifier_label_mixed_reject.mdk") [
+        "qualifier_label_mixed_reject.mdk:2:",
+        "invalid authority in the qualifier `@(FileRead \"a/*\" | Exec \"git\")`",
+        "`Exec` compares program names and the qualifier's other terms compare paths",
+      ],
+    ),
+    (
+      "a label that takes no parameter",
+      expectCheckRejectLine (fixture "qualifier_label_atomic_reject.mdk") [
+        "qualifier_label_atomic_reject.mdk:2:",
+        "invalid authority in the qualifier `@Stdout \"x\"`",
+        "label `Stdout` is atomic and takes no parameter",
+      ],
+    ),
   ]
 
 test "process exact authority and policy remain indexed" = expectAll [

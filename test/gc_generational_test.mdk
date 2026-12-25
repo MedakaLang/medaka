@@ -1,0 +1,210 @@
+{- | Gate for the collector's generational mode (`MEDAKA_GC_GENERATIONAL=1`).
+   A program `medaka build` wrote must print in the mode what it prints
+   without it, with the runtime's check of the write barrier on
+   (`MEDAKA_GC_GEN_VERIFY=1`) and a collection forced at every second refill
+   (`MDK_GC_STRESS=2`). The check must stop a run whose barriers are no-ops
+   (`MEDAKA_GC_GEN_NOBARRIER=1`): without that row a check that finds nothing
+   reads as a sound mode. The compiler's own `check` is run the same way.
+
+   The mode needs the vendored libgc and an ELF link. Elsewhere the runtime
+   leaves it off whatever the environment says, and the rows here have nothing
+   to grade: `offered` decides that from a run's counters, and on Linux the
+   mode must be offered.
+
+   Runs under `medaka test --native`: it spawns `medaka build` and the
+   programs it builds, which the interpreter does not bind. -}
+
+import test_process.{
+  medakaBin, underRoot, boundedVerb, boundedVerbSeconds, withScratchDir
+}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEqual, expectTextContainsAll,
+  fail, labelFail, pass
+}
+import string.{contains, split, takeWhile, trim}
+import char.{isDigit}
+import int as Int
+
+-- Programs under test/gc_generational_fixtures, each a different way to store
+-- into a cell after a later allocation. The first stores into cells it reads
+-- out of other cells, where generated code writes the barrier. The other two
+-- fill cells their own function allocated and still holds, where it writes
+-- none and the collector's rule for cells a stack holds has to cover the
+-- store: linked against a libgc without that rule, both are stopped by the
+-- check.
+fixtures : List String
+fixtures = ["heap_held_stores", "tail_construction", "closures_and_builders"]
+
+modeEnv : List String
+modeEnv = [
+  "MEDAKA_GC_GENERATIONAL=1",
+  "MEDAKA_GC_GEN_VERIFY=1",
+  "MEDAKA_GC_GEN_STATS=1",
+]
+
+stressEnv : List String
+stressEnv = modeEnv ++ ["MDK_GC_STRESS=2"]
+
+mutantEnv : List String
+mutantEnv = stressEnv ++ ["MEDAKA_GC_GEN_NOBARRIER=1"]
+
+-- A build takes the compiler's ordinary collector, so a row grades the mode of
+-- the program alone.
+build : String -> String -> <Exec, IO, FileRead> Expectation
+build src out =
+  match boundedVerbSeconds 300 (medakaBin ()) ["build", src, "-o", out]
+    Err e => fail "could not spawn the build of \{src}: \{e}"
+    Ok (0, _, _) => pass
+    Ok (code, o, e) =>
+      fail "the build of \{src} exited \{intToString code}: \{o}\{e}"
+
+-- The text after the first `label` in `text`, empty when there is none.
+after : String -> String -> String
+after label text = match split label text
+  _ :: rest :: _ => rest
+  _ => ""
+
+leadingInt : String -> Int
+leadingInt text = optionOr 0 (Int.parse (takeWhile isDigit text))
+
+-- The number after `label` on the runtime's counter line, 0 when the line has
+-- no such label: a run with the mode off prints no counter line at all.
+counter : String -> String -> Int
+counter label err = leadingInt (after label err)
+
+-- Collections the mode ran that were not full ones, from "in the mode N (F
+-- full)". Only a partial collection leaves a marked cell untraced, so only it
+-- tries the barrier.
+partials : String -> Int
+partials err =
+  let ran = after "in the mode " err
+  leadingInt ran - leadingInt (after " (" ran)
+
+-- Whether this link offers the mode at all, from the counters of one run.
+offered : String -> <Exec, IO, FileRead> Result String Bool
+offered bin = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin])
+  Err e => Err e
+  Ok (code, _, err) =>
+    if code == 127 then
+      Err "env found no \{bin}"
+    else
+      Ok (contains "gen-stats:" err)
+
+-- The exit status of a run in the mode against the same run without it.
+sameExit : Int -> Int -> String -> Expectation
+sameExit plainCode code err =
+  if code /= plainCode then
+    fail
+      "exited \{intToString code} in the mode and \{intToString plainCode} without it: \{err}"
+  else
+    pass
+
+onLinux : Unit -> <Exec> Bool
+onLinux () = match boundedVerb "uname" ["-s"]
+  Ok (0, out, _) => trim out == "Linux"
+  _ => False
+
+-- `bin` in the mode prints what it prints without it, the check ran, and at
+-- least one of the collections it ran was partial.
+sameInTheMode : String -> <Exec, IO, FileRead> Expectation
+sameInTheMode bin = match (
+  boundedVerbSeconds 300 bin [],
+  boundedVerbSeconds 300 "env" (stressEnv ++ [bin]),
+)
+  (Err e, _) => fail "could not spawn \{bin}: \{e}"
+  (_, Err e) => fail "could not spawn \{bin} in the mode: \{e}"
+  (Ok (plainCode, plainOut, _), Ok (code, out, err)) => expectAll [
+    sameExit plainCode code err,
+    labelFail "stdout" (expectEqual plainOut out),
+    labelFail "runs of the check" (expectAtLeast 1 (counter "checks " err)),
+    labelFail "partial collections" (expectAtLeast 1 (partials err)),
+  ]
+
+-- With every barrier a no-op the check stops the run and names the fault.
+mutantStopped : String -> <Exec, IO, FileRead> Expectation
+mutantStopped bin = match boundedVerbSeconds 300 "env" (mutantEnv ++ [bin])
+  Err e => fail "could not spawn \{bin} without barriers: \{e}"
+  Ok (0, _, err) =>
+    fail "\{bin} ran to the end with every barrier a no-op: \{err}"
+  Ok (_, _, err) =>
+    expectTextContainsAll
+      [
+        "medaka: gc check: marked cell",
+        "stored into since the last collection, with no barrier",
+      ]
+      err
+
+fixtureRow : String -> String -> <Exec, IO, FileRead> Expectation
+fixtureRow w name =
+  let bin = "\{w}/\{name}"
+  let built = build (underRoot "test/gc_generational_fixtures/\{name}.mdk") bin
+  labelFail name (expectAll [built, sameInTheMode bin])
+
+-- `rows w bin`, or a pass where the link does not offer the mode. A Linux
+-- build links the vendored libgc, so there the mode missing is a failure.
+whereOffered : String ->
+  (Unit -> <Exec, IO, FileRead> Expectation) ->
+  <Exec, IO, FileRead> Expectation
+whereOffered bin rows = match offered bin
+  Err e => fail "could not spawn \{bin}: \{e}"
+  Ok True => rows ()
+  Ok False =>
+    if onLinux () then
+      fail
+        "this link does not offer generational mode: MEDAKA_GC_GENERATIONAL=1 printed no counters"
+    else
+      pass
+
+test "generational mode: a built program prints the same with the barrier checked at forced partial collections" = withScratchDir
+  (w =>
+    let probe = "\{w}/probe"
+    expectAll [
+      build
+        (underRoot "test/gc_generational_fixtures/heap_held_stores.mdk")
+        probe,
+      whereOffered probe (_ => expectAll (map (fixtureRow w) fixtures)),
+    ])
+
+test "generational mode: the check stops a program whose barriers are no-ops" = withScratchDir
+  (w =>
+    let bin = "\{w}/heap_held_stores"
+    expectAll [
+      build
+        (underRoot "test/gc_generational_fixtures/heap_held_stores.mdk")
+        bin,
+      whereOffered bin (_ => mutantStopped bin),
+    ])
+
+-- The compiler is the largest program there is to try: its `check` of one of
+-- its own modules, in the mode with the check of the barrier on.
+compilerCheck : List String ->
+  <Exec, IO, FileRead> Result String (Int, String, String)
+compilerCheck env =
+  boundedVerbSeconds
+    600
+    "env"
+    (env ++ [medakaBin (), "check", underRoot "compiler/backend/llvm_emit.mdk"])
+
+test "generational mode: the compiler checks one of its modules the same, and the check stops it without barriers" =
+  let self = medakaBin ()
+  whereOffered self (_ => match (
+    compilerCheck [],
+    compilerCheck modeEnv,
+    compilerCheck (modeEnv ++ ["MEDAKA_GC_GEN_NOBARRIER=1"]),
+  )
+    (Ok (plainCode, plainOut, _), Ok (code, out, err), Ok (mutantCode, _, mutantErr)) => expectAll
+      [
+        sameExit plainCode code err,
+        labelFail "stdout" (expectEqual plainOut out),
+        labelFail "partial collections" (expectAtLeast 1 (partials err)),
+        if mutantCode == 0 then
+          fail "the check let a run without barriers reach its end"
+        else
+          pass,
+        labelFail
+          "the run without barriers"
+          (expectTextContainsAll
+            ["stored into since the last collection, with no barrier"]
+            mutantErr),
+      ]
+    _ => fail "could not spawn \{self} check")

@@ -8,7 +8,7 @@ import types.effect_authority.{
   renderAuthority, renderAuthorityWith, Authority(..), Authvar(..), authvarId,
   authvarLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars,
   authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
-  markAuthvarPattern
+  markAuthvarPattern, authOrder, authTop, authvarDomain
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -1401,15 +1401,35 @@ solveClass nodes idOfName widen members =
   match map (id => fst (nodeOf id nodes)) ids
     [] => ()
     rep :: rest =>
-      linkCycle rep rest
-      let all = flatMap (id => snd (nodeOf id nodes)) ids
-      let kept =
-        filter
-          (q => not (isVar (authvarId rep) q))
-          (joinMembers (authJoinAll all))
-      match kept
-        [] => ()
-        _ => linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+      if mixedOrders rep rest then
+        topEach (rep :: rest)
+      else
+        linkCycle rep rest
+        let all = flatMap (id => snd (nodeOf id nodes)) ids
+        let kept =
+          filter
+            (q => not (isVar (authvarId rep) q))
+            (joinMembers (authJoinAll all))
+        match kept
+          [] => ()
+          _ => linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+
+-- Variables bounded by each other are one variable: the others link to [rep].  Each
+-- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
+-- when any is, since its solution is then the least pattern above the lower bounds
+-- (`linkAuthvar`).
+-- Variables of different orders are never one authority (EFFECTS-SEMANTICS
+-- §4.1), so a class that holds two orders has no solution in which each
+-- variable stands for the others.  Every member takes its own domain's top,
+-- which each lower bound lies within; an upper bound that is narrower then
+-- fails where it is checked.
+mixedOrders : Ref Authvar -> List (Ref Authvar) -> Bool
+mixedOrders rep others =
+  anyList (cell => authOrder (AVar cell) /= authOrder (AVar rep)) others
+
+topEach : List (Ref Authvar) -> Unit
+topEach cells =
+  each (cell => linkAuthvar cell (authTop (authvarDomain cell))) cells
 
 -- Variables bounded by each other are one variable: the others link to [rep].  Each
 -- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
@@ -1417,11 +1437,14 @@ solveClass nodes idOfName widen members =
 -- (`linkAuthvar`).
 linkCycle : Ref Authvar -> List (Ref Authvar) -> Unit
 linkCycle rep others =
-  let oldest =
-    fold (acc cell => min acc (authvarLevel cell)) (authvarLevel rep) others
-  retainAuthAt M.empty oldest rep
-  if anyList authvarIsPattern (rep :: others) then markAuthvarPattern rep
-  each (cell => linkAuthvar cell (AVar rep)) others
+  if mixedOrders rep others then
+    topEach (rep :: others)
+  else
+    let oldest =
+      fold (acc cell => min acc (authvarLevel cell)) (authvarLevel rep) others
+    retainAuthAt M.empty oldest rep
+    if anyList authvarIsPattern (rep :: others) then markAuthvarPattern rep
+    each (cell => linkAuthvar cell (AVar rep)) others
 
 -- Link the variables of [owned] that the unjoined bounds of [wanteds] make equal, and
 -- solve none.

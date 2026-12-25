@@ -1,0 +1,10 @@
+-- `"usr*"` as text holds the path `usr/x`, which the program-name pattern
+-- `usr*` does not admit: read at `Exec`, the text pattern is the whole label.
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+anyText : Unit -> String @"usr*"
+anyText _ = "usr/x"
+
+main : <Exec "usr*", Stdout> Unit
+main = ex (anyText ())

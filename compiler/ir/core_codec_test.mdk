@@ -60,7 +60,8 @@
 --                           vars, loc; TyAuth: terms, loc
 --   Constraint (1)          head, args, origin, loc                         ✓
 --   EffAtomTy (1)           label, origin, param, loc, pattern              ✓
---   EffParamTy (5)          EPTop; EPLit; EPName; EPSet; EPProduct          ✓
+--   EffParamTy (6)          EPTop; EPLit; EPName; EPSet; EPProduct;         ✓
+--                           EPIn: label, origin, literal
 --
 -- `Ty` and the four types under it are reachable only through `PAnn`.
 
@@ -326,7 +327,12 @@ test "every type form under an annotated pattern" =
     constraintOrigin = OriginModule "core",
     constraintLoc = Some loc,
   }
-  let terms = [EPTop, EPName "p", EPSet ["x", "y"]]
+  let terms = [
+    EPTop,
+    EPName "p",
+    EPSet ["x", "y"],
+    EPIn "FileRead" (OriginModule "fs") "a/*",
+  ]
   let ty =
     TyFun
       (TyNamed "path" (TyApp con bare) (Some atom))
@@ -342,7 +348,7 @@ test "every type form under an annotated pattern" =
             TyNamed "n" (TyVar "b") None,
           ])))
   expectTrue (match roundPat (PAnn PWild ty)
-    Some (PAnn PWild (TyFun (TyNamed "path" (TyApp (TyCon "Int" (Some (Loc "dir/a b.mdk" 3 4 5 6)) OriginBuiltin) (TyCon "T" None (OriginModule "m"))) (Some (EffAtomTy "FileRead" (OriginModule "fs") (EPProduct [("host", EPLit "a.com/*"), ("port", EPTop)]) (Some (Loc "dir/a b.mdk" 3 4 5 6)) True))) (TyConstrained [Constraint "Eq" [TyVar "a"] (OriginModule "core") (Some (Loc "dir/a b.mdk" 3 4 5 6))] (TyEffect [EffAtomTy "FileRead" _ _ _ True] ["e"] (TyTuple [TyQual (TyVar "a") [EPTop, EPName "p", EPSet ["x", "y"]] (Some (Loc "dir/a b.mdk" 3 4 5 6)), TyRow [] ["r", "s"] None, TyAuth [EPLit ""] (Some (Loc "" 1 0 1 0)), TyNamed "n" (TyVar "b") None]))))) =>
+    Some (PAnn PWild (TyFun (TyNamed "path" (TyApp (TyCon "Int" (Some (Loc "dir/a b.mdk" 3 4 5 6)) OriginBuiltin) (TyCon "T" None (OriginModule "m"))) (Some (EffAtomTy "FileRead" (OriginModule "fs") (EPProduct [("host", EPLit "a.com/*"), ("port", EPTop)]) (Some (Loc "dir/a b.mdk" 3 4 5 6)) True))) (TyConstrained [Constraint "Eq" [TyVar "a"] (OriginModule "core") (Some (Loc "dir/a b.mdk" 3 4 5 6))] (TyEffect [EffAtomTy "FileRead" _ _ _ True] ["e"] (TyTuple [TyQual (TyVar "a") [EPTop, EPName "p", EPSet ["x", "y"], EPIn "FileRead" (OriginModule "fs") "a/*"] (Some (Loc "dir/a b.mdk" 3 4 5 6)), TyRow [] ["r", "s"] None, TyAuth [EPLit ""] (Some (Loc "" 1 0 1 0)), TyNamed "n" (TyVar "b") None]))))) =>
       True
     _ => False)
 

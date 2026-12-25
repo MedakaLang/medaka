@@ -202,6 +202,7 @@ internalRemedy : TrustClass -> String
 isBareVarPat : Pat -> Bool
 isHaskellAliasPair : String -> String -> Bool
 isImportedModuleName : Env -> String -> Bool
+isLabelledTerm : EffParamTy -> Bool
 isModId : String -> (String, List String) -> Bool
 isTransparentDecl : Decl -> Bool
 isTupleCtorTyName : String -> Bool
@@ -400,6 +401,7 @@ stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLookup : String -> StampEnv -> Option NameRef
 stampOneModule : String -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 stampPat : StampEnv -> Pat -> Pat
+stampQualTerm : (Ns -> String -> Option NameRef) -> EffParamTy -> EffParamTy
 stampSection : StampEnv -> Section -> Section
 stampStmts : StampEnv -> List DoStmt -> List DoStmt
 stampTopScope : String -> List Decl -> (Map String NameRef, List (String, Int))

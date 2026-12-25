@@ -387,6 +387,10 @@ bounds in force, as it holds a file operation, by the real file that would run:
   outside it is refused.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again.
+- A program written with a trailing `/` is judged as the path it is and then
+  starts nothing, as it starts nothing under no bound: the system takes such
+  a name for a directory, and the canonical form, which has lost the `/`,
+  would name a program.
 - A name that `PATH` gives no program for has no file to judge. It is judged by
   its text: an exact name admits itself, a name pattern the names it begins, and
   `*` every name. When every authority admits it the call has the result it has
@@ -863,10 +867,18 @@ index may also write literals, `String @("a.com/*" | p)`,
 `Socket ("a.com/x" | "b.com/y")`, the spelling a set renders as (§2.2).
 A literal in a qualifier is an element of its names' domain. When the
 qualifier names none, the literal's shape gives the domain: a string is a
-Prefix pattern and a set is a Set element. Such a string pattern may be read at
-a label whose authorities are paths as well as at one whose are text, so a value
-lies within it only when it does in both orders: `"/usr/bin/../sbin/x"` is not
-within `"/usr/bin/*"`. Axes need a binder to name their
+Prefix pattern and a set is a Set element. Such a string pattern is text. It may
+be read at a label whose authorities are paths as well as at one whose are text,
+so a value lies within it only when it does in both orders:
+`"/usr/bin/../sbin/x"` is not within `"/usr/bin/*"`. A label before the literal
+reads it in that label's domain, as the label's own atom would:
+`String @FileRead "cfg/*"` is bounded by the path authority `<FileRead "cfg/*">`
+names, and `String @Exec "git"` by the program name. The label must take a
+parameter (`T-EFFECT-PARAM`), and the terms of one qualifier,
+`@(FileRead "a/*" | FileRead "b/*")`, are of one domain. Two labels of one
+order name one authority, so `@FileWrite "cfg/*"` is `@FileRead "cfg/*"`, and
+an inferred type renders a path under `FileRead` and a program name under
+`Exec`. Axes need a binder to name their
 label, since only a label declares a Product's axes and which is primary.
 
 Each authority has exactly one domain. A binder's domain has three sources: a
@@ -887,14 +899,33 @@ other. `(p : Authority FileRead)` cannot index `<Store p>`, nor
 `(p : String @Store)` a `<FileRead p>`. A value whose qualifier is a path or a
 program authority, passed where a text label reads it, is charged at that
 label's whole domain; a text qualifier passed to a path label is read in the
-path order, and the runtime compares the real path. That charge is made where
-the value meets the label directly. A path or program authority that reaches a
-text label's index under a type constructor, through a function type, or
-through a function with no signature is still compared by its spelling, so
-`Option (String @p)` for a path authority `p` of `"a/*"` is read at a text label
-as within `"a/*"`. A host label's calls are judged again when they run; a label
-a program declares has no such check, and its row can name less than the
-program performs there (threat model, known holes). So is a qualifier naming a named argument that none
+path order, and the runtime compares the real path. At a program label a text
+element is read as written when it is exact or has a `/` before its `*`; a
+pattern with no `/` holds paths as well as names (`"usr*"` holds `usr/x`,
+which the program-name pattern `usr*` does not admit), so it is that label's
+whole domain, and `String @Exec "usr*"` is the bound that names programs. The
+same holds wherever
+the two meet. An element of one order lies within no element of another, at
+the top of a type and under a type constructor alike, so a path authority is
+not within the text bound `String @"a/*"` and the bound that holds it names
+its label, `String @FileRead "a/*"`. A variable stands for an authority of its
+own domain's order. Solved from a written text bound in a path or a program
+domain, it is that bound read in the domain's order. Solved from anything else
+of another order it is its domain's top: a path or a program authority, and a
+variable of any other order, a text one included, since a term that kept the
+variable would change its order once the variable was solved. So a function
+that moves a value from a text-indexed type into a path-indexed one keeps a
+bound only where its signature writes the bound out
+(`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. A
+value of a text-indexed type passed to a path label where its index is not yet
+solved (inside a local function) is likewise that label's whole domain. An
+annotation that is the argument itself, or the right-hand side of the `let`
+that names it, states the bound again: `wr (p : String @"a/x")` is held to the
+value as text and read at the label as written. Two
+indices of different orders are never equal (`T-AUTHORITY-DOMAIN`), and
+neither are two written qualifiers in an invariant slot, since a `Ref` would
+otherwise be written at one and read at the other.
+Ill-formed in the same way is a qualifier naming a named argument that none
 of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
 A type alias's right-hand side is held to the same rules for the qualifiers it writes,

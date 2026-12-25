@@ -142,6 +142,7 @@ effAtomSexp a = match a.eatParam
 qualTermSexp : EffParamTy -> String
 qualTermSexp (EPName n) = escStr n
 qualTermSexp (EPLit s) = node "lit" [escStr s]
+qualTermSexp (EPIn l _ s) = node "in" [escStr l, escStr s]
 qualTermSexp p = effParamSexp p
 
 effParamSexp : EffParamTy -> String
@@ -151,6 +152,7 @@ effParamSexp (EPName n) = node "name" [escStr n]
 effParamSexp (EPSet xs) = node "set" (map escStr xs)
 effParamSexp (EPProduct axes) =
   node "product" (map (ax => node (fst ax) [effParamSexp (snd ax)]) axes)
+effParamSexp (EPIn l _ s) = node "in" [escStr l, escStr s]
 
 guardSexp : Guard -> String
 guardSexp (GBool e) = node "GBool" [exprSexp e]

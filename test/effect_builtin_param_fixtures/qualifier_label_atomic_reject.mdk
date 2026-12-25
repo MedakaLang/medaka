@@ -1,0 +1,5 @@
+-- A label with no parameter reads no literal.
+s : String @Stdout "x"
+s = "x"
+
+main = println s
