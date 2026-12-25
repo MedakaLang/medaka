@@ -1,0 +1,7 @@
+97	kin-P	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 45s; emit 41s; stage B: 44s for emit + link; 5s after the link; generation 5
+2	kin-A	build: the emitter came from the cache; two stages: no builder; stage A: the emitter is current; the binary came from the cache; generation 5
+3	kin-Bk	build: the emitter came from the cache; the builder came from a worktree; the binary came from the cache; generation 5
+85	kin-C	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 29s; emit 38s; stage B: 48s for emit + link; 6s after the link; generation 5
+20	kin-D	build: the builder came from a worktree; emit 9s; one stage; stage B: 17s for emit + link; 1s after the link; generation 5
+84	kin-E	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 33s; emit 46s; stage B: 48s for emit + link; 1s after the link; generation 5
+15	kin-F	build: the builder came from a worktree; emit 3s; one stage; stage B: 12s for emit + link; 1s after the link; generation 5

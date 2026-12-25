@@ -248,6 +248,21 @@ cannot compile.
 The builder changes only when a two-stage build outside CI finishes. That is deliberate:
 what the builder keeps between runs is keyed on its identity.
 
+When the box has no builder for a tree's code generator (2026-12-25): the tree takes
+the builder of a worktree on its own line of work, with that tree's kept package and the
+record of its last emission (`builder_from_kin`; the rule is `builder_kin` in
+`test/lib/builder_share.sh`). The box's builder is of `main`'s sources because any tree
+may take it. A worktree's builder is of its own earlier state, edits included, so it is
+handed on only where taking it leaves the taker where the giver already is: the two
+HEADs are one commit or one is an ancestor of the other, and the older of them is not on
+main's first-parent line (both trees are on one unmerged branch), or the builder is
+stamped `main` in `.medaka/builder/sources`. It must also have the taker's code
+generator, so that the build is one stage with nothing to compare. A new worktree of a
+branch with its own code generator built in 84 s after one edit and builds in 14 to 20
+(`archive/perf/2026-12-25-builder-from-kin.pBaEme/REPORT.md`). This is the script's
+doing, under that rule and with the stamps read before and after the copy; a builder or
+an emitter copied by hand is still [B-NO-BORROW-ISOLATED].
+
 A tree with no builder for its code generator takes one from the box's build cache
 (`builder-<code generator>-…` under `$MEDAKA_SCRATCH/medaka-build-cache`): a `medaka`,
 the stdlib package it was linked with and that package's key, stored by a two-stage build

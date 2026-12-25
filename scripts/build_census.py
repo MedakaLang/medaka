@@ -64,6 +64,9 @@ if builds:
         print(f'  {len(v):4d}  median {med(v):5.1f} s  total {sum(v):6d} s  {k}')
     whole = [int(m.group(1)) for _, _, _, s in builds for m in [re.search(r'rebuilt as one program in (\d+)s', s)] if m]
     if whole: print(f'  stage A as one program: {len(whole)} builds, median {med(whole)} s, total {sum(whole)} s')
+    for what in ('the builder came from a worktree', 'the builder came from the cache'):
+        took = [secs for _, secs, _, s in builds if what in s]
+        if took: print(f'  {what}: {len(took)} builds, median {med(took)} s')
     lost = [int(m.group(1)) for _, _, _, s in builds for m in [re.search(r'started again with two stages after (\d+)s', s)] if m]
     if lost: print(f'  seconds spent before starting again: {sorted(lost)}')
     tails = [int(m.group(1)) for _, _, _, s in builds for m in [re.search(r'(\d+)s after the link', s)] if m]
