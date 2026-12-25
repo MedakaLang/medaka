@@ -168,7 +168,7 @@ llvmStrict li plan cp = match llvmStrictChecked li plan cp
 -- A unit's renderer over an input that names no unit: the module a program gets.
 llvmUnit : EmitInput -> EmitPlan -> CProgram -> String
 llvmUnit li plan cp = match llvmUnitChecked li plan cp
-  Ok (text, _, _) => text
+  Ok (text, _, _, _) => text
   Err defects => joinNl (llvmCodes defects)
 
 llvmStats : EmitInput -> EmitPlan -> CProgram -> (String, List (String, Int))

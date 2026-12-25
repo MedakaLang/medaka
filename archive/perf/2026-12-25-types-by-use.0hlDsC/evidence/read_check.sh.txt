@@ -1,0 +1,19 @@
+#!/bin/sh
+# read_check.sh <label>: emit the worktree's compiler into empty stores with
+# MEDAKA_UNIT_READ_CHECK=1, and say whether every unit lowered alike against
+# only what it read by name.
+S=<scratch>
+W=<tree>
+D=$S/readcheck.$1; mkdir -p $D/units $D/u $D/m
+find $D/u $D/m $D/units -mindepth 1 -delete
+cd $W && env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$D/u MEDAKA_UNIT_COMPILER=readcheck \
+  MEDAKA_MODULE_STORE=$D/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=${JOBS:-3} MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+  MEDAKA_UNIT_READ_CHECK=1 GC_INITIAL_HEAP_SIZE=1073741824 \
+  nice -n 10 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
+  ${BIN:-$W/medaka} $W/stdlib/runtime.mdk $W/stdlib/core.mdk $W/compiler/driver/medaka_cli.mdk $W/compiler $W/stdlib > $D/out.ll 2> $D/err
+echo "rc=$?"
+echo "units stored: $(ls $D/u | grep -c '\.ll$')"
+echo "reads lines: $(cat $D/u/*.reads | wc -l), t: reads: $(cat $D/u/*.reads | grep -c '^t:')"
+grep -v '^units: \|^module store' $D/err | head -8 | cut -c1-240
+grep '^units: ' $D/err | head -4 | cut -c1-200
+[ -n "$KEEP" ] || { find $D/u $D/m -mindepth 1 -delete; rm -f $D/out.ll; }

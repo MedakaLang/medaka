@@ -1,5 +1,5 @@
 # META
-source_lines=307
+source_lines=588
 stages=DESUGAR,MARK
 # SOURCE
 -- What another module reads of a module's declarations, as text: the part of a
@@ -7,13 +7,18 @@ stages=DESUGAR,MARK
 -- again.
 
 import frontend.ast.{
-  Decl(..), LetBind(..), Ty(..), UseMember(..), UsePath(..), bareDecl
+  ConPayload(..), Decl(..), Field(..), FunClause(..), IfaceMethod(..),
+  ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..), Ty(..),
+  UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs, noBinderId,
+  noDeclLoc
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
-import frontend.visibility.{directIn, nsValues}
+import frontend.visibility.{declExportsCtors, directIn, nsValues}
 import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
+import list.{reverse}
+import string.{join}
 import support.char.{isLower, isUpper}
 import support.ordmap.{
   OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omKeys, omLookup
@@ -41,21 +46,28 @@ import support.sexp_value.{SExp(..), renderSExp}
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
 observedDecls among mid decls =
-  renderSExp (unplaced mid (declsSExp (readDecls among mid decls)))
+  renderSExp (unplaced mid (declsSExp (readDecls omEmpty among mid decls)))
 
--- The declarations `observedDecls` writes.
-readDecls : OrdMap Unit -> String -> List Decl -> List Decl
-readDecls among mid decls =
+-- The declarations `observedDecls` writes, when [brought] says what the
+-- `T(..)` members of its imports bring (`broughtNames`).
+readDecls : OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  List Decl ->
+  List Decl
+readDecls brought among mid decls =
+  importsRead brought (keptDecls among mid decls)
+
+-- The declarations `readDecls` gives, each import as the module writes it.
+keptDecls : OrdMap Unit -> String -> List Decl -> List Decl
+keptDecls among mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
   let plain = omFromNames (flatMap plainlySigned decls) omEmpty
   let observed =
     filterMap
       (observedDecl signed plain)
       (zipDecls decls (declHeads (_ => True) decls))
-  importsRead (if readWhole among mid then
-    observed
-  else
-    readByImporters observed)
+  if readWhole among mid then observed else readByImporters observed
 
 -- [decls] with each import that is not re-exported listing, of the names it
 -- gives one by one, those another of [decls] writes, and without an import of
@@ -64,13 +76,16 @@ readDecls among mid decls =
 -- imports for the bodies nobody else reads says nothing.  Which modules it
 -- sees is no part of that: a reader is keyed on the modules it sees by their
 -- names (`driver.interface_files.observedFileKeys`,
--- `tools.emit_units.weakKey`).  A member written `T(..)` stays listed, written
--- or not: the constructors it brings are decided by what the imported module
--- exports (`frontend.visibility.expandMemberNames`).  An import whose
--- qualifier a declaration writes stays, with the members left.
-importsRead : List Decl -> List Decl
-importsRead decls =
-  let asked = flatMap listedNames decls
+-- `tools.emit_units.weakKey`).  A member written `T(..)` brings the type and
+-- names the imported module decides (`frontend.visibility.expandMemberNames`).
+-- Where [brought] gives the names it brings at most, it is read as written
+-- when another of [decls] writes one of them, and as `T` alone when one
+-- writes `T` and none of them; where [brought] gives none it stays listed,
+-- written or not.  An import whose qualifier a declaration writes stays, with
+-- the members left.
+importsRead : OrdMap (List String) -> List Decl -> List Decl
+importsRead brought decls =
+  let asked = flatMap (listedNames brought) decls
   if isEmpty asked then
     decls
   else
@@ -81,12 +96,7 @@ importsRead decls =
     filterMap
       (decl => match decl
         DUse False (UseGroup path members) loc =>
-          let read =
-            filter
-              (member => match nameListed member
-                Some name => omHasKey name written
-                None => True)
-              members
+          let read = filterMap (memberRead brought written path) members
           if isEmpty read
             && not (isEmpty members)
             && not (qualifierWritten qualifiers (UseGroup path members)) then
@@ -107,12 +117,190 @@ qualifierWritten qualifiers path = match derivedQualifier path
   Some q => omHasKey q qualifiers
   None => False
 
--- The names a private import of names gives one by one, each as the module
--- writes it: a function or a value, and a type, an interface or an effect
--- label listed without `(..)`.
-listedNames : Decl -> List String
-listedNames (DUse False (UseGroup _ members) _) = filterMap nameListed members
-listedNames _ = []
+-- The names a private import of names gives, each as the module writes it: a
+-- function or a value, a type, an interface or an effect label listed without
+-- `(..)`, and a type listed with it together with what [brought] says it
+-- brings.
+listedNames : OrdMap (List String) -> Decl -> List String
+listedNames brought (DUse False (UseGroup path members) _) =
+  flatMap (member => optionOr [] (namesListed brought path member)) members
+listedNames _ _ = []
+
+-- The names by which the member of an import of the module at [path] is read:
+-- one of them written is the member read.  None for a member that is read
+-- whatever is written.
+namesListed : OrdMap (List String) ->
+  List String ->
+  UseMember ->
+  Option (List String)
+namesListed brought path (UseMember name True _ alias) =
+  map
+    (optionOr name alias :: _)
+    (omLookup (broughtKey (join "." path) name) brought)
+namesListed _ _ member = map (name => [name]) (nameListed member)
+
+-- What is read of the member of an import of the module at [path], when the
+-- declarations read beside it write the names [written]; none when nothing.
+memberRead : OrdMap (List String) ->
+  OrdMap Unit ->
+  List String ->
+  UseMember ->
+  Option UseMember
+memberRead brought written path (member@(UseMember name True loc alias)) =
+  match omLookup (broughtKey (join "." path) name) brought
+    Some names =>
+      if any (given => omHasKey given written) names then
+        Some member
+      else if omHasKey (optionOr name alias) written then
+        Some (UseMember name False loc alias)
+      else
+        None
+    None => Some member
+memberRead _ written _ member = match nameListed member
+  Some name => if omHasKey name written then Some member else None
+  None => Some member
+
+-- What a member `T(..)` of an import of a module brings at most, for each
+-- `data` type and `newtype` `T` the modules [program] declare: the names of
+-- its constructors and their fields, under `broughtKey` of the module and
+-- `T`.  A type a module hands on from another has no row, and neither has an
+-- interface.
+export
+broughtNames : List (String, List Decl) -> OrdMap (List String)
+broughtNames program =
+  fold
+    (acc (mid, decls) =>
+      fold
+        (inner decl => match typeName decl
+          Some name =>
+            omInsert
+              (broughtKey mid name)
+              (optionOr [] (typeUseNames decl))
+              inner
+          None => inner)
+        acc
+        decls)
+    omEmpty
+    program
+
+broughtKey : String -> String -> String
+broughtKey mid name = "\{mid} \{name}"
+
+-- The name of the type a `data` or `newtype` declaration declares.
+typeName : Decl -> Option String
+typeName decl = match bareDecl decl
+  DData { dataName, ... } => Some dataName
+  DNewtype { newtypeName, ... } => Some newtypeName
+  _ => None
+
+-- The names a use of the constructors or the fields of a type declaration
+-- writes: those of its constructors and of their fields.  None for a
+-- declaration that has no constructor.
+typeUseNames : Decl -> Option (List String)
+typeUseNames decl = match bareDecl decl
+  DData { dataCtors, dataExtern, ... } if not dataExtern
+    && not (isEmpty dataCtors) =>
+    Some
+      (flatMap
+        ((Variant ctor payload) =>
+          ctor
+            :: (match payload
+              ConNamed fields _ => map ((Field label _) => label) fields
+              ConPos _ => []))
+        dataCtors)
+  DNewtype { newtypeCtor, ... } => Some [newtypeCtor]
+  _ => None
+
+-- `typeUseNames` of a declaration whose constructors can be told apart from
+-- its head: one with no parameter.  The kind of a parameter that declares none
+-- is worked out from the constructors (`types.tc_env.kindsFixpoint`), and a
+-- module reads it wherever it writes the type's name, in its own types too.
+export
+typeAloneNames : Decl -> Option (List String)
+typeAloneNames decl = match bareDecl decl
+  DData { dataParams = [], ... } => typeUseNames decl
+  DNewtype { newtypeParams = [], ... } => typeUseNames decl
+  _ => None
+
+-- Whether [decl] exports its constructors and fields to the modules that
+-- import it.  A `newtype` never does.
+ctorsShown : Decl -> Bool
+ctorsShown decl = declExportsCtors (bareDecl decl)
+
+-- A type declaration without its constructors: what a module that names none
+-- of them reads of it.
+typeHead : Decl -> Decl
+typeHead decl = underAttrs bareHead decl
+
+bareHead : Decl -> Decl
+bareHead (d@(DData { ... })) =
+  DData { d | dataCtors = [], dataCtorBinders = [], dataCtorLocs = [] }
+bareHead (d@(DNewtype { ... })) = DNewtype { d |
+  newtypeCtor = "",
+  newtypeCtorBinders = [],
+  newtypeFieldTy = TyTuple [],
+}
+bareHead d = d
+
+-- [decl] with [change] made to the declaration under its attributes.
+underAttrs : (Decl -> Decl) -> Decl -> Decl
+underAttrs change decl = match declAttrs decl
+  [] => change decl
+  attrs => DAttrib attrs (change (bareDecl decl))
+
+-- An impl with each method that takes parameters once, its patterns
+-- wildcards: an importer reads of such a method its name and how many
+-- parameters it takes, and nothing of the constructors its clauses match.
+implPlain : Decl -> Decl
+implPlain decl = underAttrs barePlain decl
+
+barePlain : Decl -> Decl
+barePlain (d@(DImpl { methods, ... })) =
+  let (plain, _) =
+    fold
+      ((kept, seen) (method@(ImplMethod name pats body)) =>
+        if isEmpty pats then
+          (method :: kept, seen)
+        else
+          let shape = "\{name} \{debug (length pats)}"
+          if omHasKey shape seen then
+            (kept, seen)
+          else
+            (
+              ImplMethod name (map (_ => PWild) pats) body :: kept,
+              omInsert shape () seen,
+            ))
+      ([], omEmpty)
+      methods
+  DImpl { d | methods = reverse plain }
+barePlain d = d
+
+-- The declarations that hold what an importer reads of the bodies of [decl],
+-- which is one `readDecls` gives: a definition and a `let rec` group whole,
+-- an impl's methods that take no parameter, and an interface's defaults.
+bodied : Decl -> List Decl
+bodied decl = match bareDecl decl
+  DFunDef _ _ _ _ _ _ => [decl]
+  DLetGroup _ _ => [decl]
+  DImpl { methods, ... } =>
+    clausesAlone
+      (filterMap
+        ((ImplMethod _ pats body) =>
+          if isEmpty pats then Some (FunClause [] body) else None)
+        methods)
+  DInterface { methods, ... } =>
+    clausesAlone
+      (flatMap
+        (method => match method
+          IfaceMethod _ _ (Some (MethodDefault clauses)) _ => clauses
+          _ => [])
+        methods)
+  _ => []
+
+clausesAlone : List FunClause -> List Decl
+clausesAlone [] = []
+clausesAlone clauses =
+  [DLetGroup False [LetBind "" clauses noDeclLoc noBinderId]]
 
 nameListed : UseMember -> Option String
 nameListed (UseMember name False _ alias) =
@@ -134,6 +322,15 @@ isUpperInitial name =
   let chars = stringToChars name
   arrayLength chars > 0 && isUpper (arrayGetUnsafe 0 chars)
 
+-- [found] with each atom of [tree] that starts as a name does.
+wordsOf : SExp -> OrdMap Unit -> OrdMap Unit
+wordsOf (SAtom text) found =
+  if isLowerInitial text || isUpperInitial text then
+    omInsert text () found
+  else
+    found
+wordsOf (SList items) found = fold (acc item => wordsOf item acc) found items
+
 -- [found] with each atom of [tree] that [asked] holds.
 atomsAmong : OrdMap Unit -> SExp -> OrdMap Unit -> OrdMap Unit
 atomsAmong asked (SAtom text) found =
@@ -141,14 +338,33 @@ atomsAmong asked (SAtom text) found =
 atomsAmong asked (SList items) found =
   fold (acc item => atomsAmong asked item acc) found items
 
--- What `observedDecls` holds, with some signatures taken out of it one by one.
+-- The constructors of one type declaration, told apart from its head.
+public export data TypedPart = TypedPart {
+  -- the names a use of them writes (`typeUseNames`)
+  tpNames : List String,
+  -- whether the source of another module can write one: the type is exported
+  -- with its constructors.  Of any other type another module holds them only
+  -- in a body it copied.
+  tpShown : Bool,
+  -- the declaration, after the imports it reads
+  tpText : String,
+} deriving (Eq, Debug)
+
+-- What `observedDecls` holds, with some signatures and the constructors of
+-- some types taken out of it one by one.  Each text starts with the imports
+-- its declarations read (`importsRead`).
 public export data ObservedParts = ObservedParts {
   -- each signature that stands alone, by its function's name
   opSigned : List (String, String),
+  -- each type declaration whose constructors stand alone
+  opTyped : List TypedPart,
   -- the text of everything else
   opRest : String,
   -- the names the bodies in `opRest` mention
   opMentions : List String,
+  -- every word those bodies write: a constructor or a field among them is one
+  -- the type of a body comes from
+  opWords : List String,
 }
 
 -- `observedDecls` in parts.  A signature stands alone when the module exports
@@ -161,15 +377,56 @@ public export data ObservedParts = ObservedParts {
 -- in it, the module's own or another's: those names are `opMentions`, and the
 -- module's own signatures among them stay in the rest.  A module whose test
 -- sibling the program holds has no signature that stands alone.
+--
+-- The constructors of a `data` type or a `newtype` stand alone when no body
+-- the text keeps writes one of them or one of their fields (`bodied`).  A
+-- module is checked and lowered against a constructor or a field only where
+-- it writes its name, or where a body it took from another unit does: a
+-- module that writes none reads of the type its head (`typeHead`), which
+-- stays in the rest with the kind of declaration, the parameters and the
+-- visibility, beside the impls a `deriving` clause became.  The type of a
+-- body the text keeps comes from the constructors in it, so a type with a
+-- constructor in one stays whole.
+--
+-- An import says how the names in a declaration resolve, so each part holds
+-- the imports its own declarations read, by what [brought] says a `T(..)`
+-- member brings: a name a module imports for the type of one constructor's
+-- field is read by the units that name the constructors, and by no other.
 export
-observedParts : OrdMap Unit -> String -> List Decl -> ObservedParts
-observedParts among mid decls =
-  let text = part => renderSExp (unplaced mid (declsSExp part))
+observedParts : OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  List Decl ->
+  ObservedParts
+observedParts brought among mid decls =
   let whole = readWhole among mid
-  let read = readDecls among mid decls
+  let kept = keptDecls among mid decls
+  let imports = filter isImport kept
+  let read = filter (decl => not (isImport decl)) kept
+  let text =
+    part =>
+      renderSExp
+        (unplaced
+          mid
+          (declsSExp
+            (filter isImport (importsRead brought (imports ++ part)) ++ part)))
+  let typeNames = flatMap (decl => optionOr [] (typeAloneNames decl)) read
+  let inBodies =
+    if whole || isEmpty typeNames then
+      omEmpty
+    else
+      atomsAmong
+        (omFromNames typeNames omEmpty)
+        (declsSExp (flatMap bodied read))
+        omEmpty
+  let typed =
+    decl => match typeAloneNames decl
+      Some names if not whole
+        && not (any (name => omHasKey name inBodies) names) => Some names
+      _ => None
   let mentions = flatMap declRefs read
   let mentioned = omFromNames mentions omEmpty
-  let exported = omFromNames (directIn nsValues read) omEmpty
+  let exported = omFromNames (directIn nsValues kept) omEmpty
   let defined =
     omFromNames
       (flatMap
@@ -188,8 +445,32 @@ observedParts among mid decls =
   ObservedParts {
     opSigned =
       filterMap (decl => map (name => (name, text [decl])) (alone decl)) read,
-    opRest = text (filter (decl => isNone (alone decl)) read),
+    opTyped =
+      filterMap
+        (decl =>
+          map
+            (names => TypedPart {
+              tpNames = names,
+              tpShown = ctorsShown decl,
+              tpText = text [decl],
+            })
+            (typed decl))
+        read,
+    opRest =
+      text
+        (filterMap
+          (decl =>
+            if isSome (alone decl) then
+              None
+            else if isSome (typed decl) then
+              Some (typeHead decl)
+            else if whole then
+              Some decl
+            else
+              Some (implPlain decl))
+          read),
     opMentions = omKeys mentioned,
+    opWords = omKeys (wordsOf (declsSExp (flatMap bodied read)) omEmpty),
   }
 
 -- Whether a module of a program of the modules [among] reads every name of
@@ -311,28 +592,68 @@ isNumber : String -> Bool
 isNumber text = isSome (stringToInt text)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "LetBind" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Field" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "declAttrs" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsCtors" false) (mem "directIn" false) (mem "nsValues" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isLower" false) (mem "isUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DTypeSig true "observedDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EApp (EApp (EApp (EVar "readDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))))
-(DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "readDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "signedName")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "plainlySigned")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "observed") (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "observedDecl") (EVar "signed")) (EVar "plain"))) (EApp (EApp (EVar "zipDecls") (EVar "decls")) (EApp (EApp (EVar "declHeads") (ELam (PWild) (EVar "True"))) (EVar "decls"))))) (DoExpr (EApp (EVar "importsRead") (EIf (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid")) (EVar "observed") (EApp (EVar "readByImporters") (EVar "observed")))))))
-(DTypeSig false "importsRead" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "importsRead" ((PVar "decls")) (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EVar "flatMap") (EVar "listedNames")) (EVar "decls"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "asked")) (EVar "decls") (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "decls"))) (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "asked")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EVar "others"))) (EVar "omEmpty"))) (DoLet false false (PVar "qualifiers") (EApp (EApp (EVar "omFromNames") (EApp (EVar "usedQualifiers") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "filter") (ELam ((PVar "member")) (EMatch (EApp (EVar "nameListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written"))) (arm (PCon "None") () (EVar "True"))))) (EVar "members"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "read")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "members")))) (EApp (EVar "not") (EApp (EApp (EVar "qualifierWritten") (EVar "qualifiers")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "members"))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "read"))) (EVar "loc"))))))) (arm PWild () (EApp (EVar "Some") (EVar "decl")))))) (EVar "decls"))))))))
+(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EApp (EApp (EApp (EApp (EVar "readDecls") (EVar "omEmpty")) (EVar "among")) (EVar "mid")) (EVar "decls"))))))
+(DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "readDecls" ((PVar "brought") (PVar "among") (PVar "mid") (PVar "decls")) (EApp (EApp (EVar "importsRead") (EVar "brought")) (EApp (EApp (EApp (EVar "keptDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))
+(DTypeSig false "keptDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "keptDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "signedName")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "plainlySigned")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "observed") (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "observedDecl") (EVar "signed")) (EVar "plain"))) (EApp (EApp (EVar "zipDecls") (EVar "decls")) (EApp (EApp (EVar "declHeads") (ELam (PWild) (EVar "True"))) (EVar "decls"))))) (DoExpr (EIf (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid")) (EVar "observed") (EApp (EVar "readByImporters") (EVar "observed"))))))
+(DTypeSig false "importsRead" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "importsRead" ((PVar "brought") (PVar "decls")) (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EVar "flatMap") (EApp (EVar "listedNames") (EVar "brought"))) (EVar "decls"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "asked")) (EVar "decls") (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "decls"))) (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "asked")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EVar "others"))) (EVar "omEmpty"))) (DoLet false false (PVar "qualifiers") (EApp (EApp (EVar "omFromNames") (EApp (EVar "usedQualifiers") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EVar "memberRead") (EVar "brought")) (EVar "written")) (EVar "path"))) (EVar "members"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "read")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "members")))) (EApp (EVar "not") (EApp (EApp (EVar "qualifierWritten") (EVar "qualifiers")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "members"))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "read"))) (EVar "loc"))))))) (arm PWild () (EApp (EVar "Some") (EVar "decl")))))) (EVar "decls"))))))))
 (DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isImport" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DUse" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "qualifierWritten" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UsePath") (TyCon "Bool"))))
 (DFunDef false "qualifierWritten" ((PVar "qualifiers") (PVar "path")) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "omHasKey") (EVar "q")) (EVar "qualifiers"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "listedNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "listedNames" ((PCon "DUse" (PCon "False") (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EVar "filterMap") (EVar "nameListed")) (EVar "members")))
-(DFunDef false "listedNames" (PWild) (EListLit))
+(DTypeSig false "listedNames" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "listedNames" ((PVar "brought") (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "member")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EApp (EVar "namesListed") (EVar "brought")) (EVar "path")) (EVar "member"))))) (EVar "members")))
+(DFunDef false "listedNames" (PWild PWild) (EListLit))
+(DTypeSig false "namesListed" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "namesListed" ((PVar "brought") (PVar "path") (PCon "UseMember" (PVar "name") (PCon "True") PWild (PVar "alias"))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias")) (EVar "$sec$s")))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "broughtKey") (EApp (EApp (EVar "join") (ELit (LString "."))) (EVar "path"))) (EVar "name"))) (EVar "brought"))))
+(DFunDef false "namesListed" (PWild PWild (PVar "member")) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EListLit (EVar "name")))) (EApp (EVar "nameListed") (EVar "member"))))
+(DTypeSig false "memberRead" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "UseMember")))))))
+(DFunDef false "memberRead" ((PVar "brought") (PVar "written") (PVar "path") (PAs "member" (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") (PVar "alias")))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "broughtKey") (EApp (EApp (EVar "join") (ELit (LString "."))) (EVar "path"))) (EVar "name"))) (EVar "brought")) (arm (PCon "Some" (PVar "names")) () (EIf (EApp (EApp (EVar "any") (ELam ((PVar "given")) (EApp (EApp (EVar "omHasKey") (EVar "given")) (EVar "written")))) (EVar "names")) (EApp (EVar "Some") (EVar "member")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (EVar "written")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "name")) (EVar "False")) (EVar "loc")) (EVar "alias"))) (EVar "None")))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "member")))))
+(DFunDef false "memberRead" (PWild (PVar "written") PWild (PVar "member")) (EMatch (EApp (EVar "nameListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written")) (EApp (EVar "Some") (EVar "member")) (EVar "None"))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "member")))))
+(DTypeSig true "broughtNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "broughtNames" ((PVar "program")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "inner") (PVar "decl")) (EMatch (EApp (EVar "typeName") (EVar "decl")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "broughtKey") (EVar "mid")) (EVar "name"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "typeUseNames") (EVar "decl")))) (EVar "inner"))) (arm (PCon "None") () (EVar "inner"))))) (EVar "acc")) (EVar "decls")))) (EVar "omEmpty")) (EVar "program")))
+(DTypeSig false "broughtKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "broughtKey" ((PVar "mid") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
+(DTypeSig false "typeName" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "typeName" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataName" None)) true) () (EApp (EVar "Some") (EVar "dataName"))) (arm (PRec "DNewtype" ((rf "newtypeName" None)) true) () (EApp (EVar "Some") (EVar "newtypeName"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "typeUseNames" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "typeUseNames" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataCtors" None) (rf "dataExtern" None)) true) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "dataExtern")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "dataCtors")))))) (EApp (EVar "Some") (EApp (EApp (EVar "flatMap") (ELam ((PCon "Variant" (PVar "ctor") (PVar "payload"))) (EBinOp "::" (EVar "ctor") (EMatch (EVar "payload") (arm (PCon "ConNamed" (PVar "fields") PWild) () (EApp (EApp (EVar "map") (ELam ((PCon "Field" (PVar "label") PWild)) (EVar "label"))) (EVar "fields"))) (arm (PCon "ConPos" PWild) () (EListLit)))))) (EVar "dataCtors")))) (arm (PRec "DNewtype" ((rf "newtypeCtor" None)) true) () (EApp (EVar "Some") (EListLit (EVar "newtypeCtor")))) (arm PWild () (EVar "None"))))
+(DTypeSig true "typeAloneNames" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "typeAloneNames" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataParams" (PList))) true) () (EApp (EVar "typeUseNames") (EVar "decl"))) (arm (PRec "DNewtype" ((rf "newtypeParams" (PList))) true) () (EApp (EVar "typeUseNames") (EVar "decl"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "ctorsShown" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "ctorsShown" ((PVar "decl")) (EApp (EVar "declExportsCtors") (EApp (EVar "bareDecl") (EVar "decl"))))
+(DTypeSig false "typeHead" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "typeHead" ((PVar "decl")) (EApp (EApp (EVar "underAttrs") (EVar "bareHead")) (EVar "decl")))
+(DTypeSig false "bareHead" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "bareHead" ((PAs "d" (PRec "DData" () true))) (EVariantUpdate "DData" (EVar "d") ((fa "dataCtors" (EListLit)) (fa "dataCtorBinders" (EListLit)) (fa "dataCtorLocs" (EListLit)))))
+(DFunDef false "bareHead" ((PAs "d" (PRec "DNewtype" () true))) (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeCtor" (ELit (LString ""))) (fa "newtypeCtorBinders" (EListLit)) (fa "newtypeFieldTy" (EApp (EVar "TyTuple") (EListLit))))))
+(DFunDef false "bareHead" ((PVar "d")) (EVar "d"))
+(DTypeSig false "underAttrs" (TyFun (TyFun (TyCon "Decl") (TyCon "Decl")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "underAttrs" ((PVar "change") (PVar "decl")) (EMatch (EApp (EVar "declAttrs") (EVar "decl")) (arm (PList) () (EApp (EVar "change") (EVar "decl"))) (arm (PVar "attrs") () (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "change") (EApp (EVar "bareDecl") (EVar "decl")))))))
+(DTypeSig false "implPlain" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "implPlain" ((PVar "decl")) (EApp (EApp (EVar "underAttrs") (EVar "barePlain")) (EVar "decl")))
+(DTypeSig false "barePlain" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "barePlain" ((PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EBlock (DoLet false false (PTuple (PVar "plain") PWild) (EApp (EApp (EApp (EVar "fold") (ELam ((PTuple (PVar "kept") (PVar "seen")) (PAs "method" (PCon "ImplMethod" (PVar "name") (PVar "pats") (PVar "body")))) (EIf (EApp (EVar "isEmpty") (EVar "pats")) (ETuple (EBinOp "::" (EVar "method") (EVar "kept")) (EVar "seen")) (EBlock (DoLet false false (PVar "shape") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "length") (EVar "pats"))))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "shape")) (EVar "seen")) (ETuple (EVar "kept") (EVar "seen")) (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "ImplMethod") (EVar "name")) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "PWild"))) (EVar "pats"))) (EVar "body")) (EVar "kept")) (EApp (EApp (EApp (EVar "omInsert") (EVar "shape")) (ELit LUnit)) (EVar "seen"))))))))) (ETuple (EListLit) (EVar "omEmpty"))) (EVar "methods"))) (DoExpr (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EVar "reverse") (EVar "plain"))))))))
+(DFunDef false "barePlain" ((PVar "d")) (EVar "d"))
+(DTypeSig false "bodied" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "bodied" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) () (EListLit (EVar "decl"))) (arm (PCon "DLetGroup" PWild PWild) () (EListLit (EVar "decl"))) (arm (PRec "DImpl" ((rf "methods" None)) true) () (EApp (EVar "clausesAlone") (EApp (EApp (EVar "filterMap") (ELam ((PCon "ImplMethod" PWild (PVar "pats") (PVar "body"))) (EIf (EApp (EVar "isEmpty") (EVar "pats")) (EApp (EVar "Some") (EApp (EApp (EVar "FunClause") (EListLit)) (EVar "body"))) (EVar "None")))) (EVar "methods")))) (arm (PRec "DInterface" ((rf "methods" None)) true) () (EApp (EVar "clausesAlone") (EApp (EApp (EVar "flatMap") (ELam ((PVar "method")) (EMatch (EVar "method") (arm (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EVar "clauses")) (arm PWild () (EListLit))))) (EVar "methods")))) (arm PWild () (EListLit))))
+(DTypeSig false "clausesAlone" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "clausesAlone" ((PList)) (EListLit))
+(DFunDef false "clausesAlone" ((PVar "clauses")) (EListLit (EApp (EApp (EVar "DLetGroup") (EVar "False")) (EListLit (EApp (EApp (EApp (EApp (EVar "LetBind") (ELit (LString ""))) (EVar "clauses")) (EVar "noDeclLoc")) (EVar "noBinderId"))))))
 (DTypeSig false "nameListed" (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "nameListed" ((PCon "UseMember" (PVar "name") (PCon "False") PWild (PVar "alias"))) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (DoExpr (EIf (EBinOp "||" (EBinOp "&&" (EApp (EVar "isLowerInitial") (EVar "name")) (EApp (EVar "isLowerInitial") (EVar "local"))) (EBinOp "&&" (EApp (EVar "isUpperInitial") (EVar "name")) (EApp (EVar "isUpperInitial") (EVar "local")))) (EApp (EVar "Some") (EVar "local")) (EVar "None")))))
 (DFunDef false "nameListed" (PWild) (EVar "None"))
@@ -340,12 +661,18 @@ isNumber text = isSome (stringToInt text)
 (DFunDef false "isLowerInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
 (DTypeSig false "isUpperInitial" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isUpperInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
+(DTypeSig false "wordsOf" (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "wordsOf" ((PCon "SAtom" (PVar "text")) (PVar "found")) (EIf (EBinOp "||" (EApp (EVar "isLowerInitial") (EVar "text")) (EApp (EVar "isUpperInitial") (EVar "text"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "text")) (ELit LUnit)) (EVar "found")) (EVar "found")))
+(DFunDef false "wordsOf" ((PCon "SList" (PVar "items")) (PVar "found")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "item")) (EApp (EApp (EVar "wordsOf") (EVar "item")) (EVar "acc")))) (EVar "found")) (EVar "items")))
 (DTypeSig false "atomsAmong" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SAtom" (PVar "text")) (PVar "found")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "text")) (EVar "asked")) (EApp (EApp (EApp (EVar "omInsert") (EVar "text")) (ELit LUnit)) (EVar "found")) (EVar "found")))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SList" (PVar "items")) (PVar "found")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "item")) (EApp (EApp (EApp (EVar "atomsAmong") (EVar "asked")) (EVar "item")) (EVar "acc")))) (EVar "found")) (EVar "items")))
-(DData Public "ObservedParts" () ((variant "ObservedParts" (ConNamed (field "opSigned" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "opRest" (TyCon "String")) (field "opMentions" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig true "observedParts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ObservedParts")))))
-(DFunDef false "observedParts" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "text") (ELam ((PVar "part")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EVar "part")))))) (DoLet false false (PVar "whole") (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid"))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "readDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "mentions") (EApp (EApp (EVar "flatMap") (EVar "declRefs")) (EVar "read"))) (DoLet false false (PVar "mentioned") (EApp (EApp (EVar "omFromNames") (EVar "mentions")) (EVar "omEmpty"))) (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "read"))) (EVar "omEmpty"))) (DoLet false false (PVar "defined") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild PWild PWild PWild) () (EListLit)) (arm PWild () (EApp (EVar "valueNames") (EVar "decl")))))) (EVar "read"))) (EVar "omEmpty"))) (DoLet false false (PVar "alone") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild (PVar "name") PWild PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "whole")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "exported"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "defined")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "mentioned")))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))) (DoExpr (ERecordCreate "ObservedParts" ((fa "opSigned" (EApp (EApp (EVar "filterMap") (ELam ((PVar "decl")) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (ETuple (EVar "name") (EApp (EVar "text") (EListLit (EVar "decl")))))) (EApp (EVar "alone") (EVar "decl"))))) (EVar "read"))) (fa "opRest" (EApp (EVar "text") (EApp (EApp (EVar "filter") (ELam ((PVar "decl")) (EApp (EVar "isNone") (EApp (EVar "alone") (EVar "decl"))))) (EVar "read")))) (fa "opMentions" (EApp (EVar "omKeys") (EVar "mentioned"))))))))
+(DData Public "TypedPart" () ((variant "TypedPart" (ConNamed (field "tpNames" (TyApp (TyCon "List") (TyCon "String"))) (field "tpShown" (TyCon "Bool")) (field "tpText" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "TypedPart")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TypedPart" ((rf "tpNames" (PVar "$der$a0")) (rf "tpShown" (PVar "$der$a1")) (rf "tpText" (PVar "$der$a2"))) false) (PRec "TypedPart" ((rf "tpNames" (PVar "$der$b0")) (rf "tpShown" (PVar "$der$b1")) (rf "tpText" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "TypedPart")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "TypedPart" ((rf "tpNames" (PVar "$der$a0")) (rf "tpShown" (PVar "$der$a1")) (rf "tpText" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TypedPart {")) (ELit (LString " tpNames = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", tpShown = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", tpText = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DData Public "ObservedParts" () ((variant "ObservedParts" (ConNamed (field "opSigned" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "opTyped" (TyApp (TyCon "List") (TyCon "TypedPart"))) (field "opRest" (TyCon "String")) (field "opMentions" (TyApp (TyCon "List") (TyCon "String"))) (field "opWords" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "observedParts" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ObservedParts"))))))
+(DFunDef false "observedParts" ((PVar "brought") (PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "keptDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "imports") (EApp (EApp (EVar "filter") (EVar "isImport")) (EVar "kept"))) (DoLet false false (PVar "read") (EApp (EApp (EVar "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "kept"))) (DoLet false false (PVar "text") (ELam ((PVar "part")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EBinOp "++" (EApp (EApp (EVar "filter") (EVar "isImport")) (EApp (EApp (EVar "importsRead") (EVar "brought")) (EBinOp "++" (EVar "imports") (EVar "part")))) (EVar "part"))))))) (DoLet false false (PVar "typeNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "decl")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "typeAloneNames") (EVar "decl"))))) (EVar "read"))) (DoLet false false (PVar "inBodies") (EIf (EBinOp "||" (EVar "whole") (EApp (EVar "isEmpty") (EVar "typeNames"))) (EVar "omEmpty") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "typeNames")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EApp (EApp (EVar "flatMap") (EVar "bodied")) (EVar "read")))) (EVar "omEmpty")))) (DoLet false false (PVar "typed") (ELam ((PVar "decl")) (EMatch (EApp (EVar "typeAloneNames") (EVar "decl")) (arm (PCon "Some" (PVar "names")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "whole")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "inBodies")))) (EVar "names")))))) (EApp (EVar "Some") (EVar "names"))) (arm PWild () (EVar "None"))))) (DoLet false false (PVar "mentions") (EApp (EApp (EVar "flatMap") (EVar "declRefs")) (EVar "read"))) (DoLet false false (PVar "mentioned") (EApp (EApp (EVar "omFromNames") (EVar "mentions")) (EVar "omEmpty"))) (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "kept"))) (EVar "omEmpty"))) (DoLet false false (PVar "defined") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild PWild PWild PWild) () (EListLit)) (arm PWild () (EApp (EVar "valueNames") (EVar "decl")))))) (EVar "read"))) (EVar "omEmpty"))) (DoLet false false (PVar "alone") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild (PVar "name") PWild PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "whole")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "exported"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "defined")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "mentioned")))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))) (DoExpr (ERecordCreate "ObservedParts" ((fa "opSigned" (EApp (EApp (EVar "filterMap") (ELam ((PVar "decl")) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (ETuple (EVar "name") (EApp (EVar "text") (EListLit (EVar "decl")))))) (EApp (EVar "alone") (EVar "decl"))))) (EVar "read"))) (fa "opTyped" (EApp (EApp (EVar "filterMap") (ELam ((PVar "decl")) (EApp (EApp (EVar "map") (ELam ((PVar "names")) (ERecordCreate "TypedPart" ((fa "tpNames" (EVar "names")) (fa "tpShown" (EApp (EVar "ctorsShown") (EVar "decl"))) (fa "tpText" (EApp (EVar "text") (EListLit (EVar "decl")))))))) (EApp (EVar "typed") (EVar "decl"))))) (EVar "read"))) (fa "opRest" (EApp (EVar "text") (EApp (EApp (EVar "filterMap") (ELam ((PVar "decl")) (EIf (EApp (EVar "isSome") (EApp (EVar "alone") (EVar "decl"))) (EVar "None") (EIf (EApp (EVar "isSome") (EApp (EVar "typed") (EVar "decl"))) (EApp (EVar "Some") (EApp (EVar "typeHead") (EVar "decl"))) (EIf (EVar "whole") (EApp (EVar "Some") (EVar "decl")) (EApp (EVar "Some") (EApp (EVar "implPlain") (EVar "decl")))))))) (EVar "read")))) (fa "opMentions" (EApp (EVar "omKeys") (EVar "mentioned"))) (fa "opWords" (EApp (EVar "omKeys") (EApp (EApp (EVar "wordsOf") (EApp (EVar "declsSExp") (EApp (EApp (EVar "flatMap") (EVar "bodied")) (EVar "read")))) (EVar "omEmpty")))))))))
 (DTypeSig true "readWhole" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "readWhole" ((PVar "among") (PVar "mid")) (EApp (EApp (EVar "omHasKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "_test")))) (EVar "among")))
 (DTypeSig false "readByImporters" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -379,28 +706,68 @@ isNumber text = isSome (stringToInt text)
 (DFunDef false "isNumber" ((PVar "text")) (EApp (EVar "isSome") (EApp (EVar "stringToInt") (EVar "text"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "LetBind" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Field" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "declAttrs" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsCtors" false) (mem "directIn" false) (mem "nsValues" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isLower" false) (mem "isUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DTypeSig true "observedDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EApp (EApp (EApp (EVar "readDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))))
-(DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "readDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "signedName")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "plainlySigned")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "observed") (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "observedDecl") (EVar "signed")) (EVar "plain"))) (EApp (EApp (EVar "zipDecls") (EVar "decls")) (EApp (EApp (EVar "declHeads") (ELam (PWild) (EVar "True"))) (EVar "decls"))))) (DoExpr (EApp (EVar "importsRead") (EIf (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid")) (EVar "observed") (EApp (EVar "readByImporters") (EVar "observed")))))))
-(DTypeSig false "importsRead" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "importsRead" ((PVar "decls")) (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EDictApp "flatMap") (EVar "listedNames")) (EVar "decls"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "asked")) (EVar "decls") (EBlock (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "decls"))) (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "asked")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EVar "others"))) (EVar "omEmpty"))) (DoLet false false (PVar "qualifiers") (EApp (EApp (EVar "omFromNames") (EApp (EVar "usedQualifiers") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "member")) (EMatch (EApp (EVar "nameListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written"))) (arm (PCon "None") () (EVar "True"))))) (EVar "members"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "read")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "members")))) (EApp (EVar "not") (EApp (EApp (EVar "qualifierWritten") (EVar "qualifiers")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "members"))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "read"))) (EVar "loc"))))))) (arm PWild () (EApp (EVar "Some") (EVar "decl")))))) (EVar "decls"))))))))
+(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EApp (EApp (EApp (EApp (EVar "readDecls") (EVar "omEmpty")) (EVar "among")) (EVar "mid")) (EVar "decls"))))))
+(DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "readDecls" ((PVar "brought") (PVar "among") (PVar "mid") (PVar "decls")) (EApp (EApp (EVar "importsRead") (EVar "brought")) (EApp (EApp (EApp (EVar "keptDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))
+(DTypeSig false "keptDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "keptDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "signedName")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "plainlySigned")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "observed") (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "observedDecl") (EVar "signed")) (EVar "plain"))) (EApp (EApp (EVar "zipDecls") (EVar "decls")) (EApp (EApp (EVar "declHeads") (ELam (PWild) (EVar "True"))) (EVar "decls"))))) (DoExpr (EIf (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid")) (EVar "observed") (EApp (EVar "readByImporters") (EVar "observed"))))))
+(DTypeSig false "importsRead" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "importsRead" ((PVar "brought") (PVar "decls")) (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "listedNames") (EVar "brought"))) (EVar "decls"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "asked")) (EVar "decls") (EBlock (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "decls"))) (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "asked")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EVar "others"))) (EVar "omEmpty"))) (DoLet false false (PVar "qualifiers") (EApp (EApp (EVar "omFromNames") (EApp (EVar "usedQualifiers") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EVar "memberRead") (EVar "brought")) (EVar "written")) (EVar "path"))) (EVar "members"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "read")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "members")))) (EApp (EVar "not") (EApp (EApp (EVar "qualifierWritten") (EVar "qualifiers")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "members"))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "read"))) (EVar "loc"))))))) (arm PWild () (EApp (EVar "Some") (EVar "decl")))))) (EVar "decls"))))))))
 (DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isImport" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DUse" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "qualifierWritten" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UsePath") (TyCon "Bool"))))
 (DFunDef false "qualifierWritten" ((PVar "qualifiers") (PVar "path")) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "omHasKey") (EVar "q")) (EVar "qualifiers"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "listedNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "listedNames" ((PCon "DUse" (PCon "False") (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EMethodRef "filterMap") (EVar "nameListed")) (EVar "members")))
-(DFunDef false "listedNames" (PWild) (EListLit))
+(DTypeSig false "listedNames" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "listedNames" ((PVar "brought") (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "member")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EApp (EVar "namesListed") (EVar "brought")) (EVar "path")) (EVar "member"))))) (EVar "members")))
+(DFunDef false "listedNames" (PWild PWild) (EListLit))
+(DTypeSig false "namesListed" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "namesListed" ((PVar "brought") (PVar "path") (PCon "UseMember" (PVar "name") (PCon "True") PWild (PVar "alias"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias")) (EVar "$sec$s")))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "broughtKey") (EApp (EApp (EVar "join") (ELit (LString "."))) (EVar "path"))) (EVar "name"))) (EVar "brought"))))
+(DFunDef false "namesListed" (PWild PWild (PVar "member")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EListLit (EVar "name")))) (EApp (EVar "nameListed") (EVar "member"))))
+(DTypeSig false "memberRead" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "UseMember")))))))
+(DFunDef false "memberRead" ((PVar "brought") (PVar "written") (PVar "path") (PAs "member" (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") (PVar "alias")))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "broughtKey") (EApp (EApp (EVar "join") (ELit (LString "."))) (EVar "path"))) (EVar "name"))) (EVar "brought")) (arm (PCon "Some" (PVar "names")) () (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "given")) (EApp (EApp (EVar "omHasKey") (EVar "given")) (EVar "written")))) (EVar "names")) (EApp (EVar "Some") (EVar "member")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (EVar "written")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "name")) (EVar "False")) (EVar "loc")) (EVar "alias"))) (EVar "None")))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "member")))))
+(DFunDef false "memberRead" (PWild (PVar "written") PWild (PVar "member")) (EMatch (EApp (EVar "nameListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written")) (EApp (EVar "Some") (EVar "member")) (EVar "None"))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "member")))))
+(DTypeSig true "broughtNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "broughtNames" ((PVar "program")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "inner") (PVar "decl")) (EMatch (EApp (EVar "typeName") (EVar "decl")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "broughtKey") (EVar "mid")) (EVar "name"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "typeUseNames") (EVar "decl")))) (EVar "inner"))) (arm (PCon "None") () (EVar "inner"))))) (EVar "acc")) (EVar "decls")))) (EVar "omEmpty")) (EVar "program")))
+(DTypeSig false "broughtKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "broughtKey" ((PVar "mid") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
+(DTypeSig false "typeName" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "typeName" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataName" None)) true) () (EApp (EVar "Some") (EVar "dataName"))) (arm (PRec "DNewtype" ((rf "newtypeName" None)) true) () (EApp (EVar "Some") (EVar "newtypeName"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "typeUseNames" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "typeUseNames" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataCtors" None) (rf "dataExtern" None)) true) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "dataExtern")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "dataCtors")))))) (EApp (EVar "Some") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "Variant" (PVar "ctor") (PVar "payload"))) (EBinOp "::" (EVar "ctor") (EMatch (EVar "payload") (arm (PCon "ConNamed" (PVar "fields") PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PCon "Field" (PVar "label") PWild)) (EVar "label"))) (EVar "fields"))) (arm (PCon "ConPos" PWild) () (EListLit)))))) (EVar "dataCtors")))) (arm (PRec "DNewtype" ((rf "newtypeCtor" None)) true) () (EApp (EVar "Some") (EListLit (EVar "newtypeCtor")))) (arm PWild () (EVar "None"))))
+(DTypeSig true "typeAloneNames" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "typeAloneNames" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataParams" (PList))) true) () (EApp (EVar "typeUseNames") (EVar "decl"))) (arm (PRec "DNewtype" ((rf "newtypeParams" (PList))) true) () (EApp (EVar "typeUseNames") (EVar "decl"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "ctorsShown" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "ctorsShown" ((PVar "decl")) (EApp (EVar "declExportsCtors") (EApp (EVar "bareDecl") (EVar "decl"))))
+(DTypeSig false "typeHead" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "typeHead" ((PVar "decl")) (EApp (EApp (EVar "underAttrs") (EVar "bareHead")) (EVar "decl")))
+(DTypeSig false "bareHead" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "bareHead" ((PAs "d" (PRec "DData" () true))) (EVariantUpdate "DData" (EVar "d") ((fa "dataCtors" (EListLit)) (fa "dataCtorBinders" (EListLit)) (fa "dataCtorLocs" (EListLit)))))
+(DFunDef false "bareHead" ((PAs "d" (PRec "DNewtype" () true))) (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeCtor" (ELit (LString ""))) (fa "newtypeCtorBinders" (EListLit)) (fa "newtypeFieldTy" (EApp (EVar "TyTuple") (EListLit))))))
+(DFunDef false "bareHead" ((PVar "d")) (EVar "d"))
+(DTypeSig false "underAttrs" (TyFun (TyFun (TyCon "Decl") (TyCon "Decl")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "underAttrs" ((PVar "change") (PVar "decl")) (EMatch (EApp (EVar "declAttrs") (EVar "decl")) (arm (PList) () (EApp (EVar "change") (EVar "decl"))) (arm (PVar "attrs") () (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "change") (EApp (EVar "bareDecl") (EVar "decl")))))))
+(DTypeSig false "implPlain" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "implPlain" ((PVar "decl")) (EApp (EApp (EVar "underAttrs") (EVar "barePlain")) (EVar "decl")))
+(DTypeSig false "barePlain" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "barePlain" ((PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EBlock (DoLet false false (PTuple (PVar "plain") PWild) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PTuple (PVar "kept") (PVar "seen")) (PAs "method" (PCon "ImplMethod" (PVar "name") (PVar "pats") (PVar "body")))) (EIf (EApp (EMethodRef "isEmpty") (EVar "pats")) (ETuple (EBinOp "::" (EVar "method") (EVar "kept")) (EVar "seen")) (EBlock (DoLet false false (PVar "shape") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "length") (EVar "pats"))))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "shape")) (EVar "seen")) (ETuple (EVar "kept") (EVar "seen")) (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "ImplMethod") (EVar "name")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "PWild"))) (EVar "pats"))) (EVar "body")) (EVar "kept")) (EApp (EApp (EApp (EVar "omInsert") (EVar "shape")) (ELit LUnit)) (EVar "seen"))))))))) (ETuple (EListLit) (EVar "omEmpty"))) (EVar "methods"))) (DoExpr (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EVar "reverse") (EVar "plain"))))))))
+(DFunDef false "barePlain" ((PVar "d")) (EVar "d"))
+(DTypeSig false "bodied" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "bodied" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) () (EListLit (EVar "decl"))) (arm (PCon "DLetGroup" PWild PWild) () (EListLit (EVar "decl"))) (arm (PRec "DImpl" ((rf "methods" None)) true) () (EApp (EVar "clausesAlone") (EApp (EApp (EMethodRef "filterMap") (ELam ((PCon "ImplMethod" PWild (PVar "pats") (PVar "body"))) (EIf (EApp (EMethodRef "isEmpty") (EVar "pats")) (EApp (EVar "Some") (EApp (EApp (EVar "FunClause") (EListLit)) (EVar "body"))) (EVar "None")))) (EVar "methods")))) (arm (PRec "DInterface" ((rf "methods" None)) true) () (EApp (EVar "clausesAlone") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "method")) (EMatch (EVar "method") (arm (PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EVar "clauses")) (arm PWild () (EListLit))))) (EVar "methods")))) (arm PWild () (EListLit))))
+(DTypeSig false "clausesAlone" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "clausesAlone" ((PList)) (EListLit))
+(DFunDef false "clausesAlone" ((PVar "clauses")) (EListLit (EApp (EApp (EVar "DLetGroup") (EVar "False")) (EListLit (EApp (EApp (EApp (EApp (EVar "LetBind") (ELit (LString ""))) (EVar "clauses")) (EVar "noDeclLoc")) (EVar "noBinderId"))))))
 (DTypeSig false "nameListed" (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "nameListed" ((PCon "UseMember" (PVar "name") (PCon "False") PWild (PVar "alias"))) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (DoExpr (EIf (EBinOp "||" (EBinOp "&&" (EApp (EVar "isLowerInitial") (EVar "name")) (EApp (EVar "isLowerInitial") (EVar "local"))) (EBinOp "&&" (EApp (EVar "isUpperInitial") (EVar "name")) (EApp (EVar "isUpperInitial") (EVar "local")))) (EApp (EVar "Some") (EVar "local")) (EVar "None")))))
 (DFunDef false "nameListed" (PWild) (EVar "None"))
@@ -408,12 +775,18 @@ isNumber text = isSome (stringToInt text)
 (DFunDef false "isLowerInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
 (DTypeSig false "isUpperInitial" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isUpperInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
+(DTypeSig false "wordsOf" (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "wordsOf" ((PCon "SAtom" (PVar "text")) (PVar "found")) (EIf (EBinOp "||" (EApp (EVar "isLowerInitial") (EVar "text")) (EApp (EVar "isUpperInitial") (EVar "text"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "text")) (ELit LUnit)) (EVar "found")) (EVar "found")))
+(DFunDef false "wordsOf" ((PCon "SList" (PVar "items")) (PVar "found")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "item")) (EApp (EApp (EVar "wordsOf") (EVar "item")) (EVar "acc")))) (EVar "found")) (EVar "items")))
 (DTypeSig false "atomsAmong" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SAtom" (PVar "text")) (PVar "found")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "text")) (EVar "asked")) (EApp (EApp (EApp (EVar "omInsert") (EVar "text")) (ELit LUnit)) (EVar "found")) (EVar "found")))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SList" (PVar "items")) (PVar "found")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "item")) (EApp (EApp (EApp (EVar "atomsAmong") (EVar "asked")) (EVar "item")) (EVar "acc")))) (EVar "found")) (EVar "items")))
-(DData Public "ObservedParts" () ((variant "ObservedParts" (ConNamed (field "opSigned" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "opRest" (TyCon "String")) (field "opMentions" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig true "observedParts" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ObservedParts")))))
-(DFunDef false "observedParts" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "text") (ELam ((PVar "part")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EVar "part")))))) (DoLet false false (PVar "whole") (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid"))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "readDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "mentions") (EApp (EApp (EDictApp "flatMap") (EVar "declRefs")) (EVar "read"))) (DoLet false false (PVar "mentioned") (EApp (EApp (EVar "omFromNames") (EVar "mentions")) (EVar "omEmpty"))) (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "read"))) (EVar "omEmpty"))) (DoLet false false (PVar "defined") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild PWild PWild PWild) () (EListLit)) (arm PWild () (EApp (EVar "valueNames") (EVar "decl")))))) (EVar "read"))) (EVar "omEmpty"))) (DoLet false false (PVar "alone") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild (PVar "name") PWild PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "whole")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "exported"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "defined")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "mentioned")))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))) (DoExpr (ERecordCreate "ObservedParts" ((fa "opSigned" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "decl")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (ETuple (EVar "name") (EApp (EVar "text") (EListLit (EVar "decl")))))) (EApp (EVar "alone") (EVar "decl"))))) (EVar "read"))) (fa "opRest" (EApp (EVar "text") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "decl")) (EApp (EVar "isNone") (EApp (EVar "alone") (EVar "decl"))))) (EVar "read")))) (fa "opMentions" (EApp (EVar "omKeys") (EVar "mentioned"))))))))
+(DData Public "TypedPart" () ((variant "TypedPart" (ConNamed (field "tpNames" (TyApp (TyCon "List") (TyCon "String"))) (field "tpShown" (TyCon "Bool")) (field "tpText" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "TypedPart")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TypedPart" ((rf "tpNames" (PVar "$der$a0")) (rf "tpShown" (PVar "$der$a1")) (rf "tpText" (PVar "$der$a2"))) false) (PRec "TypedPart" ((rf "tpNames" (PVar "$der$b0")) (rf "tpShown" (PVar "$der$b1")) (rf "tpText" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "TypedPart")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "TypedPart" ((rf "tpNames" (PVar "$der$a0")) (rf "tpShown" (PVar "$der$a1")) (rf "tpText" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TypedPart {")) (ELit (LString " tpNames = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", tpShown = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", tpText = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DData Public "ObservedParts" () ((variant "ObservedParts" (ConNamed (field "opSigned" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "opTyped" (TyApp (TyCon "List") (TyCon "TypedPart"))) (field "opRest" (TyCon "String")) (field "opMentions" (TyApp (TyCon "List") (TyCon "String"))) (field "opWords" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "observedParts" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ObservedParts"))))))
+(DFunDef false "observedParts" ((PVar "brought") (PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "keptDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "imports") (EApp (EApp (EMethodRef "filter") (EVar "isImport")) (EVar "kept"))) (DoLet false false (PVar "read") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "kept"))) (DoLet false false (PVar "text") (ELam ((PVar "part")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EBinOp "++" (EApp (EApp (EMethodRef "filter") (EVar "isImport")) (EApp (EApp (EVar "importsRead") (EVar "brought")) (EBinOp "++" (EVar "imports") (EVar "part")))) (EVar "part"))))))) (DoLet false false (PVar "typeNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "decl")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "typeAloneNames") (EVar "decl"))))) (EVar "read"))) (DoLet false false (PVar "inBodies") (EIf (EBinOp "||" (EVar "whole") (EApp (EMethodRef "isEmpty") (EVar "typeNames"))) (EVar "omEmpty") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "typeNames")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EApp (EApp (EDictApp "flatMap") (EVar "bodied")) (EVar "read")))) (EVar "omEmpty")))) (DoLet false false (PVar "typed") (ELam ((PVar "decl")) (EMatch (EApp (EVar "typeAloneNames") (EVar "decl")) (arm (PCon "Some" (PVar "names")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "whole")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "inBodies")))) (EVar "names")))))) (EApp (EVar "Some") (EVar "names"))) (arm PWild () (EVar "None"))))) (DoLet false false (PVar "mentions") (EApp (EApp (EDictApp "flatMap") (EVar "declRefs")) (EVar "read"))) (DoLet false false (PVar "mentioned") (EApp (EApp (EVar "omFromNames") (EVar "mentions")) (EVar "omEmpty"))) (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "kept"))) (EVar "omEmpty"))) (DoLet false false (PVar "defined") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild PWild PWild PWild) () (EListLit)) (arm PWild () (EApp (EVar "valueNames") (EVar "decl")))))) (EVar "read"))) (EVar "omEmpty"))) (DoLet false false (PVar "alone") (ELam ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTypeSig" PWild (PVar "name") PWild PWild) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "whole")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "exported"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "defined")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "mentioned")))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))) (DoExpr (ERecordCreate "ObservedParts" ((fa "opSigned" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "decl")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (ETuple (EVar "name") (EApp (EVar "text") (EListLit (EVar "decl")))))) (EApp (EVar "alone") (EVar "decl"))))) (EVar "read"))) (fa "opTyped" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "decl")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "names")) (ERecordCreate "TypedPart" ((fa "tpNames" (EVar "names")) (fa "tpShown" (EApp (EVar "ctorsShown") (EVar "decl"))) (fa "tpText" (EApp (EVar "text") (EListLit (EVar "decl")))))))) (EApp (EVar "typed") (EVar "decl"))))) (EVar "read"))) (fa "opRest" (EApp (EVar "text") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "decl")) (EIf (EApp (EVar "isSome") (EApp (EVar "alone") (EVar "decl"))) (EVar "None") (EIf (EApp (EVar "isSome") (EApp (EVar "typed") (EVar "decl"))) (EApp (EVar "Some") (EApp (EVar "typeHead") (EVar "decl"))) (EIf (EVar "whole") (EApp (EVar "Some") (EVar "decl")) (EApp (EVar "Some") (EApp (EVar "implPlain") (EVar "decl")))))))) (EVar "read")))) (fa "opMentions" (EApp (EVar "omKeys") (EVar "mentioned"))) (fa "opWords" (EApp (EVar "omKeys") (EApp (EApp (EVar "wordsOf") (EApp (EVar "declsSExp") (EApp (EApp (EDictApp "flatMap") (EVar "bodied")) (EVar "read")))) (EVar "omEmpty")))))))))
 (DTypeSig true "readWhole" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "readWhole" ((PVar "among") (PVar "mid")) (EApp (EApp (EVar "omHasKey") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "_test")))) (EVar "among")))
 (DTypeSig false "readByImporters" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))

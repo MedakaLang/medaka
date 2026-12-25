@@ -1976,10 +1976,233 @@ test "unit emit: an emission of the whole over a record says why the record was 
         "a new type"
         (expectTextContainsAll
           [
-            "units: the whole program is emitted: step changed in more than function bodies and signatures",
+            "units: the whole program is emitted: step changed in more than function bodies, signatures and constructors",
           ]
           surface),
     ])
+
+-- A module of three types, one exported with its constructors and two it
+-- keeps to itself.  Its functions are too big to be handed on.
+kindsSrc : String
+kindsSrc =
+  """
+public export data Kind =
+  | Small
+  | Large Int
+
+data Inner = Inner Int | Empty
+
+data Wrapped f = Wrapped (f Int) | Bare
+
+export
+make : Int -> Kind
+make n = if n > 9 then Large (n + \{sumTerms ()}) else Small
+
+export
+inner : Int -> Int
+inner n = match Inner n
+  Inner k => k + \{sumTerms ()}
+  _ => 0
+"""
+
+-- Matches on each constructor of `Kind`, so that one more is a warning here.
+weigherSrc : String
+weigherSrc =
+  """
+import kinds.{Kind(..)}
+
+export
+weigh : Kind -> Int
+weigh Small = 1 + \{sumTerms ()}
+weigh (Large _) = 0
+"""
+
+-- Hands values of `Kind` on and names none of its constructors.
+passSrc : String
+passSrc =
+  """
+import kinds.{Kind, make}
+
+export
+again : Int -> Kind
+again n = make (n + \{sumTerms ()})
+"""
+
+kindsMain : String
+kindsMain =
+  """
+import kinds.{inner}
+import weigher.{weigh}
+import pass.{again}
+
+main : <IO> Unit
+main = println (intToString (weigh (again 12) + inner 1))
+"""
+
+-- Edits of `kinds.mdk`: a unit reads the constructors of a type where it
+-- names one, and `weigher` alone names one of `Kind`.
+kindEdits : List RecordEdit
+kindEdits = [
+  RecordEdit
+    "a constructor added to a type the module keeps to itself"
+    "Inner Int | Empty"
+    "Inner Int | Empty | Spare"
+    FromPart,
+  RecordEdit
+    "a constructor added to a type an importer matches on"
+    "  | Large Int\n"
+    "  | Large Int\n  | Huge\n"
+    FromReaders,
+  RecordEdit
+    "the constructors of that type in another order"
+    "  | Small\n  | Large Int\n"
+    "  | Large Int\n  | Small\n"
+    FromReaders,
+  RecordEdit "the first types again" "| Small" "| Small" FromReaders,
+  -- the impl a `deriving` clause becomes is read by every importer
+  RecordEdit
+    "an interface derived for that type"
+    "  | Large Int\n"
+    "  | Large Int\n  deriving (Eq)\n"
+    FromWhole,
+  RecordEdit "the first types after it" "| Small" "| Small" FromWhole,
+  -- the kind of a parameter comes from the constructors
+  RecordEdit
+    "a constructor added to a type with a parameter"
+    "Wrapped (f Int) | Bare"
+    "Wrapped (f Int) | Bare | Both"
+    FromWhole,
+  RecordEdit "the first types once more" "| Small" "| Small" FromWhole,
+]
+
+passImport : String
+passImport = "import kinds.{Kind, make}"
+
+-- Edits of `pass.mdk` over the first `kinds.mdk`: the constructors an import
+-- brings say nothing to another module while no declaration it reads writes
+-- one.
+passEdits : List RecordEdit
+passEdits = [
+  RecordEdit
+    "the constructors of a type listed in an import, for a function the module keeps to itself"
+    passImport
+    "import kinds.{Kind(..), make}\n\nspare : Kind -> Int\nspare Small = 1\nspare _ = 2"
+    FromPart,
+  RecordEdit
+    "a constructor a function with no signature builds"
+    passImport
+    "import kinds.{Kind(..), make}\n\nexport\nsmallest = Small"
+    FromWhole,
+]
+
+test "unit emit: a constructor that moves lowers the units that name one of its type" = withScratchDir
+  (work => match writeTree work [
+    ("kinds.mdk", kindsSrc),
+    ("weigher.mdk", weigherSrc),
+    ("pass.mdk", passSrc),
+    ("main.mdk", kindsMain),
+  ]
+    Err e => fail e
+    Ok () => match emitOver work "\{work}/recorded" "base" []
+      Err e => fail e
+      Ok (Emitted code _ err _) =>
+        expectEach
+          (("the empty store", expectEqual (0, FromWhole) (code, cameBy err))
+            :: recordRows work ("kinds.mdk", kindsSrc) 0 kindEdits
+              ++ recordRows work ("pass.mdk", passSrc) 100 passEdits))
+
+-- A module of an exported record, a record it keeps to itself with a field
+-- of the same name, and a type it keeps to itself that a function small
+-- enough to be copied builds.
+recsSrc : String
+recsSrc =
+  """
+public export data Shown = Shown { amount : Int, label : String }
+
+data Kept = Kept { amount : Int, spare : Int }
+
+data Pair = Pair Int Int
+
+export
+shown : Int -> Shown
+shown n = Shown { amount = n + \{sumTerms ()}, label = "s" }
+
+export
+kept : Int -> Int
+kept n = (Kept { amount = n, spare = \{sumTerms ()} }).amount
+
+export
+tiny : Int -> Pair
+tiny n = Pair n 1
+
+export
+first : Pair -> Int
+first (Pair a _) = a + \{sumTerms ()}
+"""
+
+-- Reads the field `amount` of `Shown` and of a record of its own, and holds
+-- the body of `tiny`.
+recsUserSrc : String
+recsUserSrc =
+  """
+import recs.{Shown, first, shown, tiny}
+
+data Mine = Mine { amount : Int }
+
+export
+total : Int -> Int
+total n =
+  (Mine { amount = n + \{sumTerms ()} }).amount
+    + (shown n).amount
+    + first (tiny n)
+"""
+
+recsMain : String
+recsMain =
+  """
+import recs.{kept}
+import user.{total}
+
+main : <IO> Unit
+main = println (intToString (total 1 + kept 2))
+"""
+
+-- Edits of `recs.mdk`.  The source of another module can write a field of
+-- `Shown` alone, and a program holds a record by its constructor.
+recEdits : List RecordEdit
+recEdits = [
+  RecordEdit
+    "the fields of a record the module keeps to itself, in another order"
+    "Kept { amount : Int, spare : Int }"
+    "Kept { spare : Int, amount : Int }"
+    FromPart,
+  RecordEdit
+    "the fields of an exported record an importer reads, in another order"
+    "Shown { amount : Int, label : String }"
+    "Shown { label : String, amount : Int }"
+    FromReaders,
+  RecordEdit "the first records again" "data Kept" "data Kept" FromReaders,
+  -- the clauses of `first` no longer cover the type, and the emission says so
+  RecordEdit
+    "a constructor added to a type kept to the module, which a body another unit copied builds"
+    "data Pair = Pair Int Int"
+    "data Pair = Pair Int Int | Solo"
+    FromReaders,
+]
+
+test "unit emit: a field that moves lowers the units that write it or hold its record" = withScratchDir
+  (work => match writeTree work [
+    ("recs.mdk", recsSrc),
+    ("user.mdk", recsUserSrc),
+    ("main.mdk", recsMain),
+  ]
+    Err e => fail e
+    Ok () => match emitOver work "\{work}/recorded" "base" []
+      Err e => fail e
+      Ok (Emitted code _ err _) =>
+        expectEach
+          (("the empty store", expectEqual (0, FromWhole) (code, cameBy err))
+            :: recordRows work ("recs.mdk", recsSrc) 0 recEdits))
 
 -- A module whose one function is too big to be handed on.
 leafSrc : String

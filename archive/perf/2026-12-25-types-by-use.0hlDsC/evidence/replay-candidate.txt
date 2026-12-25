@@ -1,0 +1,46 @@
+== d605e8ae5 inline: a binder an inlining leaves cannot capture a later read
+  files: ir/core_ir_lower.mdk ir/core_opt_inline.mdk 
+  (parent:  d605e8ae5.parent rc=0 332.3 G)
+  d605e8ae5 rc=0 15.5 G
+    units: ir.core_opt_inline, ir.core_ir_lower changed since the last emission, and no other unit is lowered again
+  units lowered: 2
+  same keys and entry as an emission from nothing (461 units)
+== ad04a3b07 externs: `medaka test --native` refuses an extern with no binding for this host, at its de
+  files: driver/build_cmd.mdk tools/probe_backend.mdk 
+  (parent:  ad04a3b07.parent rc=0 228.1 G)
+  ad04a3b07 rc=0 90.2 G
+    units: the whole program is emitted: the entry driver.medaka_cli read what driver.build_cmd tells otherwise
+    units: 7 of 461 have another key than at the last emission; another source: driver.build_cmd, tools.probe_backend; another interface digest: none
+  units lowered: 7
+  same keys and entry as an emission from nothing (461 units)
+== ef982bcb6 check-policy: --allow reads a value as a manifest writes it
+  files: tools/check_policy.mdk 
+  (parent:  ef982bcb6.parent rc=0 195.2 G)
+  ef982bcb6 rc=0 79.4 G
+    units: the whole program is emitted: the entry driver.medaka_cli read what tools.check_policy tells otherwise
+    units: 1 of 460 have another key than at the last emission; another source: tools.check_policy; another interface digest: none
+  units lowered: 1
+  5 keys differ from an emission from nothing: 4 with the same IR and interface file, 1 WITH OTHER CONTENT; entry same
+== 63133dba1 targets: a program that reaches `args` or `exit` is refused for a host that runs no proces
+  files: backend/extern_catalog.mdk tools/mcp_identity.mdk tools/target_check.mdk types/target_profile.mdk 
+  (parent:  63133dba1.parent rc=0 46.6 G)
+  63133dba1 rc=0 190.9 G
+    units: the whole program is emitted: types.target_profile changed in more than function bodies, signatures and constructors
+    units: 196 of 461 have another key than at the last emission; another source: backend.extern_catalog, types.target_profile, tools.target_check, tools.mcp_identity; another interface digest: types.target_profile
+  units lowered: 196
+  same keys and entry as an emission from nothing (461 units)
+== 20491405b types: one name written as an effect row and as a type in one signature is T-EFFECT-KIND-M
+  files: DIAGNOSTIC-CODES-DESIGN.md types/tc_decls.mdk types/tc_decls_types.mdk types/tc_diag_text.mdk types/tc_effects.mdk types/tc_global.mdk 
+  (parent:  20491405b.parent rc=0 52.1 G)
+  20491405b rc=0 31.7 G
+    units: types.tc_diag_text, types.tc_decls_types, types.tc_decls, types.tc_effects, types.tc_global changed since the last emission; types.tc_infer, types.tc_module read what moved and are lowered again, and no other unit is
+  units lowered: 0
+  same keys and entry as an emission from nothing (461 units)
+== 1e7cec5a9 types: MEDAKA_TC_TRACE=1 names the pass and binding that recorded each type error
+  files: support/stage_count.mdk types/tc_diag.mdk types/tc_module.mdk 
+  (parent:  1e7cec5a9.parent rc=0 51.8 G)
+  1e7cec5a9 rc=0 116.4 G
+    units: the whole program is emitted: the entry driver.medaka_cli read what support.stage_count tells otherwise
+    units: 8 of 461 have another key than at the last emission; another source: support.stage_count, types.tc_diag, types.tc_module; another interface digest: none
+  units lowered: 8
+  same keys and entry as an emission from nothing (461 units)

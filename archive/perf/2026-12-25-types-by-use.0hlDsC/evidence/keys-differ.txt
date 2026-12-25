@@ -1,0 +1,14 @@
+# The keys that differ from an emission from nothing (ef982bcb6, final emitter):
+line 271 of the manifest: over the record 221460baca421a1d95f90affc7834d81bf866df9f94c7929b5d4bcb29891bc07, from nothing 3b70f6f640641f83d780206f3cf1c591eeb0253c62bc2d19cc90631355227834
+line 306 of the manifest: over the record 886ee2c41abb883c98b2177f6f9396e4619ed050e77ed3fac744e0afdf855a6c, from nothing 455995724a8411876547b72ef0c386498ba19d9e90bcc19bada980ccccc896f4
+line 307 of the manifest: over the record 7ee0f09337bd65c1183123432795ffdea3b56b498a21d60fd2a9b17f6e03068e, from nothing 3976644bbae22e3dcc466e91857af86c6be10752a2bd32f9f440aef29bcb7fdc
+line 340 of the manifest: over the record be82e7386683b2c2ed951116ff66f5078e271878192896b120bcbad01a75655c, from nothing a338a57c9767757d6ba9c3f7f498337dac8a218c37b5a789899e4380491d185c
+line 363 of the manifest: over the record 6052178941b6288c0fd71a8317a0e996af05c4e115c184f55491d18b8efd501f, from nothing 2dac25ee7f0f8761ade07859e77e48d025d4ee04a9e34e95129ed2f11e5675d3
+
+# per unit: IR, interface file, and the lines of the read files that differ other than in a $grant_arg number
+271 tools.probe_transcript ll=same iface=same
+306 tools.fetch_cmd ll=same iface=IFACE-DIFFERS (one line: the digest of the body of gitPresent, which holds $grant_arg_<n>)
+307 tools.add_cmd ll=same iface=same
+340 test_process ll=same iface=same
+363 tools.lint_index ll=same iface=same
+no read line differs other than in a $grant_arg number
