@@ -1,0 +1,99 @@
+-- bench.mdk <mode> <n> <rounds> <dir>: string-keyed maps over the identifiers of a source tree.
+-- mode: prep (gather keys only) | map (stdlib Map String) | hmap (hash-ordered tree) | hmapmix (the same, hash mixed once more)
+import fs.{readFile, walkFiles}
+import list.{head, drop, take, reverse}
+import map as Map
+import hash_map as H
+import path.{extname}
+import regex as R
+
+data HMap a = HTip | HBin Int String a (HMap a) (HMap a)
+
+hgetH : Int -> String -> HMap a -> Option a
+hgetH _ _ HTip = None
+hgetH h k (HBin h2 k2 v l r) =
+  if h < h2 then hgetH h k l
+  else if h > h2 then hgetH h k r
+  else match compare k k2
+    Lt => hgetH h k l
+    Gt => hgetH h k r
+    Eq => Some v
+
+hinsertH : Int -> String -> a -> HMap a -> HMap a
+hinsertH h k v HTip = HBin h k v HTip HTip
+hinsertH h k v (HBin h2 k2 v2 l r) =
+  if h < h2 then HBin h2 k2 v2 (hinsertH h k v l) r
+  else if h > h2 then HBin h2 k2 v2 l (hinsertH h k v r)
+  else match compare k k2
+    Lt => HBin h2 k2 v2 (hinsertH h k v l) r
+    Gt => HBin h2 k2 v2 l (hinsertH h k v r)
+    Eq => HBin h2 k2 v l r
+
+hdepth : HMap a -> Int
+hdepth HTip = 0
+hdepth (HBin _ _ _ l r) = 1 + max (hdepth l) (hdepth r)
+
+-- Hits found over `rounds` passes of every key and every key with a suffix (a miss).
+lookupsMap : Map.Map String Int -> List String -> List String -> Int -> Int -> Int
+lookupsMap m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (Map.get k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (Map.get k m) then n + 1 else n) a misses
+    lookupsMap m keys misses (rounds - 1) b
+
+lookupsH : (String -> Int) -> HMap Int -> List String -> List String -> Int -> Int -> Int
+lookupsH hk m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (hgetH (hk k) k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (hgetH (hk k) k m) then n + 1 else n) a misses
+    lookupsH hk m keys misses (rounds - 1) b
+
+-- `builds` maps built from the keys in their order; the last one is returned.
+buildMap : List String -> Int -> Map.Map String Int -> Map.Map String Int
+buildMap keys builds m =
+  if builds == 0 then m else buildMap keys (builds - 1) (fold (acc k => Map.insert k 1 acc) Map.empty keys)
+
+buildH : (String -> Int) -> List String -> Int -> HMap Int -> HMap Int
+buildH hk keys builds m =
+  if builds == 0 then m else buildH hk keys (builds - 1) (fold (acc k => hinsertH (hk k) k 1 acc) HTip keys)
+
+lookupsHash : H.HashMap String Int -> List String -> List String -> Int -> Int -> Int
+lookupsHash m keys misses rounds acc =
+  if rounds == 0 then acc else
+    let a = fold (n k => if isSome (H.get k m) then n + 1 else n) acc keys
+    let b = fold (n k => if isSome (H.get k m) then n + 1 else n) a misses
+    lookupsHash m keys misses (rounds - 1) b
+
+buildHash : List String -> Int -> H.HashMap String Int -> H.HashMap String Int
+buildHash keys builds m =
+  if builds == 0 then m else
+    let fresh = H.new ()
+    each (k => H.insertInPlace k 1 fresh) keys
+    buildHash keys (builds - 1) fresh
+
+main =
+  let mode = optionOr "prep" (head (args ()))
+  let n = optionOr 1000 (flatMap stringToInt (head (drop 1 (args ()))))
+  let rounds = optionOr 1 (flatMap stringToInt (head (drop 2 (args ()))))
+  let dir = optionOr "compiler" (head (drop 3 (args ())))
+  let word = R.compileOrPanic "[A-Za-z_][A-Za-z0-9_']*"
+  let files = filter (f => extname f == ".mdk") (resultOr [] (walkFiles dir))
+  let words = flatMap (f => map (m => m.text) (R.findAll word (resultOr "" (readFile f)))) files
+  let distinct = reverse (snd (fold ((seen, acc) w => if Map.has w seen then (seen, acc) else (Map.insert w () seen, w :: acc)) (Map.empty, []) words))
+  let keys = take n distinct
+  let misses = map (k => k ++ "?") keys
+  let builds = optionOr 1 (flatMap stringToInt (head (drop 4 (args ()))))
+  if mode == "map" then
+    let m = buildMap keys builds Map.empty
+    println "map keys=\{length keys} hits=\{lookupsMap m keys misses rounds 0}"
+  else if mode == "hmap" then
+    let m = buildH hashString keys builds HTip
+    println "hmap keys=\{length keys} depth=\{hdepth m} hits=\{lookupsH hashString m keys misses rounds 0}"
+  else if mode == "hashmap" then
+    let m = buildHash keys builds (H.new ())
+    println "hashmap keys=\{length keys} hits=\{lookupsHash m keys misses rounds 0}"
+  else if mode == "hmapmix" then
+    let hk = s => hashInt (hashString s)
+    let m = buildH hk keys builds HTip
+    println "hmapmix keys=\{length keys} depth=\{hdepth m} hits=\{lookupsH hk m keys misses rounds 0}"
+  else println "prep keys=\{length keys} of \{length distinct}"
