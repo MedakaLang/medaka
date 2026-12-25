@@ -311,6 +311,20 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a parametric impl's body: a goal a local keeps, an annotation gives, the more specific instance answers",
       expectCheckAccept (fixture "open_goal_impl_body_accept.mdk"),
     ),
+    (
+      "a goal a variable nothing fixes leaves to one instance is held to that instance",
+      expectCheckReject (fixture "open_goal_determined_reject.mdk") [
+        "open_goal_determined_reject.mdk:29:18: `impl Conv a b b` is the instance for `Conv c (Unit -> <Stdout> Int) (Unit -> Int)`",
+        "open_goal_determined_reject.mdk:32:12: `impl Conv a b b` is the instance for `Conv c (Dir \"b/*\") (Dir \"a/*\")`",
+        "open_goal_determined_reject.mdk:50:21: `impl Need (List a) (Unit -> <Stdout> Int)` is the instance for `Need (List b) (Unit -> Int)`",
+        "open_goal_determined_reject.mdk:68:25: `impl Want (List a) (Unit -> <Stdout> Int)` is the instance for `Want (List b) (Unit -> Int)`",
+        "open_goal_determined_reject.mdk:89:18: `impl Base a (Unit -> <Stdout> Int)` is the instance for `Base b (Unit -> Int)`",
+      ],
+    ),
+    (
+      "a determined goal at its instance's own rows and authority",
+      expectCheckAccept (fixture "open_goal_determined_accept.mdk"),
+    ),
   ]
 
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes

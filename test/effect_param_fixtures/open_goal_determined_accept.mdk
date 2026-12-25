@@ -1,0 +1,95 @@
+-- A goal with a variable nothing fixes, answered by the one instance that
+-- unifies with it, at the rows and the authority that instance's head writes.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+quietly : Unit -> <> Int
+quietly () = 7
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+data K = K (Unit -> <> Int)
+
+runK : K -> Int
+runK (K f) = f ()
+
+data Dir (d : Authority FileRead) = Dir String
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a a where
+  conv _ x = x
+
+viaConv : Conv k a b => List k -> a -> b
+viaConv ks x = conv ks x
+
+sameRow : Unit -> <> Int
+sameRow () = app (viaConv [] quietly)
+
+loudRow : Unit -> <Stdout> Int
+loudRow () = (viaConv [] loud : Unit -> <Stdout> Int) ()
+
+sameDir : Dir "a/*" -> Dir "a/*"
+sameDir d = viaConv [] d
+
+interface Need a b where
+  need : a -> b
+
+impl Need (List a) (Unit -> <> Int) where
+  need _ = quietly
+
+interface Mk a where
+  mk : List a -> K
+
+impl Mk a requires Need (List a) (Unit -> <> Int) where
+  mk xs = K (need xs)
+
+viaMk : Mk a => List a -> K
+viaMk xs = mk xs
+
+overVariables : Unit -> <> Int
+overVariables () = runK (viaMk [])
+
+interface Base a b where
+  base : List a -> b
+
+impl Base a (Unit -> <e> Int) where
+  base _ = _ => 7
+
+interface Sub a b requires Base a b where
+  sub : List a -> b -> Int
+
+impl Sub a (Unit -> <e> Int) where
+  sub _ _ = 1
+
+viaSub : Sub a b => List a -> b
+viaSub xs = base xs
+
+inSuper : Unit -> <> Int
+inSuper () = app (viaSub [])
+
+interface Fixed a b where
+  fixed : List a -> b
+
+impl Fixed Int (Unit -> <> Int) where
+  fixed _ = quietly
+
+viaFixed : Fixed a b => List a -> b
+viaFixed xs = fixed xs
+
+byHead : Unit -> <> Int
+byHead () = app (viaFixed [])
+
+main : <Stdout> Unit
+main =
+  println (sameRow ())
+  println (loudRow ())
+  match sameDir (Dir "a/x")
+    Dir s => println s
+  println (overVariables ())
+  println (inSuper ())
+  println (byHead ())

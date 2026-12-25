@@ -197,10 +197,13 @@ import types.tc_solve_entail.{
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
   selectableHead,
+  goalsClosed,
+  heldRowReqs,
   headScopeAt,
   reportGivenQualifiers,
   reportHeadQualifiers,
   reportHeadRowsDiffer,
+  reportHeadDiffers,
   settleGoalQualifiers,
   implMatchesU,
   univConcreteBucket,
@@ -2447,7 +2450,11 @@ checkSuperGoalReqs sx univ walk iface args loc scope =
     (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
       Some given =>
         reportGivenQualifiers { sx | sxSite = loc } e.sgIface given e.sgArgs
-      None => checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
+      None if allConcreteHeads e.sgArgs =>
+        checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope
+      -- An open super goal is held by the instance dispatch reaches for it,
+      -- as an open prerequisite is (`checkReqOne`).
+      None => holdReducedGoal sx univ walk e.sgIface e.sgArgs loc scope)
     (superGoalsEntered sx.sxModule univ walk loc [] iface args)
 
 -- R-SUPER-CARRY (DICT-SEMANTICS §6.1.4 point 4).  A dictionary for a goal carries one
@@ -2605,22 +2612,25 @@ holdReducedGoal sx univ walk iface args loc scope =
     Some _ => match findMatchingImplReqsU ReadsHead sx univ iface args
       Some _ => checkNestedReqs sx univ walk iface args loc scope
       None => ()
-    None if allList isBareTyvarMono args => ()
-    None => holdDeterminedGoal sx iface args loc scope
+    None if allList isBareTyvarMono args && goalsClosed sx.sxModule args => ()
+    None => holdDeterminedGoal sx univ walk iface args loc scope
 
 -- A goal with a variable no binder has quantified selects nothing
 -- (`selectableHead`), and the first instance that matches it would be an
 -- answer by declaration order.  Its verdict reaches one instance all the same
 -- when one alone unifies with it, or when those that do have a stable minimum
--- (`verdictReach`), and that is the instance its route is minted for: so that
--- one's head is held.
+-- (`verdictReach`), and that is the instance its route is minted for
+-- (`routeUndeterminedTop`): so that one is held, at the types the unification
+-- gave the goal's variables.
 holdDeterminedGoal : SiteCtx ->
+  ImplUniverse ->
+  ReqWalk ->
   IfaceRef ->
   List Mono ->
   Option Loc ->
   ScopeId ->
   Unit
-holdDeterminedGoal sx iface args loc scope =
+holdDeterminedGoal sx univ walk iface args loc scope =
   let mctx = sx.sxModule
   let rigidIds = mctx.mcCells.declaredSigVarIds.value
   match goalCandidates mctx rigidIds args (goalRows mctx iface args)
@@ -2634,8 +2644,64 @@ holdDeterminedGoal sx iface args loc scope =
         args
         scope
         unifying)
-        ReachOne row => holdRowHead sx loc iface args row
+        ReachOne row =>
+          holdReachedRow
+            sx
+            univ
+            walk
+            iface
+            (argsReaching mctx row unifying args)
+            loc
+            scope
+            row
         ReachNone | ReachMany => ()
+
+-- [args] at the types the unification that reached [row] gave their variables.
+argsReaching : ModuleCtx ->
+  ImplRow ->
+  List (ImplRow, List (Int, Mono)) ->
+  List Mono ->
+  List Mono
+argsReaching mctx (ImplRow id _ _ _ _ _ _) unifying args =
+  match filterList (cand => implRowId (fst cand) == id) unifying
+    (_, subst) :: _ => map (substMono mctx.mcGraph subst [] []) args
+    [] => args
+
+implRowId : ImplRow -> Int
+implRowId (ImplRow id _ _ _ _ _ _) = id
+
+-- The walk of a goal whose instance its verdict reached: the head's rows and
+-- qualifiers, the instance's context, and the supers', as `checkNestedReqs`
+-- walks a goal that selects.  Unification compares neither rows nor
+-- authority, so a head it reached that does not match [args] differs from
+-- them in one of those.
+holdReachedRow : SiteCtx ->
+  ImplUniverse ->
+  ReqWalk ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  ImplRow ->
+  Unit
+holdReachedRow sx univ walk iface args loc scope (ImplRow _ _ _ tys reqs _ _) =
+  match reqWalkReported sx.sxModule loc (reqWalkEnter walk iface args)
+    None => ()
+    Some next if walkGoalJudged next iface args => ()
+    Some next =>
+      let at = { sx | sxSite = loc }
+      match heldRowReqs JudgesHead at iface tys reqs args
+        Some (subst, held) =>
+          checkReqObligations
+            sx
+            univ
+            next
+            loc
+            scope
+            (map (reqToObligation sx.sxModule subst) held)
+        None => reportHeadDiffers at iface tys args
+      checkSuperGoalReqs sx univ walk iface args loc scope
+      noteWalkGoalJudged next iface args
 
 -- The goals a parametric impl's bodies leave undecided, which leave the
 -- module's obligations with the bodies (`inferUserImplBodies`): each is judged

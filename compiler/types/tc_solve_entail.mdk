@@ -98,6 +98,7 @@ import types.tc_diag_text.{
   givenQualifiersDifferMsg,
   instanceQualifiersDifferMsg,
   instanceRowsDifferMsg,
+  instanceHeadDiffersMsg,
 }
 import types.tc_state.{mctxAt}
 import types.effect_authority.{
@@ -892,6 +893,7 @@ reportOverlapForIface sx iface goals cands =
 -- per run, so a var quantified by some other binding's scheme cannot also be free in
 -- this goal — but the coincidence is a property of id allocation, not of the test, and
 -- it would stop holding if ids were ever recycled.
+export
 goalsClosed : ModuleCtx -> List Mono -> Bool
 goalsClosed mctx goals =
   allList
@@ -1142,6 +1144,19 @@ reportHeadRowsDiffer sx iface tys goals = match implHeadScope sx.sxModule tys
       TEffectLeak
       sx.sxSite
       (instanceRowsDifferMsg iface.irName heads goals)
+
+-- The same for an instance unification reached (`holdReachedRow`,
+-- compiler/types/tc_solve_check.mdk), whose head does not match [goals] as
+-- written.
+export
+reportHeadDiffers : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
+reportHeadDiffers sx iface tys goals = match implHeadScope sx.sxModule tys
+  (_, _, heads) =>
+    pushTypeErrorOnceAt
+      sx.sxModule
+      TEffectLeak
+      sx.sxSite
+      (instanceHeadDiffersMsg iface.irName heads goals)
 
 -- The qualifier half of the same obligation.  An instance head states no
 -- authority: a type it writes is unqualified, which is the type at its
@@ -2445,6 +2460,7 @@ concreteReqMatchByIface use sx iface args = do
 -- are its binder's, not yet quantified or solved, and a goal the binder ends up
 -- carrying selects again at each use; so a head that differs in a row answers
 -- with its prerequisites under the shape match, as selection found it.
+export
 heldRowReqs : HeadUse ->
   SiteCtx ->
   IfaceRef ->

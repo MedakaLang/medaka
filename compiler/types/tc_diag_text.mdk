@@ -549,6 +549,17 @@ instanceRowsDifferMsg iface heads goals =
   let goal = joinWith " " (ppEach ctx cnt 3 goals)
   "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"
 
+-- An instance reached by unification whose head does not match the goal: the
+-- two agree once rows and authority are left out, and differ in one of them.
+export
+instanceHeadDiffersMsg : String -> List Mono -> List Mono -> String
+instanceHeadDiffersMsg iface heads goals =
+  let ctx = Ref noTypeNames
+  let cnt = Ref 0
+  let head = joinWith " " (ppEach ctx cnt 3 heads)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and it matches this use only with an effect row or an authority left out: where the head writes one type, the use has types that differ in one. An instance converts neither, so give those positions one type"
+
 -- The report for a selected instance whose head is unqualified where the goal
 -- carries a qualifier that is not its domain's top.
 export
