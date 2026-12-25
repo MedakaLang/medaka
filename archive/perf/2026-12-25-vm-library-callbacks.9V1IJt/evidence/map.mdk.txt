@@ -1,0 +1,1 @@
+main = println (length (map (x => x + 1) [1..=1000000]))

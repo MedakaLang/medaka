@@ -19,7 +19,7 @@ typedef struct program_return {
   uint32_t function;
 } program_return;
 
-enum { MDK_VM_FIRST_SITES = 4 };
+enum { MDK_VM_FIRST_SITES = 16 };
 
 typedef struct mdk_vm_budget {
   struct mdk_call_scope source_scope;
@@ -34,15 +34,17 @@ typedef struct mdk_vm_budget {
      the next tick stops to ask (`mdk_vm_budget_extend`): the limit itself, or
      sooner while an interrupt may be requested. */
   uint64_t steps, start, deadline, limit;
-  size_t word_base, frame_base, word_ceiling, frame_ceiling;
-  size_t peak_words, peak_frames;
+  /* The free end of the parent's block, or a block of its own. */
   mdk_vm_call_site *sites;
   size_t site_count, site_capacity;
-  /* Last, and not cleared on entry: most executions save at most this many
-     sites at once, and so allocate none. */
-  mdk_vm_call_site first_sites[MDK_VM_FIRST_SITES];
+  int sites_owned;
 } mdk_vm_budget;
 
+/* The program whose code runs on this thread, or NULL. */
+const mdk_vm_program *mdk_vm_budget_program(void);
+/* A nested execution gets what its suspended parent's limits leave, and its
+   empty stack borrows from its parent's. When it leaves, its peaks have
+   become its parent's, whose stack was under it. */
 int mdk_vm_budget_enter(mdk_vm_budget *, mdk_vm_stack *, const mdk_vm_program *, uint64_t);
 int mdk_vm_budget_initializing(const mdk_vm_program *);
 int mdk_vm_transfer_owns(const mdk_vm_word *, uint64_t);
@@ -59,15 +61,16 @@ int mdk_vm_budget_locate_package(mdk_vm_budget *, size_t, uint64_t);
 int mdk_vm_budget_resume(mdk_vm_budget *, mdk_vm_frame *);
 void mdk_vm_budget_leave(mdk_vm_budget *, mdk_vm_result *);
 /* The innermost execution of the thread, and the abandonment of every
-   execution entered since that checkpoint: their stacks are released. The
-   caller restores the call scope itself (`mdk_recover_leave`). */
+   execution entered since that checkpoint: their stacks are released. Their
+   records are on the C stack, so it runs before a jump past them
+   (`mdk_recover_scope.unwind`). `mdk_recover_leave` restores the call scope. */
 mdk_vm_budget *mdk_vm_budget_checkpoint(void);
+void mdk_vm_budget_abandon(void *checkpoint);
 /* Between the two, SIGINT stops the thread's running execution at its next
    deadline with the abort `interrupted`, for a caller inside a recover scope.
    The pairs nest; the outermost restores the signal's earlier disposition. A
    signal that finds nothing running is dropped by the disarm. */
 void mdk_vm_interrupt_arm(void);
 void mdk_vm_interrupt_disarm(void);
-void mdk_vm_budget_abandon(mdk_vm_budget *checkpoint);
 
 #endif

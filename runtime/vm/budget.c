@@ -8,13 +8,47 @@
 #include "budget.h"
 #include "../medaka_runtime.h"
 #include <signal.h>
-#include <stddef.h>
 #include <string.h>
 #include <gc.h>
 #include <gc/gc_inline.h>
 #include <gc/gc_mark.h>
 
 static _Thread_local mdk_vm_budget *active;
+
+const mdk_vm_program *mdk_vm_budget_program(void) {
+  return active ? active->current_program : NULL;
+}
+
+/* A released block of the first capacity, kept as `stack.c` keeps its blocks. */
+static _Thread_local mdk_vm_call_site *spare_sites;
+
+static void forget_site(mdk_vm_call_site *site) {
+  site->owner = NULL;
+  site->source.file = NULL;
+}
+
+static void release_sites(mdk_vm_call_site *sites, size_t count, size_t capacity, int owned) {
+  for (size_t i = 0; i < count; ++i) forget_site(sites + i);
+  if (!owned) return;
+  if (capacity == MDK_VM_FIRST_SITES && !spare_sites) spare_sites = sites;
+  else GC_free(sites);
+}
+
+static int grow_sites(mdk_vm_budget *scope) {
+  size_t capacity = scope->sites_owned ? scope->site_capacity * 2 : MDK_VM_FIRST_SITES;
+  while (capacity <= scope->site_count) capacity *= 2;
+  if (capacity > SIZE_MAX / sizeof(*scope->sites)) return 0;
+  mdk_vm_call_site *sites = capacity == MDK_VM_FIRST_SITES ? spare_sites : NULL;
+  if (sites) spare_sites = NULL;
+  else sites = GC_malloc_uncollectable(capacity * sizeof(*sites));
+  if (!sites) return 0;
+  if (scope->site_count) memcpy(sites, scope->sites, scope->site_count * sizeof(*sites));
+  release_sites(scope->sites, scope->site_count, scope->site_capacity, scope->sites_owned);
+  scope->sites = sites;
+  scope->site_capacity = capacity;
+  scope->sites_owned = 1;
+  return 1;
+}
 
 /* An armed execution ticks at most this many steps between two looks at the
    request, a few milliseconds of bytecode. */
@@ -66,8 +100,7 @@ static void next_deadline(mdk_vm_budget *scope) {
 }
 
 int mdk_vm_budget_extend(mdk_vm_budget *scope) {
-  if (!interrupt_armed) return 0;
-  if (interrupt_requested) {
+  if (interrupt_armed && interrupt_requested) {
     interrupt_requested = 0;
     mdk_vm_interrupted();
   }
@@ -113,22 +146,7 @@ static const struct mdk_source_location *call_source(const struct mdk_call_scope
 static mdk_vm_call_site *call_site(mdk_vm_budget *scope, size_t depth) {
   if (scope->site_count && scope->sites[scope->site_count - 1].depth == depth)
     return &scope->sites[scope->site_count - 1];
-  if (!scope->site_capacity) {
-    scope->sites = scope->first_sites;
-    scope->site_capacity = MDK_VM_FIRST_SITES;
-  } else if (scope->site_count == scope->site_capacity) {
-    size_t capacity = scope->site_capacity * 2;
-    if (capacity < scope->site_capacity || capacity > SIZE_MAX / sizeof(*scope->sites)) return 0;
-    /* The budget's own sites are not a collector block: they are copied out. */
-    mdk_vm_call_site *sites = scope->sites == scope->first_sites
-      ? GC_malloc(capacity * sizeof(*sites))
-      : GC_realloc(scope->sites, capacity * sizeof(*sites));
-    if (!sites) return 0;
-    if (scope->sites == scope->first_sites)
-      memcpy(sites, scope->first_sites, sizeof(scope->first_sites));
-    scope->sites = sites;
-    scope->site_capacity = capacity;
-  }
+  if (scope->site_count == scope->site_capacity && !grow_sites(scope)) return 0;
   uint32_t caller = 0;
   if (depth > 1) {
     mdk_vm_frame *parent = &scope->stack->frames[depth - 2];
@@ -168,42 +186,33 @@ int mdk_vm_budget_resume(mdk_vm_budget *scope, mdk_vm_frame *frame) {
   if (site->depth != scope->stack->frame_count + 1) return 0;
   scope->last_tail = NULL;
   frame->function = site->caller;
-  site->owner = NULL;
-  site->source.file = NULL;
+  forget_site(site);
   --scope->site_count;
   return 1;
 }
 
-static size_t ceiling(size_t base, size_t local, size_t parent) {
-  return local > parent - base ? parent : base + local;
-}
-
 int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
                          const mdk_vm_program *program, uint64_t steps) {
-  memset(scope, 0, offsetof(mdk_vm_budget, first_sites));
-  scope->parent = active;
-  scope->root = active ? active->root : scope;
-  scope->stack = stack;
-  scope->program = scope->current_program = program;
-  scope->start = scope->root->steps;
-  scope->limit = steps && steps < UINT64_MAX - scope->start
-    ? scope->start + steps : UINT64_MAX;
-  scope->word_ceiling = stack->word_limit;
-  scope->frame_ceiling = stack->frame_limit;
-  if (active) {
-    /* Ancestor stacks remain suspended until this execution returns. */
-    scope->word_base = active->word_base + active->stack->word_count;
-    scope->frame_base = active->frame_base + active->stack->frame_count;
-    if (scope->word_base >= active->word_ceiling ||
-        scope->frame_base >= active->frame_ceiling) return 0;
-    scope->word_ceiling = ceiling(scope->word_base, stack->word_limit, active->word_ceiling);
-    scope->frame_ceiling = ceiling(scope->frame_base, stack->frame_limit, active->frame_ceiling);
-    if (active->limit < scope->limit) scope->limit = active->limit;
+  mdk_vm_budget *parent = active;
+  *scope = (mdk_vm_budget){
+    .source_scope.lookup = call_source, .parent = parent, .root = parent ? parent->root : scope,
+    .stack = stack, .program = program, .current_program = program
+  };
+  uint64_t start = scope->root->steps;
+  scope->start = start;
+  scope->limit = steps && steps < UINT64_MAX - start ? start + steps : UINT64_MAX;
+  if (parent) {
+    size_t words = parent->stack->word_limit - parent->stack->word_count;
+    size_t frames = parent->stack->frame_limit - parent->stack->frame_count;
+    if (!words || !frames) return 0;
+    if (words < stack->word_limit) stack->word_limit = words;
+    if (frames < stack->frame_limit) stack->frame_limit = frames;
+    if (parent->limit < scope->limit) scope->limit = parent->limit;
+    mdk_vm_stack_borrow(stack, parent->stack);
+    scope->sites = parent->sites + parent->site_count;
+    scope->site_capacity = parent->site_capacity - parent->site_count;
   }
   next_deadline(scope);
-  stack->word_limit = scope->word_ceiling - scope->word_base;
-  stack->frame_limit = scope->frame_ceiling - scope->frame_base;
-  scope->source_scope.lookup = call_source;
   mdk_enter_call_scope(&scope->source_scope);
   active = scope;
   return 1;
@@ -233,36 +242,31 @@ int mdk_vm_transfer_owns(const mdk_vm_word *arguments, uint64_t words) {
 
 mdk_vm_budget *mdk_vm_budget_checkpoint(void) { return active; }
 
-void mdk_vm_budget_abandon(mdk_vm_budget *checkpoint) {
+void mdk_vm_budget_abandon(void *checkpoint) {
   while (active && active != checkpoint) {
     mdk_vm_budget *scope = active;
     active = scope->parent;
+    release_sites(scope->sites, scope->site_count, scope->site_capacity, scope->sites_owned);
     mdk_vm_stack_destroy(scope->stack);
   }
   if (active) next_deadline(active);
 }
 
 void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
-  size_t words = scope->word_base + scope->stack->peak_words;
-  /* The two peaks were last stored one at a time. */
-  MDK_VM_NARROW_LOADS();
-  size_t frames = scope->frame_base + scope->stack->peak_frames;
-  if (words < scope->peak_words) words = scope->peak_words;
-  if (frames < scope->peak_frames) frames = scope->peak_frames;
-  scope->peak_words = words;
-  scope->peak_frames = frames;
-  if (scope->parent) {
-    if (words > scope->parent->peak_words) scope->parent->peak_words = words;
-    if (frames > scope->parent->peak_frames) scope->parent->peak_frames = frames;
-  }
+  const mdk_vm_stack *stack = scope->stack;
+  mdk_vm_budget *parent = scope->parent;
+  if (parent)
+    mdk_vm_stack_peak(parent->stack, parent->stack->word_count + stack->peak_words,
+                      parent->stack->frame_count + stack->peak_frames);
   if (result) {
     result->steps = scope->root->steps - scope->start;
-    result->peak_words = words - scope->word_base;
-    result->peak_frames = frames - scope->frame_base;
+    result->peak_words = stack->peak_words;
+    result->peak_frames = stack->peak_frames;
   }
+  release_sites(scope->sites, scope->site_count, scope->site_capacity, scope->sites_owned);
   mdk_leave_call_scope(&scope->source_scope);
-  active = scope->parent;
+  active = parent;
   /* The execution that returns ran past the deadline its parent had set, and
      the interpreter's fast paths subtract the step count from it. */
-  if (active) next_deadline(active);
+  if (parent) next_deadline(parent);
 }

@@ -1,0 +1,5 @@
+import map
+
+main =
+  let m = Map.fromList (map (i => (i, i)) [1..=100000])
+  println (fold (acc x => acc + x) 0 (map (x => x + 1) m))
