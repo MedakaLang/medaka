@@ -1,0 +1,39 @@
+import fs.{editFile, editFiles}
+import string.{insertAfter, replaceEach, replaceOnce}
+
+server : String
+server = r"""[server]
+port = 8080
+host = "localhost"
+"""
+
+client : String
+client = r"""[client]
+port = 8080
+retries = 3
+"""
+
+-- Each old text must be there exactly once when its turn comes.
+serverEdits : List (String, String)
+serverEdits = [
+  ("port = 8080", "port = 9090"),
+  (
+    r"""host = "localhost"
+""",
+    r"""host = "0.0.0.0"
+workers = 4
+""",
+  ),
+]
+
+main =
+  resultOrPanic "write" (writeFile "server.toml" server)
+  resultOrPanic "write" (writeFile "client.toml" client)
+  resultOrPanic "edit" (editFile "server.toml" (replaceEach serverEdits))
+  match editFiles [
+    ("server.toml", insertAfter "[server]\n" "name = \"main\"\n"),
+    ("client.toml", replaceOnce "port = 8080\nretries = 5\n" "port = 9090\n"),
+  ]
+    Ok () => println "both edited"
+    Err e => println (display e)
+  print (resultOrPanic "read" (readFile "server.toml"))

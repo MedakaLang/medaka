@@ -26,6 +26,62 @@ Start from `scripts/agent/template.mdk`, which runs under that policy: it walks 
 directory, reads lines, matches a regular expression, tallies in a `Map`, asks `git`,
 and exits non-zero on failure.
 
+## A script that edits files
+
+Four in five of the scripts agents write here are this one: read a file, check that
+an old text is there once, replace it, write the file back. In Medaka the check is
+the function, and a failed edit writes nothing:
+
+```medaka
+import fs.{editFiles}
+import string.{insertAfter, replaceEach}
+
+main =
+  resultOrPanic
+    "edit"
+    (editFiles [
+      (
+        "src/loader.mdk",
+        replaceEach [
+          ("walkUp dir = ", "walkUp root dir = "),
+          (
+            r"""  let found = probe dir
+  found
+""",
+            r"""  probe root dir
+""",
+          ),
+        ],
+      ),
+      ("src/notes.txt", insertAfter "## Walk-up\n" "\nStops at `root`.\n"),
+    ])
+```
+
+Run it with `./medaka run <abs path>.mdk` and no policy: a run without one may read
+and write files, and may not start a program. It is not on the allowlist.
+
+| For | Use |
+|---|---|
+| one text, there once | `replaceOnce old new` |
+| several, each there once, in order | `replaceEach [(old, new), ...]` |
+| a text there `n` times, all replaced | `replaceExactly n old new`; `replaceExactly 0` asserts it is absent |
+| text put beside an anchor that is there once | `insertAfter anchor new`, `insertBefore anchor new` |
+| a block between two markers | `cutBetween start end`, then join the parts |
+| one file | `fs.editFile path f` |
+| several files, all written or none | `fs.editFiles [(path, f), ...]` |
+| two steps on one text | a `do` block: `s => do`, `a <- replaceOnce ... s`, `replaceOnce ... a` |
+
+A failed edit says where the old text nearly is: the lines of each occurrence when
+there are several, and when there is none the line where its first lines are and the
+first line that differs. Read that before reading the file again.
+
+Quote a multi-line text as a raw block, `r"""..."""`: nothing in it is an escape,
+and it keeps every space and line break as written, the one after the opening quotes
+included. Two texts a raw block cannot hold: one that contains `"""`, and one that
+ends in `"`. Write those as a plain string with `\"` and `\n`, or end the raw block
+before the last quote and add `++ "\""`. In a plain string `\{` starts an
+interpolation, so a literal `\{` there is `\\{`.
+
 ## When the script needs more
 
 Copy `scripts/agent/read.toml` to the scratchpad, add the lines the refusal names
