@@ -1,0 +1,3 @@
+import explicit_hub.*
+
+main = println 1

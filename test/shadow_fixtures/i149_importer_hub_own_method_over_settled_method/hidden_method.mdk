@@ -1,0 +1,4 @@
+import iface_only.*
+
+main : <IO> Unit
+main = println (pick 1)

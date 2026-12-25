@@ -1,0 +1,5 @@
+import hub.{U(..)}
+
+main = println (match Node 1
+  Node n => n
+  _ => 0)

@@ -1,0 +1,4 @@
+import hub as H
+
+main : <IO> Unit
+main = println (H.pick 1)

@@ -1,0 +1,7 @@
+export import a.*
+
+public export data R = R { x : Int, z : Int }
+
+export
+makeHub : Int -> R
+makeHub n = R { x = n, z = n + 2 }

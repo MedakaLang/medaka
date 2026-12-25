@@ -1,0 +1,10 @@
+import hub.*
+
+other : U -> Int
+other (Node n) = n + 10
+other _ = 0
+
+main =
+  println (own (Leaf 1))
+  println (other (Node 1))
+  println (held (Held 1))

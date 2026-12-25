@@ -140,7 +140,6 @@ public export data DiagCode =
   | RUnknownType
   | TAbstractField
   | TAliasArity
-  | TAmbiguousAliasMethod
   | TAmbiguousField
   | TAmbiguousInstance
   | TAmbiguousMethod
@@ -360,7 +359,6 @@ codeText RUnknownModule = "R-UNKNOWN-MODULE"
 codeText RUnknownType = "R-UNKNOWN-TYPE"
 codeText TAbstractField = "T-ABSTRACT-FIELD"
 codeText TAliasArity = "T-ALIAS-ARITY"
-codeText TAmbiguousAliasMethod = "T-AMBIGUOUS-ALIAS-METHOD"
 codeText TAmbiguousField = "T-AMBIGUOUS-FIELD"
 codeText TAmbiguousInstance = "T-AMBIGUOUS-INSTANCE"
 codeText TAmbiguousMethod = "T-AMBIGUOUS-METHOD"
@@ -518,13 +516,13 @@ allDiagCodes = [
   RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
   RUnbound, RUnboundAuthority, RUnboundTypeVar, RUnknownCtor, RUnknownEffect,
   RUnknownField, RUnknownInterface, RUnknownModule, RUnknownType,
-  TAbstractField, TAliasArity, TAmbiguousAliasMethod, TAmbiguousField,
-  TAmbiguousInstance, TAmbiguousMethod, TAmbiguousReexport, TAuthority,
-  TAuthorityBinder, TAuthorityDomain, TAuthorityEscape,
-  TAuthorityExistentialScope, TAuthorityIndexMismatch, TAuthorityKind,
-  TAuthorityPattern, TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo,
-  TConflictingImpl, TCyclicSuperinterface, TCyclicValue, TDiscardedValue,
-  TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
+  TAbstractField, TAliasArity, TAmbiguousField, TAmbiguousInstance,
+  TAmbiguousMethod, TAmbiguousReexport, TAuthority, TAuthorityBinder,
+  TAuthorityDomain, TAuthorityEscape, TAuthorityExistentialScope,
+  TAuthorityIndexMismatch, TAuthorityKind, TAuthorityPattern,
+  TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo, TConflictingImpl,
+  TCyclicSuperinterface, TCyclicValue, TDiscardedValue, TDoNotMonad,
+  TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
   TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
   TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
   TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost,

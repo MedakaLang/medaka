@@ -1,0 +1,4 @@
+import a.{Only(..)}
+
+main = println (match Tip 1
+  Tip n => n)

@@ -1255,6 +1255,161 @@ table = [
     "i141_importer_ctor_two_explicit_records/unused.mdk"
     "NS3: the same two imports in a module that names neither constructor are accepted: 1"
     "1\n",
+  rejectsOne
+    "i142_importer_qualified_hub_two_methods/main.mdk"
+    "L10(a,b), L3: a hub declares an interface method `pick` and re-exports another; the surface binds both, so `H.pick` is one located ambiguity at the occurrence"
+    "`H.pick` is bound through the alias `H` (importing `hub`) to 2 declarations, in both `hub` and `other`"
+    "R-AMBIGUOUS-OCCURRENCE",
+  accepts
+    "i142_importer_qualified_hub_two_methods/unused.mdk"
+    "L10(b): the same import is accepted while nothing names `H.pick`; `H.through 1` is the hub's own method, 101"
+    "101\n",
+  accepts
+    "i142_importer_qualified_hub_two_methods/derived_unused.mdk"
+    "L10(b): the qualifier a bare `import hub` derives binds the surface as an alias does, so the unused `Hub.pick` is no error: 101"
+    "101\n",
+  accepts
+    "i142_importer_qualified_hub_two_methods/member_unused.mdk"
+    "L10(c): a member alias of the two methods is accepted while nothing writes it: 101"
+    "101\n",
+  accepts
+    "i142_importer_qualified_hub_two_methods/two_modules_unused.mdk"
+    "L10(b): two modules under one alias, each with a method `pick`, are accepted while nothing names `H.pick`: 101"
+    "101\n",
+  accepts
+    "i142_importer_qualified_hub_two_methods/advised.mdk"
+    "L10(b), L3: the remedy of the refusal, a member alias from the module that declares the method: 101 + 201"
+    "302\n",
+  accepts
+    "i143_importer_hub_own_type_over_wildcard_reexport/main.mdk"
+    "L10(a): a hub's own type `T` and constructor `T` hide the ones it re-exports by wildcard, whose constructor `TA` stays: 101, 201, 2001"
+    "101\n201\n2001\n",
+  accepts
+    "i143_importer_hub_own_type_over_wildcard_reexport/member.mdk"
+    "L10(a): `T(..)` on that hub brings the constructors of its own `T`: 101, 201"
+    "101\n201\n",
+  accepts
+    "i143_importer_hub_own_type_over_wildcard_reexport/qualified.mdk"
+    "L10(a,b): the same surface under an alias, in a signature and in expressions: 101, 201, 2001"
+    "101\n201\n2001\n",
+  accepts
+    "i143_importer_hub_own_type_over_wildcard_reexport/dotted.mdk"
+    "L10(a): the dotted import `hub.T` binds the hub's own type, and `Hub.T` its own constructor: 101"
+    "101\n",
+  accepts
+    "i143_importer_hub_own_type_over_wildcard_reexport/two_hops.mdk"
+    "L10(a): what a hub hides a later hop does not see: 101, 2001"
+    "101\n2001\n",
+  rejectsOne
+    "i143_importer_hub_own_type_over_wildcard_reexport/two_reexports.mdk"
+    "L10(a), NS2: a hub that declares no `T` and re-exports two binds both, a located ambiguity at the occurrence"
+    "ambiguous type: `T` is brought into scope by both `a` and `hub`"
+    "R-AMBIGUOUS-TYPE",
+  rejectsOne
+    "i143_importer_hub_own_type_over_wildcard_reexport/hidden_ctor.mdk"
+    "L10(a): `TA` belongs to a type the hub does not export, so the refusal of the bare member names the module that declares it"
+    "`TA` is a constructor of the type `T` of `a`, which `hub` does not export; write `import a.{T(..)}`"
+    "R-BARE-CTOR-IMPORT",
+  rejectsOne
+    "i143_importer_hub_own_type_over_wildcard_reexport/explicit.mdk"
+    "L10(a), NS1: an explicit re-export of another `T` beside an own `T` is the error of the module that writes it"
+    "explicit_hub.mdk:1:17: `T` is imported here and also declared in this module"
+    "R-IMPORT-OWN-NAME",
+  accepts
+    "i144_importer_hub_own_interface_over_wildcard_reexport/main.mdk"
+    "L10(a): a hub's own interface `Weigh` hides the one it re-exports by wildcard, whose method `oldWeigh` stays: 22, 202, 1001"
+    "22\n202\n1001\n",
+  accepts
+    "i144_importer_hub_own_interface_over_wildcard_reexport/qualified.mdk"
+    "L10(a,b): the same interface as `H.Weigh`, in an impl head and in a constraint: 22, 1001"
+    "22\n1001\n",
+  accepts
+    "i145_importer_hub_own_effect_over_wildcard_reexport/main.mdk"
+    "L10(a): a hub's own effect label `Audit` hides the one it re-exports by wildcard, so the row of `pass` is `runHub`'s: 1"
+    "1\n",
+  rejects
+    "i145_importer_hub_own_effect_over_wildcard_reexport/other_label.mdk"
+    "L10(a): the hidden label keeps its identity, so a function of its module performs another `Audit` than the row of `pass` allows"
+    "two different effects share the name `Audit`",
+  rejects
+    "i145_importer_hub_own_effect_over_wildcard_reexport/two_reexports.mdk"
+    "L10(a), NS4: a hub that declares no `Audit` and re-exports two leaves the label ambiguous where it is written"
+    "name the one you mean in one import, `import a.{Audit}` or `import hub.{Audit}`, and in no other",
+  accepts
+    "i145_importer_hub_own_effect_over_wildcard_reexport/advised.mdk"
+    "NS4: the remedy of that refusal, the label named in one import: 1"
+    "1\n",
+  accepts
+    "i146_importer_hub_own_record_over_wildcard_reexport/main.mdk"
+    "L10(a): a hub's own record `R` answers a construction, an update and a field access beside the record it re-exports: 12, 39, 6"
+    "12\n39\n6\n",
+  accepts
+    "i147_importer_hub_own_ctor_over_wildcard_reexport/main.mdk"
+    "L10(a): a hub's own constructor `Leaf` hides a re-exported one alone, and a `newtype`'s constructor `Held` hides none: 101, 11, 1001"
+    "101\n11\n1001\n",
+  accepts
+    "i147_importer_hub_own_ctor_over_wildcard_reexport/partial.mdk"
+    "L10(a): `U(..)` on that hub brings the constructor of `U` the hub does not hide: 1"
+    "1\n",
+  rejectsOne
+    "i147_importer_hub_own_ctor_over_wildcard_reexport/hidden.mdk"
+    "L10(a): `(..)` on a type whose only constructor the hub hides is one error, whose remedy is the declaring module"
+    "`Only` exports no constructors from module `hub`, whose own constructors hide them; remove `(..)`, or write `import a.{Only(..)}`"
+    "R-NO-EXPORTED-CTORS",
+  accepts
+    "i147_importer_hub_own_ctor_over_wildcard_reexport/advised.mdk"
+    "L10(a): the remedy of that refusal: 1"
+    "1\n",
+  accepts
+    "i148_importer_hub_two_types_one_name/main.mdk"
+    "L10(a): `T(..)` brings the constructors of both types a hub re-exports as `T`, so neither order of its lines decides: 1, 11"
+    "1\n11\n",
+  accepts
+    "i149_importer_hub_own_method_over_settled_method/main.mdk"
+    "L10(a): `v` declares the value `pick` and carries the method `pick`, so a hub that re-exports `v` and declares its own method `pick` exports that method alone: 4"
+    "4\n",
+  accepts
+    "i149_importer_hub_own_method_over_settled_method/qualified.mdk"
+    "L10(a,b): the same method as `H.pick`: 4"
+    "4\n",
+  accepts
+    "i149_importer_hub_own_method_over_settled_method/member.mdk"
+    "L10(a): the same method by a member import: 4"
+    "4\n",
+  rejects
+    "i149_importer_hub_own_method_over_settled_method/hidden_method.mdk"
+    "L10(a): a re-export that names the interface does not bring back the method spelling its source gives to a value"
+    "unbound variable `pick`",
+  accepts
+    "i150_importer_reexport_names_one_of_two_interfaces/main.mdk"
+    "L10(a): `export import both.{Box}` carries the method of `Box` and not the `pick` of another interface `both` carries: 2"
+    "2\n",
+  accepts
+    "i150_importer_reexport_names_one_of_two_interfaces/qualified.mdk"
+    "L10(a,b): the same method as `H.pick`: 2"
+    "2\n",
+  rejectsOne
+    "i150_importer_reexport_names_one_of_two_interfaces/both_carried.mdk"
+    "L3: a source that carries two interfaces with a method `pick` leaves the name ambiguous where it is written"
+    "`pick` is bound to 2 declarations imported from `both`"
+    "R-AMBIGUOUS-OCCURRENCE",
+  accepts
+    "i151_importer_explicit_import_settles_two_reexports/main.mdk"
+    "L2 rung 3 over rung 4: an explicit import of `f` answers over a wildcard import whose source exports two: 2"
+    "2\n",
+  accepts
+    "i151_importer_explicit_import_settles_two_reexports/alias_unused.mdk"
+    "L10(b): the alias of a source that exports two `f` is accepted while nothing writes `H.f`: 7"
+    "7\n",
+  accepts
+    "i151_importer_explicit_import_settles_two_reexports/local.mdk"
+    "L2 rung 1: a local `f` answers over that wildcard import: 6"
+    "6\n",
+  rejectsOne
+    "i151_importer_explicit_import_settles_two_reexports/wildcard.mdk"
+    "L3: a second wildcard import settles nothing, so the bare `f` stays ambiguous"
+    "`f` is bound to 2 declarations imported from `hub`"
+    "R-AMBIGUOUS-OCCURRENCE",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

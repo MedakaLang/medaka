@@ -105,7 +105,7 @@ declare an `Audit` have declared two different labels. Import both and a row tha
 says `<Audit>` is refused rather than guessed at:
 
 ```
-error: labels.mdk:4:18: ambiguous effect label: `Audit` is declared by both `a` and `b`, and both are in scope; import only one of those modules here
+error: labels.mdk:4:18: ambiguous effect label: `Audit` is declared by both `a` and `b`, and both are in scope; name the one you mean in one import, `import a.{Audit}` or `import b.{Audit}`, and in no other
   |
 4 | both : String -> <Audit> Unit
   |                   ^

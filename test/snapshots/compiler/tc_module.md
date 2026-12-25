@@ -1,5 +1,5 @@
 # META
-source_lines=3538
+source_lines=3533
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -815,10 +815,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   mctx.mcCells.methodScopeCtxRef :=
     Some (prog, declEnvsOrdOf mid gctx.declEnvsRef.value)
   -- #1386: the alias-qualified spellings (`A.mth`) this module's imports supply.
-  -- Built eagerly, here, because a key the scope binds to two or more methods is
-  -- reported (`T-AMBIGUOUS-ALIAS-METHOD`) whether or not the module ever spells it.
-  -- A key it binds to a method and a value is reported only where it is written
-  -- (`reportMixedAliasUse`, L10(b)).
+  -- A key the scope binds to several declarations has no entry and is reported only
+  -- where it is written (`reportAmbiguousAliasUse`, L10(b)).
   mctx.mcCells.methodAliasEntriesRef :=
     aliasQualifiedMethodEntries mctx mid prog omEmpty
   -- #1386: the ORIGIN name behind each of those alias-qualified keys, from the
@@ -2482,11 +2480,8 @@ contextIn contexts n = optionOr [] (omLookup n contexts)
 --
 -- The reject is at USE, not at ADMISSION: `import lib.hub.*` / `import lib.hub as H`
 -- stay legal when the importer never mentions the colliding name, as the selective form
--- does.  `T-AMBIGUOUS-ALIAS-METHOD`, which rejects at admission, is a DIFFERENT
--- namespace: methods are dispatched by argument type, where "admitted into scope" and
--- "used" are hard to pull apart because having the method callable is often the point.
--- Whether the method side wants the same narrowing is a separate question, deliberately
--- not answered here.
+-- does.  An alias-qualified method follows the same rule (`reportAmbiguousAliasUse`,
+-- SHADOW-SEMANTICS L10(b)).
 --
 -- The chain is not weakened by narrowing to an occurrence.  `reexportDefiners` takes
 -- a wildcard `export import`'s rows WHOLESALE, so a module that re-exports an ambiguous

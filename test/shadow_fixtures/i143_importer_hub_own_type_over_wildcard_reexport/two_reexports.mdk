@@ -1,0 +1,6 @@
+import hub2.*
+
+weigh : T -> Int
+weigh _ = 1
+
+main = println 1

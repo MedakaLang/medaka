@@ -1,0 +1,3 @@
+import hub
+
+main = println (Hub.through 1)

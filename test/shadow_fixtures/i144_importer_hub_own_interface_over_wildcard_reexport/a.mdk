@@ -1,0 +1,5 @@
+export interface Weigh a where
+  oldWeigh : a -> Int
+
+export impl Weigh Int where
+  oldWeigh x = x + 1000

@@ -1,0 +1,7 @@
+import hub.T
+import hub
+
+weigh : T -> Int
+weigh v = Hub.fromHub v
+
+main = println (weigh (Hub.T 1))

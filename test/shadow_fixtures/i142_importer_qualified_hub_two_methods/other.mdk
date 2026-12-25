@@ -1,0 +1,5 @@
+export interface Other a where
+  pick : a -> Int
+
+export impl Other Int where
+  pick x = x + 200

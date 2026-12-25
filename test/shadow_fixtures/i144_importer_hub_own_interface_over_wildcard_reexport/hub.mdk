@@ -1,0 +1,7 @@
+export import a.*
+
+export interface Weigh a where
+  weigh : a -> Int
+
+export impl Weigh Int where
+  weigh x = x + 100
