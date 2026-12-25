@@ -37,19 +37,24 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{
-  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noBinderId, noDeclLoc,
-  unminted
+  BinderId(..), Decl(..), LetBind(..), Loc(..), Pat(..), RecPatField(..),
+  bareDecl, noBinderId, noDeclLoc, unminted
 }
 import frontend.marker.{declRefs}
 import frontend.observed_decls.{
-  ObservedParts, observedDecls, observedParts, readWhole
+  ObservedParts, TypedPart, broughtNames, observedDecls, observedParts,
+  readWhole, typeAloneNames
 }
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{directIn, nsValues, useModuleIds}
 import ir.core_ir.{
+  CArm(..),
   CBind(..),
   CClause(..),
   CExpr(..),
+  CField(..),
+  CGuard(..),
+  CStmt(..),
   CImplBody(..),
   CImplEntry(..),
   CProgram(..),
@@ -473,7 +478,7 @@ weakKey run state mid decls = match run.runStore
           (sha256Hex
             (joinNl
               ([
-                  "mdk-unit-10",
+                  "mdk-unit-11",
                   store.storeCompiler,
                   run.runKeyConfig,
                   mid,
@@ -519,9 +524,11 @@ answerTo run state mid =
 -- and an instance's entries of one method (`bodyDigests`); the rows and the
 -- emitter facts of a function or value, by its Core name, and the prototype
 -- of a symbol (`namedItems`); the signature of a function, by the name its
--- module declares it under (`toldDecls`); and the unfoldings that forward to
--- a head (`headItems`).  A line of a file holds one, so a name that is no line
--- goes by its digest.
+-- module declares it under, and the constructors of a type, by the name of
+-- each constructor and each field, as a source writes them (`typeRead`) and
+-- as a program holds them (`heldRead`) (`toldDecls`); and the unfoldings that
+-- forward to a head (`headItems`).  A line of a file holds one, so a name that
+-- is no line goes by its digest.
 functionRead : String -> String
 functionRead name = "b:" ++ plainName name
 
@@ -539,17 +546,25 @@ symbolRead symbol = "s:" ++ plainName symbol
 signatureRead : String -> String
 signatureRead name = "t:" ++ plainName name
 
+typeRead : String -> String
+typeRead name = "d:" ++ plainName name
+
+heldRead : String -> String
+heldRead name = "k:" ++ plainName name
+
 headRead : String -> String
 headRead head = "h:" ++ plainName head
 
 -- Whether several of the units a unit sees may answer [read].  Two modules
--- may declare one name, forward to one head, each define a copy of one worker
--- under one symbol, and each hold a copy a pass made under one name; a Core
--- name is one module's.
+-- may declare one name, a constructor or a field under one name, forward to
+-- one head, each define a copy of one worker under one symbol, and each hold
+-- a copy a pass made under one name; a Core name is one module's.
 isShared : String -> Bool
 isShared read =
   startsWith "s:" read
     || startsWith "t:" read
+    || startsWith "d:" read
+    || startsWith "k:" read
     || startsWith "h:" read
     || startsWith "c:" read
 
@@ -628,9 +643,10 @@ fileLines text = filter (/= "") (lines text)
 -- `headItems`, `toldDecls`).  That is its rows without those ([rowsText],
 -- `restRows`), its emitter facts without those ([factsText]), the ids the
 -- program gives its types and its file, and its declarations as another module
--- reads them without the signatures that stand alone ([observed]).  The bodies
--- [observed] keeps are read against the signatures of the names in them, so
--- the digest holds the answer the unit gets for each of those ([mentioned]).
+-- reads them without the signatures and the constructors that stand alone
+-- ([observed]).  The bodies [observed] keeps are read against the signatures,
+-- the constructors and the fields of the names in them, so the digest holds
+-- the answer the unit gets for each read of those ([mentioned]).
 restDigest : UnitRun ->
   String ->
   List Decl ->
@@ -831,12 +847,19 @@ headItems mid rows =
       (omKeys byHead)
 
 -- The declarations of module [mid] as another module reads them, in three
--- parts: the signatures that stand alone, each under `signatureRead` of the
--- name the module declares, the text of the rest, and the names the bodies in
--- the rest mention (`frontend.observed_decls.observedParts`).  `core` has no
--- signature that stands alone.  None of it holds an id: an ordinal counts what
--- the process gave out before, and a prelude id names no module for
--- `frontend.observed_decls` to know it by.
+-- parts: what stands alone, the text of the rest, and the reads of the names
+-- the bodies in the rest are checked against
+-- (`frontend.observed_decls.observedParts`).  A signature that stands alone
+-- is told under `signatureRead` of the name the module declares, and a type
+-- whose constructors do under each constructor and each field: two types of
+-- a module may share a field's name, and a unit that writes the name reads
+-- both.  Every such type tells them under `heldRead`, for the units whose
+-- programs hold one.  A type exported with its constructors tells them under
+-- `typeRead` too, for the units whose source writes one: the source of
+-- another module can name no constructor or field of any other type.  `core`
+-- has nothing that stands alone.  None of it holds
+-- an id: an ordinal counts what the process gave out before, and a prelude id
+-- names no module for `frontend.observed_decls` to know it by.
 toldDecls : UnitRun ->
   String ->
   List Decl ->
@@ -846,14 +869,53 @@ toldDecls run mid decls0 =
   if mid == "core" then
     ([], observedDecls run.runAmong mid decls, [])
   else
-    let parts : ObservedParts = observedParts run.runAmong mid decls
+    let parts : ObservedParts =
+      observedParts run.runBrought run.runAmong mid decls
+    let typed =
+      shown =>
+        flatMap
+          ((part : TypedPart) =>
+            if shown && not part.tpShown then
+              []
+            else
+              let digest = sha256Hex part.tpText
+              map
+                (name => (if shown then bareName name else name, digest))
+                part.tpNames)
+          parts.opTyped
     (
       map
-        ((name, text) => (signatureRead (bareName name), sha256Hex text))
-        parts.opSigned,
+          ((name, text) => (signatureRead (bareName name), sha256Hex text))
+          parts.opSigned
+        ++ toldUnder typeRead (typed True)
+        ++ toldUnder heldRead (typed False),
       parts.opRest,
-      omKeys (omFromNames (map bareName parts.opMentions) omEmpty),
+      map
+          signatureRead
+          (omKeys (omFromNames (map bareName parts.opMentions) omEmpty))
+        ++ map
+          typeRead
+          (omKeys (omFromNames (map bareName parts.opWords) omEmpty)),
     )
+
+-- One digest for each name of [items], under [read] of the name: the digest
+-- a name has alone, and the digest of all it has in order otherwise.
+toldUnder : (String -> String) -> List (String, String) -> List (String, String)
+toldUnder read items =
+  let byName =
+    fold
+      (acc (name, digest) =>
+        omInsert name (digest :: optionOr [] (omLookup name acc)) acc)
+      omEmpty
+      items
+  map
+    (name => (
+      read name,
+      match optionOr [] (omLookup name byName)
+        [one] => one
+        several => sha256Hex (joinNl (reverse several)),
+    ))
+    (omKeys byName)
 
 -- The digest of each body [rows] expose, under the name a reader asks by: a
 -- function's alone, an instance's entries of one method together.  Each is
@@ -1009,6 +1071,10 @@ data UnitRun = UnitRun {
   runParsed : List (String, List Decl),
   -- The ids of the program's modules.
   runAmong : OrdMap Unit,
+  -- What a `T(..)` member of an import brings (`broughtNames`), by the
+  -- names the units' declarations hold and by those the loader parsed.
+  runBrought : OrdMap (List String),
+  runBroughtParsed : OrdMap (List String),
 }
 
 -- Where a run stands: what each unit lowered or read back hands on, the key of
@@ -1139,6 +1205,8 @@ emitUnits dir store requirement profile config domain facts srcName files parsed
         runFileList = files,
         runParsed = parsed,
         runAmong = omFromNames (map fst units) omEmpty,
+        runBrought = broughtNames units,
+        runBroughtParsed = broughtNames parsed,
       }
       let start = UnitState {
         stOuts = omEmpty,
@@ -1170,9 +1238,10 @@ extern medakaUnitFork : Unit -> <FFI "c"> Int
 extern medakaUnitFailed : Unit -> <FFI "c"> Int
 extern medakaUnitJoin : Unit -> <FFI "c"> Int
 extern medakaUnitExit : Int -> <FFI "c"> Unit
--- A fork for an attempt the maker can go on without, whose output goes
--- nowhere, and the wait for it: 0 when it ended with status 0.
-extern medakaUnitTry : Unit -> <FFI "c"> Int
+-- A fork for an attempt the maker can go on without, whose standard output
+-- goes nowhere and whose standard error goes to the file named, and the wait
+-- for it: 0 when it ended with status 0.
+extern medakaUnitTryTo : String -> <FFI "c"> Int
 extern medakaUnitTried : Int -> <FFI "c"> Int
 
 -- How many processes lower units at once: `MEDAKA_UNIT_JOBS`, one unless set.
@@ -1537,6 +1606,9 @@ data Lowering = Lowering {
   lwSymbols : List String,
   -- the local binders the renaming pass asked about
   lwBinders : List String,
+  -- the constructors, records and fields its programs hold, and the
+  -- constructors the emitter read by their type, each as a module declares it
+  lwTypes : List String,
 }
 
 -- Lower and emit the unit [mid], which sees [visible], against what the units
@@ -1622,7 +1694,7 @@ lowering run mid decls visible state imported =
       Err (_ => refuse "unit \{mid}: no program-wide id for \{join ", " names}")
     _ => match emitUnit input plan program
       Err defects => Err (_ => refuseLlvmSymbolDefects "" defects)
-      Ok (text, told, declared) =>
+      Ok (text, told, declared, rosters) =>
         let ownPlan =
           buildEmitPlanWithIdentity
             LlvmBackend
@@ -1665,6 +1737,9 @@ lowering run mid decls visible state imported =
                   binders,
               lwSymbols = declared,
               lwBinders = binders,
+              lwTypes =
+                typesNamed [initial, optimised, lowered] readBinds readEntries
+                  ++ rosters,
             }
 
 -- The Core names of other modules, and the names of copies a pass made, that
@@ -1737,40 +1812,92 @@ forwarded unfoldings seen = go ()
 
 -- The names the lowering [made] of the unit [mid] read (`functionRead` and the
 -- reads beside it).  A signature is read by the name a module declares, and
--- the unit's check reads the signature of every name its source writes: the
--- identifiers of the source, the names its program holds, which lowering may
--- write where the source does not, and the names [mentioned] by the bodies its
--- interface digest holds (`restDigest`).
+-- the unit's check reads the signature of every name its source writes
+-- (`writtenIn`) and of the names its program holds, which lowering may write
+-- where the source does not.  The constructors of a type are read by each
+-- constructor's and each field's name: under `typeRead` of those its source
+-- writes (`typesWritten`), which its check resolved, and under `heldRead` of
+-- those its programs hold (`Lowering.lwTypes`), which it was lowered
+-- against.  Beside
+-- them are the reads [mentioned] of the bodies its interface digest holds
+-- (`restDigest`).
 readsOf : UnitRun -> String -> Lowering -> List String -> List String
 readsOf run mid made mentioned =
-  let written = match run.runStore
-    Some store => match omLookup mid store.storePaths
-      Some path => match loadedSourceOf path
-        Some text =>
-          filter
-            declarable
-            (map ((token : Tok) => token.tkText) (identifierTokens text))
-        None => []
-      None => []
-    None => []
+  let tokens = writtenIn run mid
+  let written =
+    filter
+      (name => not (capital name))
+      (map ((token : Tok) => token.tkText) tokens)
   map functionRead made.lwFunctions
     ++ map entryRead made.lwEntries
     ++ map rowRead made.lwNames
     ++ map symbolRead made.lwSymbols
-    ++ map
-      signatureRead
-      (omKeys
-        (omFromNames
-          (written ++ map bareName made.lwNames ++ mentioned)
-          omEmpty))
+    ++ omKeys
+      (omFromNames
+        (map signatureRead (written ++ map bareName made.lwNames)
+          ++ map typeRead (typesRead tokens)
+          ++ map heldRead made.lwTypes
+          ++ mentioned)
+        omEmpty)
     ++ map headRead made.lwBinders
 
--- Whether a signature can declare [name]: no function's name starts with a
--- capital.
-declarable : String -> Bool
-declarable name =
+-- The identifiers the source of module [mid] writes; none where the run has
+-- no store, and so no source.
+writtenIn : UnitRun -> String -> List Tok
+writtenIn run mid = match run.runStore
+  Some store => match omLookup mid store.storePaths
+    Some path => match loadedSourceOf path
+      Some text => identifierTokens text
+      None => []
+    None => []
+  None => []
+
+-- The names a unit whose source is [tokens] reads the constructors of a type
+-- under, for its check.  A name is told as `bareName` gives it, so a written
+-- name is read under that too.
+typesRead : List Tok -> List String
+typesRead tokens = flatMap (name => [name, bareName name]) (typesWritten tokens)
+
+-- The names among [tokens] that a source can write a constructor or a field
+-- by: a constructor starts with a capital, and a field is written after a `.`
+-- or inside braces, in a record, an update or a pattern.
+typesWritten : List Tok -> List String
+typesWritten tokens =
+  filterMap
+    ((token : Tok) =>
+      if capital token.tkText || token.tkAfterDot || token.tkInBrace then
+        Some token.tkText
+      else
+        None)
+    tokens
+
+-- Whether [name] starts with a capital, as a constructor's does.
+capital : String -> Bool
+capital name =
   let first = stringSlice 0 1 name
-  not (first >= "A" && first <= "Z")
+  first >= "A" && first <= "Z"
+
+-- [visible] with, of the type declarations of every module but [mid] and
+-- `core`, those a constructor or a field of which is among [named].
+namedTypes : String ->
+  OrdMap Unit ->
+  List (String, List Decl) ->
+  List (String, List Decl)
+namedTypes mid named visible =
+  map
+    ((other, decls) =>
+      if other == mid || other == "core" then
+        (other, decls)
+      else
+        (
+          other,
+          filter
+            (decl => match typeAloneNames decl
+              Some names => any (name => omHasKey name named) names
+              None => True)
+            decls,
+        ))
+    visible
 
 -- [out], which the unit of module [owner] hands on, with only what a unit
 -- that read the names [names], declared the symbols [symbols] and asked about
@@ -1804,9 +1931,10 @@ readAlone names symbols binders (owner, out) =
 
 -- Under `MEDAKA_UNIT_READ_CHECK=1`, whether the unit [mid] lowers to what
 -- [made] holds against only what it read by name: the rows and facts no read
--- of [made] names are taken from what the units it sees hand on, and the unit
--- is lowered again.  A unit that comes out otherwise read something its key
--- does not hold.
+-- of [made] names are taken from what the units it sees hand on, the type
+-- declarations none of whose constructors and fields it reads are taken from
+-- the modules it sees (`namedTypes`), and the unit is lowered again.  A unit
+-- that comes out otherwise read something its key does not hold.
 readCheck : UnitRun ->
   String ->
   List Decl ->
@@ -1826,7 +1954,8 @@ readCheck run mid decls visible state imported made =
           (omFromNames made.lwSymbols omEmpty)
           (omFromNames made.lwBinders omEmpty))
         imported
-    match lowering run mid decls visible state alone
+    let named = omFromNames made.lwTypes omEmpty
+    match lowering run mid decls (namedTypes mid named visible) state alone
       Err _ => Err "it does not lower against what it read by name alone"
       Ok again =>
         if again.lwText /= made.lwText then
@@ -1838,6 +1967,100 @@ readCheck run mid decls visible state imported made =
           Err "its facts are others against what it read by name alone"
         else
           Ok ()
+
+-- The constructor and record names [programs], [binds] and [entries] hold,
+-- in expressions and in patterns, and the field names of a record no node
+-- names, each as a module declares it: what a
+-- unit is lowered against of the type declarations it sees.  A variable is a
+-- constructor when its name starts with a capital.
+typesNamed : List CProgram -> List CBind -> List CImplEntry -> List String
+typesNamed programs binds entries =
+  let seen : HashMap String Unit = new ()
+  let name = (n : String) => if n /= "" then insertInPlace n () seen
+  -- a record's fields are read with the record, under its name where the
+  -- node has one
+  let record =
+    (n : String) fields => if n == "" then each name fields else name n
+  let ofPat = patNamed name
+  let ofGuard =
+    g => match g
+      CGBind p _ => ofPat p
+      CGBool _ => ()
+  let ofArm =
+    arm => match arm
+      CArm p guards _ =>
+        ofPat p
+        each ofGuard guards
+      CArmAlt p guards _ =>
+        ofPat p
+        each ofGuard guards
+  let labels = fields => map ((CField f _ _) => f) fields
+  let note =
+    (_ : Unit) e => match e
+      CVar n _ => if capital (bareName n) then name n
+      CRecord n fields => record n (labels fields)
+      CFieldAccess _ f n _ => record n [f]
+      CRecordUpdate n _ fields => record n (labels fields)
+      CVariantUpdate n _ fields => record n (labels fields)
+      CLam pats _ => each ofPat pats
+      CLet _ p _ _ => ofPat p
+      CMatch _ arms => each ofArm arms
+      CDecision _ arms _ => each ofArm arms
+      CLetGroup group _ =>
+        each
+          ((CBind _ clauses _ _) =>
+            each ((CClause pats _) => each ofPat pats) clauses)
+          group
+      CBlock stmts =>
+        each
+          (stmt => match stmt
+            CSLet _ p _ => ofPat p
+            _ => ())
+          stmts
+      _ => ()
+  let ofBind =
+    (CBind _ clauses _ _) =>
+      each
+        ((CClause pats body) =>
+          each ofPat pats
+          foldExpr note () body)
+        clauses
+  let ofEntry =
+    entry =>
+      let (pats, body) = entryParts entry
+      each ofPat pats
+      foldExpr note () body
+  each
+    ((CProgram own _ _ impls _ _) =>
+      each ofBind own
+      each ofEntry impls)
+    programs
+  each ofBind binds
+  each ofEntry entries
+  hashKeys seen
+
+-- Give [name] each constructor and record name the pattern holds, and the
+-- field names of a record pattern that names no record.
+patNamed : (String -> Unit) -> Pat -> Unit
+patNamed name (PCon c _ ps) =
+  name c
+  each (patNamed name) ps
+patNamed name (PCons a b) =
+  patNamed name a
+  patNamed name b
+patNamed name (PTuple ps | PList ps | POr ps) = each (patNamed name) ps
+patNamed name (PAs _ _ _ p) = patNamed name p
+patNamed name (PRec n _ fields _) =
+  name n
+  each
+    ((RecPatField f _ _ sub) =>
+      if n == "" then name f
+      match sub
+        Some p => patNamed name p
+        None => ())
+    fields
+patNamed name (PAnn p _) = patNamed name p
+patNamed _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = ()
 
 -- Lower and emit the unit [mid], which sees [visible], and go on with [next]
 -- from the state that holds what it hands on.
@@ -1890,11 +2113,7 @@ lowerOne run n (mid, decls) visible weak next state =
               else
                 "")
               observed
-              (map
-                (name =>
-                  let read = signatureRead name
-                  "\{read}=\{answer read}")
-                mentioned),
+              (map (read => "\{read}=\{answer read}") mentioned),
           handedBodies =
             if isSome key then
               bodyDigests rows
@@ -2023,8 +2242,9 @@ strangers run plan = match plan.identity
 --
 -- A later run of the same modules, of which a few have another source, need
 -- not see the program to know what it would emit.  When each of those few
--- still declares what it did but for signatures that stand alone (its
--- surface, below), the run lowers them against the record (`emitPart`), each
+-- still declares what it did but for the signatures and the constructors
+-- that stand alone (its surface, below), the run lowers them against the
+-- record (`emitPart`), each
 -- from a front end run over that module's import closure alone.  When each of
 -- them imports what it did, declares the types it did, has the interface
 -- digest it had and tells nothing otherwise under a name another unit read,
@@ -2042,10 +2262,11 @@ strangers run plan = match plan.identity
 -- the part would grow past that, the run emits the program as a run with no
 -- record does, finding the units the attempts lowered in the store.
 --
--- No module but the changed ones is checked on that path.  A module is
--- checked against a function of another by a name it writes, and a unit
--- reads the signature under every name its source writes (`readsOf`), so a
--- module no read of which moved checks as it did.
+-- No module but those of the part is checked on that path.  A module is
+-- checked against a function of another by a name it writes, and against the
+-- constructors of a type by a constructor or a field it writes, and a unit
+-- reads each under every such name of its source (`readsOf`), so a module no
+-- read of which moved checks as it did.
 
 -- One unit of a program record.
 data UnitRecord = UnitRecord {
@@ -2078,7 +2299,7 @@ data ProgramRecord = ProgramRecord {
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-4"
+recordMagic = "mdk-prog-5"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -2109,15 +2330,20 @@ lastPath store keyConfig srcName =
   "\{store.storeDir}/prog-last-\{id}.mids"
 
 -- The digest of what another module reads of the declarations [decls] of
--- [mid] as the loader parsed them, without the signatures that stand alone
--- (`frontend.observed_decls.observedParts`): every declaration but the body
--- of a function that has a signature, and but a signature a reader is keyed
--- on by its name.  A module whose surface changed hands on something else in
+-- [mid] as the loader parsed them, without the signatures and the
+-- constructors that stand alone (`frontend.observed_decls.observedParts`):
+-- every declaration but the body of a function that has a signature, and but
+-- what a reader is keyed on by its name.  [brought] is over the modules as
+-- parsed too (`broughtNames`).  A module whose surface changed hands on something else in
 -- its interface digest, so a run that finds one emits the whole program
 -- without first trying a part.
-surfaceDigest : OrdMap Unit -> String -> List Decl -> String
-surfaceDigest among mid decls =
-  let parts : ObservedParts = observedParts among mid decls
+surfaceDigest : OrdMap (List String) ->
+  OrdMap Unit ->
+  String ->
+  List Decl ->
+  String
+surfaceDigest brought among mid decls =
+  let parts : ObservedParts = observedParts brought among mid decls
   sha256Hex parts.opRest
 
 -- The digest of the modules [decls] imports.
@@ -2129,19 +2355,16 @@ seesDigest : OrdMap (OrdMap Unit) -> String -> String
 seesDigest closures mid =
   sha256Hex (joinNl (omKeys (optionOr omEmpty (omLookup mid closures))))
 
--- The digest of the ids [identity] gives the types and the file of [mid], and
--- of the type names [mid] adds to the names the identity is planned over.
+-- The digest of the ids [identity] gives the types and the file of [mid],
+-- each type once however many constructors it has: a type whose name the
+-- identity was not planned over has no id of it.
 identityDigest : PackageIdentity ->
   OrdMap String ->
   String ->
   List Decl ->
   String
 identityDigest identity files mid decls =
-  sha256Hex
-    (joinNl
-      (identityRows identity files mid decls
-        ++ [""]
-        ++ map snd (buildCtorToType decls)))
+  sha256Hex (joinNl (identityRows identity files mid decls))
 
 -- A record as text, a row a line and a tab between fields; none when a field
 -- holds a tab or a line break.
@@ -2335,7 +2558,8 @@ unitRecordOf run store state known parsed sees (mid, decls) = match (
     recIdentity = identityDigest run.runIdentity run.runFiles mid decls,
     recSurface = match (omLookup "\{mid}=\{source}" known, omLookup mid parsed)
       (Some surface, _) => surface
-      (None, Some written) => surfaceDigest run.runAmong mid written
+      (None, Some written) =>
+        surfaceDigest run.runBroughtParsed run.runAmong mid written
       (None, None) => "",
   }
   _ => None
@@ -2380,6 +2604,9 @@ export data PartPlan = PartPlan {
   -- module with its `importsDigest` and `seesDigest` now: one that imports
   -- what it did may see other modules through one that does not.
   ppLinks : List (String, String, String),
+  -- The modules each module of the program sees (`importClosures`), worked
+  -- out when a unit tells something otherwise and its readers are looked for.
+  ppSees : Unit -> OrdMap (OrdMap Unit),
 }
 
 -- Whether no unit of the program of [plan] changed since its record.
@@ -2409,6 +2636,11 @@ askedPath dir = "\{dir}/part.asked"
 -- Where an attempt that ends without the part leaves the reason.
 whyPath : String -> String
 whyPath dir = "\{dir}/part.why"
+
+-- Where an attempt's standard error goes: the warnings of the modules it
+-- checked, which the run prints when the attempt emitted its part.
+saidPath : String -> String
+saidPath dir = "\{dir}/part.said"
 
 -- End an attempt in [dir] that cannot emit its part, for the reason [why].
 gaveUp : String -> String -> <IO> Unit
@@ -2499,12 +2731,14 @@ planAgainst store keyConfig srcName mods mids record entryText =
   let kept =
     filter ((u : UnitRecord) => not (any (== u.recMid) changed)) record.prUnits
   let among = omFromNames mids omEmpty
+  let brought = broughtNames (map ((mid, _, decls) => (mid, decls)) mods)
   let sameSurface =
     (u : UnitRecord) =>
       not (any (== u.recMid) changed)
         || any
           ((mid, _, decls) =>
-            mid == u.recMid && surfaceDigest among mid decls == u.recSurface)
+            mid == u.recMid
+              && surfaceDigest brought among mid decls == u.recSurface)
           mods
   let written =
     fold (acc (mid, _, decls) => omInsert mid decls acc) omEmpty mods
@@ -2547,7 +2781,7 @@ planAgainst store keyConfig srcName mods mids record entryText =
         "\{debug (length changed)} modules changed, and a part starts from at most \{debug partLimit}"
     else if not (all sameSurface record.prUnits) then
       Some
-        "\{someOf (map (u => (u : UnitRecord).recMid) (filter (u => not (sameSurface u)) record.prUnits))} changed in more than function bodies and signatures"
+        "\{someOf (map (u => (u : UnitRecord).recMid) (filter (u => not (sameSurface u)) record.prUnits))} changed in more than function bodies, signatures and constructors"
     else if not (isEmpty seeingMore) then
       Some
         "\{someOf (map (u => (u : UnitRecord).recMid) relinked)} imports other modules, and \{someOf seeingMore} see other modules for it"
@@ -2587,6 +2821,11 @@ planAgainst store keyConfig srcName mods mids record entryText =
               else
                 None)
             record.prUnits,
+      ppSees =
+        _ =>
+          importClosures
+            record.prEntry
+            (map ((mid, _, decls) => (mid, decls)) mods),
     }
 
 -- The text of an entry whose import closure is that of the units of [plan]
@@ -2697,6 +2936,8 @@ emitPart dir plan config domain facts sources files units =
             (record.prEntry
               :: map (u => (u : UnitRecord).recMid) record.prUnits)
             omEmpty,
+        runBrought = broughtNames part,
+        runBroughtParsed = omEmpty,
       }
       let kept =
         filter
@@ -2740,8 +2981,10 @@ loadedDigests prelude mods = match unitStoreOfEnv prelude mods
   None => omEmpty
 
 -- Run [attempt] on [plan], which ends its process with 0 when it emitted the
--- units of the plan it is given, in a process of its own whose output nobody
--- reads, and print the entry's recorded IR when it did.  An attempt that found
+-- units of the plan it is given, in a process of its own, and print what it
+-- wrote to standard error and the entry's recorded IR when it did: an
+-- attempt that did not emit says nothing, and the emission of the program
+-- says it.  An attempt that found
 -- units reading what a changed one tells otherwise leaves their names in [dir],
 -- and is made again with them in the part.  Whether an attempt emitted: when
 -- none did, nothing was printed and the caller emits the program.
@@ -2755,12 +2998,13 @@ attemptPart dir plan attempt = go partRounds plan
     go rounds current =
       attempted (writeFile (askedPath dir) "")
       attempted (writeFile (whyPath dir) "")
-      let pid = medakaUnitTry ()
+      let pid = medakaUnitTryTo (saidPath dir)
       if pid == 0 then
         attempt current
         medakaUnitExit 1
         False
       else if pid > 0 && medakaUnitTried pid == 0 then
+        ePutStr (optionOr "" (toOption (readFile (saidPath dir))))
         ePutStrLn (partSaid plan current)
         putStr current.ppEntryText
         True
@@ -2849,7 +3093,7 @@ partFrom run plan pending start = go pending start []
             )
               (Some digest, Some now) if digest
                 == recorded.recIface =>
-                match readersOf run plan recorded.recKey now
+                match readersOf run plan mid recorded.recKey now
                   Ok readers => go rest after (readers ++ asked)
                   Err why => gaveUp run.runDir "\{why} \{mid} tells otherwise"
               _ =>
@@ -2867,19 +3111,21 @@ partFrom run plan pending start = go pending start []
             _ => gaveUp run.runDir "\{mid} is lowered under no key"
         _ => gaveUp run.runDir "\{mid} declares other types than recorded"
 
--- The units the part does not lower that read a name the changed unit tells
--- otherwise under the key [was] than under [now]: the key of every other such
--- unit stands as recorded, and each of these is lowered again for its own.
--- An error when the entry read such a name, whose IR the part does not print,
--- or when the store does not hold what a key handed on: the start of a
--- sentence that ends with the unit.  A unit whose reads the store does not
--- hold is taken to have asked.
+-- The units the part does not lower that see the changed unit [mid] and read
+-- a name it tells otherwise under the key [was] than under [now]: the key of
+-- every other such unit stands as recorded, and each of these is lowered again
+-- for its own.  A unit that does not see [mid] has no answer of it in its key
+-- (`answerTo`), whatever names it read.  An error when the entry read such a
+-- name, whose IR the part does not print, or when the store does not hold
+-- what a key handed on: the start of a sentence that ends with the unit.  A
+-- unit whose reads the store does not hold is taken to have asked.
 readersOf : UnitRun ->
   PartPlan ->
   String ->
   String ->
+  String ->
   <IO> Result String (List String)
-readersOf run plan was now = match run.runStore
+readersOf run plan mid was now = match run.runStore
   Some store if was /= now =>
     let (_, _, _, before) = storedFiles store was
     let (_, _, _, after) = storedFiles store now
@@ -2894,8 +3140,8 @@ readersOf run plan was now = match run.runStore
           plan.ppRecord.prEntryReads then
           Err "the entry \{plan.ppRecord.prEntry} read what"
         else
-          Ok
-            (filterMap
+          let asked =
+            filterMap
               ((u : UnitRecord) =>
                 if any (== u.recMid) plan.ppChanged then
                   None
@@ -2903,7 +3149,16 @@ readersOf run plan was now = match run.runStore
                   Ok text if not
                     (any (name => omHasKey name moved) (fileLines text)) => None
                   _ => Some u.recMid)
-              plan.ppRecord.prUnits)
+              plan.ppRecord.prUnits
+          if isEmpty asked then
+            Ok []
+          else
+            let sees = plan.ppSees ()
+            Ok
+              (filter
+                (reader =>
+                  omHasKey mid (optionOr omEmpty (omLookup reader sees)))
+                asked)
       _ => Err "the store does not hold what"
   Some _ => Ok []
   None => Err "there is no store to say what"

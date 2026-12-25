@@ -1,0 +1,28 @@
+#!/bin/sh
+# compare.sh <project dir> <store dir> <label>
+# Emits the project once more into an EMPTY store and compares with the emission
+# `emit.sh <project dir> <store dir> <label>` left: exit status and diagnostics, the
+# entry's IR, and for each unit its key, its IR (.ll), what it hands on (.iface) and its
+# rows and facts.  Prints SAME or the differences.  A difference in a key alone, with the
+# same files behind both keys, is a lost cache hit, not a wrong program; say which it is.
+A=<scratch>/attack
+F="$2.$3.fresh"; rm -rf "$F" "$F.out" "$F.out.ll" "$F.out.err"
+sh $A/emit.sh "$1" "$F" out > "$F.log" 2>&1
+bad=0
+head -1 "$F.log" | sed 's/^out //' > "$F.rc"; sh -c "grep -c . /dev/null" >/dev/null
+grep -v '^units:' "$2.$3.err" > "$F.d1"; grep -v '^units:' "$F.out.err" > "$F.d2"
+cmp -s "$F.d1" "$F.d2" || { echo "DIAGNOSTICS DIFFER"; diff "$F.d1" "$F.d2" | head -10; bad=1; }
+cmp -s "$2.$3.ll" "$F.out.ll" || { echo "ENTRY IR DIFFERS"; bad=1; }
+if [ -f "$2.$3/manifest" ] && [ -f "$F.out/manifest" ]; then
+  paste "$2.$3/manifest" "$F.out/manifest" | while read a b; do
+    ka=$(basename "$a" .ll); kb=$(basename "$b" .ll)
+    for ext in ll iface rows facts; do
+      cmp -s "$2/$ka.$ext" "$F/$kb.$ext" || echo "UNIT CONTENT DIFFERS ($ext): over the record $ka, from nothing $kb: $(grep -m1 -o 'mdk.init.[0-9a-f]*' "$F/$kb.ll" | sed 's/mdk.init.//' | xxd -r -p)"
+    done
+    [ "$ka" = "$kb" ] || echo "key differs: $(grep -m1 -o 'mdk.init.[0-9a-f]*' "$F/$kb.ll" | sed 's/mdk.init.//' | xxd -r -p)"
+  done > "$F.units"
+  [ -s "$F.units" ] && { cat "$F.units"; bad=1; }
+else
+  [ -f "$2.$3/manifest" ] || [ -f "$F.out/manifest" ] && { echo "ONE EMISSION LEFT NO MANIFEST"; bad=1; }
+fi
+[ $bad = 0 ] && echo SAME
