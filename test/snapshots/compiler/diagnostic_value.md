@@ -1,10 +1,12 @@
 # META
-source_lines=69
+source_lines=73
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc}
 import support.display_text.{displayText}
-import support.diag_codes.{DiagCode, DiagKind(..), codeKind, codeText, kindText}
+import support.diag_codes.{
+  DiagCode(..), DiagKind(..), codeKind, codeText, kindText
+}
 
 public export data Severity = SevError | SevWarning deriving (Eq)
 
@@ -66,16 +68,18 @@ mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
 
 -- [d] as every face prints it: its message and help with each character a
 -- reader cannot see escaped.  A fix is text to write into a file and keeps its
--- own.
+-- own; a panic's message is what the program printed, which the runtime writes
+-- as it is.
 export
 shownDiag : Diag -> Diag
+shownDiag (panicked@(Diag _ (Coded EPanic) _ _ _ _)) = panicked
 shownDiag (Diag sev code msg loc help fix) =
   Diag sev code (displayText msg) loc (map displayText help) fix
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" false) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Fix" () ((variant "Fix" (ConPos (TyCon "Loc") (TyCon "String"))) (variant "FixEdits" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String")))))) ())
@@ -96,12 +100,13 @@ shownDiag (Diag sev code msg loc help fix) =
 (DTypeSig true "mkDiag" (TyFun (TyCon "Severity") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Diag"))))))
 (DFunDef false "mkDiag" ((PVar "sev") (PVar "code") (PVar "msg") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "None")) (EVar "None")))
 (DTypeSig true "shownDiag" (TyFun (TyCon "Diag") (TyCon "Diag")))
+(DFunDef false "shownDiag" ((PAs "panicked" (PCon "Diag" PWild (PCon "Coded" (PCon "EPanic")) PWild PWild PWild PWild))) (EVar "panicked"))
 (DFunDef false "shownDiag" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EApp (EVar "displayText") (EVar "msg"))) (EVar "loc")) (EApp (EApp (EVar "map") (EVar "displayText")) (EVar "help"))) (EVar "fix")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" false) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Fix" () ((variant "Fix" (ConPos (TyCon "Loc") (TyCon "String"))) (variant "FixEdits" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String")))))) ())
@@ -122,4 +127,5 @@ shownDiag (Diag sev code msg loc help fix) =
 (DTypeSig true "mkDiag" (TyFun (TyCon "Severity") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Diag"))))))
 (DFunDef false "mkDiag" ((PVar "sev") (PVar "code") (PVar "msg") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "None")) (EVar "None")))
 (DTypeSig true "shownDiag" (TyFun (TyCon "Diag") (TyCon "Diag")))
+(DFunDef false "shownDiag" ((PAs "panicked" (PCon "Diag" PWild (PCon "Coded" (PCon "EPanic")) PWild PWild PWild PWild))) (EVar "panicked"))
 (DFunDef false "shownDiag" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EApp (EVar "displayText") (EVar "msg"))) (EVar "loc")) (EApp (EApp (EMethodRef "map") (EVar "displayText")) (EVar "help"))) (EVar "fix")))
