@@ -1358,8 +1358,30 @@ test "a method body's own authority is settled where the body closes" = expectEa
         "method_body_internal_authority_reject.mdk:16:9: `pl` reaches \"etc/*\" where its declared bound admits only \"cfg/*\"",
         "method_body_internal_authority_reject.mdk:17:9: `ql` reaches \"etc/*\" where its declared bound admits only \"cfg/*\"",
         "method_body_internal_authority_reject.mdk:20:9: `pl` reaches (\"cfg/*\" | \"etc/*\") where its declared bound admits only \"cfg/*\"",
-        "method_body_internal_authority_reject.mdk:21:9: `ql` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+        "method_body_internal_authority_reject.mdk:21:28: `ql` reaches \"cfg/../etc/x\" where its declared bound admits only \"cfg/*\"",
         "method_body_internal_authority_reject.mdk:13:9: `dl` reaches \"etc/*\" where its declared bound admits only \"cfg/*\"",
+      ],
+    ),
+  ]
+
+test "a bound an impl, default or test body puts on a module's cell is decided" = expectEach
+  [
+    (
+      "each body within the bound of the cell it writes and reads",
+      expectCheckAccept (fixture "tail_body_root_authority_accept.mdk"),
+    ),
+    (
+      "a body beside a cell the top-level bindings have settled: a caller's path and an opened index into one they widened, an empty one read at a caller's index",
+      expectCheckAccept (fixture "tail_body_after_top_level_accept.mdk"),
+    ),
+    (
+      "a body that writes outside what another reads, in a value and in a row",
+      expectCheckReject (fixture "tail_body_root_authority_reject.mdk") [
+        "tail_body_root_authority_reject.mdk:43:5: `pl` reaches \"etc/*\" where its declared bound admits only \"cfg/*\"",
+        "tail_body_root_authority_reject.mdk:46:20: `rd` reaches \"var/*\" where its declared bound admits only \"cfg/*\"",
+        "tail_body_root_authority_reject.mdk:38:5: `dl` reaches \"opt/*\" where its declared bound admits only \"cfg/*\"",
+        "tail_body_root_authority_reject.mdk:51:28:",
+        "reaches \"tmp/*\" where its declared bound admits only \"cfg/*\"",
       ],
     ),
   ]
