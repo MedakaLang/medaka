@@ -48,7 +48,7 @@ observedDecls among mid decls = observedText mid (observedRead among mid decls)
 -- The declarations `observedDecls` writes.
 export
 observedRead : OrdMap Unit -> String -> List Decl -> List Decl
-observedRead = readDecls omEmpty
+observedRead among mid decls = readDecls omEmpty among mid decls
 
 -- `observedDecls`' text of [read], what `observedRead` gave of module [mid] or
 -- that with its ids replaced.

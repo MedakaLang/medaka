@@ -98,7 +98,7 @@ public export data ModuleStore = ModuleStore {
 -- whose files could not be told from another unstamped compiler's.
 export
 storeAsked : Option String -> String -> Result String (Option ModuleStore)
-storeAsked = storeNamedBy moduleStoreEnv
+storeAsked named compiler = storeNamedBy moduleStoreEnv named compiler
 
 -- `storeAsked` of the value of the environment variable [variable].
 storeNamedBy : String ->
@@ -161,7 +161,7 @@ ensureDirs (d :: rest) =
 -- nothing else, so the first failure is said and the caller stops trying;
 -- [files] is a thunk so that nothing is encoded after that.
 storeWrite : Bool -> (Unit -> List (String, String)) -> <IO> Bool
-storeWrite = storeWriteSaying True
+storeWrite writable files = storeWriteSaying True writable files
 
 -- `storeWrite`, the failure said only when [said].
 storeWriteSaying : Bool -> Bool -> (Unit -> List (String, String)) -> <IO> Bool
@@ -530,7 +530,7 @@ versionLimit = 16384
 -- half of [limit].  A version is as old as its facts file; one another check
 -- removed, or is writing, is skipped.
 trimChecked : Int -> String -> <IO> Unit
-trimChecked = trimVersions versionAge
+trimChecked limit dir = trimVersions versionAge limit dir
 
 -- `trimChecked`, a version's age read by [age] of its directory.
 export
@@ -660,7 +660,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "storeCutoffEnv" () (ELit (LString "MEDAKA_STORE_CUTOFF")))
 (DData Public "ModuleStore" () ((variant "ModuleStore" (ConNamed (field "stDir" (TyCon "String")) (field "stCompiler" (TyCon "String"))))) ())
 (DTypeSig true "storeAsked" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore"))))))
-(DFunDef false "storeAsked" () (EApp (EVar "storeNamedBy") (EVar "moduleStoreEnv")))
+(DFunDef false "storeAsked" ((PVar "named") (PVar "compiler")) (EApp (EApp (EApp (EVar "storeNamedBy") (EVar "moduleStoreEnv")) (EVar "named")) (EVar "compiler")))
 (DTypeSig false "storeNamedBy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore")))))))
 (DFunDef false "storeNamedBy" (PWild (PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "storeNamedBy" (PWild (PCon "Some" (PLit (LString ""))) PWild) (EApp (EVar "Ok") (EVar "None")))
@@ -679,7 +679,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "ensureDirs" ((PList)) (ELit LUnit))
 (DFunDef false "ensureDirs" ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the directory may exist"))) (EApp (EVar "makeDir") (EVar "d")))) (DoExpr (EApp (EVar "ensureDirs") (EVar "rest")))))
 (DTypeSig false "storeWrite" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "storeWrite" () (EApp (EVar "storeWriteSaying") (EVar "True")))
+(DFunDef false "storeWrite" ((PVar "writable") (PVar "files")) (EApp (EApp (EApp (EVar "storeWriteSaying") (EVar "True")) (EVar "writable")) (EVar "files")))
 (DTypeSig false "storeWriteSaying" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "storeWriteSaying" ((PVar "said") (PVar "writable") (PVar "files")) (EIf (EApp (EVar "not") (EVar "writable")) (EVar "False") (EMatch (EApp (EVar "writeAllAtomically") (EApp (EVar "files") (ELit LUnit))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "modstore.write")))) (DoExpr (EVar "True")))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EIf (EVar "said") (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "module store: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit LUnit))) (DoExpr (EVar "False")))))))
 (DData Public "ParsedMiss" () ((variant "ParsedMiss" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) ())
@@ -722,7 +722,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig false "versionLimit" (TyCon "Int"))
 (DFunDef false "versionLimit" () (ELit (LInt 16384)))
 (DTypeSig false "trimChecked" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "trimChecked" () (EApp (EVar "trimVersions") (EVar "versionAge")))
+(DFunDef false "trimChecked" ((PVar "limit") (PVar "dir")) (EApp (EApp (EApp (EVar "trimVersions") (EVar "versionAge")) (EVar "limit")) (EVar "dir")))
 (DTypeSig true "trimVersions" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Float"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "trimVersions" ((PVar "age") (PVar "limit") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EIf (EBinOp ">" (EApp (EVar "length") (EVar "names")) (EVar "limit")) (EBlock (DoLet false false (PVar "dated") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "age") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (EVar "name")))) (EVar "names"))) (DoLet false false (PVar "byAge") (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")))) (EVar "dated"))) (DoExpr (EApp (EApp (EVar "removeVersions") (EVar "dir")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "length") (EVar "names")) (EBinOp "/" (EVar "limit") (ELit (LInt 2))))) (EVar "byAge")))))) (ELit LUnit)))))
 (DTypeSig false "versionAge" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Float"))))
@@ -774,7 +774,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "storeCutoffEnv" () (ELit (LString "MEDAKA_STORE_CUTOFF")))
 (DData Public "ModuleStore" () ((variant "ModuleStore" (ConNamed (field "stDir" (TyCon "String")) (field "stCompiler" (TyCon "String"))))) ())
 (DTypeSig true "storeAsked" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore"))))))
-(DFunDef false "storeAsked" () (EApp (EVar "storeNamedBy") (EVar "moduleStoreEnv")))
+(DFunDef false "storeAsked" ((PVar "named") (PVar "compiler")) (EApp (EApp (EApp (EVar "storeNamedBy") (EVar "moduleStoreEnv")) (EVar "named")) (EVar "compiler")))
 (DTypeSig false "storeNamedBy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore")))))))
 (DFunDef false "storeNamedBy" (PWild (PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "storeNamedBy" (PWild (PCon "Some" (PLit (LString ""))) PWild) (EApp (EVar "Ok") (EVar "None")))
@@ -793,7 +793,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "ensureDirs" ((PList)) (ELit LUnit))
 (DFunDef false "ensureDirs" ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the directory may exist"))) (EApp (EVar "makeDir") (EVar "d")))) (DoExpr (EApp (EVar "ensureDirs") (EVar "rest")))))
 (DTypeSig false "storeWrite" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "storeWrite" () (EApp (EVar "storeWriteSaying") (EVar "True")))
+(DFunDef false "storeWrite" ((PVar "writable") (PVar "files")) (EApp (EApp (EApp (EVar "storeWriteSaying") (EVar "True")) (EVar "writable")) (EVar "files")))
 (DTypeSig false "storeWriteSaying" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "storeWriteSaying" ((PVar "said") (PVar "writable") (PVar "files")) (EIf (EApp (EVar "not") (EVar "writable")) (EVar "False") (EMatch (EApp (EVar "writeAllAtomically") (EApp (EVar "files") (ELit LUnit))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "modstore.write")))) (DoExpr (EVar "True")))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EIf (EVar "said") (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "module store: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit LUnit))) (DoExpr (EVar "False")))))))
 (DData Public "ParsedMiss" () ((variant "ParsedMiss" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) ())
@@ -836,7 +836,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig false "versionLimit" (TyCon "Int"))
 (DFunDef false "versionLimit" () (ELit (LInt 16384)))
 (DTypeSig false "trimChecked" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "trimChecked" () (EApp (EVar "trimVersions") (EVar "versionAge")))
+(DFunDef false "trimChecked" ((PVar "limit") (PVar "dir")) (EApp (EApp (EApp (EVar "trimVersions") (EVar "versionAge")) (EVar "limit")) (EVar "dir")))
 (DTypeSig true "trimVersions" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Float"))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "trimVersions" ((PVar "age") (PVar "limit") (PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "names")) (EVar "limit")) (EBlock (DoLet false false (PVar "dated") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "age") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))) (EVar "name")))) (EVar "names"))) (DoLet false false (PVar "byAge") (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")))) (EVar "dated"))) (DoExpr (EApp (EApp (EVar "removeVersions") (EVar "dir")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "names")) (EBinOp "/" (EVar "limit") (ELit (LInt 2))))) (EVar "byAge")))))) (ELit LUnit)))))
 (DTypeSig false "versionAge" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Float"))))

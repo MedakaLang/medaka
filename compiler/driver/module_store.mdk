@@ -94,7 +94,7 @@ public export data ModuleStore = ModuleStore {
 -- whose files could not be told from another unstamped compiler's.
 export
 storeAsked : Option String -> String -> Result String (Option ModuleStore)
-storeAsked = storeNamedBy moduleStoreEnv
+storeAsked named compiler = storeNamedBy moduleStoreEnv named compiler
 
 -- `storeAsked` of the value of the environment variable [variable].
 storeNamedBy : String ->
@@ -157,7 +157,7 @@ ensureDirs (d :: rest) =
 -- nothing else, so the first failure is said and the caller stops trying;
 -- [files] is a thunk so that nothing is encoded after that.
 storeWrite : Bool -> (Unit -> List (String, String)) -> <IO> Bool
-storeWrite = storeWriteSaying True
+storeWrite writable files = storeWriteSaying True writable files
 
 -- `storeWrite`, the failure said only when [said].
 storeWriteSaying : Bool -> Bool -> (Unit -> List (String, String)) -> <IO> Bool
@@ -526,7 +526,7 @@ versionLimit = 16384
 -- half of [limit].  A version is as old as its facts file; one another check
 -- removed, or is writing, is skipped.
 trimChecked : Int -> String -> <IO> Unit
-trimChecked = trimVersions versionAge
+trimChecked limit dir = trimVersions versionAge limit dir
 
 -- `trimChecked`, a version's age read by [age] of its directory.
 export

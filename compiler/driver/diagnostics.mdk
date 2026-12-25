@@ -936,7 +936,7 @@ export
 checkDriveReport : String ->
   FrontDriveIn ->
   (CheckDrive, TcReport, DriveOutputs)
-checkDriveReport = checkDriveReportWith NoSteps
+checkDriveReport chainKey d = checkDriveReportWith NoSteps chainKey d
 
 -- `checkDriveReport` whose drive serves and records as [steps] says.
 export
@@ -996,7 +996,7 @@ checkFrontDrive : String ->
   List String ->
   FrontDriveIn ->
   (CheckDump, TcReport, DriveOutputs)
-checkFrontDrive = checkFrontDriveWith NoSteps
+checkFrontDrive target roots d = checkFrontDriveWith NoSteps target roots d
 
 -- `checkFrontDrive` whose drive serves and records as [steps] says.
 export

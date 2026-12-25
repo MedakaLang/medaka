@@ -93,10 +93,29 @@ reads a failed import's state), and nothing is written.
   one store while it fills, and over it filled: exit code, output and error output
   agree for every one. An earlier state of the change differed on two, both now tests.
 - Three mutations of the change, each of which reds a test of
-  `compiler/driver/module_store_test.mdk` (28 tests).
+  `compiler/driver/module_store_test.mdk` (29 tests).
 - The emitter's module store reads the same key and identity code. Its drive
   typechecks the same number of modules after a hub edit with main's emitter and with
   the candidate's.
+
+An adversarial review of the serving rule (a second agent, over 200 cases on the
+candidate's first state) found one way to make the store accept a program a check with
+no store rejects, and it was not in the store. The typechecker let a record that a
+module has no import path to own a field of that module's unsigned `r.f` when no
+reachable record declared the field (the fail-open of #1597's reach filter). A module's
+check then turned on which modules were checked before it, which no key of the module
+can hold. The filter now drops an unreached owner always
+(`tc_infer_records.fieldOwnerReachFilter`); no module of the compiler took the old
+fallback, and one of the 8,000 other `.mdk` files of the repository did, with the same
+output either way. The review's other cases held: three-level chains of edits to
+signatures, types, interfaces, instances and effects, unimported modules with the same
+names, warnings and their paths, test siblings, cycles, damaged store files, and
+concurrent checks over one empty store.
+
+A second fault was found by reading what a drive is handed besides the modules: the
+checker treats a module the stdlib owns otherwise (extern stamps, the wording of an
+impl's diagnostics), and a key held nothing of it. A stored module's path and what its
+importers read of it now say which it is.
 
 Two things had to change for a check to be served at all, and neither was a fault of
 the emitter's store:
