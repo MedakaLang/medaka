@@ -932,14 +932,10 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let envGlobal =
     extendVars (extendMethodRows envImported currentMethodRows) externS
   let defs = funDefs progS
+  let exported = namesToSet (exportedValueNames prog) omEmpty
   enterPass "processTopGroups"
   let (topSchemes, groupedOut) =
-    processTopGroups
-      envGlobal
-      sigs
-      defs
-      (groupNames defs omEmpty)
-      (namesToSet (exportedValueNames prog) omEmpty)
+    processTopGroups envGlobal sigs defs (groupNames defs omEmpty) exported
   recordTopBinderTypes gctx (omFromPairs topSchemes omEmpty) progS
   -- The tail bodies (impl, default, prop and test bodies) see the top-level
   -- bindings as the binding groups do (`processTopGroups`' result env): each
@@ -972,6 +968,14 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   inferPropBodies tailEnv progOut
   enterPass "inferTestBodies"
   inferTestBodies tailEnv progOut
+  -- A tail body uses the module's variables as a binding does: a bound one
+  -- puts on a variable no binding owned (the element of a top-level `Ref []`
+  -- it writes and reads) is left to the root, and is decided here, once every
+  -- such body is read.
+  reportEffectSummaryFailures
+    mctx
+    None
+    (closeRoot tailEnv (exportedRootCells exported topSchemes))
   closeModuleRows mctx seed topSchemes
   settleModuleFileBounds mctx
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
@@ -1553,13 +1557,7 @@ processTopGroups env sigs defs names exported =
   let grouped = groupClauses defs
   let deps = depGraphMap names grouped
   let result = processSCCs env sigs deps grouped (tarjanSCCs names deps)
-  resolvePendingJoins env.teDyn 0
-  let failures =
-    EffectSolver.closeRootAuthorities
-      env.teDyn.dcModule.mcCells.effectSummaries
-      env.teDyn.dcModule.mcCells.rigidAuthvarsRef.value
-      (exportedRootCells exported (fst result))
-      (widenOpenedFor env.teDyn.dcModule)
+  let failures = closeRoot env (exportedRootCells exported (fst result))
   -- read again after the close: a cell the root solved no longer appears
   let unsolved = rootCellsOf exported (fst result)
   let unsolvedIds = IdMap.unions (map snd unsolved)
@@ -1573,6 +1571,19 @@ processTopGroups env sigs defs names exported =
       Map.empty
       unsolved
   result
+
+-- What the module root was left since it last closed, decided: the variables
+-- no scope owned take their least solution over the uses read so far, and
+-- each obligation over them fails or holds.  [exported] are the cells an
+-- exported monomorphic binding still holds, which are never defaulted.
+closeRoot : TcEnv -> Map Int Unit -> List (SummaryFailure ObligationSite)
+closeRoot env exported =
+  resolvePendingJoins env.teDyn 0
+  EffectSolver.closeRootAuthorities
+    env.teDyn.dcModule.mcCells.effectSummaries
+    env.teDyn.dcModule.mcCells.rigidAuthvarsRef.value
+    exported
+    (widenOpenedFor env.teDyn.dcModule)
 
 -- The authority cells an exported binding's published type holds unquantified:
 -- a binding the value restriction keeps monomorphic leaves its type's cells to

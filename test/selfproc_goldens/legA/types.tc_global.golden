@@ -15,7 +15,7 @@ checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> 
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
 checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> ImplEnv -> Decl -> Unit
-checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> (Map Int Unit, Map Int Unit) -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
+checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> EffectContract -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
 checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> PinWatch -> Option Loc -> Bool
 checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit

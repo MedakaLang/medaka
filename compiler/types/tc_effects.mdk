@@ -159,7 +159,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
 import types.evidence.{ScopeId(..)}
-import types.effect_solver.{ScopeRoles(..), noScopeRoles, SummaryFailure(..)}
+import types.effect_solver.{ScopeRoles(..), SummaryFailure(..), valueScopeRoles}
 import support.util.{
   anyList,
   contains,
@@ -270,16 +270,6 @@ summaryEscape : GraphCtx -> Bool -> List Atom -> List Atom -> List Atom
 summaryEscape _gctx True lower upper = atomsDiff lower upper
 summaryEscape gctx False lower upper = atomsEscape gctx lower upper
 
-finishEffectSummaryScope : ModuleCtx ->
-  Option GroupCtx ->
-  Map Int Unit ->
-  Map Int (Ref Effvar) ->
-  Unit
-finishEffectSummaryScope mctx group retained borrowed =
-  let _ =
-    finishEffectSummaryScopeKeeping mctx group noScopeRoles retained borrowed
-  ()
-
 -- A goal the closing scope recorded holds its qualifiers to the evidence
 -- selected for it before the scope takes the least solution of its
 -- authorities (`settleScopeQualifiers`).  A scope that recorded no authority
@@ -363,6 +353,7 @@ scopeRolesOf members = ScopeRoles {
       Map.empty
       members,
   rlTyped = Some (fold (acc (_, mono) => authIdsIn mono acc) Map.empty members),
+  rlBindsMembers = True,
   rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Map.empty) members,
 }
 
@@ -633,11 +624,15 @@ borrowedEffectCells mctx mono cells =
 
 -- A contract's effect variables are universal throughout its body judgment.
 -- The same boundary is used for supplied methods and generic default bodies.
+export data EffectContract = EffectContract {
+  ecRigidRows : Map Int Unit,
+  ecRigidAuths : Map Int Unit,
+  ecForce : EffRow,
+  ecValue : Mono,
+}
+
 export
-beginEffectContract : ModuleCtx ->
-  EffRow ->
-  Mono ->
-  (Map Int Unit, Map Int Unit)
+beginEffectContract : ModuleCtx -> EffRow -> Mono -> EffectContract
 beginEffectContract mctx force value =
   let saved = mctx.mcCells.rigidEffvarsRef.value
   let savedAuths = mctx.mcCells.rigidAuthvarsRef.value
@@ -645,15 +640,34 @@ beginEffectContract mctx force value =
   mctx.mcCells.rigidEffvarsRef := effectRoots value (effectRowRoots force saved)
   mctx.mcCells.rigidAuthvarsRef :=
     authRoots value (authRowRoots force savedAuths)
-  (saved, savedAuths)
+  EffectContract {
+    ecRigidRows = saved,
+    ecRigidAuths = savedAuths,
+    ecForce = force,
+    ecValue = value,
+  }
 
+-- An authority the body made that the contract's type and forced row do not
+-- mention is internal to the body, as one outside a signed binding's type is
+-- to its group: nothing outside can bound it, so it takes the empty authority
+-- when nothing bounds it below (the element of the `[]` beside a bounded list
+-- in an `if`).
 export
-finishEffectContract : DynCtx -> (Map Int Unit, Map Int Unit) -> Unit
-finishEffectContract dyn (saved, savedAuths) =
+finishEffectContract : DynCtx -> EffectContract -> Unit
+finishEffectContract dyn contract =
   resolvePendingJoins dyn dyn.dcModule.mcCells.currentLevel.value
-  finishEffectSummaryScope dyn.dcModule dyn.dcGroup Map.empty Map.empty
-  dyn.dcModule.mcCells.rigidEffvarsRef := saved
-  dyn.dcModule.mcCells.rigidAuthvarsRef := savedAuths
+  let _ =
+    finishEffectSummaryScopeKeeping
+      dyn.dcModule
+      dyn.dcGroup
+      (valueScopeRoles
+        (authIdsIn
+          contract.ecValue
+          (authIdsIn (TEff contract.ecForce) Map.empty)))
+      Map.empty
+      Map.empty
+  dyn.dcModule.mcCells.rigidEffvarsRef := contract.ecRigidRows
+  dyn.dcModule.mcCells.rigidAuthvarsRef := contract.ecRigidAuths
 
 -- #784 (Option A): reject an interface method whose signature has a free effect
 -- tail var in RETURN position but in NO ROW-KINDED argument position — it is

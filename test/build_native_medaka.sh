@@ -222,6 +222,18 @@ PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
 # why $MEDAKA_CODEGEN_JOBS is a separate knob: the two used to be one variable, and
 # tying the partition count to the core count is what made the cache useless.
 #
+# WHAT A PARTITION IMPORTS IS KEPT SMALL BY THE PARTITIONER, because the import
+# limit above covers functions only. A link imports the definition of every global
+# variable a function refers to, and every `alwaysinline` function a partition
+# calls. One constant of the `program` scope read by 558 of 872 partitions keyed
+# each of them by `program`, which changes with nearly every edit: one merge from a
+# saved cache, CI hit 789 of 871 partition objects and still linked for 35 s.
+# pcg_partition defines a global behind an alias and gives the always-inline
+# functions of `program` a partition of their own, and that link takes 11 s; with
+# the inliner numbering its inlinings within a function, 864 hits and 3 s
+# (archive/perf/2026-12-25-ci-codegen-cache.vtgl4w6k/REPORT.md).
+# test/diff_compiler_partition_edits.sh asks lld what the fixture's link imports.
+#
 # 🚨 NOTHING PER-BUILD MAY ENTER THE LTO UNIT, or the cache above is worthless.
 # Every partition imports from runtime/medaka_rt.c, so anything that changes that
 # file's summary hash changes every partition's cache key. The three build-provenance

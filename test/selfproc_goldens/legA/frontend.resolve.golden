@@ -157,8 +157,9 @@ firstDeclaringIface : String -> List (String, List String) -> Option String
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foreignKeywordNotes : List (String, String)
+freeNamesAt : (List String -> Ty -> List String) -> Option Loc -> List String -> List Ty -> List (String, Option Loc)
+freeRowTails : List String -> Ty -> List String
 freeTyVars : List String -> Ty -> List String
-freeTyVarsAt : Option Loc -> List String -> List Ty -> List (String, Option Loc)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 guardedPrimitive : Env -> String -> Option String
 hasCtor : Env -> String -> Bool
@@ -365,6 +366,7 @@ respelledCtors : (String -> String) -> Decl -> Decl
 restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
 rewriteNonRec : List String -> ResError -> ResError
 rowNames : Ty -> List String
+rowTails : Ty -> List String
 sameBinders : List String -> List String -> Bool
 sameCase : Bool -> Bool -> Bool
 sameMember : ImplMethod -> ImplMethod -> Bool
@@ -451,6 +453,7 @@ typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundHeadRows : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundHeadVariables : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
@@ -494,7 +497,7 @@ useStubNames : UsePath -> List String
 userModuleId : String
 userValueNames : List Decl -> List String
 valueBinderNames : Decl -> List String
-variantFreeVars : Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)
+variantFreeVars : (List String -> Ty -> List String) -> Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)
 variantName : Variant -> String
 whenL : Bool -> List a -> List a
 withCtorPlace : CtorPlace -> ResError -> ResError

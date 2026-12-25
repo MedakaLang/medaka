@@ -98,11 +98,28 @@ accepted. countNotes requires only <FileRead "notes.txt">
 read as the manifest writes it, a string with its escapes, a list of them or
 a Product label's table of axes, so a line of a manifest is a legal entry
 (`--allow 'Stdout,FileRead = ["a", "b"]'`), and an element that holds a comma
-goes in quotes (`--allow 'FileRead="a,b"'`). A value with neither is the
-element as typed. A label granted whole is its bare name: the manifest's
+goes in quotes (`--allow 'FileRead="a,b"'`, `--allow 'FileRead={"a,b",c}'`).
+A value with neither is the element as typed, without the spaces around it.
+Each entry is read as the line of a policy file it says, so a key or a value
+that file would refuse is refused here. A label granted whole is its bare name: the manifest's
 `Exec = true` is `--allow Exec`, and `--allow Exec=true` grants the program
-named `true`. A policy file for `medaka run --policy` takes a manifest's text
-as it is.
+named `true`. An entry that opens with a double quote, or holds a line break,
+is lines of a policy file's `[agent.capabilities]` as written, where
+`Exec = true` is the whole label. A `#` and a `'` are read inside double
+quotes only: an element that holds one is written `--allow 'Net="a.com/#top"'`,
+and a comment or a single-quoted string is refused. The one `'` read outside
+them is a name's prime, straight after a letter, a digit or `_` (`Store'`).
+A text in which a line opens a table is no list of
+entries: it is a policy file whole (`--allow "$(cat policy.toml)"`), read as
+`medaka run --policy` reads it, commas and comments included.
+Entries for one label grant what any of them grants, two tables of a Product
+label included: `Http=Host=a.com,Http=Method={GET}` grants `a.com` under any
+method and `GET` at any host, and `Http=Host=a.com;Method={GET}` grants the two
+together. The verdict is the one
+`medaka run --policy` gives a policy file that grants the same: a key naming a
+module (`"store.Store" = "a"`) decides for that module's label, and a bare key
+decides for every label of that name that has no key of its own. A policy file
+for `medaka run --policy` takes a manifest's text as it is.
 
 ## Named arguments
 

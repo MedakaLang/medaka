@@ -246,6 +246,7 @@ import types.tc_solve_check.{
   reqWalkReported,
 }
 import types.tc_effects.{
+  EffectContract,
   beginEffectContract,
   checkMethodEffVarRigidity,
   eagerIndexOnlyVars,
@@ -2700,7 +2701,7 @@ checkMethodBodyAgainst : TcEnv ->
   Ty ->
   List (String, List Kind) ->
   MethodBodyInstance ->
-  (Map Int Unit, Map Int Unit) ->
+  EffectContract ->
   Option Loc ->
   List Pat ->
   Expr ->

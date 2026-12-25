@@ -6,11 +6,9 @@ attributeModuleEntries : String -> List Decl -> List (String, a) -> List ((Strin
 attributeModuleSchemeObls : String -> List Decl -> List ((String, String), List VecObl) -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)
 attributeSchemeOblsGo : String -> Map String Unit -> Map String Unit -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)
 awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
-awaitedVarIds : Bool -> List Mono -> List String
 bindingGroups : TcEnv -> Map String (List String) -> Map String (List (List Pat, Expr)) -> List String -> (TcEnv, List BindingGroup)
 cachedRecordRow : SpellingPop RecordInfo -> Ident -> String -> ConPayload -> Option (Option RecordInfo)
 cachedVariantRows : SpellingPop Scheme -> SpellingPop RecordInfo -> TyConOrigin -> List Variant -> Option (List CachedCtor)
-captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 ceRowInClosure : Map String Unit -> Int -> CeRow -> Bool
 checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 checkGraphFinish : ModuleCtx -> List DrainFinding
@@ -22,12 +20,13 @@ checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map Strin
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
-closedBodyRigidIds : ModuleCtx -> Int -> List UObligation -> Map String Unit
+closeRoot : TcEnv -> Map Int Unit -> List (SummaryFailure ObligationSite)
 containsRowKey : String -> List CeRow -> Bool
 contextIn : Map String (List VecObl) -> String -> List VecObl
 ctorSpelling : GraphCtx -> String -> List String -> String -> String
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declOwnedBy : String -> String -> TyConOrigin -> Bool
+declaredFnNames : List Decl -> Map String Unit
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 exportedRootCells : Map String Unit -> List (String, Scheme) -> Map Int Unit
@@ -40,7 +39,6 @@ globalStanding : ModuleCtx -> String -> Ident -> GlobalStanding
 goalMarks : ModuleCtx -> GoalMarks
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
-groupUnownedIds : Bool -> List Mono -> Map String Unit -> Map String Unit
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> TyConOrigin -> String -> List String
 ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> List Super -> List String
@@ -104,11 +102,10 @@ reportUnsolvedExport : ModuleCtx -> Map String (List (List Pat, Expr)) -> Map In
 rootCellsOf : Map String Unit -> List (String, Scheme) -> List (String, Map Int Unit)
 runFinalChecks : ModuleCtx -> String -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
 scopeMembers : ModuleCtx -> ScopeId -> Map String (List (List Pat, Expr)) -> List (String, Mono) -> List ScopedMember
-scopeNamesOf : ModuleCtx -> String -> Unit -> ScopeNames
 scopedMemberBinding : ScopedMember -> (String, EnvBinding)
 seedBuiltinClasses : GraphCtx -> String -> List Decl -> Unit
 seedContext : ModuleCtx -> ModuleSeed -> Map String (List VecObl) -> String -> List VecObl
-seedRows : ModuleCtx -> String -> Map String (List VecObl) -> List (String, PubScheme)
+seedRows : ModuleCtx -> Map String (List VecObl) -> List (String, PubScheme)
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
 settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit

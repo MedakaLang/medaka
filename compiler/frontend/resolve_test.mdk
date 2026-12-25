@@ -4252,6 +4252,62 @@ codedMessages src =
     (e => (codeText (resErrorCode e), ppResError e))
     (resolveProgram [] [] (desugar (parseLocated src)))
 
+test "a row variable a declaration's head does not bind is an error" =
+  let unbound =
+    v name fix => (
+      "R-UNBOUND-TYPE-VAR",
+      "effect row variable `\{v}` is not a parameter of `\{name}`, so the row it ends would be read as closed; declare it on the head, `\{fix} = ...`, or write the row without it",
+    )
+  expectEach [
+    (
+      "a constructor's field",
+      expectEqual
+        [unbound "e" "Task" "data Task (e : Effect)"]
+        (codedMessages "data Task = Task (Unit -> <e> Int)\n"),
+    ),
+    (
+      "after a label, and once for each variable",
+      expectEqual
+        [
+          unbound "e" "T" "data T a (e : Effect)",
+          unbound "f" "T" "data T a (f : Effect)",
+        ]
+        (codedMessages
+          "data T a = T (a -> <Stdout | e> a) | U (a -> <e> a) (Unit -> <f> Unit)\n"),
+    ),
+    (
+      "a record field",
+      expectEqual
+        [unbound "e" "R" "data R (e : Effect)"]
+        (codedMessages "data R = R { run : Unit -> <e> Int }\n"),
+    ),
+    (
+      "a newtype",
+      expectEqual
+        [unbound "e" "N" "newtype N (e : Effect)"]
+        (codedMessages "newtype N = N (Unit -> <e> Int)\n"),
+    ),
+    (
+      "an alias, in a callback's row",
+      expectEqual
+        [unbound "e" "Ap" "type Ap (e : Effect)"]
+        (codedMessages "type Ap = (Unit -> <e> Int) -> Int\n"),
+    ),
+    (
+      "a declared row is none",
+      expectEqual
+        []
+        (codedMessages
+          "data Task (e : Effect) = Task (Unit -> <e> Int)\ntype Ap (e : Effect) = (Unit -> <e> Int) -> <e> Int\n"),
+    ),
+    (
+      "a signature binds its own",
+      expectEqual
+        []
+        (codedMessages "run : (Unit -> <e> Int) -> <e> Int\nrun f = f ()\n"),
+    ),
+  ]
+
 test "a type variable a declaration's head does not bind is an error" =
   let unbound =
     v name fix => (

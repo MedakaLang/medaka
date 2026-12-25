@@ -71,6 +71,41 @@
 # Both halves of that promise depend on every entity carrying a marker: an entity
 # that reached the preamble instead would be BROADCAST, i.e. defined n times over.
 # That is why an unreadable marker is refused rather than skipped.
+#
+# The preamble (everything ahead of the first marker: the type definitions and a
+# `declare` for each runtime function) is every partition's, with one exception: a
+# partition gets only the declarations of the functions it refers to. The emitter
+# declares the whole runtime, some 300 functions of which a partition calls a
+# handful, and a runtime function added or removed would otherwise change the bytes
+# of every partition, and with them every key of the partition cache and of the
+# ThinLTO cache, for a function most of them never name. A declaration that another
+# preamble line refers to, or whose name this cannot read, goes to every partition.
+#
+# A GLOBAL IS REACHED THROUGH AN ALIAS. A ThinLTO link imports the definition of
+# every global variable a partition refers to, whatever the limit on importing
+# functions, and keys the partition's entry in the link cache by the bytes of each
+# module it imports from. Nearly every global is referred to from another
+# partition (the `program` scope's table names each static cell), so one changed
+# partition gave a new key to each partition that read a global of it: 82 changed
+# partitions cost 561 back-end runs and a 35 s link in CI (2026-12-25). A global's
+# definition is therefore written under a private name, `@g.o`, and `@g` is an
+# alias of it. A link does not import through an alias, so another partition sees
+# an address and no more, while the defining partition still reads the value: an
+# alias that cannot be interposed is looked through. `@g.o` is hidden and not
+# private, because clang folds an alias of a private global back into one global
+# named `@g` before the link sees it. Left as they are: a global of the preamble,
+# an `@llvm.` global, a declaration, and a name this cannot read. Not done on
+# macOS, where a global keeps its own name and is promoted to hidden: an alias
+# through Apple's linker has not been tried, and no required check runs there.
+# PCG_GLOBAL_ALIAS=1 or =0 chooses for a test.
+#
+# AN ALWAYS-INLINE FUNCTION OF `program` HAS A PARTITION OF ITS OWN. The link
+# imports an `alwaysinline` function into each partition that calls it, whatever
+# the limit, so its callers are keyed by the partition that defines it. `program`
+# holds the tables that name every static cell and every site, and so changes
+# with nearly every edit; the dictionary-slot helpers it defines do not. They are
+# written to the partition of the scope `program:inline`.
+#
 # Any awk gives the same partitions; mawk gives them in half gawk's time. The C
 # locale is part of that (gawk decodes UTF-8 otherwise) and makes a scope name's
 # bytes, not its characters, what the file name is made from.
@@ -78,7 +113,11 @@ if [ -z "${PCG_AWK:-}" ]; then
   if command -v mawk >/dev/null 2>&1; then PCG_AWK=mawk; else PCG_AWK=awk; fi
 fi
 pcg_partition() {
-  LC_ALL=C "$PCG_AWK" -v PARTS="$3" -v DIR="$2" -v NAMED="${4:-}" '
+  _pcg_alias="${PCG_GLOBAL_ALIAS:-}"
+  if [ -z "$_pcg_alias" ]; then
+    if [ "$(uname -s)" = Darwin ]; then _pcg_alias=0; else _pcg_alias=1; fi
+  fi
+  LC_ALL=C "$PCG_AWK" -v PARTS="$3" -v DIR="$2" -v NAMED="${4:-}" -v ALIAS="$_pcg_alias" '
   # The type of a global, as the balanced prefix of the text after `constant`/
   # `global`: `{ i64, i64, i64, [2 x i8] }` before its initializer, `[2 x i64]`
   # before its elements, or a bare `i64`.
@@ -106,10 +145,11 @@ pcg_partition() {
       p = -1
       for (i = 1; i <= nord; i++) {
         s = ord[i]
-        if (s == "program" || s == "") continue
+        if (s == "program" || s == INL || s == "") continue
         if (substr(s, 1, 5) == "impl:") { if (p < 0) p = 0; part[s] = p; continue }
         part[s] = ++p
       }
+      if (INL in sz) part[INL] = ++p
       NPARTS = p + 2
       part["program"] = p + 1
     } else {
@@ -120,7 +160,7 @@ pcg_partition() {
       cum = 0; p = 0
       for (i = 1; i <= nord; i++) {
         s = ord[i]
-        if (s == "program") { part[s] = PARTS - 1; continue }
+        if (s == "program" || s == INL) { part[s] = PARTS - 1; continue }
         # Close a partition BEFORE the scope that would overshoot it, never after:
         # types_typecheck alone is a fifth of the module, and appending it to a
         # nearly-full partition is how one job ends up doing a third of the work.
@@ -168,7 +208,17 @@ pcg_partition() {
   function emit(l,   names, count, i, sym) {
     # The preamble belongs to every partition. Buffered rather than broadcast, so
     # it costs one append per partition at END instead of NPARTS open files here.
-    if (tp < 0) { pre[++npre] = l; return }
+    if (tp < 0) {
+      pre[++npre] = l
+      count = split(l, names, "@")
+      if (substr(l, 1, 8) == "declare ") {
+        if (count >= 2 && match(names[2], /^[-a-zA-Z$._0-9]+/)) presym[npre] = "@" substr(names[2], 1, RLENGTH)
+      } else {
+        for (i = 2; i <= count; i++)
+          if (match(names[i], /^[-a-zA-Z$._0-9]+/)) prekeep["@" substr(names[i], 1, RLENGTH)] = 1
+      }
+      return
+    }
     put(OF[tp], l)
     if (index(l, "@")) {
       # The static cell table can name every global on one line. Copying its
@@ -186,7 +236,7 @@ pcg_partition() {
       }
     }
   }
-  BEGIN { ind = 0; cur = ""; tp = -1; markers = 0; bad = 0; note("") }
+  BEGIN { ind = 0; cur = ""; tp = -1; markers = 0; bad = 0; INL = "program:inline"; note("") }
 
   # ---- pass 1: scope sizes, symbol owners, and each symbol s external declaration
   NR == FNR {
@@ -204,6 +254,7 @@ pcg_partition() {
       d = $0; sub(/^define (internal )?/, "declare ", d); sub(/[ \t]*\{[ \t]*$/, "", d)
       nm = d; sub(/^[^@]*/, "", nm); sub(/\(.*/, "", nm)
       owner[nm] = cur; decl[nm] = d
+      if (cur == "program" && $0 ~ / alwaysinline[ \t]*\{[ \t]*$/) { owner[nm] = INL; note(INL) }
       next
     }
     if ($0 ~ /^@/) {
@@ -222,6 +273,9 @@ pcg_partition() {
       ty = typeprefix(after)
       if (ty == "") die("cannot read the type of global " nm ": " $0)
       owner[nm] = cur; decl[nm] = nm " = external " vis head " " ty
+      if (ALIAS == "1" && cur != "" && substr(nm, 1, 6) != "@llvm." && nm ~ /^@[-a-zA-Z$._0-9]+$/ \
+          && (head == "constant" || head == "global" || head == "unnamed_addr constant" || head == "unnamed_addr global"))
+        own[nm] = nm " = " vis (head ~ /^unnamed_addr / ? "unnamed_addr " : "") "alias " ty ", ptr " nm ".o"
       next
     }
     next
@@ -229,11 +283,12 @@ pcg_partition() {
 
   # ---- pass 2: write each line to its partition (preamble to all of them)
   {
-    if (!assigned) { assign(); assigned = 1 }
+    # Until this pass meets a marker, `cur` is the last scope of the first pass.
+    if (!assigned) { assign(); assigned = 1; cur = "" }
     # Degraded: one partition, byte-identical to the input. No linkage promotion and
     # no synthesized declarations, because nothing crosses a partition boundary.
     if (DEG) { put(OF[0], $0); next }
-    if (ind) { emit($0); if ($0 ~ /^\}/) ind = 0; next }
+    if (ind) { emit($0); if ($0 ~ /^\}/) { ind = 0; tp = tpkeep } next }
     if ($0 ~ /^; mdk-module($| )/) {
       cur = substr($0, 14)
       sub(/^[ \t]+/, "", cur); sub(/[ \t]+$/, "", cur)
@@ -241,8 +296,22 @@ pcg_partition() {
     }
     if ($0 ~ /^;/) next
     l = $0
-    if (l ~ /^define /) { ind = 1; sub(/^define internal /, "define hidden ", l) }
-    else if (l ~ /^@/) { sub(/ = private /, " = hidden ", l); sub(/ = internal /, " = hidden ", l) }
+    if (l ~ /^define /) {
+      ind = 1; sub(/^define internal /, "define hidden ", l)
+      tpkeep = tp
+      if (cur == "program" && l ~ / alwaysinline[ \t]*\{[ \t]*$/) tp = part[INL]
+    }
+    else if (l ~ /^@/) {
+      nm = $1
+      if (tp >= 0 && (nm in own)) {
+        rest = substr(l, length(nm) + 4)
+        sub(/^(private|internal) /, "", rest)
+        emit(nm ".o = hidden " rest)
+        emit(own[nm])
+        next
+      }
+      sub(/ = private /, " = hidden ", l); sub(/ = internal /, " = hidden ", l)
+    }
     emit(l)
   }
 
@@ -250,12 +319,15 @@ pcg_partition() {
     if (bad) exit 1
     if (curf != "") { close(curf); curf = "" }
     if (DEG) { print "1 nomark"; exit 0 }
-    # One pass per partition, each opening its file once: the preamble it shares with
-    # every other partition, then a declaration for each symbol it references but does
-    # not define, in first-reference order.
+    # One pass per partition, each opening its file once: the preamble, less the
+    # declarations of functions it does not refer to, then a declaration for each
+    # symbol it references but does not define, in first-reference order.
     for (q = 0; q < NPARTS; q++) {
       if (!(OF[q] in opened)) { printf "" > OF[q]; opened[OF[q]] = 1 }
-      for (i = 1; i <= npre; i++) print pre[i] >> OF[q]
+      for (i = 1; i <= npre; i++) {
+        if ((i in presym) && !((q, presym[i]) in ref) && !(presym[i] in prekeep)) continue
+        print pre[i] >> OF[q]
+      }
       for (i = 1; i <= rn[q]; i++) {
         sym = rlist[q, i]
         if (!(sym in owner)) continue

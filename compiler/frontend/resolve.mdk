@@ -444,6 +444,10 @@ public export data ResError =
   -- not declare: keyword, type, parameters, variable.  Only an `Authority` may be
   -- bound by a constructor (EFFECTS-SEMANTICS §4.1).
   | UnboundHeadVariable String String (List String) String (Option Loc)
+  -- a row variable of a type declaration's right-hand side that its head does
+  -- not declare: keyword, type, parameters, variable.  Left to stand it would be
+  -- read as the empty row, and the declaration would look effect-polymorphic.
+  | UnboundHeadRow String String (List String) String (Option Loc)
   -- a type variable of an impl's `requires` clause that its head does not
   -- mention: the required interface, the implemented one, the variable.  No use
   -- of the impl gives it a type.
@@ -638,6 +642,7 @@ resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
 resErrorLoc (UnboundSuperVariable _ _ _ l) = l
 resErrorLoc (UnboundHeadVariable _ _ _ _ l) = l
+resErrorLoc (UnboundHeadRow _ _ _ _ l) = l
 resErrorLoc (UnboundRequireVariable _ _ _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
 resErrorLoc (MisplacedContext _ _ l) = l
@@ -2758,7 +2763,12 @@ checkDecl env (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataC
       "data"
       n
       ps
-      (variantFreeVars loc ps vs (padBinders vs bs) locs)
+      (variantFreeVars freeTyVars loc ps vs (padBinders vs bs) locs)
+    ++ unboundHeadRows
+      "data"
+      n
+      ps
+      (variantFreeVars freeRowTails loc ps vs (padBinders vs bs) locs)
 checkDecl env (DProp _ _ params _ body) = checkProp env params body
 checkDecl env (DTest _ _ _ body) = checkExpr None env emptyScope body
 checkDecl env (DInterface { name, typarams, supers, methods, ... }) =
@@ -2768,7 +2778,8 @@ checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
 checkDecl env (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasNameLoc = loc }) =
   checkKindLabels env ks
     ++ checkTypeLost OnAlias (authorityParams ps ks) None env rhs
-    ++ unboundHeadVariables "type" n ps (freeTyVarsAt loc ps [rhs])
+    ++ unboundHeadVariables "type" n ps (freeNamesAt freeTyVars loc ps [rhs])
+    ++ unboundHeadRows "type" n ps (freeNamesAt freeRowTails loc ps [rhs])
 checkDecl env (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty, newtypeNameLoc = loc }) =
   checkKindLabels env ks
     ++ checkBinderLabels env bs
@@ -2778,7 +2789,12 @@ checkDecl env (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds
       "newtype"
       n
       ps
-      (freeTyVarsAt loc (map fst bs ++ ps) [fty])
+      (freeNamesAt freeTyVars loc (map fst bs ++ ps) [fty])
+    ++ unboundHeadRows
+      "newtype"
+      n
+      ps
+      (freeNamesAt freeRowTails loc (map fst bs ++ ps) [fty])
 checkDecl env (DAttrib _ inner) = checkDecl env inner
 checkDecl _ _ = []
 
@@ -2793,24 +2809,53 @@ unboundHeadVariables keyword name params free =
     ((v, loc) => UnboundHeadVariable keyword name params v loc)
     (dedupBy fst free)
 
--- The type variables each constructor's fields leave free of [params] and the
+-- One error per row variable of [free], at its first occurrence.
+unboundHeadRows : String ->
+  String ->
+  List String ->
+  List (String, Option Loc) ->
+  List ResError
+unboundHeadRows keyword name params free =
+  map ((v, loc) => UnboundHeadRow keyword name params v loc) (dedupBy fst free)
+
+-- The names [free] finds in each constructor's fields outside [params] and the
 -- constructor's own binders, at the constructor's name, else at [declLoc].
-variantFreeVars : Option Loc ->
+variantFreeVars : (List String -> Ty -> List String) ->
+  Option Loc ->
   List String ->
   List Variant ->
   List (List (String, KindAnn)) ->
   List (Option Loc) ->
   List (String, Option Loc)
-variantFreeVars declLoc params vs binders locs =
+variantFreeVars free declLoc params vs binders locs =
   let ats = map (l => orElseLoc l declLoc) locs ++ replicate (length vs) declLoc
   flatMap
     (((v, bs), at) =>
-      freeTyVarsAt at (map fst bs ++ params) (variantFieldTys v))
+      freeNamesAt free at (map fst bs ++ params) (variantFieldTys v))
     (zip (zip vs binders) ats)
 
-freeTyVarsAt : Option Loc -> List String -> List Ty -> List (String, Option Loc)
-freeTyVarsAt loc bound tys =
-  map (v => (v, loc)) (flatMap (freeTyVars bound) tys)
+freeNamesAt : (List String -> Ty -> List String) ->
+  Option Loc ->
+  List String ->
+  List Ty ->
+  List (String, Option Loc)
+freeNamesAt free loc bound tys = map (v => (v, loc)) (flatMap (free bound) tys)
+
+-- The variables [ty] ends a row with that [bound] does not hold.  An authority a
+-- label is indexed by is not one: `checkType` refuses that where it is unbound.
+freeRowTails : List String -> Ty -> List String
+freeRowTails bound ty = filterList (v => not (contains v bound)) (rowTails ty)
+
+rowTails : Ty -> List String
+rowTails (TyRow _ tails _) = tails
+rowTails (TyEffect _ tails t) = tails ++ rowTails t
+rowTails (TyApp f x) = rowTails f ++ rowTails x
+rowTails (TyFun a b) = rowTails a ++ rowTails b
+rowTails (TyTuple ts) = flatMap rowTails ts
+rowTails (TyConstrained _ t) = rowTails t
+rowTails (TyNamed _ t _) = rowTails t
+rowTails (TyQual t _ _) = rowTails t
+rowTails (TyVar _ | TyCon {} | TyAuth _ _) = []
 
 -- The type variables of [ty] that neither [bound] nor a named argument to their
 -- left binds.
@@ -3840,6 +3885,8 @@ resErrorSexp (UnboundSuperVariable iface v _ _) =
   "(UnboundSuperVariable \{escStr iface} \{escStr v})"
 resErrorSexp (UnboundHeadVariable _ name _ v _) =
   "(UnboundHeadVariable \{escStr name} \{escStr v})"
+resErrorSexp (UnboundHeadRow _ name _ v _) =
+  "(UnboundHeadRow \{escStr name} \{escStr v})"
 resErrorSexp (UnboundRequireVariable req _ v _) =
   "(UnboundRequireVariable \{escStr req} \{escStr v})"
 resErrorSexp (MisplacedAuthorityBinder n _) =
@@ -4188,6 +4235,8 @@ ppResError (UnboundSuperVariable iface v params _) =
   "`\{v}` in the `requires` clause of interface `\{iface}` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here \{S.join ", " (map (p => "`\{p}`") params)})"
 ppResError (UnboundHeadVariable keyword name params v _) =
   "type variable `\{v}` is not a parameter of `\{name}`; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ [v])} = ...`"
+ppResError (UnboundHeadRow keyword name params v _) =
+  "effect row variable `\{v}` is not a parameter of `\{name}`, so the row it ends would be read as closed; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ ["(\{v} : Effect)"])} = ...`, or write the row without it"
 ppResError (UnboundRequireVariable req iface v _) =
   "type variable `\{v}` of `requires \{req}` is not in the head of this `impl \{iface}`; a `requires` clause can only name the head's type variables"
 ppResError (MisplacedAuthorityBinder n _) =
@@ -4287,6 +4336,7 @@ resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
 resErrorCode (UnboundSuperVariable _ _ _ _) = RUnboundTypeVar
 resErrorCode (UnboundHeadVariable _ _ _ _ _) = RUnboundTypeVar
+resErrorCode (UnboundHeadRow _ _ _ _ _) = RUnboundTypeVar
 resErrorCode (UnboundRequireVariable _ _ _ _) = RUnboundTypeVar
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
 resErrorCode (MisplacedContext _ _ _) = RMisplacedContext

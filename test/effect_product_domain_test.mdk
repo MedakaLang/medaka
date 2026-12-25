@@ -126,12 +126,13 @@ test "check-policy confines a lifted Product pattern" =
     1
     "rejected"
 
-test "check-policy refuses a pattern on a Set axis rather than reading it as one" = expectVerbExitStartsWithAndContains
+-- As a policy file's `Method = "*"` is: one member, the text `*`.
+test "check-policy reads a value on a Set axis as one member, never as a pattern" = expectVerbExitStartsWithAndContains
   "check-policy"
-  (policyRun "Net=Host=\"idp.example.com/*\";Method=GET,FFI")
+  (policyRun "Net=Host=\"idp.example.com/*\";Method=*,FFI")
   1
   "rejected"
-  ["axis `Method` takes a set, not a pattern"]
+  ["Method={\"*\"}"]
 
 test "check-policy refuses an axis without a value rather than widening it" = expectVerbExitStartsWithAndContains
   "check-policy"
