@@ -1,3 +1,6 @@
 import hub_ctor
 
+own : HubCtor.T -> HubCtor.U -> Int
+own _ _ = 1
+
 main = println 1

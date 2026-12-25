@@ -974,7 +974,8 @@ public export data ReexportClash = ReexportClash {
 
 -- The clashes among the names [prog]'s `export import`s write, each namespace by
 -- itself (docs/spec/SHADOW-SEMANTICS.md, L10(a)), against the exported surfaces
--- [lookup] gives.  A wildcard writes no name, and one declaration by two paths is one.
+-- [lookup] gives.  A wildcard writes no name and `T(..)` none of the constructors it
+-- brings, and one declaration by two paths is one.
 export
 reexportClashes : (String -> Option ModuleExports) ->
   List Decl ->
@@ -992,26 +993,23 @@ reexportClashes lookup prog =
 type MemberTarget = (String, ExpandedMember, String, List String)
 
 memberTargets : ModuleExports -> ExpandedMember -> List MemberTarget
-memberTargets exp em =
-  let n = em.emOrigin
-  let declarers m = optionOr [] (omLookup n m)
-  let values =
-    map
-      (d => "\{d.vdModule} \{d.vdName}")
-      (optionOr [] (omLookup n (valueDeclsByName exp)))
-  let spaces =
-    if em.emBindsCtor then
-      [("ctor", declarers exp.ctorDeclarers)]
-    else
-      [
+memberTargets exp em
+  | em.emBindsCtor = []
+  | otherwise =
+    let n = em.emOrigin
+    let declarers m = optionOr [] (omLookup n m)
+    let values =
+      map
+        (d => "\{d.vdModule} \{d.vdName}")
+        (optionOr [] (omLookup n (valueDeclsByName exp)))
+    [
         ("value", values),
         ("type", declarers exp.typeDeclarers),
         ("interface", declarers exp.ifaceDeclarers),
         ("effect", declarers exp.labelDeclarers),
       ]
-  spaces
-    |> filter ((_, targets) => not (isEmpty targets))
-    |> map ((space, targets) => ("\{space} \{n}", em, exp.modId, targets))
+      |> filter ((_, targets) => not (isEmpty targets))
+      |> map ((space, targets) => ("\{space} \{n}", em, exp.modId, targets))
 
 noteTarget : (OrdMap (String, List String), List ReexportClash) ->
   MemberTarget ->

@@ -137,7 +137,9 @@ An `export import m.{...}` carries constructors only through `T(..)`.
   constructor its `T(..)` brings, is bound in that namespace to the declaration it names there,
   and a wildcard re-export's other declaration of the spelling is not carried, whichever line
   comes first. Two explicit re-exports of two declarations under one name in one namespace are a
-  located error at the later member, `R-DUPLICATE-REEXPORT`, used or not. The methods an
+  located error at the later member, `R-DUPLICATE-REEXPORT`, used or not. `T(..)` does not
+  write the constructors it brings: `T(..)` and `U(..)` that bring two of one spelling are
+  accepted together, and that spelling is ambiguous where it occurs. The methods an
   interface member brings are not written by it, so they hide nothing. Every other exported name
   is bound to every distinct declaration its re-exports carry, at any hop count (L3: one
   declaration by two paths is one). A re-export that names an interface carries the methods of

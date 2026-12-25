@@ -1453,11 +1453,15 @@ table = [
     "L10(a): a hub that names two types, one by a dotted name, of one spelling is refused at the later member, used or not"
     "hub_type.mdk:2:16: `T` is re-exported here from `b` and also from `a`, and they are two declarations"
     "R-DUPLICATE-REEXPORT",
-  rejectsOne
+  accepts
     "i153_importer_hub_two_explicit_reexports/use_ctor.mdk"
-    "L10(a): a hub that names two constructors two `T(..)` members bring of one spelling is refused at the later member, used or not"
-    "hub_ctor.mdk:2:17: `C` is re-exported here from `b` and also from `a`, and they are two declarations"
-    "R-DUPLICATE-REEXPORT",
+    "L10(a): a hub's `T(..)` and `U(..)` may bring two constructors of one spelling that nothing uses: 1"
+    "1\n",
+  rejectsOne
+    "i153_importer_hub_two_explicit_reexports/ctor_occurrence.mdk"
+    "L10(a): a constructor two `T(..)` members of a hub bring is ambiguous where it occurs"
+    "ctor_occurrence.mdk:4:10: ambiguous constructor: `C` is brought into scope by both `a` and `b`"
+    "R-AMBIGUOUS-CTOR",
   rejectsOne
     "i153_importer_hub_two_explicit_reexports/use_iface.mdk"
     "L10(a): a hub that names two interfaces of one spelling is refused at the later member, used or not"
