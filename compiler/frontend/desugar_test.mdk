@@ -358,3 +358,56 @@ test "a newtype derives what a one-field data does" =
           ],
         ))
       ["data", "newtype"])
+
+-- ── guard rows that share a miss ──────────────────────────────────────────
+
+-- Rows of two qualifiers each, over a miss large enough to stand in one place.
+-- `limit` is bound by the first qualifier of every row and read by the last row,
+-- where it is the function's own parameter again.
+shared : Option Int -> Option Int -> Int -> Int
+shared a b limit
+  | (Some limit) <- a, limit > 100 = limit
+  | (Some limit) <- b, limit > 200 = limit + 1
+  | (Some x) <- a, (Some y) <- b, x == y = x * 1000
+  | limit > 5, limit < 8 = 0 - limit
+  | (Some (1 | 2)) <- a, limit == 9 = 77
+  | limit == 10 = limit + (limit * 2 + limit * 3 + limit * 4 + limit * 5)
+shared None _ limit = limit + 5000
+shared _ _ limit = limit + 6000
+
+test "a miss that guard rows share is read outside the row's own binders" = expectAll
+  [
+    expectEqual 101 (shared (Some 101) None 1),
+    expectEqual 202 (shared (Some 3) (Some 201) 1),
+    expectEqual 7000 (shared (Some 7) (Some 7) 1),
+    expectEqual (0 - 6) (shared (Some 7) (Some 8) 6),
+    expectEqual 77 (shared (Some 2) (Some 8) 9),
+    expectEqual 150 (shared (Some 7) (Some 8) 10),
+    expectEqual 5001 (shared None (Some 8) 1),
+    expectEqual 6001 (shared (Some 7) (Some 8) 1),
+  ]
+
+-- [n] guard rows, each of a pattern and a test.
+guardRows : Int -> String
+guardRows n =
+  let row i = "  | (Some y\{i}) <- g x, y\{i} > \{i} = y\{i}\n"
+  "f x\n\{stringConcat (map row [1..=n])}  | otherwise = 0\n"
+
+desugaredNodes : String -> Int
+desugaredNodes src = match parseLocatedResult src
+  Ok decls =>
+    sum
+      (flatMap
+        (d => flatMap ((DeclBody _ e) => [nodesOf e]) (declBodies d))
+        (desugar decls))
+  Err _ => 0
+
+nodesOf : Expr -> Int
+nodesOf e = 1 + sum (map nodesOf (childExprs e))
+
+test "a guard row of two qualifiers adds the same nodes at every length" =
+  let size n = desugaredNodes (guardRows n)
+  expectAll [
+    expectTrue (size 14 - size 11 > 0),
+    expectEqual (size 14 - size 11) (size 17 - size 14),
+  ]

@@ -1,5 +1,5 @@
 # META
-source_lines=1835
+source_lines=1863
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -290,8 +290,36 @@ fallthrough : Expr
 fallthrough = EApp (EVar fallthroughName) (ELit LUnit)
 
 armChain : List Guard -> Expr -> Expr -> Expr
-armChain quals body els =
-  guardChain (mentionsAny (guardBindNames quals) els) quals body els
+armChain quals body els
+  | several quals && exceeds missCopyNodes els = sharedMiss quals body els
+  | otherwise =
+    guardChain (mentionsAny (guardBindNames quals) els) quals body els
+
+several : List Guard -> Bool
+several (_ :: _ :: _) = True
+several _ = False
+
+-- The most nodes of a miss that `guardChain` copies, once per qualifier.  A
+-- larger miss stands in one place: rows of two qualifiers would otherwise
+-- double it at every row.
+missCopyNodes : Int
+missCopyNodes = 32
+
+exceeds : Int -> Expr -> Bool
+exceeds most e = nodesLeft most e < 0
+
+-- [left] less the nodes of [e], and no walk past a negative count.
+nodesLeft : Int -> Expr -> Int
+nodesLeft left e
+  | left < 0 = left
+  | otherwise = fold nodesLeft (left - 1) (childExprs e)
+
+-- The row as one arm that carries its qualifiers, with [els] below it.
+sharedMiss : List Guard -> Expr -> Expr -> Expr
+sharedMiss ((GBind p e) :: qs) body els =
+  eraseMatchAnnots e [Arm p qs body, Arm guardMiss [] els]
+sharedMiss quals body els =
+  eraseMatchAnnots (ELit LUnit) [Arm PWild quals body, Arm guardMiss [] els]
 
 -- The names bound by a non-or guard-bind that later qualifiers follow: the
 -- default chain copies `els` inside that pattern's scope.  A last qualifier's
@@ -1916,7 +1944,19 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "fallthrough" (TyCon "Expr"))
 (DFunDef false "fallthrough" () (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fallthroughName"))) (EApp (EVar "ELit") (EVar "LUnit"))))
 (DTypeSig false "armChain" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "armChain" ((PVar "quals") (PVar "body") (PVar "els")) (EApp (EApp (EApp (EApp (EVar "guardChain") (EApp (EApp (EVar "mentionsAny") (EApp (EVar "guardBindNames") (EVar "quals"))) (EVar "els"))) (EVar "quals")) (EVar "body")) (EVar "els")))
+(DFunDef false "armChain" ((PVar "quals") (PVar "body") (PVar "els")) (EIf (EBinOp "&&" (EApp (EVar "several") (EVar "quals")) (EApp (EApp (EVar "exceeds") (EVar "missCopyNodes")) (EVar "els"))) (EApp (EApp (EApp (EVar "sharedMiss") (EVar "quals")) (EVar "body")) (EVar "els")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "guardChain") (EApp (EApp (EVar "mentionsAny") (EApp (EVar "guardBindNames") (EVar "quals"))) (EVar "els"))) (EVar "quals")) (EVar "body")) (EVar "els")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "several" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool")))
+(DFunDef false "several" ((PCons PWild (PCons PWild PWild))) (EVar "True"))
+(DFunDef false "several" (PWild) (EVar "False"))
+(DTypeSig false "missCopyNodes" (TyCon "Int"))
+(DFunDef false "missCopyNodes" () (ELit (LInt 32)))
+(DTypeSig false "exceeds" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "exceeds" ((PVar "most") (PVar "e")) (EBinOp "<" (EApp (EApp (EVar "nodesLeft") (EVar "most")) (EVar "e")) (ELit (LInt 0))))
+(DTypeSig false "nodesLeft" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyCon "Int"))))
+(DFunDef false "nodesLeft" ((PVar "left") (PVar "e")) (EIf (EBinOp "<" (EVar "left") (ELit (LInt 0))) (EVar "left") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "fold") (EVar "nodesLeft")) (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EApp (EVar "childExprs") (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "sharedMiss" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "sharedMiss" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs")) (PVar "body") (PVar "els")) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "qs")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "guardMiss")) (EListLit)) (EVar "els")))))
+(DFunDef false "sharedMiss" ((PVar "quals") (PVar "body") (PVar "els")) (EApp (EApp (EVar "eraseMatchAnnots") (EApp (EVar "ELit") (EVar "LUnit"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EVar "quals")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "guardMiss")) (EListLit)) (EVar "els")))))
 (DTypeSig false "guardBindNames" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardBindNames" ((PList)) (EListLit))
 (DFunDef false "guardBindNames" ((PList PWild)) (EListLit))
@@ -2567,7 +2607,19 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "fallthrough" (TyCon "Expr"))
 (DFunDef false "fallthrough" () (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fallthroughName"))) (EApp (EVar "ELit") (EVar "LUnit"))))
 (DTypeSig false "armChain" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "armChain" ((PVar "quals") (PVar "body") (PVar "els")) (EApp (EApp (EApp (EApp (EVar "guardChain") (EApp (EApp (EVar "mentionsAny") (EApp (EVar "guardBindNames") (EVar "quals"))) (EVar "els"))) (EVar "quals")) (EVar "body")) (EVar "els")))
+(DFunDef false "armChain" ((PVar "quals") (PVar "body") (PVar "els")) (EIf (EBinOp "&&" (EApp (EVar "several") (EVar "quals")) (EApp (EApp (EVar "exceeds") (EVar "missCopyNodes")) (EVar "els"))) (EApp (EApp (EApp (EVar "sharedMiss") (EVar "quals")) (EVar "body")) (EVar "els")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "guardChain") (EApp (EApp (EVar "mentionsAny") (EApp (EVar "guardBindNames") (EVar "quals"))) (EVar "els"))) (EVar "quals")) (EVar "body")) (EVar "els")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "several" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool")))
+(DFunDef false "several" ((PCons PWild (PCons PWild PWild))) (EVar "True"))
+(DFunDef false "several" (PWild) (EVar "False"))
+(DTypeSig false "missCopyNodes" (TyCon "Int"))
+(DFunDef false "missCopyNodes" () (ELit (LInt 32)))
+(DTypeSig false "exceeds" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "exceeds" ((PVar "most") (PVar "e")) (EBinOp "<" (EApp (EApp (EVar "nodesLeft") (EVar "most")) (EVar "e")) (ELit (LInt 0))))
+(DTypeSig false "nodesLeft" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyCon "Int"))))
+(DFunDef false "nodesLeft" ((PVar "left") (PVar "e")) (EIf (EBinOp "<" (EVar "left") (ELit (LInt 0))) (EVar "left") (EIf (EVar "otherwise") (EApp (EApp (EApp (EMethodRef "fold") (EVar "nodesLeft")) (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EApp (EVar "childExprs") (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "sharedMiss" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "sharedMiss" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs")) (PVar "body") (PVar "els")) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "qs")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "guardMiss")) (EListLit)) (EVar "els")))))
+(DFunDef false "sharedMiss" ((PVar "quals") (PVar "body") (PVar "els")) (EApp (EApp (EVar "eraseMatchAnnots") (EApp (EVar "ELit") (EVar "LUnit"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EVar "quals")) (EVar "body")) (EApp (EApp (EApp (EVar "Arm") (EVar "guardMiss")) (EListLit)) (EVar "els")))))
 (DTypeSig false "guardBindNames" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardBindNames" ((PList)) (EListLit))
 (DFunDef false "guardBindNames" ((PList PWild)) (EListLit))

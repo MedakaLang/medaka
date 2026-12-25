@@ -286,8 +286,36 @@ fallthrough : Expr
 fallthrough = EApp (EVar fallthroughName) (ELit LUnit)
 
 armChain : List Guard -> Expr -> Expr -> Expr
-armChain quals body els =
-  guardChain (mentionsAny (guardBindNames quals) els) quals body els
+armChain quals body els
+  | several quals && exceeds missCopyNodes els = sharedMiss quals body els
+  | otherwise =
+    guardChain (mentionsAny (guardBindNames quals) els) quals body els
+
+several : List Guard -> Bool
+several (_ :: _ :: _) = True
+several _ = False
+
+-- The most nodes of a miss that `guardChain` copies, once per qualifier.  A
+-- larger miss stands in one place: rows of two qualifiers would otherwise
+-- double it at every row.
+missCopyNodes : Int
+missCopyNodes = 32
+
+exceeds : Int -> Expr -> Bool
+exceeds most e = nodesLeft most e < 0
+
+-- [left] less the nodes of [e], and no walk past a negative count.
+nodesLeft : Int -> Expr -> Int
+nodesLeft left e
+  | left < 0 = left
+  | otherwise = fold nodesLeft (left - 1) (childExprs e)
+
+-- The row as one arm that carries its qualifiers, with [els] below it.
+sharedMiss : List Guard -> Expr -> Expr -> Expr
+sharedMiss ((GBind p e) :: qs) body els =
+  eraseMatchAnnots e [Arm p qs body, Arm guardMiss [] els]
+sharedMiss quals body els =
+  eraseMatchAnnots (ELit LUnit) [Arm PWild quals body, Arm guardMiss [] els]
 
 -- The names bound by a non-or guard-bind that later qualifiers follow: the
 -- default chain copies `els` inside that pattern's scope.  A last qualifier's
