@@ -1,5 +1,5 @@
 # META
-source_lines=621
+source_lines=631
 stages=DESUGAR,MARK
 # SOURCE
 -- What another module reads of a module's declarations, as text: the part of a
@@ -47,8 +47,18 @@ import support.sexp_value.{SExp(..), renderSExp}
 -- those a declaration it reads writes (`importsRead`).
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
-observedDecls among mid decls =
-  renderSExp (unplaced mid (declsSExp (readDecls omEmpty among mid decls)))
+observedDecls among mid decls = observedText mid (observedRead among mid decls)
+
+-- The declarations `observedDecls` writes.
+export
+observedRead : OrdMap Unit -> String -> List Decl -> List Decl
+observedRead = readDecls omEmpty
+
+-- `observedDecls`' text of [read], what `observedRead` gave of module [mid] or
+-- that with its ids replaced.
+export
+observedText : String -> List Decl -> String
+observedText mid read = renderSExp (unplaced mid (declsSExp read))
 
 -- The declarations `observedDecls` writes, when [brought] says what the
 -- `T(..)` members of its imports bring (`broughtNames`).
@@ -637,7 +647,11 @@ isNumber text = isSome (stringToInt text)
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DTypeSig true "observedDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EApp (EApp (EApp (EApp (EVar "readDecls") (EVar "omEmpty")) (EVar "among")) (EVar "mid")) (EVar "decls"))))))
+(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EApp (EVar "observedText") (EVar "mid")) (EApp (EApp (EApp (EVar "observedRead") (EVar "among")) (EVar "mid")) (EVar "decls"))))
+(DTypeSig true "observedRead" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "observedRead" () (EApp (EVar "readDecls") (EVar "omEmpty")))
+(DTypeSig true "observedText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "observedText" ((PVar "mid") (PVar "read")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EVar "read")))))
 (DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "readDecls" ((PVar "brought") (PVar "among") (PVar "mid") (PVar "decls")) (EApp (EApp (EVar "importsRead") (EVar "brought")) (EApp (EApp (EApp (EVar "keptDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))
 (DTypeSig false "keptDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
@@ -755,7 +769,11 @@ isNumber text = isSome (stringToInt text)
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DTypeSig true "observedDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EApp (EApp (EApp (EApp (EVar "readDecls") (EVar "omEmpty")) (EVar "among")) (EVar "mid")) (EVar "decls"))))))
+(DFunDef false "observedDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EApp (EVar "observedText") (EVar "mid")) (EApp (EApp (EApp (EVar "observedRead") (EVar "among")) (EVar "mid")) (EVar "decls"))))
+(DTypeSig true "observedRead" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "observedRead" () (EApp (EVar "readDecls") (EVar "omEmpty")))
+(DTypeSig true "observedText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "observedText" ((PVar "mid") (PVar "read")) (EApp (EVar "renderSExp") (EApp (EApp (EVar "unplaced") (EVar "mid")) (EApp (EVar "declsSExp") (EVar "read")))))
 (DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "readDecls" ((PVar "brought") (PVar "among") (PVar "mid") (PVar "decls")) (EApp (EApp (EVar "importsRead") (EVar "brought")) (EApp (EApp (EApp (EVar "keptDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))
 (DTypeSig false "keptDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
