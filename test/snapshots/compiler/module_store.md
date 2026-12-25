@@ -1,5 +1,5 @@
 # META
-source_lines=622
+source_lines=659
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
@@ -34,6 +34,7 @@ import support.ordmap.{
 import support.stage_count.{stageBump}
 import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
 import driver.prelude_write.{elaborateCore, writeAllAtomically}
+import driver.source_closure.{MadeBy(..), makerOf}
 import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
   encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
@@ -391,7 +392,9 @@ persistModule join recorded seeded writable (m, key, base) =
 -- directory happened to hold.  Below the directory:
 --   checked/<key>/m.mdki    the module's `FileKey`
 -- with the file `observedPath` names beside it.  The key holds the module's id,
--- which is no file name when the module is another package's.  The files hold
+-- which is no file name when the module is another package's, and names the
+-- compiler by the part of its sources a check is made by (`checkMadeBy`), so
+-- the store outlives a build that changed none of them.  The files hold
 -- no tree, and no emitter drive reads them.  A write that leaves more than
 -- `versionLimit` module versions removes the oldest (`trimChecked`).  A store
 -- that cannot be written leaves the check as it is without one, and only a
@@ -402,10 +405,10 @@ checkStoreEnv = "MEDAKA_CHECK_STORE"
 checkStoreOffEnv : String
 checkStoreOffEnv = "MEDAKA_NO_CHECK_STORE"
 
--- The check store of a binary whose build fingerprint is [compiler], when
+-- The check store of a binary its store names [compiler] (`checkMaker`), when
 -- `MEDAKA_CHECK_STORE` holds [named] and the cache directory is [root]: the
--- directory named, else `check` under an absolute [root], else none.  An
--- unstamped binary has none, as with `storeAsked`.
+-- directory named, else `check` under an absolute [root], else none.  A binary
+-- with no name has none, as with `storeAsked`.
 export
 checkStoreAsked : Option String ->
   Option String ->
@@ -434,7 +437,39 @@ checkStoreOfEnv () =
           (getEnv "MEDAKA_CACHE_DIR")
           (getEnv "XDG_CACHE_HOME")
           (getEnv "HOME")
-    checkStoreAsked (getEnv checkStoreEnv) root (buildFingerprint ())
+    checkStoreAsked
+      (getEnv checkStoreEnv)
+      root
+      (checkMaker (buildFingerprint ()))
+
+-- What a checked module's file is made by: the check route and all it imports,
+-- the text of the two modules that hand that route its arguments, the entry
+-- for a check and the writer of the stdlib's files, which a stored module was
+-- checked against, and the code generator, whose output the checker of a
+-- compiler that compiles itself is.  A compiler built again from sources that
+-- agree on these reads the files the one before it wrote.
+export
+checkMadeBy : MadeBy
+checkMadeBy = MadeBy {
+  mbRoots = [
+    "compiler/driver/module_store.mdk",
+    "compiler/driver/diagnostics.mdk",
+    "compiler/driver/interface_files.mdk",
+  ],
+  mbLeaves = [
+    "compiler/driver/medaka_cli.mdk",
+    "compiler/tools/interface_cmd.mdk",
+  ],
+  mbTrees = ["compiler/ir/", "compiler/backend/"],
+  mbRecord = "check-maker",
+  mbLabel = "check",
+}
+
+-- What the check's store names this compiler by, [baked] being what it says of
+-- its sources: nothing for one that says nothing.
+checkMaker : String -> <IO> String
+checkMaker "" = ""
+checkMaker baked = makerOf checkMadeBy baked
 
 -- [owned] says whether the stdlib owns the module (`DriveInputs.diStdlibOwned`),
 -- which its key does not: the same text is checked otherwise as a program's.
@@ -471,8 +506,10 @@ seedCheckStore : ModuleStore ->
   <IO> CheckPending
 seedCheckStore store inputs owned libraries loaded desugared =
   let base key = checkedModulePath store (omHasKey key.fkModule owned) key
+  -- A module's key names the compiler as the store does.
+  let keyed = { inputs | pnCompiler = store.stCompiler }
   let found : FactSeed =
-    seedStoredFactFiles base inputs owned libraries loaded desugared
+    seedStoredFactFiles base keyed owned libraries loaded desugared
   CheckPending {
     cpStore = store,
     cpModules = map ((m, key) => (m, key, base key)) found.fsKeyed,
@@ -521,8 +558,8 @@ persistChecked pending rows =
 -- How many module versions the store keeps.  A trim that finds more removes
 -- the oldest down to half of this, so it runs once per that many new versions.
 -- A version of a module of the compiler's size is some 50 KiB, and a check of
--- the compiler by a compiler built from other sources writes one of each of
--- its modules.
+-- the compiler by a compiler whose check code is another's writes one of each
+-- of its modules.
 versionLimit : Int
 versionLimit = 16384
 
@@ -634,6 +671,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("driver" "source_closure") ((mem "MadeBy" true) (mem "makerOf" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
@@ -711,12 +749,17 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "checkStoreAsked" (PWild (PCon "Some" (PVar "root")) (PVar "compiler")) (EIf (EApp (EApp (EVar "S.startsWith") (ELit (LString "/"))) (EVar "root")) (EApp (EApp (EApp (EVar "storeNamedBy") (EVar "checkStoreEnv")) (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "check"))))) (EVar "compiler")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkStoreAsked" (PWild PWild PWild) (EApp (EVar "Ok") (EVar "None")))
 (DTypeSig true "checkStoreOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore"))))))
-(DFunDef false "checkStoreOfEnv" ((PLit LUnit)) (EIf (EBinOp "||" (EApp (EVar "interfacesDisabled") (ELit LUnit)) (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreOffEnv")) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "measured") (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))))) (DoLet false false (PVar "root") (EIf (EVar "measured") (EVar "None") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))) (DoExpr (EApp (EApp (EApp (EVar "checkStoreAsked") (EApp (EVar "getEnv") (EVar "checkStoreEnv"))) (EVar "root")) (EApp (EVar "buildFingerprint") (ELit LUnit)))))))
+(DFunDef false "checkStoreOfEnv" ((PLit LUnit)) (EIf (EBinOp "||" (EApp (EVar "interfacesDisabled") (ELit LUnit)) (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreOffEnv")) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "measured") (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))))) (DoLet false false (PVar "root") (EIf (EVar "measured") (EVar "None") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))) (DoExpr (EApp (EApp (EApp (EVar "checkStoreAsked") (EApp (EVar "getEnv") (EVar "checkStoreEnv"))) (EVar "root")) (EApp (EVar "checkMaker") (EApp (EVar "buildFingerprint") (ELit LUnit))))))))
+(DTypeSig true "checkMadeBy" (TyCon "MadeBy"))
+(DFunDef false "checkMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/driver/module_store.mdk")) (ELit (LString "compiler/driver/diagnostics.mdk")) (ELit (LString "compiler/driver/interface_files.mdk")))) (fa "mbLeaves" (EListLit (ELit (LString "compiler/driver/medaka_cli.mdk")) (ELit (LString "compiler/tools/interface_cmd.mdk")))) (fa "mbTrees" (EListLit (ELit (LString "compiler/ir/")) (ELit (LString "compiler/backend/")))) (fa "mbRecord" (ELit (LString "check-maker"))) (fa "mbLabel" (ELit (LString "check"))))))
+(DTypeSig false "checkMaker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "checkMaker" ((PLit (LString ""))) (ELit (LString "")))
+(DFunDef false "checkMaker" ((PVar "baked")) (EApp (EApp (EVar "makerOf") (EVar "checkMadeBy")) (EVar "baked")))
 (DTypeSig true "checkedModulePath" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "Bool") (TyFun (TyCon "FileKey") (TyCon "String")))))
 (DFunDef false "checkedModulePath" ((PVar "store") (PVar "owned") (PVar "key")) (EBlock (DoLet false false (PVar "named") (EIf (EVar "owned") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib\n")) (EApp (EVar "$core.display") (EApp (EVar "fileKeyText") (EVar "key")))) (ELit (LString ""))) (EApp (EVar "fileKeyText") (EVar "key")))) (DoExpr (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "checked")))) (EApp (EVar "shortDigest") (EVar "named")))) (ELit (LString "m.mdk"))))))
 (DData Public "CheckPending" () ((variant "CheckPending" (ConNamed (field "cpStore" (TyCon "ModuleStore")) (field "cpModules" (TyApp (TyCon "List") (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")))) (field "cpSeeded" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "cpContent" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "cpCarried" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag")))) (field "cpGraph" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig true "seedCheckStore" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "CheckPending")))))))))
-(DFunDef false "seedCheckStore" ((PVar "store") (PVar "inputs") (PVar "owned") (PVar "libraries") (PVar "loaded") (PVar "desugared")) (EBlock (DoLet false true (PVar "base") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "checkedModulePath") (EVar "store")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "key") "fkModule")) (EVar "owned"))) (EVar "key")))) (DoLet false false (PVar "found") (EAnnot (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedStoredFactFiles") (EVar "base")) (EVar "inputs")) (EVar "owned")) (EVar "libraries")) (EVar "loaded")) (EVar "desugared")) (TyCon "FactSeed"))) (DoExpr (ERecordCreate "CheckPending" ((fa "cpStore" (EVar "store")) (fa "cpModules" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "key"))) (ETuple (EVar "m") (EVar "key") (EApp (EVar "base") (EVar "key"))))) (EFieldAccess (EVar "found") "fsKeyed"))) (fa "cpSeeded" (EFieldAccess (EVar "found") "fsSeeded")) (fa "cpContent" (EFieldAccess (EVar "found") "fsContent")) (fa "cpCarried" (EFieldAccess (EVar "found") "fsCarried")) (fa "cpGraph" (EFieldAccess (EVar "found") "fsGraph")))))))
+(DFunDef false "seedCheckStore" ((PVar "store") (PVar "inputs") (PVar "owned") (PVar "libraries") (PVar "loaded") (PVar "desugared")) (EBlock (DoLet false true (PVar "base") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "checkedModulePath") (EVar "store")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "key") "fkModule")) (EVar "owned"))) (EVar "key")))) (DoLet false false (PVar "keyed") (ERecordUpdate (EVar "inputs") ((fa "pnCompiler" (EFieldAccess (EVar "store") "stCompiler"))))) (DoLet false false (PVar "found") (EAnnot (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedStoredFactFiles") (EVar "base")) (EVar "keyed")) (EVar "owned")) (EVar "libraries")) (EVar "loaded")) (EVar "desugared")) (TyCon "FactSeed"))) (DoExpr (ERecordCreate "CheckPending" ((fa "cpStore" (EVar "store")) (fa "cpModules" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "key"))) (ETuple (EVar "m") (EVar "key") (EApp (EVar "base") (EVar "key"))))) (EFieldAccess (EVar "found") "fsKeyed"))) (fa "cpSeeded" (EFieldAccess (EVar "found") "fsSeeded")) (fa "cpContent" (EFieldAccess (EVar "found") "fsContent")) (fa "cpCarried" (EFieldAccess (EVar "found") "fsCarried")) (fa "cpGraph" (EFieldAccess (EVar "found") "fsGraph")))))))
 (DTypeSig true "persistChecked" (TyFun (TyCon "CheckPending") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "TcDiag")))) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "persistChecked" ((PVar "pending") (PVar "rows")) (EBlock (DoLet false false (PVar "store") (EFieldAccess (EVar "pending") "cpStore")) (DoLet false false (PVar "recorded") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EVar "mi")))) (EApp (EVar "currentModuleInterfaces") (ELit LUnit)))) (EVar "omEmpty"))) (DoLet false false (PVar "sound") (EApp (EApp (EVar "soundModules") (ELam ((PVar "mid")) (EApp (EVar "isSome") (EApp (EVar "rows") (EVar "mid"))))) (EFieldAccess (EVar "pending") "cpGraph"))) (DoLet false false (PVar "versions") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "checked")))) (DoLet false false (PVar "said") (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreEnv")) (ELit (LString ""))) (ELit (LString "")))) (DoExpr (EApp (EVar "ensureDirs") (EListLit (EApp (EVar "dirOf") (EFieldAccess (EVar "store") "stDir")) (EFieldAccess (EVar "store") "stDir") (EVar "versions")))) (DoLet false false (PVar "join") (EApp (EVar "driveJoin") (ELit LUnit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "ok") (PTuple (PVar "m") (PVar "key") (PVar "base"))) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EVar "sound")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "persistFacts") (EVar "said")) (EVar "join")) (EVar "recorded")) (EFieldAccess (EVar "pending") "cpSeeded")) (EVar "rows")) (EVar "ok")) (ETuple (EVar "m") (EVar "key") (EVar "base"))) (EVar "ok")))) (EVar "True")) (EFieldAccess (EVar "pending") "cpModules"))) (DoExpr (EApp (EApp (EVar "trimChecked") (EVar "versionLimit")) (EVar "versions")))))
 (DTypeSig false "versionLimit" (TyCon "Int"))
@@ -748,6 +791,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("driver" "source_closure") ((mem "MadeBy" true) (mem "makerOf" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
@@ -825,12 +869,17 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "checkStoreAsked" (PWild (PCon "Some" (PVar "root")) (PVar "compiler")) (EIf (EApp (EApp (EVar "S.startsWith") (ELit (LString "/"))) (EVar "root")) (EApp (EApp (EApp (EVar "storeNamedBy") (EVar "checkStoreEnv")) (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "check"))))) (EVar "compiler")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkStoreAsked" (PWild PWild PWild) (EApp (EVar "Ok") (EVar "None")))
 (DTypeSig true "checkStoreOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore"))))))
-(DFunDef false "checkStoreOfEnv" ((PLit LUnit)) (EIf (EBinOp "||" (EApp (EVar "interfacesDisabled") (ELit LUnit)) (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreOffEnv")) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "measured") (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))))) (DoLet false false (PVar "root") (EIf (EVar "measured") (EVar "None") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))) (DoExpr (EApp (EApp (EApp (EVar "checkStoreAsked") (EApp (EVar "getEnv") (EVar "checkStoreEnv"))) (EVar "root")) (EApp (EVar "buildFingerprint") (ELit LUnit)))))))
+(DFunDef false "checkStoreOfEnv" ((PLit LUnit)) (EIf (EBinOp "||" (EApp (EVar "interfacesDisabled") (ELit LUnit)) (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreOffEnv")) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "measured") (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))))) (DoLet false false (PVar "root") (EIf (EVar "measured") (EVar "None") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))) (DoExpr (EApp (EApp (EApp (EVar "checkStoreAsked") (EApp (EVar "getEnv") (EVar "checkStoreEnv"))) (EVar "root")) (EApp (EVar "checkMaker") (EApp (EVar "buildFingerprint") (ELit LUnit))))))))
+(DTypeSig true "checkMadeBy" (TyCon "MadeBy"))
+(DFunDef false "checkMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/driver/module_store.mdk")) (ELit (LString "compiler/driver/diagnostics.mdk")) (ELit (LString "compiler/driver/interface_files.mdk")))) (fa "mbLeaves" (EListLit (ELit (LString "compiler/driver/medaka_cli.mdk")) (ELit (LString "compiler/tools/interface_cmd.mdk")))) (fa "mbTrees" (EListLit (ELit (LString "compiler/ir/")) (ELit (LString "compiler/backend/")))) (fa "mbRecord" (ELit (LString "check-maker"))) (fa "mbLabel" (ELit (LString "check"))))))
+(DTypeSig false "checkMaker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "checkMaker" ((PLit (LString ""))) (ELit (LString "")))
+(DFunDef false "checkMaker" ((PVar "baked")) (EApp (EApp (EVar "makerOf") (EVar "checkMadeBy")) (EVar "baked")))
 (DTypeSig true "checkedModulePath" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "Bool") (TyFun (TyCon "FileKey") (TyCon "String")))))
 (DFunDef false "checkedModulePath" ((PVar "store") (PVar "owned") (PVar "key")) (EBlock (DoLet false false (PVar "named") (EIf (EVar "owned") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib\n")) (EApp (EVar "$core.display") (EApp (EVar "fileKeyText") (EVar "key")))) (ELit (LString ""))) (EApp (EVar "fileKeyText") (EVar "key")))) (DoExpr (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "checked")))) (EApp (EVar "shortDigest") (EVar "named")))) (ELit (LString "m.mdk"))))))
 (DData Public "CheckPending" () ((variant "CheckPending" (ConNamed (field "cpStore" (TyCon "ModuleStore")) (field "cpModules" (TyApp (TyCon "List") (TyTuple (TyCon "LoadedModule") (TyCon "FileKey") (TyCon "String")))) (field "cpSeeded" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "cpContent" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "cpCarried" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag")))) (field "cpGraph" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig true "seedCheckStore" (TyFun (TyCon "ModuleStore") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "CheckPending")))))))))
-(DFunDef false "seedCheckStore" ((PVar "store") (PVar "inputs") (PVar "owned") (PVar "libraries") (PVar "loaded") (PVar "desugared")) (EBlock (DoLet false true (PVar "base") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "checkedModulePath") (EVar "store")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "key") "fkModule")) (EVar "owned"))) (EVar "key")))) (DoLet false false (PVar "found") (EAnnot (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedStoredFactFiles") (EVar "base")) (EVar "inputs")) (EVar "owned")) (EVar "libraries")) (EVar "loaded")) (EVar "desugared")) (TyCon "FactSeed"))) (DoExpr (ERecordCreate "CheckPending" ((fa "cpStore" (EVar "store")) (fa "cpModules" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "key"))) (ETuple (EVar "m") (EVar "key") (EApp (EVar "base") (EVar "key"))))) (EFieldAccess (EVar "found") "fsKeyed"))) (fa "cpSeeded" (EFieldAccess (EVar "found") "fsSeeded")) (fa "cpContent" (EFieldAccess (EVar "found") "fsContent")) (fa "cpCarried" (EFieldAccess (EVar "found") "fsCarried")) (fa "cpGraph" (EFieldAccess (EVar "found") "fsGraph")))))))
+(DFunDef false "seedCheckStore" ((PVar "store") (PVar "inputs") (PVar "owned") (PVar "libraries") (PVar "loaded") (PVar "desugared")) (EBlock (DoLet false true (PVar "base") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "checkedModulePath") (EVar "store")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "key") "fkModule")) (EVar "owned"))) (EVar "key")))) (DoLet false false (PVar "keyed") (ERecordUpdate (EVar "inputs") ((fa "pnCompiler" (EFieldAccess (EVar "store") "stCompiler"))))) (DoLet false false (PVar "found") (EAnnot (EApp (EApp (EApp (EApp (EApp (EApp (EVar "seedStoredFactFiles") (EVar "base")) (EVar "keyed")) (EVar "owned")) (EVar "libraries")) (EVar "loaded")) (EVar "desugared")) (TyCon "FactSeed"))) (DoExpr (ERecordCreate "CheckPending" ((fa "cpStore" (EVar "store")) (fa "cpModules" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "key"))) (ETuple (EVar "m") (EVar "key") (EApp (EVar "base") (EVar "key"))))) (EFieldAccess (EVar "found") "fsKeyed"))) (fa "cpSeeded" (EFieldAccess (EVar "found") "fsSeeded")) (fa "cpContent" (EFieldAccess (EVar "found") "fsContent")) (fa "cpCarried" (EFieldAccess (EVar "found") "fsCarried")) (fa "cpGraph" (EFieldAccess (EVar "found") "fsGraph")))))))
 (DTypeSig true "persistChecked" (TyFun (TyCon "CheckPending") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "TcDiag")))) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "persistChecked" ((PVar "pending") (PVar "rows")) (EBlock (DoLet false false (PVar "store") (EFieldAccess (EVar "pending") "cpStore")) (DoLet false false (PVar "recorded") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EVar "mi")))) (EApp (EVar "currentModuleInterfaces") (ELit LUnit)))) (EVar "omEmpty"))) (DoLet false false (PVar "sound") (EApp (EApp (EVar "soundModules") (ELam ((PVar "mid")) (EApp (EVar "isSome") (EApp (EVar "rows") (EVar "mid"))))) (EFieldAccess (EVar "pending") "cpGraph"))) (DoLet false false (PVar "versions") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "store") "stDir")) (ELit (LString "checked")))) (DoLet false false (PVar "said") (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreEnv")) (ELit (LString ""))) (ELit (LString "")))) (DoExpr (EApp (EVar "ensureDirs") (EListLit (EApp (EVar "dirOf") (EFieldAccess (EVar "store") "stDir")) (EFieldAccess (EVar "store") "stDir") (EVar "versions")))) (DoLet false false (PVar "join") (EApp (EVar "driveJoin") (ELit LUnit))) (DoLet false false PWild (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "ok") (PTuple (PVar "m") (PVar "key") (PVar "base"))) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EVar "sound")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "persistFacts") (EVar "said")) (EVar "join")) (EVar "recorded")) (EFieldAccess (EVar "pending") "cpSeeded")) (EVar "rows")) (EVar "ok")) (ETuple (EVar "m") (EVar "key") (EVar "base"))) (EVar "ok")))) (EVar "True")) (EFieldAccess (EVar "pending") "cpModules"))) (DoExpr (EApp (EApp (EVar "trimChecked") (EVar "versionLimit")) (EVar "versions")))))
 (DTypeSig false "versionLimit" (TyCon "Int"))

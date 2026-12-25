@@ -1,0 +1,25 @@
+#!/bin/sh
+# Fill, warm and plain whole-compiler check: main (probetree) against the branch (maintree), alternating.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+OUT=$S/chk/keeps_time.txt; : > $OUT
+one() { # label tree store-setting
+  ( cd $2 && /usr/bin/time -f "$1 %e s %U user %S sys %M KB" env $3 ./medaka check compiler/driver/medaka_cli.mdk > /dev/null 2> $S/chk/keeps_time.err ; tail -1 $S/chk/keeps_time.err >> $OUT )
+}
+for i in 1 2 3; do
+  for arm in base new; do
+    if [ $arm = base ]; then T=$S/probetree; else T=$S/maintree; fi
+    ST=$S/chk/timestore.$arm
+    rm -rf "${ST:?}"
+    one "$arm fill " $T "MEDAKA_CHECK_STORE=$ST"
+    one "$arm warm " $T "MEDAKA_CHECK_STORE=$ST"
+    one "$arm plain" $T "MEDAKA_NO_CHECK_STORE=1"
+  done
+  echo "load $(cut -d' ' -f1-3 /proc/loadavg)" >> $OUT
+done
+for arm in base new; do
+  if [ $arm = base ]; then T=$S/probetree; else T=$S/maintree; fi
+  ST=$S/chk/timestore.$arm; rm -rf "${ST:?}"
+  ( cd $T && MEDAKA_CHECK_STORE=$ST strace -f -c -w -o $S/chk/keeps_strace.$arm.txt ./medaka check compiler/driver/medaka_cli.mdk > /dev/null 2>&1 )
+  echo "$arm fill syscalls: $(grep -E ' (execve|clone3|wait4|mkdir|rename)$' $S/chk/keeps_strace.$arm.txt | awk '{printf "%s=%s (%.2fs) ", $NF, $4, $2}')" >> $OUT
+done
+cat $OUT

@@ -1,0 +1,10 @@
+1
+[stage]	typecheck.module	435
+fill: 19.77 s 22.58 user
+v1 0b2e2fae09fcb2656e99d27e54c785c0d120503b5a7d371a16b633d5125abe24 c8d5d128148066ac14d8d438e26cc8cebbb3a6e92b444a57c299395dc6adfc0c 
+build(edit outside) rc=0
+v1 568438efeeeb52bfbbc5f9b361d6a3c820710a79af4a5c3e8dd43a6eec7b6cf4 c8d5d128148066ac14d8d438e26cc8cebbb3a6e92b444a57c299395dc6adfc0c 
+[stage]	typecheck.module	2
+first check after the rebuild: 5.96 s 5.90 user
+served output == plain output
+build(restored) rc=0

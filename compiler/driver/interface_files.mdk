@@ -826,7 +826,7 @@ seedCheckedNotice : PreludeInputs ->
   List LoadedDecls ->
   <IO> (ServedLibraries, Option String)
 seedCheckedNotice inputs owned loaded =
-  let done = seedModuleFiles (FactFiles None False) inputs owned loaded
+  let done = seedModuleFiles (FactFiles None None) inputs owned loaded
   (
     ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
     moduleStaleLine (reverse done.sdVerdicts),
@@ -834,17 +834,19 @@ seedCheckedNotice inputs owned loaded =
 
 -- `seedCheckedLibraries` for a check that reads a store of checked modules
 -- (`seedStoredFactFiles`) after it: each seeded module is given an identity that
--- is a digest of its file's key, the same in every process, where a seed alone
--- gives the serial of this process.  Returns those identities beside what was
--- served.
+-- is the same in every process (`libraryIdentities`), where a seed alone gives
+-- the serial of this process.  [maker] is what that store names the compiler by.
+-- Returns the identities of the seeded modules beside what was served.
 export
 seedNamedLibraries : (String -> <IO> Unit) ->
+  String ->
   PreludeInputs ->
   List String ->
   List LoadedDecls ->
   <IO> (ServedLibraries, OrdMap String)
-seedNamedLibraries stop inputs owned loaded =
-  let done = seedModuleFiles (FactFiles None True) inputs owned loaded
+seedNamedLibraries stop maker inputs owned loaded =
+  let named = libraryIdentities maker inputs owned loaded
+  let done = seedModuleFiles (FactFiles None (Some named)) inputs owned loaded
   reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
   (
     ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
@@ -926,12 +928,12 @@ data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 -- what importers observe of it: such a module is seeded under the identities
 -- its files record (`observedPath`), whether or not its imports are seeded.
 -- [FactFiles memo named]: a module's facts file is the one beside its source;
--- with [named] the module is given the identity `libraryIdentity` makes of its
--- key.
+-- with [named] the module is given the identity [named] holds for it
+-- (`libraryIdentities`).
 -- [StoreFacts base content]: a module's facts file is read at the path [base]
 -- gives its key, and [content] is as for `TreeFiles`.
 data SeedFiles =
-  | FactFiles (Option FactMemo) Bool
+  | FactFiles (Option FactMemo) (Option (OrdMap String))
   | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String) (OrdMap String)
   | StoreFacts (FileKey -> String) (OrdMap String)
 
@@ -950,7 +952,7 @@ seedSessionFacts cache notice inputs owned loaded =
     let kept = Ref omEmpty
     let done =
       seedFilesFrom
-        (FactFiles (Some (FactMemo !cache kept)) False)
+        (FactFiles (Some (FactMemo !cache kept)) None)
         inputs
         owned
         loaded
@@ -1301,7 +1303,7 @@ seedDecoded source join st m key beside text (Observed own imports) =
       Some read =>
         let mi = { read |
           miContent = match source
-            FactFiles _ True => libraryIdentity key
+            FactFiles _ (Some named) => optionOr own (omLookup m.lmId named)
             _ => own,
         }
         seedModuleInterfaces [mi]
@@ -1314,10 +1316,37 @@ seedDecoded source join st m key beside text (Observed own imports) =
           m
           FileLoaded
 
--- The identity of a stdlib module served from the file of key [key]: the file's
--- content is a function of that key.
-libraryIdentity : FileKey -> String
-libraryIdentity key = sha256Hex "mdk-library-1\n\{fileKeyText key}"
+-- The identity of each stdlib module of [loaded] when it is served from the
+-- file beside its source (`libraryIdentitiesOf`).
+libraryIdentities : String ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> OrdMap String
+libraryIdentities maker inputs owned loaded =
+  libraryIdentitiesOf
+    maker
+    inputs
+    (stdlibModulesOf inputs.pnStdlibDir owned loaded)
+
+-- The identity of each stdlib module of [mods], in load order, when it is
+-- served from the file beside its source.  That file's content is a function of
+-- the module's source, of every source it imports, however far, of the
+-- prelude's and of the compiler's checker, and so is the key a module has when
+-- [maker] stands for the compiler in it and in the key of each import: the
+-- identity is a digest of that key.  The key the file itself is found by names
+-- the compiler by all its sources, and is new with every build.
+export
+libraryIdentitiesOf : String ->
+  PreludeInputs ->
+  List LoadedModule ->
+  OrdMap String
+libraryIdentitiesOf maker inputs mods =
+  omFromPairs
+    (map
+      ((m, key) => (m.lmId, sha256Hex "mdk-library-2\n\{fileKeyText key}"))
+      (zip mods (moduleFileKeys { inputs | pnCompiler = maker } mods)))
+    omEmpty
 
 -- What a stored module's files record of the check that made them: the
 -- identity it was recorded under and that of each import it was checked

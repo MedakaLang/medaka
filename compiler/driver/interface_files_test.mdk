@@ -21,7 +21,7 @@ import driver.interface_files.{
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
   stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedCheckedNotice,
-  seedSessionFacts, seedCheckedLibraries
+  seedSessionFacts, seedCheckedLibraries, libraryIdentitiesOf
 }
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,
@@ -398,6 +398,65 @@ test "the closure of a module loads in order with its direct imports, and an edi
                     (expectEqual (keyOf b "other") (keyOf c "other")),
                 ]
               _ => fail "a load failed")
+
+-- The identity each module of the closures of [ids] below [dir] has as a
+-- library of the store that names its compiler [maker], by module id.
+identitiesOf : String ->
+  PreludeInputs ->
+  List String ->
+  <IO> Result String (List (String, String))
+identitiesOf maker inputs ids = do
+  mods <- loadModuleClosure inputs.pnStdlibDir ids
+  let named = libraryIdentitiesOf maker inputs mods
+  Ok (map (name => (name, optionOr "" (omLookup name named))) (omKeys named))
+
+test "a library's identity is of its sources, the prelude's and the store's maker, and not of the compiler's fingerprint" = withScratchDir
+  (dir =>
+    let files = [("leaf", twiceSrc), ("mid", midSrc), ("other", otherSrc)]
+    match stagedStdlib dir files
+      Err e => fail e
+      Ok inputs =>
+        let ids = ["other", "mid"]
+        let first = identitiesOf "maker" inputs ids
+        let rebuilt =
+          identitiesOf "maker" { inputs | pnCompiler = "another-build" } ids
+        let remade = identitiesOf "another-maker" inputs ids
+        let reprelude =
+          identitiesOf "maker" { inputs | pnCoreSrc = "-- edited\n" } ids
+        match writeFile "\{dir}/leaf.mdk" (twiceSrc ++ "-- edited\n")
+          Err e => fail e
+          Ok _ => match (
+            first,
+            rebuilt,
+            remade,
+            reprelude,
+            identitiesOf "maker" inputs ids,
+          )
+            (Ok a, Ok b, Ok c, Ok p, Ok d) =>
+              let moved rows =
+                map
+                  fst
+                  (filter
+                    ((name, ident) => lookupAssoc name a /= Some ident)
+                    rows)
+              expectAll [
+                labelFail
+                  "each module of the closures has one"
+                  (expectEqual ["leaf", "mid", "other"] (map fst a)),
+                labelFail
+                  "a compiler of another fingerprint gives the same"
+                  (expectEqual a b),
+                labelFail
+                  "a store of another maker gives each another"
+                  (expectEqual ["leaf", "mid", "other"] (moved c)),
+                labelFail
+                  "and so does another prelude"
+                  (expectEqual ["leaf", "mid", "other"] (moved p)),
+                labelFail
+                  "an edited import moves its own and its importer's, and no other"
+                  (expectEqual ["leaf", "mid"] (moved d)),
+              ]
+            _ => fail "a load failed")
 
 verdictLabel : FileVerdict -> String
 verdictLabel FileLoaded = "fresh"

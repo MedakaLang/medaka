@@ -59,8 +59,10 @@ import driver.interface_files.{
   servedHeadsUnlessProfile
 }
 import driver.module_store.{
-  ModuleStore, CheckPending(..), checkStoreOfEnv, seedCheckStore, persistChecked
+  ModuleStore(..), CheckPending(..), checkMadeBy, checkStoreOfEnv,
+  seedCheckStore, persistChecked
 }
+import driver.source_closure.{noteMakers}
 import support.util.{
   envOr,
   initList,
@@ -208,7 +210,7 @@ import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{checkChangedText, runMcpServer}
-import tools.index_maker.{noteMaker}
+import tools.index_maker.{indexMadeBy}
 import tools.test_record.{
   TestRecord, closeTestRecord, openTestRecord, recordSelected
 }
@@ -495,8 +497,9 @@ runNamedVerb () =
   let sources = buildSources ()
   checkSourceStaleness sources (args ())
   -- The one moment this is known of a compiler: later its sources are edited, and a
-  -- server that starts then finds its index code named here.
-  if sources == MatchingSources then noteMaker (buildFingerprint ())
+  -- compiler that starts then finds the makers of its stores named here.
+  if sources == MatchingSources then
+    noteMakers [indexMadeBy, checkMadeBy] (buildFingerprint ())
   runCli sources
   stageDump ()
 
@@ -813,6 +816,7 @@ runCheckCmd argv =
                       let (libraries, named) =
                         seedNamedLibraries
                           dieMsg
+                          held.stCompiler
                           prelude
                           ownedStdlib
                           modsWithPath

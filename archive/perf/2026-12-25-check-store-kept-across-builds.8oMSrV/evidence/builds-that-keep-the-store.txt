@@ -1,0 +1,29 @@
+# closure and leaves only
+363 builds name the units that changed; 156 changed a module of the closure (42%), 207 did not; 129 other unit lines
+   fluttering-tickling-kay: 67 builds, 63 keep the closure
+   silly-noodling-ullman: 36 builds, 22 keep the closure
+   maintree: 28 builds, 7 keep the closure
+   wt-p: 19 builds, 7 keep the closure
+   wt-o: 14 builds, 0 keep the closure
+   wt-l: 14 builds, 4 keep the closure
+   probetree: 13 builds, 4 keep the closure
+   agent-aca87afb29bf02935: 12 builds, 10 keep the closure
+   agent-a0d86c118c542fe98: 12 builds, 3 keep the closure
+   basetree: 11 builds, 8 keep the closure
+   agent-a30e9afc40dadfec5: 10 builds, 10 keep the closure
+   agent-a2d09b94f137cd34b: 10 builds, 0 keep the closure
+
+# with every source under compiler/ir/ and compiler/backend/ (what the change ships)
+363 builds name the units that changed; 183 changed a module of the closure (50%), 180 did not; 129 other unit lines
+   fluttering-tickling-kay: 67 builds, 61 keep the closure
+   silly-noodling-ullman: 36 builds, 20 keep the closure
+   maintree: 28 builds, 7 keep the closure
+   wt-p: 19 builds, 7 keep the closure
+   wt-o: 14 builds, 0 keep the closure
+   wt-l: 14 builds, 4 keep the closure
+   probetree: 13 builds, 4 keep the closure
+   agent-aca87afb29bf02935: 12 builds, 6 keep the closure
+   agent-a0d86c118c542fe98: 12 builds, 3 keep the closure
+   basetree: 11 builds, 8 keep the closure
+   agent-a30e9afc40dadfec5: 10 builds, 2 keep the closure
+   agent-a2d09b94f137cd34b: 10 builds, 0 keep the closure

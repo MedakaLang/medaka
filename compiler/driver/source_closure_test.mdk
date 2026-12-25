@@ -1,0 +1,245 @@
+-- Sibling test module for `compiler/driver/source_closure.mdk` ([P-TEST-SIBLING]).
+-- The maker of the symbol index is held in `compiler/tools/index_maker_test.mdk`.
+
+import driver.loader.{loadProgramFilesE}
+import driver.module_store.{checkMadeBy}
+import driver.source_closure.{
+  MadeBy(..), closureDigest, closureOf, fingerprintOf, makerIn, noteMakersIn,
+  recordPath, sourcesUnder
+}
+import fs.{makeDirAll}
+import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
+import string.{startsWith, stripPrefix}
+import test.{
+  Expectation, expectEach, expectEqual, expectNotEqual, expectTrue, fail
+}
+import test_process.{medakaRoot, withScratchDir}
+
+-- A store made by the fixture's root module and what it imports, by the text
+-- of its leaf module, and by every source under its tree.
+made : MadeBy
+made = MadeBy {
+  mbRoots = ["compiler/root.mdk"],
+  mbLeaves = ["compiler/leaf.mdk"],
+  mbTrees = ["compiler/gen/"],
+  mbRecord = "probe-maker",
+  mbLabel = "probe",
+}
+
+other : MadeBy
+other = MadeBy {
+  mbRoots = ["compiler/elsewhere.mdk"],
+  mbLeaves = [],
+  mbTrees = [],
+  mbRecord = "other-maker",
+  mbLabel = "other",
+}
+
+base : List (String, String)
+base = [
+  ("compiler/root.mdk", "import below.{x}\n"),
+  ("compiler/below.mdk", "x = 1\n"),
+  ("compiler/leaf.mdk", "import far.{y}\n"),
+  ("compiler/far.mdk", "y = 2\n"),
+  ("compiler/elsewhere.mdk", "z = 3\n"),
+  ("compiler/gen/emit.mdk", "import elsewhere.{z}\n"),
+  ("compiler/general.mdk", "w = 4\n"),
+  ("stdlib/core.mdk", ""),
+  ("stdlib/runtime.mdk", ""),
+]
+
+-- [base] with the text of [path] replaced by [text].
+edited : String -> String -> List (String, String)
+edited path text = map ((p, t) => if p == path then (p, text) else (p, t)) base
+
+test "a leaf is in the digest by its text alone" = expectEach [
+  (
+    "an edit to a leaf changes the digest",
+    expectNotEqual
+      (closureDigest made base)
+      (closureDigest made (edited "compiler/leaf.mdk" "import far.{y}\n\n")),
+  ),
+  (
+    "an edit to what a leaf imports does not",
+    expectEqual
+      (closureDigest made base)
+      (closureDigest made (edited "compiler/far.mdk" "y = 22\n")),
+  ),
+  (
+    "an edit to what a root imports does",
+    expectNotEqual
+      (closureDigest made base)
+      (closureDigest made (edited "compiler/below.mdk" "x = 11\n")),
+  ),
+  (
+    "an edit outside both does not",
+    expectEqual
+      (closureDigest made base)
+      (closureDigest made (edited "compiler/elsewhere.mdk" "z = 33\n")),
+  ),
+  (
+    "an edit to a file under a tree changes the digest",
+    expectNotEqual
+      (closureDigest made base)
+      (closureDigest
+        made
+        (edited "compiler/gen/emit.mdk" "import elsewhere.{z}\n\n")),
+  ),
+  (
+    "an edit to a file whose name a tree's begins does not",
+    expectEqual
+      (closureDigest made base)
+      (closureDigest made (edited "compiler/general.mdk" "w = 44\n")),
+  ),
+  (
+    "two stores are made by what each names",
+    expectNotEqual (closureDigest made base) (closureDigest other base),
+  ),
+]
+
+stage : String -> <IO> Result String Unit
+stage dir = do
+  _ <- mapErr debug (makeDirAll "\{dir}/compiler/gen")
+  _ <- mapErr debug (makeDirAll "\{dir}/stdlib")
+  _ <- traverse ((path, text) => writeFile "\{dir}/\{path}" text) base
+  Ok ()
+
+notedRun : String -> <IO> Expectation
+notedRun dir =
+  -- The fingerprint a compiler built from the sources under [dir] now would say.
+  let baked _ = optionOr "" (map fingerprintOf (sourcesUnder dir))
+  let run = do
+    _ <- stage dir
+    let first = baked ()
+    let _ =
+      noteMakersIn [made, other] "not the fingerprint of these sources" dir
+    let unmatched = readFile (recordPath made dir)
+    let _ = noteMakersIn [made, other] "" dir
+    let unstamped = readFile (recordPath made dir)
+    let _ = noteMakersIn [made, other] first dir
+    let kept = readFile (recordPath made dir)
+    let keptOther = readFile (recordPath other dir)
+    _ <- writeFile "\{dir}/compiler/elsewhere.mdk" "z = 33\n"
+    let fromRecord = makerIn made first dir
+    let later = baked ()
+    let otherLater = makerIn other later dir
+    let otherStale = makerIn other first dir
+    Ok (
+      (first, unmatched, unstamped),
+      (kept, keptOther, fromRecord),
+      (later, otherLater, otherStale),
+    )
+  match run
+    Err e => fail e
+    Ok ((first, unmatched, unstamped), (kept, keptOther, fromRecord), (later, otherLater, otherStale)) =>
+      let digest = closureDigest made base
+      let otherDigest = closureDigest other base
+      expectEach [
+        (
+          "a compiler whose sources are not these records nothing",
+          expectTrue (isErr unmatched),
+        ),
+        (
+          "and neither does one that says nothing of its sources",
+          expectTrue (isErr unstamped),
+        ),
+        (
+          "one whose sources are these records each maker",
+          expectEqual
+            (Ok "v1 \{first} \{digest} \n", Ok "v1 \{first} \{otherDigest} \n")
+            (kept, keptOther),
+        ),
+        (
+          "after an edit elsewhere the record names that compiler",
+          expectEqual "probe \{digest}" fromRecord,
+        ),
+        (
+          "a compiler built from the edited sources is named by them",
+          expectTrue
+            (startsWith "other " otherLater
+              && otherLater /= "other \{otherDigest}"
+              && later /= first),
+        ),
+        (
+          "and the record of the one before it is replaced",
+          expectEqual "sources \{first}" otherStale,
+        ),
+      ]
+
+test "the makers of a compiler's stores are recorded together while its sources are on disk" =
+  withScratchDir notedRun
+
+-- [texts] with a comment line added to the text of [path].
+withEdit : String -> List (String, String) -> List (String, String)
+withEdit path texts =
+  map ((p, t) => if p == path then (p, t ++ "-- edited\n") else (p, t)) texts
+
+test "what a checked module is made by holds every file the loader reads for the check route, and no linter or formatter" =
+  let root = medakaRoot ()
+  let roots = ["\{root}/compiler", "\{root}/stdlib"]
+  let loads =
+    map
+      (entry => loadProgramFilesE (_ => None) "\{root}/\{entry}" roots)
+      checkMadeBy.mbRoots
+  match (sourcesUnder root, sequence loads)
+    (Some texts, Ok loaded) =>
+      let byPath = hmNew ()
+      each ((path, text) => hmSet path text byPath) texts
+      let closure = closureOf checkMadeBy byPath
+      let held = hmNew ()
+      each (path => hmSet path () held) closure
+      let read =
+        flatMap
+          (mods => filterMap ((_, path, _) => stripPrefix "\{root}/" path) mods)
+          loaded
+      expectEach [
+        ("the loader read the check's modules", expectTrue (length read > 100)),
+        (
+          "each is in the closure",
+          expectEqual [] (filter (path => isNone (hmGet path held)) read),
+        ),
+        (
+          "each leaf is a source",
+          expectEqual
+            []
+            (filter (path => isNone (hmGet path byPath)) checkMadeBy.mbLeaves),
+        ),
+        (
+          "each tree holds sources",
+          expectEqual
+            []
+            (filter
+              (tree => not (any (path => startsWith tree path) (map fst texts)))
+              checkMadeBy.mbTrees),
+        ),
+        (
+          "an edit to the code generator names another compiler",
+          expectNotEqual
+            (closureDigest checkMadeBy texts)
+            (closureDigest
+              checkMadeBy
+              (withEdit "compiler/backend/llvm_emit.mdk" texts)),
+        ),
+        (
+          "an edit to the linter names the same one",
+          expectEqual
+            (closureDigest checkMadeBy texts)
+            (closureDigest
+              checkMadeBy
+              (withEdit "compiler/tools/lint.mdk" texts)),
+        ),
+        (
+          "the closure has no linter, formatter or language server",
+          expectEqual
+            []
+            (filter
+              (path =>
+                path == "compiler/tools/lint.mdk"
+                  || path == "compiler/tools/fmt.mdk"
+                  || path == "compiler/tools/lsp.mdk"
+                  || path == "compiler/tools/mcp.mdk")
+              closure),
+        ),
+      ]
+    (None, _) => fail "the sources could not be read"
+    (_, Err _) => fail "the loader could not read the check's modules"
