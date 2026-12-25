@@ -20,7 +20,7 @@ import frontend.desugar.{desugarIn}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
 import support.sexp_value.{SExp(..)}
-import support.util.{joinNl, splitOnChar}
+import support.util.{joinNl, preludeModuleId, splitOnChar}
 import list.{reverse}
 import map.{entries}
 import frontend.desugar_cache.{preludeGeneration}
@@ -128,10 +128,10 @@ isLoaded : FileVerdict -> Expectation
 isLoaded FileLoaded = pass
 isLoaded _ = fail "the file did not load"
 
--- An evidence row is the prelude's (module "", below the counter) or the
+-- An evidence row is the prelude's (module `core`, below the counter) or the
 -- drive's own (at or past it).
 rowSplit : Int -> EvEntry -> Bool
-rowSplit k (EvEntry (EvId m i) _) = m == "" && i < k || i >= k
+rowSplit k (EvEntry (EvId m i) _) = m == preludeModuleId && i < k || i >= k
 
 -- Only the shipped trees' rows are below the counter: every drive of a process
 -- holding them mints past it.
