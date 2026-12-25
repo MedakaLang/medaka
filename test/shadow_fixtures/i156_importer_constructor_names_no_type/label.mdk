@@ -1,0 +1,7 @@
+import a.*
+import q.{U(..), runQ}
+
+pass : (Int -> <E> Int) -> Int -> <E> Int
+pass f x = runQ f x
+
+main = println 1

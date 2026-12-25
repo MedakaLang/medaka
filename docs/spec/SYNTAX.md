@@ -608,6 +608,9 @@ p7 =
     None => 0
 ```
 
+Parentheses hold one parameter: `(None) (True) => e` takes two. A constructor name in
+front without them takes the atoms after it as its arguments, so `Some x => e` takes one.
+
 A parameter is a pattern: text that is not a pattern, such as `(1 + 2) => x`, is a parse error (`expected a pattern`, at the first token no pattern has there), never a wildcard.
 
 ## Operators
@@ -832,6 +835,11 @@ patterns starts an equation guard instead, as in `f x | x > 0 = x`.
 - A pattern's or-patterns expand to the product of their alternatives, and a pattern
   context (one arm, clause or binding) may expand to at most 256 of them. Beyond that,
   `check` reports `T-OR-PATTERN-TOO-MANY`; split the pattern into nested matches.
+- When a guard after an or-pattern fails, the next alternative that matches is tried,
+  and the guards after it run again. Guard binds in a chain
+  (`((x, _) | (_, x)) <- p, ((y, _) | (_, y)) <- q, x < y`) therefore try every
+  combination, the last bind's alternatives fastest, until one passes. The code of a
+  chain grows with its length, not with the number of combinations.
 - An or-pattern wraps across lines only inside parentheses. A `|` ending a line, or a
   line beginning with `|`, is not a continuation:
 
@@ -1332,8 +1340,9 @@ A qualifier is not a value, a type or a constructor, so it collides with none of
 whose modules derive one qualifier (`path` and `support.path`) share it, as two
 `import … as A` of one alias do: `Path.name` means whichever of the modules exports
 `name`, and is an ambiguous-occurrence error when both do, resolved by giving one of
-them an `as`. The implicit prelude has no qualifier until a file imports it
-(`import core` binds `Core.`).
+them an `as`. A qualifier an `as` writes is that module's alone: beside
+`import support.path as Path`, `import path.{baseOf}` binds no `Path.`. The implicit
+prelude has no qualifier until a file imports it (`import core` binds `Core.`).
 
 A module's exports fall into nine namespaces
 (`compiler/frontend/resolve.mdk`'s `ExpNs` block): values, types,
@@ -1413,7 +1422,9 @@ and `export impl Foo Int where …` are the valid forms (both used already, in
 originates in the implicit prelude module `core`: a module that writes
 `export import core.{filter}` makes `import <mod>.{filter}` resolve in a third module,
 at every hop. (`filter` itself needs no import, since `core` is the prelude; the form
-matters to a module publishing a curated surface.) It carries what `core` exports, as
+matters to a module publishing a curated surface.) A name an `export import` list
+writes answers over the same name from an `export import m.*`, and two lists that write
+one name for two declarations are the error `R-DUPLICATE-REEXPORT`. It carries what `core` exports, as
 from any other module: naming one of core's private helpers in `import core.{helper}` or
 `export import core.{helper}` is an error at the member.
 
@@ -1461,7 +1472,9 @@ same `length`. An explicit import of a name the module also declares at top leve
 error at the import member; a wildcard import loses to the module's own declaration
 silently. The same holds for a constructor, type, interface or effect label the module
 declares: `import m.{T(..)}` beside an own `T`, or beside an own constructor that `T(..)`
-brings, is an error at the member (SHADOW-SEMANTICS NS1). An interface method and a
+brings, is an error at the member (SHADOW-SEMANTICS NS1). What the module
+exports follows the same order in each namespace: its own exported declaration hides one of
+the same spelling that an `export import m.*` would carry (SHADOW-SEMANTICS L10). An interface method and a
 top-level function of one name in one module is a duplicate-declaration error. Record
 fields are not bare bindings (`w.size` reads a field).
 

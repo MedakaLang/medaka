@@ -216,6 +216,7 @@ import support.util.{
   listLen,
   contains,
   filterList,
+  allList,
   anyList,
   startsWith,
   dedup,
@@ -909,6 +910,8 @@ data Emit = Emit {
   curSelfFnParams : Ref (List String),
   knownFnMap : Ref (Option (OrdMap Unit)),
   constructorFacts : ConstructorFacts,
+  -- what `typeRoster` answered for each type asked about
+  typeRosters : Ref (OrdMap (Option Roster)),
   sigMap : Ref (Option (OrdMap FnSig)),
   implsByMethod : Ref (Option (OrdMap MethodImpls)),
   implMethodSet : Ref (Option (OrdMap Unit)),
@@ -10985,7 +10988,9 @@ reservedRosterOf name = do
 switchIsExhaustive : Emit -> List String -> Bool
 switchIsExhaustive _ [] = False
 switchIsExhaustive e covered = match resolveRoster e covered
-  Some roster => isNonEmptyL roster && coveredByRoster covered roster
+  Some roster =>
+    isNonEmptyL roster.roNames
+      && coveredBy (omFromNames covered omEmpty) roster.roNames
   None => False
 
 -- The constructor names a CTSwitch's own branches test, in branch order — the
@@ -11079,14 +11084,41 @@ ctorRepOfRoster e roster =
   else
     RepMixed
 
--- true when every name in `names` also appears in `roster`.
-coveredByRoster : List String -> List String -> Bool
-coveredByRoster roster names =
-  not (anyList (c => not (contains c roster)) names)
+-- A type's constructors, the same as a set, and the representation they give its
+-- values.
+data Roster = Roster {
+  roNames : List String,
+  roSet : OrdMap Unit,
+  roRep : DiscRep,
+}
+
+rosterOf : Emit -> List String -> Roster
+rosterOf e names =
+  Roster names (omFromNames names omEmpty) (ctorRepOfRoster e names)
+
+-- true when `roster` holds every one of `names`.
+coveredBy : OrdMap Unit -> List String -> Bool
+coveredBy roster names = allList (c => omHasKey c roster) names
 
 -- two ctor-name lists denote the same roster (order is not significant).
-sameRoster : List String -> List String -> Bool
-sameRoster a b = listLen a == listLen b && coveredByRoster b a
+sameRoster : List String -> Roster -> Bool
+sameRoster a b = listLen a == listLen b.roNames && coveredBy b.roSet a
+
+-- The roster of a declared type, when it has constructors and every one of them
+-- is its own.  A switch asks for one constructor at a time (a derived comparison
+-- has a switch per constructor), so the answer is kept.
+typeRoster : Emit -> String -> Option Roster
+typeRoster e ty = match omLookup ty !e.typeRosters
+  Some known => known
+  None =>
+    let names = ctorsOfType e ty
+    let found =
+      if isNonEmptyL names && rosterOwnedBy e ty names then
+        Some (rosterOf e names)
+      else
+        None
+    e.typeRosters := omInsert ty found !e.typeRosters
+    found
 
 -- every constructor in `roster` resolves back to type `ty`.  False means some
 -- OTHER type also declares one of these names, and `ctorTypeOf` keeps only the
@@ -11108,24 +11140,22 @@ rosterOwnedBy e ty roster =
 -- immediate of that type answer a low-bit test for `Nil`.  So: a name
 -- the ctor table knows is resolved through the table, and a name BOTH tables
 -- claim must have them agree.
-unambiguousRoster : Emit -> String -> Option (List String)
+unambiguousRoster : Emit -> String -> Option Roster
 unambiguousRoster e name =
   if isCtor e name then do
     ty <- ctorTypeOf e name
-    let t = ctorsOfType e ty
-    if isNonEmptyL t && rosterOwnedBy e ty t then match reservedRosterOf name
+    t <- typeRoster e ty
+    match reservedRosterOf name
       None => Some t
       Some r => if sameRoster r t then Some t else None
-    else
-      None
   else
-    reservedRosterOf name
+    map (rosterOf e) (reservedRosterOf name)
 
 -- The roster of the type a constructor test is testing, taken from the first
 -- covered ctor name that determines one.  Trying every covered name (not just
 -- the head) is what keeps a `Nil`-first list switch on the fast path: `Nil` is
 -- ambiguous, `Cons` is not, and either one identifies the same type.
-resolveRoster : Emit -> List String -> Option (List String)
+resolveRoster : Emit -> List String -> Option Roster
 resolveRoster _ [] = None
 resolveRoster e (c :: rest) = match unambiguousRoster e c
   Some r => Some r
@@ -11142,20 +11172,17 @@ discRepOfHead e name _ covered
     if all isOptionCtor (name :: covered) then RepOption else mixedOptionTest e
 discRepOfHead e name a covered = match resolveRoster e covered
   Some roster =>
-    if coveredByRoster roster covered then
-      ctorRepOfRoster e roster
-    else
-      RepMixed
+    if coveredBy roster.roSet covered then roster.roRep else RepMixed
   -- No roster: two constructor sets live entirely outside the ctor table, and
   -- both are decided by facts `cellTag`/`emitCtorAlloc` already hardcode.
   -- `$tuple` allocates a cell for every non-empty tuple ⇒ boxed; an EMPTY tuple
   -- would be an immediate, so guard it rather than assume `HUnit` caught it.
   -- `True`/`False` are the hardcoded immediate words 3 and 1.
   None =>
-    if name == "$tuple" && a >= 1 && coveredByRoster ["$tuple"] covered then
+    if name == "$tuple" && a >= 1 && allList (== "$tuple") covered then
       RepAllBox
     else if contains name ["True", "False"]
-      && coveredByRoster ["True", "False"] covered then
+      && allList (c => c == "True" || c == "False") covered then
       RepAllImm
     else
       RepMixed
@@ -15123,6 +15150,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     trmc = cfg.trmc,
     methodResults = cfg.methodResults,
     constructorFacts = cfg.constructorFacts,
+    typeRosters = Ref omEmpty,
     curModule = Ref scopeProgram,
     bindLinkage = Ref "",
     counters = Ref omEmpty,

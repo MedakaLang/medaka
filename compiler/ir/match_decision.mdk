@@ -26,30 +26,54 @@ armCandidates pat guards =
 -- on one value of [e], so it becomes a match over [e] that answers with what the
 -- pattern binds, in a list that is empty when no alternative passes.  The guards
 -- after it are tried under each alternative a value matches: they move into the
--- match, where each alternative has its copy, unless no value matches two.
+-- match, where each alternative has its copy, unless no value matches two.  When a
+-- guard among them has an or-pattern too, the alternatives call one function of the
+-- pattern's names instead: copies of copies double with each such guard.
 guardsOverValues : List Guard -> List Guard
 guardsOverValues [] = []
 guardsOverValues (g :: gs)
   | (GBind p e) <- g, guardHasOr g =
     let (inside, after) =
       if noneOverlap (orCandidates p) then ([], gs) else (gs, [])
-    let tried = Arm p inside
     let names =
       omKeys
         (omFromNames (patBoundNames p ++ flatMap guardNames inside) omEmpty)
     let value =
-      if isEmptyL names then
+      if any guardHasOr inside then
+        let own = omKeys (omFromNames (patBoundNames p) omEmpty)
+        let rest =
+          ELam
+            [unitOrTuple (PLit LUnit) PTuple (map varPat own)]
+            (EMatch (ELit LUnit) [
+              Arm PWild inside (foundOf names),
+              Arm PWild [] (EListLit []),
+            ])
+        let call =
+          EApp (EVar restVar) (unitOrTuple (ELit LUnit) ETuple (map EVar own))
+        GBind
+          (foundPat names)
+          (ELet
+            noDeclLoc
+            False
+            (varPat restVar)
+            rest
+            (EMatch e [
+              Arm p [GBind (foundPat names) call] (foundOf names),
+              Arm PWild [] (EListLit []),
+            ]))
+      else if isEmptyL names then
         GBool
           (EMatch e [
-            tried (ELit (LBool True)),
+            Arm p inside (ELit (LBool True)),
             Arm PWild [] (ELit (LBool False)),
           ])
       else
-        let var = x => PVar x noDeclLoc noBinderId
-        let bound = tried (EListLit [oneOrTuple ETuple (map EVar names)])
         GBind
-          (PList [oneOrTuple PTuple (map var names)])
-          (EMatch e [bound, Arm PWild [] (EListLit [])])
+          (foundPat names)
+          (EMatch e [
+            Arm p inside (foundOf names),
+            Arm PWild [] (EListLit []),
+          ])
     value :: guardsOverValues after
   | otherwise = g :: guardsOverValues gs
 
@@ -90,9 +114,27 @@ guardNames : Guard -> List String
 guardNames (GBind p _) = patBoundNames p
 guardNames (GBool _) = []
 
-oneOrTuple : (List a -> a) -> List a -> a
-oneOrTuple _ [x] = x
-oneOrTuple tuple xs = tuple xs
+-- The names a chain of guards binds, as the value that hands them on when it passes,
+-- and the pattern that takes them.
+foundOf : List String -> Expr
+foundOf names = EListLit [unitOrTuple (ELit LUnit) ETuple (map EVar names)]
+
+foundPat : List String -> Pat
+foundPat names = PList [unitOrTuple (PLit LUnit) PTuple (map varPat names)]
+
+varPat : String -> Pat
+varPat x = PVar x noDeclLoc noBinderId
+
+-- The function of the guards after an or-pattern's, called by each alternative.  No
+-- expression of the program is inside its scope and outside its body but the bind's
+-- own, which cannot name it.
+restVar : String
+restVar = "$guards"
+
+unitOrTuple : a -> (List a -> a) -> List a -> a
+unitOrTuple unit _ [] = unit
+unitOrTuple _ _ [x] = x
+unitOrTuple _ tuple xs = tuple xs
 
 -- [t] with every miss leaf raising [site].
 export

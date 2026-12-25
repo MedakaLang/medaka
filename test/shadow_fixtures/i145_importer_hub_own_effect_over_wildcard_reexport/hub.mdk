@@ -1,0 +1,7 @@
+export import a.*
+
+export effect Audit
+
+export
+runHub : (Int -> <Audit> Int) -> Int -> <Audit> Int
+runHub f x = f x

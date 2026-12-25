@@ -132,8 +132,11 @@ import frontend.visibility.{
   TypeDeclKind(..),
   typeDeclOf,
   typeOfCtor,
+  ctorHomesOn,
+  hiddenCtors,
   valueDeclsByName,
   newtypeTypeOfCtor,
+  isLabelOnly,
   isNewtypeExport,
   bindsNonCtorExport,
   pubUsesLocated,
@@ -166,6 +169,8 @@ import frontend.import_qualifier.{moduleQualifier}
 import frontend.let_order.{orderLetGroup}
 import frontend.name_scope.{
   ImportedSurface(..),
+  ReexportClash(..),
+  reexportClashes,
   NameBinding(..),
   NameCollision(..),
   NameRung(..),
@@ -297,8 +302,13 @@ public export data ResError =
   -- direct `Ctor` import member), owning module.  A `newtype`'s constructor is
   -- unconditionally module-private (no `public newtype` spelling exists), so
   -- unlike NoExportedConstructors there is no `public export` remedy (#1311).
-  | BareCtorImport String String (Option Loc)
-  -- ctor name as written, owning type name: a selective member list names a
+  | SettledConstructors String String String (Option Loc)
+  -- type, imported module, the type's declaring module: `T(..)` of a type whose
+  -- every constructor the imported module hides behind an own one of its spelling.
+  | BareCtorImport String String (Option (String, String)) (Option Loc)
+  -- ctor name as written, owning type name, the imported module and the type's
+  -- declaring one when the first does not export the type: a selective member list
+  -- names a
   -- data constructor directly (`import m.{Red}`) rather than its type.
   -- Ruled a reject, not a warning (#3314) — the fix is `T(..)` to bring the
   -- type's constructors in as a set, or an aliased `Alias.Ctor` reference.
@@ -472,6 +482,9 @@ public export data ResError =
   -- own declaration of it when one has a span.  A wildcard import of the name
   -- is not an error: the module's own declaration answers.
   | ImportOwnName String (Option Loc) (Option OwnDecl)
+  -- Two `export import` members that carry two declarations under one name.
+  -- Fields: the name, the module each member reads it from, and the later member.
+  | DuplicateReexport String String String (Option Loc)
 
 -- Where a module declares a name: a function or value at the line of its
 -- first signature or clause, a type at its `data` line, a constructor at the
@@ -590,7 +603,8 @@ resErrorLoc (PreludeNameImport _ _ l) = l
 resErrorLoc (NoExportedConstructors _ _ l _) = l
 resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
-resErrorLoc (BareCtorImport _ _ l) = l
+resErrorLoc (SettledConstructors _ _ _ l) = l
+resErrorLoc (BareCtorImport _ _ _ l) = l
 resErrorLoc (AbstractCtorImport _ _ _ l) = l
 resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (NewtypeCtorUnbound _ l) = l
@@ -628,6 +642,7 @@ resErrorLoc (ReassignImmutable _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
 resErrorLoc (ImportOwnName _ l _) = l
+resErrorLoc (DuplicateReexport _ _ _ l) = l
 
 -- ── The name environment ──────────────────────────────────────────────────
 -- `values`/`types`/`ctors`/`imported`/`internalGuard` are membership-tested on
@@ -925,7 +940,7 @@ checkTypeGo at0 bound0 cur env x0 = go at0 bound0 x0
   where
     go _ bound (TyCon { tyConName = n, tyConLoc = loc }) =
       let errs =
-        if hasType env n || omHasKey n env.imported || isTupleCtorTyName n then
+        if hasType env n || isTupleCtorTyName n then
           -- in scope — but a cross-module duplicate TYPE name (≥2 explicitly-importing
           -- modules) is AMBIGUOUS at this use site (#1110); a type declared in THIS
           -- module answers over every import in the module's scope, so this only fires
@@ -1119,6 +1134,7 @@ refusedCtorOccurrence env n =
 -- the import that would bind it, when a module the file imports has it.
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
 unknownCtorErrors env n cur = match ctorHomes env n
+  [] if importsNewtypeCtor env n => [NewtypeCtorUnbound n cur]
   [] => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   homes => [CtorTypeNotImported n homes cur]
 
@@ -1139,9 +1155,19 @@ ctorImport : (String, String) -> String
 ctorImport (m, t) = "`import \{m}.{\{t}(..)}`"
 
 ctorHomeIn : Env -> String -> String -> List (String, String)
-ctorHomeIn env n mid = match andThen (env.exportsOf mid) (typeOfCtor n)
-  Some t => [(typeDeclarer env mid t, t)]
+ctorHomeIn env n mid = match env.exportsOf mid
+  Some exp => ctorHomesOn env.exportsOf exp n
   None => []
+
+-- Whether a module the file imports declares a `newtype` with constructor [n],
+-- which no import form binds.
+importsNewtypeCtor : Env -> String -> Bool
+importsNewtypeCtor env n =
+  any
+    (p => match env.exportsOf (fst p)
+      Some exp => isSome (newtypeTypeOfCtor n exp)
+      None => False)
+    env.importedModuleValues
 
 -- The interface peer, shared by all four interface-occurrence positions.  [loc]
 -- is the span of the interface name at the occurrence.
@@ -1155,7 +1181,7 @@ checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args, constraintLoc = loc }) =
   (if contains iface env.interfaces then
       ambiguousIfaceErrors env iface loc
-    else if hasType env iface || omHasKey iface env.imported then
+    else if hasType env iface then
       [TypeAsInterface iface loc]
     else
       [UnknownInterface iface loc])
@@ -1551,6 +1577,7 @@ unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
   mods@(_ :: _) => [UnboundVariableExported n mods cur]
   [] => match ctorHomes env n
     homes@(_ :: _) => [CtorTypeNotImported n homes cur]
+    [] if importsNewtypeCtor env n => [NewtypeCtorUnbound n cur]
     [] => unexportedBareErrors cur env scope n
 
 -- The error for [n], a name that no module the file imports exports under
@@ -1718,7 +1745,27 @@ ambiguityErrors cur env n (rung, ts) = match rung
       (map (ambigDecl env) ts)
       cur,
   ]
-  _ => [AmbiguousOccurrence n (ambigMods env n) (map (ambigDecl env) ts) cur]
+  _ => [
+    AmbiguousOccurrence
+      n
+      (repeatShared env n (ambigMods env n))
+      (map (ambigDecl env) ts)
+      cur,
+  ]
+
+-- The importing modules [mods] of [n], a module whose own surface binds [n] to several
+-- declarations at least twice when there are others: importing [n] from it alone is
+-- ambiguous again.
+repeatShared : Env -> String -> List String -> List String
+repeatShared env n mods = match dedup mods
+  [_] => mods
+  distinct => mods ++ filterList (m => not (surfaceBindsAlone env m n)) distinct
+
+-- Whether [m]'s export surface binds the value name [n] to one declaration at most.
+surfaceBindsAlone : Env -> String -> String -> Bool
+surfaceBindsAlone env m n = match env.exportsOf m
+  Some exp => listLen (optionOr [] (omLookup n (valueDeclsByName exp))) <= 1
+  None => True
 
 ambigDecl : Env -> Ident -> AmbigDecl
 ambigDecl env t =
@@ -1727,10 +1774,7 @@ ambigDecl env t =
   AmbigDecl {
     adModule = m,
     adName = name,
-    adAlone = match env.exportsOf m
-      Some exp =>
-        listLen (optionOr [] (omLookup name (valueDeclsByName exp))) <= 1
-      None => True,
+    adAlone = surfaceBindsAlone env m name,
   }
 
 ambigMods : Env -> String -> List String
@@ -2144,7 +2188,7 @@ sugTypePool env = match !env.sugTypesMemo
   None =>
     storeSugPool
       env.sugTypesMemo
-      (sugPoolOf (layerKeys env.types env.preludeTypes ++ omKeys env.imported))
+      (sugPoolOf (layerKeys env.types env.preludeTypes))
 
 sugCtorPool : Env -> List SugCand
 sugCtorPool env = match !env.sugCtorsMemo
@@ -3746,7 +3790,10 @@ resErrorSexp (NewtypeCtorNotExported n m _) =
   "(NewtypeCtorNotExported \{escStr n} \{escStr m})"
 resErrorSexp (PrivilegedReexport n m _) =
   "(PrivilegedReexport \{escStr n} \{escStr m})"
-resErrorSexp (BareCtorImport n t _) = "(BareCtorImport \{escStr n} \{escStr t})"
+resErrorSexp (SettledConstructors n m d _) =
+  "(SettledConstructors \{escStr n} \{escStr m} \{escStr d})"
+resErrorSexp (BareCtorImport n t _ _) =
+  "(BareCtorImport \{escStr n} \{escStr t})"
 resErrorSexp (AbstractCtorImport n t m _) =
   "(AbstractCtorImport \{escStr n} \{escStr t} \{escStr m})"
 resErrorSexp (TypeOnlyCtor n t m _) =
@@ -3814,6 +3861,8 @@ resErrorSexp (DuplicateInterfaceMethod m a b _) =
 resErrorSexp (DuplicateMethodValue n i _) =
   "(DuplicateMethodValue \{escStr n} \{escStr i})"
 resErrorSexp (ImportOwnName n _ _) = "(ImportOwnName \{escStr n})"
+resErrorSexp (DuplicateReexport n a b _) =
+  "(DuplicateReexport \{escStr n} \{escStr a} \{escStr b})"
 
 -- String key for an `Option Loc`, used only to distinguish dedup candidates
 -- (NOT a serialization contract like resErrorSexp): `None` collapses to a
@@ -4018,7 +4067,11 @@ ppResError (NoExportedConstructors n m _ via) = match via
   None => "`\{n}` exports no constructors from module `\{m}`; remove `(..)`"
 ppResError (NewtypeCtorNotExported n _m _) =
   "`\{n}` exports no constructors: \{newtypeCtorRemedy}"
-ppResError (BareCtorImport n t _) =
+ppResError (SettledConstructors n m d _) =
+  "`\{n}` exports no constructors from module `\{m}`, whose own constructors hide them; remove `(..)`, or \{withheldCtorRemedy DeclData n d}"
+ppResError (BareCtorImport n t (Some (m, d)) _) =
+  "`\{n}` is a constructor of the type `\{t}` of `\{d}`, which `\{m}` does not export; \{withheldCtorRemedy DeclData t d}"
+ppResError (BareCtorImport n t None _) =
   "`\{n}` is a constructor of `\{t}`; import it as `\{t}(..)`"
 ppResError (TypeOnlyCtor n t m _) =
   "unknown constructor `\{n}`: importing the type `\{t}` without `(..)` binds none of its constructors; \{withheldCtorRemedy DeclData t m}"
@@ -4062,12 +4115,19 @@ ppResError (DefaultWithoutSignature n i _) =
 ppResError (DuplicateBinder k n _) =
   "`\{n}` is bound more than once in this \{k}; rename one occurrence"
 -- `mods` holds one importing module per distinct declaration, so a module
--- whose imports bind the name to two of its declarations appears twice.
+-- whose imports bind the name to two of its declarations appears twice; so does
+-- one beside another whose surface binds it to two (`repeatShared`).
 -- In the single-module arm an alias of that import binds both declarations too,
 -- so the remedy names each declaring module, not an alias.
+-- Under a member alias the declared name is not [n], and one of several importing
+-- modules may itself carry two declarations: the remedy then names each declaration by
+-- its own module and name too.
 ppResError (AmbiguousOccurrence n mods decls _) = match dedup mods
   [m] =>
     "ambiguous occurrence: `\{n}` is bound to \{intToString (listLen mods)} declarations imported from `\{m}`, which exports both; an alias of that import binds both, so \{declRemedy "import it from the module that declares the one you mean instead" (localMember n) decls}"
+  distinct if listLen distinct < listLen mods
+    || anyList (d => d.adName /= n) decls =>
+    "ambiguous occurrence: `\{n}` is bound to \{joinWith " and to " (map (d => "`\{d.adName}` of `\{d.adModule}`") decls)}; \{declRemedy "import the one you mean under a name no other import binds" (++ " as <alias>") decls}"
   distinct =>
     "ambiguous occurrence: `\{n}` is exported by \{ambigModPhrase distinct}; import it from one of them under an alias with `import <mod>.{\{n} as <alias>}`"
 -- Unlike a bare name, an alias cannot be the remedy: the alias is what binds
@@ -4111,7 +4171,7 @@ ppResError (MisplacedContext OnAlias ifaces _) =
 ppResError (MisplacedContext OnField ifaces _) =
   "the \{contextPhrase ifaces} is written on a constructor's field, which cannot carry one; write it on the signatures of the functions that use the field"
 ppResError (AmbiguousEffect n mods _) =
-  "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; import only one of those modules here"
+  "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; name the one you mean in one import, \{importChoices n mods}, and in no other"
 ppResError (AmbiguousInterface n mods _) =
   "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
 ppResError (InternalExternAccess n cls _) =
@@ -4131,6 +4191,8 @@ ppResError (DuplicateMethodValue n i _) =
   "duplicate definition of `\{n}`: this module declares it as a method of interface `\{i}` and as a top-level binding; rename one of them"
 ppResError (ImportOwnName n _ own) =
   "`\{n}` is imported here and also declared in this module\{ownDeclText own}; rename one of them"
+ppResError (DuplicateReexport n a b _) =
+  "`\{n}` is re-exported here from `\{b}` and also from `\{a}`, and they are two declarations; re-export one of them"
 ppResError (ReassignImmutable n _) =
   "cannot reassign `\{n}`: bindings are immutable; shadow it with `let \{n} = ...`, or make it a `Ref` and write `\{n} := ...`"
 
@@ -4167,7 +4229,8 @@ resErrorCode (PreludeNameImport _ _ _) = RPrivateName
 resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
-resErrorCode (BareCtorImport _ _ _) = RBareCtorImport
+resErrorCode (SettledConstructors _ _ _ _) = RNoExportedCtors
+resErrorCode (BareCtorImport _ _ _ _) = RBareCtorImport
 resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
 resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (NewtypeCtorUnbound _ _) = RUnknownCtor
@@ -4205,6 +4268,7 @@ resErrorCode (ReassignImmutable _ _) = RImmutableAssign
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
 resErrorCode (ImportOwnName _ _ _) = RImportOwnName
+resErrorCode (DuplicateReexport _ _ _ _) = RDuplicateReexport
 
 -- Two modules → "both `a` and `b`";
 -- otherwise a comma-separated list of backtick-quoted module names.
@@ -4349,26 +4413,40 @@ expandMemberErrs : (String -> Option ModuleExports) ->
   ModuleExports ->
   UseMember ->
   List ResError
-expandMemberErrs _ exp (UseMember name False loc _)
+expandMemberErrs declarer exp (UseMember name False loc _)
   -- a type / interface / effect-label import; see expandMemberNames
   | bindsNonCtorExport exp name = []
+  | omHasKey name exp.ctorSet = [bareCtorImport declarer exp name (Some loc)]
   | otherwise = match newtypeTypeOfCtor name exp
     Some tyName => [NewtypeCtorNotExported tyName exp.modId (Some loc)]
-    None => match typeOfCtor name exp
-      Some tyName => [BareCtorImport name tyName (Some loc)]
-      None => match lookupAssoc name exp.expAbstractCtors
-        Some tyName => [AbstractCtorImport name tyName exp.modId (Some loc)]
-        None => []
+    None => match lookupAssoc name exp.expAbstractCtors
+      Some tyName => [AbstractCtorImport name tyName exp.modId (Some loc)]
+      None => []
 expandMemberErrs declarer exp (UseMember name True loc _)
   | isNewtypeExport name exp =
     [NewtypeCtorNotExported name exp.modId (Some loc)]
-  | contains name exp.expEffects =
-    [EffectLabelNoMembers name exp.modId (Some loc)]
+  | isLabelOnly name exp = [EffectLabelNoMembers name exp.modId (Some loc)]
   | otherwise = match typeCtorsOf name exp
     None if contains name exp.expTypes => match typeDeclOf declarer exp name
       Some (d, DeclNewtype) => [NewtypeCtorNotExported name d (Some loc)]
+      Some (d, DeclData) if isNonEmptyL (hiddenCtors declarer exp name) =>
+        [SettledConstructors name exp.modId d (Some loc)]
       via => [NoExportedConstructors name exp.modId (Some loc) via]
     _ => []
+
+-- The refusal of a member that names constructor [name] of [exp]: `T(..)` on the
+-- same module brings it, or, where the module gives the type's name to a
+-- declaration of its own, `T(..)` on the module that declares the type.
+bareCtorImport : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  String ->
+  Option Loc ->
+  ResError
+bareCtorImport declarer exp name loc = match typeOfCtor name exp
+  Some t => BareCtorImport name t None loc
+  None => match ctorHomesOn declarer exp name
+    (d, t) :: _ => BareCtorImport name t (Some (exp.modId, d)) loc
+    [] => PrivateNameAccess name exp.modId loc None
 
 -- ── import contributions to the env ────────────────────────────────────────
 public export data ImportAdds = ImportAdds {
@@ -4885,12 +4963,13 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
   let impEffects = importedEffects known prog
   let impModValues = importedModuleValueSets known prog
   let valuesM = omFromNames (ownValues ++ adds.iaValues) omEmpty
-  let typesM = omFromNames (dataRecordNames prog ++ adds.iaTypes) omEmpty
   let ctorsM = omFromNames (ctorNames prog ++ adds.iaCtors) omEmpty
   -- `oneImport` gives `core` no adds at all; its alias/rename bindings come from the
   -- prelude scope instead, which is the only place this path holds core's surface.
   let coreAliased = whenL seed (coreAliasImports ps.psCoreExports prog)
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
+  let typesM =
+    omFromNames (dataRecordNames prog ++ adds.iaTypes ++ coreAliased) omEmpty
   let ownM = omFromNames ownValues omEmpty
   Env {
     values = valuesM,
@@ -4944,6 +5023,10 @@ importOwnNameErrors prog scope =
         [ImportOwnName c.ncName c.ncLoc (firstOwnDecl c.ncName prog)]
       _ => [])
     (scopeCollisions scope)
+
+duplicateReexport : ReexportClash -> ResError
+duplicateReexport c =
+  DuplicateReexport c.rcName c.rcFirst c.rcSecond (Some c.rcLoc)
 
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 firstOwnDecl _ [] = None
@@ -5079,6 +5162,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
   let importErrs =
     map (preludeNameImport ps.psNames) adds.iaErrors
       ++ importOwnNameErrors prog scope
+      ++ map duplicateReexport (reexportClashes (surfaceOfModule ps known) prog)
       ++ privilegedReexportErrors known seen subject prog
   let errors =
     if checked then

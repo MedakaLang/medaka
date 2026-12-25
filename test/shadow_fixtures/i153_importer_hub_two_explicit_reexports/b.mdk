@@ -1,0 +1,12 @@
+public export data T = D Int
+
+public export data U = C Int
+
+export interface I a where
+  m : a -> Int
+
+export effect E
+
+export
+f : Int -> Int
+f n = n + 200

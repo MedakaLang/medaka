@@ -62,362 +62,401 @@ slist xs = "(" ++ joinSp xs ++ ")"
 
 export
 litSexp : Lit -> String
-litSexp (LInt n) = node "LInt" [intToString n]
-litSexp (LFloat f) = node "LFloat" [floatToString f]
-litSexp (LString s) = node "LString" [escStr s]
-litSexp (LChar s) = node "LChar" [escStr s]
-litSexp (LByte n) = node "LByte" [intToString n]
-litSexp (LBool b) = node "LBool" [boolStr b]
-litSexp LUnit = "LUnit"
-litSexp (LU64 hi lo) = node "LU64" [intToString hi, intToString lo]
-litSexp (LI64 hi lo) = node "LI64" [intToString hi, intToString lo]
+litSexp l = render (litTree l)
 
 export
 patSexp : Pat -> String
-patSexp (PVar x _ _) = node "PVar" [escStr x]
-patSexp PWild = "PWild"
-patSexp (PLit l) = node "PLit" [litSexp l]
-patSexp (PCon c _ ps) = node "PCon" (escStr c :: map patSexp ps)
-patSexp (PCons a b) = node "PCons" [patSexp a, patSexp b]
-patSexp (PTuple ps) = node "PTuple" (map patSexp ps)
-patSexp (PList ps) = node "PList" (map patSexp ps)
-patSexp (PAs x _ _ q) = node "PAs" [escStr x, patSexp q]
-patSexp (PLoc _ q) = patSexp q
-patSexp (PAnn q t) = node "PAnn" [patSexp q, tySexp t]
-patSexp (POr ps) = node "POr" (map patSexp ps)
-patSexp (PRng lo hi incl) = node "PRng" [litSexp lo, litSexp hi, boolStr incl]
-patSexp (PRec name _ fields rest) =
-  node "PRec" [escStr name, slist (map recPatFieldSexp fields), boolStr rest]
-
-recPatFieldSexp : RecPatField -> String
-recPatFieldSexp (RecPatField f _ _ (Some p)) = node "rf" [escStr f, patSexp p]
-recPatFieldSexp (RecPatField f _ _ None) = node "rf" [escStr f, "None"]
-
-tySexp : Ty -> String
-tySexp (TyCon { tyConName = c }) = node "TyCon" [escStr c]
-tySexp (TyVar v) = node "TyVar" [escStr v]
-tySexp (TyApp a b) = node "TyApp" [tySexp a, tySexp b]
-tySexp (TyFun a b) = node "TyFun" [tySexp a, tySexp b]
-tySexp (TyTuple ts) = node "TyTuple" (map tySexp ts)
-tySexp (TyEffect labels tail t) =
-  node "TyEffect" [slist (map effAtomSexp labels), tailSexp tail, tySexp t]
-tySexp (TyRow labels tail _) =
-  node "TyRow" [slist (map effAtomSexp labels), tailSexp tail]
-tySexp (TyAuth ps _) = node "TyAuth" (map effParamSexp ps)
-tySexp (TyConstrained cs t) =
-  node "TyConstrained" [slist (map constraintSexp cs), tySexp t]
-tySexp (TyNamed n t None) = node "TyNamed" [escStr n, tySexp t]
-tySexp (TyNamed n t (Some d)) = node "TyNamed" [
-  escStr n,
-  tySexp t,
-  escStr (d.eatLabel ++ patternMark d.eatPattern),
-]
-tySexp (TyQual t ps _) = node "TyQual" (tySexp t :: map qualTermSexp ps)
-
-constraintSexp : Constraint -> String
-constraintSexp (Constraint { constraintHead = iface, constraintArgs = args }) =
-  node "cstr" (escStr iface :: map tySexp args)
-
-export
--- A row's tail variables (#821): a join carries several.  Nought and one
--- render as the `None`/`Some` spellings, so only a genuine join moves
--- a golden.
-tailSexp : List String -> String
-tailSexp [] = "None"
-tailSexp [n] = node "Some" [escStr n]
-tailSexp ns = node "Join" (map escStr ns)
-
-optStrSexp : Option String -> String
-optStrSexp (Some s) = node "Some" [escStr s]
-optStrSexp None = "None"
-
--- a row atom: a bare label, or `(atom Net <param>)` when parameterized.  The
--- declaration identity is not rendered, like every other origin carrier.
-effAtomSexp : EffAtomTy -> String
-effAtomSexp a = match a.eatParam
-  EPTop => escStr a.eatLabel
-  p => node "atom" [escStr a.eatLabel, effParamSexp p]
-
--- A qualifier's names keep the bare spelling they always had, so a literal
--- term is tagged to stay distinct from one.
-qualTermSexp : EffParamTy -> String
-qualTermSexp (EPName n) = escStr n
-qualTermSexp (EPLit s) = node "lit" [escStr s]
-qualTermSexp (EPIn l _ s) = node "in" [escStr l, escStr s]
-qualTermSexp p = effParamSexp p
-
-effParamSexp : EffParamTy -> String
-effParamSexp EPTop = "None"
-effParamSexp (EPLit s) = escStr s
-effParamSexp (EPName n) = node "name" [escStr n]
-effParamSexp (EPSet xs) = node "set" (map escStr xs)
-effParamSexp (EPProduct axes) =
-  node "product" (map (ax => node (fst ax) [effParamSexp (snd ax)]) axes)
-effParamSexp (EPIn l _ s) = node "in" [escStr l, escStr s]
-
-guardSexp : Guard -> String
-guardSexp (GBool e) = node "GBool" [exprSexp e]
-guardSexp (GBind p e) = node "GBind" [patSexp p, exprSexp e]
-
-armSexp : Arm -> String
-armSexp (Arm p gs body) =
-  node "arm" [patSexp p, slist (map guardSexp gs), exprSexp body]
+patSexp p = render (patTree p)
 
 export
 exprSexp : Expr -> String
+exprSexp e = render (exprTree e)
+
+-- What a dump is before it is text.  The text of a node holds that of every
+-- node below it, so joining it level by level copies a leaf once per level.
+-- A dump has no failure side: both cases are text.
+-- lint-disable-next-line rule-clone-type
+data Tree = Word String | Group (List Tree)
+
+render : Tree -> String
+render t = stringConcat (pieces t [])
+
+-- The text of [t] in pieces, ahead of [acc].
+pieces : Tree -> List String -> List String
+pieces (Word w) acc = w :: acc
+pieces (Group ts) acc = "(" :: spaced ts (")" :: acc)
+
+spaced : List Tree -> List String -> List String
+spaced [] acc = acc
+spaced [t] acc = pieces t acc
+spaced (t :: ts) acc = pieces t (" " :: spaced ts acc)
+
+tagged : String -> List Tree -> Tree
+tagged tag parts = Group (Word tag :: parts)
+
+quoted : String -> Tree
+quoted s = Word (escStr s)
+
+flag : Bool -> Tree
+flag b = Word (boolStr b)
+
+litTree : Lit -> Tree
+litTree (LInt n) = tagged "LInt" [Word (intToString n)]
+litTree (LFloat f) = tagged "LFloat" [Word (floatToString f)]
+litTree (LString s) = tagged "LString" [quoted s]
+litTree (LChar s) = tagged "LChar" [quoted s]
+litTree (LByte n) = tagged "LByte" [Word (intToString n)]
+litTree (LBool b) = tagged "LBool" [flag b]
+litTree LUnit = Word "LUnit"
+litTree (LU64 hi lo) =
+  tagged "LU64" [Word (intToString hi), Word (intToString lo)]
+litTree (LI64 hi lo) =
+  tagged "LI64" [Word (intToString hi), Word (intToString lo)]
+
+patTree : Pat -> Tree
+patTree (PVar x _ _) = tagged "PVar" [quoted x]
+patTree PWild = Word "PWild"
+patTree (PLit l) = tagged "PLit" [litTree l]
+patTree (PCon c _ ps) = tagged "PCon" (quoted c :: map patTree ps)
+patTree (PCons a b) = tagged "PCons" [patTree a, patTree b]
+patTree (PTuple ps) = tagged "PTuple" (map patTree ps)
+patTree (PList ps) = tagged "PList" (map patTree ps)
+patTree (PAs x _ _ q) = tagged "PAs" [quoted x, patTree q]
+patTree (PLoc _ q) = patTree q
+patTree (PAnn q t) = tagged "PAnn" [patTree q, tyTree t]
+patTree (POr ps) = tagged "POr" (map patTree ps)
+patTree (PRng lo hi incl) = tagged "PRng" [litTree lo, litTree hi, flag incl]
+patTree (PRec name _ fields rest) =
+  tagged "PRec" [quoted name, Group (map recPatFieldTree fields), flag rest]
+
+recPatFieldTree : RecPatField -> Tree
+recPatFieldTree (RecPatField f _ _ (Some p)) = tagged "rf" [quoted f, patTree p]
+recPatFieldTree (RecPatField f _ _ None) = tagged "rf" [quoted f, Word "None"]
+
+tyTree : Ty -> Tree
+tyTree (TyCon { tyConName = c }) = tagged "TyCon" [quoted c]
+tyTree (TyVar v) = tagged "TyVar" [quoted v]
+tyTree (TyApp a b) = tagged "TyApp" [tyTree a, tyTree b]
+tyTree (TyFun a b) = tagged "TyFun" [tyTree a, tyTree b]
+tyTree (TyTuple ts) = tagged "TyTuple" (map tyTree ts)
+tyTree (TyEffect labels tail t) =
+  tagged "TyEffect" [Group (map effAtomTree labels), tailTree tail, tyTree t]
+tyTree (TyRow labels tail _) =
+  tagged "TyRow" [Group (map effAtomTree labels), tailTree tail]
+tyTree (TyAuth ps _) = tagged "TyAuth" (map effParamTree ps)
+tyTree (TyConstrained cs t) =
+  tagged "TyConstrained" [Group (map constraintTree cs), tyTree t]
+tyTree (TyNamed n t None) = tagged "TyNamed" [quoted n, tyTree t]
+tyTree (TyNamed n t (Some d)) = tagged "TyNamed" [
+  quoted n,
+  tyTree t,
+  quoted (d.eatLabel ++ patternMark d.eatPattern),
+]
+tyTree (TyQual t ps _) = tagged "TyQual" (tyTree t :: map qualTermTree ps)
+
+constraintTree : Constraint -> Tree
+constraintTree (Constraint { constraintHead = iface, constraintArgs = args }) =
+  tagged "cstr" (quoted iface :: map tyTree args)
+
+-- A row's tail variables (#821): a join carries several.  Nought and one
+-- render as the `None`/`Some` spellings, so only a genuine join moves
+-- a golden.
+tailTree : List String -> Tree
+tailTree [] = Word "None"
+tailTree [n] = tagged "Some" [quoted n]
+tailTree ns = tagged "Join" (map quoted ns)
+
+optStrTree : Option String -> Tree
+optStrTree (Some s) = tagged "Some" [quoted s]
+optStrTree None = Word "None"
+
+-- a row atom: a bare label, or `(atom Net <param>)` when parameterized.  The
+-- declaration identity is not rendered, like every other origin carrier.
+effAtomTree : EffAtomTy -> Tree
+effAtomTree a = match a.eatParam
+  EPTop => quoted a.eatLabel
+  p => tagged "atom" [quoted a.eatLabel, effParamTree p]
+
+-- A qualifier's names keep the bare spelling they always had, so a literal
+-- term is tagged to stay distinct from one.
+qualTermTree : EffParamTy -> Tree
+qualTermTree (EPName n) = quoted n
+qualTermTree (EPLit s) = tagged "lit" [quoted s]
+qualTermTree (EPIn l _ s) = tagged "in" [quoted l, quoted s]
+qualTermTree p = effParamTree p
+
+effParamTree : EffParamTy -> Tree
+effParamTree EPTop = Word "None"
+effParamTree (EPLit s) = quoted s
+effParamTree (EPName n) = tagged "name" [quoted n]
+effParamTree (EPSet xs) = tagged "set" (map quoted xs)
+effParamTree (EPProduct axes) =
+  tagged "product" (map (ax => tagged (fst ax) [effParamTree (snd ax)]) axes)
+effParamTree (EPIn l _ s) = tagged "in" [quoted l, quoted s]
+
+guardTree : Guard -> Tree
+guardTree (GBool e) = tagged "GBool" [exprTree e]
+guardTree (GBind p e) = tagged "GBind" [patTree p, exprTree e]
+
+armTree : Arm -> Tree
+armTree (Arm p gs body) =
+  tagged "arm" [patTree p, Group (map guardTree gs), exprTree body]
+
+exprTree : Expr -> Tree
 -- ELoc is TRANSPARENT in the structural dump: it strips the location wrapper
 -- before dumping, so the dump reflects the expression's shape, not its
 -- source positions.
-exprSexp (ELoc _ e) = exprSexp e
-exprSexp (EDoOrigin _ e) = exprSexp e
-exprSexp (ELit l) = node "ELit" [litSexp l]
+exprTree (ELoc _ e) = exprTree e
+exprTree (EDoOrigin _ e) = exprTree e
+exprTree (ELit l) = tagged "ELit" [litTree l]
 -- PLAN.md #11: render an `ENumLit` exactly as `(ELit (LInt n))` so the compiler
 -- sexp/astdump stays byte-identical to the OCaml side (whose astdump does the
 -- same) and the parse-fixture / OCaml↔compiler sexp diff gates keep passing.
-exprSexp (ENumLit n _ _) = node "ELit" [node "LInt" [intToString n]]
-exprSexp (EWideLit hi lo _ _) = node "ELit" [litSexp (LU64 hi lo)]
-exprSexp (EVar x) = node "EVar" [escStr x]
+exprTree (ENumLit n _ _) = tagged "ELit" [tagged "LInt" [Word (intToString n)]]
+exprTree (EWideLit hi lo _ _) = tagged "ELit" [litTree (LU64 hi lo)]
+exprTree (EVar x) = tagged "EVar" [quoted x]
 -- #837: ERef renders as a bare EVar so every sexp/snapshot dump stays byte-identical.
-exprSexp (ERef x _) = node "EVar" [escStr x]
+exprTree (ERef x _) = tagged "EVar" [quoted x]
 -- EVarAt/EMethodAt are elaborated nodes introduced by annotate/typecheck
 -- (post-resolve); programToSexp only ever serializes pre-annotate (desugared)
 -- ASTs, so these arms are unreachable.
-exprSexp (EVarAt _ _) =
+exprTree (EVarAt _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EVarAt is introduced by annotateProgram"
-exprSexp (EMethodAt _ _ _) =
+exprTree (EMethodAt _ _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EMethodAt is introduced by typecheck elaboration"
-exprSexp (EDictAt _ _ _) =
+exprTree (EDictAt _ _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EDictAt is introduced by typecheck elaboration"
-exprSexp (EApp f x) = node "EApp" [exprSexp f, exprSexp x]
-exprSexp (ELam ps b) = node "ELam" [slist (map patSexp ps), exprSexp b]
+exprTree (EApp f x) = tagged "EApp" [exprTree f, exprTree x]
+exprTree (ELam ps b) = tagged "ELam" [Group (map patTree ps), exprTree b]
 -- The leading "false" is the slot the retired `let mut` flag printed in; the
 -- site that replaced it is not rendered.
-exprSexp (ELet _ _isf p e1 e2) =
-  node "ELet" [boolStr False, patSexp p, exprSexp e1, exprSexp e2]
-exprSexp (EMatch s arms) = node "EMatch" (exprSexp s :: map armSexp arms)
-exprSexp (EIf c t el) = node "EIf" [exprSexp c, exprSexp t, exprSexp el]
-exprSexp (EBinOp op a b _) = node "EBinOp" [escStr op, exprSexp a, exprSexp b]
-exprSexp (EUnOp op a _) = node "EUnOp" [escStr op, exprSexp a]
-exprSexp (EInfix op a b) = node "EInfix" [escStr op, exprSexp a, exprSexp b]
-exprSexp (EFieldAccess e f _) = node "EFieldAccess" [exprSexp e, escStr f]
-exprSexp (ETuple es) = node "ETuple" (map exprSexp es)
-exprSexp (EListLit es) = node "EListLit" (map exprSexp es)
-exprSexp (EArrayLit es) = node "EArrayLit" (map exprSexp es)
-exprSexp (ERangeList lo hi incl) =
-  node "ERangeList" [exprSexp lo, exprSexp hi, boolStr incl]
-exprSexp (ERangeArray lo hi incl) =
-  node "ERangeArray" [exprSexp lo, exprSexp hi, boolStr incl]
-exprSexp (ESlice e lo hi incl) =
-  node "ESlice" [exprSexp e, exprSexp lo, exprSexp hi, boolStr incl]
-exprSexp (ELetGroup binds body) =
-  node "ELetGroup" [slist (map letBindSexp binds), exprSexp body]
-exprSexp (ESection s) = node "ESection" [sectionSexp s]
-exprSexp (EIndex a i) = node "EIndex" [exprSexp a, exprSexp i]
-exprSexp (EAnnot e t) = node "EAnnot" [exprSexp e, tySexp t]
-exprSexp (EHeadAnnot e t) = node "EHeadAnnot" [exprSexp e, tySexp t]
-exprSexp (EBlock stmts) = node "EBlock" (map doStmtSexp stmts)
-exprSexp (EDo d stmts) = node (deferNodeName d) (map doStmtSexp stmts)
-exprSexp (EStringInterp parts) = node "EStringInterp" (map interpPartSexp parts)
-exprSexp (EGuards arms) = node "EGuards" (map guardArmSexp arms)
-exprSexp (ERecordCreate n _ fs) =
-  node "ERecordCreate" [escStr n, slist (map fieldAssignSexp fs)]
-exprSexp (ERecordUpdate e fs _) =
-  node "ERecordUpdate" [exprSexp e, slist (map fieldAssignSexp fs)]
-exprSexp (EVariantUpdate c _ e fs) =
-  node "EVariantUpdate" [escStr c, exprSexp e, slist (map fieldAssignSexp fs)]
-exprSexp (EMapLit n kvs) = node "EMapLit" [escStr n, slist (map kvSexp kvs)]
-exprSexp (ESetLit n es) = node "ESetLit" [escStr n, slist (map exprSexp es)]
-exprSexp (EAsPat x e) = node "EAsPat" [escStr x, exprSexp e]
-exprSexp (EOrPat es) = node "EOrPat" [slist (map exprSexp es)]
-exprSexp (EMethodRef name) = node "EMethodRef" [escStr name]
-exprSexp (EDictApp name) = node "EDictApp" [escStr name]
+exprTree (ELet _ _isf p e1 e2) =
+  tagged "ELet" [flag False, patTree p, exprTree e1, exprTree e2]
+exprTree (EMatch s arms) = tagged "EMatch" (exprTree s :: map armTree arms)
+exprTree (EIf c t el) = tagged "EIf" [exprTree c, exprTree t, exprTree el]
+exprTree (EBinOp op a b _) = tagged "EBinOp" [quoted op, exprTree a, exprTree b]
+exprTree (EUnOp op a _) = tagged "EUnOp" [quoted op, exprTree a]
+exprTree (EInfix op a b) = tagged "EInfix" [quoted op, exprTree a, exprTree b]
+exprTree (EFieldAccess e f _) = tagged "EFieldAccess" [exprTree e, quoted f]
+exprTree (ETuple es) = tagged "ETuple" (map exprTree es)
+exprTree (EListLit es) = tagged "EListLit" (map exprTree es)
+exprTree (EArrayLit es) = tagged "EArrayLit" (map exprTree es)
+exprTree (ERangeList lo hi incl) =
+  tagged "ERangeList" [exprTree lo, exprTree hi, flag incl]
+exprTree (ERangeArray lo hi incl) =
+  tagged "ERangeArray" [exprTree lo, exprTree hi, flag incl]
+exprTree (ESlice e lo hi incl) =
+  tagged "ESlice" [exprTree e, exprTree lo, exprTree hi, flag incl]
+exprTree (ELetGroup binds body) =
+  tagged "ELetGroup" [Group (map letBindTree binds), exprTree body]
+exprTree (ESection s) = tagged "ESection" [sectionTree s]
+exprTree (EIndex a i) = tagged "EIndex" [exprTree a, exprTree i]
+exprTree (EAnnot e t) = tagged "EAnnot" [exprTree e, tyTree t]
+exprTree (EHeadAnnot e t) = tagged "EHeadAnnot" [exprTree e, tyTree t]
+exprTree (EBlock stmts) = tagged "EBlock" (map doStmtTree stmts)
+exprTree (EDo d stmts) = tagged (deferNodeName d) (map doStmtTree stmts)
+exprTree (EStringInterp parts) =
+  tagged "EStringInterp" (map interpPartTree parts)
+exprTree (EGuards arms) = tagged "EGuards" (map guardArmTree arms)
+exprTree (ERecordCreate n _ fs) =
+  tagged "ERecordCreate" [quoted n, Group (map fieldAssignTree fs)]
+exprTree (ERecordUpdate e fs _) =
+  tagged "ERecordUpdate" [exprTree e, Group (map fieldAssignTree fs)]
+exprTree (EVariantUpdate c _ e fs) =
+  tagged "EVariantUpdate" [quoted c, exprTree e, Group (map fieldAssignTree fs)]
+exprTree (EMapLit n kvs) = tagged "EMapLit" [quoted n, Group (map kvTree kvs)]
+exprTree (ESetLit n es) = tagged "ESetLit" [quoted n, Group (map exprTree es)]
+exprTree (EAsPat x e) = tagged "EAsPat" [quoted x, exprTree e]
+exprTree (EOrPat es) = tagged "EOrPat" [Group (map exprTree es)]
+exprTree (EMethodRef name) = tagged "EMethodRef" [quoted name]
+exprTree (EDictApp name) = tagged "EDictApp" [quoted name]
 
-sectionSexp : Section -> String
-sectionSexp (SecBare op _) = node "SecBare" [escStr op]
-sectionSexp (SecRight op e _) = node "SecRight" [escStr op, exprSexp e]
-sectionSexp (SecLeft e op _) = node "SecLeft" [exprSexp e, escStr op]
+sectionTree : Section -> Tree
+sectionTree (SecBare op _) = tagged "SecBare" [quoted op]
+sectionTree (SecRight op e _) = tagged "SecRight" [quoted op, exprTree e]
+sectionTree (SecLeft e op _) = tagged "SecLeft" [exprTree e, quoted op]
 
-interpPartSexp : InterpPart -> String
-interpPartSexp (InterpStr s) = node "InterpStr" [escStr s]
-interpPartSexp (InterpExpr e) = node "InterpExpr" [exprSexp e]
+interpPartTree : InterpPart -> Tree
+interpPartTree (InterpStr s) = tagged "InterpStr" [quoted s]
+interpPartTree (InterpExpr e) = tagged "InterpExpr" [exprTree e]
 
-guardArmSexp : GuardArm -> String
-guardArmSexp (GuardArm gs body) =
-  node "garm" [slist (map guardSexp gs), exprSexp body]
+guardArmTree : GuardArm -> Tree
+guardArmTree (GuardArm gs body) =
+  tagged "garm" [Group (map guardTree gs), exprTree body]
 
-fieldAssignSexp : FieldAssign -> String
-fieldAssignSexp (FieldAssign n e) = node "fa" [escStr n, exprSexp e]
+fieldAssignTree : FieldAssign -> Tree
+fieldAssignTree (FieldAssign n e) = tagged "fa" [quoted n, exprTree e]
 
-kvSexp : (Expr, Expr) -> String
-kvSexp (k, v) = node "kv" [exprSexp k, exprSexp v]
+kvTree : (Expr, Expr) -> Tree
+kvTree (k, v) = tagged "kv" [exprTree k, exprTree v]
 
-letBindSexp : LetBind -> String
-letBindSexp (LetBind name clauses _ _) =
-  node "lgb" (escStr name :: map funClauseSexp clauses)
+letBindTree : LetBind -> Tree
+letBindTree (LetBind name clauses _ _) =
+  tagged "lgb" (quoted name :: map funClauseTree clauses)
 
-funClauseSexp : FunClause -> String
-funClauseSexp (FunClause pats body) =
-  node "clause" [slist (map patSexp pats), exprSexp body]
+funClauseTree : FunClause -> Tree
+funClauseTree (FunClause pats body) =
+  tagged "clause" [Group (map patTree pats), exprTree body]
 
-doStmtSexp : DoStmt -> String
-doStmtSexp (DoExpr e) = node "DoExpr" [exprSexp e]
-doStmtSexp (DoBind p e) = node "DoBind" [patSexp p, exprSexp e]
-doStmtSexp (DoLet m r p e _) =
-  node "DoLet" [boolStr m, boolStr r, patSexp p, exprSexp e]
-doStmtSexp (DoAssign x e) = node "DoAssign" [escStr x, exprSexp e]
+doStmtTree : DoStmt -> Tree
+doStmtTree (DoExpr e) = tagged "DoExpr" [exprTree e]
+doStmtTree (DoBind p e) = tagged "DoBind" [patTree p, exprTree e]
+doStmtTree (DoLet m r p e _) =
+  tagged "DoLet" [flag m, flag r, patTree p, exprTree e]
+doStmtTree (DoAssign x e) = tagged "DoAssign" [quoted x, exprTree e]
 
-visSexp : DataVis -> String
-visSexp VisPrivate = "Private"
-visSexp VisAbstract = "Abstract"
-visSexp VisPublic = "Public"
+visTree : DataVis -> Tree
+visTree VisPrivate = Word "Private"
+visTree VisAbstract = Word "Abstract"
+visTree VisPublic = Word "Public"
 
-fieldSexp : Field -> String
-fieldSexp (Field n t) = node "field" [escStr n, tySexp t]
+fieldTree : Field -> Tree
+fieldTree (Field n t) = tagged "field" [quoted n, tyTree t]
 
-payloadSexp : ConPayload -> String
-payloadSexp (ConPos tys) = node "ConPos" (map tySexp tys)
-payloadSexp (ConNamed fs _) = node "ConNamed" (map fieldSexp fs)
+payloadTree : ConPayload -> Tree
+payloadTree (ConPos tys) = tagged "ConPos" (map tyTree tys)
+payloadTree (ConNamed fs _) = tagged "ConNamed" (map fieldTree fs)
 
-variantSexp : Variant -> String
-variantSexp (Variant n pl) = node "variant" [escStr n, payloadSexp pl]
+variantTree : Variant -> Tree
+variantTree (Variant n pl) = tagged "variant" [quoted n, payloadTree pl]
 
--- A `bind` clause list renders as one trailing group, and only when non-empty,
+-- A `bind` clause list renders as one trailing Group, and only when non-empty,
 -- so a declaration without clauses keeps its pre-clause rendering.
-externBindParts : List ExternBind -> List String
+externBindParts : List ExternBind -> List Tree
 externBindParts [] = []
 externBindParts bs =
-  [slist (map (b => node "bind" [escStr b.ebHost, escStr b.ebSymbol]) bs)]
+  [Group (map (b => tagged "bind" [quoted b.ebHost, quoted b.ebSymbol]) bs)]
 
-declSexp : Decl -> String
-declSexp (DTypeSig p n t _) = node "DTypeSig" [boolStr p, escStr n, tySexp t]
-declSexp (DExtern d) =
-  node
+declTree : Decl -> Tree
+declTree (DTypeSig p n t _) = tagged "DTypeSig" [flag p, quoted n, tyTree t]
+declTree (DExtern d) =
+  tagged
     "DExtern"
-    ([boolStr d.edPub, escStr d.edName, tySexp d.edTy]
+    ([flag d.edPub, quoted d.edName, tyTree d.edTy]
       ++ externBindParts d.edBinds)
-declSexp (DFunDef p n ps b _ _) =
-  node "DFunDef" [boolStr p, escStr n, slist (map patSexp ps), exprSexp b]
-declSexp (DData { dataVis = vis, dataName = n, dataParams = ps, dataExtern = True }) =
-  node "DExternData" [visSexp vis, escStr n, slist (map escStr ps)]
-declSexp (DData { dataVis = vis, dataName = n, dataParams = ps, dataCtors = vs, dataDerives = ds }) = node
+declTree (DFunDef p n ps b _ _) =
+  tagged "DFunDef" [flag p, quoted n, Group (map patTree ps), exprTree b]
+declTree (DData { dataVis = vis, dataName = n, dataParams = ps, dataExtern = True }) =
+  tagged "DExternData" [visTree vis, quoted n, Group (map quoted ps)]
+declTree (DData { dataVis = vis, dataName = n, dataParams = ps, dataCtors = vs, dataDerives = ds }) = tagged
   "DData"
   [
-    visSexp vis,
-    escStr n,
-    slist (map escStr ps),
-    slist (map variantSexp vs),
-    slist (map (d => escStr (deriveRefName d)) ds),
+    visTree vis,
+    quoted n,
+    Group (map quoted ps),
+    Group (map variantTree vs),
+    Group (map (d => quoted (deriveRefName d)) ds),
   ]
-declSexp (DUse pub path _) = node "DUse" [boolStr pub, usePathSexp path]
-declSexp (DEffect pub n dom axes _ _) = node "DEffect" [
-  boolStr pub,
-  escStr n,
-  optStrSexp dom,
-  slist (map axisSexp axes),
+declTree (DUse pub path _) = tagged "DUse" [flag pub, usePathTree path]
+declTree (DEffect pub n dom axes _ _) = tagged "DEffect" [
+  flag pub,
+  quoted n,
+  optStrTree dom,
+  Group (map axisTree axes),
 ]
-declSexp (DProp pub name params _ body) = node "DProp" [
-  boolStr pub,
-  escStr name,
-  slist (map propParamSexp params),
-  exprSexp body,
+declTree (DProp pub name params _ body) = tagged "DProp" [
+  flag pub,
+  quoted name,
+  Group (map propParamTree params),
+  exprTree body,
 ]
-declSexp (DTest pub name _ body) =
-  node "DTest" [boolStr pub, escStr name, exprSexp body]
+declTree (DTest pub name _ body) =
+  tagged "DTest" [flag pub, quoted name, exprTree body]
 -- #1110: `tyAliasOrigin` is STRIPPED, exactly as `TyCon`'s origin and `ELoc` are.
 -- That is what keeps the dump byte-identical across the carrier PRs.
-declSexp (DTypeAlias { tyAliasPub = p, tyAliasName = n, tyAliasParams = ps, tyAliasRhs = t }) =
-  node "DTypeAlias" [boolStr p, escStr n, slist (map escStr ps), tySexp t]
-declSexp (DNewtype { newtypePub = p, newtypeName = n, newtypeParams = ps, newtypeCtor = con, newtypeFieldTy = fty, newtypeDerives = ds }) = node
+declTree (DTypeAlias { tyAliasPub = p, tyAliasName = n, tyAliasParams = ps, tyAliasRhs = t }) =
+  tagged "DTypeAlias" [flag p, quoted n, Group (map quoted ps), tyTree t]
+declTree (DNewtype { newtypePub = p, newtypeName = n, newtypeParams = ps, newtypeCtor = con, newtypeFieldTy = fty, newtypeDerives = ds }) = tagged
   "DNewtype"
   [
-    boolStr p,
-    escStr n,
-    slist (map escStr ps),
-    escStr con,
-    tySexp fty,
-    slist (map (d => escStr (deriveRefName d)) ds),
+    flag p,
+    quoted n,
+    Group (map quoted ps),
+    quoted con,
+    tyTree fty,
+    Group (map (d => quoted (deriveRefName d)) ds),
   ]
-declSexp (DLetGroup p binds) =
-  node "DLetGroup" [boolStr p, slist (map letBindSexp binds)]
-declSexp (DAttrib attrs d) =
-  node "DAttrib" [slist (map attrSexp attrs), declSexp d]
+declTree (DLetGroup p binds) =
+  tagged "DLetGroup" [flag p, Group (map letBindTree binds)]
+declTree (DAttrib attrs d) =
+  tagged "DAttrib" [Group (map attrTree attrs), declTree d]
 
-declSexp (DInterface { pub, def, name, typarams, supers, methods }) = node
+declTree (DInterface { pub, def, name, typarams, supers, methods }) = tagged
   "DInterface"
   [
-    boolStr pub,
-    boolStr def,
-    escStr name,
-    slist (map escStr typarams),
-    slist (map superSexp supers),
-    slist (map ifaceMethodSexp methods),
+    flag pub,
+    flag def,
+    quoted name,
+    Group (map quoted typarams),
+    Group (map superTree supers),
+    Group (map ifaceMethodTree methods),
   ]
-declSexp (DImpl { pub, iface, tys, reqs, methods }) = node "DImpl" [
-  boolStr pub,
-  escStr iface,
-  slist (map tySexp tys),
-  slist (map requireSexp reqs),
-  slist (map implMethodSexp methods),
+declTree (DImpl { pub, iface, tys, reqs, methods }) = tagged "DImpl" [
+  flag pub,
+  quoted iface,
+  Group (map tyTree tys),
+  Group (map requireTree reqs),
+  Group (map implMethodTree methods),
 ]
 
-attrSexp : Attr -> String
-attrSexp (AttrDeprecated (Some s)) = node "AttrDeprecated" [escStr s]
-attrSexp (AttrDeprecated None) = "AttrDeprecated"
-attrSexp AttrInline = "AttrInline"
-attrSexp AttrMustUse = "AttrMustUse"
-attrSexp AttrNoInline = "AttrNoInline"
+attrTree : Attr -> Tree
+attrTree (AttrDeprecated (Some s)) = tagged "AttrDeprecated" [quoted s]
+attrTree (AttrDeprecated None) = Word "AttrDeprecated"
+attrTree AttrInline = Word "AttrInline"
+attrTree AttrMustUse = Word "AttrMustUse"
+attrTree AttrNoInline = Word "AttrNoInline"
 
-propParamSexp : PropParam -> String
-propParamSexp (PropParam n _ _ t) = node "pp" [escStr n, tySexp t]
+propParamTree : PropParam -> Tree
+propParamTree (PropParam n _ _ t) = tagged "pp" [quoted n, tyTree t]
 
-methodDefaultSexp : Option MethodDefault -> String
-methodDefaultSexp None = "None"
-methodDefaultSexp (Some (MethodDefault clauses)) =
-  node "mdef" (flatMap defaultClauseParts clauses)
+methodDefaultTree : Option MethodDefault -> Tree
+methodDefaultTree None = Word "None"
+methodDefaultTree (Some (MethodDefault clauses)) =
+  tagged "mdef" (flatMap defaultClauseParts clauses)
 
-defaultClauseParts : FunClause -> List String
+defaultClauseParts : FunClause -> List Tree
 defaultClauseParts (FunClause pats body) =
-  [slist (map patSexp pats), exprSexp body]
+  [Group (map patTree pats), exprTree body]
 
-ifaceMethodSexp : IfaceMethod -> String
-ifaceMethodSexp (IfaceMethod name ty def _) =
-  node "imethod" [escStr name, tySexp ty, methodDefaultSexp def]
+ifaceMethodTree : IfaceMethod -> Tree
+ifaceMethodTree (IfaceMethod name ty def _) =
+  tagged "imethod" [quoted name, tyTree ty, methodDefaultTree def]
 
-superSexp : Super -> String
-superSexp (Super { superHead = iface, superParams = params }) =
-  node "super" [escStr iface, slist (map escStr params)]
+superTree : Super -> Tree
+superTree (Super { superHead = iface, superParams = params }) =
+  tagged "super" [quoted iface, Group (map quoted params)]
 
-requireSexp : Require -> String
-requireSexp (Require { requireHead = iface, requireArgs = tys }) =
-  node "req" [escStr iface, slist (map tySexp tys)]
+requireTree : Require -> Tree
+requireTree (Require { requireHead = iface, requireArgs = tys }) =
+  tagged "req" [quoted iface, Group (map tyTree tys)]
 
-implMethodSexp : ImplMethod -> String
-implMethodSexp (ImplMethod name pats body) =
-  node "im" [escStr name, slist (map patSexp pats), exprSexp body]
+implMethodTree : ImplMethod -> Tree
+implMethodTree (ImplMethod name pats body) =
+  tagged "im" [quoted name, Group (map patTree pats), exprTree body]
 
--- loc-free by design (mirrors tySexp/declSexp) — keeps .mark/.desugar goldens
+-- loc-free by design (mirrors tyTree/declTree) — keeps .mark/.desugar goldens
 -- byte-identical since imports erase before codegen.
-useMemberSexp : UseMember -> String
+useMemberTree : UseMember -> Tree
 -- An un-aliased member keeps its historical 2-field shape, so every existing golden is
 -- byte-identical; only `a as b` adds the third field.
-useMemberSexp (UseMember n withAll _ alias) = match alias
-  Some a => node "mem" [escStr n, boolStr withAll, escStr a]
-  None => node "mem" [escStr n, boolStr withAll]
+useMemberTree (UseMember n withAll _ alias) = match alias
+  Some a => tagged "mem" [quoted n, flag withAll, quoted a]
+  None => tagged "mem" [quoted n, flag withAll]
 
-usePathSexp : UsePath -> String
-usePathSexp (UseName ids) = node "UseName" [slist (map escStr ids)]
-usePathSexp (UseGroup ids ms) =
-  node "UseGroup" [slist (map escStr ids), slist (map useMemberSexp ms)]
-usePathSexp (UseWild ids) = node "UseWild" [slist (map escStr ids)]
-usePathSexp (UseAlias ids a) =
-  node "UseAlias" [slist (map escStr ids), escStr a]
+usePathTree : UsePath -> Tree
+usePathTree (UseName ids) = tagged "UseName" [Group (map quoted ids)]
+usePathTree (UseGroup ids ms) =
+  tagged "UseGroup" [Group (map quoted ids), Group (map useMemberTree ms)]
+usePathTree (UseWild ids) = tagged "UseWild" [Group (map quoted ids)]
+usePathTree (UseAlias ids a) =
+  tagged "UseAlias" [Group (map quoted ids), quoted a]
 
 export
 programToSexp : List Decl -> String
-programToSexp prog = joinNl (map declSexp prog)
+programToSexp prog = joinNl (map (d => render (declTree d)) prog)
 
 -- a `defer` block is a distinct surface construct from `do` (#824), so it gets
 -- its own S-expression head rather than an extra flag field.
@@ -425,5 +464,5 @@ deferNodeName : Bool -> String
 deferNodeName True = "EDefer"
 deferNodeName False = "EDo"
 
-axisSexp : (String, String) -> String
-axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
+axisTree : (String, String) -> Tree
+axisTree (name, dom) = tagged "axis" [quoted name, quoted dom]

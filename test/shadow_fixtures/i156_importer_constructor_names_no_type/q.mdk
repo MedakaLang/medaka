@@ -1,0 +1,15 @@
+public export data T = B Int
+
+export interface I a where
+  heft : a -> Int
+
+export effect E
+
+public export data U =
+  | T Int
+  | I Int
+  | E Int
+
+export
+runQ : (Int -> <E> Int) -> Int -> <E> Int
+runQ f x = f x

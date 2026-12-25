@@ -105,6 +105,7 @@ public export data DiagCode =
   | RDuplicateDef
   | RDuplicateIfaceMethod
   | RDuplicateMethodValue
+  | RDuplicateReexport
   | RDuplicateSignature
   | REffectLabelNoMembers
   | RExternWithBody
@@ -140,7 +141,6 @@ public export data DiagCode =
   | RUnknownType
   | TAbstractField
   | TAliasArity
-  | TAmbiguousAliasMethod
   | TAmbiguousField
   | TAmbiguousInstance
   | TAmbiguousMethod
@@ -325,6 +325,7 @@ codeText RDuplicateBinding = "R-DUPLICATE-BINDING"
 codeText RDuplicateDef = "R-DUPLICATE-DEF"
 codeText RDuplicateIfaceMethod = "R-DUPLICATE-IFACE-METHOD"
 codeText RDuplicateMethodValue = "R-DUPLICATE-METHOD-VALUE"
+codeText RDuplicateReexport = "R-DUPLICATE-REEXPORT"
 codeText RDuplicateSignature = "R-DUPLICATE-SIGNATURE"
 codeText REffectLabelNoMembers = "R-EFFECT-LABEL-NO-MEMBERS"
 codeText RExternWithBody = "R-EXTERN-WITH-BODY"
@@ -360,7 +361,6 @@ codeText RUnknownModule = "R-UNKNOWN-MODULE"
 codeText RUnknownType = "R-UNKNOWN-TYPE"
 codeText TAbstractField = "T-ABSTRACT-FIELD"
 codeText TAliasArity = "T-ALIAS-ARITY"
-codeText TAmbiguousAliasMethod = "T-AMBIGUOUS-ALIAS-METHOD"
 codeText TAmbiguousField = "T-AMBIGUOUS-FIELD"
 codeText TAmbiguousInstance = "T-AMBIGUOUS-INSTANCE"
 codeText TAmbiguousMethod = "T-AMBIGUOUS-METHOD"
@@ -509,22 +509,22 @@ allDiagCodes = [
   RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
   RCannotDerive, RClauseArity, RDupBinder, RDupBinding, RDuplicateBinding,
   RDuplicateDef, RDuplicateIfaceMethod, RDuplicateMethodValue,
-  RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
-  RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
-  RImportOwnName, RInternalExtern, RMethodNotInInterface,
+  RDuplicateReexport, RDuplicateSignature, REffectLabelNoMembers,
+  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
+  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
   RMisplacedAuthorityBinder, RMisplacedContext, RModuleLoad,
   RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet, ROrPatternBinders,
   ROrPatternMisplaced, ROrphanSignature, RDefaultWithoutSignature,
   RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
   RUnbound, RUnboundAuthority, RUnboundTypeVar, RUnknownCtor, RUnknownEffect,
   RUnknownField, RUnknownInterface, RUnknownModule, RUnknownType,
-  TAbstractField, TAliasArity, TAmbiguousAliasMethod, TAmbiguousField,
-  TAmbiguousInstance, TAmbiguousMethod, TAmbiguousReexport, TAuthority,
-  TAuthorityBinder, TAuthorityDomain, TAuthorityEscape,
-  TAuthorityExistentialScope, TAuthorityIndexMismatch, TAuthorityKind,
-  TAuthorityPattern, TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo,
-  TConflictingImpl, TCyclicSuperinterface, TCyclicValue, TDiscardedValue,
-  TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
+  TAbstractField, TAliasArity, TAmbiguousField, TAmbiguousInstance,
+  TAmbiguousMethod, TAmbiguousReexport, TAuthority, TAuthorityBinder,
+  TAuthorityDomain, TAuthorityEscape, TAuthorityExistentialScope,
+  TAuthorityIndexMismatch, TAuthorityKind, TAuthorityPattern,
+  TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo, TConflictingImpl,
+  TCyclicSuperinterface, TCyclicValue, TDiscardedValue, TDoNotMonad,
+  TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
   TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
   TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
   TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost,

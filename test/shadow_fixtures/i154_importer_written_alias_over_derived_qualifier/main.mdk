@@ -1,0 +1,6 @@
+import thing.{only}
+import panic as Thing
+
+main =
+  println (Thing.size 0)
+  println (only 0)

@@ -59,11 +59,14 @@ import frontend.visibility.{
   boundIn,
   directUnder,
   expandMemberNames,
+  importPathOf,
   nsCtors,
   nsEffects,
   nsInterfaces,
   nsTypes,
   pathBoundNames,
+  plainSpellings,
+  pubUsesLocated,
   singleImportName,
   useBaseName,
   useModId,
@@ -132,11 +135,6 @@ importedSurfaces lookup d = match importPathOf d
     Some exp => [ImportedSurface d exp]
     None => []
   None => []
-
-importPathOf : Decl -> Option UsePath
-importPathOf (DUse _ path _) = Some path
-importPathOf (DAttrib _ d) = importPathOf d
-importPathOf _ = None
 
 -- A name bound twice where the ladder allows only one: an explicit import of a
 -- name the module declares in the same namespace (rungs own and explicit, at the
@@ -721,7 +719,7 @@ importRung _ _ = RungExplicit
 labelRung : SpaceImport -> String -> NameRung
 labelRung imp label = match imp.siPath
   UseGroup _ _ | UseName _ =>
-    namedRung (contains label (map (sp => sp.spName) imp.siSpellings))
+    namedRung (contains label (plainSpellings imp.siSpellings))
   _ => RungWild
 
 namedRung : Bool -> NameRung
@@ -964,6 +962,70 @@ memberSpellings (UseName ns) useLoc _ = match singleImportName ns
   ]
   None => []
 memberSpellings _ _ _ = []
+
+-- A name two `export import` members carry for two declarations, at the later
+-- member, with the module each reads it from.
+public export data ReexportClash = ReexportClash {
+  rcName : String,
+  rcLoc : Loc,
+  rcFirst : String,
+  rcSecond : String,
+}
+
+-- The clashes among the names [prog]'s `export import`s write, each namespace by
+-- itself (docs/spec/SHADOW-SEMANTICS.md, L10(a)), against the exported surfaces
+-- [lookup] gives.  A wildcard writes no name and `T(..)` none of the constructors it
+-- brings, and one declaration by two paths is one.
+export
+reexportClashes : (String -> Option ModuleExports) ->
+  List Decl ->
+  List ReexportClash
+reexportClashes lookup prog =
+  let written (path, loc) = match lookup (useModId path)
+    None => []
+    Some exp => flatMap (memberTargets exp) (memberSpellings path loc exp)
+  let (_, clashes) =
+    fold noteTarget (omEmpty, []) (flatMap written (pubUsesLocated prog))
+  dedupBy (c => c.rcName) (reverseL clashes)
+
+-- One name a re-export writes in one namespace: its key there, the member that writes
+-- it, the module it is read from and the declarations it denotes in that module.
+type MemberTarget = (String, ExpandedMember, String, List String)
+
+memberTargets : ModuleExports -> ExpandedMember -> List MemberTarget
+memberTargets exp em
+  | em.emBindsCtor = []
+  | otherwise =
+    let n = em.emOrigin
+    let declarers m = optionOr [] (omLookup n m)
+    let values =
+      map
+        (d => "\{d.vdModule} \{d.vdName}")
+        (optionOr [] (omLookup n (valueDeclsByName exp)))
+    [
+        ("value", values),
+        ("type", declarers exp.typeDeclarers),
+        ("interface", declarers exp.ifaceDeclarers),
+        ("effect", declarers exp.labelDeclarers),
+      ]
+      |> filter ((_, targets) => not (isEmpty targets))
+      |> map ((space, targets) => ("\{space} \{n}", em, exp.modId, targets))
+
+noteTarget : (OrdMap (String, List String), List ReexportClash) ->
+  MemberTarget ->
+  (OrdMap (String, List String), List ReexportClash)
+noteTarget (seen, clashes) (key, em, mid, targets) = match omLookup key seen
+  None => (omInsert key (mid, targets) seen, clashes)
+  Some (_, known) if all (t => elem t known) targets
+    && all (t => elem t targets) known => (seen, clashes)
+  Some (first, _) =>
+    let clash = ReexportClash {
+      rcName = em.emLocal,
+      rcLoc = em.emLoc,
+      rcFirst = first,
+      rcSecond = mid,
+    }
+    (seen, clash :: clashes)
 
 -- The span of the last component [n] of the dotted import spanning [useLoc]:
 -- the import ends with that one token.

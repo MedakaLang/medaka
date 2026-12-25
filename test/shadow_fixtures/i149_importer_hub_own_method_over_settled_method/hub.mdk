@@ -1,0 +1,5 @@
+export import v.*
+export interface Go2 a where
+  pick : a -> Int
+export impl Go2 Int where
+  pick x = x + 3

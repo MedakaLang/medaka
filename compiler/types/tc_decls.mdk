@@ -253,8 +253,8 @@ import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
-  ExportView(..), useModId, carriedPaths, directUnder, nsIfaceMethods, nsValues,
-  subjectOf, valueNamesUnder, viewFor
+  ExportView(..), useModId, carriedPaths, carriedRows, namesWritten,
+  directUnder, nsIfaceMethods, nsValues, subjectOf, valueNamesUnder, viewFor
 }
 import frontend.resolve.{stampGraphTyOrigins}
 import map.{Map}
@@ -923,7 +923,8 @@ aliasDfsVisit graph visitedRef onStackRef onStackSetRef cyclicOut name =
   else if omHasKey name !onStackSetRef then
     cyclicOut := dedup (takeUntilInclusiveS name !onStackRef ++ !cyclicOut)
   else
-    onStackRef := name :: !onStackRef
+    let path = !onStackRef
+    onStackRef := name :: path
     onStackSetRef := omInsert name () !onStackSetRef
     aliasDfsVisitNeighbors
       graph
@@ -932,7 +933,7 @@ aliasDfsVisit graph visitedRef onStackRef onStackSetRef cyclicOut name =
       onStackSetRef
       cyclicOut
       (optionOr [] (omLookup name graph))
-    onStackRef := filterList (/= name) !onStackRef
+    onStackRef := path
     onStackSetRef := omDelete name !onStackSetRef
     visitedRef := omInsert name () !visitedRef
 
@@ -2753,7 +2754,7 @@ settledPairs mid pairs = match filterList (p => fst p == mid) pairs
 -- (#1070's reject-at-declaration remedy is superseded).
 --
 -- identity, not module id, is the discriminator — the same rule
--- `T-AMBIGUOUS-ALIAS-METHOD` states for methods.  The rows are deduped on the whole
+-- `tc_scope.aliasMethodKeyApply` states for methods.  The rows are deduped on the whole
 -- `(definer module, name at the definer)` pair, so a DIAMOND (one definition reached
 -- through two re-export hops) collapses to one denotation and is NOT ambiguous; only
 -- genuinely distinct definitions collide.
@@ -2850,7 +2851,8 @@ moduleDefinersUnder view before mid decls =
 reexportDefiners : OrdMap (List (String, (String, String))) ->
   List UsePath ->
   List (String, (String, String))
-reexportDefiners before paths = flatMap (reexportDefinersOf before) paths
+reexportDefiners before =
+  carriedRows fst namesWritten (reexportDefinersOf before)
 
 -- What importer [importer] reads of [depId]'s export table: `graphPubDefiners`, or,
 -- when [importer] is [depId]'s test sibling, the rows of [depId]'s full view, so a

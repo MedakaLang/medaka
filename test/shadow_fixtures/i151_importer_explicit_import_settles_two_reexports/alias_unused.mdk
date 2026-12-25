@@ -1,0 +1,10 @@
+import hub as H
+import a.{f as g}
+
+local : Int -> Int
+local x =
+  let f = 5
+  f + g x
+
+main : <IO> Unit
+main = println (local 1)

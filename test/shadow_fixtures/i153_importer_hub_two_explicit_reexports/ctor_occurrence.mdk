@@ -1,0 +1,5 @@
+import hub_ctor.*
+
+main =
+  let _ = C 1
+  println 1

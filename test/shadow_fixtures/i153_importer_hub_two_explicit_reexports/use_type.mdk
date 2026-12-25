@@ -1,0 +1,3 @@
+import hub_type
+
+main = println 1

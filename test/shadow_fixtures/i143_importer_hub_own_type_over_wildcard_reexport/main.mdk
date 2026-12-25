@@ -1,0 +1,9 @@
+import hub.*
+
+weigh : T -> Int
+weigh v = fromHub v
+
+main =
+  println (weigh (T 1))
+  println (weigh (TH 1))
+  println (fromA (TA 1))

@@ -60,7 +60,8 @@ import ir.core_opt_held.{
   withHeld,
 }
 import list.{findMap, get, group, indexed, mapWithIndex, sort, zipWith}
-import map.{entries, union}
+import map.{Map, delete, empty, entries, insert, keys, union}
+import map as M
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -632,25 +633,50 @@ data Rebound = Rebound { keepsLet : Bool, continuation : CExpr }
 -- R6 and R8 at a non-recursive `let` of [x] to [rhs] before [body].  `None`
 -- when nothing changes.
 bindingRule : SimplifyFacts -> String -> CExpr -> CExpr -> Option Rebound
-bindingRule facts x (rhs@(CLam _ _)) body =
-  if readCount facts.store x body /= 1 then
+bindingRule facts x rhs body = match reboundParts facts x rhs [body]
+  Some (keeps, [Some body2]) => Some (Rebound keeps body2)
+  _ => None
+
+-- `bindingRule` before [parts], which hold every read of [x] between them: whether
+-- the `let` stays, and each part a rule changed.
+reboundParts : SimplifyFacts ->
+  String ->
+  CExpr ->
+  List CExpr ->
+  Option (Bool, List (Option CExpr))
+reboundParts facts x (rhs@(CLam _ _)) parts =
+  if readsAcross facts.store x parts /= 1 then
     None
-  else
-    let taken = match applyOnce facts.store x rhs omEmpty body
-      None => placeIfOnce facts.store x rhs body
-      applied => applied
-    map (Rebound False) taken
-bindingRule facts x rhs body = do
+  else do
+    out <- anyChanged (map (takeLambda facts.store x rhs) parts)
+    Some (False, out)
+reboundParts facts x rhs parts = do
   let st = facts.store
   (ctor, args) <- knownCtor facts.ctors rhs
   -- Only the reading of a lambda field asks whether the binding is dropped.
   let value = isValue facts.ctors rhs
-  let moved = any isLambda args && value && readCount st x body == 1
-  body2 <- throughBinding st x (Bound ctor (map (fieldRead st moved) args)) body
-  Some (Rebound (not value || mentions st [x] body2) body2)
+  let moved = any isLambda args && value && readsAcross st x parts == 1
+  let bound = Bound ctor (map (fieldRead st moved) args)
+  out <- anyChanged (map (throughBinding st x bound) parts)
+  let after = zipWith (part part2 => optionOr part part2) parts out
+  Some (not value || any (mentions st [x]) after, out)
+
+readsAcross : Store -> String -> List CExpr -> Int
+readsAcross st x parts = fold (n part => n + readCount st x part) 0 parts
+
+-- [parts] unless every one of them is unchanged.
+anyChanged : List (Option CExpr) -> Option (List (Option CExpr))
+anyChanged parts = if any isSome parts then Some parts else None
+
+takeLambda : Store -> String -> CExpr -> CExpr -> Option CExpr
+takeLambda st x lam part = match applyOnce st x lam omEmpty part
+  None => placeIfOnce st x lam part
+  applied => applied
 
 -- The block rules of `bindingRule`, each `let` before the statements after it.
--- `placeLambdas` gives a block of many lambda `let`s the same rules in one walk.
+-- `placeLambdas` gives a block of many lambda `let`s the same rules in one walk,
+-- and `bindByReader` one with many constructor `let`s in a walk of the
+-- statements that read each.
 bindStmts : SimplifyFacts -> Ref Int -> List CStmt -> List CStmt
 bindStmts facts fires stmts = match placeLambdas facts stmts
   Some (placed, count) =>
@@ -658,9 +684,10 @@ bindStmts facts fires stmts = match placeLambdas facts stmts
     placed
   None => match filterMap (ctorLet facts.ctors) stmts
     _ :: _ :: _ :: _ :: _ =>
-      go
-        (Some (decidedIn facts.store (CBlock stmts)))
-        (openLast facts.store stmts)
+      let opened = openLast facts.store stmts
+      match bindByReader facts fires opened
+        Some out => out
+        None => go (Some (decidedIn facts.store (CBlock stmts))) opened
     _ => go None stmts
   where
     -- [decided] has the variables a decision in these statements is on, once a
@@ -682,6 +709,118 @@ bindStmts facts fires stmts = match placeLambdas facts stmts
       Some (Rebound True (CBlock rest2)) => fired fires (s :: go decided rest2)
       Some (Rebound False (CBlock rest2)) => fired fires (go decided rest2)
       _ => s :: go decided rest
+
+-- ── the `let`s of a block, taken by the statements that read each ─────────
+
+-- A block's statements by position, and the positions of the statements that
+-- mention each name the block binds.  A rewrite may leave a position that
+-- mentions the name no more.
+data Readers = Readers {
+  rdStmts : Ref (Map Int CStmt),
+  rdAt : Ref (OrdMap (Map Int Unit)),
+  rdBinds : OrdMap Int,
+  rdStore : Store,
+}
+
+-- [stmts] by the rules of `bindingRule`, each `let` in order, with what follows
+-- it cut down to the statements that read its name.
+bindByReader : SimplifyFacts -> Ref Int -> List CStmt -> Option (List CStmt)
+bindByReader facts fires stmts = do
+  rd <- readersOf facts.store stmts
+  Some (taken rd)
+  where
+    taken rd =
+      each (bindAt facts fires rd) [0..length stmts - 1]
+      map snd (entries !rd.rdStmts)
+
+-- The readers in [stmts], unless a rule at a `let` could depend on a statement
+-- that does not read its name: something is assigned, a name is bound twice, or
+-- one is read ahead of its own `let`.  With none of these, no statement between
+-- a `let` and a read of it rebinds the name or a name the `let`'s right-hand
+-- side reads, so nothing there captures either.
+readersOf : Store -> List CStmt -> Option Readers
+readersOf st stmts = do
+  let numbered = indexed stmts
+  let bound = flatMap ((i, s) => map (x => (x, i)) (leadBinders s)) numbered
+  let binds = omFromPairs bound omEmpty
+  if omSize binds < length bound || any changesState stmts then
+    None
+  else
+    Some ()
+  let rd = Readers {
+    rdStmts = Ref (fold (m (i, s) => insert i s m) empty numbered),
+    rdAt = Ref omEmpty,
+    rdBinds = binds,
+    rdStore = st,
+  }
+  if all (noteStmt rd) numbered then Some rd else None
+
+changesState : CStmt -> Bool
+changesState s =
+  assigns s || foldExpr (acc e => acc || assignsHere e) False (stmtExpr s)
+
+assignsHere : CExpr -> Bool
+assignsHere (CBlock stmts) = any assigns stmts
+assignsHere _ = False
+
+-- Statement [i] recorded with the names it mentions, unless it mentions one
+-- bound at or after it; a recursive `let` may read its own.
+noteStmt : Readers -> (Int, CStmt) -> Bool
+noteStmt rd (i, s) =
+  let own = match s
+    CSLet True _ _ => i
+    _ => i - 1
+  let inOrder = Ref True
+  let note x = match omLookup x rd.rdBinds
+    Some at => if at > own then inOrder := False else addReader rd i x
+    None => ()
+  each note (mentioned rd.rdStore (stmtExpr s))
+  !inOrder
+
+addReader : Readers -> Int -> String -> Unit
+addReader rd i x =
+  let at = optionOr empty (omLookup x !rd.rdAt)
+  rd.rdAt := omInsert x (insert i () at) !rd.rdAt
+
+-- The names [e] reads, bound in it or not, with repeats.
+mentioned : Store -> CExpr -> List String
+mentioned st e =
+  foldExpr
+    (acc node => match heldAt st node
+      Some h => omKeys h.heReads ++ acc
+      None => match readName node
+        Some x => x :: acc
+        None => acc)
+    []
+    e
+
+-- The rule at statement [i], when it is a `let` the rules read through.
+bindAt : SimplifyFacts -> Ref Int -> Readers -> Int -> Unit
+bindAt facts fires rd i = match M.get i !rd.rdStmts
+  Some (CSLet False (PVar x _ _) rhs) if readThroughLet facts rhs =>
+    let at = keys (optionOr empty (omLookup x !rd.rdAt))
+    let parts = filterMap (j => map (s => CBlock [s]) (M.get j !rd.rdStmts)) at
+    match reboundParts facts x rhs parts
+      Some (keeps, out) =>
+        fires := !fires + 1
+        let names = mentioned rd.rdStore rhs
+        each
+          ((j, part) => each (setStmt rd j names) part)
+          (zipWith (j part => (j, part)) at out)
+        if not keeps then rd.rdStmts := delete i !rd.rdStmts
+      None => ()
+  _ => ()
+
+-- A right-hand side `bindingRule` has a rule for.
+readThroughLet : SimplifyFacts -> CExpr -> Bool
+readThroughLet facts rhs = isLambda rhs || isSome (knownCtor facts.ctors rhs)
+
+-- Statement [j] is the one [part] holds, which may now mention [names] too.
+setStmt : Readers -> Int -> List String -> CExpr -> Unit
+setStmt rd j names (CBlock [s]) =
+  rd.rdStmts := insert j s !rd.rdStmts
+  each (x => if omHasKey x rd.rdBinds then addReader rd j x) names
+setStmt _ _ _ _ = panic "simplify: a rule left a statement another shape"
 
 -- [stmts] with the last one open: each constructor `let` above it may rewrite it,
 -- and a held term is summed up again after every rewrite.

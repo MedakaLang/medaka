@@ -307,6 +307,7 @@ emptyMethodEnv = MethodEnv {
   meByName = omEmpty,
   meExports = omEmpty,
   meIfaceExports = omEmpty,
+  meIfaceKeys = omEmpty,
   meCoreIfaceSet = omEmpty,
   meSubjectExports = omEmpty,
   meSubjectIfaceExports = omEmpty,

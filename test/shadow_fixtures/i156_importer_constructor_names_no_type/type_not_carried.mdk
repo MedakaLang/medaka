@@ -1,0 +1,6 @@
+import only.*
+
+name : T -> Int
+name _ = 1
+
+main = println 1

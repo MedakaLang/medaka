@@ -759,6 +759,9 @@ bindings are unified jointly (#3521), then that unifier is applied to
   **determination** (below): the one instance whose head unifies with the goal
   is the one type the program can have at that position, and it is taken
   before numeric defaulting. This holds at every arity; see §4.2 OD3.
+- A predicate in scope is another type `π` could have, one it can be instantiated to and
+  cannot once the unifier is applied: which of the two answers `π` is not yet fixed
+  (`test/dict_fixtures/local-boundary-given-beside-instance.mdk`).
 - The commit would bind a variable of the group's own declared signature. A
   signature variable is rigid, and the check that a body is not less general
   than its signature has already run, so such a goal is left as it is. A fresh
@@ -841,10 +844,37 @@ generalization, so that a binding's scheme is built from the improved type
 rather than having a quantified variable bound after the fact
 (`wrap y = pick [y] []` generalizes to `a -> List a`;
 `test/dict_fixtures/impl-improvement-unique-instance.mdk`). A local `let` or
-`where` component is improved and defaults at its own boundary first, before it
-generalizes, with an enclosing binder's variables held as constants
-(`improveLocalGoals`). Its obligations still reach the enclosing group's close,
-but a variable already improved or defaulted there is no longer free.
+`where` component settles at its own boundary first, before it generalizes, by the
+same steps (`settleLocalBoundary`): improvement, determination, its numeric
+defaulting, then improvement and determination again. Some types are still chosen by what
+follows the boundary, and the one instance in scope does not choose them instead:
+
+- A variable of a member's type is its uses' to choose, in result position as in an
+  argument; at a binding that keeps one type (`let v = mk ()`) it is the enclosing
+  binder's. Determination binds none of them, except one that numeric defaulting would
+  fix at this boundary (§6.3 D3). So under the one instance `impl Mk Int`,
+  `q : Mk b => b -> b` may bind `let v = mk ()` and use it at `b`, and an unsigned
+  binder of the same body is inferred as `Mk a => a -> a`
+  (`test/dict_fixtures/local-boundary-keeps-uses-choice.mdk`).
+- An enclosing binder's variables take part in improvement as constants, and a goal
+  that mentions one is determined at that binder's close, not here.
+- None of these variables is rigid. An instance that answers the goal at some choice of
+  them is a candidate, and a predicate in scope that the goal can still become keeps an
+  instance from answering it
+  (`test/dict_fixtures/local-boundary-given-beside-instance.mdk`,
+  `test/dict_fixtures/local-boundary-given-ambiguous-rejected.mdk`).
+
+A variable the boundary does own takes its type from the one instance. In
+`let k z = [|5|][0]` the array's element type is in no member's type, so it becomes the
+result's, and the literal `5` then defaults it: `k : a -> Int`, as at top level
+(`test/dict_fixtures/local-boundary-determines-own-goals.mdk`).
+
+The component's obligations still reach the enclosing group's close. One that
+mentions a variable the component's scheme quantifies is each use's, posed at the
+use's own variables (§4.1 G4). The enclosing close neither improves nor determines
+it, and does not weigh it against another goal: binding an enclosing variable to a
+quantified one would let that one out of its scheme
+(`test/dict_fixtures/local-goal-of-uses-not-enclosing.mdk`).
 
 **Inside a method body.** An `impl` body, and an interface's default method
 body, is inferred outside every binding group, so its obligations never reach a
@@ -2414,8 +2444,8 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   roots that neither the head nor a declared method dictionary carries, then
   improvement and determination once more. A candidate D3 clause 3 withholds is
   left to that last improvement and determination. A
-  local `let` defaults at its own close, before its goals reach the enclosing group's
-  sequence. Which variables each boundary may touch is D3's: at a top-level group and
+  local `let` or `where` component runs the same sequence at its own close, before its
+  goals reach the enclosing group's. Which variables each boundary may touch is D3's: at a top-level group and
   a local `let`, a variable of a member's type that a goal connects to an argument is
   withheld (D3 clause 2), and at a local `let` an enclosing binder's variable counts
   as an argument; a `where` component defaults nothing itself: a variable inside an
@@ -2503,8 +2533,10 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   `let`-free body (`test/dict_fixtures/default-guard-let-tied-to-enclosing-arg.mdk`).
   A variable the goals of a local `let` or `where` component mention and no type of its
   members does (the keys here) is no scheme's and no caller's, so the binding hands it
-  to the enclosing boundary, which determines before it defaults: `hit = input[pos] == 13`
-  over `Bytes` compares at `U8` in either spelling
+  to the enclosing boundary, a `Num` that a constrained callee's use poses included
+  (`test/dict_fixtures/where-literal-through-constrained-callee.mdk`), which
+  determines before it defaults: `hit = input[pos] == 13` over `Bytes` compares at
+  `U8` in either spelling
   (`test/dict_fixtures/determine-bytes-index-literal-let.mdk`,
   `test/dict_fixtures/determine-bytes-index-literal-where.mdk`). Inside an impl body the
   enclosing boundary is the method body

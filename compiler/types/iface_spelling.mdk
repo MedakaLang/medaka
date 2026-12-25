@@ -6,7 +6,9 @@ import frontend.ast.{
   Decl(..), UseMember(..), UsePath(..), identOriginFold, identOriginOf,
   useMemberLocal, useMemberOrigin
 }
-import frontend.import_qualifier.{derivedQualifier, moduleQualifier}
+import frontend.import_qualifier.{
+  boundQualifier, derivedQualifier, moduleQualifier
+}
 import frontend.visibility.{useModId}
 import types.repr.{IfaceRef(..)}
 import list.{last}
@@ -57,10 +59,28 @@ writtenIface view decls name =
       wiName = name,
       wiImport = Some "import \{view.ivHome}.{\{name}}",
     }
-    (_, None) => WrittenIface {
-      wiName = "\{moduleQualifier view.ivHome}.\{name}",
-      wiImport = Some "import \{view.ivHome}",
-    }
+    (_, None) =>
+      let own = moduleQualifier view.ivHome
+      let q = freeQualifier (map qualifierBound paths) own
+      WrittenIface {
+        wiName = "\{q}.\{name}",
+        wiImport = Some (if q == own then
+          "import \{view.ivHome}"
+        else
+          "import \{view.ivHome} as \{q}"),
+      }
+
+-- The qualifier an import names, written or derived.
+qualifierBound : UsePath -> Option String
+qualifierBound (UseAlias _ a) = Some a
+qualifierBound path = derivedQualifier path
+
+-- [q], or [q] followed by the first number from 2 that none of [taken] is.
+freeQualifier : List (Option String) -> String -> String
+freeQualifier taken q = go q 2
+  where
+    go candidate n =
+      if elem (Some candidate) taken then go "\{q}\{n}" (n + 1) else candidate
 
 usePathsOf : List Decl -> List UsePath
 usePathsOf [] = []
@@ -101,7 +121,7 @@ isWildcard _ = False
 -- A qualifier the imports bind to one module only, which carries the interface.
 qualifierOf : IfaceView -> List UsePath -> Option String
 qualifierOf view paths =
-  let bound = flatMap boundQualifier paths
+  let bound = filterMap (qualifierRow (boundQualifier paths)) paths
   let only =
     (q, mid) =>
       view.ivCarries mid
@@ -112,8 +132,10 @@ isSingleton : List a -> Bool
 isSingleton [_] = True
 isSingleton _ = False
 
-boundQualifier : UsePath -> List (String, String)
-boundQualifier (UseAlias ns q) = [(q, useModId (UseAlias ns q))]
-boundQualifier path = match derivedQualifier path
-  Some q => [(q, useModId path)]
-  None => []
+-- The qualifier [path] binds, written or, by [derives], derived, with its module.
+qualifierRow : (UsePath -> Option String) -> UsePath -> Option (String, String)
+qualifierRow derives path =
+  let named = match path
+    UseAlias _ q => Some q
+    _ => derives path
+  map (q => (q, useModId path)) named

@@ -1,0 +1,4 @@
+import hub as H
+import other.{pick as other_pick}
+
+main = println (H.through 1 + other_pick 1)

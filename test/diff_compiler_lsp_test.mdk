@@ -85,6 +85,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `kept-resolve-error-single` | didOpen a single file with a resolve error, hover | `level6 : Int` and `bad : Int`, as a drive answers them |
    | `kept-cold` | didOpen a buffer whose publish kept nothing, then completion and inlayHint | both drive and answer: the buffer's own `level6` completes, `bad` earns its hint |
    | `kept-stale-edit` | didOpen, didChange to a resolve-erroring text, hover | the NEW text's type, never the analysis the first publish kept |
+   | `completion-qualified` | completion after a module qualifier, with and without a name begun | the names that module exports, and no other name in scope |
    | `sibling-view-sibling` | hover, completion, definition and references on a private name of the subject, in its test sibling | each verb sees `step` as `check` does: the type, the candidate, and the definition in the subject |
    | `sibling-view-other` | the same four requests in a module that is not the sibling | none of them sees the private `step`, as `check` rejects the import |
    | `sibling-view-imported` | definition and references on a name the subject imports, in the sibling, and references from that name's own definition | the definition is in the defining module; references reach the sibling's use and the subject's import |
@@ -601,6 +602,63 @@ locatesIn file idn s =
   elem
     file
     (map (l => basename (strField "uri" l)) (elems (resultTo idn s.objs)))
+
+-- | A module whose exports a qualifier names, beside one it declares alone.
+qualLibSrc : String
+qualLibSrc =
+  """
+    export grow : Int -> Int
+    grow n = n + 1
+
+    export greet : Int
+    greet = 1
+
+    grand : Int
+    grand = 2
+    """
+
+-- | A buffer that is about to write [written] on its last line, where `grid` is its own.
+qualUserSrc : String -> String
+qualUserSrc written =
+  """
+import lib as H
+import lib
+
+grid = 1
+
+main = \{written}
+"""
+
+{- | The labels a completion offers right after `H.` (no name, no parse), after
+   `H.gr`, after the qualifier `Lib.` the module's own name gives, and after a
+   qualifier no import binds: the exports of the module that it names, without
+   the buffer's own `grid` or the private `grand`. -}
+qualRequests : String -> List Json
+qualRequests dir =
+  let ask (n, written) = [
+    didOpenMsg "file://\{dir}/u\{n}.mdk" (qualUserSrc written),
+    rpc
+      n
+      "textDocument/completion"
+      (posParams "file://\{dir}/u\{n}.mdk" 5 (7 + stringLength written)),
+  ]
+  [initCaps]
+    ++ flatMap ask [(2, "H."), (3, "H.gro"), (4, "Lib."), (5, "Zed.gr")]
+    ++ [bye]
+
+gradeQualified : Seen -> List String
+gradeQualified s =
+  let labels n = sort (map (strField "label") (itemsOf (resultTo n s.objs)))
+  let offers n want =
+    unless
+      (labels n == want)
+      "completion \{n} offered \{debug (labels n)}, expected \{debug want}"
+  somes [
+    offers 2 ["greet", "grow"],
+    offers 3 ["grow"],
+    offers 4 ["greet", "grow"],
+    offers 5 [],
+  ]
 
 completesStep : Seen -> Bool
 completesStep s =
@@ -1330,6 +1388,13 @@ probes = [
     requests = dir => importedRequests dir "other.mdk",
     oracle = NoOracle,
     grade = gradeImportedNonSibling,
+  },
+  Probe {
+    name = "completion-qualified",
+    files = [manifest, ("lib.mdk", qualLibSrc)],
+    requests = qualRequests,
+    oracle = NoOracle,
+    grade = gradeQualified,
   },
   Probe {
     name = "kept-inlay-project",

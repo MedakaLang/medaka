@@ -21,7 +21,11 @@
 -- `drive_independence_test` the match-warning flag.
 
 import support.diag_codes.{codeText}
-import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue}
+import support.util.{joinWith}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
+  expectLessThan, expectTrue
+}
 import frontend.ast.{
   NameRef(..),
   noBinderId,
@@ -455,6 +459,43 @@ checksOf arms codes =
   let _ = envWithData m shapes
   checkMatchChecks m tyT arms
   expectEqual codes (warningCodes m)
+
+-- An arm of an or-pattern over the constructors [names].
+orArm : List String -> Arm
+orArm names =
+  Arm (POr (map (c => PCon c shapesOrigin []) names)) [] (ELit LUnit)
+
+test "an alternative is unreachable once an arm or an alternative before it has its constructor" = expectAll
+  [
+    checksOf [orArm ["Ta", "Tb"]] [],
+    checksOf [armOf "Ta", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ALT"],
+    checksOf [orArm ["Ta", "Ta"], armOf "Tb"] ["W-UNREACHABLE-ALT"],
+    checksOf [armOf "Ta", armOf "Tb", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ARM"],
+    warnsOver "a list" "main = match [Ta]\n  [(Ta | Ta)] => 'a'\n  _ => 'b'\n" [
+      "W-UNREACHABLE-ALT",
+    ],
+  ]
+
+-- [n] arms, each of an or-pattern over two of the 2[n] constructors of a type.
+orArmsAllocation : Int -> <IO> Float
+orArmsAllocation n =
+  let ctor i = "K\{i}"
+  let decls = "data T = \{joinWith " | " (map ctor [1..=2 * n])}\n"
+  let arms = map (i => orArm [ctor (2 * i - 1), ctor (2 * i)]) [1..=n]
+  let m = scopedWith decls
+  let _ = envWithData m decls
+  let before = allocBytes ()
+  checkMatchChecks m tyT arms
+  let bytes = allocBytes () - before
+  if isEmpty (warningCodes m) then bytes else panic "an arm was refused"
+
+test "the arms of many or-patterns are checked in work linear in their count" =
+  let small = orArmsAllocation 50
+  let large = orArmsAllocation 200
+  expectAll [
+    expectGreaterThan 0.0 small,
+    expectLessThan (small * 7.0) large,
+  ]
 
 test "a wildcard arm is unreachable once every constructor heads an arm, and not before" = expectAll
   [

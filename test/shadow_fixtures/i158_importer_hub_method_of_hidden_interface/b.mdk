@@ -1,0 +1,4 @@
+export interface I a where
+  f : a -> Int
+export impl I Int where
+  f x = x + 100

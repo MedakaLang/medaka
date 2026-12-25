@@ -1,0 +1,9 @@
+import hub.*
+
+total : R -> Int
+total r = r.x * 10 + r.z
+
+main =
+  println (total (R { x = 1, z = 2 }))
+  println (total { makeHub 3 | z = 9 })
+  println ((makeA 5).y)

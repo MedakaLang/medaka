@@ -1,0 +1,3 @@
+import hub_value
+
+main = println 1

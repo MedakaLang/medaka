@@ -1,0 +1,6 @@
+export interface I a where
+  f : a -> Int
+  m : a -> Int
+export impl I Int where
+  f x = x + 1
+  m x = x + 2

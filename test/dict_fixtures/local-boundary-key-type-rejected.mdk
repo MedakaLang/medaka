@@ -1,0 +1,6 @@
+-- §3: determination commits a goal only to an instance that unifies with it.  No
+-- instance indexes an array of numbers by a String, wherever the goal is posed.
+-- Hand-derived: REJECT on all three verbs, T-NO-IMPL.
+main =
+  let k z = [|5|]["a"]
+  println (k 9 : Int)

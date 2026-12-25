@@ -164,7 +164,6 @@ import frontend.visibility.{
   directUnder,
   filterInSet,
   nsValues,
-  typeOfCtor,
   explicitImportNames,
   withoutShadowedWild,
 }
@@ -776,19 +775,17 @@ lookupDefiner k ((n, d) :: rest) =
 ctorExportsFrom : List (String, ModuleExports) ->
   List (String, List (String, String, List String))
 ctorExportsFrom surfaces =
-  let surfaceMap = omFromPairs surfaces omEmpty
   let newtypeCtors = omFromPairs (map surfaceNewtypeCtors surfaces) omEmpty
-  map (unitCtorExports surfaceMap newtypeCtors) surfaces
+  map (unitCtorExports newtypeCtors) surfaces
 
 surfaceNewtypeCtors : (String, ModuleExports) -> (String, OrdMap Unit)
 surfaceNewtypeCtors (mid, exp) =
   (mid, omFromNames (map fst exp.expNewtypeCtors) omEmpty)
 
-unitCtorExports : OrdMap ModuleExports ->
-  OrdMap (OrdMap Unit) ->
+unitCtorExports : OrdMap (OrdMap Unit) ->
   (String, ModuleExports) ->
   (String, List (String, String, List String))
-unitCtorExports surfaceMap newtypeCtors (mid, exp) =
+unitCtorExports newtypeCtors (mid, exp) =
   let typeDefiners = multiMapOf exp.expTypeOrigins
   let ctorDefiners = multiMapOf exp.expCtorOrigins
   let typed =
@@ -803,7 +800,7 @@ unitCtorExports surfaceMap newtypeCtors (mid, exp) =
   (
     mid,
     map (typeCtorRow newtypeCtors) typed
-      ++ flatMap (looseCtorRow surfaceMap newtypeCtors) loose,
+      ++ flatMap (looseCtorRow newtypeCtors) loose,
   )
 
 definersOf : OrdMap (List String) -> String -> List String
@@ -827,21 +824,13 @@ typeCtorRow : OrdMap (OrdMap Unit) ->
 typeCtorRow newtypeCtors (ty, definer, cs) =
   (ty, definer, filterList (offeredCtor newtypeCtors definer) cs)
 
--- A ctor carried without its type.  Its type field is the type the declaring
--- module's surface gives it, or `""` when that surface has none; `""` names no
--- importable type, so `lookupCtorTypeEntry` never selects such a row.
-looseCtorRow : OrdMap ModuleExports ->
-  OrdMap (OrdMap Unit) ->
+-- A ctor carried without its type.  Its type field is `""`, which names no
+-- importable type: the surface's `T(..)` brings no such ctor.
+looseCtorRow : OrdMap (OrdMap Unit) ->
   (String, String) ->
   List (String, String, List String)
-looseCtorRow surfaceMap newtypeCtors (c, definer) =
-  if offeredCtor newtypeCtors definer c then
-    let ty = match omLookup definer surfaceMap
-      Some src => optionOr "" (typeOfCtor c src)
-      None => ""
-    [(ty, definer, [c])]
-  else
-    []
+looseCtorRow newtypeCtors (c, definer) =
+  if offeredCtor newtypeCtors definer c then [("", definer, [c])] else []
 
 -- The surface's constructors an importer may be offered, each with the module
 -- that declares it.  A reserved one (the emitter's fixed-tag set) is never
@@ -978,8 +967,8 @@ useCtorPathEntries ctorExportsPerUnit path =
 -- exported ctors; a plain member enters nothing.
 --
 -- The `(..)` branch is ADDITIVE to the bare-name lookup rather than an alternative
--- to it (#1300).  `typeEntries` is keyed by TYPE name, so `lookupCtorTypeEntry` asks "is
--- `name` a type?"; when `name` is a CONSTRUCTOR the lookup misses, and treating the
+-- to it (#1300).  `typeEntries` is keyed by TYPE name, so the first half asks "is
+-- `name` a type?"; when `name` is a CONSTRUCTOR no entry matches, and treating the
 -- miss as `[]` dropped the ctor from the rename map entirely — `import qa.{Jj(..)}`
 -- on `public export data QT = Jj Int` built to `E-PANIC: unbound variable 'Jj'`
 -- while `check` and `run` were both correct.  Writing the same import WITHOUT `(..)`
@@ -1008,11 +997,10 @@ ctorMemberEntry : List (String, String, List String) ->
 ctorMemberEntry typeEntries (UseMember name wild _ _)
   | not wild = []
   | otherwise =
-    let bare = bareCtorMemberEntry typeEntries name
-    match lookupCtorTypeEntry name typeEntries
-      Some (_, definer, ctors) =>
-        bare ++ flatMap (originCtorEntry definer) ctors
-      None => bare
+    bareCtorMemberEntry typeEntries name
+      ++ flatMap
+        typeCtorEntries
+        (filterList ((t, _, _) => t == name) typeEntries)
 
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the
@@ -1040,13 +1028,6 @@ identCtorEntry mid n = [(ifaceIdentity (OriginModule mid) n, mangledName mid n)]
 
 originCtorEntry : String -> String -> List (String, String)
 originCtorEntry mid n = [(n, mangledName mid n)]
-
-lookupCtorTypeEntry : String ->
-  List (String, String, List String) ->
-  Option (String, String, List String)
-lookupCtorTypeEntry _ [] = None
-lookupCtorTypeEntry k ((e@(t, _, _)) :: rest) =
-  if k == t then Some e else lookupCtorTypeEntry k rest
 
 lookupCtorExports : String ->
   List (String, List (String, String, List String)) ->

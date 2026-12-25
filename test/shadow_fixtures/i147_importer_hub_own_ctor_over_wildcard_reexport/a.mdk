@@ -1,0 +1,11 @@
+public export data U =
+  | Leaf Int
+  | Node Int
+
+public export data Only = Tip Int
+
+public export data Held = Held Int
+
+export
+held : Held -> Int
+held (Held n) = n + 1000

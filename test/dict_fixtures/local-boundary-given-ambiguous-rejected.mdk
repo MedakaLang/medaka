@@ -1,0 +1,21 @@
+-- §3 "Reject": inside `q` the given `Mk b` and the instance `Mk Int` both answer the
+-- goal of `r`, and nothing in the body chooses, wherever the goal is bound.  A local
+-- boundary takes neither.  The nearest accepted program is
+-- `local-boundary-keeps-uses-choice.mdk`, where a use fixes the type.
+-- Hand-derived: REJECT on all three verbs, T-AMBIGUOUS-INSTANCE.
+interface Mk a where
+  mk : Unit -> a
+  sh : a -> String
+
+impl Mk Int where
+  mk _ = 7
+  sh _ = "int"
+
+q : Mk b => b -> String
+q z =
+  let v =
+    let r = mk ()
+    sh r
+  v
+
+main = println (q 3)

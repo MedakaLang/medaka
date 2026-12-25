@@ -1,0 +1,17 @@
+import hub.*
+
+name : T -> Int
+name (A n) = n
+
+twice : I a => a -> Int
+twice x = weigh x + weigh x
+
+ofU : U -> Int
+ofU (T n) = n
+ofU (I n) = n + 1
+ofU (E n) = n + 2
+
+main =
+  println (name (A 1))
+  println (twice 1)
+  println (ofU (E 1))

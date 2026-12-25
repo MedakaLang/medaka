@@ -1,0 +1,3 @@
+import hub.{pick as p2, through}
+
+main = println (through 1)

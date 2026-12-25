@@ -47,7 +47,7 @@ import types.tc_env.{
   importedBindings, lookupBinding, lookupCtor, lookupIdxById,
   lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
   methodRowById, methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
-  originMethodName, qualKey, reexportedMethodNames, siblingCarriedMethodNames,
+  carriedMethodNames, originMethodName, qualKey, reexportedMethodNames,
   variantNamed, selectIfaceRows, lookupHeadRecord
 }
 import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
@@ -55,7 +55,6 @@ import types.tc_diag_text.{
   ambigReexportHelp,
   ambigReexportMsg,
   ambiguousAliasUseMsg,
-  backticked,
 }
 import frontend.ast.{
   ConPayload(..),
@@ -87,11 +86,9 @@ import support.util.{
   filterList,
   isEmptyL,
   joinDot,
-  joinWith,
   listLen,
   lookupAssoc,
   reverseL,
-  sortUniqS,
 }
 import types.registry.{HeadKey(..), Registry, SpellingPop, spInsert}
 import support.ordmap.{
@@ -443,7 +440,7 @@ renameAliasedMethods siblings coreDecls modules =
 -- rewrite fires — the alias is not dropped from the DUse (b) and references are not
 -- renamed to the origin (a).  `run` would still work (eval's import frame binds the
 -- alias to the origin's cell), but a method is global-by-name with no per-module symbol,
--- so EMIT would have nothing to bind `alias` to and `build` would die with
+-- so EMIT would have nothing to bind the alias to and `build` would die with
 -- `unbound variable '<alias>'`.
 -- [ifaces] folds each module's interface rows beside, for `export import m.{I}`.
 -- Each row is (module, exported set, full set); the full set differs only for a test
@@ -465,9 +462,7 @@ methodsPerMid siblings values = go
         omFromNames
           (carriedValueNames (values ()) (carriedPaths FullView decls))
           omEmpty
-      let carried =
-        reexportedMethodNames acc ifaces decls
-          ++ siblingCarriedMethodNames acc ifaces decls
+      let carried = carriedMethodNames acc ifaces (carriedPaths FullView decls)
       aliasMethodNames
         decls
         (declMethodNames decls
@@ -832,14 +827,13 @@ admittedIfaceWord mctx name = match methodIfaceHere mctx name
 -- candidate row first, group by key, and insert only where all the rows under the key
 -- name ONE declaration identity.  Identity, not module id: a re-export hop reaches the
 -- same declaration through two module ids and is not ambiguous.  Two modules aliased
--- under one name that both carry a method `mth` mint the same key `A.mth`; a plain
--- `omInsert` would let the later import win, so the verdict would depend on import
--- order.  Such a key gets `T-AMBIGUOUS-ALIAS-METHOD` and no entry, in either order,
--- at the import, so a program carrying the colliding pair but never spelling `A.mth`
--- is rejected too.  A key the scope binds to a method and a value gets no entry and
--- no diagnostic here: its occurrence is rejected (`R-AMBIGUOUS-OCCURRENCE`) by resolve,
--- or by `reportMixedAliasUse` where resolve does not run, and a program that never
--- spells it has nothing to reject (L10 locates the ambiguity at the occurrence).
+-- under one name that both carry a method `mth` mint the same key `A.mth`, as does one
+-- module that declares a method `mth` and re-exports another; a plain `omInsert` would
+-- let the later row win, so the verdict would depend on import order.  Such a key, and
+-- one the scope binds to a method and a value, gets no entry and no diagnostic here:
+-- its occurrence is rejected (`R-AMBIGUOUS-OCCURRENCE`) by resolve, or by
+-- `reportAmbiguousAliasUse` where resolve does not run, and a program that never spells
+-- it has nothing to reject (L10 locates the ambiguity at the occurrence).
 --
 -- Not a de-aliasing rewrite of the occurrence.  Rewriting `A.mth` to bare `mth` on
 -- this path erases the distinction that makes the occurrence decidable:
@@ -857,15 +851,14 @@ aliasQualifiedMethodEntries mctx mid prog tab =
   aliasMethodKeyApply mctx mid grouped (omKeys grouped) tab
 
 -- one CANDIDATE row per (alias import × method the aliased module exports):
--- (the local `A.<method>` key, the bare method name, the aliased module id, that
--- method's own declaration identity, the `import … as A` span the row came from),
--- less the rows module [mid]'s scope does not bind the key to (`aliasRowsInScope`).
+-- (the local `A.<method>` key, the bare method name, that method's own declaration
+-- identity), less the rows module [mid]'s scope does not bind the key to (`aliasRowsInScope`).
 -- Gathering before inserting is what makes the answer independent of import order.
 -- A member alias (`import m.{mth as loc}`) contributes a row the same way, keyed `loc`.
 aliasMethodKeyCands : GraphCtx ->
   String ->
   List Decl ->
-  List (String, String, String, Ident, Loc)
+  List (String, String, Ident)
 aliasMethodKeyCands gctx mid prog =
   aliasRowsInScope
     gctx
@@ -881,34 +874,35 @@ aliasMethodKeyCands gctx mid prog =
 -- binding again for an ambiguous one.
 aliasRowsInScope : GraphCtx ->
   String ->
-  List (String, String, String, Ident, Loc) ->
-  List (String, String, String, Ident, Loc)
+  List (String, String, Ident) ->
+  List (String, String, Ident)
 aliasRowsInScope gctx mid rows =
   filterList (r => aliasRowKept (aliasKeyIn gctx mid (aliasRowKey r)) r) rows
 
-aliasRowKept : AliasKeyBinding -> (String, String, String, Ident, Loc) -> Bool
+aliasRowKept : AliasKeyBinding -> (String, String, Ident) -> Bool
 aliasRowKept AliasKeyValue _ = False
-aliasRowKept (AliasKeyMethod i) (_, _, _, ident, _) = ident == i
-aliasRowKept (AliasKeyAmbiguous methods _) (_, _, _, ident, _) =
+aliasRowKept (AliasKeyMethod i) (_, _, ident) = ident == i
+aliasRowKept (AliasKeyAmbiguous methods _) (_, _, ident) =
   anyList (== ident) methods
 aliasRowKept AliasKeyUnknown _ = True
 
 -- What module [mid]'s scope binds alias key [k] to, once the drive's mark sets
--- exist; a driver that installs none leaves every key to its candidate rows.
+-- exist; a driver that installs none leaves every key to its candidate rows, and
+-- those of a key with two declarations supply no entry.
 aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
 aliasKeyIn gctx mid k = match gctx.markSetsRef.value
   Some ms => ms.msAliasKey mid k
   None => AliasKeyUnknown
 
--- A method occurrence of alias key [k] that the module's scope binds to a method
--- and a value is the located ambiguity of SHADOW-SEMANTICS L10(b), reported here
--- under resolve's code for the drives that run no resolve (the native `test`
--- and doctest builds); the supply gives such a key no entry.  Where resolve ran
--- it rejected this occurrence first.
+-- A method occurrence of alias key [k] that the module's scope binds to several
+-- declarations, one of them a method, is the located ambiguity of SHADOW-SEMANTICS
+-- L10(b), reported here under resolve's code for the drives that run no resolve (the
+-- native `test` and doctest builds); the supply gives such a key no entry.  Where
+-- resolve ran it rejected this occurrence first.
 export
-reportMixedAliasUse : ModuleCtx -> String -> Unit
-reportMixedAliasUse mctx k = match aliasUseBinding mctx k
-  AliasKeyAmbiguous methods (values@(_ :: _)) =>
+reportAmbiguousAliasUse : ModuleCtx -> String -> Unit
+reportAmbiguousAliasUse mctx k = match aliasUseBinding mctx k
+  AliasKeyAmbiguous methods values =>
     pushTypeErrorOnceAt
       mctx
       RAmbiguousOccurrence
@@ -935,38 +929,30 @@ export
 memberAliasCands : GraphCtx ->
   String ->
   List Decl ->
-  List (String, String, String, Ident, Loc)
+  List (String, String, Ident)
 memberAliasCands gctx importer prog =
   let own = namesToSet (declTopFnNames prog) omEmpty
   filterList
     (r => not (omHasKey (aliasRowKey r) own))
     (useKeyCands (memberAliasKeys gctx importer) prog)
 
-useKeyCands : (UsePath -> Loc -> List (String, String, String, Ident, Loc)) ->
+useKeyCands : (UsePath -> List (String, String, Ident)) ->
   List Decl ->
-  List (String, String, String, Ident, Loc)
+  List (String, String, Ident)
 useKeyCands _ [] = []
 useKeyCands f ((DAttrib _ d) :: rest) = useKeyCands f [d] ++ useKeyCands f rest
-useKeyCands f ((DUse _ path loc) :: rest) = f path loc ++ useKeyCands f rest
+useKeyCands f ((DUse _ path _) :: rest) = f path ++ useKeyCands f rest
 useKeyCands f (_ :: rest) = useKeyCands f rest
 
-moduleAliasKeys : GraphCtx ->
-  String ->
-  UsePath ->
-  Loc ->
-  List (String, String, String, Ident, Loc)
-moduleAliasKeys gctx importer (path@(UseAlias _ a)) loc =
-  aliasMethodKeysFor gctx importer a (useModId path) loc
-moduleAliasKeys _gctx _ _ _ = []
+moduleAliasKeys : GraphCtx -> String -> UsePath -> List (String, String, Ident)
+moduleAliasKeys gctx importer (path@(UseAlias _ a)) =
+  aliasMethodKeysFor gctx importer a (useModId path)
+moduleAliasKeys _gctx _ _ = []
 
-memberAliasKeys : GraphCtx ->
-  String ->
-  UsePath ->
-  Loc ->
-  List (String, String, String, Ident, Loc)
-memberAliasKeys gctx importer (path@(UseGroup _ ms)) loc =
-  flatMap (memberAliasMethodKeys gctx importer (useModId path) loc) ms
-memberAliasKeys _gctx _ _ _ = []
+memberAliasKeys : GraphCtx -> String -> UsePath -> List (String, String, Ident)
+memberAliasKeys gctx importer (path@(UseGroup _ ms)) =
+  flatMap (memberAliasMethodKeys gctx importer (useModId path)) ms
+memberAliasKeys _gctx _ _ = []
 
 -- `import m.{mth as loc}`: the local `loc` is a spelling of `m`'s method `mth`, keyed
 -- under the local name.  It binds `loc` and nothing else, so a bare `mth` in the same
@@ -974,15 +960,14 @@ memberAliasKeys _gctx _ _ _ = []
 memberAliasMethodKeys : GraphCtx ->
   String ->
   String ->
-  Loc ->
   UseMember ->
-  List (String, String, String, Ident, Loc)
-memberAliasMethodKeys gctx importer mid loc m = match useMemberAlias m
+  List (String, String, Ident)
+memberAliasMethodKeys gctx importer mid m = match useMemberAlias m
   None => []
   Some local =>
     let origin = useMemberOrigin m
     map
-      (r => (local, origin, mid, snd r, loc))
+      (r => (local, origin, snd r))
       (filterList (r => fst r == origin) (importerMethodRows gctx importer mid))
 
 -- every method the aliased module's row carries as [importer] reads it
@@ -993,28 +978,18 @@ aliasMethodKeysFor : GraphCtx ->
   String ->
   String ->
   String ->
-  Loc ->
-  List (String, String, String, Ident, Loc)
-aliasMethodKeysFor gctx importer a mid loc =
-  aliasMethodKeyRows a mid loc (importerMethodRows gctx importer mid)
-
-aliasMethodKeyRows : String ->
-  String ->
-  Loc ->
-  List (String, Ident) ->
-  List (String, String, String, Ident, Loc)
-aliasMethodKeyRows a mid loc rows = go rows
-  where
-    go [] = []
-    go ((mname, ident) :: rest) =
-      (qualifiedLocal a mname, mname, mid, ident, loc) :: go rest
+  List (String, String, Ident)
+aliasMethodKeysFor gctx importer a mid =
+  map
+    ((mname, ident) => (qualifiedLocal a mname, mname, ident))
+    (importerMethodRows gctx importer mid)
 
 -- Group the candidate rows BY KEY.  An OrdMap rather than a per-key `filterList` over
 -- the whole row list: aliases × exported methods is small but the pairwise shape is the
 -- quadratic compiler/AGENTS.md keeps finding, and there is no reason to mint another.
-aliasMethodKeyGroup : List (String, String, String, Ident, Loc) ->
-  OrdMap (List (String, String, String, Ident, Loc)) ->
-  OrdMap (List (String, String, String, Ident, Loc))
+aliasMethodKeyGroup : List (String, String, Ident) ->
+  OrdMap (List (String, String, Ident)) ->
+  OrdMap (List (String, String, Ident))
 aliasMethodKeyGroup [] g = g
 aliasMethodKeyGroup (r :: rest) g =
   let k = aliasRowKey r
@@ -1022,12 +997,12 @@ aliasMethodKeyGroup (r :: rest) g =
 
 -- One decision per KEY.  Exactly one declaration identity behind it supplies the
 -- entry, unless the scope binds the key to that method and a value as well.  Two or
--- more give no entry and a hard ambiguity diagnostic; suppressing the entry is what
--- keeps the follow-on `No impl of <the loser>` message, which names an interface the
--- occurrence never unambiguously picked, from being reported instead of the cause.
+-- more give no entry: an entry for either would let `No impl of <the loser>`, which
+-- names an interface the occurrence never picked, stand in for the ambiguity its
+-- occurrence reports.
 aliasMethodKeyApply : ModuleCtx ->
   String ->
-  OrdMap (List (String, String, String, Ident, Loc)) ->
+  OrdMap (List (String, String, Ident)) ->
   List String ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind)) ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind))
@@ -1041,36 +1016,29 @@ aliasMethodKeyApply mctx mid g xs0 tab0 = go xs0 tab0
         [_] => match aliasKeyIn mctx.mcGraph mid k
           AliasKeyAmbiguous _ _ => tab
           _ => aliasMethodKeyEntry mctx k hits tab
-        _ =>
-          pushTypeErrorOnceAt
-            mctx
-            TAmbiguousAliasMethod
-            (aliasRowLastLoc hits)
-            (aliasAmbiguityMsg k hits)
-          tab
+        _ => tab
       go rest tab2
 
 aliasMethodKeyEntry : ModuleCtx ->
   String ->
-  List (String, String, String, Ident, Loc) ->
+  List (String, String, Ident) ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind)) ->
   OrdMap (IfaceRef, List String, Ty, List (String, List Kind))
 aliasMethodKeyEntry _mctx _ [] tab = tab
-aliasMethodKeyEntry mctx k ((_, mname, _, ident, _) :: _) tab =
+aliasMethodKeyEntry mctx k ((_, mname, ident) :: _) tab =
   match methodRowById ident (methodVisibleHere mctx mname)
     None => tab
     Some r => omInsert k r.mrEntry tab
 
-aliasRowKey : (String, String, String, Ident, Loc) -> String
-aliasRowKey (k, _, _, _, _) = k
+aliasRowKey : (String, String, Ident) -> String
+aliasRowKey (k, _, _) = k
 
 -- ── the alias-qualified spellings, as a NAME MAP ────────────────────────────────
 -- The candidate rows above answer "what does `A.mth` mean"; three readers downstream
 -- ask the cheaper question "which occurrence spellings are a method of this module's
 -- import scope, and what is the origin name behind each".  This projection is over
 -- the candidate rows the scope keeps; the supply (`aliasMethodKeyApply`) additionally
--- drops a key whose candidates are ambiguous (`T-AMBIGUOUS-ALIAS-METHOD`, loud), a key
--- the scope binds to a method and a value (rejected at its occurrence), and
+-- drops a key the scope binds to several declarations (rejected at its occurrence) and
 -- a key whose method lookup misses (silent).  So the three readers below see a
 -- SUPERSET of the supply's spellings: on the ambiguous keys the program is rejected
 -- wherever it spells one; on the miss the readers treat a spelling as a method the
@@ -1107,45 +1075,17 @@ memberAliasSpellings gctx mid prog =
     aliasRowSpelling
     (aliasRowsInScope gctx mid (memberAliasCands gctx mid prog))
 
-aliasRowSpelling : (String, String, String, Ident, Loc) -> (String, String)
-aliasRowSpelling (k, mname, _, _, _) = (k, mname)
-
-aliasRowModule : (String, String, String, Ident, Loc) -> String
-aliasRowModule (_, _, m, _, _) = m
+aliasRowSpelling : (String, String, Ident) -> (String, String)
+aliasRowSpelling (k, mname, _) = (k, mname)
 
 -- The DISTINCT declaration identities behind one key.  IDENTITY, not module id: the
 -- same declaration reached through a re-export hop arrives twice under two module ids
 -- and must NOT read as ambiguous.
-aliasRowIdents : List (String, String, String, Ident, Loc) ->
-  List Ident ->
-  List Ident
+aliasRowIdents : List (String, String, Ident) -> List Ident -> List Ident
 aliasRowIdents [] acc = reverseL acc
-aliasRowIdents ((_, _, _, i, _) :: rest) acc
+aliasRowIdents ((_, _, i) :: rest) acc
   | anyList (== i) acc = aliasRowIdents rest acc
   | otherwise = aliasRowIdents rest (i :: acc)
-
--- The LAST colliding import's span — the one a plain insert would let silently overwrite.  Both
--- orderings of the same two imports land on the same line, so the diagnostic's span is
--- as order-independent as its verdict.
-aliasRowLastLoc : List (String, String, String, Ident, Loc) -> Option Loc
-aliasRowLastLoc [] = None
-aliasRowLastLoc [(_, _, _, _, l)] = Some l
-aliasRowLastLoc (_ :: rest) = aliasRowLastLoc rest
-
--- Phrased after `ppResError (DuplicateInterfaceMethod …)`: name the two things that
--- collide, say the occurrence cannot be attributed to either, then name both fixes.
--- The module list is `sortUniqS`-ordered so the message does not encode import order.
-aliasAmbiguityMsg : String ->
-  List (String, String, String, Ident, Loc) ->
-  String
-aliasAmbiguityMsg k hits =
-  let mods =
-    joinWith " and " (map backticked (sortUniqS (map aliasRowModule hits)))
-  "`\{k}` is ambiguous: the alias names more than one module declaring a method `\{aliasRowMethodOf hits}` (\{mods}); give those imports different alias names"
-
-aliasRowMethodOf : List (String, String, String, Ident, Loc) -> String
-aliasRowMethodOf [] = ""
-aliasRowMethodOf ((_, m, _, _, _) :: _) = m
 
 -- Is candidate [c] the declaration of [n] that one of THIS module's imports brings in?
 -- Rung 1 of `methodScopeAt`'s ladder: the METHOD name must come through the
@@ -1563,34 +1503,39 @@ reportAmbiguousImport : ModuleCtx ->
 reportAmbiguousImport mctx occ depId path loc =
   match graphAmbigValues mctx.mcGraph depId
     [] => ()
-    amb => pushAmbiguousImports mctx depId loc (ambiguousAdmitted occ path amb)
+    amb =>
+      let writes l = omHasKey l occ && scopeAmbiguous mctx l
+      pushAmbiguousImports mctx depId loc (ambiguousAdmitted writes path amb)
+
+-- Whether the current module's scope leaves [l], a name one of its imports binds, to
+-- several declarations: its own declaration, a nearer rung or a single surface of an
+-- alias settles it.  A driver that installs no scopes settles nothing.
+scopeAmbiguous : ModuleCtx -> String -> Bool
+scopeAmbiguous mctx l =
+  match aliasKeyIn mctx.mcGraph mctx.mcCells.currentModuleRef.value l
+    AliasKeyValue => False
+    AliasKeyMethod _ => False
+    _ => True
 
 -- which of the dependency's ambiguous names THIS import form makes this module actually
--- ambiguous ABOUT.  Two independent filters, and both must hold:
---
---   (1) the form BINDS the name.  A selective `{g}` / `{g as h}` binds a fixed member
---       list, which `importedBindings` enumerates; a wildcard (`None`) and a whole-module
---       alias (`Some []` — it cannot enumerate a member list, and must not be read as
---       "binds nothing") both bind every export.  Every form routes through
---       `importedBindings` exactly as `importFormRows` does, so a form added there
---       reaches this check by construction rather than by a case here.
---
---   (2) this module WRITES the name, in the spelling the form binds it under — `A.g` for
---       `import m as A`, bare `g` for everything else.  `occ` is `moduleRefNameSet`'s
---       set of every name occurring in the module's own decl bodies.
---
--- The selective arm needs no occurrence test: naming a member in the import list IS the
--- write, and demanding a second one would let `import m.{g}` pass while `g` sits unused,
--- which is not a narrowing anyone asked for.
-ambiguousAdmitted : OrdMap Unit ->
+-- ambiguous ABOUT: those it binds under a spelling that [writes] answers for, one the
+-- module writes and its scope does not settle (SHADOW-SEMANTICS L3, L10(b)).  Every form
+-- routes through `importedBindings` exactly as `importFormRows` does, so a form added
+-- there reaches this check by construction: a wildcard (`None`) binds every export under
+-- its own name, a member list the locals it enumerates, and a whole-module alias, which
+-- has no member list, every export as `A.g`.
+ambiguousAdmitted : (String -> Bool) ->
   UsePath ->
   List (String, List String) ->
   List (String, List String)
-ambiguousAdmitted occ (UseAlias _ a) amb =
-  filterList (r => omHasKey (qualifiedLocal a (fst r)) occ) amb
-ambiguousAdmitted occ path amb = match importedBindings path
-  None => filterList (r => omHasKey (fst r) occ) amb
-  Some bindings => filterList (r => anyList (b => fst b == fst r) bindings) amb
+ambiguousAdmitted writes (UseAlias _ a) amb =
+  filterList (r => writes (qualifiedLocal a (fst r))) amb
+ambiguousAdmitted writes path amb = match importedBindings path
+  None => filterList (r => writes (fst r)) amb
+  Some bindings =>
+    filterList
+      (r => anyList (b => fst b == fst r && writes (snd b)) bindings)
+      amb
 
 pushAmbiguousImports : ModuleCtx ->
   String ->

@@ -1,0 +1,5 @@
+public export data R = R { x : Int, y : Int }
+
+export
+makeA : Int -> R
+makeA n = R { x = n, y = n + 1 }

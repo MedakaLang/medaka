@@ -95,7 +95,7 @@ import frontend.ast.{
 import types.tc_diag_text.{kindName}
 import support.util.{listLen}
 import types.repr.{ppTy}
-import frontend.ast.{UsePath(..), mkIdent}
+import frontend.ast.{Ident(..), UsePath(..), identOriginFold, mkIdent}
 import frontend.parser.{parse}
 import frontend.visibility.{pubUsePaths, useModId}
 import list.{drop, take, zipWith}
@@ -1173,6 +1173,108 @@ prop "a hub naming an interface carries its method at every later hop, never the
           == Some [("pick", ppScheme intScheme)]
         && lookupAssoc mid sets == Some ["pick"]
   all (m => carried (fst m)) hubs
+
+-- What module [mid] of [sources], dependency first, exports as methods: each spelling
+-- with the module whose interface declares it.
+exportedMethodsOf : String -> List (String, String) -> List (String, String)
+exportedMethodsOf mid sources =
+  let g = probeGraphCtx ()
+  let rows =
+    zipWith
+      (i m => declEnvModule g i (fst m) (parsedIn (fst m) (snd m)))
+      [1..=listLen sources]
+      sources
+  let menv = methodEnvGo g rows g.declEnvsRef.value.deMethods
+  map
+    ((n, Ident _ origin _) => (
+      n,
+      identOriginFold "" identity origin,
+    ))
+    (optionOr [] (omLookup mid menv.meExports))
+
+pickIface : String -> String
+pickIface name = "export interface \{name} a where\n  pick : a -> Int\n"
+
+test "a module's own value hides a carried method's spelling at every later hop, and naming an interface carries the methods of that declaration alone" =
+  let ab = [("a", pickIface "Box"), ("b", pickIface "Other")]
+  let both = ("both", "export import a.*\nexport import b.*\n")
+  let value = "export\npick : Int -> Int\npick n = n\n"
+  let own = ("own", "export import a.*\n\{value}")
+  let same = ("same", "export import a.*\n\{pickIface "Box"}")
+  expectEach
+    (map
+      ((label, mid, sources, expected) => (
+        label,
+        expectEqual expected (exportedMethodsOf mid sources),
+      ))
+      [
+        (
+          "a wildcard carries both",
+          "both",
+          ab ++ [both],
+          [
+            ("pick", "a"),
+            ("pick", "b"),
+          ],
+        ),
+        ("an own value hides the method", "own", ab ++ [own], []),
+        (
+          "a later wildcard does not bring it back",
+          "h",
+          ab ++ [own, ("h", "export import own.*\n")],
+          [],
+        ),
+        (
+          "nor does naming its interface",
+          "h",
+          ab ++ [own, ("h", "export import own.{Box}\n")],
+          [],
+        ),
+        (
+          "an own method stands alone over a hidden one",
+          "h",
+          ab ++ [own, ("h", "export import own.*\n\{pickIface "Mine"}")],
+          [("pick", "h")],
+        ),
+        (
+          "a value a list names hides a method a wildcard brings",
+          "h",
+          ab
+            ++ [
+              ("v", value),
+              ("h", "export import a.*\nexport import v.{pick}\n"),
+            ],
+          [],
+        ),
+        (
+          "a method a list names hides another a wildcard brings",
+          "h",
+          ab ++ [("h", "export import a.*\nexport import b.{pick}\n")],
+          [("pick", "b")],
+        ),
+        (
+          "an interface a list names hides the wildcard's of that name at the next hop",
+          "k",
+          [("a", pickIface "Box"), ("b", pickIface "Box")]
+            ++ [
+              ("h", "export import a.*\nexport import b.{Box}\n"),
+              ("k", "export import h.{Box}\n"),
+            ],
+          [("pick", "b")],
+        ),
+        (
+          "naming one of two interfaces carries its method alone",
+          "h",
+          ab ++ [both, ("h", "export import both.{Other}\n")],
+          [("pick", "b")],
+        ),
+        (
+          "naming an interface the source declares over a carried one carries its own",
+          "h",
+          ab ++ [same, ("h", "export import same.{Box}\n")],
+          [("pick", "same")],
+        ),
+      ])
 
 -- A row filed twice under one key is two candidates for its goal.  An origin that mints
 -- no identity has one key, the bare spelling; every other one has two.

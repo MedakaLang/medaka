@@ -1,0 +1,12 @@
+export import a.*
+
+public export data W =
+  | Leaf Int
+  | Tip Int
+
+export newtype Held = Held Int
+
+export
+own : W -> Int
+own (Leaf n) = n + 100
+own (Tip n) = n + 200

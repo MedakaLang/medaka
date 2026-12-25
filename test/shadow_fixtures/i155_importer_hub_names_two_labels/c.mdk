@@ -1,0 +1,5 @@
+export effect E
+
+export
+run_c : (Int -> <E> Int) -> Int -> <E> Int
+run_c f x = f x

@@ -1,2 +1,2 @@
-export import lib.a.{foo}
-export import lib.b.{foo}
+export import lib.a.*
+export import lib.b.*
