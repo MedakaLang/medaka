@@ -1461,7 +1461,8 @@ emitUnder runtime work store tag sets = do
   let argv =
     flatMap
         (name => ["-u", name])
-        (unitKnobs ++ ["MEDAKA_UNIT_PART", "MEDAKA_MODULE_STORE"])
+        (unitKnobs
+          ++ ["MEDAKA_UNIT_PART", "MEDAKA_MODULE_STORE", "MEDAKA_UNIT_BASE"])
       ++ [
         "MEDAKA_EMITTER_MODE=1",
         "MEDAKA_EMIT_UNITS=1",
@@ -1779,6 +1780,55 @@ test "unit emit: an emission from the record leaves what an emission of the whol
             )
             :: recordRows work ("shapes.mdk", shapesSrc) 0 recordEdits
               ++ recordRows work ("mid.mdk", midSrc) 100 importEdits))
+
+-- The program of three modules, its `shapes` as [shapes].
+threeModules : String -> List (String, String)
+threeModules shapes = [
+  ("shapes.mdk", shapes),
+  ("mid.mdk", midSrc),
+  ("main.mdk", entrySrc),
+  ("medaka.toml", "[project]\nname = \"three\"\nsite-root = \".\"\n"),
+]
+
+-- A tree's record is filed under its entry's path, so `two` has none.  The
+-- pair `one` left in its unit directory stands in for it; `three`, the same
+-- sources with no pair, emits the whole program and must leave what `two`
+-- left.  Each tree names its trap sites from its own root, as the compiler's
+-- project does: a pair is of the files it names.  The part `two` emitted files the entry's IR with its record, so the
+-- emission after it plans from `two`'s own.
+test "unit emit: a tree with no record plans from the pair another tree's emission left" = withScratchDir
+  (work =>
+    let store = "\{work}/store"
+    let edited = threeModules (replaceAll "+ 40" "+ 41" shapesSrc)
+    match (do
+      _ <- writeTree "\{work}/one" (threeModules shapesSrc)
+      _ <- emitOver "\{work}/one" store "one" []
+      _ <- writeTree "\{work}/two" edited
+      handed <- emitOver "\{work}/two" store "two" [
+        "MEDAKA_UNIT_BASE=\{store}.one",
+      ]
+      _ <- writeTree "\{work}/three" edited
+      alone <- emitOver "\{work}/three" store "three" []
+      _ <- writeTree
+        "\{work}/two"
+        (threeModules (replaceAll "+ 40" "+ 42" shapesSrc))
+      own <- emitOver "\{work}/two" store "two-again" []
+      Ok (handed, alone, own))
+      Err e => fail e
+      Ok (Emitted code out err listed, Emitted aloneCode aloneOut aloneErr aloneListed, Emitted ownCode _ ownErr _) => expectAll
+        [
+          labelFail
+            "the exit statuses"
+            (expectEqual (0, 0, 0) (code, aloneCode, ownCode)),
+          labelFail "from the pair" (expectEqual FromPart (cameBy err)),
+          labelFail
+            "and says so"
+            (expectTextContainsAll ["plans from the one handed to it"] err),
+          labelFail "with no pair" (expectEqual FromWhole (cameBy aloneErr)),
+          labelFail "the entry's IR" (expectEqual aloneOut out),
+          labelFail "the manifest" (expectEqual aloneListed listed),
+          labelFail "from its own record" (expectEqual FromPart (cameBy ownErr)),
+        ])
 
 -- An extern is called by its declared type, and no unit's interface names one.
 rootSrc : String

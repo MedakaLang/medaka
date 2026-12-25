@@ -134,7 +134,7 @@ BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # (BUILDER_KEY), or goes two stages, of which the old builder still does the first
 # (see STAGE A BY THE BUILDER). One build pays for it; the builder's stores are
 # keyed on its identity, so the new one's start empty.
-BUILDER_GENERATION=5
+BUILDER_GENERATION=6
 BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
 # The stdlib package object of the last build and the key it was emitted under: a
 # one-stage link needs a package before the binary that emits this tree's exists.
@@ -979,7 +979,7 @@ cache_evict() {
         *) _n=$((_n + 1)); [ "$_n" -le "$CACHE_MAX" ] && continue ;;
       esac
       _key="$(basename "${_e%.bin}")"
-      rm -f "$_e" "${_e%.bin}.sha"
+      rm -f "$_e" "${_e%.bin}.sha" "${_e%.bin}.record.tar"
       # Leave a tombstone so a future cache_get miss on this exact key can report
       # "evicted" rather than "never built" — the two look identical otherwise, and
       # only this call site knows which one just happened (#2781).
@@ -2132,6 +2132,45 @@ build_note() {
   return 0
 }
 
+# ---- THE RECORD THAT GOES WITH A BINARY ----
+#
+# An emission plans against the record of the last one in its tree
+# (compiler/tools/emit_units.mdk, "the program record"), and a tree the cache gave its
+# binary has emitted nothing: its first build after an edit would emit the whole
+# program. So an emission also leaves its record in $UNIT_DIR under a name that holds
+# no path (base-<id>.rec, base-<id>.ll); record_store keeps the pair with the binary
+# it made, and record_restore puts the pair of a restored binary where this tree's
+# emissions look when the store holds no record of their own (MEDAKA_UNIT_BASE).
+# The pair is a shortcut the emitter checks before it plans from it: nothing here
+# fails a build, and a pair that is lost costs one emission of the whole program.
+BASE_RECORD_DIR="$ROOT/.medaka/base-record"
+
+# record_store KEY: keep the pair the last emission left, under the binary's key.
+record_store() {
+  [ -n "$CACHE_DIR" ] && [ -n "$1" ] || return 0
+  ls "$UNIT_DIR"/base-*.rec >/dev/null 2>&1 || return 0
+  _rs="$CACHE_DIR/$1.record.tar"
+  ( cd "$UNIT_DIR" && tar -cf "$_rs.new.$$" base-*.rec base-*.ll ) 2>/dev/null \
+    && mv -f "$_rs.new.$$" "$_rs" 2>/dev/null \
+    || rm -f "$_rs.new.$$"
+  return 0
+}
+
+# record_restore KEY: this tree's pair becomes the one kept under KEY; false when
+# none is.
+record_restore() {
+  [ -n "$CACHE_DIR" ] && [ -n "$1" ] && [ -f "$CACHE_DIR/$1.record.tar" ] || return 1
+  _rr="$BASE_RECORD_DIR.new.$$"
+  rm -rf "$_rr"
+  mkdir -p "$_rr" 2>/dev/null || return 1
+  if ( cd "$_rr" && tar -xf "$CACHE_DIR/$1.record.tar" ) 2>/dev/null; then
+    rm -rf "$BASE_RECORD_DIR"
+    mv "$_rr" "$BASE_RECORD_DIR" 2>/dev/null && return 0
+  fi
+  rm -rf "$_rr"
+  return 1
+}
+
 builder_emit() {
   [ "${MEDAKA_MODULE_STORE+set}" = set ] || mkdir -p "$MODULE_STORE_SHARED" 2>/dev/null
   # Units for the CLI's graph alone (see UNITS): any other graph is one module.
@@ -2143,7 +2182,7 @@ builder_emit() {
   _be_t0="$(date +%s)"
   MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" MEDAKA_STORE_CUTOFF="$STORE_CUTOFF" \
     MEDAKA_EMIT_UNITS="$_be_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER= \
-    MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" \
+    MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$BASE_RECORD_DIR" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   _be_rc="$?"
@@ -2179,7 +2218,7 @@ emit_graph() {
     unit_dirs
   fi
   if MEDAKA_EMIT_UNITS="$_eg_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER="$FP_FULL" \
-     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" \
+     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$BASE_RECORD_DIR" MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" \
      "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     abi_matches "$out_ll" && return 0
     echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
@@ -2490,6 +2529,8 @@ elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && { cache_get "$CLI_KEY" "$OUT" "$CLI_
   # exactly the crossed-arm result [T-EMITTER-BENCH]'s two-rebuild protocol exists to
   # rule out, and the flag's only purpose is to make both stages real.
   echo "stage B: medaka restored from build cache ($CLI_KEY) — skipping the emit and the link."
+  # The record of the emission that made it, for this tree's first emission.
+  record_restore "$CLI_KEY" || record_restore "$CLI_KEY_ONE" || true
 else
   STAGE_B_T0="$(date +%s)"
   CLI_LL="$WORK/medaka_cli.ll"
@@ -2718,8 +2759,8 @@ else
     # A one-stage binary is shared under the code generator that printed it, which
     # the key names as this tree's: one a builder with other passes printed stays
     # in its tree.
-    if [ "$ONE_STAGE" != "1" ]; then cache_put "$CLI_KEY" "$OUT"
-    elif [ "$BUILDER_SAME_PASSES" = "1" ]; then cache_put "$CLI_KEY_ONE" "$OUT"; fi
+    if [ "$ONE_STAGE" != "1" ]; then cache_put "$CLI_KEY" "$OUT"; record_store "$CLI_KEY"
+    elif [ "$BUILDER_SAME_PASSES" = "1" ]; then cache_put "$CLI_KEY_ONE" "$OUT"; record_store "$CLI_KEY_ONE"; fi
   fi
   # Keep the package for the next one-stage link, under its key only when this
   # tree's emitter made it from sources that did not move.
