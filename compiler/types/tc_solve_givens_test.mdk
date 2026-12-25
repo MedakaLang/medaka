@@ -479,3 +479,25 @@ ifaceName i = "I\{intToString i}"
 prop "adding a given never removes a goal the givens answered" (c : GivenCase) =
   let (GivenCase gs extra goal) = c
   not (answers gs goal) || answers (extra :: gs) goal
+
+-- Both given at each interface, the ones of `A` with one of `B` between them.
+test "a goal reads the givens of its own interface among those of others" =
+  let gctx = probeGraphCtx ()
+  let (Scopes3 outer inner _) = threeScopes gctx
+  givenIn gctx outer 0 (slotOf "A" [intM] [])
+  givenIn gctx outer 1 (slotOf "B" [boolM] [])
+  givenIn gctx outer 2 (slotOf "A" [boolM] [])
+  givenIn gctx inner 0 (slotOf "B" [intM] [])
+  let holds name arg scope = goalGivenAt gctx (ifaceOf name) [arg] scope
+  expectAll [
+    expectEqual
+      [True, True, False, True]
+      (map
+        (goal => holds (fst goal) (snd goal) outer)
+        [("A", intM), ("A", boolM), ("B", intM), ("B", boolM)]),
+    expectTrue (holds "B" intM inner),
+    expectTrue (holds "A" boolM inner),
+    expectEqual
+      ["A", "B", "A"]
+      (map (g => g.geSlot.psIface.irName) (givensOnChain gctx outer)),
+  ]

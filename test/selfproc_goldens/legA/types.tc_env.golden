@@ -119,23 +119,24 @@ hasImportDefiner : ModuleCtx -> String -> Bool
 headBucketKey : Option HeadKey -> RegKey
 headJudgeOf : ModuleCtx -> HeadJudge
 headKindsIn : Map String (List (TabKey, List Kind)) -> TyConOrigin -> String -> Option (List Kind)
+headScanLimit : Int
 headTabEq : Option HeadKey -> Option TabKey -> Bool
 headTabIs : Option HeadKey -> TabKey -> Bool
 headTabOf : Option HeadKey -> Option TabKey
 headlessBucketKey : RegKey
 headsMayBeMalformed : ModuleCtx -> Bool
 ieAddRows : List ImplRow -> ImplEnv -> ImplEnv
-ieAnyRowForIface : List ImplRow -> IfaceRef -> Bool
 ieCandidatesForIface : ImplEnv -> Option HeadKey -> IfaceRef -> List Mono -> List KeyEntry
 ieCandidatesForMethod : GraphCtx -> ImplEnv -> Option HeadKey -> String -> Option (List IfaceRef) -> List Mono -> List KeyEntry
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
 ieDefinesReqMethodAtGo : List ImplRow -> String -> Option TabKey -> Bool
-ieEntriesForIface : List ImplRow -> IfaceRef -> List Mono -> List KeyEntry
+ieEntriesForGoals : List ImplRow -> List Mono -> List KeyEntry
 ieEntriesForMethod : GraphCtx -> List ImplRow -> String -> Option (List IfaceRef) -> List Mono -> List KeyEntry
 ieFileRow : ImplRow -> ImplEnv -> ImplEnv
 ieFileRowByHead : ImplRow -> ImplEnv -> ImplEnv
 ieHeadCandidateExists : ImplEnv -> IfaceRef -> HeadKey -> Bool
 ieHeadRows : Option HeadKey -> ImplEnv -> List ImplRow
+ieIfaceHeadRows : ImplEnv -> Option HeadKey -> IfaceRef -> List ImplRow
 ieImplExistsForHeadGo : GraphCtx -> List ImplRow -> String -> TabKey -> Option (List IfaceRef) -> Bool
 ieImplExistsForHeadOf : ModuleCtx -> ImplEnv -> String -> HeadKey -> Option (List IfaceRef) -> Bool
 ieInScope : ImplScope -> Int -> Bool
@@ -163,9 +164,11 @@ ieRowWithSeq : List ImplRow -> Int -> Option ImplRow
 ieRowsAll : ImplEnv -> List ImplRow
 ieRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 ieRowsRequiring : ImplEnv -> List ImplRow
+ieScanIface : ImplScope -> IfaceRef -> Int -> List ImplRow -> Option (List ImplRow)
 ieScopeFor : String -> DeclEnvs -> ImplScope
 ieScopedFor : String -> DeclEnvs -> ImplEnv -> ImplEnv
 ieSeatRows : List ImplRow -> ImplEnv -> ImplEnv
+ieSpelledHeadRows : String -> Option HeadKey -> ImplEnv -> List ImplRow
 ieUniverse : ImplEnv -> ImplUniverse
 ifaceExportsIndex : GraphCtx -> Unit -> Map String (List (String, List String))
 ifaceKindsHere : ModuleCtx -> IfaceRef -> List Kind

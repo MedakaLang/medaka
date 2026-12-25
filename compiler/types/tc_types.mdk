@@ -1925,6 +1925,13 @@ public export data GivenEntry = GivenEntry {
   geProvenance : GivenProvenance,
 }
 
+-- The givens one scope declares, newest first: all of them, and those of each interface by
+-- its declaration identity (`tc_env.oblIfaceKey`), which is how a goal reads them.
+public export data ScopeGivens = ScopeGivens {
+  sgAll : List GivenEntry,
+  sgByIface : Map TabKey (List GivenEntry),
+}
+
 -- A given is either declared (a signature slot, an impl `requires` slot) or the
 -- projection of a declared given onto one of its interface's transitive supers.
 public export data GivenProvenance =
@@ -2005,10 +2012,9 @@ public export data GraphRun = GraphRun {
   -- the numlit channel's length, maintained by `pushNumlit` beside every write, so a
   -- mark is O(1) — the goals channel's `goalsN`, for the one other windowed channel
   numlitN : Ref Int,
-  -- The given environment, by the ordinal of the scope each given is declared in, newest
-  -- first.  A goal reads the scopes on its own chain and no other (`givensOnChain`), so a
+  -- The given environment, by the ordinal of the scope each given is declared in.  A goal reads the scopes on its own chain and no other (`givensOnChain`), so a
   -- given of a sibling scope, or of another module, never answers it.
-  gGiven : Ref (Map Int (List GivenEntry)),
+  gGiven : Ref (Map Int ScopeGivens),
   moduleRanges : Ref (List (String, GraphMarks)),
   -- #2548: one `StampCtx` per module that finished elaborating, NEWEST FIRST, cut at
   -- the point that module's stampers used to run.  `drainStampQueue` replays them in
