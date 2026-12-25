@@ -1,5 +1,5 @@
 # META
-source_lines=4579
+source_lines=4587
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -1894,6 +1894,13 @@ extendLocalAs binder env n s = { env |
   teIsLocal = omInsert n True env.teIsLocal,
 }
 
+-- [env] with the local [n] bound to the value of [rhs].  A `let` of a value
+-- does not see itself, so the abstraction reads [rhs] in the scope before it:
+-- a name [rhs] shares with [n] is the binding [n] hides.
+export
+extendLocalLet : TcEnv -> String -> Scheme -> Expr -> TcEnv
+extendLocalLet env n s rhs = extendLocalAs (ALet rhs) env n s
+
 export
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendLocalVars env [] = env
@@ -1924,8 +1931,9 @@ withCtors mctx cs = TcEnv {
   teDyn = dynFor mctx,
 }
 
--- EFFECTS WS-2: seed α's known-prefix scope with a same-function-body let RHS.
--- Prepended (most-recent-first) to mirror α's own `(x,e1)::lets` accumulation.
+-- [n], already bound in [env], read by the abstraction as [rhs].  The entry
+-- sits over the binding's own, so [rhs] does not read an outer definition of
+-- the name: this is for a member of a recursive group.
 export
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 seedAlphaLets env n rhs =
@@ -4940,6 +4948,8 @@ methodRowSameNameView rows =
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
 (DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DTypeSig true "extendLocalLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "Expr") (TyCon "TcEnv"))))))
+(DFunDef false "extendLocalLet" ((PVar "env") (PVar "n") (PVar "s") (PVar "rhs")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -5850,6 +5860,8 @@ methodRowSameNameView rows =
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
 (DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DTypeSig true "extendLocalLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "Expr") (TyCon "TcEnv"))))))
+(DFunDef false "extendLocalLet" ((PVar "env") (PVar "n") (PVar "s") (PVar "rhs")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))

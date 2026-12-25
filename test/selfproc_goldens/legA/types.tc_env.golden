@@ -103,6 +103,7 @@ envFor : ModuleCtx -> TcEnv
 envVarType : TcEnv -> String -> Option Mono
 extendBindings : TcEnv -> List (String, EnvBinding) -> TcEnv
 extendLocalAs : AlphaBinder -> TcEnv -> String -> Scheme -> TcEnv
+extendLocalLet : TcEnv -> String -> Scheme -> Expr -> TcEnv
 extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendMethodRow : TcEnv -> String -> MethodSchemeRow -> TcEnv
