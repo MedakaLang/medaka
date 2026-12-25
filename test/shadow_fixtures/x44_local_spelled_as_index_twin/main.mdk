@@ -1,0 +1,21 @@
+-- L6: `xs[i]` over an array, list or string reads the prelude's `Index` impl; a
+-- local spelled like the symbol of that impl's twin never takes the read.
+param : Int -> Array Int -> Int -> Int
+param m636f7265__arrayIndexAt xs i = m636f7265__arrayIndexAt + xs[i]
+
+called : (Int -> Int -> Int -> Int) -> Array Int -> Int
+called m636f7265__arrayIndexAt xs = xs[1]
+
+lets : List Int -> String -> Int
+lets ys s =
+  let m636f7265__listIndexAt a b = a * b
+  let m636f7265__stringIndexAt = 100
+  m636f7265__listIndexAt ys[0] ys[1]
+    + (if s[1] == 'b' then m636f7265__stringIndexAt else 0)
+
+main =
+  println (param 1 [|10, 20|] 1)
+  println (called (_ _ _ => 99) [|10, 20|])
+  println (lets [4, 5] "abc")
+  println (match (1, [|8, 9|])
+    (m636f7265__arrayIndexAt, xs) => xs[m636f7265__arrayIndexAt])

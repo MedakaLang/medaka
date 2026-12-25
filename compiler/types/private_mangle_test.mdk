@@ -856,3 +856,36 @@ test "qualified globals cannot be captured by local binders" =
           main = f 4 + Lib.apply 0
           """, "13"),
       ])
+
+test "a local spelled like a symbol, or `panic`, is told apart from the program's" =
+  let decls =
+    declsOf
+      "app"
+      (mangled [
+        (
+          "app",
+          """
+    f m636f7265__arrayIndexAt = m636f7265__arrayIndexAt
+    g panic = panic
+    h panicAt = panicAt
+    """,
+        ),
+      ])
+  expectAll [
+    expectEqual (Some "m636f7265__arrayIndexAt$pm") (paramOf "f" decls),
+    expectEqual (Some "panic$pm") (paramOf "g" decls),
+    expectEqual (Some "panicAt") (paramOf "h" decls),
+  ]
+
+-- The one variable [name]'s parameter list binds, where its body reads it too.
+paramOf : String -> List Decl -> Option String
+paramOf _ [] = None
+paramOf name ((DFunDef _ n [PVar p _ _] body _ _) :: rest)
+  | n == mangledName "app" name && bodyVar body == p = Some p
+  | otherwise = paramOf name rest
+paramOf name (_ :: rest) = paramOf name rest
+
+bodyVar : Expr -> String
+bodyVar (ELoc _ e) = bodyVar e
+bodyVar (EVar x) = x
+bodyVar _ = ""

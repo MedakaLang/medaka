@@ -111,6 +111,9 @@ An `export import m.{...}` carries constructors only through `T(..)`.
   the guard sentinel `$fallthrough`; no program can bind it, so a user, imported, parameter
   or local `setRef` leaves `r := v` alone, and an `extern` of either `runtime.mdk`
   spelling outside `runtime.mdk` is refused (`T-FFI-RESERVED-NAME`).
+  The references a build inserts after resolving, the located form of `panic m` and the
+  one of a prelude `xs[i]`, denote the runtime's and the prelude's declarations in the
+  same way, whatever a program declares or binds under those spellings.
 - **L7 (operators).** An operator denotes its prelude method; no bare binding changes it.
 - **L8 (reaching a hidden method).** A method hidden by rungs 1-4 is reached through a
   module alias (`import core as C`, then `C.m`) or a member alias
