@@ -38,7 +38,9 @@
 # compiler-soundness, seed-health, inlang, wasm.  The `inlang` context is a job that
 # only reads the result of the `inlang-shard` matrix, whose steps carry the guards, so
 # both are checked here, and the aggregator is held to the shape that keeps a red
-# shard red (see AGGREGATORS below).
+# shard red (see AGGREGATORS below).  The `seed-health` context is a job that only
+# reads what the `seed` step of `build` wrote; it and that step are held to the
+# shape that keeps a seed that did not build red (seed_step_problems below).
 #
 # EXTRACTION (F2 hardening, review-round finding): step `if:` conditions are read via
 # PyYAML, not a raw-line regex — a YAML parser is indentation- and folding-invariant by
@@ -199,26 +201,121 @@ def collector_problems(doc, jobs):
             problems.append(f'{scope} must not override run defaults for the MCP collector step')
     return problems
 
-# A required context that only aggregates a matrix: it must need that matrix and run
-# on `!cancelled()`.  A plain `needs:` skips it when a shard fails, and a skipped
-# required context counts as passing.
-AGGREGATORS = {"inlang": "inlang-shard"}
+# A required context that only reports another job: it must need that job and run
+# on exactly `!cancelled()`.  A plain `needs:` skips it when that job fails, a
+# condition that adds a test of that job's result skips it the same way, and a
+# skipped required context counts as passing.  Neither it nor a step of it may
+# continue on error.  Each names the expression it reads and the one value it
+# passes on: a matrix's result, or the output a step of the job wrote.
+AGGREGATORS = {
+    "inlang": ("inlang-shard", "needs.inlang-shard.result", "success"),
+    "seed-health": ("build", "needs.build.outputs.seed", "pass"),
+}
 
 def aggregator_problems(jobs):
     problems = []
-    for agg, matrix in sorted(AGGREGATORS.items()):
+    for agg, (matrix, read, value) in sorted(AGGREGATORS.items()):
         jobdef = jobs.get(agg) or {}
         needs = jobdef.get('needs') or []
         if isinstance(needs, str):
             needs = [needs]
         if matrix not in needs:
             problems.append(f"job '{agg}' does not need '{matrix}'")
-        if '!cancelled()' not in collapse(str(jobdef.get('if', ''))):
-            problems.append(f"job '{agg}' has no `if: ${{{{ !cancelled() }}}}`, so a failed '{matrix}' would skip it")
-        runs = ' '.join(collapse(str(st.get('run', ''))) + ' ' + collapse(str(st.get('env', '')))
-                        for st in (jobdef.get('steps') or []) if isinstance(st, dict))
-        if f"needs.{matrix}.result" not in runs or 'success' not in runs:
-            problems.append(f"job '{agg}' never tests needs.{matrix}.result against success")
+        if collapse(str(jobdef.get('if', ''))) != '${{ !cancelled() }}':
+            problems.append(f"job '{agg}' must run on exactly `if: ${{{{ !cancelled() }}}}`, or a failed '{matrix}' could skip it")
+        steps = [st for st in (jobdef.get('steps') or []) if isinstance(st, dict)]
+        if 'continue-on-error' in jobdef or any('continue-on-error' in st for st in steps):
+            problems.append(f"job '{agg}' sets continue-on-error: a failed read would report success")
+        runs = ' '.join(collapse(str(st.get('run', ''))) + ' ' + collapse(str(st.get('env', ''))) for st in steps)
+        if read not in runs or value not in runs:
+            problems.append(f"job '{agg}' never tests {read} against {value}")
+    return problems + seed_step_problems(jobs)
+
+# `seed-health` reports the `seed` step of `build`.  That step is the cold bootstrap
+# and the one writer of the job's `seed` output, and it runs before the job
+# restores a cache or takes an artifact.  The script of that step and the script
+# that reads the output are held to the texts below, whole: either one decides
+# whether a seed that did not build reads red, and a one-line edit of either can
+# undo that (a status that is not read, `SEED=pass` ahead of the test).  An edit
+# to either script is made here too, where it is read for that.
+SEED_STEP_RUN = r'''# A seed that cannot do its job is a HARD failure. The script exits
+# nonzero for that and `tee` would hide it, so its own status is read, and
+# its last line too.
+sh test/bootstrap_from_seed.sh 2>&1 | tee /tmp/seed.log
+rc="${PIPESTATUS[0]}"
+if [ "$rc" -ne 0 ] || ! grep -q 'BOOTSTRAP-FROM-SEED PASS' /tmp/seed.log; then
+  echo "::error::The seed can no longer build a working emitter. Re-mint: sh test/refresh_seed.sh"
+  exit 1
+fi
+# Drift is informative, not actionable-right-now. Surface it, don't block.
+if grep -q 'C3a WARN' /tmp/seed.log; then
+  echo "::warning::Seed has DRIFTED from current emission (still works). Re-mint at the next checkpoint: sh test/refresh_seed.sh"
+fi
+echo "health=pass" >> "$GITHUB_OUTPUT"
+'''
+
+SEED_READER_RUN = r'''echo "build: $BUILD; its seed step: ${SEED:-did not pass}; docs-only: ${DOCS_ONLY:-unknown}"
+if [ "$DOCS_ONLY" = true ] && [ "$BUILD" = success ]; then
+  echo "docs-only change: the seed was not built."
+  exit 0
+fi
+if [ "$SEED" != pass ]; then
+  echo "::error::The seed did not build a working emitter: see the step 'Seed must still build a working emitter' of the job 'build medaka once'."
+  exit 1
+fi
+'''
+
+SEED_READER_ENV = {
+    'SEED': '${{ needs.build.outputs.seed }}',
+    'BUILD': '${{ needs.build.result }}',
+    'DOCS_ONLY': '${{ needs.detect.outputs.docs_only }}',
+}
+
+def script_lines(text):
+    return [ln.rstrip() for ln in str(text).strip().splitlines()]
+
+def seed_step_problems(jobs):
+    problems = []
+    build = jobs.get('build') or {}
+    outputs = build.get('outputs') or {}
+    if collapse(str(outputs.get('seed', ''))) != '${{ steps.seed.outputs.health }}':
+        problems.append("job 'build' must publish `seed: ${{ steps.seed.outputs.health }}`")
+    steps = [st for st in (build.get('steps') or []) if isinstance(st, dict)]
+    seeds = [i for i, st in enumerate(steps) if st.get('id') == 'seed']
+    if len(seeds) != 1:
+        problems.append(f"job 'build' must have exactly one step with `id: seed` (found {len(seeds)})")
+        return problems
+    at = seeds[0]
+    if script_lines(steps[at].get('run', '')) != script_lines(SEED_STEP_RUN):
+        problems.append("the script of the `seed` step of 'build' is not the one held here (SEED_STEP_RUN)")
+    if 'continue-on-error' in steps[at] or 'shell' in steps[at]:
+        problems.append("the `seed` step of 'build' must not set continue-on-error or a shell")
+    if 'defaults' in build or 'continue-on-error' in build:
+        problems.append("job 'build' must not set defaults or continue-on-error: its `seed` step reads bash's PIPESTATUS and must fail the job")
+    for st in steps[:at]:
+        uses = str(st.get('uses', ''))
+        with_ = st.get('with') or {}
+        if ('actions/cache' in uses or 'download-artifact' in uses
+                or str(with_.get('build-cache', '')) == 'true'
+                or str(with_.get('binary', '')) not in ('', 'None')
+                or str(with_.get('package-artifact', '')) == 'consume'):
+            problems.append(f"job 'build' restores or downloads before its `seed` step: {st.get('name') or uses}")
+    reader = jobs.get('seed-health') or {}
+    rsteps = [st for st in (reader.get('steps') or []) if isinstance(st, dict)]
+    if len(rsteps) != 1:
+        problems.append(f"job 'seed-health' must have exactly one step (found {len(rsteps)})")
+        return problems
+    step = rsteps[0]
+    extra = set(step) - {'name', 'env', 'run', '__line__'}
+    if extra:
+        problems.append(f"the step of 'seed-health' has unexpected fields {sorted(extra)}: with an `if:` the job could pass having read nothing")
+    env = {k: collapse(str(v)) for k, v in (step.get('env') or {}).items() if k != '__line__'}
+    if env != SEED_READER_ENV:
+        problems.append("the step of 'seed-health' must read exactly SEED, BUILD and DOCS_ONLY (SEED_READER_ENV)")
+    if 'env' in reader:
+        problems.append("job 'seed-health' must not set a job-level env")
+    if script_lines(step.get('run', '')) != script_lines(SEED_READER_RUN):
+        problems.append("the script of 'seed-health' is not the one held here (SEED_READER_RUN)")
     return problems
 
 # ---- Regex-based fallback (only if YAML fails to parse) -------------------------

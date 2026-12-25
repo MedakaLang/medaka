@@ -76,9 +76,9 @@ emit() { "$1" "$RUNTIME" "$CORE" "$DRIVER" "$SELFHOST" "$STDLIB"; }
 clang_ir() { "$CC" -pthread $GC_CFLAGS "$1" "$RT" $GC_LIBS -lm -o "$2" 2>"$WORK/$(basename "$2").cc.err"; }
 
 # ── seed bootstrap (replaces the old `$MAIN run` interpreted emission) ──────────
-# emitA is the seed's emission of D, compiled. CI's seed-health job builds that
-# same emitter (test/bootstrap_from_seed.sh: clang(seed) -> emit D -> clang -O2)
-# and shares it as the medaka-seed-emitter bundle; MEDAKA_SEED_BUNDLE names its
+# emitA is the seed's emission of D, compiled. The seed step of CI's build job
+# builds that same emitter (test/bootstrap_from_seed.sh: clang(seed) -> emit D ->
+# clang -O0) and shares it as the medaka-seed-emitter bundle; MEDAKA_SEED_BUNDLE names its
 # directory. It is used as emitA only when it was built at this checkout's commit
 # from this committed seed and its bytes are the ones it recorded. Emission does
 # not depend on the opt level emitA was compiled at, so REF is the same bytes
@@ -108,7 +108,7 @@ bundle_emitter || bundle_rc=$?
 if [ "$bundle_rc" = 2 ]; then
   echo "FAIL (seed bundle): MEDAKA_SEED_BUNDLE=$MEDAKA_SEED_BUNDLE is there but does not verify"; exit 1
 elif [ "$bundle_rc" = 0 ]; then
-  echo "step 0: emitA = seed-health's seed-bootstrapped emitter ($MEDAKA_SEED_BUNDLE, verified)"
+  echo "step 0: emitA = CI's seed-bootstrapped emitter ($MEDAKA_SEED_BUNDLE, verified)"
 else
   SEED="$WORK/seed.ll"
   echo "step 0: gunzip committed seed ..."
