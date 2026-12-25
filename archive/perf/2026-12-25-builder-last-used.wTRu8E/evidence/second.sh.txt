@@ -1,0 +1,12 @@
+#!/bin/sh
+# Later builds in a tree: wB keeps the builder of another code generator, wA its own.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+cd $S/bn
+for n in 1 2 3; do
+  for w in wB wA; do
+    printf '\nmeasuredLater%s : Int -> Int\nmeasuredLater%s n = n + %s\n' "$n" "$n" "$n" >> $S/bn/$w/compiler/tools/add_cmd.mdk
+    env MEDAKA_BUILDER_KIN=0 /usr/bin/time -o $S/bn/$w.time2 -f "%e s wall %U user %S sys" /var/tmp/medaka-build-slots/run.sh make -C $S/bn/$w medaka > $S/bn/$w.log2.$n 2>&1
+    echo "$w build $n rc=$? $(cat $S/bn/$w.time2)"; tail -1 /var/tmp/medaka-scratch/medaka-build-notes | cut -f2,4 | cut -c1-230
+  done
+done
+cut -d' ' -f1-3 /proc/loadavg

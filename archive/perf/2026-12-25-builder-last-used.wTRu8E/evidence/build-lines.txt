@@ -1,0 +1,52 @@
+# seconds<TAB>what the build said (the last lines of /var/tmp/medaka-scratch/medaka-build-notes for the measured trees)
+wB	19	units: this tree has no record of an emission, and plans from the one handed to it|units: the whole program is emitted: the entry driver.medaka_cli changed|
+wB	37	build: the builder came from the cache, of another code generator; the builder's code generator is an earlier one; emit 19s; one stage; stage B: 29s for emit + link; 1s after the link; generation 5
+wA	46	
+wA	90	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 34s; emit 46s; stage B: 50s for emit + link; 0s after the link; generation 5
+wC	16	units: this tree has no record of an emission, and plans from the one handed to it|units: the whole program is emitted: the entry driver.medaka_cli changed|
+wC	1	units: no module changed since the last emission|
+wC	50	
+wC	205	build: the builder came from the cache, of another code generator; the builder's code generator is an earlier one; emit 16s; started again with two stages after 39s: the builder prints another stdlib package; cold start by a stored builder; emit 1s; stage A: by the builder in 4s; emit 50s; stage B: 159s for emit + link; 1s after the link; generation 5
+wD	42	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 39s; the binary came from the cache; generation 5
+wE	46	
+wE	202	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 42s; emit 46s; stage B: 153s for emit + link; 5s after the link; generation 5
+wF	19	units: this tree has no record of an emission, and plans from the one handed to it|units: the whole program is emitted: the entry driver.medaka_cli changed|
+wF	1	units: no module changed since the last emission|
+wF	47	
+wF	202	build: the builder came from the cache, of another code generator; the builder's code generator is an earlier one; emit 19s; started again with two stages after 40s: the builder prints another stdlib package; cold start by a stored builder; emit 1s; stage A: by the builder in 4s; emit 47s; stage B: 157s for emit + link; 0s after the link; generation 5
+wB	4	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wB	13	build: the builder's code generator is an earlier one; emit 4s; one stage; stage B: 7s for emit + link; 5s after the link; generation 5
+wA	15	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wA	20	build: emit 15s; one stage; stage B: 17s for emit + link; 1s after the link; generation 5
+wB	4	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wB	13	build: the builder's code generator is an earlier one; emit 4s; one stage; stage B: 6s for emit + link; 6s after the link; generation 5
+wA	3	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wA	7	build: emit 3s; one stage; stage B: 6s for emit + link; 0s after the link; generation 5
+wB	2	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wB	12	build: the builder's code generator is an earlier one; emit 2s; one stage; stage B: 5s for emit + link; 5s after the link; generation 5
+wA	3	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wA	7	build: emit 3s; one stage; stage B: 5s for emit + link; 1s after the link; generation 5
+wA	3	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wA	13	build: emit 3s; one stage; stage B: 6s for emit + link; 6s after the link; generation 5
+wB	2	build: the builder's code generator is an earlier one; the binary came from the cache; generation 5
+wA	3	units: tools.add_cmd changed since the last emission, and no other unit is lowered again|
+wA	15	build: emit 3s; one stage; stage B: 6s for emit + link; 7s after the link; generation 5
+wB	2	build: the builder's code generator is an earlier one; the binary came from the cache; generation 5
+r-7f60fa0eb9c547a7	46	
+r-7f60fa0eb9c547a7	1	units: no module changed since the last emission|
+r-7f60fa0eb9c547a7	63	
+r-7f60fa0eb9c547a7	155	build: the builder came from the cache, of another code generator; the builder's code generator is an earlier one; emit 46s; started again with two stages after 83s: the builder prints another stdlib package; cold start by a stored builder; emit 1s; stage A: by the builder in 3s; emit 63s; stage B: 66s for emit + link; 1s after the link; generation 5
+r-cf02f93c31d0ee67	23	units: this tree has no record of an emission, and plans from the one handed to it|units: the whole program is emitted: the entry driver.medaka_cli changed|
+r-cf02f93c31d0ee67	2	units: no module changed since the last emission|
+r-cf02f93c31d0ee67	21	
+r-cf02f93c31d0ee67	62	build: the builder came from the cache, of another code generator; the builder's code generator is an earlier one; emit 23s; started again with two stages after 33s: the builder prints another stdlib package; cold start by a stored builder; emit 2s; stage A: by the builder in 4s; emit 21s; stage B: 23s for emit + link; 1s after the link; generation 5
+wG	15	units: this tree has no record of an emission, and plans from the one handed to it|units: the whole program is emitted: the entry driver.medaka_cli changed|
+wG	26	build: the builder came from the cache; emit 15s; one stage; stage B: 24s for emit + link; 0s after the link; generation 5
+wI	54	
+wI	99	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 33s; emit 54s; stage B: 57s for emit + link; 6s after the link; generation 5
+wH	15	units: this tree has no record of an emission, and plans from the one handed to it|units: the whole program is emitted: the entry driver.medaka_cli changed|
+wH	23	build: the builder came from the cache, of another code generator; the builder's code generator is an earlier one; emit 15s; one stage; stage B: 22s for emit + link; 0s after the link; generation 5
+wJ	17	units: this tree has no record of an emission, and plans from the one handed to it|units: the whole program is emitted: the entry driver.medaka_cli changed|
+wJ	29	build: the builder came from the cache, of another code generator; the builder's code generator is an earlier one; emit 17s; one stage; stage B: 26s for emit + link; 1s after the link; generation 5
+wK	51	
+wK	94	build: two stages: no builder; cold start by a stored builder; stage A: rebuilt as one program in 33s; emit 51s; stage B: 53s for emit + link; 6s after the link; generation 5
