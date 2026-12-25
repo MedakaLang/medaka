@@ -1,0 +1,41 @@
+-- The same positions with a literal outside the bound: each is refused at the
+-- literal, which the refusal names.
+type Cfg = String @FileRead "cfg/*"
+
+choose : (Int -> b) -> b
+choose f = f 1
+
+takes : (Int -> Cfg) -> Int
+takes _ = 1
+
+piped : Cfg
+piped = "etc/a" |> identity
+
+defaulted : Option Cfg -> Cfg
+defaulted o = optionOr "etc/a" o
+
+bound : Option Cfg
+bound = do
+  _ <- Some 1
+  pure "etc/a"
+
+explicit : Option Cfg
+explicit = andThen (Some 1) (_ => Some "etc/a")
+
+mapped : List Cfg
+mapped = map (_ => "etc/a") [1, 2]
+
+chosen : Cfg
+chosen = choose (_ => "etc/a")
+
+declared : Int
+declared = takes (_ => "etc/a")
+
+twice : Cfg
+twice = "etc/a" |> identity |> identity
+
+inside : Option Cfg
+inside = Some ("etc/a" |> identity)
+
+main : <Stdout> Unit
+main = println 1

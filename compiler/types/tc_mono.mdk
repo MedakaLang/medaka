@@ -1173,6 +1173,8 @@ slotFor v built expected = match (normalize built, normalize expected)
   (TApp f a, TApp g b) => match slotFor v a b
     Some slot => Some slot
     None => slotFor v f g
+  -- Two functions are matched by what they return.
+  (TFun _ _ a, TFun _ _ b) => slotFor v a b
   _ => None
 
 -- [t] with each variable of [built] in it replaced by the part of [expected]

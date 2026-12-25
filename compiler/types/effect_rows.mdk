@@ -10,8 +10,8 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.effect_domain.{Param}
 import types.effect_authority.{
   Authority(..), Authvar, GrantShape(..), authJoin, authJoinOnto, authSub,
-  authConst, authvarDefaultName, authGrantShape, authIsTop, authNorm,
-  renderAuthorityWith
+  authConst, authDomainTop, authvarDefaultName, authvarName, authGrantShape,
+  authIsTop, authNorm, renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
 import map.{Map, entries, has, insert}
@@ -140,6 +140,24 @@ renderAtomWith name a = match authNorm (atomAuth a)
 export
 renderAtoms : List Atom -> String
 renderAtoms atoms = renderAtomsWith authvarDefaultName atoms
+
+-- [atoms] as a message tells a reader to write them.  An authority that still
+-- names a variable no signature wrote has no spelling, so its atom is shown
+-- at the whole domain, which is what a signature must declare to admit it.
+export
+atomsAsWritten : List Atom -> List Atom
+atomsAsWritten atoms = map atomAsWritten atoms
+
+atomAsWritten : Atom -> Atom
+atomAsWritten (Atom l q)
+  | namesUnwritten (authNorm q) = Atom l (AConst (authDomainTop q))
+  | otherwise = Atom l q
+
+namesUnwritten : Authority -> Bool
+namesUnwritten (AVar cell) = isNone (authvarName cell)
+namesUnwritten (AJoin ms) = anyList namesUnwritten ms
+namesUnwritten (AProduct axes) = anyList (a => namesUnwritten (snd a)) axes
+namesUnwritten (AConst _) = False
 
 -- The twelve host labels: the labels a written `IO` stands for where the
 -- target grants them all.  `FFI` is not one of them: `<IO>` must not cover an

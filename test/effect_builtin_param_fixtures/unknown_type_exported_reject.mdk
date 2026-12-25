@@ -1,0 +1,7 @@
+import unknown_type_exported.{measure, read}
+
+outside : Unit -> <FileRead "cfg/*"> Result String String
+outside _ = read "etc/x"
+
+main : <Stdout> Unit
+main = println (measure "etc/x")

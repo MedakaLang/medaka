@@ -1,0 +1,94 @@
+-- A parameter no annotation types, and any other value whose type is still
+-- open, takes the type of the bounded slot it is first passed to, at an
+-- authority of its own that the slot's bound holds: what is passed for it
+-- later is judged against that.  So a lambda over bounded paths, a local or
+-- an unsigned function, and a cell read at a bound all check as the function
+-- they wrap does.
+type Cfg = String @FileRead "cfg/*"
+
+data Job = Job { name : String, conf : Cfg }
+
+size : Cfg -> Int
+size _ = 1
+
+one : Cfg
+one = "cfg/a"
+
+mapped : List Cfg -> <FileRead "cfg/*"> List (Result String String)
+mapped ps = map (p => readFile p) ps
+
+shown : List Cfg -> <FileRead "cfg/*", Stdout> Unit
+shown ps = each (p => println (debug (readFile p))) ps
+
+piped : List Cfg -> <FileRead "cfg/*"> List (Result String String)
+piped ps = ps |> filter (p => size p > 0) |> map (p => readFile p)
+
+folded : List Cfg -> <FileRead "cfg/*"> Int
+folded ps =
+  fold
+    (acc p => match readFile p
+      Ok _ => acc + 1
+      Err _ => acc)
+    0
+    ps
+
+literals : Unit -> <FileRead "cfg/*"> List (Result String String)
+literals _ = map (p => readFile p) ["cfg/a", "cfg/b"]
+
+local : Cfg -> <FileRead "cfg/*"> Result String String
+local c =
+  let read = p => readFile p
+  read c
+
+localFn : Cfg -> Int
+localFn c =
+  let measure p = size p
+  measure c + measure "cfg/b"
+
+helper : Cfg -> Int
+helper c = go c
+  where
+    go p = size p
+
+unsigned p = size p
+
+viaUnsigned : Unit -> Int
+viaUnsigned _ = unsigned "cfg/x" + unsigned one
+
+field : List Job -> List Int
+field js = map (j => size j.conf) js
+
+chained : List Job -> <FileRead "cfg/*"> List (Result String String)
+chained js = js |> map (j => j.conf) |> map (p => readFile p)
+
+destructured : (Cfg, String) -> Int
+destructured t = ((a, _) => size a) t
+
+matched : Option Cfg -> Int
+matched o =
+  (m => match m
+      Some p => size p
+      None => 0)
+    o
+
+composed : List Cfg -> List Int
+composed ps = map (size << (x => x)) ps
+
+applied : Cfg -> Int
+applied c =
+  let apply = f x => f x
+  apply (p => size p) c
+
+-- The cell's type is open until `readKept` passes what it holds to `size`.
+kept = Ref None
+
+readKept : Unit -> Int
+readKept _ = match !kept
+  Some p => size p
+  None => 0
+
+keep : Unit -> Unit
+keep _ = kept := Some "cfg/x"
+
+main : <Stdout> Unit
+main = println (viaUnsigned ())

@@ -867,8 +867,9 @@ expressions); past the bound it is taken to show a `..` and a `/`. What the
 checker does not see stays the runtime's to judge.
 
 **A new value meets the bound declared for its parts.** A list (`[a, b]`,
-`a :: rest`), a tuple and a constructor application build a value nothing else
-holds yet, so the type it is written against gives each part its slot, and a
+`a :: rest`), a tuple and an application, of a constructor or of a function,
+build a value nothing else holds yet, so the type it is written against gives
+each part its slot, and a
 part that is text with no type of its own (a literal, an append, a plain
 `String`) is held to its slot as an argument is held to a parameter: under
 `List (String @"cfg/*")`, `["cfg/a", "cfg/" ++ name]` is judged part by part,
@@ -887,13 +888,21 @@ The type a new value is written against is a signature's result, an
 annotation, a field's type, the parameter it is passed to, and the type of the
 `if`, `match`, `let` or block it ends. A value that exists already is judged by
 the type it has: `let xs = ["cfg/a"]` followed by `takes xs` passes a
-`List String`, and a function's result (`singleton "cfg/a"`, `xs ++ ["cfg/a"]`,
-`Ref ["cfg/a"]`) is the function's, so each is the whole domain at a bound. The
-same holds where the slot is not written at the value: a record literal whose
-field has the record's type parameter (`Rec { x = "cfg/a" }` at
-`Rec (String @"cfg/*")`), a constructor applied to fewer arguments than it
-takes, and a value passed by `|>`. Name the bounded value first
-(`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+`List String`, and an operator's result (`xs ++ ["cfg/a"]`, `f >> g`) is the
+operator's, so each is the whole domain at a bound. The same holds where the
+slot is not written at the value: a record literal whose field has the record's
+type parameter (`Rec { x = "cfg/a" }` at `Rec (String @"cfg/*")`). Name the
+bounded value first (`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+
+An application is read the same way whatever its head. Against
+`List (String @"cfg/*")`, `singleton "cfg/a"` gives the parameter `a` of
+`singleton : a -> List a` its slot before the argument is read, so the literal
+is held to the bound by its own text and the function is used at that type; a
+function applied to fewer arguments than it takes is matched by what it still
+returns. A lambda passed for a parameter that is a function returns at the slot
+too (`map (_ => "cfg/a") xs`); its own parameters stay the function's to type.
+`x |> f` is `f x`, and a `do` block is the chain of binds it lowers to, so its
+last expression is read against the type the block is written against.
 
 A constructor's argument is written against its field's type, with each
 parameter of the built type at what the type the value is written against gives
@@ -1080,7 +1089,27 @@ the suffix, a same-body
 `let`, a branch join) and otherwise the argument's checked type: the qualifier
 of a `τ @q` when `q` is an element of the domain, else the domain's top (a
 qualifier of another domain, such as another schema's Product, bounds
-nothing here). The same judgment checks every expression that flows into a
+nothing here). An argument whose type nothing has fixed yet (a parameter no
+annotation types, what is read out of a cell or a field whose type is still
+open) has no qualifier to read and is not text either: it takes the type
+`τ @κ′` for a fresh flexible `κ′`, and the judgment is `κ′ ⊑ κ`. So in
+`p => load p` the parameter has the type `load` declares, at an authority of
+its own that whatever is later passed for `p` bounds below, as `load` alone
+would; an unsigned binding generalises that authority with its bound
+(`measure p = size p` is `(a <= "cfg/*") => (a : String) -> Int`), and each use
+is held to it. A binding the value restriction keeps from generalising (a
+partial application, a composition, a cell, a function that reads a module's
+cell) keeps that authority as one variable; an exported one whose variable
+nothing in its module determines is refused as any other is
+(`T-EXPORT-UNSOLVED-AUTHORITY`), in the lambda form (`app (p => load p)`) as in
+the point-free one (`app load`), and a signature names the authority. Two orders
+still matter. A value that first meets plain text (a literal stored in the same
+cell, a use at a plain `String` parameter) is a plain `String` from then on,
+and the whole domain at a bound. And the argument of a pipe is read before the
+function it is passed to unless a declared type gives it a slot, so
+`["cfg/a"] |> map (p => load p)` reads the list as text where
+`map (p => load p) ["cfg/a"]` does not. The same judgment
+checks every expression that flows into a
 declared qualified type: a signed binding's body against its declared result
 (a value binding's against its whole signature, `v : String @"cfg/*"`), a
 lambda or method body against the arrow it is checked against, and an
