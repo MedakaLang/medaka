@@ -277,10 +277,10 @@ inlang-ir-dce-test:
 	./medaka test compiler/ir/dce_test.mdk compiler/ir/constructor_facts_test.mdk
 
 ## The Core s-expression printer and parser round-trip a call's mode and tail
-## flag, record ordinals, float literals and the binder-type section; no entry
-## imports this sibling.
+## flag, record ordinals, float literals and the binder-type section; the AST
+## printer's sibling pins its text and its allocation. No entry imports either.
 inlang-ir-core-ir-sexp-test:
-	./medaka test compiler/ir/core_ir_sexp_test.mdk
+	./medaka test compiler/ir/core_ir_sexp_test.mdk compiler/ir/sexp_test.mdk
 
 ## Core optimization tests cover trivial-call unfolding, static-argument copies
 ## and dictionary specialization.

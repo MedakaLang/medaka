@@ -1,44 +1,53 @@
-armSexp : Arm -> String
-attrSexp : Attr -> String
-axisSexp : (String, String) -> String
+armTree : Arm -> Tree
+attrTree : Attr -> Tree
+axisTree : (String, String) -> Tree
 boolStr : Bool -> String
-constraintSexp : Constraint -> String
-declSexp : Decl -> String
-defaultClauseParts : FunClause -> List String
+constraintTree : Constraint -> Tree
+declTree : Decl -> Tree
+defaultClauseParts : FunClause -> List Tree
 deferNodeName : Bool -> String
-doStmtSexp : DoStmt -> String
-effAtomSexp : EffAtomTy -> String
-effParamSexp : EffParamTy -> String
+doStmtTree : DoStmt -> Tree
+effAtomTree : EffAtomTy -> Tree
+effParamTree : EffParamTy -> Tree
 exprSexp : Expr -> String
-externBindParts : List ExternBind -> List String
-fieldAssignSexp : FieldAssign -> String
-fieldSexp : Field -> String
-funClauseSexp : FunClause -> String
-guardArmSexp : GuardArm -> String
-guardSexp : Guard -> String
-ifaceMethodSexp : IfaceMethod -> String
-implMethodSexp : ImplMethod -> String
-interpPartSexp : InterpPart -> String
+exprTree : Expr -> Tree
+externBindParts : List ExternBind -> List Tree
+fieldAssignTree : FieldAssign -> Tree
+fieldTree : Field -> Tree
+flag : Bool -> Tree
+funClauseTree : FunClause -> Tree
+guardArmTree : GuardArm -> Tree
+guardTree : Guard -> Tree
+ifaceMethodTree : IfaceMethod -> Tree
+implMethodTree : ImplMethod -> Tree
+interpPartTree : InterpPart -> Tree
 joinSp : List String -> String
-kvSexp : (Expr, Expr) -> String
-letBindSexp : LetBind -> String
+kvTree : (Expr, Expr) -> Tree
+letBindTree : LetBind -> Tree
 litSexp : Lit -> String
-methodDefaultSexp : Option MethodDefault -> String
+litTree : Lit -> Tree
+methodDefaultTree : Option MethodDefault -> Tree
 node : String -> List String -> String
-optStrSexp : Option String -> String
+optStrTree : Option String -> Tree
 patSexp : Pat -> String
-payloadSexp : ConPayload -> String
+patTree : Pat -> Tree
+payloadTree : ConPayload -> Tree
+pieces : Tree -> List String -> List String
 programToSexp : List Decl -> String
-propParamSexp : PropParam -> String
-qualTermSexp : EffParamTy -> String
-recPatFieldSexp : RecPatField -> String
-requireSexp : Require -> String
-sectionSexp : Section -> String
+propParamTree : PropParam -> Tree
+qualTermTree : EffParamTy -> Tree
+quoted : String -> Tree
+recPatFieldTree : RecPatField -> Tree
+render : Tree -> String
+requireTree : Require -> Tree
+sectionTree : Section -> Tree
 slist : List String -> String
-superSexp : Super -> String
-tailSexp : List String -> String
-tySexp : Ty -> String
-useMemberSexp : UseMember -> String
-usePathSexp : UsePath -> String
-variantSexp : Variant -> String
-visSexp : DataVis -> String
+spaced : List Tree -> List String -> List String
+superTree : Super -> Tree
+tagged : String -> List Tree -> Tree
+tailTree : List String -> Tree
+tyTree : Ty -> Tree
+useMemberTree : UseMember -> Tree
+usePathTree : UsePath -> Tree
+variantTree : Variant -> Tree
+visTree : DataVis -> Tree
