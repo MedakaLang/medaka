@@ -45,9 +45,9 @@ emissions and 845 s.
 - `tools.emit_units`: such a type's digest holds the id the program gives it, and the
   interface digest leaves that id out (`identityRowsBut`). An exported one answers
   under `d:` of its own name, for the units whose source writes that name.
-- A part plans its ids over the recorded names and the names its changed modules
-  declare, and stands only while every recorded name keeps its id. The record then
-  holds the new names.
+- A part plans its ids over the names the record holds for the modules that are kept
+  and the names its changed modules declare now, and stands only while every type of
+  a kept module keeps its id. The record then holds those names.
 
 ## Method and controls
 
@@ -91,6 +91,21 @@ differ by the load and by what each had to link; both lowered one unit.
   exported type no longer told under its name, the row for it fails.
 - `compiler/frontend/observed_decls_test.mdk`: what the rest holds after each such
   edit, as parsed and after desugaring.
+
+## Adversarial review
+
+An independent reviewer drove the emitter over small programs, each step compared
+with an emission of the whole into an empty store (manifest, IR, rows, facts,
+interface and reads files, the entry's IR). Head changes, name collisions, colliding
+ids, `deriving` and impls, and readers that write only a type's name all came out as
+the whole emission does. One did not: a type that was removed kept its place among
+the names a part planned its ids over, so a type of another module that wanted the
+same id kept the next one, where an emission of the whole gives it the first. Every
+unit of the program agreed on the id, so no program was wrong, but the part did not
+leave what the whole leaves. A part is now planned over the names still declared,
+and `test/build_cmd_test.mdk` holds the case ("a part gives each type the id an
+emission of the program gives it"), which fails on the emitter before the fix. The
+record no longer holds a digest of each unit's ids, which nothing read.
 
 ## Limits and follow-up
 

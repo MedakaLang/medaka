@@ -2328,7 +2328,6 @@ data UnitRecord = UnitRecord {
   recImports : String,
   -- The digest of the modules the unit sees (`seesDigest`).
   recSees : String,
-  recIdentity : String,
   -- The digest of the module's surface (`surfaceDigest`); empty for the
   -- prelude's unit, which the loader does not hand over.
   recSurface : String,
@@ -2349,7 +2348,7 @@ data ProgramRecord = ProgramRecord {
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-5"
+recordMagic = "mdk-prog-6"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -2491,17 +2490,6 @@ seesDigest : OrdMap (OrdMap Unit) -> String -> String
 seesDigest closures mid =
   sha256Hex (joinNl (omKeys (optionOr omEmpty (omLookup mid closures))))
 
--- The digest of the ids [identity] gives the types and the file of [mid],
--- each type once however many constructors it has: a type whose name the
--- identity was not planned over has no id of it.
-identityDigest : PackageIdentity ->
-  OrdMap String ->
-  String ->
-  List Decl ->
-  String
-identityDigest identity files mid decls =
-  sha256Hex (joinNl (identityRows identity files mid decls))
-
 -- A record as text, a row a line and a tab between fields; none when a field
 -- holds a tab or a line break.
 encodeRecord : ProgramRecord -> Option String
@@ -2521,7 +2509,6 @@ encodeRecord record =
           u.recIface,
           u.recImports,
           u.recSees,
-          u.recIdentity,
           u.recSurface,
         ])
         record.prUnits
@@ -2557,7 +2544,7 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
     let units =
       flatMap
         (row => match row
-          ["U", mid, src, key, iface, imports, sees, identity, surface] => [
+          ["U", mid, src, key, iface, imports, sees, surface] => [
             UnitRecord {
               recMid = mid,
               recSource = src,
@@ -2565,7 +2552,6 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
               recIface = iface,
               recImports = imports,
               recSees = sees,
-              recIdentity = identity,
               recSurface = surface,
             },
           ]
@@ -2693,7 +2679,6 @@ unitRecordOf run store state known parsed sees (mid, decls) = match (
     recIface = iface,
     recImports = importsDigest (optionOr decls (omLookup mid parsed)),
     recSees = seesDigest sees mid,
-    recIdentity = identityDigest run.runIdentity run.runFiles mid decls,
     recSurface = match (omLookup "\{mid}=\{source}" known, omLookup mid parsed)
       (Some surface, _) => surface
       (None, Some written) =>
@@ -3011,6 +2996,13 @@ writePartManifest dir plan keys =
     Err reason => Err (debug reason)
     Ok _ => Ok ()
 
+-- The module a type's dispatch word names (`types.route_key.typeTagOf`), and
+-- none for a word of the prelude.
+typeModule : String -> String
+typeModule word = match stringLastIndexOf "." word
+  Some i => stringSlice 0 i word
+  None => ""
+
 -- Lower the changed units of [plan] from [units], the elaborated program
 -- loaded from `partEntryText`, its made-up entry last, and leave the manifest
 -- and the new record in place when each of them imports what it did, declares
@@ -3044,26 +3036,30 @@ emitPart dir plan config domain facts sources files units =
           && find ((m, _) => m == mid) files
             == find ((m, _) => m == mid) record.prFiles)
       plan.ppChanged
-  -- A changed module may declare a type the record was not planned over.  An
-  -- id is a function of the name unless two names want one
+  -- A changed module may declare other types than the record was planned
+  -- over.  An id is a function of the set of names
   -- (`backend.package_identity.assignIds`), so the part is planned over the
-  -- recorded names and the new ones, and stands only while every recorded
-  -- name keeps the id the units that are kept were lowered with.
-  let recorded = omFromNames record.prTypes omEmpty
+  -- names an emission of the program would be: those the record holds for the
+  -- modules that are kept, and those the changed modules declare now.  It
+  -- stands only while each name of a kept module keeps the id its unit was
+  -- lowered with; a type of a changed module that takes another id tells its
+  -- readers so (`toldDecls`), or moves its module's interface digest.
+  let changed = omFromNames plan.ppChanged omEmpty
+  let keptNames =
+    filter (name => not (omHasKey (typeModule name) changed)) record.prTypes
   let typeNames =
-    record.prTypes
-      ++ omKeys
-        (omFromNames
-          (filter
-            (name => not (omHasKey name recorded))
+    keptNames
+      ++ filter
+        (name => not (any (== name) keptNames))
+        (omKeys
+          (omFromNames
             (map
               snd
               (buildCtorToType
                 (flatMap
-                  ((mid, decls) =>
-                    if any (== mid) plan.ppChanged then decls else [])
-                  part))))
-          omEmpty)
+                  ((mid, decls) => if omHasKey mid changed then decls else [])
+                  part)))
+            omEmpty))
   let files = map snd record.prFiles
   let planned = match (
     planNamedIdentity record.prTypes files,
@@ -3071,11 +3067,13 @@ emitPart dir plan config domain facts sources files units =
   )
     (Some before, Some now) if all
       (name => omLookup name before.types == omLookup name now.types)
-      record.prTypes => Some now
+      keptNames => Some now
     _ => None
   match planned
     None if asPlanned =>
-      gaveUp dir "a type new to the program takes the id another had"
+      gaveUp
+        dir
+        "the types of the changed modules move the id of a type another module declares"
     Some identity if asPlanned =>
       let closures = importClosures "" part
       let run = UnitRun {
@@ -3246,7 +3244,7 @@ partFrom run plan pending start = go pending start []
       if not (all (mid => omHasKey mid state.stStored) plan.ppChanged) then
         gaveUp run.runDir "a unit of the part took no key"
       else if isEmpty asked then
-        finishPart run plan pending state
+        finishPart run plan state
       else
         attempted (writeFile (askedPath run.runDir) (joinNl asked ++ "\n"))
         stageExit 1
@@ -3350,18 +3348,9 @@ movedBodies was now =
 
 -- Write the manifest and the record of the program of [plan] with its changed
 -- units as [state] holds them.
-finishPart : UnitRun ->
-  PartPlan ->
-  List (String, List Decl) ->
-  UnitState ->
-  <IO> Unit
-finishPart run plan lowered state =
+finishPart : UnitRun -> PartPlan -> UnitState -> <IO> Unit
+finishPart run plan state =
   let record = plan.ppRecord
-  -- A changed unit may declare other types than it did.
-  let identityOf =
-    (u : UnitRecord) => match find ((mid, _) => mid == u.recMid) lowered
-      Some (mid, decls) => identityDigest run.runIdentity run.runFiles mid decls
-      None => u.recIdentity
   let units =
     map
       ((u : UnitRecord) => match (
@@ -3377,13 +3366,8 @@ finishPart run plan lowered state =
               recKey = key,
               recImports = imports,
               recSees = sees,
-              recIdentity = identityOf u,
             }
-            None => { u |
-              recSource = source,
-              recKey = key,
-              recIdentity = identityOf u,
-            }
+            None => { u | recSource = source, recKey = key }
         _ => u)
       record.prUnits
   match writePartManifest run.runDir plan state.stStored

@@ -285,10 +285,13 @@ What makes these reads sound, kind by kind:
    own name as well. With the head goes the id the program gives the type, which
    the interface digest then leaves out. So a type a module gains, exported or
    not, moves the module's own unit and the units that already wrote one of its
-   names, and no other. A part plans its ids over the names the record was
-   planned over and the new ones, and stands only while each recorded name keeps
-   its id (`backend.package_identity.assignIds` gives a name the id it hashes to
-   unless another holds it). A declaration with a `deriving` clause keeps its head
+   names, and no other. A part plans its ids over the names an emission of the
+   program would plan them over: those the record holds for the modules that are
+   kept and those the changed modules declare now, so a type that is gone holds
+   no id. It stands only while each type of a kept module keeps its id
+   (`backend.package_identity.assignIds` gives a name the id it hashes to unless
+   another name holds it); a type of a changed module that takes another id
+   tells its readers so with its head. A declaration with a `deriving` clause keeps its head
    in the surface a part is tried against (`surfaceDigest`), since the impls it
    becomes are read by every unit that sees the module. Three kinds of
    type stay whole. A type with a parameter does, since the kind of a parameter that

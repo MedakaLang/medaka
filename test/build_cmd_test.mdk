@@ -2227,6 +2227,78 @@ test "unit emit: a constructor that moves lowers the units that name one of its 
             :: recordRows work ("kinds.mdk", kindsSrc) 0 kindEdits
               ++ recordRows work ("pass.mdk", passSrc) 100 passEdits))
 
+-- A type it keeps to itself.  `own.Rr`, `own.T0` and `two.T91238` want one id
+-- (`backend.package_identity.homeSlot`), and of names that want one the first
+-- in order has it.
+slotOwnSrc : String
+slotOwnSrc =
+  """
+data Rr = Rr Int
+
+export
+held : Int -> Int
+held n = match Rr n
+  Rr k => k + \{sumTerms ()}
+"""
+
+slotTwoSrc : String
+slotTwoSrc =
+  """
+public export data T91238 = T91238 Int | Other
+
+export
+pick : Int -> Int
+pick n = match (if n > 0 then T91238 n else Other)
+  T91238 k => k + \{sumTerms ()}
+  Other => 0
+"""
+
+slotMain : String
+slotMain =
+  """
+import own.{held}
+import two.{pick}
+
+main : <IO> Unit
+main = println (intToString (held 1 + pick 2))
+"""
+
+-- Edits of `own.mdk`.  The unit of `two` is kept, and was lowered with the
+-- id its type had.
+slotEdits : List RecordEdit
+slotEdits = [
+  RecordEdit
+    "a type gone, whose id a type of another module takes"
+    "data Rr ="
+    "data Qq ="
+    FromWhole,
+  RecordEdit
+    "the type back, which takes the id again"
+    "data Rr"
+    "data Rr"
+    FromWhole,
+  RecordEdit
+    "a type in its place that wants its id"
+    "data Rr ="
+    "data T0 ="
+    FromPart,
+  RecordEdit "the first type after it" "data Rr" "data Rr" FromPart,
+]
+
+test "unit emit: a part gives each type the id an emission of the program gives it" = withScratchDir
+  (work => match writeTree work [
+    ("own.mdk", slotOwnSrc),
+    ("two.mdk", slotTwoSrc),
+    ("main.mdk", slotMain),
+  ]
+    Err e => fail e
+    Ok () => match emitOver work "\{work}/recorded" "base" []
+      Err e => fail e
+      Ok (Emitted code _ err _) =>
+        expectEach
+          (("the empty store", expectEqual (0, FromWhole) (code, cameBy err))
+            :: recordRows work ("own.mdk", slotOwnSrc) 0 slotEdits))
+
 -- A module of an exported record, a record it keeps to itself with a field
 -- of the same name, and a type it keeps to itself that a function small
 -- enough to be copied builds.
