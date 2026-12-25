@@ -247,6 +247,9 @@ enum mdk_program_verdict {
 };
 enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
                                            int *error, long long *refusal);
+/* The program file PATH gives for a name without a `/`, into `file` (PATH_MAX
+   bytes): 1 when there is one, else 0 with errno ENOENT or EACCES. */
+int mdk_program_file(const char *name, char *file);
 
 struct mdk_args_scope {
   long long arguments;

@@ -14,7 +14,8 @@ forms, with deadlines and cancellation.
 import. Each carries the program's path, the one its `Exec` effect names.
 
 The child inherits nothing it is not given. The program is an absolute
-path, run directly with no shell and no search of `PATH`. Its environment is
+path, run directly with no shell and no search of `PATH`; `run` and its
+kin also take a name, as described there. Its environment is
 exactly the `environment` list, and each of its standard streams is a pipe to
 this program, the null device, or with `Inherit` this program's own stream,
 which is what `spawnOptions` starts from. No other open file reaches it. An
@@ -656,7 +657,16 @@ result is then `OutputLimited`. A child that ends before either limit
 gives `Ended`, and whatever it left running in its group is killed with
 it.
 
-`Err (SpawnFailed ExecImage _)` when the program does not exist, and
+`program` is an absolute path, or a name without a `/` such as `git`. A
+name is looked up in the directories of this program's own `PATH`, as a
+shell looks one up and as `runCommand` does, and the file found is the
+one that runs and the one an `Exec` bound judges. The child's
+`environment` and working directory play no part in the search. A
+relative path such as `./tool` is refused: `fs.findProgram` gives its
+absolute path.
+
+`Err (SpawnFailed ExecImage _)` when the program does not exist or the
+name leads to none, and
 another `Err` when the options are refused or a pipe fails. The child's
 handle is released on every path. Output that is not UTF-8 is decoded
 with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`

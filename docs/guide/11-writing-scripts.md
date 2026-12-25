@@ -354,8 +354,10 @@ the child had written until then. `outputLimit = Some n` keeps at most `n` bytes
 stream: a child that writes more is stopped the same way, and the answer is
 `OutputLimited`, so a child that never stops writing cannot fill this program's memory.
 
-The program is an absolute path, run with no shell and no search of `PATH` (`findProgram`,
-below, does the search). The child
+The program is an absolute path, or a name such as `sh`, which `run` looks up in the
+script's own `PATH` as a shell does. No shell is involved either way, and a path that
+is not absolute, such as `./tool.sh`, is refused: `fs.findProgram "./tool.sh"` answers
+its absolute path. The child
 gets exactly the working directory (`/` unless `workDir` says otherwise) and the
 environment (empty unless `environment` says otherwise) its options name. The
 output is text: bytes that are not UTF-8 arrive as U+FFFD, and `process.runBytes`
@@ -411,45 +413,42 @@ stopped at the time limit
 
 `runOptions` starts the child in `/` with an empty environment, where a shell starts it
 in the directory it is in with its own variables. `inheritOptions ()` is `runOptions`
-with the current directory and the whole environment of the script, and
-`fs.findProgram` looks a name up in `PATH` as a shell does and answers the program's
-absolute path. `Env.override` sets a variable for the child, replacing the value it
+with the current directory and the whole environment of the script.
+`Env.override` sets a variable for the child, replacing the value it
 has when the script was started with one:
 
 ```medaka
-import fs.{findProgram}
 import env as Env
 import process.{RunResult(..), inheritOptions, run}
 import string.{lines, trim}
 
-main = match (findProgram "sh", currentDir ())
-  (Some sh, Ok here) =>
+main = match currentDir ()
+  Ok here =>
     let base = inheritOptions ()
     let options = { base |
       arguments = ["-c", "echo $GREETING; pwd -P"],
       environment = Env.override [("GREETING", "hello")] base.environment,
     }
-    match run sh options
+    match run "sh" options
       Ok result => match lines (trim result.out)
         [greeting, dir] =>
           println greeting
           println "same directory: \{dir == here}"
         _ => println "unexpected output"
       Err _ => println "did not start"
-  _ => println "no sh on PATH"
+  Err _ => println "no current directory"
 ```
 
-Reading the directory and the environment is `Env`, and looking in `PATH` is `FileRead`.
-The program is known only when the script runs, so the policy cannot name it and grants
-`Exec` for every program:
+Reading the directory and the environment is `Env`. The program is written in the
+script as a name, so the policy names it too, and admits the file `PATH` gives for
+that name when the script runs:
 
 ```toml
 [agent.capabilities]
 Stdout = true
 Clock = true
 Env = true
-FileRead = true
-Exec = true
+Exec = ["sh"]
 ```
 
 ```

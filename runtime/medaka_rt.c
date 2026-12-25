@@ -4994,6 +4994,9 @@ static int mdk_find_program(const char *name, char *file) {
   return 0;
 }
 
+/* The file a start by name runs, for a caller in another unit. */
+int mdk_program_file(const char *name, char *file) { return mdk_find_program(name, file); }
+
 /* The elements of an `Exec` authority as the file system reads them now.  One
  * with a `/` before any trailing `*` is a path, read as a file element is.  An
  * exact name is the file PATH gives for it, and a pattern `s*` is the pattern

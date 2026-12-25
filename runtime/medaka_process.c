@@ -31,7 +31,7 @@
 typedef struct { int operation, error; const char *message; } MdkProcessError;
 /* `image` is the real path the program was judged by, NULL when nothing confines
    it and `program` runs as written; the child's argv[0] is `program` either way. */
-typedef struct { char *program, *cwd; char **argv, **env; int mode[3], group; char *image; } MdkSpawnSpec;
+typedef struct { char *program, *cwd; char **argv, **env; int mode[3], group, named; char *image; } MdkSpawnSpec;
 typedef enum { MDK_LAUNCH_PENDING, MDK_LAUNCH_OWNED, MDK_LAUNCH_FAILED,
   MDK_LAUNCH_ABORTED, MDK_LAUNCH_LOST_WAIT, MDK_LAUNCH_ERROR } MdkLaunchStep;
 typedef enum { SUBMITTED, LAUNCHING, FAILING, ABORTING, RUNNING, REAPED, LOST, DISPOSED } State;
@@ -226,16 +226,22 @@ static char *copy_or_why(long long word, const char **why) {
   *why = nul ? refused_nul : refused_memory;
   return NULL;
 }
-/* NULL when the spec is filled, otherwise why the options are refused. */
+/* NULL when the spec is filled, otherwise why the options are refused. With
+   `search`, a program written without a `/` is a name: s->named is set, and
+   the caller looks it up before anything runs. */
 static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
-                             long long cwd, long long env, long long in, long long out, long long err) {
+                             long long cwd, long long env, long long in, long long out, long long err,
+                             int search) {
   const char *why = NULL;
   long long modes[] = {in, out, err};
   for (int i = 0; i < 3; ++i) { if (!stream_choice_ok(modes[i], i)) return refused_stream; s->mode[i] = (int)(modes[i] >> 1); }
   InputSize size;
   if ((why = measure_inputs(program, argv, cwd, env, &size))) return why;
   if (!(s->program = copy_or_why(program, &why)) || !(s->cwd = copy_or_why(cwd, &why))) return why;
-  if (s->program[0] != '/') return refused_program;
+  if (s->program[0] != '/') {
+    if (!search || strchr(s->program, '/')) return refused_program;
+    s->named = 1;
+  }
   if (s->cwd[0] != '/') return refused_cwd;
   size_t n = list_length(argv), m = list_length(env);
   if (n > SIZE_MAX / sizeof(char *) - 2 || m > SIZE_MAX / sizeof(char *) - 1) return refused_count;
@@ -265,16 +271,18 @@ static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
    path to run, or NULL when nothing confines the program. Otherwise
    *operation and *message are the error's. */
 static int program_admitted(long long program, long long grant, char **image,
-                            int *operation, long long *message) {
+                            int *absent, int *operation, long long *message) {
   char file[PATH_MAX];
-  int missing;
+  int missing = 0;
   *image = NULL;
+  *absent = 0;
   *operation = MDK_PROCESS_REFUSED;
   switch (mdk_program_judge(program, grant, file, &missing, message)) {
   case MDK_PROGRAM_REFUSED: return 0;
   case MDK_PROGRAM_JUDGED:
     if ((*image = strdup(file))) return 1;
     *operation = 0; *message = mdk_runtime_string(refused_memory); return 0;
+  case MDK_PROGRAM_MISSING: *absent = missing ? missing : ENOENT; return 1;
   default: return 1;
   }
 }
@@ -1053,7 +1061,8 @@ long long mdk_process_submit_granted(long long program, long long argv, long lon
   char *image;
   int operation;
   long long message;
-  if (!program_admitted(program, grant, &image, &operation, &message))
+  int absent;
+  if (!program_admitted(program, grant, &image, &absent, &operation, &message))
     return mdk_err(error_tuple_of(operation, 0, message));
   MdkProcess *p = new_owner();
   if (pthread_mutex_trylock(&process_lock)) { free(image); return error_result(MDK_PROCESS_BUSY, 0, "process busy"); }
@@ -1099,10 +1108,13 @@ long long mdk_process_start_granted(long long program, long long argv, long long
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
   mdk_stdout_sync();
   MdkSpawnSpec spec = {0};
-  const char *refused = group != 1 && group != 3 ? refused_group
-                      : fill_spec(&spec, program, argv, cwd, env, in, out, err);
+  /* The group word: 1 for a group of the child's own, and 2 for a program
+     name that is looked up in PATH. */
+  int choice = (int)(group >> 1);
+  const char *refused = !(group & 1) || group < 1 || group > 7 ? refused_group
+                      : fill_spec(&spec, program, argv, cwd, env, in, out, err, choice & 2);
   if (refused) { free_spec(&spec); return start_error((MdkProcessError){0, 0, refused}, NULL); }
-  spec.group = (int)(group >> 1);
+  spec.group = choice & 1;
 #ifndef __linux__
   (void)grant;
   free_spec(&spec); return start_error((MdkProcessError){10, 0, "native process unsupported"}, NULL);
@@ -1110,8 +1122,20 @@ long long mdk_process_start_granted(long long program, long long argv, long long
   MdkProcessError error = {0};
   int operation;
   long long message;
-  if (!program_admitted(program, grant, &spec.image, &operation, &message)) {
+  int absent;
+  if (!program_admitted(program, grant, &spec.image, &absent, &operation, &message)) {
     free_spec(&spec); return start_error_of(operation, 0, message, NULL);
+  }
+  /* A name is turned into a file here, once, so the child never searches: it
+     would search from its own directory. Under a bound the file is the one
+     that was judged, and a name the judge found no program for is not looked
+     up again, since a file that has appeared since was never judged. */
+  if (spec.named && !spec.image) {
+    char file[PATH_MAX];
+    int found = !absent && mdk_program_file(spec.program, file);
+    int why = absent ? absent : errno;
+    if (found && !(spec.image = strdup(file))) { found = 0; why = ENOMEM; }
+    if (!found) { free_spec(&spec); return start_error((MdkProcessError){4, why, "program lookup"}, NULL); }
   }
   pthread_mutex_lock(&process_lock);
   MdkProcess *p = process_begin(&spec, &error);

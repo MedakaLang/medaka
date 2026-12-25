@@ -1,20 +1,19 @@
-import fs.{findProgram}
 import env as Env
 import process.{RunResult(..), inheritOptions, run}
 import string.{lines, trim}
 
-main = match (findProgram "sh", currentDir ())
-  (Some sh, Ok here) =>
+main = match currentDir ()
+  Ok here =>
     let base = inheritOptions ()
     let options = { base |
       arguments = ["-c", "echo $GREETING; pwd -P"],
       environment = Env.override [("GREETING", "hello")] base.environment,
     }
-    match run sh options
+    match run "sh" options
       Ok result => match lines (trim result.out)
         [greeting, dir] =>
           println greeting
           println "same directory: \{dir == here}"
         _ => println "unexpected output"
       Err _ => println "did not start"
-  _ => println "no sh on PATH"
+  Err _ => println "no current directory"
