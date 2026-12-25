@@ -1,5 +1,5 @@
 # META
-source_lines=667
+source_lines=694
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -17,7 +17,7 @@ stages=DESUGAR,MARK
 import frontend.ast as A
 import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
-import support.util.{fallthroughName}
+import support.util.{fallthroughName, lenKey}
 import ir.core_ir.{
   CArm(..),
   CBind(..),
@@ -79,6 +79,33 @@ mapBodies f =
     (mapBindClauses ((CClause pats body) =>
       CClause pats (f (bindPats pats omEmpty) body)))
     (mapImplBody (pats body => f (bindPats pats omEmpty) body))
+
+-- `mapBodies`, with [f] also given a word for the body's owner: a top-level
+-- binding's name, the same for each of its clauses, or an impl entry's interface,
+-- instance and method.  No two owners of a program share a word.
+export
+mapOwnedBodies : (String -> OrdMap Unit -> CExpr -> CExpr) ->
+  CProgram ->
+  CProgram
+mapOwnedBodies f =
+  mapProgram
+    (b => match b
+      CBind name _ _ _ =>
+        mapBindClauses
+          ((CClause pats body) =>
+            CClause pats (f name (bindPats pats omEmpty) body))
+          b)
+    (ent =>
+      mapImplBody
+        (pats body => f (entryOwnerWord ent) (bindPats pats omEmpty) body)
+        ent)
+
+-- A top-level binding's name has no space, so no entry's word is one.
+entryOwnerWord : CImplEntry -> String
+entryOwnerWord (CImplEntry method _ _ (CImplTagged _ key iface _ _ _ _)) =
+  "impl \{lenKey iface}\{lenKey key}\{method}"
+entryOwnerWord (CImplEntry method _ _ (CImplDefault iface tag key _ _ _ _)) =
+  "default \{lenKey iface}\{lenKey tag}\{lenKey key}\{method}"
 
 -- Fold [f] over every node, a node before its children, children left to right.
 export
@@ -670,10 +697,11 @@ spineOf (CApp f args _) =
   (hd, inner ++ args)
 spineOf e = (e, [])
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
+(DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "rewriteExpr" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildren") (EApp (EVar "rewriteExpr") (EVar "f"))) (EVar "e"))))
@@ -689,6 +717,11 @@ spineOf e = (e, [])
 (DFunDef false "rewriteProgramScoped" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EApp (EVar "scopedBind") (EVar "f")) (EVar "omEmpty"))) (EApp (EVar "scopedImpl") (EVar "f"))))
 (DTypeSig true "mapBodies" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "mapBodies" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EVar "mapBindClauses") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))) (EApp (EVar "mapImplBody") (ELam ((PVar "pats") (PVar "body")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))))
+(DTypeSig true "mapOwnedBodies" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "mapOwnedBodies" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "CBind" (PVar "name") PWild PWild PWild) () (EApp (EApp (EVar "mapBindClauses") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EApp (EVar "f") (EVar "name")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))) (EVar "b")))))) (ELam ((PVar "ent")) (EApp (EApp (EVar "mapImplBody") (ELam ((PVar "pats") (PVar "body")) (EApp (EApp (EApp (EVar "f") (EApp (EVar "entryOwnerWord") (EVar "ent"))) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))) (EVar "ent")))))
+(DTypeSig false "entryOwnerWord" (TyFun (TyCon "CImplEntry") (TyCon "String")))
+(DFunDef false "entryOwnerWord" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplTagged" PWild (PVar "key") (PVar "iface") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl ")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "iface")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
+(DFunDef false "entryOwnerWord" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default ")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "iface")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "tag")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
 (DTypeSig true "foldExpr" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
 (DFunDef false "foldExpr" ((PVar "f") (PVar "acc0") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldKids") (EVar "go")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "e0"))))
 (DTypeSig true "nodeCount" (TyFun (TyCon "CExpr") (TyCon "Int")))
@@ -960,10 +993,11 @@ spineOf e = (e, [])
 (DFunDef false "spineOf" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "inner")) (EApp (EVar "spineOf") (EVar "f"))) (DoExpr (ETuple (EVar "hd") (EBinOp "++" (EVar "inner") (EVar "args"))))))
 (DFunDef false "spineOf" ((PVar "e")) (ETuple (EVar "e") (EListLit)))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
+(DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "rewriteExpr" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildren") (EApp (EVar "rewriteExpr") (EVar "f"))) (EVar "e"))))
@@ -979,6 +1013,11 @@ spineOf e = (e, [])
 (DFunDef false "rewriteProgramScoped" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EApp (EVar "scopedBind") (EVar "f")) (EVar "omEmpty"))) (EApp (EVar "scopedImpl") (EVar "f"))))
 (DTypeSig true "mapBodies" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "mapBodies" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EVar "mapBindClauses") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))) (EApp (EVar "mapImplBody") (ELam ((PVar "pats") (PVar "body")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))))
+(DTypeSig true "mapOwnedBodies" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "mapOwnedBodies" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "CBind" (PVar "name") PWild PWild PWild) () (EApp (EApp (EVar "mapBindClauses") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EApp (EVar "f") (EVar "name")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))) (EVar "b")))))) (ELam ((PVar "ent")) (EApp (EApp (EVar "mapImplBody") (ELam ((PVar "pats") (PVar "body")) (EApp (EApp (EApp (EVar "f") (EApp (EVar "entryOwnerWord") (EVar "ent"))) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))) (EVar "ent")))))
+(DTypeSig false "entryOwnerWord" (TyFun (TyCon "CImplEntry") (TyCon "String")))
+(DFunDef false "entryOwnerWord" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplTagged" PWild (PVar "key") (PVar "iface") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl ")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "iface")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
+(DFunDef false "entryOwnerWord" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default ")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "iface")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "tag")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "key")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString ""))))
 (DTypeSig true "foldExpr" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
 (DFunDef false "foldExpr" ((PVar "f") (PVar "acc0") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldKids") (EVar "go")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "e0"))))
 (DTypeSig true "nodeCount" (TyFun (TyCon "CExpr") (TyCon "Int")))

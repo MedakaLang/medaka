@@ -40,8 +40,8 @@ import ir.core_walk.{
   clauseBody,
   foldExpr,
   freeNames,
-  mapBodies,
   mapChildren,
+  mapOwnedBodies,
   patBinders,
   readsFallthrough,
   renameBinders,
@@ -75,6 +75,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
 import string.{indexOf}
+import support.content_digest.{sha256Hex}
 import support.util.{fallthroughName, lenKey, reverseL, startsWith}
 import types.runtime_types.{
   BinderRow(..),
@@ -172,8 +173,9 @@ data Callee = Callee {
   ceUnwraps : Bool,
 }
 
--- What the pass reads at every site.  [round] and [fresh], which numbers the
--- inlinings, give each one's binders their own suffix; [trial] is set while a
+-- What the pass reads at every site.  [round], [fresh], which numbers the
+-- inlinings of the owner being rewritten, and [tag], a digest of that owner's
+-- word, give each inlining's binders their own suffix (`ownedBody`); [trial] is set while a
 -- P5 trial builds its block, and a call nested in that block is then inlined
 -- without being judged on its own, since the trial judges the whole.  Inside a
 -- trial, [path] keys the body being walked and [ordinal] counts the calls met
@@ -194,6 +196,8 @@ data Inliner = Inliner {
   inForeignEntries : Ref (OrdMap (Option Callee)),
   inRound : String,
   inFresh : Ref Int,
+  inOwner : Ref String,
+  inTag : Ref String,
   inTrial : Ref Bool,
   inPath : String,
   inOrdinal : Ref Int,
@@ -217,9 +221,9 @@ inlineCallsFor : InlineReach ->
 inlineCallsFor = inlineRound ""
 
 -- `inlineCallsFor` for a program an earlier round may have rewritten.  Each
--- round numbers its sites from zero, so no two rounds over one program may share
--- a [round]: a binder one leaves could otherwise capture a name in an argument
--- the other binds.
+-- round numbers an owner's sites from zero, so no two rounds over one program may
+-- share a [round]: a binder one leaves could otherwise capture a name in an
+-- argument the other binds.
 export
 inlineRound : String ->
   InlineReach ->
@@ -242,16 +246,49 @@ inlineRound round reach noInline table (prog@(CProgram _ _ _ _ _ declFacts)) =
     inForeignEntries = Ref omEmpty,
     inRound = round,
     inFresh = Ref 0,
+    inOwner = Ref "",
+    inTag = Ref "",
     inTrial = Ref False,
     inPath = "",
     inOrdinal = Ref 0,
     inRefused = Ref omEmpty,
   }
   let spent = Ref 0
-  mapBodies
-    (scope body => withHeld facts.store body (_ =>
-      rewriteExprScoped (visitSite inliner spent) scope body))
-    prog
+  mapOwnedBodies (ownedBody inliner spent) prog
+
+-- [body], one of [owner]'s, with its paying calls inlined.  An inlining is
+-- numbered within its owner and named with a digest of the owner's word: a
+-- number counted over the program would give every later function's binders
+-- another name when an earlier function gains a call, and a static-argument copy
+-- is named from the binders of the lambda it is made for
+-- (`core_opt_static_args.siteKey`).  The digest keeps a name from meeting another
+-- owner's, which `core_opt_lift` needs of a local function it lifts.
+ownedBody : Inliner -> Ref Int -> String -> OrdMap Unit -> CExpr -> CExpr
+ownedBody inliner spent owner scope body =
+  enterOwner inliner owner
+  withHeld inliner.inFacts.store body (_ =>
+    rewriteExprScoped (visitSite inliner spent) scope body)
+
+enterOwner : Inliner -> String -> Unit
+enterOwner inliner owner
+  | !inliner.inOwner == owner = ()
+  | otherwise = startOwner inliner owner
+
+startOwner : Inliner -> String -> Unit
+startOwner inliner owner =
+  inliner.inOwner := owner
+  inliner.inTag := ""
+  inliner.inFresh := 0
+
+-- The digest of the owner's word, taken at the owner's first inlining: most
+-- owners have none.
+ownerTag : Inliner -> String
+ownerTag inliner
+  | !inliner.inTag /= "" = !inliner.inTag
+  | otherwise =
+    let tag = "$\{stringSlice 0 12 (sha256Hex !inliner.inOwner)}"
+    inliner.inTag := tag
+    tag
 
 -- ── profitability ─────────────────────────────────────────────────────────
 
@@ -980,7 +1017,8 @@ unsettled inliner depth spent scope fail callee args =
   budget := !budget + 1
   let n = !inliner.inFresh
   inliner.inFresh := n + 1
-  let suffix = "\{inlineMarker}\{inliner.inRound}\{intToString n}"
+  let suffix =
+    "\{inlineMarker}\{inliner.inRound}\{intToString n}\{ownerTag inliner}"
   let (params, body) = expansion suffix callee
   let inner = bindPats params scope
   callBlock

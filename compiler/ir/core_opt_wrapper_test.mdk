@@ -144,7 +144,7 @@ test "the wrapper's own body is not folded back" =
 test "running an unknown wrapped function reads its field without a test" =
   expectCase
     "(CApp (CVar \"answer\" AGlobal) ((CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CVar \"pos\" AGlobal)) CallExact false)) CallExact true)"
-    "(CApp (CVar \"answer\" AGlobal) ((CDecision (CVar \"p\" AGlobal) ((arm (PCon \"P\" (PVar \"f$inl3\")) () (CApp (CVar \"f$inl3\" AGlobal) ((CVar \"pos\" AGlobal)) CallDynamic true))) (CTLeaf 0))) CallExact true)"
+    "(CApp (CVar \"answer\" AGlobal) ((CDecision (CVar \"p\" AGlobal) ((arm (PCon \"P\" (PVar \"f$inl0$b23a6a8439c0\")) () (CApp (CVar \"f$inl0$b23a6a8439c0\" AGlobal) ((CVar \"pos\" AGlobal)) CallDynamic true))) (CTLeaf 0))) CallExact true)"
     "1726"
     (passCase splitAndInline "unknown" useSrc)
 

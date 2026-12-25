@@ -22,6 +22,18 @@ stage B took 779 CPU-s with empty caches and 298 CPU-s with full ones. One
 build leaves about 90 MB of partition objects and 73 MB of ThinLTO objects.
 A PR that edits the compiler hits less than that.
 
+What a run one merge from the saved commit gets (2026-12-25, probes by
+`workflow_dispatch` across PR #5995's change): 789 of 871 partition objects, a 5 s
+compile and a 35 s link before the partitioner defined a global behind an alias,
+gave `program`'s always-inline helpers a partition of their own and carried only
+the runtime declarations a partition refers to, and before the inliner numbered
+its inlinings within a function; 864 of 872, 1 s and 3 s after. A link imports
+global variables and `alwaysinline` functions whatever the function-import limit,
+and keys a partition by every partition it imports from; `program` changes with
+nearly every merge. A dispatch run on a branch saves the cache in that branch's
+scope, which is how a second probe measures a restore. Report:
+`archive/perf/2026-12-25-ci-codegen-cache.vtgl4w6k/REPORT.md`.
+
 The build job takes no stage A. seed-health's emitter is this commit's emitter as
 the seed compiled it, so it compiles `./medaka`, which then takes the emitter's
 name (`MEDAKA_EMITTER_FROM_SEED=1`, THE SEED'S EMITTER in

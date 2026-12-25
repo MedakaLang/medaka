@@ -1,0 +1,66 @@
+Probe runs of .github/workflows/ci.yml by workflow_dispatch, cancelled after `build medaka once`.
+Each block holds four kinds of line from that job's log: the key restored, the code generation
+line, the caches as the bound step left them, and the key saved.
+
+== old: 7c862d999 (main) + declarations; no cache of this text to restore
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-a374a3d065142f0bc49fe4aafc5f310b924da14d8892d565aa81f8baa39fc47c-1594c644266c395bc1e7990984e0da64468cd14c-51817343546-1
+  codegen: partition 2s; compile 18s (0 of 863 partitions from the partition cache); ThinLTO link 36s.
+  medaka-thinlto-cache: 1474 objects, 94101736 bytes (256 MiB limit)
+  medaka-partition-cache: 1782 objects, 135507352 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-cb11bf92681ebf15e411d7bfdc1065c7e7280215570ca399ff6cadf3bfca2b03-0cf65db9b14ec7422dcde86f5c141c1f1bf0ca6b-51823123846-1
+
+== new: 1594c6442 + declarations; restored main's daily cache of the same commit, so its link time measures nothing
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-cb11bf92681ebf15e411d7bfdc1065c7e7280215570ca399ff6cadf3bfca2b03-0cf65db9b14ec7422dcde86f5c141c1f1bf0ca6b-51823123846-1
+  codegen: partition 3s; compile 18s (523 of 872 partitions from the partition cache); ThinLTO link 1s.
+  medaka-thinlto-cache: 1474 objects, 94101736 bytes (256 MiB limit)
+  medaka-partition-cache: 2131 objects, 182709972 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-b748b616cd7d13b2e1958c7d6c485e18778d8e3ced496bae5fefb73f8cf4022f-be3edd7d86f8b7e2b6646fed8e1a07ab1732dd5b-51824427044-1
+
+== mid: 1c06ecb11 + declarations
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-b748b616cd7d13b2e1958c7d6c485e18778d8e3ced496bae5fefb73f8cf4022f-be3edd7d86f8b7e2b6646fed8e1a07ab1732dd5b-51824427044-1
+  codegen: partition 3s; compile 5s (789 of 871 partitions from the partition cache); ThinLTO link 35s.
+  medaka-thinlto-cache: 2035 objects, 140630888 bytes (256 MiB limit)
+  medaka-partition-cache: 2151 objects, 201324592 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-b748b616cd7d13b2e1958c7d6c485e18778d8e3ced496bae5fefb73f8cf4022f-478c6c15cfa625aa4baa630d25e9f55b89fcbcd1-51825451681-1
+
+== alias-new: 1594c6442 + alias of a private global (run 51826983874)
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-b748b616cd7d13b2e1958c7d6c485e18778d8e3ced496bae5fefb73f8cf4022f-478c6c15cfa625aa4baa630d25e9f55b89fcbcd1-51825451681-1
+  codegen: partition 4s; compile 17s (361 of 872 partitions from the partition cache); ThinLTO link 35s.
+  medaka-thinlto-cache: 2604 objects, 181078856 bytes (256 MiB limit)
+  medaka-partition-cache: 2134 objects, 201326040 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-fb8fa7955e261563f7e09622ebed164e1a331e234bb5e898d13837bbbbca9adf-41bf435d9935740b837311aacb1928b1a8dc4ad1-51826983874-1
+
+== alias-mid: 1c06ecb11 + alias of a private global (run 51827881604)
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-fb8fa7955e261563f7e09622ebed164e1a331e234bb5e898d13837bbbbca9adf-41bf435d9935740b837311aacb1928b1a8dc4ad1-51826983874-1
+  codegen: partition 4s; compile 5s (787 of 871 partitions from the partition cache); ThinLTO link 34s.
+  medaka-thinlto-cache: 3160 objects, 220550464 bytes (256 MiB limit)
+  medaka-partition-cache: 1869 objects, 201325280 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-fb8fa7955e261563f7e09622ebed164e1a331e234bb5e898d13837bbbbca9adf-051ba3934759d7746cb8a1bca5e42425aebbaaab-51827881604-1
+
+== alias2-new: 1594c6442 + alias of a hidden global, helpers apart (run 51829610986)
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-fb8fa7955e261563f7e09622ebed164e1a331e234bb5e898d13837bbbbca9adf-051ba3934759d7746cb8a1bca5e42425aebbaaab-51827881604-1
+  codegen: partition 4s; compile 21s (361 of 873 partitions from the partition cache); ThinLTO link 43s.
+  medaka-thinlto-cache: 3753 objects, 267321592 bytes (256 MiB limit)
+  medaka-partition-cache: 2023 objects, 201325296 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-ae60c3fcd7fbf3cc8f805a81d66264fb6882c61f6ddc8b52c240cf349fbd2e21-fc7c667ecbb866e771a751a37a0004ce84b1d6a4-51829610986-1
+
+== alias2-mid: 1c06ecb11 + alias of a hidden global, helpers apart (run 51830927018)
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-ae60c3fcd7fbf3cc8f805a81d66264fb6882c61f6ddc8b52c240cf349fbd2e21-fc7c667ecbb866e771a751a37a0004ce84b1d6a4-51829610986-1
+  codegen: partition 3s; compile 4s (788 of 872 partitions from the partition cache); ThinLTO link 11s.
+  medaka-thinlto-cache: 3816 objects, 268410144 bytes (256 MiB limit)
+  medaka-partition-cache: 1939 objects, 201325388 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-ae60c3fcd7fbf3cc8f805a81d66264fb6882c61f6ddc8b52c240cf349fbd2e21-f4d8220793cb70494dcb9c8ad94df695485b5a90-51830927018-1
+
+== full-new: 1594c6442 + the partitioner and the inliner numbering (run 51832181155)
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-ae60c3fcd7fbf3cc8f805a81d66264fb6882c61f6ddc8b52c240cf349fbd2e21-f4d8220793cb70494dcb9c8ad94df695485b5a90-51830927018-1
+  codegen: partition 3s; compile 11s (676 of 873 partitions from the partition cache); ThinLTO link 26s.
+  medaka-thinlto-cache: 3703 objects, 268433992 bytes (256 MiB limit)
+  medaka-partition-cache: 1692 objects, 201326540 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-ae60c3fcd7fbf3cc8f805a81d66264fb6882c61f6ddc8b52c240cf349fbd2e21-8228b481c6ee6f53350147c9f1d6346af564fd6b-51832181155-1
+
+== full-mid: 1c06ecb11 + the partitioner and the inliner numbering (run 51832821850)
+  Cache restored from key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-ae60c3fcd7fbf3cc8f805a81d66264fb6882c61f6ddc8b52c240cf349fbd2e21-8228b481c6ee6f53350147c9f1d6346af564fd6b-51832181155-1
+  codegen: partition 3s; compile 1s (864 of 872 partitions from the partition cache); ThinLTO link 3s.
+  medaka-thinlto-cache: 3332 objects, 268435344 bytes (256 MiB limit)
+  medaka-partition-cache: 1517 objects, 201326480 bytes (192 MiB limit)
+  Cache saved with key: medaka-codegen-v2-b420c1c376ded1300d50b71863d16f52b5fb076bcac488e9f6489239cad2bc5f-ae60c3fcd7fbf3cc8f805a81d66264fb6882c61f6ddc8b52c240cf349fbd2e21-085d9aaf15617b2e6daa0384cc1eda16b1cfc42d-51832821850-1

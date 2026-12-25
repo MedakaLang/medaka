@@ -12,8 +12,14 @@
 # BY NAME (the `names` file), ignoring top-level `;` comment lines.
 #
 # Every edit asserts the set of scopes whose partitions differ, and that the
-# `program` partition is byte-identical: nearly every partition imports from it,
-# so a change to it costs the whole ThinLTO link.
+# `program` partition is byte-identical.
+#
+# The base partitions are also compiled and handed to lld for the first half of a
+# ThinLTO link, which says what each partition would import. A partition is keyed
+# in the link's cache by the bytes of every partition it imports from, so an
+# import from `program`, which nearly every source edit changes, or from a module
+# costs a back-end run for each importer. The link may import from the partition
+# of `program`'s always-inline helpers and from no other.
 #
 # Every emit is also made a second time over one module store
 # (compiler/driver/module_store.mdk) carried through the whole run, and must
@@ -28,6 +34,7 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/test/lib/pcg_partition.sh"
+unset PCG_GLOBAL_ALIAS
 
 EMITTER="${MEDAKA_EMITTER:-$ROOT/medaka_emitter}"
 FIX="$ROOT/test/partition_edit_fixtures"
@@ -116,7 +123,12 @@ split_ir() {
     }
     body { if ($0 ~ /^\}/) body = 0; next }
     /^; mdk-module / { scope = readable($3); next }
-    /^define / { body = 1; s = $0; sub(/^[^@]*/, "", s); sub(/\(.*/, "", s); print s, scope; next }
+    /^define / {
+      body = 1; s = $0; sub(/^[^@]*/, "", s); sub(/\(.*/, "", s)
+      # pcg_partition() writes these to a partition of their own.
+      print s, (scope == "program" && $0 ~ / alwaysinline \{$/ ? "program:inline" : scope)
+      next
+    }
     /^@/ { print $1, scope }
   ' "$s.ll" > "$s.owners"
   i=0
@@ -253,6 +265,58 @@ else
     bad program_content "generated functions in program: $(head -20 "$WORK/leaked" | tr '\n' ' ')"
   else
     ok program_content "no \$static\$, \$specialize\$ or lifted-local function in program"
+  fi
+fi
+
+# ---- what a link imports ----------------------------------------------------
+
+# find_lld: the directory of an lld that reads `--thinlto-index-only`.
+find_lld() {
+  for d in "${MEDAKA_LLVM_BINDIR:-}" "$(dirname "$(command -v ld.lld 2>/dev/null || echo /nonexistent/ld.lld)")" \
+           $(ls -d /usr/lib/llvm-*/bin 2>/dev/null | sort -r) /usr/local/bin; do
+    if [ -n "$d" ] && [ -x "$d/ld.lld" ]; then echo "$d"; return 0; fi
+  done
+  return 1
+}
+
+# import_edges: `<importer> <- <imported from>` for every import of the base
+# partitions' link, by partition name; 1 when a partition did not compile or the
+# link did not run.
+import_edges() {
+  imp="$WORK/imports"
+  mkdir -p "$imp"
+  while IFS= read -r n; do
+    "${CC:-clang}" -x ir -O2 -flto=thin -c "$WORK/base/by/$n" -o "$imp/$n.o" 2> "$imp/$n.err" || {
+      echo "partition $n did not compile: $(head -2 "$imp/$n.err" | tr '\n' ' ')"; return 1; }
+    echo "$n.o"
+  done < "$WORK/base/raw/names" > "$imp/objs"
+  ( cd "$imp" && "${CC:-clang}" -O2 -flto=thin "-fuse-ld=$1/ld.lld" -nostdlib -Wl,-e,main \
+      -Wl,--thinlto-index-only -Wl,--thinlto-emit-imports-files -Wl,--unresolved-symbols=ignore-all \
+      -Wl,-mllvm,-import-instr-limit=0 @objs -o index.out 2> link.err ) || {
+    echo "the index link failed: $(head -2 "$imp/link.err" | tr '\n' ' ')"; return 1; }
+  for f in "$imp"/*.imports; do
+    [ -e "$f" ] || { echo "the index link wrote no imports files"; return 1; }
+    n="${f##*/}"; n="${n%.o.imports}"
+    sed "s|.*/||; s|\.o\$||; s|^|$n <- |" "$f"
+  done
+}
+
+if [ "$(uname -s)" = Darwin ]; then
+  echo "skip imports          Apple's ld has no --thinlto-index-only"
+elif ! lld_dir="$(find_lld)"; then
+  bad imports "no ld.lld to ask what the link imports"
+elif ! inline_partition="$(partition_of program:inline)"; then
+  bad imports "the fixture has no always-inline helper of program, so nothing is imported at all"
+elif ! import_edges "$lld_dir" > "$WORK/edges"; then
+  bad imports "$(cat "$WORK/edges")"
+else
+  inline_name="${inline_partition##*/}"
+  if [ ! -s "$WORK/edges" ]; then
+    bad imports "the link imports nothing, so the helpers' partition is not what keeps the others apart"
+  elif grep -v -- " <- $inline_name\$" "$WORK/edges" > "$WORK/edges.bad"; then
+    bad imports "a partition is keyed by another's bytes: $(head -5 "$WORK/edges.bad" | tr '\n' ';')"
+  else
+    ok imports "$(wc -l < "$WORK/edges" | tr -d ' ') import(s), each from the partition of program's always-inline helpers"
   fi
 fi
 

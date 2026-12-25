@@ -1,5 +1,7 @@
 import support.util.{fallthroughName}
-import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
+import test.{
+  Expectation, expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue
+}
 import string.{contains}
 import frontend.ast.{
   Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), noBinderId, noDeclLoc
@@ -87,7 +89,7 @@ inlineThenSimplify noInline table prog =
 test "P1: a call of a function declared to return U32 is inlined" =
   expectCase
     "(CApp (CVar \"u32ToInt\" AGlobal) ((CApp (CVar \"twice\" AGlobal) ((CApp (CVar \"u32Truncate\" AGlobal) ((CLit (LInt 5))) CallDynamic false)) CallExact false)) CallDynamic false)"
-    "(CApp (CVar \"u32ToInt\" AGlobal) ((CBlock (CSLet false (PVar \"x$inl0\") (CApp (CVar \"u32Truncate\" AGlobal) ((CLit (LInt 5))) CallDynamic false)) (CSExpr (CBinPrim \"+\" (CVar \"x$inl0\" AGlobal) (CVar \"x$inl0\" AGlobal) \"U32\")))) CallDynamic false)"
+    "(CApp (CVar \"u32ToInt\" AGlobal) ((CBlock (CSLet false (PVar \"x$inl0$0d6e4079e367\") (CApp (CVar \"u32Truncate\" AGlobal) ((CLit (LInt 5))) CallDynamic false)) (CSExpr (CBinPrim \"+\" (CVar \"x$inl0$0d6e4079e367\" AGlobal) (CVar \"x$inl0$0d6e4079e367\" AGlobal) \"U32\")))) CallDynamic false)"
     "10"
     (passCase
       inlineSmallCalls
@@ -149,7 +151,7 @@ test "P3: a literal that leaves the guard undecided keeps the call" =
 test "arguments are evaluated once each, in order, used or not" =
   expectCase
     "(CBlock (CSLet false (PVar \"r$passcase$f$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CApp (CVar \"pick\" AGlobal) ((CApp (CVar \"step\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false) (CApp (CVar \"step\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 2))) CallExact false)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CVar \"x\" AGlobal) \"Int\") (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
-    "(CBlock (CSLet false (PVar \"r$passcase$f$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PVar \"a$inl0\") (CApp (CVar \"step\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSLet false (PVar \"b$inl0\") (CApp (CVar \"step\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 2))) CallExact false)) (CSExpr (CTuple (CVar \"a$inl0\" AGlobal) (CVar \"a$inl0\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CVar \"x\" AGlobal) \"Int\") (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"r$passcase$f$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PVar \"a$inl0$252f10c83610\") (CApp (CVar \"step\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSLet false (PVar \"b$inl0$252f10c83610\") (CApp (CVar \"step\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 2))) CallExact false)) (CSExpr (CTuple (CVar \"a$inl0$252f10c83610\" AGlobal) (CVar \"a$inl0$252f10c83610\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CVar \"x\" AGlobal) \"Int\") (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
     "1202"
     (passCase
       inlineSmallCalls
@@ -174,7 +176,7 @@ main = f 0
 test "two panicking arguments stay bound in order" =
   expectCase
     "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CApp (CVar \"pick\" AGlobal) ((CApp (CVar \"panic\" AGlobal) ((CLit (LString \"first\"))) CallDynamic false) (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"second\"))) CallDynamic false)) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
-    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PVar \"a$inl0\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"first\"))) CallDynamic false)) (CSLet false (PVar \"b$inl0\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"second\"))) CallDynamic false)) (CSExpr (CTuple (CVar \"a$inl0\" AGlobal) (CVar \"a$inl0\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PVar \"a$inl0$252f10c83610\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"first\"))) CallDynamic false)) (CSLet false (PVar \"b$inl0$252f10c83610\") (CApp (CVar \"panic\" AGlobal) ((CLit (LString \"second\"))) CallDynamic false)) (CSExpr (CTuple (CVar \"a$inl0$252f10c83610\" AGlobal) (CVar \"a$inl0$252f10c83610\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\") (CVar \"n\" AGlobal) \"Int\")))"
     "0"
     (passCase
       inlineSmallCalls
@@ -230,6 +232,40 @@ test "P6: a small function's call is inlined for an interpreted program, and onl
     expectFalse (contains "isThird" every),
     expectEqual "1" outPaying,
     expectEqual "1" outEvery,
+  ]
+
+-- `second` after a `first` whose body is [earlier].
+orderSource : String -> String
+orderSource earlier =
+  """
+isThird : Int -> Bool
+isThird i = i - 3 == 0
+first : Int -> Int
+first n = \{earlier}
+second : Int -> Int
+second n = if isThird (n + 0) then 1 else 0
+main = first 3 + second 3
+"""
+
+test "an inlining's binders are named within their function, whatever an earlier one inlines" =
+  let (_, alone, _, _) =
+    passCase (inlineCallsFor EverySmallCall) "second" (orderSource "n")
+  let (_, behind, _, out) =
+    passCase
+      (inlineCallsFor EverySmallCall)
+      "second"
+      (orderSource "if isThird (n + 0) then 2 else 0")
+  let (_, ahead, _, _) =
+    passCase
+      (inlineCallsFor EverySmallCall)
+      "first"
+      (orderSource "if isThird (n + 0) then 1 else 0")
+  expectAll [
+    expectTrue (contains "i$inl0$" alone),
+    expectEqual alone behind,
+    expectTrue (contains "i$inl0$" ahead),
+    expectNotEqual alone ahead,
+    expectEqual "3" out,
   ]
 
 wideSource : String
@@ -306,7 +342,7 @@ main = g 5
 test "a mutually recursive pair is inlined to the depth bound" =
   expectCase
     "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CApp (CVar \"ping\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CSExpr (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\")))"
-    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PTuple (PVar \"a$inl17\") (PVar \"b$inl17\")) (CApp (CVar \"ping\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CSLet false (PVar \"a$inl16\") (CBinPrim \"+\" (CVar \"a$inl17\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSLet false (PVar \"a$inl14\") (CBinPrim \"+\" (CVar \"b$inl17\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSLet false (PVar \"a$inl12\") (CBinPrim \"+\" (CVar \"a$inl16\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CTuple (CVar \"a$inl14\" AGlobal) (CVar \"a$inl12\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PTuple (PVar \"x\") (PVar \"y\")) (CBlock (CSLet false (PTuple (PVar \"a$inl5$252f10c83610\") (PVar \"b$inl5$252f10c83610\")) (CApp (CVar \"ping\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CSLet false (PVar \"a$inl4$252f10c83610\") (CBinPrim \"+\" (CVar \"a$inl5$252f10c83610\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSLet false (PVar \"a$inl2$252f10c83610\") (CBinPrim \"+\" (CVar \"b$inl5$252f10c83610\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSLet false (PVar \"a$inl0$252f10c83610\") (CBinPrim \"+\" (CVar \"a$inl4$252f10c83610\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CTuple (CVar \"a$inl2$252f10c83610\" AGlobal) (CVar \"a$inl0$252f10c83610\" AGlobal))))) (CSExpr (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\")))"
     "0"
     (passCase
       inlineSmallCalls
@@ -613,7 +649,7 @@ main = useO (Modu 3) 4 + useO Unres 4
 test "P4: a multi-clause callee is inlined as one decision and reduced" =
   expectCase
     "(CDecision (CApp (CVar \"origin\" AGlobal) ((CVar \"o\" AGlobal) (CVar \"k\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 7)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
-    "(CDecision (CVar \"o\" AGlobal) ((arm (PCon \"Unres\") () (CBlock (CSExpr (CLit (LInt 7))))) (arm (PCon \"Bltn\") () (CBlock (CSExpr (CVar \"k\" AGlobal)))) (arm (PCon \"Modu\" (PVar \"m$inl0\")) () (CBlock (CSLet false (PVar \"q\") (CBinPrim \"+\" (CVar \"m$inl0\" AGlobal) (CVar \"k\" AGlobal) \"Int\")) (CSExpr (CVar \"q\" AGlobal))))) (CTSwitch ((CTBranch (HCon \"Unres\" 0) (CTLeaf 0)) (CTBranch (HCon \"Bltn\" 0) (CTLeaf 1)) (CTBranch (HCon \"Modu\" 1) (CTLeaf 2))) CTFail))"
+    "(CDecision (CVar \"o\" AGlobal) ((arm (PCon \"Unres\") () (CBlock (CSExpr (CLit (LInt 7))))) (arm (PCon \"Bltn\") () (CBlock (CSExpr (CVar \"k\" AGlobal)))) (arm (PCon \"Modu\" (PVar \"m$inl0$622608844040\")) () (CBlock (CSLet false (PVar \"q\") (CBinPrim \"+\" (CVar \"m$inl0$622608844040\" AGlobal) (CVar \"k\" AGlobal) \"Int\")) (CSExpr (CVar \"q\" AGlobal))))) (CTSwitch ((CTBranch (HCon \"Unres\" 0) (CTLeaf 0)) (CTBranch (HCon \"Bltn\" 0) (CTLeaf 1)) (CTBranch (HCon \"Modu\" 1) (CTLeaf 2))) CTFail))"
     "14"
     (passCase
       inlineThenSimplify
@@ -703,7 +739,7 @@ main = match runP two 10
 test "a known-instance bind is inlined and the chain becomes one closure" =
   expectCase
     "(CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"tok\" AGlobal) (CLam ((PVar \"a\")) (CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"tok\" AGlobal) (CLam ((PVar \"b\")) (CApp (CMethod \"pureP\" \"passcase::Chain\" 1 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\")) CallExact true))) CallExact true))) CallExact false)"
-    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl5\")) (CBlock (CSLet false (PVar \"pos1$inl6\") (CBinPrim \"+\" (CVar \"pos$inl5\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CBlock (CSLet false (PVar \"pos1$inl2\") (CBinPrim \"+\" (CVar \"pos1$inl6\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CBlock (CSLet false (PVar \"x$inl0\") (CBinPrim \"+\" (CVar \"pos$inl5\" AGlobal) (CVar \"pos1$inl6\" AGlobal) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CVar \"x$inl0\" AGlobal) (CVar \"pos1$inl2\" AGlobal)) CallExact true))))))))) CallExact true)"
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl5$3fc4ccfe7458\")) (CBlock (CSLet false (PVar \"pos1$inl6$3fc4ccfe7458\") (CBinPrim \"+\" (CVar \"pos$inl5$3fc4ccfe7458\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CBlock (CSLet false (PVar \"pos1$inl2$3fc4ccfe7458\") (CBinPrim \"+\" (CVar \"pos1$inl6$3fc4ccfe7458\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CBlock (CSLet false (PVar \"x$inl0$3fc4ccfe7458\") (CBinPrim \"+\" (CVar \"pos$inl5$3fc4ccfe7458\" AGlobal) (CVar \"pos1$inl6$3fc4ccfe7458\" AGlobal) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CVar \"x$inl0$3fc4ccfe7458\" AGlobal) (CVar \"pos1$inl2$3fc4ccfe7458\" AGlobal)) CallExact true))))))))) CallExact true)"
     "21"
     (passCase inlineThenSimplify "two" srcKnown)
 
@@ -744,7 +780,7 @@ main = f 2
 test "a constrained function that reads no dictionary is inlined" =
   expectCase
     "(CApp (CDict \"totalWith\" ((RKey \"core::Num|Int|\"))) ((CVar \"n\" AGlobal) (CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CList (CLit (LInt 1)) (CLit (LInt 2)))) CallExact true)"
-    "(CBlock (CSLet false (PVar \"xs$inl0\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0\" AGlobal)) CallExact true)))"
+    "(CBlock (CSLet false (PVar \"xs$inl0$252f10c83610\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0$252f10c83610\" AGlobal)) CallExact true)))"
     "5"
     (passCase
       inlineThenSimplify
@@ -778,7 +814,7 @@ main = f 2
 test "P7: a call passing a lambda on to a loop is inlined" =
   expectCase
     "(CApp (CVar \"total\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CList (CLit (LInt 1)) (CLit (LInt 2)))) CallExact true)"
-    "(CBlock (CSLet false (PVar \"xs$inl0\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"xs$inl0$252f10c83610\") (CList (CLit (LInt 1)) (CLit (LInt 2)))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"sumWith\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) (CVar \"xs$inl0$252f10c83610\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
     "6"
     (passCase
       inlineThenSimplify
@@ -865,7 +901,7 @@ main = f (Cir 4) + f Tri + f (Sq 1)
 test "P4: an impl method's clause entries are inlined as one decision" =
   expectCase
     "(CDecision (CApp (CMethod \"pick\" \"passcase::Pick\" 1 (RKey \"passcase::Pick|passcase.Sh|\") () ()) ((CVar \"s\" AGlobal)) CallExact false) ((arm (PCon \"Som\" (PVar \"q\")) () (CVar \"q\" AGlobal)) (arm (PCon \"Non\") () (CLit (LInt 0)))) (CTSwitch ((CTBranch (HCon \"Som\" 1) (CTLeaf 0)) (CTBranch (HCon \"Non\" 0) (CTLeaf 1))) CTFail))"
-    "(CDecision (CVar \"s\" AGlobal) ((arm (PCon \"Cir\" (PVar \"r$inl0\")) () (CBlock (CSExpr (CVar \"r$inl0\" AGlobal)))) (arm (PCon \"Tri\") () (CBlock (CSExpr (CLit (LInt 0))))) (arm PWild () (CBlock (CSExpr (CLit (LInt 9)))))) (CTSwitch ((CTBranch (HCon \"Cir\" 1) (CTLeaf 0)) (CTBranch (HCon \"Tri\" 0) (CTLeaf 1))) (CTLeaf 2)))"
+    "(CDecision (CVar \"s\" AGlobal) ((arm (PCon \"Cir\" (PVar \"r$inl0$252f10c83610\")) () (CBlock (CSExpr (CVar \"r$inl0$252f10c83610\" AGlobal)))) (arm (PCon \"Tri\") () (CBlock (CSExpr (CLit (LInt 0))))) (arm PWild () (CBlock (CSExpr (CLit (LInt 9)))))) (CTSwitch ((CTBranch (HCon \"Cir\" 1) (CTLeaf 0)) (CTBranch (HCon \"Tri\" 0) (CTLeaf 1))) (CTLeaf 2)))"
     "13"
     (passCase inlineThenSimplify "f" srcClauses)
 
@@ -945,7 +981,7 @@ main = match runP (shadowed 100) 10
 test "an argument naming a name the entry body rebinds is not captured" =
   expectCase
     "(CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"tok\" AGlobal) (CLam ((PVar \"a\")) (CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"q\")) (CApp (CVar \"POk\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"pos\" AGlobal) \"Int\") (CVar \"q\" AGlobal)) CallExact true))) CallExact true))) CallExact true)"
-    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl0\")) (CBlock (CSLet false (PVar \"pos1$inl1\") (CBinPrim \"+\" (CVar \"pos$inl0\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CBinPrim \"+\" (CVar \"pos$inl0\" AGlobal) (CVar \"pos\" AGlobal) \"Int\") (CVar \"pos1$inl1\" AGlobal)) CallExact true))))) CallExact true)"
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl0$8029fdf189ea\")) (CBlock (CSLet false (PVar \"pos1$inl1$8029fdf189ea\") (CBinPrim \"+\" (CVar \"pos$inl0$8029fdf189ea\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CBinPrim \"+\" (CVar \"pos$inl0$8029fdf189ea\" AGlobal) (CVar \"pos\" AGlobal) \"Int\") (CVar \"pos1$inl1$8029fdf189ea\" AGlobal)) CallExact true))))) CallExact true)"
     "110"
     (passCase inlineThenSimplify "shadowed" srcRebind)
 
@@ -988,7 +1024,7 @@ main = f 0
 test "a bind whose argument has an effect evaluates it once, in order" =
   expectCase
     "(CBlock (CSLet false (PVar \"r$passcase$f$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"p\") (CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false) (CLam ((PVar \"a\")) (CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 2))) CallExact true))) CallExact false)) (CSLet false (PVar \"q\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 3))) CallExact false)) (CSLet false (PVar \"o\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CLit (LInt 10))) CallExact false)) (CSExpr (CBinPrim \"+\" (CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1) (CVar \"n\" AGlobal) \"Int\")))"
-    "(CBlock (CSLet false (PVar \"r$passcase$f$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"p\") (CBlock (CSLet false (PVar \"pa$inl0\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSExpr (CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl0\")) (CBlock (CSLet false (PVar \"p$inl1$same\") (CApp (CVar \"runP\" AGlobal) ((CVar \"pa$inl0\" AGlobal) (CVar \"pos$inl0\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"p$inl1$same\" AGlobal) ((arm (PCon \"POk\" (PVar \"a$inl1\") (PVar \"pos1$inl1\")) () (CApp (CVar \"runP\" AGlobal) ((CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 2))) CallExact true) (CVar \"pos1$inl1\" AGlobal)) CallExact true)) (arm (PCon \"PErr\" PWild) () (CVar \"p$inl1$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"POk\" 2) (CTLeaf 0)) (CTBranch (HCon \"PErr\" 1) (CTLeaf 1))) CTFail)))))) CallExact true)))) (CSLet false (PVar \"q\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 3))) CallExact false)) (CSLet false (PVar \"o\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CLit (LInt 10))) CallExact false)) (CSExpr (CBinPrim \"+\" (CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1) (CVar \"n\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"r$passcase$f$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"p\") (CBlock (CSLet false (PVar \"pa$inl0$252f10c83610\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSExpr (CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl0$252f10c83610\")) (CBlock (CSLet false (PVar \"p$inl1$252f10c83610$same\") (CApp (CVar \"runP\" AGlobal) ((CVar \"pa$inl0$252f10c83610\" AGlobal) (CVar \"pos$inl0$252f10c83610\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"p$inl1$252f10c83610$same\" AGlobal) ((arm (PCon \"POk\" (PVar \"a$inl1$252f10c83610\") (PVar \"pos1$inl1$252f10c83610\")) () (CApp (CVar \"runP\" AGlobal) ((CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 2))) CallExact true) (CVar \"pos1$inl1$252f10c83610\" AGlobal)) CallExact true)) (arm (PCon \"PErr\" PWild) () (CVar \"p$inl1$252f10c83610$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"POk\" 2) (CTLeaf 0)) (CTBranch (HCon \"PErr\" 1) (CTLeaf 1))) CTFail)))))) CallExact true)))) (CSLet false (PVar \"q\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r$passcase$f$0$lb\" AGlobal) (CLit (LInt 3))) CallExact false)) (CSLet false (PVar \"o\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CLit (LInt 10))) CallExact false)) (CSExpr (CBinPrim \"+\" (CFieldAccess (CVar \"r$passcase$f$0$lb\" AGlobal) \"value\" \"\" -1) (CVar \"n\" AGlobal) \"Int\")))"
     "132"
     (passCase inlineThenSimplify "f" srcEffects)
 
@@ -1007,7 +1043,7 @@ main = match runP (wrap tok) 10
 test "a bind on a parser the site does not know keeps that parser's run a call" =
   expectCase
     "(CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"p\" AGlobal) (CLam ((PVar \"a\")) (CApp (CMethod \"pureP\" \"passcase::Chain\" 1 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))) CallExact true)"
-    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl1\")) (CBlock (CSLet false (PVar \"p$inl2$same\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CVar \"pos$inl1\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"p$inl2$same\" AGlobal) ((arm (PCon \"POk\" (PVar \"a$inl2\") (PVar \"pos1$inl2\")) () (CBlock (CSLet false (PVar \"x$inl0\") (CBinPrim \"+\" (CVar \"a$inl2\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CVar \"x$inl0\" AGlobal) (CVar \"pos1$inl2\" AGlobal)) CallExact true)))) (arm (PCon \"PErr\" PWild) () (CVar \"p$inl2$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"POk\" 2) (CTLeaf 0)) (CTBranch (HCon \"PErr\" 1) (CTLeaf 1))) CTFail)))))) CallExact true)"
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl1$f0a289923ed6\")) (CBlock (CSLet false (PVar \"p$inl2$f0a289923ed6$same\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CVar \"pos$inl1$f0a289923ed6\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"p$inl2$f0a289923ed6$same\" AGlobal) ((arm (PCon \"POk\" (PVar \"a$inl2$f0a289923ed6\") (PVar \"pos1$inl2$f0a289923ed6\")) () (CBlock (CSLet false (PVar \"x$inl0$f0a289923ed6\") (CBinPrim \"+\" (CVar \"a$inl2$f0a289923ed6\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CVar \"x$inl0$f0a289923ed6\" AGlobal) (CVar \"pos1$inl2$f0a289923ed6\" AGlobal)) CallExact true)))) (arm (PCon \"PErr\" PWild) () (CVar \"p$inl2$f0a289923ed6$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"POk\" 2) (CTLeaf 0)) (CTBranch (HCon \"PErr\" 1) (CTLeaf 1))) CTFail)))))) CallExact true)"
     "11"
     (passCase inlineThenSimplify "wrap" srcOpaque)
 
