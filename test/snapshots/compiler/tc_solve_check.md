@@ -1,5 +1,5 @@
 # META
-source_lines=3649
+source_lines=3672
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_check: the solver boundary judgments and the write side of a binder's dictionary
@@ -266,6 +266,7 @@ import types.repr.{
   Mono(..),
   Scheme(..),
   VecObl(..),
+  lookupAssocI,
   normalize,
   ppMonosShared,
   ppPredArgsShared,
@@ -2697,8 +2698,30 @@ argsReaching : ModuleCtx ->
   List Mono
 argsReaching mctx (ImplRow id _ _ _ _ _ _) unifying args =
   match filterList (cand => implRowId (fst cand) == id) unifying
-    (_, subst) :: _ => map (substMono mctx.mcGraph subst [] []) args
+    (_, subst) :: _ =>
+      map (substMono mctx.mcGraph (namedByGoal mctx args subst) [] []) args
     [] => args
+
+-- [subst] with each variable of the freshened head named by the first
+-- variable of [args] that reaches it.  A variable the unification only
+-- renamed is still the goal's own: a goal met again on another path of a walk
+-- is then the goal already judged there, where a head freshened at each visit
+-- would make it a new one each time.
+namedByGoal : ModuleCtx -> List Mono -> List (Int, Mono) -> List (Int, Mono)
+namedByGoal mctx args subst =
+  let named = fold (nameHeadVar subst) [] (flatMap monoVarCells args)
+  map ((id, m) => (id, substMono mctx.mcGraph named [] [] m)) subst
+
+nameHeadVar : List (Int, Mono) ->
+  List (Int, Mono) ->
+  Ref Tyvar ->
+  List (Int, Mono)
+nameHeadVar subst named cell = match lookupAssocI (tyvarId cell) subst
+  Some reached => match normalize reached
+    TVar head if isNone (lookupAssocI (tyvarId head) named) =>
+      (tyvarId head, TVar cell) :: named
+    _ => named
+  None => named
 
 implRowId : ImplRow -> Int
 implRowId (ImplRow id _ _ _ _ _ _) = id
@@ -3670,7 +3693,7 @@ inferredPredicatePair (iface, id, args)
 (DUse false (UseGroup ("types" "solver_contract") ((mem "SolverOutcome" true) (mem "SolverFailure" true) (mem "ClassPredicate" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "Decl" true) (mem "Loc" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "implMethodName" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "SolverEvidence" true) (mem "PrerequisiteEvidence" true) (mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTyAtom" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -3942,7 +3965,11 @@ inferredPredicatePair (iface, id, args)
 (DTypeSig false "holdDeterminedGoal" (TyFun (TyCon "Below") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "ReqWalk") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))))))
 (DFunDef false "holdDeterminedGoal" ((PVar "below") (PVar "sx") (PVar "univ") (PVar "walk") (PVar "iface") (PVar "args") (PVar "loc") (PVar "scope")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EVar "sx") "sxModule")) (DoLet false false (PVar "rigidIds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value")) (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (DoExpr (EIf (EApp (EApp (EVar "goalIsProjection") (EVar "args")) (EVar "rows")) (ELit LUnit) (EMatch (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EVar "rows")) (arm (PList) () (ELit LUnit)) (arm (PVar "unifying") () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "verdictReach") (EVar "mctx")) (EVar "rigidIds")) (EApp (EApp (EVar "goalWindowOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EListLit))) (EVar "iface")) (EVar "args")) (EVar "scope")) (EVar "unifying")) (arm (PCon "ReachOne" (PVar "row")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "holdReachedRow") (EVar "below")) (EVar "sx")) (EVar "univ")) (EVar "walk")) (EVar "iface")) (EApp (EApp (EApp (EApp (EVar "argsReaching") (EVar "mctx")) (EVar "row")) (EVar "unifying")) (EVar "args"))) (EVar "loc")) (EVar "scope")) (EVar "row"))) (arm (POr (PCon "ReachNone") (PCon "ReachMany")) () (ELit LUnit)))))))))
 (DTypeSig false "argsReaching" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "argsReaching" ((PVar "mctx") (PCon "ImplRow" (PVar "id") PWild PWild PWild PWild PWild PWild) (PVar "unifying") (PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "cand")) (EBinOp "==" (EApp (EVar "implRowId") (EApp (EVar "fst") (EVar "cand"))) (EVar "id")))) (EVar "unifying")) (arm (PCons (PTuple PWild (PVar "subst")) PWild) () (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EListLit)) (EListLit))) (EVar "args"))) (arm (PList) () (EVar "args"))))
+(DFunDef false "argsReaching" ((PVar "mctx") (PCon "ImplRow" (PVar "id") PWild PWild PWild PWild PWild PWild) (PVar "unifying") (PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "cand")) (EBinOp "==" (EApp (EVar "implRowId") (EApp (EVar "fst") (EVar "cand"))) (EVar "id")))) (EVar "unifying")) (arm (PCons (PTuple PWild (PVar "subst")) PWild) () (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EApp (EVar "namedByGoal") (EVar "mctx")) (EVar "args")) (EVar "subst"))) (EListLit)) (EListLit))) (EVar "args"))) (arm (PList) () (EVar "args"))))
+(DTypeSig false "namedByGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
+(DFunDef false "namedByGoal" ((PVar "mctx") (PVar "args") (PVar "subst")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "nameHeadVar") (EVar "subst"))) (EListLit)) (EApp (EApp (EVar "flatMap") (EVar "monoVarCells")) (EVar "args")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "id") (PVar "m"))) (ETuple (EVar "id") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "named")) (EListLit)) (EListLit)) (EVar "m"))))) (EVar "subst")))))
+(DTypeSig false "nameHeadVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
+(DFunDef false "nameHeadVar" ((PVar "subst") (PVar "named") (PVar "cell")) (EMatch (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "subst")) (arm (PCon "Some" (PVar "reached")) () (EMatch (EApp (EVar "normalize") (EVar "reached")) (arm (PCon "TVar" (PVar "head")) ((GBool (EApp (EVar "isNone") (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "head"))) (EVar "named"))))) (EBinOp "::" (ETuple (EApp (EVar "tyvarId") (EVar "head")) (EApp (EVar "TVar") (EVar "cell"))) (EVar "named"))) (arm PWild () (EVar "named")))) (arm (PCon "None") () (EVar "named"))))
 (DTypeSig false "implRowId" (TyFun (TyCon "ImplRow") (TyCon "Int")))
 (DFunDef false "implRowId" ((PCon "ImplRow" (PVar "id") PWild PWild PWild PWild PWild PWild)) (EVar "id"))
 (DTypeSig false "holdReachedRow" (TyFun (TyCon "Below") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "ReqWalk") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyFun (TyCon "ImplRow") (TyCon "Unit")))))))))))
@@ -4070,7 +4097,7 @@ inferredPredicatePair (iface, id, args)
 (DUse false (UseGroup ("types" "solver_contract") ((mem "SolverOutcome" true) (mem "SolverFailure" true) (mem "ClassPredicate" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "Decl" true) (mem "Loc" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "implMethodName" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "SolverEvidence" true) (mem "PrerequisiteEvidence" true) (mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTyAtom" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -4342,7 +4369,11 @@ inferredPredicatePair (iface, id, args)
 (DTypeSig false "holdDeterminedGoal" (TyFun (TyCon "Below") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "ReqWalk") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyCon "Unit"))))))))))
 (DFunDef false "holdDeterminedGoal" ((PVar "below") (PVar "sx") (PVar "univ") (PVar "walk") (PVar "iface") (PVar "args") (PVar "loc") (PVar "scope")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EVar "sx") "sxModule")) (DoLet false false (PVar "rigidIds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value")) (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "goalRows") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (DoExpr (EIf (EApp (EApp (EVar "goalIsProjection") (EVar "args")) (EVar "rows")) (ELit LUnit) (EMatch (EApp (EApp (EApp (EApp (EVar "goalCandidates") (EVar "mctx")) (EVar "rigidIds")) (EVar "args")) (EVar "rows")) (arm (PList) () (ELit LUnit)) (arm (PVar "unifying") () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "verdictReach") (EVar "mctx")) (EVar "rigidIds")) (EApp (EApp (EVar "goalWindowOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EListLit))) (EVar "iface")) (EVar "args")) (EVar "scope")) (EVar "unifying")) (arm (PCon "ReachOne" (PVar "row")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "holdReachedRow") (EVar "below")) (EVar "sx")) (EVar "univ")) (EVar "walk")) (EVar "iface")) (EApp (EApp (EApp (EApp (EVar "argsReaching") (EVar "mctx")) (EVar "row")) (EVar "unifying")) (EVar "args"))) (EVar "loc")) (EVar "scope")) (EVar "row"))) (arm (POr (PCon "ReachNone") (PCon "ReachMany")) () (ELit LUnit)))))))))
 (DTypeSig false "argsReaching" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "argsReaching" ((PVar "mctx") (PCon "ImplRow" (PVar "id") PWild PWild PWild PWild PWild PWild) (PVar "unifying") (PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "cand")) (EBinOp "==" (EApp (EVar "implRowId") (EApp (EVar "fst") (EVar "cand"))) (EVar "id")))) (EVar "unifying")) (arm (PCons (PTuple PWild (PVar "subst")) PWild) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EListLit)) (EListLit))) (EVar "args"))) (arm (PList) () (EVar "args"))))
+(DFunDef false "argsReaching" ((PVar "mctx") (PCon "ImplRow" (PVar "id") PWild PWild PWild PWild PWild PWild) (PVar "unifying") (PVar "args")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "cand")) (EBinOp "==" (EApp (EVar "implRowId") (EApp (EVar "fst") (EVar "cand"))) (EVar "id")))) (EVar "unifying")) (arm (PCons (PTuple PWild (PVar "subst")) PWild) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EApp (EVar "namedByGoal") (EVar "mctx")) (EVar "args")) (EVar "subst"))) (EListLit)) (EListLit))) (EVar "args"))) (arm (PList) () (EVar "args"))))
+(DTypeSig false "namedByGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
+(DFunDef false "namedByGoal" ((PVar "mctx") (PVar "args") (PVar "subst")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "nameHeadVar") (EVar "subst"))) (EListLit)) (EApp (EApp (EDictApp "flatMap") (EVar "monoVarCells")) (EVar "args")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "id") (PVar "m"))) (ETuple (EVar "id") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "named")) (EListLit)) (EListLit)) (EVar "m"))))) (EVar "subst")))))
+(DTypeSig false "nameHeadVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
+(DFunDef false "nameHeadVar" ((PVar "subst") (PVar "named") (PVar "cell")) (EMatch (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "subst")) (arm (PCon "Some" (PVar "reached")) () (EMatch (EApp (EVar "normalize") (EVar "reached")) (arm (PCon "TVar" (PVar "head")) ((GBool (EApp (EVar "isNone") (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "head"))) (EVar "named"))))) (EBinOp "::" (ETuple (EApp (EVar "tyvarId") (EVar "head")) (EApp (EVar "TVar") (EVar "cell"))) (EVar "named"))) (arm PWild () (EVar "named")))) (arm (PCon "None") () (EVar "named"))))
 (DTypeSig false "implRowId" (TyFun (TyCon "ImplRow") (TyCon "Int")))
 (DFunDef false "implRowId" ((PCon "ImplRow" (PVar "id") PWild PWild PWild PWild PWild PWild)) (EVar "id"))
 (DTypeSig false "holdReachedRow" (TyFun (TyCon "Below") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "ReqWalk") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyFun (TyCon "ImplRow") (TyCon "Unit")))))))))))

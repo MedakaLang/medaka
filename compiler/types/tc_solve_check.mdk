@@ -262,6 +262,7 @@ import types.repr.{
   Mono(..),
   Scheme(..),
   VecObl(..),
+  lookupAssocI,
   normalize,
   ppMonosShared,
   ppPredArgsShared,
@@ -2693,8 +2694,30 @@ argsReaching : ModuleCtx ->
   List Mono
 argsReaching mctx (ImplRow id _ _ _ _ _ _) unifying args =
   match filterList (cand => implRowId (fst cand) == id) unifying
-    (_, subst) :: _ => map (substMono mctx.mcGraph subst [] []) args
+    (_, subst) :: _ =>
+      map (substMono mctx.mcGraph (namedByGoal mctx args subst) [] []) args
     [] => args
+
+-- [subst] with each variable of the freshened head named by the first
+-- variable of [args] that reaches it.  A variable the unification only
+-- renamed is still the goal's own: a goal met again on another path of a walk
+-- is then the goal already judged there, where a head freshened at each visit
+-- would make it a new one each time.
+namedByGoal : ModuleCtx -> List Mono -> List (Int, Mono) -> List (Int, Mono)
+namedByGoal mctx args subst =
+  let named = fold (nameHeadVar subst) [] (flatMap monoVarCells args)
+  map ((id, m) => (id, substMono mctx.mcGraph named [] [] m)) subst
+
+nameHeadVar : List (Int, Mono) ->
+  List (Int, Mono) ->
+  Ref Tyvar ->
+  List (Int, Mono)
+nameHeadVar subst named cell = match lookupAssocI (tyvarId cell) subst
+  Some reached => match normalize reached
+    TVar head if isNone (lookupAssocI (tyvarId head) named) =>
+      (tyvarId head, TVar cell) :: named
+    _ => named
+  None => named
 
 implRowId : ImplRow -> Int
 implRowId (ImplRow id _ _ _ _ _ _) = id

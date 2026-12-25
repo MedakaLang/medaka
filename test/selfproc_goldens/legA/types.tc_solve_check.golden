@@ -80,6 +80,8 @@ maybeInferConstraint : ModuleCtx -> (List Int -> List PredicateSlot) -> String -
 memberTiedSurvivors : ModuleCtx -> Mono -> List UObligation -> Int -> Map String Unit
 mentionsDeclared : WrittenContext -> List Mono -> Bool
 methodDictArityInClassEnv : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> String -> Int
+nameHeadVar : List (Int, Mono) -> List (Int, Mono) -> Ref Tyvar -> List (Int, Mono)
+namedByGoal : ModuleCtx -> List Mono -> List (Int, Mono) -> List (Int, Mono)
 noVarKey : Int
 noteNumericObligationChecked : GraphCtx -> UObligation -> List Mono -> Unit
 numConstrainedIds : List UObligation -> List Int
