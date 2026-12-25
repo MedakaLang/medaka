@@ -949,7 +949,7 @@ Err 99
 
 ```
 any : Foldable t => (a -> <e> Bool) -> t a -> <e> Bool
-any f
+any f xs
 ```
 
 Whether at least one element satisfies `f`.
@@ -963,7 +963,7 @@ True
 
 ```
 all : Foldable t => (a -> <e> Bool) -> t a -> <e> Bool
-all f
+all f xs
 ```
 
 Whether every element satisfies `f`.
@@ -981,7 +981,7 @@ True
 
 ```
 find : Foldable t => (a -> <e> Bool) -> t a -> <e> Option a
-find f
+find f xs
 ```
 
 The first element satisfying `f`, or `None`.
@@ -995,7 +995,7 @@ Some 2
 
 ```
 count : Foldable t => (a -> <e> Bool) -> t a -> <e> Int
-count f
+count f xs
 ```
 
 The number of elements satisfying `f`.
@@ -1037,7 +1037,7 @@ The product of the elements. `1` for an empty container.
 
 ```
 elem : (Foldable t, Eq a) => a -> t a -> Bool
-elem a
+elem a xs
 ```
 
 Whether the value occurs in the container.
