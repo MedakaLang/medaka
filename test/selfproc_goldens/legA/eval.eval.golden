@@ -80,7 +80,7 @@ coreAliasCells : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
 coreImportExports : List (String, Ref (Value e)) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
 ctorEntry : Variant -> (String, Value e)
 ctorFieldOrderFor : String -> List String
-ctorFieldOrdersRef : Ref (List (String, List String))
+ctorFieldOrdersRef : Ref (Map String (List String))
 ctorNamesOfDecl : Decl -> List (String, List String)
 ctorToTypeRef : Ref (List (String, String))
 ctorsByTypeOf : List Decl -> List (String, List String)
@@ -94,7 +94,6 @@ descriptorLink : String -> Int -> <FileRead | e> Option String
 dictOfRoute : EvalEnv (Value e) -> Route -> <e> Value e
 doSetRef : Ref (Value e) -> Value e -> <e> Value e
 dropShadowed : List String -> List Decl -> List Decl
-dropShadowedExp : List String -> List Decl -> List Decl
 einvalKind : Int
 entropyU64 : Unit -> <Rand | e> U64
 entryPresent : String -> String -> <FileRead | e> Bool
@@ -217,6 +216,7 @@ initProgramValues : ProgramFacts -> List (String, (Ref (Value e), Unit -> <e> Va
 initScope : ProgramFacts -> Bool -> String -> List (String, (Ref (Value e), Unit -> <e> Value e)) -> <e> Unit
 insertScore : (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
 installConsts : List (String, Ref (Value e)) -> List (String, Value e) -> <e> Unit
+installCtorFieldOrders : List Decl -> Unit
 installDispatchTables : Option DispositionTable -> List Decl -> List ((String, String, String), List Int)
 installFrameConsts : EnvFrame (Value e) -> List (String, Value e) -> <e> Unit
 installGroup : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List LetBind -> <e> Unit

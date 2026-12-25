@@ -44,7 +44,7 @@ rule =
       hintVisitors
         ruleNameDoubleReverse
         SevWarning
-        (memoGet hints)
+        (memoGet reverseHints)
         idx
         path
         facts
@@ -68,5 +68,5 @@ hintRows = [
   },
 ]
 
-hints : Memo (List Hint)
-hints = memoNew (_ => compileHints hintRows)
+reverseHints : Memo (List Hint)
+reverseHints = memoNew (_ => compileHints hintRows)

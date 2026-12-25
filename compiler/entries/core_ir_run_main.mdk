@@ -12,13 +12,13 @@
 -- program actually performs its IO, through the Core IR.
 --
 -- Like eval_run_main it prelude-shadow-drops any prelude function the user
--- program redefines (dropShadowedExp), so a user `sum` doesn't coalesce with the
+-- program redefines (dropShadowed), so a user `sum` doesn't coalesce with the
 -- prelude's point-free `sum` into a mixed-arity VMulti.
 
 import types.annotate.{annotateProgram}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalOutputOf}
-import eval.eval.{dropShadowedExp, funNamesOf}
+import eval.eval.{dropShadowed, funNamesOf}
 import frontend.ast.{Decl}
 import entries.entry_support.{drivePrelude, lowerWithoutFacts}
 
@@ -30,7 +30,7 @@ emit : List Decl -> List Decl -> <IO> Unit
 emit preludeDecls userDecls =
   let decls =
     annotateProgram
-      (dropShadowedExp (funNamesOf userDecls) preludeDecls ++ userDecls)
+      (dropShadowed (funNamesOf userDecls) preludeDecls ++ userDecls)
   let cp = lowerWithoutFacts decls
   putStr (cevalOutputOf emptyFacts decls cp)
 

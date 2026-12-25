@@ -267,7 +267,7 @@ its truth; the truth is the inventory's method, re-run when the count drifts.
 In dependency order, each small:
 
 1. **Structured `Expectation`.** Today `Fail` carries one opaque `String`, so
-   `runOneTest` fills `ExResult`'s `Fail expected actual` as `Fail msg ""`
+   `runOneTestEnv` fills `ExResult`'s `Fail expected actual` as `Fail msg ""`
    (`compiler/tools/test_runner.mdk:52`) and `--json` shows an empty `actual`. Widen it so
    the rendered operands travel on BOTH outcomes; this is what lets the probe print and
    the driver compare (§3), and every diff feature is downstream. **Precedes §4.1's
