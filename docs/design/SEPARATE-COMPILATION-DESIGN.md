@@ -598,6 +598,15 @@ leaves in `.medaka/base-record`: 14 to 20 s for the same build, and the same bin
 of work, and why a tree that only shares a commit of main does not, is stated at
 `builder_kin` in `test/lib/builder_share.sh`. `MEDAKA_BUILDER_KIN=0` switches it off.
 
+Where no worktree hands one either, an edited tree takes the stored builder the box used
+last, of another code generator, and is held to the comparison of the stdlib package
+that a builder with other passes is always held to. A new tree that edits the code
+generator and leaves the stdlib's IR alone builds in 23 to 29 s that way, where the cold
+start took 94 to 99. A builder of an earlier main does not pass that comparison as a
+rule, because it is an earlier front end too
+(`archive/perf/2026-12-25-builder-last-used.wTRu8E/REPORT.md`).
+`MEDAKA_BUILDER_LAST=0` switches it off.
+
 
 ## 8. What a unit may not decide for its program
 

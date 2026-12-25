@@ -279,6 +279,22 @@ seed when that emitter is too old for it. An emitter the seed bootstrap made is 
 tree's own emitter already, so it compiles `./medaka` and stage A is not taken
 (`FORCE_EMITTER_REBUILD=1` takes it).
 
+When neither the box nor a worktree has a builder of the tree's code generator
+(2026-12-25): an edited tree with no builder takes the stored builder the box used last
+(`builder_take_last` in the build script; the choice is `builder_stored_other` in
+`test/lib/builder_share.sh`; `MEDAKA_BUILDER_LAST=0` switches it off). Its code generator
+is another, so the build treats it as it treats a builder kept from before the tree's
+code generator moved: one stage, the comparison of the stdlib package, and two stages
+when the texts differ or the builder refuses the tree. A key the tree keeps for its
+package is dropped when such a builder arrives, because that key was never compared
+with it. A tree whose sources are main's does not take it: its two stages store the
+builder, the record and the `./medaka` every later tree takes. This helps a new tree
+that edits the code generator without changing the IR of the stdlib (94 and 99 s became
+23 and 29). It does not help in the window after main's code generator moves: a builder
+of an earlier main is a whole earlier compiler, and the merges between change the
+package text whether or not the code generators agree
+(`archive/perf/2026-12-25-builder-last-used.wTRu8E/REPORT.md`).
+
 The ThinLTO link names the C runtime through a symbolic link in the partition directory.
 Bitcode carries the name its source was given, and a partition that imports from the
 runtime is keyed in lld's cache by the runtime's bytes, so under an absolute path no two

@@ -150,3 +150,29 @@ BUILDER_KIN_TREES
   [ -n "$_bk_best" ] || return 1
   printf '%s\n' "$_bk_best"
 }
+
+# builder_stored_other CACHE HEAD TAIL OWN: the key of the stored builder a tree with
+# none takes when the box stores none for its code generator OWN: of the entries
+# CACHE/HEAD<code generator>-TAIL.bin, the one used last (the cache touches an entry
+# it hands out), OWN's aside.
+#
+# Every stored builder is of a tested commit of main, so any of them may compile
+# this tree, and the build holds one with another code generator to the comparison
+# of the stdlib package before its binary stands. Which of them is a matter of
+# speed alone: the one whose code generator prints what this tree's does saves a
+# stage, and the entry the box's trees took or stored last is the nearest guess at
+# the main this tree left.
+builder_stored_other() {
+  [ -d "$1" ] || return 1
+  for _so in $(ls -t "$1" 2>/dev/null); do
+    case "$_so" in
+      "$2"?*"-$3.bin") ;;
+      *) continue ;;
+    esac
+    _so="${_so%.bin}"
+    [ "$_so" != "$2$4-$3" ] || continue
+    printf '%s\n' "$_so"
+    return 0
+  done
+  return 1
+}

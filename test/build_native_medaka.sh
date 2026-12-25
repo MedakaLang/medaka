@@ -115,7 +115,8 @@ SKIP_CLI_LINK_IF_FRESH="${SKIP_CLI_LINK_IF_FRESH:-0}"
 #   the builder's code generator (compiler/backend, compiler/ir, runtime/) is not
 #     this tree's and the two print different IR for the stdlib package (see THE
 #     CODE GENERATOR IN ONE STAGE);
-#   no builder is kept yet, or it crashed, or its IR does not fit the runtime's ABI.
+#   no builder is kept and none is taken (see A BUILDER FOR A TREE THAT HAS NONE),
+#     or it crashed, or its IR does not fit the runtime's ABI.
 # A two-stage build leaves its ./medaka as the builder of the builds after it, so the
 # builder changes only then. That is deliberate: what the builder keeps between runs
 # is keyed on its identity.
@@ -843,6 +844,12 @@ CLI_KEY_ONE=""
 # stdlib and runtime are those of a commit the merge queue tested stores one
 # (builder_sources_on_main, test/lib/builder_share.sh). The key holds the link and
 # toolchain the binary was built with, because it has to run here.
+#
+# When the box stores none for this tree's code generator and no worktree hands one
+# (builder_from_kin), an edited tree takes the stored builder the box used last
+# (builder_take_last). It is the binary a cold start would compile stage A with, and
+# here it compiles ./medaka instead, held to the comparison every builder of another
+# code generator is held to (see THE CODE GENERATOR IN ONE STAGE).
 BUILDER_TAIL="$(cache_tag "${CLI_OPT:--O2}")-$(cache_tag "$PCG_MODE")-gc$GC_LINK-$FP_TOOLCHAIN"
 BUILDER_KEY="builder-g$BUILDER_GENERATION-$(cache_tag "$FP_CODEGEN")-$BUILDER_TAIL"
 
@@ -894,29 +901,41 @@ builder_first_emitter() {
   [ "$_bf_ok" = 1 ]
 }
 
-# builder_take: install the entry $BUILDER_KEY as this tree's builder. The package
-# comes with it when the tree keeps none, under the key it was emitted for, so a
-# tree whose emitter sources are the storing tree's links it as its own.
+# builder_take KEY CODEGEN: install the entry KEY, stored under the code generator
+# CODEGEN, as this tree's builder. The package comes with it when the tree keeps
+# none, under the key it was emitted for, so a tree whose emitter sources are the
+# storing tree's links it as its own. An entry of another code generator than this
+# tree's is stamped as what it is: the build then holds it to THE CODE GENERATOR IN
+# ONE STAGE, as it does a builder the tree kept from before its code generator moved.
 builder_take() {
+  _bt_key="$1"; _bt_codegen="$2"
   _bt="$BUILDER_DIR/take.$$"
   _bt_ok=0
   rm -rf "$_bt"
   mkdir -p "$_bt" "$PKG_KEEP_DIR" || return 1
   rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_SOURCES_STAMP"
-  if cache_get "$BUILDER_KEY" "$_bt/entry.tar" "$BUILDER_STAMP" \
+  if cache_get "$_bt_key" "$_bt/entry.tar" "$BUILDER_STAMP" \
      && tar -xf "$_bt/entry.tar" -C "$_bt" medaka_emitter package.o key 2>/dev/null \
      && [ -s "$_bt/medaka_emitter" ] && [ -s "$_bt/package.o" ]; then
+    # A key the tree keeps says its package is the text this tree's emitter prints,
+    # which a build takes as said of its builder too: every build since that key
+    # compared the two, or had a builder with this tree's passes. Of a builder that
+    # arrives with another code generator it says nothing, so the key goes and the
+    # first build by it compares.
+    [ "$_bt_codegen" = "$FP_CODEGEN" ] || rm -f "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME"
     if [ ! -s "$PKG_KEEP_DIR/package.o" ]; then
       rm -f "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME"
       mv "$_bt/package.o" "$PKG_KEEP_DIR/package.o" || { rm -rf "$_bt"; return 1; }
-      [ ! -s "$_bt/key" ] || mv "$_bt/key" "$PKG_KEEP_DIR/key"
-      # The entry is keyed on this tree's runtime/ (BUILDER_KEY).
-      printf '%s\n' "$FP_RUNTIME" > "$PKG_KEEP_RUNTIME"
+      if [ "$_bt_codegen" = "$FP_CODEGEN" ]; then
+        [ ! -s "$_bt/key" ] || mv "$_bt/key" "$PKG_KEEP_DIR/key"
+        # The entry is keyed on this tree's runtime/ (BUILDER_KEY).
+        printf '%s\n' "$FP_RUNTIME" > "$PKG_KEEP_RUNTIME"
+      fi
     fi
     chmod +x "$_bt/medaka_emitter" && mv "$_bt/medaka_emitter" "$BUILDER" \
-      && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
+      && { [ "$_bt_codegen" != "$FP_CODEGEN" ] || printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP"; } \
       && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
-      && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _bt_ok=1
+      && printf '%s\n' "$_bt_codegen" > "$BUILDER_STAMP" && _bt_ok=1
     [ "$_bt_ok" != 1 ] || builder_main_stamp
     # The record that came with it, for this tree's first emission by it.
     _bt_pair="$(tar -tf "$_bt/entry.tar" 2>/dev/null | grep '^base-[0-9a-f]*\.rec$\|^base-[0-9a-f]*\.ll$' | tr '\n' ' ')"
@@ -928,6 +947,20 @@ builder_take() {
   fi
   rm -rf "$_bt"
   [ "$_bt_ok" = 1 ]
+}
+
+# builder_take_last: install the stored builder of this generation the box used
+# last, as this tree's builder (builder_stored_other, test/lib/builder_share.sh,
+# which says why that one). Its code generator is another than this tree's: the
+# caller asked for this tree's own first. MEDAKA_BUILDER_LAST=0 turns it off.
+builder_take_last() {
+  [ "${MEDAKA_BUILDER_LAST:-1}" != "0" ] && [ -n "$CACHE_DIR" ] || return 1
+  _bl_head="builder-g$BUILDER_GENERATION-"
+  LAST_BUILDER_KEY="$(builder_stored_other "$CACHE_DIR" "$_bl_head" "$BUILDER_TAIL" "$(cache_tag "$FP_CODEGEN")")" || return 1
+  _bl_codegen="${LAST_BUILDER_KEY#"$_bl_head"}"
+  _bl_codegen="${_bl_codegen%"-$BUILDER_TAIL"}"
+  [ -n "$_bl_codegen" ] || return 1
+  builder_take "$LAST_BUILDER_KEY" "$_bl_codegen"
 }
 
 # Each entry is two files: <key>.bin (the binary) and <key>.sha (the digest of exactly
@@ -1257,7 +1290,7 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
    && { [ "$BUILDER_SAME_PASSES" != "1" ] || [ "$BUILDER_OLD" = "1" ]; } \
    && [ -n "$CACHE_DIR" ] && [ -f "$CACHE_DIR/$BUILDER_KEY.bin" ]; then
-  if builder_take; then
+  if builder_take "$BUILDER_KEY" "$FP_CODEGEN"; then
     BUILDER_SAME_PASSES=1
     BUILDER_OLD=0
     echo "builder: taken from the build cache ($BUILDER_KEY), a medaka built from a tested commit of main with this tree's code generator."
@@ -1274,6 +1307,29 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z
     BUILDER_FROM_KIN=1
     echo "builder: taken from the worktree $_fk, which is on this tree's line of work and whose builder has this tree's code generator."
     build_said "the builder came from a worktree"
+  fi
+fi
+
+# ...and when no tree hands one either, a tree with no builder at all takes the
+# stored builder the box used last, which has another code generator: the commit of
+# main it was built from is, as a rule, a few merges from this tree's. Two stages
+# would start from this same binary (see the cold start). To this build it is a
+# builder with an earlier code generator (see THE CODE GENERATOR IN ONE STAGE): one
+# stage stands when it and the binary it links print the same stdlib package, and
+# the build starts again with two when they do not, or when it refuses the tree.
+#
+# Not a tree whose sources are main's. Its two stages are what stores the builder of
+# this code generator, the record of its emission and its ./medaka for every tree
+# after it (builder_put), and a one-stage binary of another code generator's builder
+# is none of the three.
+BUILDER_FROM_STORE=0
+if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] \
+   && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
+   && [ ! -x "$BUILDER" ] && [ "$SOURCES_ON_MAIN" != "1" ]; then
+  if builder_take_last; then
+    BUILDER_FROM_STORE=1
+    echo "builder: taken from the build cache ($LAST_BUILDER_KEY), a medaka built from a tested commit of main with another code generator than this tree's."
+    build_said "the builder came from the cache, of another code generator"
   fi
 fi
 
@@ -2754,6 +2810,12 @@ else
            echo "stage B: the builder taken from another worktree refuses this tree, so this build takes two stages. It said:"
            sed -n '1,12p' "$WORK/emit.err"
            build_said "two stages: the builder taken from a worktree refuses this tree"
+           ONE_STAGE=0
+         elif [ "$BUILDER_FROM_STORE" = "1" ]; then
+           # As with a worktree's: before this build the tree would have taken two.
+           echo "stage B: the builder taken from the build cache, of another code generator, refuses this tree, so this build takes two stages. It said:"
+           sed -n '1,12p' "$WORK/emit.err"
+           build_said "two stages: the builder taken from the cache refuses this tree"
            ONE_STAGE=0
          elif builder_sources_on_main "$ROOT"; then
            echo "stage B: the builder refuses sources that are a main commit's, so it is too old for them and this build takes two stages. It said:"
