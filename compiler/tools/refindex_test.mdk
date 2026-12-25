@@ -139,7 +139,7 @@ hubKeys ns own carried =
   let export_ mid space = addExport ctx mid space "x" (mkKey mid space "x")
   each (export_ "a") carried
   each (export_ "hub") own
-  registerReExports ctx "hub" (parse "export import a.*\n")
+  registerReExports ctx "hub" [] (parse "export import a.*\n")
   let env = hmNew ()
   let clash = hmNew ()
   let sc = ImportScope {
@@ -201,7 +201,7 @@ carriedKeys ns kinds src =
   let export_ mid space = addExport ctx mid space "x" (mkKey mid space "x")
   each (export_ "a") kinds
   each (export_ "b") kinds
-  registerReExports ctx "hub" (parse src)
+  registerReExports ctx "hub" [] (parse src)
   let env = hmNew ()
   let clash = hmNew ()
   let sc = ImportScope {
