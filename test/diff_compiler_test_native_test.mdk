@@ -151,9 +151,9 @@ doctestChecks dir = match prebuild dir
 test "stdlib doctests agree under the VM and native (checks 1-3)" =
   withScratchDir doctestChecks
 
--- Check 4: a prelude that is not the one programs are compiled with has no example
--- judged, and each reports that. (`test/stdlib_suite_test.mdk` runs the real one.)
-test "a prelude that is not the toolchain's is a loud error (check 4)" = withScratchDir
+-- Check 4: a copy of the prelude is an ordinary file, refused for the names it
+-- reuses with no example judged. (`test/stdlib_suite_test.mdk` runs the real one.)
+test "a copy of the prelude is refused, and no example of it runs (check 4)" = withScratchDir
   (dir =>
     let copy = "\{dir}/core.mdk"
     let manifest = writeFile "\{dir}/medaka.toml" "allow-internal = true\n"
@@ -165,7 +165,7 @@ test "a prelude that is not the toolchain's is a loud error (check 4)" = withScr
         Err e => fail "could not spawn: \{e}"
         Ok (1, out, err) =>
           expectTextContainsAll
-            ["SKIPPED \{copy}", "every program is compiled against"]
+            ["`Foldable` is a prelude interface"]
             (out ++ err)
         Ok (code, out, err) =>
           fail "exited \{debug code}, expected 1: \{out}\{err}")

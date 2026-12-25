@@ -7,7 +7,7 @@ import io.{runVerb}
 import string.{contains, join, split}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{
   TrustClass(..), openWalk, resolveFile, resolvedErrors, ppResError
 }
@@ -134,7 +134,7 @@ test "an effectful REPL expression is a unit function whose value scheme keeps i
   )
     (Ok r, Ok c) =>
       let rd = desugar (parse r)
-      let cd = desugar (parse c)
+      let cd = desugarPrelude (parse c)
       expectAll [
         expectEqual "<Stdout> Unit" (exprSchemeText rd cd "putStrLn \"hi\""),
         expectEqual "Int" (exprSchemeText rd cd "1 + 2"),
@@ -387,7 +387,7 @@ test "the session module may use an internal extern only when it is trusted" =
   )
     (Ok r, Ok c) =>
       let rd = desugar (parse r)
-      let cd = desugar (parse c)
+      let cd = desugarPrelude (parse c)
       let refused = internalLineErrors untrustedSession rd cd
       expectAll [
         expectEqual [] (internalLineErrors trustedSession rd cd),

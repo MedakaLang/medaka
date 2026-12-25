@@ -5,7 +5,7 @@
 -- Extraction, the synthesized bindings and the judging belong to
 -- `tools/doctest.mdk` and are shared by every engine.
 
-import frontend.ast.{Decl, programIsCore}
+import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram}
 import types.typecheck.{elaborateModules}
@@ -22,15 +22,16 @@ import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
 import tools.probe_backend.{ProbeBackend, probeBackendOf}
 import support.ordmap.{OrdMap, omLookup}
+import support.util.{preludeModuleId}
 import tools.test_options.{TestOptions}
 import tools.test_trees.{
   ProgramTrees, TestPrelude, exampleDiagLines, injectedExampleDiags,
-  livePreludeOf, resolveSingle, singleOwnership, singleRootId, testDriveInputs
+  livePreludeOf, resolveSingle, singleOwnership, testDriveInputs
 }
 
 -- What the DOCTEST phase's interpreter arm evaluates.  The two shapes are not
 -- interchangeable: the single-file arm elaborates the one `__main__` unit
--- beside the whole of core, and a core file under test (`programIsCore`) runs
+-- beside the whole of core, and the prelude under test runs
 -- with core folded into that unit, so cross-unit constructor mangling sees a
 -- different program than the pair form's shape does.
 --
@@ -67,8 +68,7 @@ compiledDoctests : Engine ->
 compiledDoctests engine backend target merged batch =
   match armResultsFor engine merged
     Some (NativeArmResults _ result _ _ _) => result
-    None =>
-      runNativeDoctests backend target.path target.source target.decls batch
+    None => runNativeDoctests backend target.path target.source batch
 
 -- What the interpreter evaluates examples in: the root environment of the
 -- elaborated module, and the message of each example the typechecker refused, by
@@ -86,7 +86,7 @@ public export data ExampleEnv = ExampleEnv {
 -- dict-elaborates and runs core beside the module.  When the file under test IS the prelude
 -- (`medaka test stdlib/core.mdk`) it already declares everything the prelude provides, so
 -- prepending it would duplicate every top-level decl (two `Bounded Char` impls, etc.) and
--- corrupt return-position dispatch — hence `programIsCore`.  That case alone is flattened to
+-- corrupt return-position dispatch — hence `isCore`.  That case alone is flattened to
 -- the shape `evalOneRootEnvFacts` consumes (`elaborateOne`'s), keeping the module's
 -- diagnostics for the examples, and its root frame carries the examples' synth
 -- bindings the same way the pair arm's does.
@@ -105,16 +105,12 @@ exampleEnv (DtPair (Ok trees)) _ =
   Ok ExampleEnv { bindings = env, refused = injectedExampleDiags.value }
 exampleEnv (DtSingle prelude target examplesProgram) batch =
   let allUser = target.decls ++ buildSynthDecls batch.bindings
-  let isCore = programIsCore target.decls
-  let livePrelude = livePreludeOf prelude.coreDecls target.decls
+  let isCore = target.moduleId == preludeModuleId
+  let livePrelude = livePreludeOf prelude.coreDecls target
   let resolved = match examplesProgram
     Some program => program
     None =>
-      resolveSingle
-        prelude.runtimeDecls
-        livePrelude
-        (singleRootId target.roots target.path)
-        allUser
+      resolveSingle prelude.runtimeDecls livePrelude target.moduleId allUser
   modulePathMap := [("__main__", target.path)]
   let elab =
     elaborateModules

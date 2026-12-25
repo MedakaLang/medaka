@@ -43,7 +43,7 @@
 -- "this passed"; that is the failure mode the whole suite exists to prevent.
 --
 import support.path.{canonicalOrSelf, hostText, joinPath, baseOf}
-import frontend.ast.{Decl(..), programIsCore}
+import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
   makeTempDir,
   ScratchManifestError(..),
@@ -56,7 +56,7 @@ import driver.build_cmd.{
   ppBuildReport,
   probeBuildOptions,
 }
-import driver.loader.{targetEntryRoots}
+import driver.loader.{isPreludeFile, targetEntryRoots}
 import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
   ProbeBackend(..),
@@ -157,39 +157,22 @@ forgedTranscript backend =
 -- examples alone, and they reach its exports as any module does.  An example
 -- that names a private declaration of the prelude errors.
 --
--- That judges the prelude this toolchain compiles against.  A prelude-shaped
--- file anywhere else is a whole-file error: its examples would be judged against
--- another file's definitions.
+-- That judges the prelude this toolchain compiles against, told by its file.
 --
 -- The same holds of the extern catalog: every module has its names, and a copy
 -- of its externs in a probe would be the probe's own foreign declarations.
-probedSource : ProbeBackend ->
-  String ->
-  String ->
-  List Decl ->
-  <IO> Result String String
-probedSource backend target tsrc userDecls
-  | isToolchain "runtime.mdk" = Ok ""
-  | not (programIsCore userDecls) = Ok tsrc
-  | isToolchain "core.mdk" = Ok ""
-  | otherwise =
-    Err
-      "\{probeLabel backend} doctest runner: SKIPPED \{target}: it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against \{toolchain "core.mdk"}. No example was executed \{skippedHow backend}."
+probedSource : String -> String -> <IO> String
+probedSource target tsrc
+  | isPreludeFile stdlib target || isCatalog = ""
+  | otherwise = tsrc
   where
-    toolchain file = joinPath (probeBuildPaths "" "").bpRoot "stdlib/\{file}"
-    isToolchain file =
-      canonicalOrSelf target == canonicalOrSelf (toolchain file)
-
--- Where the examples would have run, for the skip text.
-skippedHow : ProbeBackend -> String
-skippedHow NativeProbe = "natively"
-skippedHow WasmProbe = "on wasm"
-skippedHow VmProbe = "on the VM"
+    stdlib = joinPath (probeBuildPaths "" "").bpRoot "stdlib"
+    isCatalog =
+      canonicalOrSelf target == canonicalOrSelf (joinPath stdlib "runtime.mdk")
 
 -- ── entry point ─────────────────────────────────────────────────────────────
--- `target`/`tsrc` are the module under test and its verbatim source;
--- `userDecls` its desugared decls, which tell the prelude; `batch` is the
--- one the interpreter arm gets, so both engines judge the same example list
+-- `target`/`tsrc` are the module under test and its verbatim source; `batch` is
+-- the one the interpreter arm gets, so both engines judge the same example list
 -- with the same indices.
 --
 -- The build environment (repo root, `medaka`, `CC`) is read here rather than
@@ -198,12 +181,11 @@ export
 runNativeDoctests : ProbeBackend ->
   String ->
   String ->
-  List Decl ->
   DoctestBatch ->
   <IO> RunResult
-runNativeDoctests backend target tsrc userDecls batch =
+runNativeDoctests backend target tsrc batch =
   let DoctestBatch { examples, bindings } = batch
-  let rendered = nativeRendered backend target tsrc userDecls examples bindings
+  let rendered = nativeRendered backend target tsrc examples bindings
   buildDetailsFrom rendered batch
 
 -- The engine's obligation as data: Err = one whole-file failure, Ok = one
@@ -211,13 +193,12 @@ runNativeDoctests backend target tsrc userDecls batch =
 nativeRendered : ProbeBackend ->
   String ->
   String ->
-  List Decl ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> Result String (List (Result String String))
-nativeRendered backend target tsrc userDecls examples synthResults = andThen
-  (probedSource backend target tsrc userDecls)
-  (probed => match makeTempDir ()
+nativeRendered backend target tsrc examples synthResults =
+  let probed = probedSource target tsrc
+  match makeTempDir ()
     Err e =>
       Err
         "\{probeLabel backend} doctest runner: could not create a scratch directory: \{e}"
@@ -232,7 +213,7 @@ nativeRendered backend target tsrc userDecls examples synthResults = andThen
       let rendered =
         runInTmp backend target probed examples synthResults tmpDir nonce
       cleanupTempDir tmpDir
-      rendered)
+      rendered
 
 -- ── the scratch project ─────────────────────────────────────────────────────
 -- The copy's internal externs are not judged here.  `medaka test` judged them

@@ -17,7 +17,7 @@ import frontend.ast.{
   Variant(..), ConPayload(..), Field(..), Ns(..), TabKey(..), DataVis(..),
   Ident, Loc(..), mkIdent, tabKeyOf
 }
-import frontend.desugar.{desugar, desugarIn}
+import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
 import driver.loader.{
   loadProgramFilesLocatedE, dropPathTriple, stdlibOwnership, loadErrorMessage
@@ -147,7 +147,7 @@ prelude () = match !preludeCell
     let v = do
       rsrc <- readFile (underRoot "stdlib/runtime.mdk")
       csrc <- readFile (underRoot "stdlib/core.mdk")
-      Ok (desugar (parse rsrc), desugar (parse csrc))
+      Ok (desugar (parse rsrc), desugarPrelude (parse csrc))
     preludeCell := Some v
     v
 

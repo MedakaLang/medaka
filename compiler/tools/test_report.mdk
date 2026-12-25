@@ -42,7 +42,7 @@ import tools.test_gate.{TestReportError}
 import tools.test_options.{Report(..)}
 
 -- The graded rows of one file that passed its gate.  [propLines] is the line of
--- each property, by name (`tools.test_props.propLineTests`).
+-- each property, by name (`tools.target_parse.targetPropLines`).
 public export data GradedReport = GradedReport {
   doctests : List (Engine, RunResult),
   props : List GradedProp,

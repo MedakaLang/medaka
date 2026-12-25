@@ -51,7 +51,6 @@ import frontend.ast.{
   preludeAlias,
   preludeQualified,
   guardMiss,
-  programIsCore,
   tyConBuiltin,
   tyConUnresolved,
   dImplUnresolved,
@@ -81,6 +80,7 @@ import support.util.{
   setRefName,
   reverseL,
   lookupAssoc,
+  preludeModuleId,
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import frontend.ast_walk.{
@@ -1569,11 +1569,22 @@ qualifiedAt _ _ e = e
 -- is the same pipeline for a caller that knows the module.
 export
 desugar : List Decl -> List Decl
-desugar prog = desugarIn "" prog
+desugar prog = desugarStamped "" "" prog
+
+-- The prelude's text, or the extern catalog's, which holds no reference to scope.
+export
+desugarPrelude : List Decl -> List Decl
+desugarPrelude prog = desugarStamped preludeModuleId "" prog
 
 export
 desugarIn : String -> List Decl -> List Decl
-desugarIn mid prog =
+desugarIn mid prog = desugarStamped mid mid prog
+
+-- The module [mid], its binders stamped under [stamp].  Only the id tells the
+-- prelude from another module: a program may declare any of the prelude's names.
+export
+desugarStamped : String -> String -> List Decl -> List Decl
+desugarStamped mid stamp prog =
   stageBump "desugar"
   let expanded =
     map unwrapAttributes prog
@@ -1583,8 +1594,8 @@ desugarIn mid prog =
   let literals = lowerLiteralsAndDo (collectRecordNames expanded)
   map (mapDeclBodies literals) expanded
     |> map (mapDeclBodies lowerSugar)
-    |> scopePreludeRefs (programIsCore prog)
-    |> stampBinderIds mid
+    |> scopePreludeRefs (mid == preludeModuleId)
+    |> stampBinderIds stamp
     |> map renameSentinelExtern
 
 -- ── Pass: unwrap attributes ───────────────────────────────────────────────

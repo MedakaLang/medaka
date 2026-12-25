@@ -9,7 +9,7 @@
 -- until EOF, printing prompts and results just as the OCaml `medaka repl` does.
 
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{TrustClass(..)}
 import driver.loader.{EntryTrust(..)}
 import support.path.{dirOf}
@@ -33,7 +33,7 @@ withCore rsrc corePath = match readFile corePath
   Err msg => ePutStrLn msg
   Ok csrc =>
     let runtimeDecls = desugar (parse rsrc)
-    let preludeDecls = desugar (parse csrc)
+    let preludeDecls = desugarPrelude (parse csrc)
     initSession (dirOf corePath) runtimeDecls preludeDecls EntryTrust {
       etTrusted = False,
       etClass = TrustNoProject,

@@ -26,7 +26,7 @@ import frontend.ast_walk.{childExprs}
 import frontend.name_scope_test.{declRef}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
-import frontend.desugar.{desugar, desugarIn, mapProg}
+import frontend.desugar.{desugar, desugarIn, mapProg, desugarPrelude}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.effect_rows.{pureRow}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
@@ -1457,7 +1457,7 @@ evModulesFor mid = do
     elaborateModules
       defaultDriveInputs
       (resolveFile
-        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        (openWalk (desugar (parse rsrc)) (desugarPrelude (parse csrc)))
         mid
         (desugarIn mid (parseLocated src)))
   Ok (evModulesOf elab.erCore, evModulesOf (flatMap snd elab.erModules))
@@ -1514,7 +1514,7 @@ boundOwnersOf parser sources = do
     elaborateModules
       defaultDriveInputs
       (resolveGraph
-        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        (openWalk (desugar (parse rsrc)) (desugarPrelude (parse csrc)))
         modules)
   Ok (flatMap (m => fileBoundOwners (snd m)) elab.erModules)
 

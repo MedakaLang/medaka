@@ -42,7 +42,8 @@ import driver.diagnostics.{
   rawPassRows
 }
 import driver.loader.{
-  loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust, dropPathTriple
+  isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
+  dropPathTriple
 }
 import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -51,7 +52,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames
 }
 import support.stage_count.{failWith, stageExit}
-import support.util.{joinNl, joinWith, lookupAssoc, envOr}
+import support.util.{joinNl, joinWith, lookupAssoc, envOr, preludeModuleId}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate, noGate}
 import types.module_interface.{
@@ -235,7 +236,12 @@ driveCore inputs =
   let errors =
     filter
       diagIsError
-      (analyzeFrom exports "" runtimeSrc coreSrc (parseLocated coreSrc))
+      (analyzeFrom
+        exports
+        preludeModuleId
+        runtimeSrc
+        coreSrc
+        (parseLocated coreSrc))
   let trivial = match errors
     [] => analyzeFrom exports "" runtimeSrc coreSrc (parseLocated "x = 1\n")
     _ => []
@@ -323,8 +329,8 @@ writeCmd modulePath targets = match unstampedRefusal (buildFingerprint ())
 
 -- ── write: the modules other than the prelude ───────────────────────────────
 
-isCore : String -> Bool
-isCore path = baseName path == "core.mdk"
+isCore : String -> <IO> Bool
+isCore path = any (root => isPreludeFile root path) (stdlibRootOf path)
 
 -- The stdlib directory every module of [paths] lies below, the one holding the
 -- prelude texts that its modules are checked and keyed under.

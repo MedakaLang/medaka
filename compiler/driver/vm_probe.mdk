@@ -42,7 +42,7 @@ import backend.bc_object.{BytecodeObject, encodeObject}
 import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
 import frontend.parser.{parseLocated}
-import frontend.desugar.{desugar, desugarIn}
+import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
@@ -193,7 +193,7 @@ runVmModules runtimePath corePath entry roots = do
     None
     owned
     (desugar (parseLocated runtime))
-    (desugar (parseLocated core))
+    (desugarPrelude (parseLocated core))
     (map ((owner, decls) => (owner, desugarIn owner decls)) modules)
   runScalarObject object
 
@@ -212,7 +212,7 @@ prepareVmSource expected runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  compileVm expected [] (desugar (parseLocated runtime)) (desugar
+  compileVm expected [] (desugar (parseLocated runtime)) (desugarPrelude
     (parseLocated core)) [
     ("sample", desugarIn "sample" (parseLocated source)),
   ]
@@ -299,7 +299,7 @@ runVmSplit mode libs entryPath arguments = do
   let runtime = desugar (parseLocated runtimeSource)
   let core = match mode
     PreludeFree => desugar (parseLocated catalog)
-    WithPrelude => desugar (parseLocated coreSource)
+    WithPrelude => desugarPrelude (parseLocated coreSource)
   let nativeLibs = match mode
     PreludeFree => map snd libKeys
     WithPrelude =>

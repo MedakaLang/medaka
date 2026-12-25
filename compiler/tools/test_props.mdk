@@ -6,10 +6,10 @@
 -- which plans with the functions here.
 
 import frontend.ast.{Decl, Loc(..)}
-import tools.target_parse.{TestTarget, targetDesugared}
+import tools.target_parse.{TestTarget}
 import types.typecheck.{TcDiag(..)}
 import tools.doctest.{Engine(..), engineName}
-import tools.native_props.{propLines, runNativePlannedPropRequests}
+import tools.native_props.{runNativePlannedPropRequests}
 import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
 import tools.probe_backend.{probeBackendOf}
 import tools.prop_plan.{
@@ -58,12 +58,6 @@ planProps target trees requests =
   let props = elaboratedRootProps trees.modules target.decls
   perfRow "prop-plan" root (_ =>
     preparePlannedPropRequests root modules requests props)
-
--- The line of each `prop "…"` declaration.  Matched by name, not by position, so two properties of one name are
--- not told apart.
-export
-propLineTests : String -> List (String, Int)
-propLineTests tsrc = propLines (targetDesugared tsrc)
 
 -- Prop phase as pure data: same single-file/multi-module split as the human
 -- path, with raw engine outcomes graded only after both engines complete.

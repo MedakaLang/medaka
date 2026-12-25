@@ -76,7 +76,6 @@ import frontend.ast.{
   useMemberOrigin,
   useMemberAlias,
   qualifiedLocal,
-  programIsCore,
   PropParam(..),
   MethodDefault(..),
   IfaceMethod(..),
@@ -106,12 +105,12 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, groupBy, replicate, take, zip}
+import list.{findMap, groupBy, replicate, zip}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
   lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy, splitOnChar,
-  startsWith, sortUniqS, isEmptyL, isNonEmptyL
+  startsWith, sortUniqS, isEmptyL, isNonEmptyL, preludeModuleId
 }
 import frontend.ast.{SiblingPair}
 import frontend.visibility.{
@@ -2208,6 +2207,7 @@ storeSugPool cell pool =
 test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
+      userModuleId
       (nameScopeWith
         userModuleId
         (preludeNamesOf omEmpty builtinNames (coreExports []))
@@ -2227,6 +2227,7 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
 test "the type pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
+      userModuleId
       (nameScopeWith
         userModuleId
         (preludeNamesOf omEmpty builtinNames (coreExports []))
@@ -3126,14 +3127,15 @@ lastOf [x] = x
 lastOf (_ :: rest) = lastOf rest
 
 -- ── build_env ─────────────────────────────────────────────────────────────
-buildEnv : NameScope ->
+buildEnv : String ->
+  NameScope ->
   List Decl ->
   ModuleExports ->
   List Decl ->
   InternalGuard ->
   Env
-buildEnv scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
-  let seed = not (programIsCore prog)
+buildEnv modId scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
+  let seed = modId /= preludeModuleId
   let pTypes = whenL seed coreExp.expTypes
   let pCtors = whenL seed coreExp.expCtors
   let pIfaces = whenL seed coreExp.expIfaceMethods
@@ -3205,12 +3207,13 @@ ownedBy m pairs = map (p => (fst p, (snd p, m))) pairs
 --   - a name flagged by dupSignatureErrors is excluded from contiguityErrors'
 --     findings — the accurate "already defined at line NNN" message replaces
 --     the "must be contiguous" one for that name.
-buildErrors : NameScope ->
+buildErrors : String ->
+  NameScope ->
   List Decl ->
   ModuleExports ->
   List Decl ->
   List ResError
-buildErrors scope preludeDecls coreExp prog =
+buildErrors modId scope preludeDecls coreExp prog =
   let dupValErrs = dupValueBindingErrors prog
   let nullaryDupNames = map dvbName dupValErrs
   let sigDups =
@@ -3218,7 +3221,7 @@ buildErrors scope preludeDecls coreExp prog =
   let sigDupNames = map dupSigName sigDups
   let contigErrs = filterOutNamesIn sigDupNames dbName (contiguityErrors prog)
   externWithBodyErrors (externNames prog) prog
-    ++ duplicateErrors preludeDecls prog
+    ++ duplicateErrors modId preludeDecls prog
     ++ methodValueCollisions scope prog
     ++ coreUseErrors coreExp prog
     ++ sigDups
@@ -3527,16 +3530,14 @@ externWithBodyErrors externs prog = filterMap bodyError prog
 -- by its spelling downstream (#3471), and shadowing covers types only (an
 -- interface is out of #3465's scope).  Each report is located at the
 -- declaration's name; a constructor's report at its type's name, since a
--- variant carries no span of its own.  The prelude itself reserves nothing, and a
--- program that copies it (`copiesPrelude`) is refused at its first interface.
-duplicateErrors : List Decl -> List Decl -> List ResError
-duplicateErrors preludeDecls prog =
-  let seed = not (programIsCore prog)
+-- variant carries no span of its own.  The prelude itself reserves nothing.
+duplicateErrors : String -> List Decl -> List Decl -> List ResError
+duplicateErrors modId preludeDecls prog =
+  let seed = modId /= preludeModuleId
   let types = namedLocs dataRecordNames prog
   let ctors = namedLocs ctorNames prog
   let ifaces = namedLocs (ds => map fst (interfaceList ds)) prog
-  let preludeIfaces = map fst (interfaceList preludeDecls)
-  let ifaceClashes = reservedClashes "prelude interface" preludeIfaces ifaces
+  let preludeIfaces = whenL seed (map fst (interfaceList preludeDecls))
   -- `IO` in a row is shorthand for the host's labels, never one label
   let effects = namedLocs effectNames prog
   let preludeCtors = whenL seed (ctorNames preludeDecls)
@@ -3550,26 +3551,10 @@ duplicateErrors preludeDecls prog =
       "constructor"
       (unreserved (primitiveConstructors ++ preludeCtors) ctors)
       omEmpty
-    ++ (if seed then
-      ifaceClashes
-    else if copiesPrelude preludeIfaces prog then
-      take 1 ifaceClashes
-    else
-      [])
-    ++ ownDups
-      "interface"
-      (unreserved (whenL seed preludeIfaces) ifaces)
-      omEmpty
+    ++ reservedClashes "prelude interface" preludeIfaces ifaces
+    ++ ownDups "interface" (unreserved preludeIfaces ifaces) omEmpty
     ++ ownDups "extern" (externSites prog) omEmpty
     ++ ifaceMethodCollisions prog
-
--- Whether [prog] declares every interface of the prelude and a `main`, which the
--- prelude does not: a literal or an operator in it would name two classes.
-copiesPrelude : List String -> List Decl -> Bool
-copiesPrelude preludeIfaces prog =
-  let own = map fst (interfaceList prog)
-  contains "main" (userValueNames prog)
-    && all (n => contains n own) preludeIfaces
 
 -- Every declaration of a name in [reserved], as a [kind] clash.
 reservedClashes : String ->
@@ -3940,10 +3925,10 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
   -- to how the prelude rung's names are built goes to both.
   let prelude = preludeNamesOf externs builtinNames coreExp
   let scope = nameScopeWith name prelude prog surfaces
-  let env = buildEnv scope runtimeDecls coreExp prog internalGuard
+  let env = buildEnv name scope runtimeDecls coreExp prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors scope preludeDecls coreExp prog
+      (buildErrors name scope preludeDecls coreExp prog
         ++ importOwnNameErrors prog scope
         ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
@@ -4939,21 +4924,22 @@ preludeScopeStore k runtimeDecls preludeDecls =
   preludeScopeMemoRef := Some (k, ps)
   ps
 
-buildEnvMM : NameScope ->
+buildEnvMM : String ->
+  NameScope ->
   PreludeScope ->
   OrdMap ModuleExports ->
   List Decl ->
   ImportAdds ->
   InternalGuard ->
   Env
-buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
+buildEnvMM modId scope ps known prog adds (InternalGuard cls guardedNames) =
   -- `ps` is the caller's (`resolveModuleG` derives or looks it up once per
   -- module), so an unkeyed caller pays one derivation per module, as it did
   -- before the scope was hoisted.
   -- `seed` is False for exactly one program — the prelude resolved AS a module —
   -- which gets no prelude names seeded into its own scope and so cannot resume
   -- from the shared maps.  It builds its three from `omEmpty` as before.
-  let seed = not (programIsCore prog)
+  let seed = modId /= preludeModuleId
   let pIfaces = whenL seed ps.psCoreExports.expIfaceMethods
   let uIfaces = interfaceList prog
   let owners = ownedBy "" (fieldOwnersOf prog) ++ adds.iaFieldOwners
@@ -5168,8 +5154,8 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
     if checked then
       importErrs
     else
-      let env = buildEnvMM scope ps seen prog adds internalGuard
-      buildErrors scope preludeDecls ps.psCoreExports prog
+      let env = buildEnvMM modId scope ps seen prog adds internalGuard
+      buildErrors modId scope preludeDecls ps.psCoreExports prog
         ++ importErrs
         ++ flatMap (checkDecl env) prog
   let errs =
@@ -5397,6 +5383,13 @@ keyedWalk runtimeDecls preludeDecls key =
 export
 userModuleId : String
 userModuleId = "__user__"
+
+-- The name the single file [modId] is resolved and driven under: `userModuleId`,
+-- except that the prelude, whose id says there is no other beside it, keeps its own.
+export
+fileDriveName : String -> String
+fileDriveName modId =
+  if modId == preludeModuleId then preludeModuleId else userModuleId
 
 -- [errs] one per line, or [clean ()] when resolve found none: the report of a
 -- single-file check, which typechecks only a program resolve accepted.

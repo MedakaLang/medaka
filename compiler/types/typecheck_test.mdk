@@ -30,7 +30,7 @@ import frontend.ast.{
   EvTable,
   EvVal(..),
 }
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
 import eval.eval.{Value(..), evalOneFacts, force}
 import ir.core_ir.{
@@ -137,8 +137,8 @@ import types.route_key.{evIndexOf, evIndexSlotCount}
 import support.ordmap.{omKeys}
 import frontend.exhaust.{buildOracle}
 import support.util.{
-  contains, endsWith, isEmptyL, joinNl, joinWith, listLen, lookupAssoc, splitNl,
-  splitOnChar, startsWith
+  contains, endsWith, isEmptyL, joinNl, joinWith, listLen, lookupAssoc,
+  preludeModuleId, splitNl, splitOnChar, startsWith
 }
 import list.{get, last, unique, sort, reverse, take}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
@@ -6951,7 +6951,7 @@ main = g mkW
 -- signatures index by, and no prelude comes before it.
 sockPrelude : List Decl
 sockPrelude =
-  desugar
+  desugarPrelude
     (parse
       (joinNl [
         "public export data Ordering = Lt | Eq | Gt",
@@ -6967,7 +6967,7 @@ sockCatalog sig = desugar (parse "extern sockSend : \{sig}")
 preludeEntryErrors : String -> List String
 preludeEntryErrors sig =
   let resolved = resolveGraph (openWalk (sockCatalog sig) sockPrelude) [
-    ("__user__", sockPrelude),
+    (preludeModuleId, sockPrelude),
   ]
   map
     ((_, d) => tcMsg d)

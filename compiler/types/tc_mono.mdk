@@ -675,8 +675,8 @@ boundTyvarIds boundIds (d :: rest) = match normalize d
 -- names (`builtinNames`' `bnTypes`) on the LOWEST rung — so membership alone would not
 -- stop an own/prelude/import rung from overriding a name this mint still calls builtin.
 -- What actually closes it is that `primitiveTypes` is ALSO refused as a type name:
--- `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes` (unconditionally,
--- whatever `programIsCore` says), so NO module — not even `stdlib/core.mdk` — can
+-- `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes` (in every
+-- module, `stdlib/core.mdk` included), so none can
 -- declare a TYPE of that name.  `data List a = …`, `data Int = Foo`, `data Ref a = …`
 -- each give "'<N>' is a built-in type".  The higher rungs are therefore empty at these
 -- names: the prelude rung answers core's declarations ahead of the builtin names, and

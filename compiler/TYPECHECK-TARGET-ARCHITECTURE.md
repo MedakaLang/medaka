@@ -795,7 +795,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    from empty — once per module per analyze (~4.3M Ir each).  The prelude half is a
    `PreludeScope` under the same prelude key as item 14's memo and the same invariant (every
    field a pure function of the prelude's decls), derived once per module by `resolveModuleG`
-   and handed to `buildEnvMM` (4.34M → 1.12M per module; the `programIsCore` arm still builds
+   and handed to `buildEnvMM` (4.34M → 1.12M per module; the prelude's own arm still builds
    its three from empty).  `resolvePass` itself is memoized per module under the chain's
    module-step prefix plus the trust settings (the #1362 class; `matchingStepPrefix` in
    `support/util.mdk` is the one prefix rule for both memos), and its second whole-graph

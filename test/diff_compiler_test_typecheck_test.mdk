@@ -1606,10 +1606,7 @@ ownDebugFixtures = [
   (
     "owned/core.mdk",
     """
-      data Ordering = Lt | Eq | Gt
-
-      interface Foldable t where
-        fold : (b -> a -> b) -> b -> t a -> b
+      data Ordering = Lesser | Greater
 
       -- > twice 2
       -- 4
@@ -1619,7 +1616,7 @@ ownDebugFixtures = [
   ),
 ]
 
-test "a file's own `debug` renders no example, and a file shaped as the prelude is told it has none" = inTree
+test "neither a file's own `debug` nor a file named core.mdk changes how an example is rendered" = inTree
   ownDebugFixtures
   (dir => expectEach [
     (
@@ -1627,12 +1624,8 @@ test "a file's own `debug` renders no example, and a file shaped as the prelude 
       docCaseOnBoth "\{dir}/owned/debug.mdk" 0 ["2/2 passed"] ["ERROR", "FAIL"],
     ),
     (
-      "core-shaped",
-      docCaseOnBoth
-        "\{dir}/owned/core.mdk"
-        1
-        ["is read as the prelude itself", "0/1 passed (0 failed, 1 errors)"]
-        ["unbound variable"],
+      "named core.mdk",
+      docCaseOnBoth "\{dir}/owned/core.mdk" 0 ["1/1 passed"] ["ERROR", "FAIL"],
     ),
   ])
 

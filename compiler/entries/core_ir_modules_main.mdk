@@ -16,7 +16,7 @@
 
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import types.annotate.{annotateProgram}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import types.program_facts.{emptyFacts}
@@ -54,7 +54,7 @@ run coreP entry roots = match readFile coreP
       putStr
         (cevalModulesOutputFacts
           emptyFacts
-          (annotateProgram (desugar (parse csrc)))
+          (annotateProgram (desugarPrelude (parse csrc)))
           (map annotatePair mods))
 
 -- #2133 regression seam: run two module programs inside ONE native probe so the
@@ -69,7 +69,7 @@ runFfiResetControl coreP externEntry pureEntry roots = match readFile coreP
     Ok externMods => match loadModulesLocated pureEntry roots
       Err e => ePutStrLn e
       Ok pureMods =>
-        let coreDecls = annotateProgram (desugar (parse csrc))
+        let coreDecls = annotateProgram (desugarPrelude (parse csrc))
         let _ =
           cevalModulesOutputFacts
             emptyFacts

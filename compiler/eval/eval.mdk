@@ -48,7 +48,6 @@ import frontend.ast.{
   useMemberOrigin,
   useMemberLocal,
   qualifiedLocal,
-  programIsCore,
   Decl(..),
   ExternDecl(..),
   DataVis(..),
@@ -4780,30 +4779,38 @@ moduleGlobalFrames privateCells globalFrame decls =
 -- that denotes core's own binding, and for every other name they are absent.
 -- The shared global frame holds the dispatcher under that name; which of the
 -- two a module's bare occurrence reads is `moduleGlobalFrames`'s answer.
+-- A program given no prelude carries it, if it has one, among its own
+-- declarations (`CoreWithin`).
 export
 coreImportExports : List (String, Ref (Value e)) ->
   List (String, Ref (Value e)) ->
   List Decl ->
-  ModExports (Value e)
+  CoreSurface (Value e)
+coreImportExports _ globalCells [] = CoreWithin (ModExports globalCells [])
 coreImportExports privateCells globalCells preludeDecls =
-  ModExports (privateCells ++ globalCells) (ctorsByTypeOf preludeDecls)
+  CoreBeside
+    (ModExports (privateCells ++ globalCells) (ctorsByTypeOf preludeDecls))
 
--- The prelude surface one module's `import core` binds.  A module that carries
--- the prelude among its own declarations (`programIsCore`: a flat program, the
--- prelude and its user spliced into one unit) holds core's cells as its own
--- [localCells], ahead of the shared [coreExports]; desugar's reserved
--- `import core as $core` reaches the prelude through them.  Any other module
--- binds the shared surface.
+-- What `import core` reads, by where the driver was given the prelude: beside the
+-- program's modules, which all bind the one shared surface; or within the one
+-- module, a flat program the prelude and its user are spliced into, which holds
+-- core's cells as its own.  Neither is a failure.
+-- lint-disable-next-line rule-clone-type
+public export data CoreSurface v =
+  | CoreBeside (ModExports v)
+  | CoreWithin (ModExports v)
+
+-- The prelude surface one module's `import core` binds.  Within a flat program its
+-- own [localCells] answer ahead of the shared cells; desugar's reserved
+-- `import core as $core` reaches the prelude through them.
 export
-moduleCoreExports : ModExports (Value e) ->
+moduleCoreExports : CoreSurface (Value e) ->
   List (String, Ref (Value e)) ->
   List Decl ->
   ModExports (Value e)
-moduleCoreExports (ModExports shared ctors) localCells decls =
-  if programIsCore decls then
-    ModExports (localCells ++ shared) (ctorsByTypeOf decls ++ ctors)
-  else
-    ModExports shared ctors
+moduleCoreExports (CoreBeside shared) _ _ = shared
+moduleCoreExports (CoreWithin (ModExports shared ctors)) localCells decls =
+  ModExports (localCells ++ shared) (ctorsByTypeOf decls ++ ctors)
 
 -- B2 (RUN-EFFECTS): evalModulesWith with EXTRA extern bindings installed alongside
 -- externBindings — the seam `medaka run` uses to install real-I/O prims
@@ -4826,7 +4833,7 @@ evalModulesWith facts extraExterns preludeDecls modules =
 -- pass 1: allocate each module's local cells + build its env (imports resolved
 -- against already-processed modules, since loader order is dependency-first)
 --
--- `globalFrame` (the shared global FRAME) and `coreExports` (the prelude's IMPORT
+-- `globalFrame` (the shared global FRAME) and `coreSurface` (the prelude's IMPORT
 -- surface) are separate parameters because they disagree on exactly the names
 -- `preludeShadowNames` moved into [privateCells]: in the global frame such a name
 -- is the user's method dispatcher, while `import core as C` / `import core.{n as
@@ -4837,13 +4844,13 @@ buildModInfos : ProgramFacts ->
   EnvFrame (Value e) ->
   List (String, Ref (Value e)) ->
   EnvFrame (Value e) ->
-  ModExports (Value e) ->
+  CoreSurface (Value e) ->
   List SiblingPair ->
   List (String, ModExports (Value e)) ->
   List (String, ModExports (Value e)) ->
   List (String, List Decl) ->
   List (ModInfo (Value e))
-buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fulls exportsMap mods =
+buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling fulls exportsMap mods =
   let go fullsSoFar exportsSoFar pending = match pending
     [] => []
     (mid, decls) :: rest =>
@@ -4862,11 +4869,8 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fu
       -- test sibling.
       -- lint-disable-next-line rule-list-as-set
       let importsByModule = importsMapFor sibling mid fullsSoFar exportsSoFar
-      let imports =
-        importFrameOf
-          (moduleCoreExports coreExports localCells decls)
-          importsByModule
-          decls
+      let coreExports = moduleCoreExports coreSurface localCells decls
+      let imports = importFrameOf coreExports importsByModule decls
       -- Tag this module's env with its own file, so a runtime error raised in it is
       -- located in this file rather than the entry's.  The tag is LAST in the frame
       -- list so an ordinary name lookup (which resolves in localCells/imports/

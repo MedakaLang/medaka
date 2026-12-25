@@ -1,6 +1,7 @@
 import test.{expectAll, expectEach, expectEqual, expectFalse}
 import string as S
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
+import support.util.{preludeModuleId}
 import frontend.parser.{parse}
 import tools.snapshot.{normalizeText, typesOf}
 
@@ -30,8 +31,8 @@ test "a relative or empty root never acts as a replace-all needle" = expectAll [
   expectEqual runLine (normalizeText "/" runLine),
 ]
 
--- A file whose text is core's (`data Ordering` and `interface Foldable`) stamps its own
--- constructors in the prelude-free `# TYPES` section: it is its own prelude.
+-- The prelude is its own prelude: rendered under its module id, it stamps its own
+-- constructors in the prelude-free `# TYPES` section.
 coreShaped : String
 coreShaped =
   """
@@ -50,17 +51,20 @@ data Opt a = N | S a
 f = S 1
 """
 
-test "the prelude-free TYPES section of a core-shaped file or a plain file reports no internal error" =
+test "the prelude-free TYPES section of the prelude, a file of its shape or a plain file reports no internal error" =
   expectEach
     (map
-      ((label, src) => (
+      ((label, mid, decls) => (
         label,
-        expectFalse
-          (S.contains "internal error" (fst (typesOf [] (desugar (parse src))))),
+        expectFalse (S.contains "internal error" (fst (typesOf [] mid decls))),
       ))
-      [("core-shaped", coreShaped), ("plain", plainShaped)])
+      [
+        ("the prelude", preludeModuleId, desugarPrelude (parse coreShaped)),
+        ("a file of its shape", "", desugar (parse coreShaped)),
+        ("plain", "", desugar (parse plainShaped)),
+      ])
 
-test "the TYPES section of a core-shaped file lists its schemes" =
+test "the TYPES section of the prelude lists its schemes" =
   expectEqual
     "foldl : (a -> b -> a) -> a -> c b -> a\nf : Ordering"
-    (fst (typesOf [] (desugar (parse coreShaped))))
+    (fst (typesOf [] preludeModuleId (desugarPrelude (parse coreShaped))))

@@ -76,7 +76,6 @@ import frontend.ast.{
   qualifiedLocal,
   TabKey(..),
   lookupTab,
-  programIsCore,
 }
 import types.repr.{
   Tyvar(..),
@@ -241,6 +240,7 @@ import support.util.{
   isNonEmptyL,
   dedup,
   lenKey,
+  preludeModuleId,
   sortUniqS,
 }
 -- Stage A-2 unit A-2.2 (#1111): the head-tycon projections below return a key
@@ -2666,21 +2666,12 @@ entryReportOut inputs valueMain preludeKey resolved =
 checkModulesEntryFullReportKGraph : DriveArgs ->
   ((TcReport, DriveOutputs), GraphCtx)
 checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKey keyed runtimeDecls coreDecls0 modules0) =
-  -- The single-file front door loads stdlib/core.mdk twice: once as its prelude and
-  -- once as the singleton `__user__` module.  Resolve already owns the syntactic
-  -- self-test that prevents double-seeding core.  Apply that same authority before
-  -- identity stamping, so one declaration graph is not stamped once as `core` and
-  -- again as `__user__`.  `None` also prevents the empty prelude pass from sharing a
-  -- memo key with the separately loaded declarations we deliberately dropped.
-  -- Partial lookalikes remain ordinary because `programIsCore` requires BOTH halves.
-  let (effectivePreludeKey, effectiveCoreDecls0, effectiveModules0) =
-    match modules0
-      [(_, prog)] =>
-        if programIsCore prog then
-          (None, [], [("core", prog)])
-        else
-          (preludeKey, coreDecls0, modules0)
-      _ => (preludeKey, coreDecls0, modules0)
+  -- A drive of the prelude alone has no other prelude beside it, so its declarations
+  -- are not stamped twice.  `None` keeps its empty prelude pass from sharing a memo
+  -- key with the declarations dropped here.
+  let (effectivePreludeKey, effectiveCoreDecls0) = match modules0
+    [(mid, _)] if mid == preludeModuleId => (None, [])
+    _ => (preludeKey, coreDecls0)
   let g =
     driveGraphK
       GOutDiags
@@ -2692,7 +2683,7 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKe
         keyed
         runtimeDecls
         effectiveCoreDecls0
-        effectiveModules0)
+        modules0)
   ((g.gdReport, g.gdOutputs), g.gdGraph)
 
 -- `checkModulesEntryReport` beside the outputs of its drive.

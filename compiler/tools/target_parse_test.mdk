@@ -4,10 +4,13 @@
 
 import frontend.parser.{parseLocatedResult}
 import frontend.ast.{Decl}
-import test.{expectAll, expectEqual, expectSatisfies, expectTrue}
+import ir.sexp.{programToSexp}
+import test.{
+  expectAll, expectEqual, expectNotEqual, expectSatisfies, expectTrue
+}
 import tools.doctest.{exampleInput, exampleExpected}
 import tools.target_parse.{
-  parseTargetResult, targetRaw, targetDesugared, targetExamples
+  parseTargetResult, targetRaw, targetDesugared, targetExamples, targetPropLines
 }
 
 srcA : String
@@ -31,16 +34,16 @@ test "alternating sources A/B/A each return their own decls" = expectAll [
   expectEqual 1 (length (targetRaw srcA)),
   expectEqual 3 (length (targetRaw srcB)),
   expectEqual 1 (length (targetRaw srcA)),
-  expectEqual 3 (length (targetDesugared srcB)),
-  expectEqual 1 (length (targetDesugared srcA)),
-  expectEqual 3 (length (targetDesugared srcB)),
+  expectEqual 3 (length (targetDesugared "m" srcB)),
+  expectEqual 1 (length (targetDesugared "m" srcA)),
+  expectEqual 3 (length (targetDesugared "m" srcB)),
 ]
 
 test "parseTargetResult after targetDesugared of the same source is Ok" = expectAll
   [
-    expectEqual 3 (length (targetDesugared srcB)),
+    expectEqual 3 (length (targetDesugared "m" srcB)),
     expectEqual 3 (declCount (parseTargetResult srcB)),
-    expectEqual 1 (length (targetDesugared srcA)),
+    expectEqual 1 (length (targetDesugared "m" srcA)),
     expectEqual 1 (declCount (parseTargetResult srcA)),
   ]
 
@@ -74,3 +77,20 @@ test "the decl memo and the examples memo do not disturb each other" = expectAll
     expectEqual 3 (length (targetRaw srcB)),
     expectSatisfies "still two examples" (== 2) (length (targetExamples exSrcB)),
   ]
+
+-- The sugar `y[0]` names the prelude's `index`, which the prelude itself
+-- calls by its own name and any other module through the prelude.
+test "one source desugared under two ids is two trees" =
+  let src = "f y = y[0]\n"
+  let asModule = programToSexp (targetDesugared "m" src)
+  let asPrelude = programToSexp (targetDesugared "core" src)
+  expectAll [
+    expectNotEqual asModule asPrelude,
+    expectEqual asModule (programToSexp (targetDesugared "m" src)),
+  ]
+
+test "each property is listed with its line, under an attribute too" =
+  expectEqual
+    [("a", 1), ("b", 4)]
+    (targetPropLines
+      "prop \"a\" (x : Int) = x == x\n\n@inline\nprop \"b\" (x : Int) = x == x\n")

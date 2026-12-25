@@ -24,7 +24,7 @@
 
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{
   userModuleId,
   resolveErrorsReport,
@@ -57,7 +57,10 @@ runCheckCached runtimeP coreP tsrc =
   let raw = parse tsrc
   let desugared = desugar raw
   let resolved =
-    resolveFile (openWalk runtimeP (desugar coreP)) userModuleId desugared
+    resolveFile
+      (openWalk runtimeP (desugarPrelude coreP))
+      userModuleId
+      desugared
   resolveErrorsReport (resolvedErrors resolved) (_ =>
     cleanReport resolved runtimeP coreP raw)
 

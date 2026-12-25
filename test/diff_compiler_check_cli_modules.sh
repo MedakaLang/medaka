@@ -2188,21 +2188,13 @@ fi
 # unification LINKS.  With the extern head supplied there is nothing to bridge
 # through, and A-2.10's comparison refuses the pair with NO edit to the comparison.
 cat > "$TMP/x1280_evil.mdk" <<'EOF'
-public export data Ordering = MyLt | MyEq | MyGt
-
-export interface Foldable f where
-  myfold : f a -> Int
-
 public export data Option a = MyJust a
 
 export unwrapEvil : Option Int -> Int
 unwrapEvil (MyJust n) = n + 1000
 EOF
-# `Ordering` + `Foldable` together make `programIsCore` (a purely SYNTACTIC
-# self-test, compiler/frontend/resolve.mdk) answer True for x1280_evil, which
-# leaves it no prelude type names and is what lets it declare a second `Option` at all.
-# That predicate is #1279's OTHER fix territory and is deliberately NOT touched
-# here — this leg asserts the supply half closes the hole on its own.
+# A module may declare a second `Option`: a program's own type shadows the
+# prelude's (docs/spec/SHADOW-SEMANTICS.md).
 cat > "$TMP/x1280_bridge.mdk" <<'EOF'
 import x1280_evil.{unwrapEvil}
 

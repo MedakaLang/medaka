@@ -48,7 +48,7 @@ import ir.core_ir_lower.{
   lowerProgramEmitReported,
   lowerProgramWithFactsConfigured,
 }
-import frontend.desugar.{desugar, desugarIn}
+import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
   userModuleId,
@@ -237,7 +237,7 @@ readAllDecls : List String -> <IO> Result String (List Decl)
 readAllDecls [] = Ok []
 readAllDecls (p :: rest) = do
   src <- readFile p
-  map (desugar (parse src) ++ _) (readAllDecls rest)
+  map (desugarPrelude (parse src) ++ _) (readAllDecls rest)
 
 -- read each target file, keeping (path, source) pairs in order (for batch harnesses
 -- that need the path to prefix each section's sentinel).
@@ -1284,7 +1284,7 @@ driveRuntimeBatch sentinel render = match args ()
       Err msg => failWith msg
       Ok csrc =>
         let runtimeDecls = desugar (parse rsrc)
-        let coreDecls = desugar (parse csrc)
+        let coreDecls = desugarPrelude (parse csrc)
         batchLoop sentinel (render runtimeDecls coreDecls) targets
   _ => failWith usageRuntime
 

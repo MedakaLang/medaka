@@ -8,7 +8,7 @@
 --   medaka run compiler/entries/check_all_main.mdk <runtime.mdk> <core.mdk> <entry.mdk> [root ...]
 
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import driver.loader.{loadProgram}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{checkModulesAllLines}
@@ -35,7 +35,7 @@ run runtimeP coreP entry roots = match readFile runtimeP
           (checkModulesAllLines
             (loadedInputs coreP entry roots mods)
             (resolveGraph
-              (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+              (openWalk (desugar (parse rsrc)) (desugarPrelude (parse csrc)))
               (map desugarPair mods)))
 
 main = oracleMain ()

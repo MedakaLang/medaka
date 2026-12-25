@@ -15,15 +15,19 @@
 -- unlocated `parse` is not, which is why this cache can hold user code while
 -- `frontend/parse_cache.mdk` is confined to the prelude.
 
-import frontend.ast.{Decl}
+import frontend.ast.{Decl(..), Loc(..), bareDecl}
 import frontend.parser.{parse, parseLocatedResult, ParseError}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarStamped}
 import frontend.lexer.{collectComments}
-import driver.loader.{targetSearchRoots}
+import driver.loader.{
+  targetSearchRoots, canonicalPathId, findProjectRootOrSelf, readDeps
+}
+import driver.package_graph.{entryDirOfRoots}
 import tools.doctest.{Example, extractExamples}
 
--- The file under test: its path, its text, its desugared declarations and the
--- roots its imports resolve against.  [decls] is the caller's own desugaring of
+-- The file under test: its path, its text, its desugared declarations, the
+-- roots its imports resolve against and the id a load gives it (`singleRootId`),
+-- which alone tells whether it is the prelude.  [decls] is the caller's own desugaring of
 -- [source]: `medaka mcp` builds it from an unlocated parse, so a reader that
 -- reports a position reads `targetDesugared` instead.
 public export data TestTarget = TestTarget {
@@ -31,12 +35,13 @@ public export data TestTarget = TestTarget {
   source : String,
   decls : List Decl,
   roots : List String,
+  moduleId : String,
 }
 
-targetRef : Ref (Option (String, List Decl, Option (List Decl)))
+targetRef : Ref (Option (String, List Decl, Option (String, List Decl)))
 targetRef = Ref None
 
-cachedFor : String -> Option (List Decl, Option (List Decl))
+cachedFor : String -> Option (List Decl, Option (String, List Decl))
 cachedFor src = do
   (key, decls, ds) <- !targetRef
   if key == src then Some (decls, ds) else None
@@ -58,26 +63,65 @@ targetRaw src = match parseTargetResult src
   Ok decls => decls
   Err _ => parse src
 
--- `desugar (targetRaw src)`, computed once.
+-- `targetRaw src` desugared as the module [mid], its binders stamped under no
+-- module; computed once.
 export
-targetDesugared : String -> List Decl
-targetDesugared src =
+targetDesugared : String -> String -> List Decl
+targetDesugared mid src =
   let raw = targetRaw src
   match cachedFor src
-    Some (_, Some ds) => ds
+    Some (_, Some (held, ds)) if held == mid => ds
     _ =>
-      let ds = desugar raw
-      targetRef := Some (src, raw, Some ds)
+      let ds = desugarStamped mid "" raw
+      targetRef := Some (src, raw, Some (mid, ds))
       ds
+
+-- Each property of [src] by name, with the line of its `prop` keyword.
+export
+targetPropLines : String -> List (String, Int)
+targetPropLines src = filterMap (propLine << bareDecl) (targetRaw src)
+
+propLine : Decl -> Option (String, Int)
+propLine (DProp _ name _ (Loc _ line _ _ _) _) = Some (name, line)
+propLine _ = None
 
 -- The target at [path], whose text [source] has parsed, as every verb resolves
 -- its imports (`targetSearchRoots`).
 export
 parsedTarget : String -> String -> String -> <IO> TestTarget
 parsedTarget stdlibDir path source =
-  let decls = targetDesugared source
-  let roots = targetSearchRoots stdlibDir path
-  TestTarget { path, source, decls, roots }
+  targetUnder (targetSearchRoots stdlibDir path) path source
+
+-- `parsedTarget` with the search roots the caller already has.
+export
+targetUnder : List String -> String -> String -> <IO> TestTarget
+targetUnder roots path source =
+  let moduleId = singleRootId roots path
+  let decls = targetDesugared moduleId source
+  TestTarget { path, source, decls, roots, moduleId }
+
+-- The loader-derived id for a single-file test target.  `deps` mirrors
+-- the loader's own `readDeps` of the project found from the directory the
+-- target's package is found from (`entryDirOfRoots`).
+--
+-- The id is `canonicalPathId deps roots target`, the key the loader's mint gives
+-- this file when a sibling's `import <name>` reaches it: measured from the
+-- outermost search root containing it, and the file's own path when its spelling
+-- names another module (a stdlib module's name, a dotted name); a file behind a
+-- symlinked directory is measured at the target's path as typed, as an import of
+-- it is.  So a module that is both a test target and a sibling's import
+-- dependency carries one key, whether or not the two files share a directory: the
+-- outermost root depends only on the set of roots each file's own
+-- `entrySearchRoots` walk reaches, and both walk up to the same `medaka.toml`.
+-- The entry of a graph load has the same key (`mintEntry`).
+--
+-- A `TestTarget` carries it: an id recomputed inline can drift from it silently.
+export
+singleRootId : List String -> String -> <IO> String
+singleRootId roots target =
+  let home = entryDirOfRoots roots target
+  let deps = readDeps (findProjectRootOrSelf home)
+  canonicalPathId deps roots target
 
 examplesRef : Ref (Option (String, List Example))
 examplesRef = Ref None

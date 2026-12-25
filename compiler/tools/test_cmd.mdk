@@ -9,9 +9,9 @@
 -- trees and the property phase, which `tools/native_probe.mdk` cannot import
 -- without a cycle.
 
-import frontend.ast.{programIsCore}
 import tools.target_parse.{
-  TestTarget(..), parseTargetResult, targetDesugared, targetExamples
+  TestTarget(..), parseTargetResult, targetExamples, targetPropLines,
+  targetUnder
 }
 import driver.loader.{
   namelessFault, packageFaultsOf, targetSearchRoots, readKeptTarget
@@ -32,7 +32,7 @@ import tools.test_pins_report.{
   knownRedCountTests
 }
 import driver.front_gate.{entryParseErrorText}
-import support.util.{envOr, listLen, isNonEmptyL, anyList}
+import support.util.{envOr, listLen, isNonEmptyL, anyList, preludeModuleId}
 import support.path.{dirOf, baseOf, canonicalOrSelf}
 import support.stage_count.{stageExit}
 import tools.test_decls.{
@@ -45,7 +45,7 @@ import tools.test_gate.{
 import tools.test_options.{
   Report(..), TestOptions, engineNotReady, enginesReady
 }
-import tools.test_props.{nativePropPhase, propLineTests, propsReportPinned}
+import tools.test_props.{nativePropPhase, propsReportPinned}
 import tools.test_report.{
   GradedReport(..), Tally(..), cliCountFailedGradedProps,
   cliCountFailedGradedTests, cliCountPassedGradedProps,
@@ -149,7 +149,7 @@ runTestUnderProfile options report runtimeP path roots =
         False
       -- A parse error in the target's own source must print the same located
       -- `file:L:C:` diagnostic `medaka check` prints, not the unlocated panic that
-      -- the memoized `targetDesugared`/`targetRaw` below would raise.  So gate on
+      -- the memoized `targetRaw` under `targetUnder` would raise.  So gate on
       -- the non-panicking `parseTargetResult` first; returning False makes the
       -- caller exit nonzero.
       Ok source => match parseTargetResult source
@@ -157,12 +157,7 @@ runTestUnderProfile options report runtimeP path roots =
           ePutStrLn (entryParseErrorText (dirOf runtimeP) source path roots e)
           False
         Ok _ =>
-          let target = TestTarget {
-            path = path,
-            source = source,
-            decls = targetDesugared source,
-            roots = roots,
-          }
+          let target = targetUnder roots path source
           match loadTargetPins target
             Err err =>
               ePutStrLn err
@@ -316,8 +311,7 @@ mergingEngine : TestOptions ->
   Option Engine
 mergingEngine options target pins batch = match options.engines
   [engine] if isSome (probeBackendOf engine)
-    && not (programIsCore target.decls)
-    && baseOf target.path /= "core.mdk"
+    && target.moduleId /= preludeModuleId
     && not (anyList (e => isNone (exampleExpected e)) batch.examples)
     && nativeProbeCount options target pins engine batch >= 2 => Some engine
   _ => None
@@ -396,7 +390,6 @@ nativeRunsFor merging options target pins trees batch = do
       backend
       target.path
       target.source
-      target.decls
       (if isNonEmptyL batch.examples then Some batch else None)
       (nativeTestArmsOf options target pins engine)
       (nativePropPhase options target pins engine trees))
@@ -642,7 +635,7 @@ reportSingle options prelude target held pins =
 -- The lines a report's property rows need: none when it has no such row.
 reportedPropLines : TestTarget -> List a -> List (String, Int)
 reportedPropLines _ [] = []
-reportedPropLines target _ = propLineTests target.source
+reportedPropLines target _ = targetPropLines target.source
 
 -- Original single-file path, unchanged: read <MEDAKA_ROOT>/stdlib sources,
 -- build search roots, run `runTest`, exit 1 on any failure/read-error.

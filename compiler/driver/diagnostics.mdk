@@ -42,7 +42,7 @@ import frontend.parser.{
   parseErrorDiagnostic,
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import frontend.desugar.{desugar, desugarIn, checkDerives}
+import frontend.desugar.{desugarStamped, checkDerives}
 import frontend.resolve.{
   ResError(..),
   ResolvedModule,
@@ -79,7 +79,7 @@ import frontend.resolve.{
   restrictResolved,
   ResolveWalk(..),
   keyedWalk,
-  userModuleId,
+  fileDriveName,
   importedCtorDeclsStep,
   importerSubject,
   withStdlibExports,
@@ -1178,8 +1178,8 @@ perModuleWarns (_, (_, warns)) = warns
 -- is not driven by the verb's drive.
 
 -- The program as the loader returned it, `(modId, path, decls)` per module.  A
--- single module is analysed from its raw, real-span decls and driven as
--- `__user__`, its binders stamped under no module; `FrontNamedFile naming`
+-- single module is analysed from its raw, real-span decls and driven under its
+-- `fileDriveName`, its binders stamped under no module; `FrontNamedFile naming`
 -- drives it under the `FrontNaming` instead (a verb that reads the elaborated
 -- trees back under the loader's id).  A graph comes with its desugared pairs,
 -- in the same dependency order, the entry last.
@@ -1329,11 +1329,12 @@ frontEnd exportsFor drive = go
   where
     go fi = match fi.fiProgram
       FrontFile file =>
+        let (mid, _, _) = file
         frontSingle
           exportsFor
           drive
           fi
-          FrontNaming { fnDriveName = userModuleId, fnStampedUnder = "" }
+          FrontNaming { fnDriveName = fileDriveName mid, fnStampedUnder = "" }
           file
       FrontNamedFile naming file => frontSingle exportsFor drive fi naming file
       FrontGraph mods pairs =>
@@ -1459,7 +1460,7 @@ frontSingle : (List String -> <e> List (String, List String)) ->
 frontSingle exportsFor drive fi naming (mid, path, raw) =
   -- Desugared before the preludes are looked up: binder ordinals are minted
   -- in that order.  The file's guard is decided by its own module id.
-  let desugared = desugarIn naming.fnStampedUnder raw
+  let desugared = desugarStamped naming.fnDriveName naming.fnStampedUnder raw
   let walk =
     guardedFrontWalk
       (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid)
@@ -2764,7 +2765,7 @@ rawPairOf (mid, _, prog) = (mid, prog)
 -- (mid, path, rawDecls) → (mid, desugared decls) for checkModulesDiagsChain.
 export
 midToDesugaredPair : (String, String, List Decl) -> (String, List Decl)
-midToDesugaredPair (mid, path, prog) = (mid, desugarModule path prog)
+midToDesugaredPair (mid, path, prog) = (mid, desugarModule mid path prog)
 
 -- The chain-level memo key: the entry and its roots fix how the loader resolves
 -- and rewrites every module in the graph.
@@ -2779,7 +2780,8 @@ moduleStepKey : (String, String, List Decl) -> Option String
 moduleStepKey (mid, path, _) =
   map (src => moduleSourceKey mid path src) (loadedSourceOf path)
 
--- `desugar prog`, memoized by the module's PATH, loaded source and imports: the desugared
+-- The module [mid]'s tree, its binders stamped under no module, memoized by the
+-- module's PATH, loaded source and imports: the desugared
 -- tree is what the typechecker stamps and checks (and what the resolve half reads),
 -- and re-deriving it per call was the other per-import cost besides the check
 -- itself.  The key carries the path because `prog` is not a function of the source
@@ -2789,15 +2791,15 @@ moduleStepKey (mid, path, _) =
 -- imports.  It carries the rewritten targets because the entry's directory is searched
 -- first: one file read under two entries can import two different modules.  Falls back
 -- to a plain desugar when the loader has no source record for the path.
-desugarModule : String -> List Decl -> List Decl
-desugarModule path prog = match loadedSourceOf path
-  None => desugar prog
+desugarModule : String -> String -> List Decl -> List Decl
+desugarModule mid path prog = match loadedSourceOf path
+  None => desugarStamped mid "" prog
   Some src =>
     let key = desugarKey path src prog
     match omLookup key !moduleDesugarCacheRef
       Some decls => decls
       None =>
-        let decls = desugar prog
+        let decls = desugarStamped mid "" prog
         moduleDesugarCacheRef := omInsert key decls !moduleDesugarCacheRef
         decls
 
@@ -2816,7 +2818,7 @@ desugaredPairUnless : List String ->
   (String, String, List Decl) ->
   (String, List Decl)
 desugaredPairUnless unmemoed (m@(mid, _, prog))
-  | elem mid unmemoed = (mid, desugar prog)
+  | elem mid unmemoed = (mid, desugarStamped mid "" prog)
   | otherwise = midToDesugaredPair m
 
 -- `midToDesugaredPair` over a whole loaded graph, then the memo narrows to the

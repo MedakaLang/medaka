@@ -23,7 +23,7 @@ import driver.interface_files.{
   PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
   loadsStdlibModule, packageSourceDigests, preludeSourceHash, staleLinesReported
 }
-import support.util.{envOr, joinNl, endsWith, lookupAssoc}
+import support.util.{envOr, joinNl, endsWith, lookupAssoc, preludeModuleId}
 import support.ordmap.{omKeys}
 import frontend.resolve.{TrustClasses(..), TrustClass(..)}
 import support.opcount.{setOpCounting, opSnap}
@@ -45,7 +45,7 @@ import tools.run_policy.{
 }
 import support.path.{hostTextAt, joinPath}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
-import frontend.ast.{Decl(..), SiblingPair(..), programIsCore}
+import frontend.ast.{Decl(..), SiblingPair(..)}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
@@ -639,9 +639,9 @@ prepareInvocation invocation sourcesMatch argv =
               (map ((mid, decls) => (moduleNameOf mid, decls)) mods)
               held)
         _ => ()
-      -- A prelude-shaped entry meets the prelude it is run over in the check, so
-      -- one with no `main` to run is refused for that first, as `build` does.
-      if any (entry => programIsCore (snd entry)) (last mods) then
+      -- The prelude has no other beside it to run over, so an entry that is the
+      -- prelude is refused for its `main` first, as `build` does.
+      if any (entry => fst entry == preludeModuleId) (last mods) then
         refuseMain target jsonMode (last mods) runAbort runAbortJson
       -- A run that reports, measures or builds a probe prepares its program
       -- itself, and a program read from standard input has no file to key.

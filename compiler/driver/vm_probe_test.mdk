@@ -6,7 +6,7 @@ import backend.bc_object.{BytecodeObject, encodeObject}
 import bytes as B
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocated}
-import frontend.desugar.{desugar, desugarIn}
+import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import test_process.{underRoot, withScratchDir, boundedVerb}
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTrue,
@@ -151,7 +151,7 @@ withPrelude check = match (
   readFile (underRoot "stdlib/core.mdk"),
 )
   (Ok runtime, Ok core) =>
-    check (desugar (parseLocated runtime)) (desugar (parseLocated core))
+    check (desugar (parseLocated runtime)) (desugarPrelude (parseLocated core))
   _ => fail "could not read the real prelude"
 
 runObject : (BytecodeObject, Int) -> <IO> Result String Int

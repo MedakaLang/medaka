@@ -40,7 +40,7 @@ import frontend.name_scope_test.{
 import types.tc_mark.{scopeAnswersOf}
 import types.tc_test_support.{stampedUnder}
 import types.tc_types.{ScopeAnswers(..)}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude, desugarStamped}
 import frontend.parser.{parse, parseLocated}
 import frontend.name_scope.{
   NameBinding(..),
@@ -67,6 +67,7 @@ import frontend.resolve.{
   indexOwners,
   importedNamesMM,
   usePathsOf,
+  fileDriveName,
   ppResError,
   resErrorCode,
   resErrorDidYouMean,
@@ -134,7 +135,7 @@ import frontend.visibility.{
 }
 import ir.sexp.{exprSexp, programToSexp}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omKeys, omLookup}
-import support.util.{contains, dedup, filterList, lookupAssoc}
+import support.util.{contains, dedup, filterList, lookupAssoc, preludeModuleId}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
 import path.{basename, dirname, stem}
 import fs.{fixtureDirs, fixtureFilesIn}
@@ -4064,7 +4065,6 @@ test "a name core declares without export is unbound, under an alias unexported,
     ),
   ]
 
--- A core of two interfaces, whose shape `programIsCore` reads.
 copiedCoreSrc : String
 copiedCoreSrc =
   """
@@ -4075,21 +4075,42 @@ export interface Foldable t where
   size : t a -> Int
 """
 
-copiedCoreErrors : String -> List String
-copiedCoreErrors src =
-  let core = desugar (parse copiedCoreSrc)
-  map resErrorText (resolveProgram [] core (desugar (parse src)))
+-- The errors of [src] as the module [mid] beside the prelude [copiedCoreSrc].
+copiedCoreErrors : String -> String -> List String
+copiedCoreErrors mid src =
+  let core = desugarPrelude (parse copiedCoreSrc)
+  let own = desugarStamped mid "" (parse src)
+  map
+    resErrorText
+    (resolvedErrors (resolveFile (openWalk [] core) (fileDriveName mid) own))
 
-test "a copy of the prelude with a main is refused once, at its first interface" = expectEach
+test "the prelude's module id, and not its text, exempts it from the names it reserves" = expectEach
   [
-    ("the prelude itself", expectEqual [] (copiedCoreErrors copiedCoreSrc)),
     (
-      "a copy with a main",
+      "the prelude itself",
+      expectEqual [] (copiedCoreErrors preludeModuleId copiedCoreSrc),
+    ),
+    (
+      "a copy of it",
       expectEqual
         [
+          "`Lt` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor",
+          "`Eq` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor",
+          "`Gt` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor",
           "`Ranked` is a prelude interface, and a program's interface cannot share its name; rename the interface",
+          "`Foldable` is a prelude interface, and a program's interface cannot share its name; rename the interface",
         ]
-        (copiedCoreErrors "\{copiedCoreSrc}main = 1\n"),
+        (copiedCoreErrors "" copiedCoreSrc),
+    ),
+    (
+      "a program that shares its shape",
+      expectEqual
+        [
+          "`Foldable` is a prelude interface, and a program's interface cannot share its name; rename the interface",
+        ]
+        (copiedCoreErrors
+          ""
+          "data Ordering = Lesser | Greater\ninterface Foldable t where\n  size : t -> Int\na = Lesser\n"),
     ),
     (
       "one of its interfaces, without its shape",
@@ -4098,6 +4119,7 @@ test "a copy of the prelude with a main is refused once, at its first interface"
           "`Ranked` is a prelude interface, and a program's interface cannot share its name; rename the interface",
         ]
         (copiedCoreErrors
+          ""
           "interface Ranked a where\n  level : a -> Int\nmain = 1\n"),
     ),
   ]

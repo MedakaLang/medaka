@@ -147,7 +147,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
-import frontend.ast.{externDecls, programIsCore, Decl(..), ExternDecl(..)}
+import frontend.ast.{externDecls, Decl(..), ExternDecl(..)}
 import frontend.lexer.{
   tokenize,
   tokenToString,
@@ -172,8 +172,8 @@ import frontend.parser.{
   declPosEndLine,
 }
 import tools.printer.{programToString}
-import frontend.resolve.{userModuleId, openWalk, resolveFile}
-import frontend.desugar.{desugar}
+import frontend.resolve.{fileDriveName, userModuleId, openWalk, resolveFile}
+import frontend.desugar.{desugarPrelude, desugarStamped}
 import frontend.marker.{markWithPrelude}
 import ir.sexp.{programToSexp}
 import ir.core_ir.{CProgram}
@@ -216,6 +216,7 @@ import backend.wasm_symbols.{defectCode, defectMessage}
 import backend.llvm_symbols as LlvmSymbols
 import support.util.{
   joinNl,
+  preludeModuleId,
   joinWith,
   splitNl,
   startsWith,
@@ -224,7 +225,7 @@ import support.util.{
   filterList,
 }
 import driver.profile_select.{carryManifestProfile}
-import driver.loader.{loadErrorMessage}
+import driver.loader.{isPreludeFile, loadErrorMessage}
 import regex.{Regex, compileOrPanic, isFullMatch}
 import string.{
   split,
@@ -508,20 +509,16 @@ markOf coreDecls d = programToSexp (markWithPrelude coreDecls d)
 -- under ERROR-QUALITY.md, so either makes the section unblessable.  Keyed on the
 -- typecheck accumulators, never on the text: a renderer that greps its own output for
 -- "TYPE ERROR:" is one reworded message away from silently becoming blessable.
-typesOf : List Decl -> List Decl -> (String, Bool)
-typesOf runtimeDecls d =
+typesOf : List Decl -> String -> List Decl -> (String, Bool)
+typesOf runtimeDecls mid d =
   -- coreDecls is always [] here (prelude-free), so there is no prelude-scheme
   -- to lose crossing to the Module arm's checkOneToLinesWithRuntime -- the
   -- rendered set is `d`'s own schemes either way (S-migrate-tool-consumers-remainder).
   let (text, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls (preludeOf d)) userModuleId d)
+      (resolveFile (openWalk runtimeDecls []) (fileDriveName mid) d)
   (text, hadTypeErrors outputs || hadMatchWarnings outputs)
-
--- A file whose text is core's is its own prelude; any other file has none.
-preludeOf : List Decl -> List Decl
-preludeOf d = if programIsCore d then d else []
 
 -- `# TYPES_USER` — the PRELUDE-AWARE user-only variant.  `# TYPES` above is
 -- prelude-FREE (`checkOneToLinesWithRuntime runtimeDecls [] d`): correct for the minimal
@@ -549,8 +546,8 @@ preludeOf d = if programIsCore d then d else []
 -- warnings are appended to the scheme dump as `Warning:` prose, kept by `isDiagProse`
 -- regardless of any ` : ` a future message might contain.  Both must survive so the
 -- section still reports the diagnostic (and stays unblessable).
-typesUserOf : List Decl -> List Decl -> List Decl -> (String, Bool)
-typesUserOf runtimeDecls coreDecls d =
+typesUserOf : List Decl -> List Decl -> String -> List Decl -> (String, Bool)
+typesUserOf runtimeDecls coreDecls mid d =
   -- checkOneToLinesWithRuntime (Module arm) already renders ONLY the target
   -- module's own scheme lines (never coreDecls'), matching what the userNames
   -- filter below would otherwise have to strip out of the Flat arm's full
@@ -561,7 +558,7 @@ typesUserOf runtimeDecls coreDecls d =
   let (full, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls coreDecls) userModuleId d)
+      (resolveFile (openWalk runtimeDecls coreDecls) (fileDriveName mid) d)
   let diag = hadTypeErrors outputs || hadMatchWarnings outputs
   let userNames = funNamesOf d ++ externNamesOf d
   -- Filter the SUCCESS path (scheme dump) only; a diagnostic run has no schemes to trim.
@@ -817,7 +814,7 @@ loadPrelude root = match readFile "\{root}/stdlib/runtime.mdk"
       Err _ => Err "snapshot: stdlib/runtime.mdk does not parse"
       Ok rd => match parseResult csrc
         Err _ => Err "snapshot: stdlib/core.mdk does not parse"
-        Ok cd => Ok (desugar rd, desugar cd)
+        Ok cd => Ok (desugarPrelude rd, desugarPrelude cd)
 
 workerLoop : String ->
   List String ->
@@ -882,15 +879,19 @@ workerRender root sel runtimeDecls coreDecls path = match readFile path
             (parseErrorLine e)
             (parseErrorCol e)
             (parseErrorMessage e))
-      Ok decls => workerStages root sel runtimeDecls coreDecls decls
+      Ok decls =>
+        let mid =
+          if isPreludeFile "\{root}/stdlib" path then preludeModuleId else ""
+        workerStages root sel runtimeDecls coreDecls mid decls
 
 workerStages : String ->
   List String ->
   List Decl ->
   List Decl ->
+  String ->
   List Decl ->
   <IO> Unit
-workerStages root sel runtimeDecls coreDecls decls =
+workerStages root sel runtimeDecls coreDecls mid decls =
   let _ =
     if wants sel "PARSE" then emitSection root "PARSE" (programToSexp decls)
   -- # PRINTER: reprinted source (AST -> source via tools.printer.programToString).
@@ -900,14 +901,15 @@ workerStages root sel runtimeDecls coreDecls decls =
   let _ =
     if wants sel "PRINTER" then
       emitSection root "PRINTER" (programToString decls)
-  let d = desugar decls
+  let d = desugarStamped mid "" decls
   let _ =
     if wants sel "DESUGAR" then emitSection root "DESUGAR" (programToSexp d)
   let _ = if wants sel "MARK" then emitSection root "MARK" (markOf coreDecls d)
   -- OFF-mode (eval-path) stages first...
-  let _ = if wants sel "TYPES" then emitTypes root runtimeDecls d
+  let _ = if wants sel "TYPES" then emitTypes root runtimeDecls mid d
   let _ =
-    if wants sel "TYPES_USER" then emitTypesUser root runtimeDecls coreDecls d
+    if wants sel "TYPES_USER" then
+      emitTypesUser root runtimeDecls coreDecls mid d
   let _ = if wants sel "CORE_IR" then emitSection root "CORE_IR" (coreIrOf d)
   -- ...then the RUNNABLE stages, but ONLY for a fixture that has a `main`.
   --
@@ -949,15 +951,20 @@ workerStages root sel runtimeDecls coreDecls decls =
 -- `# TYPES` is diagnostic-bearing exactly when the pass it just ran accumulated an error
 -- or a warning — so the tag is decided from `typesOf`'s second component, not from the
 -- shape of the lines it produced.
-emitTypes : String -> List Decl -> List Decl -> <IO> Unit
-emitTypes root runtimeDecls d =
-  let (text, diag) = typesOf runtimeDecls d
+emitTypes : String -> List Decl -> String -> List Decl -> <IO> Unit
+emitTypes root runtimeDecls mid d =
+  let (text, diag) = typesOf runtimeDecls mid d
   emitSectionTagged root "TYPES" text diag
 
 -- `# TYPES_USER` is diagnostic-bearing on the same accumulator keying as `# TYPES`.
-emitTypesUser : String -> List Decl -> List Decl -> List Decl -> <IO> Unit
-emitTypesUser root runtimeDecls coreDecls d =
-  let (text, diag) = typesUserOf runtimeDecls coreDecls d
+emitTypesUser : String ->
+  List Decl ->
+  List Decl ->
+  String ->
+  List Decl ->
+  <IO> Unit
+emitTypesUser root runtimeDecls coreDecls mid d =
+  let (text, diag) = typesUserOf runtimeDecls coreDecls mid d
   emitSectionTagged root "TYPES_USER" text diag
 
 hasMain : List Decl -> Bool
