@@ -29,9 +29,10 @@
 #endif
 
 typedef struct { int operation, error; const char *message; } MdkProcessError;
-/* `image` is the real path the program was judged by, NULL when nothing confines
-   it and `program` runs as written; the child's argv[0] is `program` either way. */
-typedef struct { char *program, *cwd; char **argv, **env; int mode[3], group, named; char *image; } MdkSpawnSpec;
+/* `image` is the file to execute: the real path the program was judged by, or
+   the file found for a name; NULL when `program` runs as written. The child's
+   argv[0] is `program` either way. `named` marks a program given as a name. */
+typedef struct { char *program, *cwd; char **argv, **env; int mode[3], group; char *image; int named; } MdkSpawnSpec;
 typedef enum { MDK_LAUNCH_PENDING, MDK_LAUNCH_OWNED, MDK_LAUNCH_FAILED,
   MDK_LAUNCH_ABORTED, MDK_LAUNCH_LOST_WAIT, MDK_LAUNCH_ERROR } MdkLaunchStep;
 typedef enum { SUBMITTED, LAUNCHING, FAILING, ABORTING, RUNNING, REAPED, LOST, DISPOSED } State;
