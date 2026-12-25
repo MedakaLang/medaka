@@ -1,5 +1,5 @@
 # META
-source_lines=465
+source_lines=460
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-walker-wildcard: a self-recursive function over constructor patterns whose final wildcard returns a constant or its input without recursing.
@@ -60,7 +60,7 @@ import tools.lint_index.{
 }
 import tools.lint_recursion.{spineOf}
 import tools.lint_shared.{
-  firstLoc, isCtorName, mentionsVar, ruleNameWalkerWildcard, unwrapLoc
+  firstLoc, isCtorName, isName, mentionsVar, ruleNameWalkerWildcard, unwrapLoc
 }
 
 export
@@ -274,12 +274,7 @@ clauseRecurses name k (FunClause ps body) = match get k ps
 
 forwards : String -> Expr -> Bool
 forwards name e = match spineOf e []
-  (hd, args) => isVar name hd && isNonEmptyL args && allList isAVar args
-
-isAVar : Expr -> Bool
-isAVar e = match unwrapLoc e
-  EVar _ => True
-  _ => False
+  (hd, args) => isVar name hd && isNonEmptyL args && allList isName args
 
 varsOfPats : List Pat -> List String
 varsOfPats pats = flatMap varOfPat pats
@@ -480,7 +475,7 @@ siblingOf r x =
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" false) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "projectRows" false) (mem "projectRowsNamed" false) (mem "stdlibRows" false) (mem "stdlibRowsNamed" false))))
 (DUse false (UseGroup ("tools" "lint_recursion") ((mem "spineOf" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "isName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameWalkerWildcard")) (fa "summary" (ELit (LString "a self-recursive function over constructor patterns ends in a wildcard that returns a constant or its input without recursing: a new constructor is silently skipped"))) (fa "doc" (ELit (LString "A function that calls itself, has at least two clauses or match arms on constructors of one sum, and ends in a wildcard whose body is a literal, a constant constructor or its input unchanged, treats every constructor it does not name as a leaf. When the sum later gains a constructor, nothing goes red: the walker skips its subtree. The rule names the constructors the wildcard swallows, found in the file's own `data` declarations or the project index; when the sum cannot be resolved it says so and reports an unknown count.\n\nName the swallowed constructors in an or-pattern, so adding one is a visible edit, or recurse into them. A wildcard that is a deliberate default for three or more constructors takes a `-- lint-disable-next-line rule-walker-wildcard` that says why. Recursion counts only in a clause whose body also uses a field its constructor pattern binds. A wildcard that swallows only constructors without fields hides no subtree and is not reported. A wildcard that recurses, a function with fewer than two constructor clauses, and a function that is not self-recursive are not reported.\n\nBefore:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar _ _ = False\nAfter:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar x (ELam _ body) = usesVar x body\n  usesVar _ (ELit _ | EListLit _) = False"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleWalkerWildcard")) (EVar "None")))
 (DData Private "Env" () ((variant "Env" (ConPos (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "Decl"))))) ())
@@ -540,9 +535,7 @@ siblingOf r x =
 (DTypeSig false "clauseRecurses" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "FunClause") (TyCon "Bool")))))
 (DFunDef false "clauseRecurses" ((PVar "name") (PVar "k") (PCon "FunClause" (PVar "ps") (PVar "body"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "ps")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "reachesSubterm") (EVar "name")) (EVar "p")) (EVar "body"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "forwards" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isAVar")) (EVar "args"))))))
-(DTypeSig false "isAVar" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isAVar" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "args"))))))
 (DTypeSig false "varsOfPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "varsOfPats" ((PVar "pats")) (EApp (EApp (EVar "flatMap") (EVar "varOfPat")) (EVar "pats")))
 (DTypeSig false "varOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
@@ -621,7 +614,7 @@ siblingOf r x =
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" false) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "projectRows" false) (mem "projectRowsNamed" false) (mem "stdlibRows" false) (mem "stdlibRowsNamed" false))))
 (DUse false (UseGroup ("tools" "lint_recursion") ((mem "spineOf" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "isName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameWalkerWildcard")) (fa "summary" (ELit (LString "a self-recursive function over constructor patterns ends in a wildcard that returns a constant or its input without recursing: a new constructor is silently skipped"))) (fa "doc" (ELit (LString "A function that calls itself, has at least two clauses or match arms on constructors of one sum, and ends in a wildcard whose body is a literal, a constant constructor or its input unchanged, treats every constructor it does not name as a leaf. When the sum later gains a constructor, nothing goes red: the walker skips its subtree. The rule names the constructors the wildcard swallows, found in the file's own `data` declarations or the project index; when the sum cannot be resolved it says so and reports an unknown count.\n\nName the swallowed constructors in an or-pattern, so adding one is a visible edit, or recurse into them. A wildcard that is a deliberate default for three or more constructors takes a `-- lint-disable-next-line rule-walker-wildcard` that says why. Recursion counts only in a clause whose body also uses a field its constructor pattern binds. A wildcard that swallows only constructors without fields hides no subtree and is not reported. A wildcard that recurses, a function with fewer than two constructor clauses, and a function that is not self-recursive are not reported.\n\nBefore:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar _ _ = False\nAfter:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar x (ELam _ body) = usesVar x body\n  usesVar _ (ELit _ | EListLit _) = False"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleWalkerWildcard")) (EVar "None")))
 (DData Private "Env" () ((variant "Env" (ConPos (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "Decl"))))) ())
@@ -681,9 +674,7 @@ siblingOf r x =
 (DTypeSig false "clauseRecurses" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "FunClause") (TyCon "Bool")))))
 (DFunDef false "clauseRecurses" ((PVar "name") (PVar "k") (PCon "FunClause" (PVar "ps") (PVar "body"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "ps")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "reachesSubterm") (EVar "name")) (EVar "p")) (EVar "body"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "forwards" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isAVar")) (EVar "args"))))))
-(DTypeSig false "isAVar" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isAVar" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "args"))))))
 (DTypeSig false "varsOfPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "varsOfPats" ((PVar "pats")) (EApp (EApp (EDictApp "flatMap") (EVar "varOfPat")) (EVar "pats")))
 (DTypeSig false "varOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))

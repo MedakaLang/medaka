@@ -197,6 +197,7 @@ importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Opti
 indexOwners : List (String, (String, String)) -> Map String (List (String, String)) -> Map String (List (String, String))
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertPat : Pat -> StampEnv -> StampEnv
+interfaceMeant : Env -> String -> Option String
 internalAccessError : Env -> String -> Option Loc -> ResError
 internalExterns : List String
 internalGuardFor : Bool -> TrustClass -> InternalGuard

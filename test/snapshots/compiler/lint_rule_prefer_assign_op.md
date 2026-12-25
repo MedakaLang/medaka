@@ -1,5 +1,5 @@
 # META
-source_lines=224
+source_lines=229
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-prefer-assign-op: `setRef r v`, or a `:=` write bound to a wildcard `let _ =`. Prefer `r := v` as a statement.
@@ -37,9 +37,11 @@ import tools.lint_core.{
   mkVisitorRule,
 }
 import tools.lint_shared.{
+  earlier,
   exprRuleEditVisitors,
   isEVarNamed,
   noExcl,
+  outerStart,
   replaceNodeFix,
   ruleNamePreferAssignOp,
   tightSpan,
@@ -222,18 +224,22 @@ collapseEdit (DoLet _ _ PWild rhs (Loc f sl sc el ec))
 collapseEdit _ = []
 
 -- The write's start is its left operand's: the `ELoc` over an assignment starts
--- at the `:=` token, so the operands are read instead.  `None` (no edit) when
--- the left operand is a node whose own tokens no `ELoc` covers.
+-- at the `:=` token, so the operands are read instead, and the bracket of a
+-- parenthesised write.  `None` (no edit) when the left operand is a node whose own
+-- tokens no `ELoc` covers.
 rhsStart : Expr -> Option Loc
-rhsStart e = tightSpan (unwrapLoc e)
+rhsStart e = do
+  operand <- tightSpan (unwrapLoc e)
+  Some (optionOr operand (map (earlier operand) (outerStart e)))
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "unwrittenOp" false) (mem "Pat" true) (mem "DoStmt" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Applicability" true) (mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" false) (mem "mkVisitorRule" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "exprRuleEditVisitors" false) (mem "isEVarNamed" false) (mem "noExcl" false) (mem "replaceNodeFix" false) (mem "ruleNamePreferAssignOp" false) (mem "tightSpan" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "earlier" false) (mem "exprRuleEditVisitors" false) (mem "isEVarNamed" false) (mem "noExcl" false) (mem "outerStart" false) (mem "replaceNodeFix" false) (mem "ruleNamePreferAssignOp" false) (mem "tightSpan" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNamePreferAssignOp")) (fa "summary" (ELit (LString "`setRef r v` (predates the `:=` write operator), or a `:=` write bound to a wildcard `let _ =`. Prefer `r := v` as a statement"))) (fa "doc" (ELit (LString "`setRef r v` predates the `:=` write operator, and a `:=` write bound to a wildcard `let _ =` is a statement in disguise.\n\nBefore:\n  setRef counter 1\nAfter:\n  counter := 1"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (EVar "ruleForPreferAssign")) (EVar "None")))
 (DTypeSig false "preferAssignOf" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))))
@@ -270,15 +276,16 @@ rhsStart e = tightSpan (unwrapLoc e)
 (DFunDef false "collapseEdit" ((PCon "DoLet" PWild PWild (PCon "PWild") (PVar "rhs") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "/=" (EVar "sl") (EVar "el")) (EBinOp "/=" (EVar "sc") (EVar "ec"))) (EApp (EVar "isAssignWrite") (EApp (EVar "unwrapLoc") (EVar "rhs")))) (EMatch (EApp (EVar "rhsStart") (EVar "rhs")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "rl") (PVar "rc") PWild PWild)) () (EListLit (EApp (EApp (EVar "FixEdit") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "rl")) (EVar "rc"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "collapseEdit" (PWild) (EListLit))
 (DTypeSig false "rhsStart" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "rhsStart" ((PVar "e")) (EApp (EVar "tightSpan") (EApp (EVar "unwrapLoc") (EVar "e"))))
+(DFunDef false "rhsStart" ((PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tightSpan") (EApp (EVar "unwrapLoc") (EVar "e")))) (ELam ((PVar "operand")) (EApp (EVar "Some") (EApp (EApp (EVar "optionOr") (EVar "operand")) (EApp (EApp (EVar "map") (EApp (EVar "earlier") (EVar "operand"))) (EApp (EVar "outerStart") (EVar "e"))))))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "unwrittenOp" false) (mem "Pat" true) (mem "DoStmt" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Applicability" true) (mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" false) (mem "mkVisitorRule" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "exprRuleEditVisitors" false) (mem "isEVarNamed" false) (mem "noExcl" false) (mem "replaceNodeFix" false) (mem "ruleNamePreferAssignOp" false) (mem "tightSpan" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "earlier" false) (mem "exprRuleEditVisitors" false) (mem "isEVarNamed" false) (mem "noExcl" false) (mem "outerStart" false) (mem "replaceNodeFix" false) (mem "ruleNamePreferAssignOp" false) (mem "tightSpan" false) (mem "unwrapLoc" false) (mem "usesPreludeName" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNamePreferAssignOp")) (fa "summary" (ELit (LString "`setRef r v` (predates the `:=` write operator), or a `:=` write bound to a wildcard `let _ =`. Prefer `r := v` as a statement"))) (fa "doc" (ELit (LString "`setRef r v` predates the `:=` write operator, and a `:=` write bound to a wildcard `let _ =` is a statement in disguise.\n\nBefore:\n  setRef counter 1\nAfter:\n  counter := 1"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsWildIndex")))))) (EVar "ruleForPreferAssign")) (EVar "None")))
 (DTypeSig false "preferAssignOf" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))))
@@ -315,4 +322,4 @@ rhsStart e = tightSpan (unwrapLoc e)
 (DFunDef false "collapseEdit" ((PCon "DoLet" PWild PWild (PCon "PWild") (PVar "rhs") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "/=" (EVar "sl") (EVar "el")) (EBinOp "/=" (EVar "sc") (EVar "ec"))) (EApp (EVar "isAssignWrite") (EApp (EVar "unwrapLoc") (EVar "rhs")))) (EMatch (EApp (EVar "rhsStart") (EVar "rhs")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "rl") (PVar "rc") PWild PWild)) () (EListLit (EApp (EApp (EVar "FixEdit") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "rl")) (EVar "rc"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "collapseEdit" (PWild) (EListLit))
 (DTypeSig false "rhsStart" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "rhsStart" ((PVar "e")) (EApp (EVar "tightSpan") (EApp (EVar "unwrapLoc") (EVar "e"))))
+(DFunDef false "rhsStart" ((PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tightSpan") (EApp (EVar "unwrapLoc") (EVar "e")))) (ELam ((PVar "operand")) (EApp (EVar "Some") (EApp (EApp (EVar "optionOr") (EVar "operand")) (EApp (EApp (EMethodRef "map") (EApp (EVar "earlier") (EVar "operand"))) (EApp (EVar "outerStart") (EVar "e"))))))))

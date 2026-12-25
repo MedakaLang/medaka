@@ -1,5 +1,5 @@
 # META
-source_lines=11244
+source_lines=11138
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -28,7 +28,12 @@ import backend.wasm_demand as WD
 import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
-import ir.core_walk.{armChildren, guardBinders, patBinders}
+import ir.core_walk.{armChildren, bindName, guardBinders, patBinders}
+import ir.let_group.{isValue}
+import ir.match_decision.{sharedArms}
+import backend.wasm_let_groups.{
+  LgCapture(..), LgCycle(..), LgMember(..), planLgCycles
+}
 -- ── Value initialisation ────────────────────────────────────────────
 -- Strict: one `$f.init.<module>` per module with a value stores that module's values
 -- in `GlobalInitPlan.moduleOrder`; the module's `start` function calls them in module
@@ -270,7 +275,7 @@ import ir.core_ir.{
   siteSentinelName,
   ifaceWordOfKey,
 }
-import list.{range, replicate, get, zip}
+import list.{get, indexed, partition, range, replicate, zip}
 import map.{values}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
@@ -1593,10 +1598,9 @@ symbolDefectsW emit =
 -- is also reachable through ordinary code paths.
 --
 -- SOUND because a `$clos` struct is never mutated after construction on any path: its
--- three fields are IMMUTABLE in the type (`$clos` declares no `mut` field), so unlike
--- LLVM there is not even a back-patch to reason about.  The knot for a mutually- or
--- self-recursive let-group is tied by RECONSTRUCTION inside each lifted member's
--- prologue (`emitLgLifted`'s `memberRebuilds`), which this does not touch.
+-- three fields are IMMUTABLE in the type (`$clos` declares no `mut` field).  Filling the
+-- slots of a let-group's cycle writes an `$env` array, and only the array of a closure
+-- built at that use site (`installLgCycle`): a hoisted one has an empty array.
 --
 -- Deduped by initializer TEXT: two references to the same capture-free closure share
 -- one global.  That is observationally safe here for the same reason it is in LLVM —
@@ -8676,22 +8680,16 @@ emitDecisionTail prog env arity scrut arms tree =
   let st = emitRefExpr prog env 0 scrut
   let scrutL = scratchLocal 0
   let occ0 = ["local.get $" ++ scrutL]
-  let shared = orArms "$ort" arms
+  let shared = orArms "$ort" arms tree
   let progT = progWithOrBlocks shared prog
   let treeCode = emitTreeTail progT env arity 1 occ0 [occ0] arms tree
   st
     ++ ["local.set $" ++ scrutL]
-    ++ fold (inner a => orBlockTail prog env arity a inner) treeCode shared
-
--- A tail tree's code wrapped in the block of the shared arm [a], the arm's body
--- after the block.  Every path out of the tree but a candidate's branch returns
--- or branches further out, so nothing falls into the body.
-orBlockTail : Prog -> Env -> Int -> OrArm -> List String -> List String
-orBlockTail prog env arity a inner =
-  orBlockOpen a
-    ++ indent (inner ++ ["unreachable"])
-    ++ orBlockClose a
-    ++ emitRefTail prog (orBodyEnv env a) arity a.oaBody
+    ++ withOrBodies
+      ["unreachable"]
+      (a => emitRefTail prog (orBodyEnv env a) arity a.oaBody)
+      treeCode
+      shared
 
 -- the decision tree, with arm LEAVES emitted in tail position.  Structurally mirrors
 -- emitTreeRef but: leaves → emitRefTail (return_call / value+return), and switches do
@@ -8825,10 +8823,8 @@ emitConSwitchTail prog env arity d root foc rest arms branches dft =
       d
       nOrd
 
--- the br_table tower in tail position: no `$swd` result block — each ordinal slot's
--- body tail-emits its arm (return_call / return), and the default subtree follows the
--- innermost `end`.  The table targets `$sw<sd>_k` slots; the default slot is the last
--- `end`'s fall-through into the default subtree.
+-- the tower of `emitConSwitchRef` in tail position: each slot's body tail-emits its
+-- arm (return_call / return), and the default subtree follows the outermost `end`.
 emitBrTableTowerTail : Prog ->
   Env ->
   Int ->
@@ -8844,86 +8840,16 @@ emitBrTableTowerTail : Prog ->
   Int ->
   List String
 emitBrTableTowerTail prog env arity d root svRead rest arms branches dft ty sd nOrd =
-  let labels = map (labelBranch WN.WSwitchTail sd) (range 0 nOrd)
-  let dftLabel = labelName WN.WSwitchTail sd
-  let tableInstr = "br_table \{joinWith " " labels} \{dftLabel}"
-  let opens =
-    ["block " ++ dftLabel]
-      ++ map (k => "block " ++ labelBranch WN.WSwitchTail sd k) (range 0 nOrd)
-  let pick = discrimReadOf prog svRead ty ++ [tableInstr]
-  opens
-    ++ pick
-    ++ towerBodiesTail
-      prog
-      env
-      arity
-      d
-      root
-      svRead
-      rest
-      arms
-      branches
-      dft
-      ty
-      sd
-      (nOrd - 1)
-
-towerBodiesTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
-  CTree ->
-  String ->
-  Int ->
-  Int ->
-  List String
-towerBodiesTail prog env arity d root sr rest arms brs dft ty sd k0 = go k0
-  where
-    go k =
-      if k < 0 then
-        ["end"] ++ emitTreeTail prog env arity d root rest arms dft
-      else
-        ["end"]
-          ++ emitOrdinalSlotTail prog env arity d root sr rest arms brs ty sd k
-          ++ go (k - 1)
-
-emitOrdinalSlotTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
-  String ->
-  Int ->
-  Int ->
-  List String
-emitOrdinalSlotTail prog env arity d root svRead rest arms branches _ty sd k =
-  match branchForOrdinal branches k
-    Some (CTBranch h sub) =>
-      -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
-      -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
-      -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
-      let cs = headCtorStructName prog h
-      let a = snd (conHeadInfoUnsafe prog h)
-      let fieldOccs =
-        map
-          (i =>
-            svRead
-              ++ [
-                "ref.cast (ref $" ++ typeNameW prog cs ++ ")",
-                "struct.get $\{typeNameW prog cs} \{intToString (i + 1)}",
-              ])
-          (range 0 a)
-      emitTreeTail prog env arity d root (fieldOccs ++ rest) arms sub
-    None => ["br " ++ labelName WN.WSwitchTail sd]
+  let slots = conSwitchSlots branches nOrd
+  let slotBody (_, CTBranch h sub) =
+    let fields = switchFieldOccs prog svRead h
+    emitTreeTail prog env arity d root (fields ++ rest) arms sub
+  match conSwitchOpen prog WN.WSwitchTail svRead ty sd nOrd slots
+    None => flatMap slotBody slots
+    Some open =>
+      open
+        ++ conSwitchBodies (map slotBody slots)
+        ++ emitTreeTail prog env arity d root rest arms dft
 
 -- `idt` (trailing) is the chain's own INDENT depth — see emitLitSwitchRef (#381).
 emitLitSwitchTail : Prog ->
@@ -9137,44 +9063,29 @@ argLoadPosition i = [
 ]
 
 -- ── W9: CLetGroup (where / local letrec functions) ───────────────────────────
--- A `where`/`let`-group of (possibly mutually-recursive, multi-clause) LOCAL
--- functions, lambda-lifted to top-level functions.  Strategy (the wasm peer of
--- llvm_emit.emitKnotRun):
---   * groupCaps = the free vars across ALL bindings' clause bodies, minus every
---     binding's own params and minus the group's own names, kept to those visible
---     in the enclosing env.  This single capture set is shared by every member.
---   * each binding `name` is lifted to `$mdk_lgN_<name>` whose $env carries
---     groupCaps.  Its prologue (a) loads groupCaps from $env, (b) REBUILDS every
---     group member's closure (ref.func + arity + an $argarr of groupCaps) into a
---     local — so a member body referencing itself or a sibling resolves to a fresh
---     closure with the same captures (the knot is tied by reconstruction, no cyclic
---     heap value needed), (c) loads its own params from $args, then emits the
---     clause chain.
---   * the USE site (the group body) rebuilds the same closures into locals from the
---     enclosing env, then emits the body — so the body sees each group name bound.
--- A zero-binding group is just its body.
+-- The LOCAL functions of a `where`/`let` group, lambda-lifted to top-level functions
+-- `$mdk_lg<gid>_<name>`.  `backend/wasm_let_groups.mdk` decides what each closure holds:
+--   * a member's `$env` holds what the member itself reads, siblings included, never
+--     what another member reads, so a group's text grows with its references;
+--   * the members install one reference cycle at a time, a cycle after those it reads.
+--     A sibling of an earlier cycle is an ordinary captured value.  One of the same
+--     cycle that has no closure yet leaves a null slot in the `$env`, which is filled
+--     once the cycle's closures all exist (`$argarr` is mutable, `$clos` is not);
+--   * a member that reads itself takes the closure it was called through;
+--   * a cycle that captures nothing but constant closures is constant too: each member
+--     is one hoisted module global (`wConstClos`), and a sibling that reads it loads the
+--     global in its own prologue.
 --
--- P1 — a NULLARY VALUE binding (`base = 10`, i.e. `CBind n [CClause [] rhs]`) is NOT a
--- local function and must NOT be lifted.  Lifting every member of the group
--- uniformly binds `base` in `where base = 10 …` to an arity-0 CLOSURE that is never
--- forced, and a sibling's `x + base` then runs $mdk_unbox_int over a `$clos` → the module
--- validates and traps `illegal cast` at instantiate (test/llvm_fixtures/where_sibling_ref).
--- llvm_emit's emitLetGroup has always had the dedicated nullary-value arm; ref-mode
--- didn't.  Fix: evaluate a value binding's rhs at the use site into its local, and hand
--- the value to the lifted members as an ordinary CAPTURE (it joins groupCaps, so each
--- member loads it from $env exactly like any enclosing free var).  Values are computed
--- before the closures because the closures capture them, so a value that names a sibling
--- function cannot be tied here and is refused; `ir/let_group.mdk` puts such a value in a
--- group inside the function's, so the lowering produces none.
--- #314: a block-statement function-`let` (`let go i = … go …`) — a single
--- self-recursive LOCAL function that the CBlock emitters (emitBlockTail /
--- emitBlockRef) would otherwise lower as a plain `CLam` capture, leaving the
--- self-call `go` unbound in the lifted body (build-fail; eval worked because it
--- binds the name first).  Reuse the W9 letgroup machinery for a ONE-member group:
--- lift `$mdk_lgN_go` (its prologue rebuilds `go`'s own closure into a local, so the
--- self-call resolves), then at the use site rebuild `go`'s closure into local `$go`.
--- Returns the use-site rebuild instrs; the caller binds `go` (`envBind`) for the rest
--- of the block.  Peer of the native emitter's `emitRecLam` route in emitBlock.
+-- A nullary VALUE binding (`base = 10`, i.e. `CBind n [CClause [] rhs]`) is not a local
+-- function: lifted, it would be an arity-0 closure nothing forces.  Its rhs is evaluated
+-- at the use site into its local, before the closures that may capture it.  A value that
+-- names a sibling function cannot be tied here and is refused; `ir/let_group.mdk` puts
+-- such a value in a group inside the function's, so the lowering produces none.
+
+-- #314: a block-statement function-`let` (`let go i = … go …`) is a group of one
+-- function.  Returns the instructions that bind `go`'s local; the caller binds `go`
+-- (`envBind`) for the rest of the block.  Peer of the native emitter's `emitRecLam`
+-- route in emitBlock.
 emitSelfRecLocalBind : Prog ->
   Env ->
   String ->
@@ -9184,17 +9095,7 @@ emitSelfRecLocalBind : Prog ->
   List String
 emitSelfRecLocalBind prog env x bid pats body =
   let gid = freshLamId (progEmit prog)
-  let bind = CBind x [CClause pats body] noDeclLoc bid
-  let groupCaps =
-    filterList
-      (c => envHas c env)
-      (dedupKeep (filterList (notIn [x]) (freeVarsOfBind bind)))
-  let groupEnv = envBind x bid (envRestrict groupCaps env)
-  emitLgLifted prog gid [x] groupCaps groupEnv [bind] bind
-  -- one-member group: `useSiteRebuilds`'s later-sibling guard is vacuous here, so a
-  -- capture-free `go` reaches the hoisted-global branch.  Self-reference is not a
-  -- forward reference — the knot is tied inside the lifted prologue, not here.
-  useSiteRebuilds prog gid groupCaps [bind]
+  bindLgFunctions prog env gid [CBind x [CClause pats body] noDeclLoc bid]
 
 -- A let-group: its members, then `body` emitted by `emitBody` with every member
 -- bound (the let-group contract).
@@ -9207,94 +9108,83 @@ emitLetGroupWith : Prog ->
   List String
 emitLetGroupWith prog env d emitBody binds body =
   let gid = freshLamId (progEmit prog)
-  let valBinds = filterList isLgValBind binds
-  let fnBinds = filterList (b => not (isLgValBind b)) binds
-  let valNames = map lgBindName valBinds
-  let names = map lgBindName fnBinds
-  let allParams = flatMap lgBindParams fnBinds
-  let valFree = dedupKeep (flatMap freeVarsOfBind valBinds)
-  if anyOfList names valFree then
+  let (valBinds, fnBinds) = partition isValue binds
+  let names = omFromNames (map bindName fnBinds) omEmpty
+  if anyList (x => omHasKey x names) (flatMap freeVarsOfBind valBinds) then
     gapLP
       prog
       "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"
   else
-    let freeCaps =
-      filterList
-        (c => envHas c env)
-        (dedupKeep
-          (filterList
-            (notIn (names ++ valNames ++ allParams))
-            (flatMap freeVarsOfBind binds)))
-    -- the group's value bindings are shared by every member, so they ride along as caps.
-    let groupCaps = freeCaps ++ valNames
-    -- emit each lifted top-level fn (drained into the module like other lifted lams).
-    let groupEnv = envBindGroups binds (envRestrict freeCaps env)
-    forEachU
-      (b => emitLgLifted prog gid names groupCaps groupEnv fnBinds b)
-      fnBinds
-    -- at the use site: compute the value bindings into their locals (each visible to the
-    -- next), rebuild every FUNCTION member's closure, then emit the body with all bound.
     let valInit = emitLgValBinds prog env d valBinds
-    let rebuilds = useSiteRebuilds prog gid groupCaps fnBinds
-    valInit ++ rebuilds ++ emitBody (envBindGroups binds env) body
+    let fnInit = bindLgFunctions prog (envBindGroups valBinds env) gid fnBinds
+    valInit ++ fnInit ++ emitBody (envBindGroups binds env) body
 
--- S-4: the USE-SITE closure rebuilds for a let-group.  A member whose group capture
--- set is EMPTY and which does not FORWARD-reference a later sibling builds a `$clos`
--- out of nothing but constants, so it reads one hoisted module global (wConstClos)
--- instead of rebuilding the struct on every entry to the enclosing function.
---
--- The forward-reference guard is the direct analogue of the LLVM emitter's routing
--- (`emitLetGroup` sends a binding that reads a later one to `emitLetGroupKnot`, and only the
--- non-forward-referencing arm reaches the `emitGroupBind` hoist).  Self-recursion is
--- NOT a forward reference and stays eligible — the capture-free `where go … = … go …`
--- worker is exactly the shape this is for.  On THIS backend the guard is conservative
--- rather than load-bearing: `groupCaps` never contains a sibling's name (siblings are
--- subtracted when it is computed) and every `$clos` field is immutable, so the wasm
--- knot is tied by RECONSTRUCTION inside `emitLgLifted`'s prologue — which this never
--- touches — and not by patching the use-site struct.
-useSiteRebuilds : Prog -> Int -> List String -> List CBind -> List String
-useSiteRebuilds prog gid groupCaps xs0 = go xs0
-  where
-    go [] = []
-    go (b :: rest) =
-      let laterNames = map lgBindName rest
-      let hoistable =
-        listLen groupCaps == 0 && not (anyOfList laterNames (freeVarsOfBind b))
-      let here =
-        if hoistable then
-          constLgClosure prog gid b
-        else
-          rebuildLgClosure prog gid groupCaps b
-      here ++ go rest
+-- Lift the functions of group [gid] and bind each one's closure to its local.
+bindLgFunctions : Prog -> Env -> Int -> List CBind -> List String
+bindLgFunctions prog env gid binds =
+  let cycles =
+    planLgCycles
+      (x => envHas x env)
+      (map (b => (b, dedupKeep (freeVarsOfBind b))) binds)
+  let bound = envBindGroups binds env
+  forEachU
+    (cycle => forEachU (emitLgLifted prog gid bound) cycle.members)
+    cycles
+  flatMap (installLgCycle prog gid) cycles
 
--- S-4 (prologue half): the member-closure rebuilds a LIFTED member runs on every
--- entry, including a tail self-call's re-entry.  Its hoist condition is weaker than
--- the use site's: this materializes the group's ENTIRE member set before any body
--- line runs, so there is no later sibling to forward-reference — a member naming any
--- other member finds it in a local whichever order the rebuilds emitted in.  What is
--- left is the condition that makes a `$clos` constant at all, an empty `groupCaps`,
--- which is a property of the GROUP — so the group hoists whole or not at all.
-liftedMemberRebuilds : Prog -> Int -> List String -> List CBind -> List String
-liftedMemberRebuilds prog gid groupCaps binds =
-  if listLen groupCaps == 0 then
-    flatMap (b => constLgClosure prog gid b) binds
+-- Build the closures of one cycle, each into its member's local.
+installLgCycle : Prog -> Int -> LgCycle -> List String
+installLgCycle prog gid cycle =
+  if cycle.constant then
+    flatMap
+      (m => constLgClosure prog gid (bindName m.bind) (lgArity m))
+      cycle.members
   else
-    flatMap (b => rebuildLgClosure prog gid groupCaps b) binds
+    flatMap (buildLgClosure prog gid) cycle.members
+      ++ flatMap fillLgSlots cycle.members
 
--- the hoisted-global form of rebuildLgClosure: same lifted code function, same arity,
--- an empty env — read from one module global and stored into the member's local.
-constLgClosure : Prog -> Int -> CBind -> List String
-constLgClosure prog gid (CBind name clauses _ _) =
-  wConstClos
-      prog
-      ("$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid))
-      (clauseArityOf clauses)
-    ++ ["local.set $" ++ gname name]
+-- a constant member's closure, read from its global into the member's local
+constLgClosure : Prog -> Int -> String -> Int -> List String
+constLgClosure prog gid name arity =
+  wConstClos prog (lgSymbol gid name) arity ++ ["local.set $" ++ gname name]
 
--- P1: a CLetGroup member that is a nullary VALUE binding, not a local function.
-isLgValBind : CBind -> Bool
-isLgValBind (CBind _ [CClause [] _] _ _) = True
-isLgValBind _ = False
+-- one member's closure, a null in each slot whose sibling has no closure yet
+buildLgClosure : Prog -> Int -> LgMember -> List String
+buildLgClosure prog gid m =
+  let name = bindName m.bind
+  [
+      refFuncW prog (lgSymbol gid name),
+      "i32.const " ++ intToString (lgArity m),
+    ]
+    ++ map
+      (c => if c.late then "ref.null eq" else "local.get $" ++ gname c.name)
+      m.captures
+    ++ [
+      "array.new_fixed $argarr " ++ intToString (listLen m.captures),
+      "struct.new $clos",
+      "local.set $" ++ gname name,
+    ]
+
+-- the null slots of [m]'s closure, filled now that every sibling has one
+fillLgSlots : LgMember -> List String
+fillLgSlots m =
+  flatMap
+    ((i, c) =>
+      if c.late then
+        [
+          "local.get $" ++ gname (bindName m.bind),
+          "ref.cast (ref $clos)",
+          "struct.get $clos $env",
+          "i32.const " ++ intToString i,
+          "local.get $" ++ gname c.name,
+          "array.set $argarr",
+        ]
+      else
+        [])
+    (indexed m.captures)
+
+lgSymbol : Int -> String -> String
+lgSymbol gid name = "$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid)
 
 -- P1: evaluate each value binding's rhs into its local, threading the bound names
 -- through the env so a later value binding can reference an earlier one.
@@ -9308,56 +9198,57 @@ emitLgValBinds prog env0 d xs0 = go env0 xs0
         ++ go (envBind name bid env) rest
     go env (_ :: rest) = go env rest
 
--- P1: does any name in `xs` occur in `ys`?
-anyOfList : List String -> List String -> Bool
-anyOfList xs ys = anyList (x => contains x ys) xs
-
--- params of a CLetGroup binding (the first clause's pattern arity → synthetic names).
-lgBindParams : CBind -> List String
-lgBindParams (CBind _ clauses _ _) = synthParams (clauseArityOf clauses)
-
--- the lifted member function `$mdk_lg<gid>_<name>`: $env = groupCaps; prologue loads
--- caps, rebuilds every member closure into its local, loads own params, emits clauses.
-emitLgLifted : Prog ->
-  Int ->
-  List String ->
-  List String ->
-  Env ->
-  List CBind ->
-  CBind ->
-  Unit
-emitLgLifted prog gid names groupCaps groupEnv binds (CBind name clauses bindLoc _) =
+-- the lifted member function: `$env` = the member's captures.  The prologue loads them,
+-- takes the member's own closure and the constant siblings it reads, loads its params,
+-- then emits the clauses.
+emitLgLifted : Prog -> Int -> Env -> LgMember -> Unit
+emitLgLifted prog gid groupEnv m =
+  let (CBind name clauses bindLoc _) = m.bind
   let memberProg =
     progForBinding
       ("lg:" ++ name)
       bindLoc
       (sitePackedW (progEmit prog) bindLoc)
       prog
-  let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid)
+  let lamName = lgSymbol gid name
   noteFuncRef prog lamName
-  let arity = clauseArityOf clauses
-  -- synthetic names: this member also declares its group captures and sibling
-  -- names as locals, so a source-named param could collide with either.
+  let arity = lgArity m
+  let captured = map (c => c.name) m.captures
+  let siblings = (if m.readsSelf then [name] else []) ++ map fst m.constants
+  -- synthetic names: this member also declares its captures and sibling names as
+  -- locals, so a source-named param could collide with either.
   let params = synthWParams arity
-  let capPrologue = flatMap capLoadAt (zipIdx groupCaps 0)
-  let memberRebuilds = liftedMemberRebuilds prog gid groupCaps binds
+  let capPrologue = flatMap capLoadAt (zipIdx captured 0)
+  let selfPrologue =
+    if m.readsSelf then
+      [
+        "local.get \{syntheticLocalName WN.WSelfClosure 0}",
+        "local.set $" ++ gname name,
+      ]
+    else
+      []
+  let constPrologue =
+    flatMap ((x, xArity) => constLgClosure prog gid x xArity) m.constants
   let argPrologue = flatMap argLoadPosition (range 0 arity)
   -- a lifted letgroup member is an independent function: clear any live TMC /
   -- dispatch-group context so its body doesn't leak `$__tmc_*`/`$tmcloop` references
   -- (see emitLamDefine — same hazard when lifted under a live trmc context).
   let bodyLines =
-    emitClausesRefEnv memberProg groupEnv name params arity clauses
-  let memberLocals = names
+    emitClausesRefEnv
+      memberProg
+      (envRestrict (captured ++ siblings) groupEnv)
+      name
+      params
+      arity
+      clauses
   let bodyLocals =
-    filterList
-      (notIn (groupCaps ++ memberLocals))
-      (dedupKeep (clauseLocals clauses))
+    filterList (notIn (captured ++ siblings)) (dedupKeep (clauseLocals clauses))
   let scratch = scratchLocals (clausesMaxDepth clauses)
   let localLines =
     ["(local \{syntheticLocalName WN.WSelfClosure 0} (ref $clos))"]
-      ++ map (n => "(local $" ++ gname n ++ " (ref eq))") memberLocals
+      ++ map (n => "(local $" ++ gname n ++ " (ref eq))") siblings
       ++ map wParamLocal params
-      ++ map localDeclRef (groupCaps ++ bodyLocals)
+      ++ map localDeclRef (captured ++ bodyLocals)
       ++ map syntheticDecl scratch
       ++ [guardDecl]
       ++ w7LocalDecls memberProg (clausesMaxDepth clauses)
@@ -9372,36 +9263,28 @@ emitLgLifted prog gid names groupCaps groupEnv binds (CBind name clauses bindLoc
       ]
       ++ map ("  " ++ _) localLines
       ++ indent
-        (setup ++ capPrologue ++ memberRebuilds ++ argPrologue ++ bodyLines)
+        (setup
+          ++ capPrologue
+          ++ selfPrologue
+          ++ constPrologue
+          ++ argPrologue
+          ++ bodyLines)
       ++ ["  )"]
   addLifted prog lamName codeShapeW def
 
--- rebuild ONE member's closure value (ref.func + arity + $argarr of groupCaps) and
--- bind it to its local `$<name>`.  Used BOTH at the use site and inside each lifted
--- member's prologue; groupCaps must be bound as locals in either context.
-rebuildLgClosure : Prog -> Int -> List String -> CBind -> List String
-rebuildLgClosure prog gid groupCaps (CBind name clauses _ _) =
-  let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid)
-  let arity = clauseArityOf clauses
-  let capInstrs = flatMap (c => ["local.get $" ++ gname c]) groupCaps
-  [refFuncW prog lamName, "i32.const " ++ intToString arity]
-    ++ capInstrs
-    ++ [
-      "array.new_fixed $argarr " ++ intToString (listLen groupCaps),
-      "struct.new $clos",
-      "local.set $" ++ gname name,
-    ]
+lgArity : LgMember -> Int
+lgArity m = clauseArityOf (lgClauses m.bind)
+
+lgClauses : CBind -> List CClause
+lgClauses (CBind _ clauses _ _) = clauses
 
 zipIdx : List String -> Int -> List (String, Int)
 zipIdx [] _ = []
 zipIdx (x :: xs) i = (x, i) :: zipIdx xs (i + 1)
 
-lgBindName : CBind -> String
-lgBindName (CBind n _ _ _) = n
-
 -- the names the clauses of a let-group binding read and do not bind
 freeVarsOfBind : CBind -> List String
-freeVarsOfBind (CBind _ clauses _ _) = freeVarsClauses omEmpty clauses
+freeVarsOfBind b = freeVarsClauses omEmpty (lgClauses b)
 
 -- ── ADT construction (§3.4) ──────────────────────────────────────────────────
 -- A NULLARY ctor → an `i31ref` carrying its PER-TYPE dense ordinal (the same value
@@ -9759,10 +9642,10 @@ emitDecisionRef prog env d scrut arms tree =
     ++ indent (emitTreeShared prog env (d + 1) decLabel occ0 arms tree)
     ++ ["end"]
 
--- The tree, wrapped in one block per arm an or-pattern candidate shares the body
--- of.  A candidate's leaf binds the arm's variables and branches out of the
--- arm's block, and the body follows the block's `end`, emitted once.  A tree
--- with no candidate arm is emitted unwrapped.
+-- The tree, wrapped in one block per arm whose body several leaves share.  Such a
+-- leaf binds the arm's variables and branches out of the arm's block, and the body
+-- follows the block's `end`, emitted once.  A tree with no shared arm is emitted
+-- unwrapped.
 emitTreeShared : Prog ->
   Env ->
   Int ->
@@ -9772,28 +9655,31 @@ emitTreeShared : Prog ->
   CTree ->
   List String
 emitTreeShared prog env d decLabel occ0 arms tree =
-  let shared = orArms ("$or" ++ intToString d) arms
+  let shared = orArms ("$or" ++ intToString d) arms tree
   let progT = progWithOrBlocks shared prog
   let treeCode = emitTreeRef progT env d decLabel occ0 [occ0] arms tree
-  if isEmptyL shared then
+  withOrBodies
+    ["br " ++ decLabel]
+    (a => emitRefExpr prog (orBodyEnv env a) d a.oaBody)
     treeCode
-  else
-    fold
-      (inner a => orBlockRef prog env d decLabel a inner)
-      (treeCode ++ ["br " ++ decLabel])
-      shared
+    shared
 
--- [inner] wrapped in the block of the shared arm [a], the arm's body after the
--- block.
-orBlockRef : Prog -> Env -> Int -> String -> OrArm -> List String -> List String
-orBlockRef prog env d decLabel a inner =
-  orBlockOpen a
-    ++ indent inner
-    ++ orBlockClose a
-    ++ emitRefExpr prog (orBodyEnv env a) d a.oaBody
-    ++ ["br " ++ decLabel]
+-- [tree] in the blocks of the arms [shared], the first arm's innermost, and each arm's
+-- body after the `end` of its block.  [leave] ends the tree and each body, so none
+-- falls into the next.  The blocks open side by side: nesting the text of one in the
+-- next would copy the tree once for each arm.
+withOrBodies : List String ->
+  (OrArm -> List String) ->
+  List String ->
+  List OrArm ->
+  List String
+withOrBodies _ _ tree [] = tree
+withOrBodies leave bodyOf tree shared =
+  flatMap orBlockOpen (reverseL shared)
+    ++ indent (tree ++ leave)
+    ++ flatMap (a => orBlockClose a ++ bodyOf a ++ leave) shared
 
--- An arm some or-pattern candidate shares the body of: its index, its block's
+-- An arm whose body several leaves share (`sharedArms`): its index, its block's
 -- label, the variables a candidate's leaf carries out of the block, in order,
 -- and the arm's pattern, guards and body.  The variables leave the block as its
 -- results rather than as locals set inside it, because a non-nullable local
@@ -9807,16 +9693,12 @@ data OrArm = OrArm {
   oaBody : CExpr,
 }
 
--- The arms of [arms] some `CArmAlt` candidate shares the body of, in arm order,
--- their blocks named under [prefix].
-orArms : String -> List CArm -> List OrArm
-orArms prefix arms =
-  let owners = fold orOwnerStep omEmpty arms
+-- The arms of [arms] whose body is emitted once behind a block, in arm order, their
+-- blocks named under [prefix].
+orArms : String -> List CArm -> CTree -> List OrArm
+orArms prefix arms tree =
+  let owners = sharedArms arms tree
   if omSize owners == 0 then [] else orArmsFrom prefix owners 0 arms
-
-orOwnerStep : OrdMap Unit -> CArm -> OrdMap Unit
-orOwnerStep seen (CArmAlt _ _ owner) = omInsert (intToString owner) () seen
-orOwnerStep seen _ = seen
 
 orArmsFrom : String -> OrdMap Unit -> Int -> List CArm -> List OrArm
 orArmsFrom prefix owners i0 arms = go i0 arms
@@ -9870,7 +9752,7 @@ leafArm prog arms i = match get i arms
 orBlockOf : Prog -> Int -> Option OrArm
 orBlockOf prog i = omLookup (intToString i) (progFnCtx prog).orBlocks
 
--- A candidate's leaf, its variables bound: carry them out of the shared block.
+-- A shared arm's leaf, its variables bound: carry them out of the shared block.
 orBlockExit : OrArm -> List String
 orBlockExit a =
   map (x => "local.get $" ++ gname x) a.oaVars ++ ["br " ++ a.oaLabel]
@@ -10107,18 +9989,23 @@ discrimReadOf prog svRead ty =
       ++ ["end"]
 
 -- build the br_table tower (the standard switch idiom).  Labels are suffixed by the
--- SWITCH depth `sd` so nested switches don't collide.  Structure for nOrd cases:
+-- SWITCH depth `sd` so nested switches don't collide.  Only an ordinal that has a
+-- branch gets a block; the table sends every other one to the default.  Structure for
+-- branches at the ordinals i < … < j:
 --
---   block $swd<sd> (result (ref eq))
---     block $sw<sd>_{n-1} … block $sw<sd>_0
---       <discriminant i32>  br_table $sw<sd>_0 … $sw<sd>_{n-1} $swd<sd>
---     end           ;; end $sw<sd>_0 — fall through = ordinal 0 selected
---     <arm 0>  br decLabel
---     end           ;; end $sw<sd>_1
---     <arm 1>  br decLabel
+--   block $swd<sd>
+--     block $sw<sd>_i … block $sw<sd>_j
+--       <discriminant i32>  br_table <a label for each ordinal> $swd<sd>
+--     end           ;; end $sw<sd>_j — fall through = ordinal j selected
+--     <arm j>  br decLabel
 --     …
+--     end           ;; end $sw<sd>_i
+--     <arm i>  br decLabel
 --   end             ;; end $swd<sd>
 --   <default subtree>          (falls through with its value on the stack)
+--
+-- One branch is a test of the discriminant instead of a table, and the branch of a
+-- type's only constructor needs neither a test nor a default.
 emitBrTableTower : Prog ->
   Env ->
   Int ->
@@ -10134,90 +10021,89 @@ emitBrTableTower : Prog ->
   Int ->
   List String
 emitBrTableTower prog env d decLabel root svRead rest arms branches dft ty sd nOrd =
-  let labels = map (labelBranch WN.WSwitch sd) (range 0 nOrd)
-  let tableInstr = "br_table \{joinWith " " labels} \{labelName WN.WSwitch sd}"
-  let opens =
-    ["block " ++ labelName WN.WSwitch sd]
-      ++ map (k => "block " ++ labelBranch WN.WSwitch sd k) (range 0 nOrd)
-  let pick = discrimReadOf prog svRead ty ++ [tableInstr]
-  opens
-    ++ pick
-    ++ towerBodies
-      prog
-      env
-      d
-      decLabel
-      root
-      svRead
-      rest
-      arms
-      branches
-      dft
-      ty
-      sd
-      (nOrd - 1)
+  let slots = conSwitchSlots branches nOrd
+  let slotBody (_, CTBranch h sub) =
+    let fields = switchFieldOccs prog svRead h
+    emitTreeRef prog env d decLabel root (fields ++ rest) arms sub
+  match conSwitchOpen prog WN.WSwitch svRead ty sd nOrd slots
+    None => flatMap slotBody slots
+    Some open =>
+      open
+        ++ conSwitchBodies (map slotBody slots)
+        ++ emitTreeRef prog env d decLabel root rest arms dft
 
--- emit, innermost-first (ordinal n-1 down to 0): `end` of $sw<sd>_k then ordinal k's
--- arm; finally `end` of $swd<sd> then the default subtree (yields the block value).
-towerBodies : Prog ->
-  Env ->
-  Int ->
-  String ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
-  CTree ->
-  String ->
-  Int ->
-  Int ->
-  List String
-towerBodies prog env d decLabel root sr rest arms brs dft ty sd k0 = go k0
-  where
-    go k =
-      if k < 0 then
-        ["end"] ++ emitTreeRef prog env d decLabel root rest arms dft
-      else
-        ["end"]
-          ++ emitOrdinalSlot prog env d decLabel root sr rest arms brs ty sd k
-          ++ go (k - 1)
+-- The ordinals of a switch that have a branch, highest first, each with its branch.
+conSwitchSlots : OrdMap CTBranch -> Int -> List (Int, CTBranch)
+conSwitchSlots branches nOrd =
+  reverseL
+    (filterMap
+      (k => map (b => (k, b)) (branchForOrdinal branches k))
+      (range 0 nOrd))
 
--- ordinal k's arm: the branch whose head has ordinal k.  Present → extract its
--- fields (ref.cast to the ctor struct + struct.get i+1) as new leading occurrences,
--- emit its subtree.  Absent → fall to $swd<sd> (the default).
-emitOrdinalSlot : Prog ->
-  Env ->
-  Int ->
-  String ->
+-- The blocks of a switch over a type of [nOrd] constructors, opened, and the branch on
+-- the discriminant; None where the branch taken is known.
+conSwitchOpen : Prog ->
+  WN.WasmGeneratedFamily ->
   List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
   String ->
   Int ->
   Int ->
-  List String
-emitOrdinalSlot prog env d decLabel root svRead rest arms branches _ty sd k =
-  match branchForOrdinal branches k
-    Some (CTBranch h sub) =>
-      -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
-      -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
-      -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
-      let cs = headCtorStructName prog h
-      let a = snd (conHeadInfoUnsafe prog h)
-      let fieldOccs =
+  List (Int, CTBranch) ->
+  Option (List String)
+conSwitchOpen prog family svRead ty sd nOrd slots =
+  let dftLabel = labelName family sd
+  let discriminant = discrimReadOf prog svRead ty
+  match slots
+    [_] if nOrd == 1 => None
+    [(k, _)] =>
+      let differs =
+        if k == 0 then [] else ["i32.const " ++ intToString k, "i32.ne"]
+      Some
+        (["block " ++ dftLabel]
+          ++ discriminant
+          ++ differs
+          ++ ["br_if " ++ dftLabel])
+    _ =>
+      let label = (k, _) => labelBranch family sd k
+      let bySlot =
+        omFromPairs
+          (map (slot => (intToString (fst slot), label slot)) slots)
+          omEmpty
+      let targets =
         map
-          (i =>
-            svRead
-              ++ [
-                "ref.cast (ref $" ++ typeNameW prog cs ++ ")",
-                "struct.get $\{typeNameW prog cs} \{intToString (i + 1)}",
-              ])
-          (range 0 a)
-      emitTreeRef prog env d decLabel root (fieldOccs ++ rest) arms sub
-    None => ["br " ++ labelName WN.WSwitch sd]
+          (k => optionOr dftLabel (omLookup (intToString k) bySlot))
+          (range 0 nOrd)
+      Some
+        (["block " ++ dftLabel]
+          ++ map (slot => "block " ++ label slot) (reverseL slots)
+          ++ discriminant
+          ++ ["br_table \{joinWith " " targets} \{dftLabel}"])
+
+-- The bodies of the slots, highest ordinal first, each after the `end` of its block,
+-- then the `end` before the default.  A single slot has no block of its own.
+conSwitchBodies : List (List String) -> List String
+conSwitchBodies [body] = body ++ ["end"]
+conSwitchBodies bodies = flatMap ("end" :: _) bodies ++ ["end"]
+
+-- The occurrences a branch adds: the fields of the value in [svRead], cast to the
+-- constructor [h] tests.
+switchFieldOccs : Prog -> List String -> CHead -> List (List String)
+switchFieldOccs prog svRead h =
+  -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
+  -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
+  -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
+  --
+  -- `typeNameW` records a use of the type, which a constructor with no fields need not
+  -- have in the module.
+  let field =
+    i =>
+      let struct = typeNameW prog (headCtorStructName prog h)
+      svRead
+        ++ [
+          "ref.cast (ref $\{struct})",
+          "struct.get $\{struct} \{intToString (i + 1)}",
+        ]
+  map field (range 0 (snd (conHeadInfoUnsafe prog h)))
 
 -- the literal switch: compare the focus i31 Int against each branch's constant via
 -- an if/else chain.  The focus is re-read per comparison through `foc`.
@@ -10427,9 +10313,6 @@ collectFnNames groups = map bindName (filterList isFnBind groups)
 collectValNames : List CBind -> List String
 collectValNames groups = map bindName (filterList isValBind groups)
 
-bindName : CBind -> String
-bindName (CBind n _ _ _) = n
-
 findMain : Prog -> List CBind -> Option CExpr
 findMain _ [] = None
 findMain _ ((CBind "main" [CClause [] body] _ _) :: _) = Some body
@@ -10494,7 +10377,7 @@ collectExprLocals (CMatch scrut arms) =
 -- locals in their own lifted fn), but a nullary VALUE member's rhs is emitted INLINE at
 -- the use site — so its locals must be declared HERE, in the enclosing function.
 collectExprLocals (CLetGroup binds body) =
-  map lgBindName binds
+  map bindName binds
     ++ flatMap collectLgValLocals binds
     ++ collectExprLocals body
 -- a method dispatched on a projected super dictionary reads it through a local
@@ -11103,8 +10986,20 @@ allDigitsGo cs i =
   else
     False
 
+-- One level of indentation.  A line already `indentCap` wide keeps its width, so the
+-- text of a deep nest grows with its lines and not with their depth as well.
 indent : List String -> List String
-indent lines = map ("    " ++ _) lines
+indent lines = map (padLine "    ") lines
+
+padLine : String -> String -> String
+padLine pad line = if startsWith widestPad line then line else pad ++ line
+
+-- The deepest indentation a line gets, in levels.
+indentCap : Int
+indentCap = 16
+
+widestPad : String
+widestPad = joinWith "" (replicate indentCap "    ")
 
 -- `indent` applied `d` times, but in ONE pass (#381).  The if/else chain emitters
 -- `emitLitSwitchRef` and `emitLitSwitchTail` nest one level per arm, so indenting
@@ -11114,11 +11009,8 @@ indent lines = map ("    " ++ _) lines
 -- identity.
 indentBy : Int -> List String -> List String
 indentBy d lines =
-  let pad = indentPad d
-  map (pad ++ _) lines
-
-indentPad : Int -> String
-indentPad d = joinWith "" (replicate d "    ")
+  let pad = joinWith "" (replicate (minI d indentCap) "    ")
+  map (padLine pad) lines
 
 userFnW : String -> String
 userFnW name = WN.wasmName (WN.WUserFunction name)
@@ -11153,7 +11045,9 @@ guardDecl : String
 guardDecl = syntheticDecl (WN.wasmName (WN.WSyntheticLocal WN.WGuard 0))
 
 notIn : List String -> String -> Bool
-notIn xs x = not (contains x xs)
+notIn xs =
+  let names = omFromNames xs omEmpty
+  x => not (omHasKey x names)
 
 -- perf #382: dedup a String list keeping FIRST-seen order.  A `contains x acc`
 -- membership test is O(kept) per element ⇒ O(k²), and `dedupKeep` is called ~20× across
@@ -11260,7 +11154,10 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("backend" "wasm_demand") ((mem "JsImport" true) (mem "WasmDemand" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindName" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "let_group") ((mem "isValue" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "sharedArms" false))))
+(DUse false (UseGroup ("backend" "wasm_let_groups") ((mem "LgCapture" true) (mem "LgCycle" true) (mem "LgMember" true) (mem "planLgCycles" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "requirementFacts" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
@@ -11269,7 +11166,7 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "isRuntimeBoundHead" false) (mem "runtimeBoundKind" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "entryTag" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "intNumKey" false) (mem "intNumTestName" false) (mem "siteSentinelName" false) (mem "ifaceWordOfKey" false))))
-(DUse false (UseGroup ("list") ((mem "range" false) (mem "replicate" false) (mem "get" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "range" false) (mem "replicate" false) (mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "values" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
@@ -12489,9 +12386,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitBlockTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "emitBlockTail" ((PVar "prog") (PVar "env0") (PVar "arity") (PVar "ss0")) (ELetGroup ((lgb "go" (clause ((PVar "env") (PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "ex"))) (clause ((PVar "env") (PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "ex")) (EListLit (ELit (LString "drop")))) (EApp (EApp (EVar "go") (EVar "env")) (EVar "rest")))) (clause ((PVar "env") (PCons (PCon "CSLet" (PVar "recF") (PVar "pat") (PVar "ex")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "prefix") (PVar "env2")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitBlockBindingW") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "recF")) (EVar "pat")) (EVar "ex"))) (DoExpr (EBinOp "++" (EVar "prefix") (EApp (EApp (EVar "go") (EVar "env2")) (EVar "rest")))))) (clause ((PVar "env") (PCons (PCon "CSAssign" (PVar "x") (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "ex")) (EListLit (EBinOp "++" (ELit (LString "local.set ")) (EApp (EApp (EApp (EVar "localTargetW") (EVar "prog")) (EVar "env")) (EVar "x"))))) (EApp (EApp (EVar "go") (EVar "env")) (EVar "rest")))) (clause ((PVar "env") (PList)) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EApp (EVar "CLit") (EVar "LUnit")))))) (EApp (EApp (EVar "go") (EVar "env0")) (EVar "ss0"))))
 (DTypeSig false "emitDecisionTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitDecisionTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "scrut") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "scrut"))) (DoLet false false (PVar "scrutL") (EApp (EVar "scratchLocal") (ELit (LInt 0)))) (DoLet false false (PVar "occ0") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "scrutL")))) (DoLet false false (PVar "shared") (EApp (EApp (EVar "orArms") (ELit (LString "$ort"))) (EVar "arms"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "progT")) (EVar "env")) (EVar "arity")) (ELit (LInt 1))) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "st") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "scrutL")))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "inner") (PVar "a")) (EApp (EApp (EApp (EApp (EApp (EVar "orBlockTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "a")) (EVar "inner")))) (EVar "treeCode")) (EVar "shared"))))))
-(DTypeSig false "orBlockTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "OrArm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "orBlockTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "a") (PVar "inner")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "orBlockOpen") (EVar "a")) (EApp (EVar "indent") (EBinOp "++" (EVar "inner") (EListLit (ELit (LString "unreachable")))))) (EApp (EVar "orBlockClose") (EVar "a"))) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "arity")) (EFieldAccess (EVar "a") "oaBody"))))
+(DFunDef false "emitDecisionTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "scrut") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "scrut"))) (DoLet false false (PVar "scrutL") (EApp (EVar "scratchLocal") (ELit (LInt 0)))) (DoLet false false (PVar "occ0") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "scrutL")))) (DoLet false false (PVar "shared") (EApp (EApp (EApp (EVar "orArms") (ELit (LString "$ort"))) (EVar "arms")) (EVar "tree"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "progT")) (EVar "env")) (EVar "arity")) (ELit (LInt 1))) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "st") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "scrutL")))) (EApp (EApp (EApp (EApp (EVar "withOrBodies") (EListLit (ELit (LString "unreachable")))) (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "arity")) (EFieldAccess (EVar "a") "oaBody")))) (EVar "treeCode")) (EVar "shared"))))))
 (DTypeSig false "emitTreeTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))))
 (DFunDef false "emitTreeTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "occs0") (PVar "arms") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PVar "_occs") (PCon "CTFail" (PVar "fs"))) (EApp (EApp (EVar "wasmFailTrap") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "fs"))) (clause ((PVar "_occs") (PCon "CTLeaf" (PVar "i"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitLeafTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "root")) (EVar "arms")) (EVar "i"))) (clause ((PVar "occs") (PCon "CTGuard" (PVar "i") (PVar "fail"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitGuardArmTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "occs")) (EVar "arms")) (EVar "i")) (EVar "fail"))) (clause ((PVar "occs") (PCon "CTDrop" (PVar "sub"))) (EApp (EApp (EVar "go") (EApp (EVar "tailList") (EVar "occs"))) (EVar "sub"))) (clause ((PVar "occs") (PCon "CTSwitch" (PVar "branches") (PVar "dft"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSwitchTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "occs")) (EVar "arms")) (EVar "branches")) (EVar "dft"))))) (EApp (EApp (EVar "go") (EVar "occs0")) (EVar "x0"))))
 (DTypeSig false "emitLeafTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
@@ -12510,11 +12405,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitConSwitchTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))))))
 (DFunDef false "emitConSwitchTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "foc") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft")) (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EVar "switchTypeName") (EVar "prog")) (EVar "branches"))) (DoLet false false (PVar "nOrd") (EApp (EApp (EVar "typeCtorCount") (EVar "prog")) (EVar "ty"))) (DoLet false false (PVar "sv") (EApp (EVar "scratchLocal") (EVar "d"))) (DoLet false false (PVar "svRead") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "sv")))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "sv")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitBrTableTowerTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (EVar "root")) (EVar "svRead")) (EVar "rest")) (EVar "arms")) (EApp (EApp (EVar "branchOrdMapW") (EVar "prog")) (EVar "branches"))) (EVar "dft")) (EVar "ty")) (EVar "d")) (EVar "nOrd"))))))
 (DTypeSig false "emitBrTableTowerTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "emitBrTableTowerTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EVar "map") (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitchTail")) (EVar "sd"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))) (DoLet false false (PVar "dftLabel") (EApp (EApp (EVar "labelName") (EVar "WN.WSwitchTail")) (EVar "sd"))) (DoLet false false (PVar "tableInstr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "br_table ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "labels")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "dftLabel"))) (ELit (LString "")))) (DoLet false false (PVar "opens") (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EVar "dftLabel"))) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (ELit (LString "block ")) (EApp (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitchTail")) (EVar "sd")) (EVar "k"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd"))))) (DoLet false false (PVar "pick") (EBinOp "++" (EApp (EApp (EApp (EVar "discrimReadOf") (EVar "prog")) (EVar "svRead")) (EVar "ty")) (EListLit (EVar "tableInstr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "opens") (EVar "pick")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "towerBodiesTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "svRead")) (EVar "rest")) (EVar "arms")) (EVar "branches")) (EVar "dft")) (EVar "ty")) (EVar "sd")) (EBinOp "-" (EVar "nOrd") (ELit (LInt 1))))))))
-(DTypeSig false "towerBodiesTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "towerBodiesTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "sr") (PVar "rest") (PVar "arms") (PVar "brs") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitOrdinalSlotTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "sr")) (EVar "rest")) (EVar "arms")) (EVar "brs")) (EVar "ty")) (EVar "sd")) (EVar "k"))) (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "k0"))))
-(DTypeSig false "emitOrdinalSlotTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))))))))
-(DFunDef false "emitOrdinalSlotTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "_ty") (PVar "sd") (PVar "k")) (EMatch (EApp (EApp (EVar "branchForOrdinal") (EVar "branches")) (EVar "k")) (arm (PCon "Some" (PCon "CTBranch" (PVar "h") (PVar "sub"))) () (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EVar "headCtorStructName") (EVar "prog")) (EVar "h"))) (DoLet false false (PVar "a") (EApp (EVar "snd") (EApp (EApp (EVar "conHeadInfoUnsafe") (EVar "prog")) (EVar "h")))) (DoLet false false (PVar "fieldOccs") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString ""))))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EBinOp "++" (EVar "fieldOccs") (EVar "rest"))) (EVar "arms")) (EVar "sub"))))) (arm (PCon "None") () (EListLit (EBinOp "++" (ELit (LString "br ")) (EApp (EApp (EVar "labelName") (EVar "WN.WSwitchTail")) (EVar "sd")))))))
+(DFunDef false "emitBrTableTowerTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EVar "conSwitchSlots") (EVar "branches")) (EVar "nOrd"))) (DoLet false true (PVar "slotBody") (ELam ((PTuple PWild (PCon "CTBranch" (PVar "h") (PVar "sub")))) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EApp (EVar "switchFieldOccs") (EVar "prog")) (EVar "svRead")) (EVar "h"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EBinOp "++" (EVar "fields") (EVar "rest"))) (EVar "arms")) (EVar "sub")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "conSwitchOpen") (EVar "prog")) (EVar "WN.WSwitchTail")) (EVar "svRead")) (EVar "ty")) (EVar "sd")) (EVar "nOrd")) (EVar "slots")) (arm (PCon "None") () (EApp (EApp (EVar "flatMap") (EVar "slotBody")) (EVar "slots"))) (arm (PCon "Some" (PVar "open")) () (EBinOp "++" (EBinOp "++" (EVar "open") (EApp (EVar "conSwitchBodies") (EApp (EApp (EVar "map") (EVar "slotBody")) (EVar "slots")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))))))))
 (DTypeSig false "emitLitSwitchTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))
 (DFunDef false "emitLitSwitchTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "foc") (PVar "rest") (PVar "arms") (PVar "xs0") (PVar "dft") (PVar "idt0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "idt")) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft")))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LInt" (PVar "k"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (EApp (EVar "unboxIntW") (EVar "prog")) (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "k"))) (ELit (LString "i64.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LChar" (PVar "c"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LString" (PVar "s"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EVar "emitLitRef") (EVar "prog")) (EApp (EVar "LString") (EVar "s")))) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_compare"))) (ELit (LInt 2))) (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (ELit (LString "i32.const 1")) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LFloat" (PVar "f"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EApp (EVar "floatLitOperands") (EVar "f"))) (EListLit (ELit (LString "f64.eq")) (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause (PWild PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "ref-mode: unexpected literal tail switch head")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "idt0"))))
 (DTypeSig false "floatLitOperands" (TyFun (TyCon "Float") (TyApp (TyCon "List") (TyCon "String"))))
@@ -12531,35 +12422,34 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "argLoadPosition" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "argLoadPosition" ((PVar "i")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "array.get $argarr")) (ELit (LString "ref.as_non_null")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))))
 (DTypeSig false "emitSelfRecLocalBind" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitSelfRecLocalBind" ((PVar "prog") (PVar "env") (PVar "x") (PVar "bid") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoLet false false (PVar "bind") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "x")) (EListLit (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body")))) (EVar "noDeclLoc")) (EVar "bid"))) (DoLet false false (PVar "groupCaps") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "envHas") (EVar "c")) (EVar "env")))) (EApp (EVar "dedupKeep") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EListLit (EVar "x")))) (EApp (EVar "freeVarsOfBind") (EVar "bind")))))) (DoLet false false (PVar "groupEnv") (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EApp (EApp (EVar "envRestrict") (EVar "groupCaps")) (EVar "env")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitLgLifted") (EVar "prog")) (EVar "gid")) (EListLit (EVar "x"))) (EVar "groupCaps")) (EVar "groupEnv")) (EListLit (EVar "bind"))) (EVar "bind"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "useSiteRebuilds") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EListLit (EVar "bind"))))))
+(DFunDef false "emitSelfRecLocalBind" ((PVar "prog") (PVar "env") (PVar "x") (PVar "bid") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "bindLgFunctions") (EVar "prog")) (EVar "env")) (EVar "gid")) (EListLit (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "x")) (EListLit (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body")))) (EVar "noDeclLoc")) (EVar "bid")))))))
 (DTypeSig false "emitLetGroupWith" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitLetGroupWith" ((PVar "prog") (PVar "env") (PVar "d") (PVar "emitBody") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoLet false false (PVar "valBinds") (EApp (EApp (EVar "filterList") (EVar "isLgValBind")) (EVar "binds"))) (DoLet false false (PVar "fnBinds") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EVar "isLgValBind") (EVar "b"))))) (EVar "binds"))) (DoLet false false (PVar "valNames") (EApp (EApp (EVar "map") (EVar "lgBindName")) (EVar "valBinds"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "lgBindName")) (EVar "fnBinds"))) (DoLet false false (PVar "allParams") (EApp (EApp (EVar "flatMap") (EVar "lgBindParams")) (EVar "fnBinds"))) (DoLet false false (PVar "valFree") (EApp (EVar "dedupKeep") (EApp (EApp (EVar "flatMap") (EVar "freeVarsOfBind")) (EVar "valBinds")))) (DoExpr (EIf (EApp (EApp (EVar "anyOfList") (EVar "names")) (EVar "valFree")) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"))) (EBlock (DoLet false false (PVar "freeCaps") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "envHas") (EVar "c")) (EVar "env")))) (EApp (EVar "dedupKeep") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EBinOp "++" (EBinOp "++" (EVar "names") (EVar "valNames")) (EVar "allParams")))) (EApp (EApp (EVar "flatMap") (EVar "freeVarsOfBind")) (EVar "binds")))))) (DoLet false false (PVar "groupCaps") (EBinOp "++" (EVar "freeCaps") (EVar "valNames"))) (DoLet false false (PVar "groupEnv") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EApp (EApp (EVar "envRestrict") (EVar "freeCaps")) (EVar "env")))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitLgLifted") (EVar "prog")) (EVar "gid")) (EVar "names")) (EVar "groupCaps")) (EVar "groupEnv")) (EVar "fnBinds")) (EVar "b")))) (EVar "fnBinds"))) (DoLet false false (PVar "valInit") (EApp (EApp (EApp (EApp (EVar "emitLgValBinds") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "valBinds"))) (DoLet false false (PVar "rebuilds") (EApp (EApp (EApp (EApp (EVar "useSiteRebuilds") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "fnBinds"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "valInit") (EVar "rebuilds")) (EApp (EApp (EVar "emitBody") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EVar "env"))) (EVar "body")))))))))
-(DTypeSig false "useSiteRebuilds" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "useSiteRebuilds" ((PVar "prog") (PVar "gid") (PVar "groupCaps") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "b") (PVar "rest"))) (EBlock (DoLet false false (PVar "laterNames") (EApp (EApp (EVar "map") (EVar "lgBindName")) (EVar "rest"))) (DoLet false false (PVar "hoistable") (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "groupCaps")) (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyOfList") (EVar "laterNames")) (EApp (EVar "freeVarsOfBind") (EVar "b")))))) (DoLet false false (PVar "here") (EIf (EVar "hoistable") (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EVar "b")) (EApp (EApp (EApp (EApp (EVar "rebuildLgClosure") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "b")))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "liftedMemberRebuilds" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "liftedMemberRebuilds" ((PVar "prog") (PVar "gid") (PVar "groupCaps") (PVar "binds")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "groupCaps")) (ELit (LInt 0))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EVar "b")))) (EVar "binds")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EVar "rebuildLgClosure") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "b")))) (EVar "binds"))))
-(DTypeSig false "constLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "constLgClosure" ((PVar "prog") (PVar "gid") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EBinOp "++" (EApp (EApp (EApp (EVar "wConstClos") (EVar "prog")) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid"))))) (EApp (EVar "clauseArityOf") (EVar "clauses"))) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))
-(DTypeSig false "isLgValBind" (TyFun (TyCon "CBind") (TyCon "Bool")))
-(DFunDef false "isLgValBind" ((PCon "CBind" PWild (PList (PCon "CClause" (PList) PWild)) PWild PWild)) (EVar "True"))
-(DFunDef false "isLgValBind" (PWild) (EVar "False"))
+(DFunDef false "emitLetGroupWith" ((PVar "prog") (PVar "env") (PVar "d") (PVar "emitBody") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoLet false false (PTuple (PVar "valBinds") (PVar "fnBinds")) (EApp (EApp (EVar "partition") (EVar "isValue")) (EVar "binds"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "fnBinds"))) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "names")))) (EApp (EApp (EVar "flatMap") (EVar "freeVarsOfBind")) (EVar "valBinds"))) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"))) (EBlock (DoLet false false (PVar "valInit") (EApp (EApp (EApp (EApp (EVar "emitLgValBinds") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "valBinds"))) (DoLet false false (PVar "fnInit") (EApp (EApp (EApp (EApp (EVar "bindLgFunctions") (EVar "prog")) (EApp (EApp (EVar "envBindGroups") (EVar "valBinds")) (EVar "env"))) (EVar "gid")) (EVar "fnBinds"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "valInit") (EVar "fnInit")) (EApp (EApp (EVar "emitBody") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EVar "env"))) (EVar "body")))))))))
+(DTypeSig false "bindLgFunctions" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "bindLgFunctions" ((PVar "prog") (PVar "env") (PVar "gid") (PVar "binds")) (EBlock (DoLet false false (PVar "cycles") (EApp (EApp (EVar "planLgCycles") (ELam ((PVar "x")) (EApp (EApp (EVar "envHas") (EVar "x")) (EVar "env")))) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EVar "b") (EApp (EVar "dedupKeep") (EApp (EVar "freeVarsOfBind") (EVar "b")))))) (EVar "binds")))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EVar "env"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "cycle")) (EApp (EApp (EVar "forEachU") (EApp (EApp (EApp (EVar "emitLgLifted") (EVar "prog")) (EVar "gid")) (EVar "bound"))) (EFieldAccess (EVar "cycle") "members")))) (EVar "cycles"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "installLgCycle") (EVar "prog")) (EVar "gid"))) (EVar "cycles")))))
+(DTypeSig false "installLgCycle" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "LgCycle") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "installLgCycle" ((PVar "prog") (PVar "gid") (PVar "cycle")) (EIf (EFieldAccess (EVar "cycle") "constant") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EApp (EVar "bindName") (EFieldAccess (EVar "m") "bind"))) (EApp (EVar "lgArity") (EVar "m"))))) (EFieldAccess (EVar "cycle") "members")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "buildLgClosure") (EVar "prog")) (EVar "gid"))) (EFieldAccess (EVar "cycle") "members")) (EApp (EApp (EVar "flatMap") (EVar "fillLgSlots")) (EFieldAccess (EVar "cycle") "members")))))
+(DTypeSig false "constLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "constLgClosure" ((PVar "prog") (PVar "gid") (PVar "name") (PVar "arity")) (EBinOp "++" (EApp (EApp (EApp (EVar "wConstClos") (EVar "prog")) (EApp (EApp (EVar "lgSymbol") (EVar "gid")) (EVar "name"))) (EVar "arity")) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))
+(DTypeSig false "buildLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "LgMember") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "buildLgClosure" ((PVar "prog") (PVar "gid") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EFieldAccess (EVar "m") "bind"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "refFuncW") (EVar "prog")) (EApp (EApp (EVar "lgSymbol") (EVar "gid")) (EVar "name"))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "lgArity") (EVar "m"))))) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EIf (EFieldAccess (EVar "c") "late") (ELit (LString "ref.null eq")) (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EFieldAccess (EVar "c") "name")))))) (EFieldAccess (EVar "m") "captures"))) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EApp (EVar "listLen") (EFieldAccess (EVar "m") "captures")))) (ELit (LString "struct.new $clos")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))))
+(DTypeSig false "fillLgSlots" (TyFun (TyCon "LgMember") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "fillLgSlots" ((PVar "m")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PVar "c"))) (EIf (EFieldAccess (EVar "c") "late") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EApp (EVar "bindName") (EFieldAccess (EVar "m") "bind")))) (ELit (LString "ref.cast (ref $clos)")) (ELit (LString "struct.get $clos $env")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EFieldAccess (EVar "c") "name"))) (ELit (LString "array.set $argarr"))) (EListLit)))) (EApp (EVar "indexed") (EFieldAccess (EVar "m") "captures"))))
+(DTypeSig false "lgSymbol" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "lgSymbol" ((PVar "gid") (PVar "name")) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid")))))
 (DTypeSig false "emitLgValBinds" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "emitLgValBinds" ((PVar "prog") (PVar "env0") (PVar "d") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "env") (PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild (PVar "bid")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "rhs")) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "envBind") (EVar "name")) (EVar "bid")) (EVar "env"))) (EVar "rest")))) (clause ((PVar "env") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "env")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "env0")) (EVar "xs0"))))
-(DTypeSig false "anyOfList" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "anyOfList" ((PVar "xs") (PVar "ys")) (EApp (EApp (EVar "anyList") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "ys")))) (EVar "xs")))
-(DTypeSig false "lgBindParams" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "lgBindParams" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EVar "synthParams") (EApp (EVar "clauseArityOf") (EVar "clauses"))))
-(DTypeSig false "emitLgLifted" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CBind") (TyCon "Unit")))))))))
-(DFunDef false "emitLgLifted" ((PVar "prog") (PVar "gid") (PVar "names") (PVar "groupCaps") (PVar "groupEnv") (PVar "binds") (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "bindLoc") PWild)) (EBlock (DoLet false false (PVar "memberProg") (EApp (EApp (EApp (EApp (EVar "progForBinding") (EBinOp "++" (ELit (LString "lg:")) (EVar "name"))) (EVar "bindLoc")) (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "bindLoc"))) (EVar "prog"))) (DoLet false false (PVar "lamName") (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid"))))) (DoExpr (EApp (EApp (EVar "noteFuncRef") (EVar "prog")) (EVar "lamName"))) (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoLet false false (PVar "params") (EApp (EVar "synthWParams") (EVar "arity"))) (DoLet false false (PVar "capPrologue") (EApp (EApp (EVar "flatMap") (EVar "capLoadAt")) (EApp (EApp (EVar "zipIdx") (EVar "groupCaps")) (ELit (LInt 0))))) (DoLet false false (PVar "memberRebuilds") (EApp (EApp (EApp (EApp (EVar "liftedMemberRebuilds") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "binds"))) (DoLet false false (PVar "argPrologue") (EApp (EApp (EVar "flatMap") (EVar "argLoadPosition")) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "arity")))) (DoLet false false (PVar "bodyLines") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitClausesRefEnv") (EVar "memberProg")) (EVar "groupEnv")) (EVar "name")) (EVar "params")) (EVar "arity")) (EVar "clauses"))) (DoLet false false (PVar "memberLocals") (EVar "names")) (DoLet false false (PVar "bodyLocals") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EBinOp "++" (EVar "groupCaps") (EVar "memberLocals")))) (EApp (EVar "dedupKeep") (EApp (EVar "clauseLocals") (EVar "clauses"))))) (DoLet false false (PVar "scratch") (EApp (EVar "scratchLocals") (EApp (EVar "clausesMaxDepth") (EVar "clauses")))) (DoLet false false (PVar "localLines") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(local ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString " (ref $clos))")))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "gname") (EVar "n"))) (ELit (LString " (ref eq))"))))) (EVar "memberLocals"))) (EApp (EApp (EVar "map") (EVar "wParamLocal")) (EVar "params"))) (EApp (EApp (EVar "map") (EVar "localDeclRef")) (EBinOp "++" (EVar "groupCaps") (EVar "bodyLocals")))) (EApp (EApp (EVar "map") (EVar "syntheticDecl")) (EVar "scratch"))) (EListLit (EVar "guardDecl"))) (EApp (EApp (EVar "w7LocalDecls") (EVar "memberProg")) (EApp (EVar "clausesMaxDepth") (EVar "clauses"))))) (DoLet false false (PVar "setup") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString ""))) (ELit (LString "ref.cast (ref $clos)")) (EBinOp "++" (EBinOp "++" (ELit (LString "local.set ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))))) (DoLet false false (PVar "def") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  (func ")) (EApp (EVar "$core.display") (EVar "lamName"))) (ELit (LString " (type $codety) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString " (ref eq)) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString " (ref $argarr)) (result (ref eq))")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "localLines"))) (EApp (EVar "indent") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "setup") (EVar "capPrologue")) (EVar "memberRebuilds")) (EVar "argPrologue")) (EVar "bodyLines")))) (EListLit (ELit (LString "  )"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "addLifted") (EVar "prog")) (EVar "lamName")) (EVar "codeShapeW")) (EVar "def")))))
-(DTypeSig false "rebuildLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "rebuildLgClosure" ((PVar "prog") (PVar "gid") (PVar "groupCaps") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "lamName") (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid"))))) (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoLet false false (PVar "capInstrs") (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EVar "c")))))) (EVar "groupCaps"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "refFuncW") (EVar "prog")) (EVar "lamName")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "arity")))) (EVar "capInstrs")) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "groupCaps")))) (ELit (LString "struct.new $clos")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))))
+(DTypeSig false "emitLgLifted" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "Env") (TyFun (TyCon "LgMember") (TyCon "Unit"))))))
+(DFunDef false "emitLgLifted" ((PVar "prog") (PVar "gid") (PVar "groupEnv") (PVar "m")) (EBlock (DoLet false false (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "bindLoc") PWild) (EFieldAccess (EVar "m") "bind")) (DoLet false false (PVar "memberProg") (EApp (EApp (EApp (EApp (EVar "progForBinding") (EBinOp "++" (ELit (LString "lg:")) (EVar "name"))) (EVar "bindLoc")) (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "bindLoc"))) (EVar "prog"))) (DoLet false false (PVar "lamName") (EApp (EApp (EVar "lgSymbol") (EVar "gid")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "noteFuncRef") (EVar "prog")) (EVar "lamName"))) (DoLet false false (PVar "arity") (EApp (EVar "lgArity") (EVar "m"))) (DoLet false false (PVar "captured") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "name"))) (EFieldAccess (EVar "m") "captures"))) (DoLet false false (PVar "siblings") (EBinOp "++" (EIf (EFieldAccess (EVar "m") "readsSelf") (EListLit (EVar "name")) (EListLit)) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "m") "constants")))) (DoLet false false (PVar "params") (EApp (EVar "synthWParams") (EVar "arity"))) (DoLet false false (PVar "capPrologue") (EApp (EApp (EVar "flatMap") (EVar "capLoadAt")) (EApp (EApp (EVar "zipIdx") (EVar "captured")) (ELit (LInt 0))))) (DoLet false false (PVar "selfPrologue") (EIf (EFieldAccess (EVar "m") "readsSelf") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name")))) (EListLit))) (DoLet false false (PVar "constPrologue") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "x") (PVar "xArity"))) (EApp (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EVar "x")) (EVar "xArity")))) (EFieldAccess (EVar "m") "constants"))) (DoLet false false (PVar "argPrologue") (EApp (EApp (EVar "flatMap") (EVar "argLoadPosition")) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "arity")))) (DoLet false false (PVar "bodyLines") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitClausesRefEnv") (EVar "memberProg")) (EApp (EApp (EVar "envRestrict") (EBinOp "++" (EVar "captured") (EVar "siblings"))) (EVar "groupEnv"))) (EVar "name")) (EVar "params")) (EVar "arity")) (EVar "clauses"))) (DoLet false false (PVar "bodyLocals") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EBinOp "++" (EVar "captured") (EVar "siblings")))) (EApp (EVar "dedupKeep") (EApp (EVar "clauseLocals") (EVar "clauses"))))) (DoLet false false (PVar "scratch") (EApp (EVar "scratchLocals") (EApp (EVar "clausesMaxDepth") (EVar "clauses")))) (DoLet false false (PVar "localLines") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(local ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString " (ref $clos))")))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "gname") (EVar "n"))) (ELit (LString " (ref eq))"))))) (EVar "siblings"))) (EApp (EApp (EVar "map") (EVar "wParamLocal")) (EVar "params"))) (EApp (EApp (EVar "map") (EVar "localDeclRef")) (EBinOp "++" (EVar "captured") (EVar "bodyLocals")))) (EApp (EApp (EVar "map") (EVar "syntheticDecl")) (EVar "scratch"))) (EListLit (EVar "guardDecl"))) (EApp (EApp (EVar "w7LocalDecls") (EVar "memberProg")) (EApp (EVar "clausesMaxDepth") (EVar "clauses"))))) (DoLet false false (PVar "setup") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString ""))) (ELit (LString "ref.cast (ref $clos)")) (EBinOp "++" (EBinOp "++" (ELit (LString "local.set ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))))) (DoLet false false (PVar "def") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  (func ")) (EApp (EVar "$core.display") (EVar "lamName"))) (ELit (LString " (type $codety) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString " (ref eq)) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString " (ref $argarr)) (result (ref eq))")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "localLines"))) (EApp (EVar "indent") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "setup") (EVar "capPrologue")) (EVar "selfPrologue")) (EVar "constPrologue")) (EVar "argPrologue")) (EVar "bodyLines")))) (EListLit (ELit (LString "  )"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "addLifted") (EVar "prog")) (EVar "lamName")) (EVar "codeShapeW")) (EVar "def")))))
+(DTypeSig false "lgArity" (TyFun (TyCon "LgMember") (TyCon "Int")))
+(DFunDef false "lgArity" ((PVar "m")) (EApp (EVar "clauseArityOf") (EApp (EVar "lgClauses") (EFieldAccess (EVar "m") "bind"))))
+(DTypeSig false "lgClauses" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "CClause"))))
+(DFunDef false "lgClauses" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EVar "clauses"))
 (DTypeSig false "zipIdx" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
 (DFunDef false "zipIdx" ((PList) PWild) (EListLit))
 (DFunDef false "zipIdx" ((PCons (PVar "x") (PVar "xs")) (PVar "i")) (EBinOp "::" (ETuple (EVar "x") (EVar "i")) (EApp (EApp (EVar "zipIdx") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))
-(DTypeSig false "lgBindName" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "lgBindName" ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "freeVarsOfBind" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "freeVarsOfBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "freeVarsClauses") (EVar "omEmpty")) (EVar "clauses")))
+(DFunDef false "freeVarsOfBind" ((PVar "b")) (EApp (EApp (EVar "freeVarsClauses") (EVar "omEmpty")) (EApp (EVar "lgClauses") (EVar "b"))))
 (DTypeSig false "emitCtorConstruct" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "emitCtorConstruct" ((PVar "prog") (PVar "env") (PVar "d") (PVar "ctor") (PVar "args")) (EBlock (DoLet false false (PVar "arity") (EApp (EApp (EVar "ctorArity") (EVar "prog")) (EVar "ctor"))) (DoExpr (EIf (EBinOp "==" (EVar "arity") (ELit (LInt 0))) (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EApp (EVar "ctorOrdinal") (EVar "prog")) (EVar "ctor")))) (ELit (LString "ref.i31"))) (EBlock (DoLet false false (PVar "tagField") (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EApp (EVar "ctorOrdinal") (EVar "prog")) (EVar "ctor")))))) (DoLet false false (PVar "argInstrs") (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "a")))) (EVar "args"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "tagField") (EVar "argInstrs")) (EListLit (EBinOp "++" (ELit (LString "struct.new $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "ctor"))))))))))))
 (DTypeSig false "emitTupleRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))))
@@ -12592,15 +12482,13 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitDecisionRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "emitDecisionRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "scrut") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "scrut"))) (DoLet false false (PVar "scrutL") (EApp (EVar "scratchLocal") (EVar "d"))) (DoLet false false (PVar "decLabel") (EApp (EApp (EVar "labelName") (EVar "WN.WDecision")) (EVar "d"))) (DoLet false false (PVar "occ0") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "scrutL")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "st") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "scrutL")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "block ")) (EVar "decLabel")) (ELit (LString " (result (ref eq))"))))) (EApp (EVar "indent") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeShared") (EVar "prog")) (EVar "env")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (EVar "decLabel")) (EVar "occ0")) (EVar "arms")) (EVar "tree")))) (EListLit (ELit (LString "end")))))))
 (DTypeSig false "emitTreeShared" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "emitTreeShared" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "occ0") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "orArms") (EBinOp "++" (ELit (LString "$or")) (EApp (EVar "intToString") (EVar "d")))) (EVar "arms"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "progT")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "shared")) (EVar "treeCode") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "inner") (PVar "a")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "orBlockRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "a")) (EVar "inner")))) (EBinOp "++" (EVar "treeCode") (EListLit (EBinOp "++" (ELit (LString "br ")) (EVar "decLabel"))))) (EVar "shared"))))))
-(DTypeSig false "orBlockRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "OrArm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "orBlockRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "a") (PVar "inner")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "orBlockOpen") (EVar "a")) (EApp (EVar "indent") (EVar "inner"))) (EApp (EVar "orBlockClose") (EVar "a"))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "d")) (EFieldAccess (EVar "a") "oaBody"))) (EListLit (EBinOp "++" (ELit (LString "br ")) (EVar "decLabel")))))
+(DFunDef false "emitTreeShared" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "occ0") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EApp (EVar "orArms") (EBinOp "++" (ELit (LString "$or")) (EApp (EVar "intToString") (EVar "d")))) (EVar "arms")) (EVar "tree"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "progT")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "withOrBodies") (EListLit (EBinOp "++" (ELit (LString "br ")) (EVar "decLabel")))) (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "d")) (EFieldAccess (EVar "a") "oaBody")))) (EVar "treeCode")) (EVar "shared")))))
+(DTypeSig false "withOrBodies" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "OrArm") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "OrArm")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "withOrBodies" (PWild PWild (PVar "tree") (PList)) (EVar "tree"))
+(DFunDef false "withOrBodies" ((PVar "leave") (PVar "bodyOf") (PVar "tree") (PVar "shared")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "orBlockOpen")) (EApp (EVar "reverseL") (EVar "shared"))) (EApp (EVar "indent") (EBinOp "++" (EVar "tree") (EVar "leave")))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EApp (EVar "orBlockClose") (EVar "a")) (EApp (EVar "bodyOf") (EVar "a"))) (EVar "leave")))) (EVar "shared"))))
 (DData Private "OrArm" () ((variant "OrArm" (ConNamed (field "oaIndex" (TyCon "Int")) (field "oaLabel" (TyCon "String")) (field "oaVars" (TyApp (TyCon "List") (TyCon "String"))) (field "oaPat" (TyCon "Pat")) (field "oaGuards" (TyApp (TyCon "List") (TyCon "CGuard"))) (field "oaBody" (TyCon "CExpr"))))) ())
-(DTypeSig false "orArms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "OrArm")))))
-(DFunDef false "orArms" ((PVar "prefix") (PVar "arms")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EApp (EVar "fold") (EVar "orOwnerStep")) (EVar "omEmpty")) (EVar "arms"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EListLit) (EApp (EApp (EApp (EApp (EVar "orArmsFrom") (EVar "prefix")) (EVar "owners")) (ELit (LInt 0))) (EVar "arms"))))))
-(DTypeSig false "orOwnerStep" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "orOwnerStep" ((PVar "seen") (PCon "CArmAlt" PWild PWild (PVar "owner"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "owner"))) (ELit LUnit)) (EVar "seen")))
-(DFunDef false "orOwnerStep" ((PVar "seen") PWild) (EVar "seen"))
+(DTypeSig false "orArms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "OrArm"))))))
+(DFunDef false "orArms" ((PVar "prefix") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EVar "sharedArms") (EVar "arms")) (EVar "tree"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EListLit) (EApp (EApp (EApp (EApp (EVar "orArmsFrom") (EVar "prefix")) (EVar "owners")) (ELit (LInt 0))) (EVar "arms"))))))
 (DTypeSig false "orArmsFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "OrArm")))))))
 (DFunDef false "orArmsFrom" ((PVar "prefix") (PVar "owners") (PVar "i0") (PVar "arms")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EVar "owners")) (EBlock (DoLet false false (PVar "a") (ERecordCreate "OrArm" ((fa "oaIndex" (EVar "i")) (fa "oaLabel" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (fa "oaVars" (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EVar "flatMap") (EVar "guardBinders")) (EVar "guards")))) (fa "oaPat" (EVar "pat")) (fa "oaGuards" (EVar "guards")) (fa "oaBody" (EVar "body"))))) (DoExpr (EBinOp "::" (EVar "a") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "arms"))))
 (DTypeSig false "orBlockOpen" (TyFun (TyCon "OrArm") (TyApp (TyCon "List") (TyCon "String"))))
@@ -12642,11 +12530,16 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "discrimReadOf" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "discrimReadOf" ((PVar "prog") (PVar "svRead") (PVar "ty")) (EIf (EBinOp "==" (EVar "ty") (ELit (LString "Bool"))) (EBinOp "++" (EVar "svRead") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "svRead") (EListLit (ELit (LString "ref.test (ref i31)")) (ELit (LString "if (result i32)")))) (EApp (EVar "indent") (EBinOp "++" (EVar "svRead") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")))))) (EListLit (ELit (LString "else")))) (EApp (EVar "indent") (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "typeRootName") (EVar "ty")))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "typeRootName") (EVar "ty")))) (ELit (LString " 0"))))))) (EListLit (ELit (LString "end"))))))
 (DTypeSig false "emitBrTableTower" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "emitBrTableTower" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EVar "map") (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitch")) (EVar "sd"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))) (DoLet false false (PVar "tableInstr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "br_table ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "labels")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelName") (EVar "WN.WSwitch")) (EVar "sd")))) (ELit (LString "")))) (DoLet false false (PVar "opens") (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EApp (EApp (EVar "labelName") (EVar "WN.WSwitch")) (EVar "sd")))) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (ELit (LString "block ")) (EApp (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitch")) (EVar "sd")) (EVar "k"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd"))))) (DoLet false false (PVar "pick") (EBinOp "++" (EApp (EApp (EApp (EVar "discrimReadOf") (EVar "prog")) (EVar "svRead")) (EVar "ty")) (EListLit (EVar "tableInstr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "opens") (EVar "pick")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "towerBodies") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "svRead")) (EVar "rest")) (EVar "arms")) (EVar "branches")) (EVar "dft")) (EVar "ty")) (EVar "sd")) (EBinOp "-" (EVar "nOrd") (ELit (LInt 1))))))))
-(DTypeSig false "towerBodies" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "towerBodies" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "sr") (PVar "rest") (PVar "arms") (PVar "brs") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitOrdinalSlot") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "sr")) (EVar "rest")) (EVar "arms")) (EVar "brs")) (EVar "ty")) (EVar "sd")) (EVar "k"))) (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "k0"))))
-(DTypeSig false "emitOrdinalSlot" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))))))))
-(DFunDef false "emitOrdinalSlot" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "_ty") (PVar "sd") (PVar "k")) (EMatch (EApp (EApp (EVar "branchForOrdinal") (EVar "branches")) (EVar "k")) (arm (PCon "Some" (PCon "CTBranch" (PVar "h") (PVar "sub"))) () (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EVar "headCtorStructName") (EVar "prog")) (EVar "h"))) (DoLet false false (PVar "a") (EApp (EVar "snd") (EApp (EApp (EVar "conHeadInfoUnsafe") (EVar "prog")) (EVar "h")))) (DoLet false false (PVar "fieldOccs") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString ""))))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EBinOp "++" (EVar "fieldOccs") (EVar "rest"))) (EVar "arms")) (EVar "sub"))))) (arm (PCon "None") () (EListLit (EBinOp "++" (ELit (LString "br ")) (EApp (EApp (EVar "labelName") (EVar "WN.WSwitch")) (EVar "sd")))))))
+(DFunDef false "emitBrTableTower" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EVar "conSwitchSlots") (EVar "branches")) (EVar "nOrd"))) (DoLet false true (PVar "slotBody") (ELam ((PTuple PWild (PCon "CTBranch" (PVar "h") (PVar "sub")))) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EApp (EVar "switchFieldOccs") (EVar "prog")) (EVar "svRead")) (EVar "h"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EBinOp "++" (EVar "fields") (EVar "rest"))) (EVar "arms")) (EVar "sub")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "conSwitchOpen") (EVar "prog")) (EVar "WN.WSwitch")) (EVar "svRead")) (EVar "ty")) (EVar "sd")) (EVar "nOrd")) (EVar "slots")) (arm (PCon "None") () (EApp (EApp (EVar "flatMap") (EVar "slotBody")) (EVar "slots"))) (arm (PCon "Some" (PVar "open")) () (EBinOp "++" (EBinOp "++" (EVar "open") (EApp (EVar "conSwitchBodies") (EApp (EApp (EVar "map") (EVar "slotBody")) (EVar "slots")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))))))))
+(DTypeSig false "conSwitchSlots" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "CTBranch"))))))
+(DFunDef false "conSwitchSlots" ((PVar "branches") (PVar "nOrd")) (EApp (EVar "reverseL") (EApp (EApp (EVar "filterMap") (ELam ((PVar "k")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EVar "k") (EVar "b")))) (EApp (EApp (EVar "branchForOrdinal") (EVar "branches")) (EVar "k"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))))
+(DTypeSig false "conSwitchOpen" (TyFun (TyCon "Prog") (TyFun (TyCon "WN.WasmGeneratedFamily") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "CTBranch"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
+(DFunDef false "conSwitchOpen" ((PVar "prog") (PVar "family") (PVar "svRead") (PVar "ty") (PVar "sd") (PVar "nOrd") (PVar "slots")) (EBlock (DoLet false false (PVar "dftLabel") (EApp (EApp (EVar "labelName") (EVar "family")) (EVar "sd"))) (DoLet false false (PVar "discriminant") (EApp (EApp (EApp (EVar "discrimReadOf") (EVar "prog")) (EVar "svRead")) (EVar "ty"))) (DoExpr (EMatch (EVar "slots") (arm (PList PWild) ((GBool (EBinOp "==" (EVar "nOrd") (ELit (LInt 1))))) (EVar "None")) (arm (PList (PTuple (PVar "k") PWild)) () (EBlock (DoLet false false (PVar "differs") (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "k"))) (ELit (LString "i32.ne"))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EVar "dftLabel"))) (EVar "discriminant")) (EVar "differs")) (EListLit (EBinOp "++" (ELit (LString "br_if ")) (EVar "dftLabel")))))))) (arm PWild () (EBlock (DoLet false false (PVar "label") (ELam ((PTuple (PVar "k") PWild)) (EApp (EApp (EApp (EVar "labelBranch") (EVar "family")) (EVar "sd")) (EVar "k")))) (DoLet false false (PVar "bySlot") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "slot")) (ETuple (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "slot"))) (EApp (EVar "label") (EVar "slot"))))) (EVar "slots"))) (EVar "omEmpty"))) (DoLet false false (PVar "targets") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "optionOr") (EVar "dftLabel")) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "k"))) (EVar "bySlot"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EVar "dftLabel"))) (EApp (EApp (EVar "map") (ELam ((PVar "slot")) (EBinOp "++" (ELit (LString "block ")) (EApp (EVar "label") (EVar "slot"))))) (EApp (EVar "reverseL") (EVar "slots")))) (EVar "discriminant")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "br_table ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "targets")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "dftLabel"))) (ELit (LString "")))))))))))))
+(DTypeSig false "conSwitchBodies" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "conSwitchBodies" ((PList (PVar "body"))) (EBinOp "++" (EVar "body") (EListLit (ELit (LString "end")))))
+(DFunDef false "conSwitchBodies" ((PVar "bodies")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "$sec$s")) (EBinOp "::" (ELit (LString "end")) (EVar "$sec$s")))) (EVar "bodies")) (EListLit (ELit (LString "end")))))
+(DTypeSig false "switchFieldOccs" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CHead") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "switchFieldOccs" ((PVar "prog") (PVar "svRead") (PVar "h")) (EBlock (DoLet false false (PVar "field") (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "struct") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EApp (EVar "headCtorStructName") (EVar "prog")) (EVar "h")))) (DoExpr (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EVar "$core.display") (EVar "struct"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EVar "struct"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString ""))))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "field")) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "snd") (EApp (EApp (EVar "conHeadInfoUnsafe") (EVar "prog")) (EVar "h"))))))))
 (DTypeSig false "emitLitSwitchRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))
 (DFunDef false "emitLitSwitchRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "dl") (PVar "root") (PVar "foc") (PVar "rest") (PVar "arms") (PVar "xs0") (PVar "dft") (PVar "idt0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "idt")) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft")))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LInt" (PVar "k"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (EApp (EVar "unboxIntW") (EVar "prog")) (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "k"))) (ELit (LString "i64.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LChar" (PVar "c"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LString" (PVar "s"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EVar "emitLitRef") (EVar "prog")) (EApp (EVar "LString") (EVar "s")))) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_compare"))) (ELit (LInt 2))) (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (ELit (LString "i32.const 1")) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LFloat" (PVar "f"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EApp (EVar "floatLitOperands") (EVar "f"))) (EListLit (ELit (LString "f64.eq")) (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause (PWild PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "ref-mode: unexpected literal switch head")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "idt0"))))
 (DTypeSig false "bindPatRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env")))))))
@@ -12677,8 +12570,6 @@ hasFamilyW prog symbol tag =
 (DFunDef false "collectFnNames" ((PVar "groups")) (EApp (EApp (EVar "map") (EVar "bindName")) (EApp (EApp (EVar "filterList") (EVar "isFnBind")) (EVar "groups"))))
 (DTypeSig false "collectValNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectValNames" ((PVar "groups")) (EApp (EApp (EVar "map") (EVar "bindName")) (EApp (EApp (EVar "filterList") (EVar "isValBind")) (EVar "groups"))))
-(DTypeSig false "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "bindName" ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "findMain" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "Option") (TyCon "CExpr")))))
 (DFunDef false "findMain" (PWild (PList)) (EVar "None"))
 (DFunDef false "findMain" (PWild (PCons (PCon "CBind" (PLit (LString "main")) (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) PWild)) (EApp (EVar "Some") (EVar "body")))
@@ -12710,7 +12601,7 @@ hasFamilyW prog symbol tag =
 (DFunDef false "collectExprLocals" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "collectStmtLocals")) (EVar "stmts")))
 (DFunDef false "collectExprLocals" ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "++" (EApp (EVar "collectExprLocals") (EVar "scrut")) (EApp (EApp (EVar "flatMap") (EVar "collectArmLocals")) (EVar "arms"))))
 (DFunDef false "collectExprLocals" ((PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectExprLocals") (EVar "scrut")) (EApp (EApp (EVar "flatMap") (EVar "collectArmLocals")) (EVar "arms"))))
-(DFunDef false "collectExprLocals" ((PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "lgBindName")) (EVar "binds")) (EApp (EApp (EVar "flatMap") (EVar "collectLgValLocals")) (EVar "binds"))) (EApp (EVar "collectExprLocals") (EVar "body"))))
+(DFunDef false "collectExprLocals" ((PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds")) (EApp (EApp (EVar "flatMap") (EVar "collectLgValLocals")) (EVar "binds"))) (EApp (EVar "collectExprLocals") (EVar "body"))))
 (DFunDef false "collectExprLocals" ((PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PCon "RProj" (PVar "r") (PVar "path")) PWild PWild))) (EListLit (EApp (EApp (EVar "projLocalName") (EVar "r")) (EVar "path"))))
 (DFunDef false "collectExprLocals" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "collectExprLocals") (EVar "e")))
 (DFunDef false "collectExprLocals" ((POr (PCon "CMethod" PWild PWild) (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CLam" PWild PWild) (PCon "CDict" PWild PWild))) (EListLit))
@@ -12895,11 +12786,15 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "allDigitsGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "allDigitsGo" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "True") (EIf (EApp (EVar "isDigitCh") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (EApp (EApp (EVar "allDigitsGo") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "False"))))
 (DTypeSig false "indent" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "indent" ((PVar "lines")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "    ")) (EVar "$sec$s")))) (EVar "lines")))
+(DFunDef false "indent" ((PVar "lines")) (EApp (EApp (EVar "map") (EApp (EVar "padLine") (ELit (LString "    ")))) (EVar "lines")))
+(DTypeSig false "padLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "padLine" ((PVar "pad") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "widestPad")) (EVar "line")) (EVar "line") (EBinOp "++" (EVar "pad") (EVar "line"))))
+(DTypeSig false "indentCap" (TyCon "Int"))
+(DFunDef false "indentCap" () (ELit (LInt 16)))
+(DTypeSig false "widestPad" (TyCon "String"))
+(DFunDef false "widestPad" () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EVar "indentCap")) (ELit (LString "    ")))))
 (DTypeSig false "indentBy" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "indentBy" ((PVar "d") (PVar "lines")) (EBlock (DoLet false false (PVar "pad") (EApp (EVar "indentPad") (EVar "d"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "pad") (EVar "$sec$s")))) (EVar "lines")))))
-(DTypeSig false "indentPad" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "indentPad" ((PVar "d")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EVar "d")) (ELit (LString "    ")))))
+(DFunDef false "indentBy" ((PVar "d") (PVar "lines")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EApp (EApp (EVar "minI") (EVar "d")) (EVar "indentCap"))) (ELit (LString "    "))))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "padLine") (EVar "pad"))) (EVar "lines")))))
 (DTypeSig false "userFnW" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "userFnW" ((PVar "name")) (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WUserFunction") (EVar "name"))))
 (DTypeSig false "userGlobalW" (TyFun (TyCon "String") (TyCon "String")))
@@ -12921,7 +12816,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "guardDecl" (TyCon "String"))
 (DFunDef false "guardDecl" () (EApp (EVar "syntheticDecl") (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WSyntheticLocal") (EVar "WN.WGuard")) (ELit (LInt 0))))))
 (DTypeSig false "notIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "notIn" ((PVar "xs") (PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "x")) (EVar "xs"))))
+(DFunDef false "notIn" ((PVar "xs")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromNames") (EVar "xs")) (EVar "omEmpty"))) (DoExpr (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "names")))))))
 (DTypeSig false "dedupKeep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "dedupKeep" ((PVar "xs")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "dedupGo") (EVar "xs")) (EVar "omEmpty")) (EListLit))))
 (DTypeSig false "dedupGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -12991,7 +12886,10 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("backend" "wasm_demand") ((mem "JsImport" true) (mem "WasmDemand" true))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindName" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "let_group") ((mem "isValue" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "sharedArms" false))))
+(DUse false (UseGroup ("backend" "wasm_let_groups") ((mem "LgCapture" true) (mem "LgCycle" true) (mem "LgMember" true) (mem "planLgCycles" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "requirementFacts" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
@@ -13000,7 +12898,7 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "isRuntimeBoundHead" false) (mem "runtimeBoundKind" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "entryTag" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "intNumKey" false) (mem "intNumTestName" false) (mem "siteSentinelName" false) (mem "ifaceWordOfKey" false))))
-(DUse false (UseGroup ("list") ((mem "range" false) (mem "replicate" false) (mem "get" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "range" false) (mem "replicate" false) (mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "values" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
@@ -14220,9 +14118,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitBlockTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "emitBlockTail" ((PVar "prog") (PVar "env0") (PVar "arity") (PVar "ss0")) (ELetGroup ((lgb "go" (clause ((PVar "env") (PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "ex"))) (clause ((PVar "env") (PCons (PCon "CSExpr" (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "ex")) (EListLit (ELit (LString "drop")))) (EApp (EApp (EVar "go") (EVar "env")) (EVar "rest")))) (clause ((PVar "env") (PCons (PCon "CSLet" (PVar "recF") (PVar "pat") (PVar "ex")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "prefix") (PVar "env2")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitBlockBindingW") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "recF")) (EVar "pat")) (EVar "ex"))) (DoExpr (EBinOp "++" (EVar "prefix") (EApp (EApp (EVar "go") (EVar "env2")) (EVar "rest")))))) (clause ((PVar "env") (PCons (PCon "CSAssign" (PVar "x") (PVar "ex")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "ex")) (EListLit (EBinOp "++" (ELit (LString "local.set ")) (EApp (EApp (EApp (EVar "localTargetW") (EVar "prog")) (EVar "env")) (EVar "x"))))) (EApp (EApp (EVar "go") (EVar "env")) (EVar "rest")))) (clause ((PVar "env") (PList)) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EApp (EVar "CLit") (EVar "LUnit")))))) (EApp (EApp (EVar "go") (EVar "env0")) (EVar "ss0"))))
 (DTypeSig false "emitDecisionTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitDecisionTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "scrut") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "scrut"))) (DoLet false false (PVar "scrutL") (EApp (EVar "scratchLocal") (ELit (LInt 0)))) (DoLet false false (PVar "occ0") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "scrutL")))) (DoLet false false (PVar "shared") (EApp (EApp (EVar "orArms") (ELit (LString "$ort"))) (EVar "arms"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "progT")) (EVar "env")) (EVar "arity")) (ELit (LInt 1))) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "st") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "scrutL")))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "inner") (PVar "a")) (EApp (EApp (EApp (EApp (EApp (EVar "orBlockTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "a")) (EVar "inner")))) (EVar "treeCode")) (EVar "shared"))))))
-(DTypeSig false "orBlockTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "OrArm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "orBlockTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "a") (PVar "inner")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "orBlockOpen") (EVar "a")) (EApp (EVar "indent") (EBinOp "++" (EVar "inner") (EListLit (ELit (LString "unreachable")))))) (EApp (EVar "orBlockClose") (EVar "a"))) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "arity")) (EFieldAccess (EVar "a") "oaBody"))))
+(DFunDef false "emitDecisionTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "scrut") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (ELit (LInt 0))) (EVar "scrut"))) (DoLet false false (PVar "scrutL") (EApp (EVar "scratchLocal") (ELit (LInt 0)))) (DoLet false false (PVar "occ0") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "scrutL")))) (DoLet false false (PVar "shared") (EApp (EApp (EApp (EVar "orArms") (ELit (LString "$ort"))) (EVar "arms")) (EVar "tree"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "progT")) (EVar "env")) (EVar "arity")) (ELit (LInt 1))) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "st") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "scrutL")))) (EApp (EApp (EApp (EApp (EVar "withOrBodies") (EListLit (ELit (LString "unreachable")))) (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "emitRefTail") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "arity")) (EFieldAccess (EVar "a") "oaBody")))) (EVar "treeCode")) (EVar "shared"))))))
 (DTypeSig false "emitTreeTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))))
 (DFunDef false "emitTreeTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "occs0") (PVar "arms") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PVar "_occs") (PCon "CTFail" (PVar "fs"))) (EApp (EApp (EVar "wasmFailTrap") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "fs"))) (clause ((PVar "_occs") (PCon "CTLeaf" (PVar "i"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitLeafTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "root")) (EVar "arms")) (EVar "i"))) (clause ((PVar "occs") (PCon "CTGuard" (PVar "i") (PVar "fail"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitGuardArmTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "occs")) (EVar "arms")) (EVar "i")) (EVar "fail"))) (clause ((PVar "occs") (PCon "CTDrop" (PVar "sub"))) (EApp (EApp (EVar "go") (EApp (EVar "tailList") (EVar "occs"))) (EMethodRef "sub"))) (clause ((PVar "occs") (PCon "CTSwitch" (PVar "branches") (PVar "dft"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitSwitchTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "occs")) (EVar "arms")) (EVar "branches")) (EVar "dft"))))) (EApp (EApp (EVar "go") (EVar "occs0")) (EVar "x0"))))
 (DTypeSig false "emitLeafTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
@@ -14241,11 +14137,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitConSwitchTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))))))
 (DFunDef false "emitConSwitchTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "foc") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft")) (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EVar "switchTypeName") (EVar "prog")) (EVar "branches"))) (DoLet false false (PVar "nOrd") (EApp (EApp (EVar "typeCtorCount") (EVar "prog")) (EVar "ty"))) (DoLet false false (PVar "sv") (EApp (EVar "scratchLocal") (EVar "d"))) (DoLet false false (PVar "svRead") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "sv")))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "sv")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitBrTableTowerTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (EVar "root")) (EVar "svRead")) (EVar "rest")) (EVar "arms")) (EApp (EApp (EVar "branchOrdMapW") (EVar "prog")) (EVar "branches"))) (EVar "dft")) (EVar "ty")) (EVar "d")) (EVar "nOrd"))))))
 (DTypeSig false "emitBrTableTowerTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "emitBrTableTowerTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitchTail")) (EVar "sd"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))) (DoLet false false (PVar "dftLabel") (EApp (EApp (EVar "labelName") (EVar "WN.WSwitchTail")) (EVar "sd"))) (DoLet false false (PVar "tableInstr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "br_table ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "labels")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "dftLabel"))) (ELit (LString "")))) (DoLet false false (PVar "opens") (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EVar "dftLabel"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (ELit (LString "block ")) (EApp (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitchTail")) (EVar "sd")) (EVar "k"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd"))))) (DoLet false false (PVar "pick") (EBinOp "++" (EApp (EApp (EApp (EVar "discrimReadOf") (EVar "prog")) (EVar "svRead")) (EVar "ty")) (EListLit (EVar "tableInstr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "opens") (EVar "pick")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "towerBodiesTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "svRead")) (EVar "rest")) (EVar "arms")) (EVar "branches")) (EVar "dft")) (EVar "ty")) (EVar "sd")) (EBinOp "-" (EVar "nOrd") (ELit (LInt 1))))))))
-(DTypeSig false "towerBodiesTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "towerBodiesTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "sr") (PVar "rest") (PVar "arms") (PVar "brs") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitOrdinalSlotTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "sr")) (EVar "rest")) (EVar "arms")) (EVar "brs")) (EVar "ty")) (EVar "sd")) (EVar "k"))) (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "k0"))))
-(DTypeSig false "emitOrdinalSlotTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))))))))
-(DFunDef false "emitOrdinalSlotTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "_ty") (PVar "sd") (PVar "k")) (EMatch (EApp (EApp (EVar "branchForOrdinal") (EVar "branches")) (EVar "k")) (arm (PCon "Some" (PCon "CTBranch" (PVar "h") (PVar "sub"))) () (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EVar "headCtorStructName") (EVar "prog")) (EVar "h"))) (DoLet false false (PVar "a") (EApp (EVar "snd") (EApp (EApp (EVar "conHeadInfoUnsafe") (EVar "prog")) (EVar "h")))) (DoLet false false (PVar "fieldOccs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString ""))))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EBinOp "++" (EVar "fieldOccs") (EVar "rest"))) (EVar "arms")) (EMethodRef "sub"))))) (arm (PCon "None") () (EListLit (EBinOp "++" (ELit (LString "br ")) (EApp (EApp (EVar "labelName") (EVar "WN.WSwitchTail")) (EVar "sd")))))))
+(DFunDef false "emitBrTableTowerTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EVar "conSwitchSlots") (EVar "branches")) (EVar "nOrd"))) (DoLet false true (PVar "slotBody") (ELam ((PTuple PWild (PCon "CTBranch" (PVar "h") (PVar "sub")))) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EApp (EVar "switchFieldOccs") (EVar "prog")) (EVar "svRead")) (EVar "h"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EBinOp "++" (EVar "fields") (EVar "rest"))) (EVar "arms")) (EMethodRef "sub")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "conSwitchOpen") (EVar "prog")) (EVar "WN.WSwitchTail")) (EVar "svRead")) (EVar "ty")) (EVar "sd")) (EVar "nOrd")) (EVar "slots")) (arm (PCon "None") () (EApp (EApp (EDictApp "flatMap") (EVar "slotBody")) (EVar "slots"))) (arm (PCon "Some" (PVar "open")) () (EBinOp "++" (EBinOp "++" (EVar "open") (EApp (EVar "conSwitchBodies") (EApp (EApp (EMethodRef "map") (EVar "slotBody")) (EVar "slots")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))))))))
 (DTypeSig false "emitLitSwitchTail" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))
 (DFunDef false "emitLitSwitchTail" ((PVar "prog") (PVar "env") (PVar "arity") (PVar "d") (PVar "root") (PVar "foc") (PVar "rest") (PVar "arms") (PVar "xs0") (PVar "dft") (PVar "idt0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "idt")) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft")))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LInt" (PVar "k"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (EApp (EVar "unboxIntW") (EVar "prog")) (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "k"))) (ELit (LString "i64.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LChar" (PVar "c"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LString" (PVar "s"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EVar "emitLitRef") (EVar "prog")) (EApp (EVar "LString") (EVar "s")))) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_compare"))) (ELit (LInt 2))) (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (ELit (LString "i32.const 1")) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LFloat" (PVar "f"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EApp (EVar "floatLitOperands") (EVar "f"))) (EListLit (ELit (LString "f64.eq")) (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeTail") (EVar "prog")) (EVar "env")) (EVar "arity")) (EVar "d")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause (PWild PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "ref-mode: unexpected literal tail switch head")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "idt0"))))
 (DTypeSig false "floatLitOperands" (TyFun (TyCon "Float") (TyApp (TyCon "List") (TyCon "String"))))
@@ -14262,35 +14154,34 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "argLoadPosition" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "argLoadPosition" ((PVar "i")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "array.get $argarr")) (ELit (LString "ref.as_non_null")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))))
 (DTypeSig false "emitSelfRecLocalBind" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitSelfRecLocalBind" ((PVar "prog") (PVar "env") (PVar "x") (PVar "bid") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoLet false false (PVar "bind") (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "x")) (EListLit (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body")))) (EVar "noDeclLoc")) (EVar "bid"))) (DoLet false false (PVar "groupCaps") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "envHas") (EVar "c")) (EVar "env")))) (EApp (EVar "dedupKeep") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EListLit (EVar "x")))) (EApp (EVar "freeVarsOfBind") (EVar "bind")))))) (DoLet false false (PVar "groupEnv") (EApp (EApp (EApp (EVar "envBind") (EVar "x")) (EVar "bid")) (EApp (EApp (EVar "envRestrict") (EVar "groupCaps")) (EVar "env")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitLgLifted") (EVar "prog")) (EVar "gid")) (EListLit (EVar "x"))) (EVar "groupCaps")) (EVar "groupEnv")) (EListLit (EVar "bind"))) (EVar "bind"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "useSiteRebuilds") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EListLit (EVar "bind"))))))
+(DFunDef false "emitSelfRecLocalBind" ((PVar "prog") (PVar "env") (PVar "x") (PVar "bid") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "bindLgFunctions") (EVar "prog")) (EVar "env")) (EVar "gid")) (EListLit (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "x")) (EListLit (EApp (EApp (EVar "CClause") (EVar "pats")) (EVar "body")))) (EVar "noDeclLoc")) (EVar "bid")))))))
 (DTypeSig false "emitLetGroupWith" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitLetGroupWith" ((PVar "prog") (PVar "env") (PVar "d") (PVar "emitBody") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoLet false false (PVar "valBinds") (EApp (EApp (EVar "filterList") (EVar "isLgValBind")) (EVar "binds"))) (DoLet false false (PVar "fnBinds") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EVar "isLgValBind") (EVar "b"))))) (EVar "binds"))) (DoLet false false (PVar "valNames") (EApp (EApp (EMethodRef "map") (EVar "lgBindName")) (EVar "valBinds"))) (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "lgBindName")) (EVar "fnBinds"))) (DoLet false false (PVar "allParams") (EApp (EApp (EDictApp "flatMap") (EVar "lgBindParams")) (EVar "fnBinds"))) (DoLet false false (PVar "valFree") (EApp (EVar "dedupKeep") (EApp (EApp (EDictApp "flatMap") (EVar "freeVarsOfBind")) (EVar "valBinds")))) (DoExpr (EIf (EApp (EApp (EVar "anyOfList") (EVar "names")) (EVar "valFree")) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"))) (EBlock (DoLet false false (PVar "freeCaps") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "envHas") (EVar "c")) (EVar "env")))) (EApp (EVar "dedupKeep") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EBinOp "++" (EBinOp "++" (EVar "names") (EVar "valNames")) (EVar "allParams")))) (EApp (EApp (EDictApp "flatMap") (EVar "freeVarsOfBind")) (EVar "binds")))))) (DoLet false false (PVar "groupCaps") (EBinOp "++" (EVar "freeCaps") (EVar "valNames"))) (DoLet false false (PVar "groupEnv") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EApp (EApp (EVar "envRestrict") (EVar "freeCaps")) (EVar "env")))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitLgLifted") (EVar "prog")) (EVar "gid")) (EVar "names")) (EVar "groupCaps")) (EVar "groupEnv")) (EVar "fnBinds")) (EVar "b")))) (EVar "fnBinds"))) (DoLet false false (PVar "valInit") (EApp (EApp (EApp (EApp (EVar "emitLgValBinds") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "valBinds"))) (DoLet false false (PVar "rebuilds") (EApp (EApp (EApp (EApp (EVar "useSiteRebuilds") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "fnBinds"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "valInit") (EVar "rebuilds")) (EApp (EApp (EVar "emitBody") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EVar "env"))) (EVar "body")))))))))
-(DTypeSig false "useSiteRebuilds" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "useSiteRebuilds" ((PVar "prog") (PVar "gid") (PVar "groupCaps") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "b") (PVar "rest"))) (EBlock (DoLet false false (PVar "laterNames") (EApp (EApp (EMethodRef "map") (EVar "lgBindName")) (EVar "rest"))) (DoLet false false (PVar "hoistable") (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "groupCaps")) (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyOfList") (EVar "laterNames")) (EApp (EVar "freeVarsOfBind") (EVar "b")))))) (DoLet false false (PVar "here") (EIf (EVar "hoistable") (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EVar "b")) (EApp (EApp (EApp (EApp (EVar "rebuildLgClosure") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "b")))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "liftedMemberRebuilds" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "liftedMemberRebuilds" ((PVar "prog") (PVar "gid") (PVar "groupCaps") (PVar "binds")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "groupCaps")) (ELit (LInt 0))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EVar "b")))) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EVar "rebuildLgClosure") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "b")))) (EVar "binds"))))
-(DTypeSig false "constLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "constLgClosure" ((PVar "prog") (PVar "gid") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EBinOp "++" (EApp (EApp (EApp (EVar "wConstClos") (EVar "prog")) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid"))))) (EApp (EVar "clauseArityOf") (EVar "clauses"))) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))
-(DTypeSig false "isLgValBind" (TyFun (TyCon "CBind") (TyCon "Bool")))
-(DFunDef false "isLgValBind" ((PCon "CBind" PWild (PList (PCon "CClause" (PList) PWild)) PWild PWild)) (EVar "True"))
-(DFunDef false "isLgValBind" (PWild) (EVar "False"))
+(DFunDef false "emitLetGroupWith" ((PVar "prog") (PVar "env") (PVar "d") (PVar "emitBody") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "gid") (EApp (EVar "freshLamId") (EApp (EVar "progEmit") (EVar "prog")))) (DoLet false false (PTuple (PVar "valBinds") (PVar "fnBinds")) (EApp (EApp (EVar "partition") (EVar "isValue")) (EVar "binds"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "fnBinds"))) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "names")))) (EApp (EApp (EDictApp "flatMap") (EVar "freeVarsOfBind")) (EVar "valBinds"))) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"))) (EBlock (DoLet false false (PVar "valInit") (EApp (EApp (EApp (EApp (EVar "emitLgValBinds") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "valBinds"))) (DoLet false false (PVar "fnInit") (EApp (EApp (EApp (EApp (EVar "bindLgFunctions") (EVar "prog")) (EApp (EApp (EVar "envBindGroups") (EVar "valBinds")) (EVar "env"))) (EVar "gid")) (EVar "fnBinds"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "valInit") (EVar "fnInit")) (EApp (EApp (EVar "emitBody") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EVar "env"))) (EVar "body")))))))))
+(DTypeSig false "bindLgFunctions" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "bindLgFunctions" ((PVar "prog") (PVar "env") (PVar "gid") (PVar "binds")) (EBlock (DoLet false false (PVar "cycles") (EApp (EApp (EVar "planLgCycles") (ELam ((PVar "x")) (EApp (EApp (EVar "envHas") (EVar "x")) (EVar "env")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EVar "b") (EApp (EVar "dedupKeep") (EApp (EVar "freeVarsOfBind") (EVar "b")))))) (EVar "binds")))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "envBindGroups") (EVar "binds")) (EVar "env"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "cycle")) (EApp (EApp (EVar "forEachU") (EApp (EApp (EApp (EVar "emitLgLifted") (EVar "prog")) (EVar "gid")) (EVar "bound"))) (EFieldAccess (EVar "cycle") "members")))) (EVar "cycles"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "installLgCycle") (EVar "prog")) (EVar "gid"))) (EVar "cycles")))))
+(DTypeSig false "installLgCycle" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "LgCycle") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "installLgCycle" ((PVar "prog") (PVar "gid") (PVar "cycle")) (EIf (EFieldAccess (EVar "cycle") "constant") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EApp (EVar "bindName") (EFieldAccess (EVar "m") "bind"))) (EApp (EVar "lgArity") (EVar "m"))))) (EFieldAccess (EVar "cycle") "members")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "buildLgClosure") (EVar "prog")) (EVar "gid"))) (EFieldAccess (EVar "cycle") "members")) (EApp (EApp (EDictApp "flatMap") (EVar "fillLgSlots")) (EFieldAccess (EVar "cycle") "members")))))
+(DTypeSig false "constLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "constLgClosure" ((PVar "prog") (PVar "gid") (PVar "name") (PVar "arity")) (EBinOp "++" (EApp (EApp (EApp (EVar "wConstClos") (EVar "prog")) (EApp (EApp (EVar "lgSymbol") (EVar "gid")) (EVar "name"))) (EVar "arity")) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))
+(DTypeSig false "buildLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "LgMember") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "buildLgClosure" ((PVar "prog") (PVar "gid") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EFieldAccess (EVar "m") "bind"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "refFuncW") (EVar "prog")) (EApp (EApp (EVar "lgSymbol") (EVar "gid")) (EVar "name"))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "lgArity") (EVar "m"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EIf (EFieldAccess (EVar "c") "late") (ELit (LString "ref.null eq")) (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EFieldAccess (EVar "c") "name")))))) (EFieldAccess (EVar "m") "captures"))) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EApp (EVar "listLen") (EFieldAccess (EVar "m") "captures")))) (ELit (LString "struct.new $clos")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))))
+(DTypeSig false "fillLgSlots" (TyFun (TyCon "LgMember") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "fillLgSlots" ((PVar "m")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PVar "c"))) (EIf (EFieldAccess (EVar "c") "late") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EApp (EVar "bindName") (EFieldAccess (EVar "m") "bind")))) (ELit (LString "ref.cast (ref $clos)")) (ELit (LString "struct.get $clos $env")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EFieldAccess (EVar "c") "name"))) (ELit (LString "array.set $argarr"))) (EListLit)))) (EApp (EVar "indexed") (EFieldAccess (EVar "m") "captures"))))
+(DTypeSig false "lgSymbol" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "lgSymbol" ((PVar "gid") (PVar "name")) (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid")))))
 (DTypeSig false "emitLgValBinds" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "emitLgValBinds" ((PVar "prog") (PVar "env0") (PVar "d") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "env") (PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild (PVar "bid")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "rhs")) (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "envBind") (EVar "name")) (EVar "bid")) (EVar "env"))) (EVar "rest")))) (clause ((PVar "env") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "env")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "env0")) (EVar "xs0"))))
-(DTypeSig false "anyOfList" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "anyOfList" ((PVar "xs") (PVar "ys")) (EApp (EApp (EVar "anyList") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "ys")))) (EVar "xs")))
-(DTypeSig false "lgBindParams" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "lgBindParams" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EVar "synthParams") (EApp (EVar "clauseArityOf") (EVar "clauses"))))
-(DTypeSig false "emitLgLifted" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CBind") (TyCon "Unit")))))))))
-(DFunDef false "emitLgLifted" ((PVar "prog") (PVar "gid") (PVar "names") (PVar "groupCaps") (PVar "groupEnv") (PVar "binds") (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "bindLoc") PWild)) (EBlock (DoLet false false (PVar "memberProg") (EApp (EApp (EApp (EApp (EVar "progForBinding") (EBinOp "++" (ELit (LString "lg:")) (EVar "name"))) (EVar "bindLoc")) (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "bindLoc"))) (EVar "prog"))) (DoLet false false (PVar "lamName") (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid"))))) (DoExpr (EApp (EApp (EVar "noteFuncRef") (EVar "prog")) (EVar "lamName"))) (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoLet false false (PVar "params") (EApp (EVar "synthWParams") (EVar "arity"))) (DoLet false false (PVar "capPrologue") (EApp (EApp (EDictApp "flatMap") (EVar "capLoadAt")) (EApp (EApp (EVar "zipIdx") (EVar "groupCaps")) (ELit (LInt 0))))) (DoLet false false (PVar "memberRebuilds") (EApp (EApp (EApp (EApp (EVar "liftedMemberRebuilds") (EVar "prog")) (EVar "gid")) (EVar "groupCaps")) (EVar "binds"))) (DoLet false false (PVar "argPrologue") (EApp (EApp (EDictApp "flatMap") (EVar "argLoadPosition")) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "arity")))) (DoLet false false (PVar "bodyLines") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitClausesRefEnv") (EVar "memberProg")) (EVar "groupEnv")) (EVar "name")) (EVar "params")) (EVar "arity")) (EVar "clauses"))) (DoLet false false (PVar "memberLocals") (EVar "names")) (DoLet false false (PVar "bodyLocals") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EBinOp "++" (EVar "groupCaps") (EVar "memberLocals")))) (EApp (EVar "dedupKeep") (EApp (EVar "clauseLocals") (EVar "clauses"))))) (DoLet false false (PVar "scratch") (EApp (EVar "scratchLocals") (EApp (EVar "clausesMaxDepth") (EVar "clauses")))) (DoLet false false (PVar "localLines") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(local ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString " (ref $clos))")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "gname") (EVar "n"))) (ELit (LString " (ref eq))"))))) (EVar "memberLocals"))) (EApp (EApp (EMethodRef "map") (EVar "wParamLocal")) (EVar "params"))) (EApp (EApp (EMethodRef "map") (EVar "localDeclRef")) (EBinOp "++" (EVar "groupCaps") (EVar "bodyLocals")))) (EApp (EApp (EMethodRef "map") (EVar "syntheticDecl")) (EVar "scratch"))) (EListLit (EVar "guardDecl"))) (EApp (EApp (EVar "w7LocalDecls") (EVar "memberProg")) (EApp (EVar "clausesMaxDepth") (EVar "clauses"))))) (DoLet false false (PVar "setup") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString ""))) (ELit (LString "ref.cast (ref $clos)")) (EBinOp "++" (EBinOp "++" (ELit (LString "local.set ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))))) (DoLet false false (PVar "def") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  (func ")) (EApp (EVar "$core.display") (EVar "lamName"))) (ELit (LString " (type $codety) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString " (ref eq)) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString " (ref $argarr)) (result (ref eq))")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "localLines"))) (EApp (EVar "indent") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "setup") (EVar "capPrologue")) (EVar "memberRebuilds")) (EVar "argPrologue")) (EVar "bodyLines")))) (EListLit (ELit (LString "  )"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "addLifted") (EVar "prog")) (EVar "lamName")) (EVar "codeShapeW")) (EVar "def")))))
-(DTypeSig false "rebuildLgClosure" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "rebuildLgClosure" ((PVar "prog") (PVar "gid") (PVar "groupCaps") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "lamName") (EBinOp "++" (ELit (LString "$")) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WGenerated") (EVar "WN.WGroup")) (EVar "name")) (EVar "gid"))))) (DoLet false false (PVar "arity") (EApp (EVar "clauseArityOf") (EVar "clauses"))) (DoLet false false (PVar "capInstrs") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EApp (EVar "gname") (EVar "c")))))) (EVar "groupCaps"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "refFuncW") (EVar "prog")) (EVar "lamName")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "arity")))) (EVar "capInstrs")) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "groupCaps")))) (ELit (LString "struct.new $clos")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name"))))))))
+(DTypeSig false "emitLgLifted" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyCon "Env") (TyFun (TyCon "LgMember") (TyCon "Unit"))))))
+(DFunDef false "emitLgLifted" ((PVar "prog") (PVar "gid") (PVar "groupEnv") (PVar "m")) (EBlock (DoLet false false (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "bindLoc") PWild) (EFieldAccess (EVar "m") "bind")) (DoLet false false (PVar "memberProg") (EApp (EApp (EApp (EApp (EVar "progForBinding") (EBinOp "++" (ELit (LString "lg:")) (EVar "name"))) (EVar "bindLoc")) (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "bindLoc"))) (EVar "prog"))) (DoLet false false (PVar "lamName") (EApp (EApp (EVar "lgSymbol") (EVar "gid")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "noteFuncRef") (EVar "prog")) (EVar "lamName"))) (DoLet false false (PVar "arity") (EApp (EVar "lgArity") (EVar "m"))) (DoLet false false (PVar "captured") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "name"))) (EFieldAccess (EVar "m") "captures"))) (DoLet false false (PVar "siblings") (EBinOp "++" (EIf (EFieldAccess (EVar "m") "readsSelf") (EListLit (EVar "name")) (EListLit)) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "m") "constants")))) (DoLet false false (PVar "params") (EApp (EVar "synthWParams") (EVar "arity"))) (DoLet false false (PVar "capPrologue") (EApp (EApp (EDictApp "flatMap") (EVar "capLoadAt")) (EApp (EApp (EVar "zipIdx") (EVar "captured")) (ELit (LInt 0))))) (DoLet false false (PVar "selfPrologue") (EIf (EFieldAccess (EVar "m") "readsSelf") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "name")))) (EListLit))) (DoLet false false (PVar "constPrologue") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "x") (PVar "xArity"))) (EApp (EApp (EApp (EApp (EVar "constLgClosure") (EVar "prog")) (EVar "gid")) (EVar "x")) (EVar "xArity")))) (EFieldAccess (EVar "m") "constants"))) (DoLet false false (PVar "argPrologue") (EApp (EApp (EDictApp "flatMap") (EVar "argLoadPosition")) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "arity")))) (DoLet false false (PVar "bodyLines") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitClausesRefEnv") (EVar "memberProg")) (EApp (EApp (EVar "envRestrict") (EBinOp "++" (EVar "captured") (EVar "siblings"))) (EVar "groupEnv"))) (EVar "name")) (EVar "params")) (EVar "arity")) (EVar "clauses"))) (DoLet false false (PVar "bodyLocals") (EApp (EApp (EVar "filterList") (EApp (EVar "notIn") (EBinOp "++" (EVar "captured") (EVar "siblings")))) (EApp (EVar "dedupKeep") (EApp (EVar "clauseLocals") (EVar "clauses"))))) (DoLet false false (PVar "scratch") (EApp (EVar "scratchLocals") (EApp (EVar "clausesMaxDepth") (EVar "clauses")))) (DoLet false false (PVar "localLines") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(local ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString " (ref $clos))")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "gname") (EVar "n"))) (ELit (LString " (ref eq))"))))) (EVar "siblings"))) (EApp (EApp (EMethodRef "map") (EVar "wParamLocal")) (EVar "params"))) (EApp (EApp (EMethodRef "map") (EVar "localDeclRef")) (EBinOp "++" (EVar "captured") (EVar "bodyLocals")))) (EApp (EApp (EMethodRef "map") (EVar "syntheticDecl")) (EVar "scratch"))) (EListLit (EVar "guardDecl"))) (EApp (EApp (EVar "w7LocalDecls") (EVar "memberProg")) (EApp (EVar "clausesMaxDepth") (EVar "clauses"))))) (DoLet false false (PVar "setup") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString ""))) (ELit (LString "ref.cast (ref $clos)")) (EBinOp "++" (EBinOp "++" (ELit (LString "local.set ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))))) (DoLet false false (PVar "def") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  (func ")) (EApp (EVar "$core.display") (EVar "lamName"))) (ELit (LString " (type $codety) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiSelf")) (ELit (LInt 0))))) (ELit (LString " (ref eq)) (param "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString " (ref $argarr)) (result (ref eq))")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "localLines"))) (EApp (EVar "indent") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "setup") (EVar "capPrologue")) (EVar "selfPrologue")) (EVar "constPrologue")) (EVar "argPrologue")) (EVar "bodyLines")))) (EListLit (ELit (LString "  )"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "addLifted") (EVar "prog")) (EVar "lamName")) (EVar "codeShapeW")) (EVar "def")))))
+(DTypeSig false "lgArity" (TyFun (TyCon "LgMember") (TyCon "Int")))
+(DFunDef false "lgArity" ((PVar "m")) (EApp (EVar "clauseArityOf") (EApp (EVar "lgClauses") (EFieldAccess (EVar "m") "bind"))))
+(DTypeSig false "lgClauses" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "CClause"))))
+(DFunDef false "lgClauses" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EVar "clauses"))
 (DTypeSig false "zipIdx" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
 (DFunDef false "zipIdx" ((PList) PWild) (EListLit))
 (DFunDef false "zipIdx" ((PCons (PVar "x") (PVar "xs")) (PVar "i")) (EBinOp "::" (ETuple (EVar "x") (EVar "i")) (EApp (EApp (EVar "zipIdx") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))
-(DTypeSig false "lgBindName" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "lgBindName" ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "freeVarsOfBind" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "freeVarsOfBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "freeVarsClauses") (EVar "omEmpty")) (EVar "clauses")))
+(DFunDef false "freeVarsOfBind" ((PVar "b")) (EApp (EApp (EVar "freeVarsClauses") (EVar "omEmpty")) (EApp (EVar "lgClauses") (EVar "b"))))
 (DTypeSig false "emitCtorConstruct" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "emitCtorConstruct" ((PVar "prog") (PVar "env") (PVar "d") (PVar "ctor") (PVar "args")) (EBlock (DoLet false false (PVar "arity") (EApp (EApp (EVar "ctorArity") (EVar "prog")) (EVar "ctor"))) (DoExpr (EIf (EBinOp "==" (EVar "arity") (ELit (LInt 0))) (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EApp (EVar "ctorOrdinal") (EVar "prog")) (EVar "ctor")))) (ELit (LString "ref.i31"))) (EBlock (DoLet false false (PVar "tagField") (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EApp (EVar "ctorOrdinal") (EVar "prog")) (EVar "ctor")))))) (DoLet false false (PVar "argInstrs") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "a")))) (EVar "args"))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "tagField") (EVar "argInstrs")) (EListLit (EBinOp "++" (ELit (LString "struct.new $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "ctor"))))))))))))
 (DTypeSig false "emitTupleRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))))
@@ -14323,15 +14214,13 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitDecisionRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "emitDecisionRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "scrut") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "st") (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "scrut"))) (DoLet false false (PVar "scrutL") (EApp (EVar "scratchLocal") (EVar "d"))) (DoLet false false (PVar "decLabel") (EApp (EApp (EVar "labelName") (EVar "WN.WDecision")) (EVar "d"))) (DoLet false false (PVar "occ0") (EListLit (EBinOp "++" (ELit (LString "local.get $")) (EVar "scrutL")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "st") (EListLit (EBinOp "++" (ELit (LString "local.set $")) (EVar "scrutL")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "block ")) (EVar "decLabel")) (ELit (LString " (result (ref eq))"))))) (EApp (EVar "indent") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeShared") (EVar "prog")) (EVar "env")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (EVar "decLabel")) (EVar "occ0")) (EVar "arms")) (EVar "tree")))) (EListLit (ELit (LString "end")))))))
 (DTypeSig false "emitTreeShared" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "emitTreeShared" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "occ0") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "orArms") (EBinOp "++" (ELit (LString "$or")) (EApp (EVar "intToString") (EVar "d")))) (EVar "arms"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "progT")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "shared")) (EVar "treeCode") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "inner") (PVar "a")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "orBlockRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "a")) (EVar "inner")))) (EBinOp "++" (EVar "treeCode") (EListLit (EBinOp "++" (ELit (LString "br ")) (EVar "decLabel"))))) (EVar "shared"))))))
-(DTypeSig false "orBlockRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "OrArm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "orBlockRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "a") (PVar "inner")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "orBlockOpen") (EVar "a")) (EApp (EVar "indent") (EVar "inner"))) (EApp (EVar "orBlockClose") (EVar "a"))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "d")) (EFieldAccess (EVar "a") "oaBody"))) (EListLit (EBinOp "++" (ELit (LString "br ")) (EVar "decLabel")))))
+(DFunDef false "emitTreeShared" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "occ0") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EApp (EVar "orArms") (EBinOp "++" (ELit (LString "$or")) (EApp (EVar "intToString") (EVar "d")))) (EVar "arms")) (EVar "tree"))) (DoLet false false (PVar "progT") (EApp (EApp (EVar "progWithOrBlocks") (EVar "shared")) (EVar "prog"))) (DoLet false false (PVar "treeCode") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "progT")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "occ0")) (EListLit (EVar "occ0"))) (EVar "arms")) (EVar "tree"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "withOrBodies") (EListLit (EBinOp "++" (ELit (LString "br ")) (EVar "decLabel")))) (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EApp (EApp (EVar "orBodyEnv") (EVar "env")) (EVar "a"))) (EVar "d")) (EFieldAccess (EVar "a") "oaBody")))) (EVar "treeCode")) (EVar "shared")))))
+(DTypeSig false "withOrBodies" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "OrArm") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "OrArm")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "withOrBodies" (PWild PWild (PVar "tree") (PList)) (EVar "tree"))
+(DFunDef false "withOrBodies" ((PVar "leave") (PVar "bodyOf") (PVar "tree") (PVar "shared")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "orBlockOpen")) (EApp (EVar "reverseL") (EVar "shared"))) (EApp (EVar "indent") (EBinOp "++" (EVar "tree") (EVar "leave")))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EApp (EVar "orBlockClose") (EVar "a")) (EApp (EVar "bodyOf") (EVar "a"))) (EVar "leave")))) (EVar "shared"))))
 (DData Private "OrArm" () ((variant "OrArm" (ConNamed (field "oaIndex" (TyCon "Int")) (field "oaLabel" (TyCon "String")) (field "oaVars" (TyApp (TyCon "List") (TyCon "String"))) (field "oaPat" (TyCon "Pat")) (field "oaGuards" (TyApp (TyCon "List") (TyCon "CGuard"))) (field "oaBody" (TyCon "CExpr"))))) ())
-(DTypeSig false "orArms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "OrArm")))))
-(DFunDef false "orArms" ((PVar "prefix") (PVar "arms")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EApp (EMethodRef "fold") (EVar "orOwnerStep")) (EVar "omEmpty")) (EVar "arms"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EListLit) (EApp (EApp (EApp (EApp (EVar "orArmsFrom") (EVar "prefix")) (EVar "owners")) (ELit (LInt 0))) (EVar "arms"))))))
-(DTypeSig false "orOwnerStep" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "orOwnerStep" ((PVar "seen") (PCon "CArmAlt" PWild PWild (PVar "owner"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "owner"))) (ELit LUnit)) (EVar "seen")))
-(DFunDef false "orOwnerStep" ((PVar "seen") PWild) (EVar "seen"))
+(DTypeSig false "orArms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "OrArm"))))))
+(DFunDef false "orArms" ((PVar "prefix") (PVar "arms") (PVar "tree")) (EBlock (DoLet false false (PVar "owners") (EApp (EApp (EVar "sharedArms") (EVar "arms")) (EVar "tree"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EListLit) (EApp (EApp (EApp (EApp (EVar "orArmsFrom") (EVar "prefix")) (EVar "owners")) (ELit (LInt 0))) (EVar "arms"))))))
 (DTypeSig false "orArmsFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "OrArm")))))))
 (DFunDef false "orArmsFrom" ((PVar "prefix") (PVar "owners") (PVar "i0") (PVar "arms")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EVar "owners")) (EBlock (DoLet false false (PVar "a") (ERecordCreate "OrArm" ((fa "oaIndex" (EVar "i")) (fa "oaLabel" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (fa "oaVars" (EBinOp "++" (EApp (EVar "patBinders") (EVar "pat")) (EApp (EApp (EDictApp "flatMap") (EVar "guardBinders")) (EVar "guards")))) (fa "oaPat" (EVar "pat")) (fa "oaGuards" (EVar "guards")) (fa "oaBody" (EVar "body"))))) (DoExpr (EBinOp "::" (EVar "a") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "arms"))))
 (DTypeSig false "orBlockOpen" (TyFun (TyCon "OrArm") (TyApp (TyCon "List") (TyCon "String"))))
@@ -14373,11 +14262,16 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "discrimReadOf" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "discrimReadOf" ((PVar "prog") (PVar "svRead") (PVar "ty")) (EIf (EBinOp "==" (EVar "ty") (ELit (LString "Bool"))) (EBinOp "++" (EVar "svRead") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "svRead") (EListLit (ELit (LString "ref.test (ref i31)")) (ELit (LString "if (result i32)")))) (EApp (EVar "indent") (EBinOp "++" (EVar "svRead") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")))))) (EListLit (ELit (LString "else")))) (EApp (EVar "indent") (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "typeRootName") (EVar "ty")))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "typeRootName") (EVar "ty")))) (ELit (LString " 0"))))))) (EListLit (ELit (LString "end"))))))
 (DTypeSig false "emitBrTableTower" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "emitBrTableTower" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitch")) (EVar "sd"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))) (DoLet false false (PVar "tableInstr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "br_table ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "labels")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelName") (EVar "WN.WSwitch")) (EVar "sd")))) (ELit (LString "")))) (DoLet false false (PVar "opens") (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EApp (EApp (EVar "labelName") (EVar "WN.WSwitch")) (EVar "sd")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (ELit (LString "block ")) (EApp (EApp (EApp (EVar "labelBranch") (EVar "WN.WSwitch")) (EVar "sd")) (EVar "k"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd"))))) (DoLet false false (PVar "pick") (EBinOp "++" (EApp (EApp (EApp (EVar "discrimReadOf") (EVar "prog")) (EVar "svRead")) (EVar "ty")) (EListLit (EVar "tableInstr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "opens") (EVar "pick")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "towerBodies") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "svRead")) (EVar "rest")) (EVar "arms")) (EVar "branches")) (EVar "dft")) (EVar "ty")) (EVar "sd")) (EBinOp "-" (EVar "nOrd") (ELit (LInt 1))))))))
-(DTypeSig false "towerBodies" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))))
-(DFunDef false "towerBodies" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "sr") (PVar "rest") (PVar "arms") (PVar "brs") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "end"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitOrdinalSlot") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "sr")) (EVar "rest")) (EVar "arms")) (EVar "brs")) (EVar "ty")) (EVar "sd")) (EVar "k"))) (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "k0"))))
-(DTypeSig false "emitOrdinalSlot" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))))))))
-(DFunDef false "emitOrdinalSlot" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "_ty") (PVar "sd") (PVar "k")) (EMatch (EApp (EApp (EVar "branchForOrdinal") (EVar "branches")) (EVar "k")) (arm (PCon "Some" (PCon "CTBranch" (PVar "h") (PVar "sub"))) () (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EVar "headCtorStructName") (EVar "prog")) (EVar "h"))) (DoLet false false (PVar "a") (EApp (EVar "snd") (EApp (EApp (EVar "conHeadInfoUnsafe") (EVar "prog")) (EVar "h")))) (DoLet false false (PVar "fieldOccs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EVar "cs")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString ""))))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EBinOp "++" (EVar "fieldOccs") (EVar "rest"))) (EVar "arms")) (EMethodRef "sub"))))) (arm (PCon "None") () (EListLit (EBinOp "++" (ELit (LString "br ")) (EApp (EApp (EVar "labelName") (EVar "WN.WSwitch")) (EVar "sd")))))))
+(DFunDef false "emitBrTableTower" ((PVar "prog") (PVar "env") (PVar "d") (PVar "decLabel") (PVar "root") (PVar "svRead") (PVar "rest") (PVar "arms") (PVar "branches") (PVar "dft") (PVar "ty") (PVar "sd") (PVar "nOrd")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EVar "conSwitchSlots") (EVar "branches")) (EVar "nOrd"))) (DoLet false true (PVar "slotBody") (ELam ((PTuple PWild (PCon "CTBranch" (PVar "h") (PVar "sub")))) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EApp (EVar "switchFieldOccs") (EVar "prog")) (EVar "svRead")) (EVar "h"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EBinOp "++" (EVar "fields") (EVar "rest"))) (EVar "arms")) (EMethodRef "sub")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "conSwitchOpen") (EVar "prog")) (EVar "WN.WSwitch")) (EVar "svRead")) (EVar "ty")) (EVar "sd")) (EVar "nOrd")) (EVar "slots")) (arm (PCon "None") () (EApp (EApp (EDictApp "flatMap") (EVar "slotBody")) (EVar "slots"))) (arm (PCon "Some" (PVar "open")) () (EBinOp "++" (EBinOp "++" (EVar "open") (EApp (EVar "conSwitchBodies") (EApp (EApp (EMethodRef "map") (EVar "slotBody")) (EVar "slots")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "decLabel")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft"))))))))
+(DTypeSig false "conSwitchSlots" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CTBranch")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "CTBranch"))))))
+(DFunDef false "conSwitchSlots" ((PVar "branches") (PVar "nOrd")) (EApp (EVar "reverseL") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "k")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EVar "k") (EVar "b")))) (EApp (EApp (EVar "branchForOrdinal") (EVar "branches")) (EVar "k"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))))
+(DTypeSig false "conSwitchOpen" (TyFun (TyCon "Prog") (TyFun (TyCon "WN.WasmGeneratedFamily") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "CTBranch"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
+(DFunDef false "conSwitchOpen" ((PVar "prog") (PVar "family") (PVar "svRead") (PVar "ty") (PVar "sd") (PVar "nOrd") (PVar "slots")) (EBlock (DoLet false false (PVar "dftLabel") (EApp (EApp (EVar "labelName") (EVar "family")) (EVar "sd"))) (DoLet false false (PVar "discriminant") (EApp (EApp (EApp (EVar "discrimReadOf") (EVar "prog")) (EVar "svRead")) (EVar "ty"))) (DoExpr (EMatch (EVar "slots") (arm (PList PWild) ((GBool (EBinOp "==" (EVar "nOrd") (ELit (LInt 1))))) (EVar "None")) (arm (PList (PTuple (PVar "k") PWild)) () (EBlock (DoLet false false (PVar "differs") (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "k"))) (ELit (LString "i32.ne"))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EVar "dftLabel"))) (EVar "discriminant")) (EVar "differs")) (EListLit (EBinOp "++" (ELit (LString "br_if ")) (EVar "dftLabel")))))))) (arm PWild () (EBlock (DoLet false false (PVar "label") (ELam ((PTuple (PVar "k") PWild)) (EApp (EApp (EApp (EVar "labelBranch") (EVar "family")) (EVar "sd")) (EVar "k")))) (DoLet false false (PVar "bySlot") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "slot")) (ETuple (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "slot"))) (EApp (EVar "label") (EVar "slot"))))) (EVar "slots"))) (EVar "omEmpty"))) (DoLet false false (PVar "targets") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "optionOr") (EVar "dftLabel")) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "k"))) (EVar "bySlot"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "nOrd")))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "block ")) (EVar "dftLabel"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "slot")) (EBinOp "++" (ELit (LString "block ")) (EApp (EVar "label") (EVar "slot"))))) (EApp (EVar "reverseL") (EVar "slots")))) (EVar "discriminant")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "br_table ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EVar "targets")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "dftLabel"))) (ELit (LString "")))))))))))))
+(DTypeSig false "conSwitchBodies" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "conSwitchBodies" ((PList (PVar "body"))) (EBinOp "++" (EVar "body") (EListLit (ELit (LString "end")))))
+(DFunDef false "conSwitchBodies" ((PVar "bodies")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "$sec$s")) (EBinOp "::" (ELit (LString "end")) (EVar "$sec$s")))) (EVar "bodies")) (EListLit (ELit (LString "end")))))
+(DTypeSig false "switchFieldOccs" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CHead") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "switchFieldOccs" ((PVar "prog") (PVar "svRead") (PVar "h")) (EBlock (DoLet false false (PVar "field") (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "struct") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EApp (EVar "headCtorStructName") (EVar "prog")) (EVar "h")))) (DoExpr (EBinOp "++" (EVar "svRead") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EVar "$core.display") (EVar "struct"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EVar "struct"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString ""))))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "field")) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "snd") (EApp (EApp (EVar "conHeadInfoUnsafe") (EVar "prog")) (EVar "h"))))))))
 (DTypeSig false "emitLitSwitchRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))))))))
 (DFunDef false "emitLitSwitchRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "dl") (PVar "root") (PVar "foc") (PVar "rest") (PVar "arms") (PVar "xs0") (PVar "dft") (PVar "idt0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "idt")) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EVar "dft")))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LInt" (PVar "k"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (EApp (EVar "unboxIntW") (EVar "prog")) (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "k"))) (ELit (LString "i64.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LChar" (PVar "c"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LString" (PVar "s"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "foc") (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EVar "emitLitRef") (EVar "prog")) (EApp (EVar "LString") (EVar "s")))) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_compare"))) (ELit (LInt 2))) (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_u")) (ELit (LString "i32.const 1")) (ELit (LString "i32.eq")))) (EListLit (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause ((PCons (PCon "CTBranch" (PCon "HLit" (PCon "LFloat" (PVar "f"))) (PVar "sub")) (PVar "more")) (PVar "idt")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "indentBy") (EVar "idt")) (EBinOp "++" (EBinOp "++" (EVar "foc") (EApp (EVar "floatLitOperands") (EVar "f"))) (EListLit (ELit (LString "f64.eq")) (ELit (LString "if"))))) (EApp (EApp (EVar "indentBy") (EBinOp "+" (EVar "idt") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTreeRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "dl")) (EVar "root")) (EVar "rest")) (EVar "arms")) (EMethodRef "sub")))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "else"))))) (EApp (EApp (EVar "go") (EVar "more")) (EBinOp "+" (EVar "idt") (ELit (LInt 1))))) (EApp (EApp (EVar "indentBy") (EVar "idt")) (EListLit (ELit (LString "end")) (ELit (LString "unreachable")))))) (clause (PWild PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "ref-mode: unexpected literal switch head")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "idt0"))))
 (DTypeSig false "bindPatRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env")))))))
@@ -14408,8 +14302,6 @@ hasFamilyW prog symbol tag =
 (DFunDef false "collectFnNames" ((PVar "groups")) (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EApp (EApp (EVar "filterList") (EVar "isFnBind")) (EVar "groups"))))
 (DTypeSig false "collectValNames" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectValNames" ((PVar "groups")) (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EApp (EApp (EVar "filterList") (EVar "isValBind")) (EVar "groups"))))
-(DTypeSig false "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "bindName" ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "findMain" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "Option") (TyCon "CExpr")))))
 (DFunDef false "findMain" (PWild (PList)) (EVar "None"))
 (DFunDef false "findMain" (PWild (PCons (PCon "CBind" (PLit (LString "main")) (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) PWild)) (EApp (EVar "Some") (EVar "body")))
@@ -14441,7 +14333,7 @@ hasFamilyW prog symbol tag =
 (DFunDef false "collectExprLocals" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectStmtLocals")) (EVar "stmts")))
 (DFunDef false "collectExprLocals" ((PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EBinOp "++" (EApp (EVar "collectExprLocals") (EVar "scrut")) (EApp (EApp (EDictApp "flatMap") (EVar "collectArmLocals")) (EVar "arms"))))
 (DFunDef false "collectExprLocals" ((PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectExprLocals") (EVar "scrut")) (EApp (EApp (EDictApp "flatMap") (EVar "collectArmLocals")) (EVar "arms"))))
-(DFunDef false "collectExprLocals" ((PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "lgBindName")) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EVar "collectLgValLocals")) (EVar "binds"))) (EApp (EVar "collectExprLocals") (EVar "body"))))
+(DFunDef false "collectExprLocals" ((PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EVar "collectLgValLocals")) (EVar "binds"))) (EApp (EVar "collectExprLocals") (EVar "body"))))
 (DFunDef false "collectExprLocals" ((PCon "CMethod" PWild (PCon "MethodEvidence" PWild PWild (PCon "RProj" (PVar "r") (PVar "path")) PWild PWild))) (EListLit (EApp (EApp (EVar "projLocalName") (EVar "r")) (EVar "path"))))
 (DFunDef false "collectExprLocals" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "collectExprLocals") (EVar "e")))
 (DFunDef false "collectExprLocals" ((POr (PCon "CMethod" PWild PWild) (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CLam" PWild PWild) (PCon "CDict" PWild PWild))) (EListLit))
@@ -14626,11 +14518,15 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "allDigitsGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "allDigitsGo" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "True") (EIf (EApp (EVar "isDigitCh") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (EApp (EApp (EVar "allDigitsGo") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "False"))))
 (DTypeSig false "indent" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "indent" ((PVar "lines")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "    ")) (EVar "$sec$s")))) (EVar "lines")))
+(DFunDef false "indent" ((PVar "lines")) (EApp (EApp (EMethodRef "map") (EApp (EVar "padLine") (ELit (LString "    ")))) (EVar "lines")))
+(DTypeSig false "padLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "padLine" ((PVar "pad") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "widestPad")) (EVar "line")) (EVar "line") (EBinOp "++" (EVar "pad") (EVar "line"))))
+(DTypeSig false "indentCap" (TyCon "Int"))
+(DFunDef false "indentCap" () (ELit (LInt 16)))
+(DTypeSig false "widestPad" (TyCon "String"))
+(DFunDef false "widestPad" () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EVar "indentCap")) (ELit (LString "    ")))))
 (DTypeSig false "indentBy" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "indentBy" ((PVar "d") (PVar "lines")) (EBlock (DoLet false false (PVar "pad") (EApp (EVar "indentPad") (EVar "d"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "pad") (EVar "$sec$s")))) (EVar "lines")))))
-(DTypeSig false "indentPad" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "indentPad" ((PVar "d")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EVar "d")) (ELit (LString "    ")))))
+(DFunDef false "indentBy" ((PVar "d") (PVar "lines")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EApp (EApp (EVar "minI") (EVar "d")) (EVar "indentCap"))) (ELit (LString "    "))))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "padLine") (EVar "pad"))) (EVar "lines")))))
 (DTypeSig false "userFnW" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "userFnW" ((PVar "name")) (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WUserFunction") (EVar "name"))))
 (DTypeSig false "userGlobalW" (TyFun (TyCon "String") (TyCon "String")))
@@ -14652,7 +14548,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "guardDecl" (TyCon "String"))
 (DFunDef false "guardDecl" () (EApp (EVar "syntheticDecl") (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WSyntheticLocal") (EVar "WN.WGuard")) (ELit (LInt 0))))))
 (DTypeSig false "notIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "notIn" ((PVar "xs") (PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "x")) (EVar "xs"))))
+(DFunDef false "notIn" ((PVar "xs")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromNames") (EVar "xs")) (EVar "omEmpty"))) (DoExpr (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "names")))))))
 (DTypeSig false "dedupKeep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "dedupKeep" ((PVar "xs")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "dedupGo") (EVar "xs")) (EVar "omEmpty")) (EListLit))))
 (DTypeSig false "dedupGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))

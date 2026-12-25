@@ -1,0 +1,72 @@
+import backend.wasm_let_groups.{
+  LgCapture(..), LgCycle(..), LgMember(..), planLgCycles
+}
+import frontend.ast.{Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{CBind(..), CClause(..), CExpr(..)}
+import ir.core_walk.{bindName}
+import test.{Expectation, expectEqual}
+
+-- Sibling test module for `compiler/backend/wasm_let_groups.mdk` ([P-TEST-SIBLING]).
+--
+-- Each case gives a group as its functions with the names each reads, `a` and `b` the
+-- only locals around it, and expects the closures in the order they are built, written
+-- `name[captures]`.  A `?` marks a capture filled after its closure is built, `=self`
+-- a function that reads itself, `=x` a constant sibling it loads, and `!` a constant
+-- cycle.
+
+fn : String -> CBind
+fn name = CBind name [CClause [PWild, PWild] (CLit LUnit)] noDeclLoc noBinderId
+
+plan : List (String, List String) -> List String
+plan rows =
+  map
+    showCycle
+    (planLgCycles
+      (x => elem x ["a", "b"])
+      (map ((name, reads) => (fn name, reads)) rows))
+
+showCycle : LgCycle -> String
+showCycle cycle =
+  (if cycle.constant then "!" else "")
+    ++ joinSpaced (map showMember cycle.members)
+
+showMember : LgMember -> String
+showMember m =
+  let held = map (c => if c.late then "\{c.name}?" else c.name) m.captures
+  let loaded =
+    (if m.readsSelf then ["=self"] else [])
+      ++ map ((x, _) => "=\{x}") m.constants
+  "\{bindName m.bind}[\{joinSpaced (held ++ loaded)}]"
+
+joinSpaced : List String -> String
+joinSpaced [] = ""
+joinSpaced (x :: xs) = fold (acc y => "\{acc} \{y}") x xs
+
+expectPlan : List String -> List (String, List String) -> Expectation
+expectPlan expected rows = expectEqual expected (plan rows)
+
+test "each function of a chain holds its own captures and the one it calls" =
+  expectPlan
+    ["f[a]", "g[a f]", "h[b g]"]
+    [("f", ["a"]), ("g", ["a", "f"]), ("h", ["b", "g"])]
+
+test "a function is built after the later one it calls" =
+  expectPlan
+    ["h[b]", "g[a h]", "f[g]"]
+    [("f", ["g"]), ("g", ["a", "h"]), ("h", ["b"])]
+
+test "a cycle leaves a slot for each closure not yet built" =
+  expectPlan
+    ["f[a g?] g[f h?] h[f]"]
+    [("f", ["a", "g"]), ("g", ["f", "h"]), ("h", ["f"])]
+
+test "a function takes its own closure from its call" =
+  expectPlan ["f[a =self]"] [("f", ["f", "a"])]
+
+test "functions that hold nothing are constants, their callers too" =
+  expectPlan
+    ["!f[=self]", "!g[=f]", "!h[=k] k[=h]"]
+    [("f", ["f"]), ("g", ["f", "println"]), ("h", ["k"]), ("k", ["h"])]
+
+test "a caller that holds a local loads its constant sibling" =
+  expectPlan ["!f[]", "g[a =f]"] [("f", []), ("g", ["f", "a"])]

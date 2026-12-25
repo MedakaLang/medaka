@@ -1,0 +1,8 @@
+-- A literal that breaks gains a trailing comma, and reads the same way again.
+x = match theFunctionWithTheLongestNameToCallHere { r |
+  theFirstLongField = theNewValue,
+}
+  Some y => y
+  None => 1
+
+g = "\{[a, b]}"

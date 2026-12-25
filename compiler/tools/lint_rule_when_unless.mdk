@@ -26,6 +26,7 @@ import tools.lint_shared.{
   rebinds,
   exprRuleEditVisitors,
   isEVarNamed,
+  movableDefault,
   replaceNodeFix,
   ruleNameWhenUnless,
   unwrapLoc,
@@ -40,7 +41,7 @@ rule =
       summary =
         "`if b then m else pure ()` / `if b then pure () else m`. Prefer `when b m` / `unless b m`",
       doc =
-        "An `if` with `pure ()` in one branch is `when` or `unless`.\n\nBefore:\n  if b then act else pure ()\nAfter:\n  when b act",
+        "An `if` with `pure ()` in one branch is `when` or `unless`. Both are functions, which evaluate the action before the condition decides, so the fix is offered only where the action is a name or a literal.\n\nBefore:\n  if b then act else pure ()\nAfter:\n  when b act",
       category = Style,
       scope = Universal,
       ratchet = Gated,
@@ -102,11 +103,19 @@ whenUnlessFinding loc rewritten fix = Finding {
 
 -- The rewrite reads `pure` (the dropped `pure ()`) and calls `when` or `unless`.
 -- A binding of any of the three names in the file withholds the fix.
+-- `when` and `unless` are functions, so the call makes its action before it looks at
+-- the condition, where the `if` made it in one branch only.  An action that is a
+-- name bound around the `if` is made already.
+movesFreely : FileFacts -> Expr -> Bool
+movesFreely facts (EApp _ act) = movableDefault facts act
+movesFreely _ _ = False
+
 whenUnlessFix : StdlibIndex -> FileFacts -> Ctx -> Expr -> Expr -> Option Fix
 whenUnlessFix idx facts ctx e rewritten =
   if rebinds idx facts ctx "pure"
     || rebinds idx facts ctx "when"
-    || rebinds idx facts ctx "unless" then
+    || rebinds idx facts ctx "unless"
+    || not (movesFreely facts rewritten) then
     None
   else
     replaceNodeFix Safe "use when / unless" ctx e rewritten

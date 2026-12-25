@@ -1,0 +1,50 @@
+-- What an open goal still does: an instance at the goal's own row, a head
+-- whose row is a variable, a goal a given answers, and one a binder carries.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+interface Later a b where
+  later : List a -> b -> b
+
+impl Later a (Unit -> <e> Int) where
+  later _ f = f
+
+atHeadRow : List a -> (Unit -> <Stdout> Int)
+atHeadRow xs = rank xs
+
+anyRow : List a -> (Unit -> <e> Int) -> <e> Int
+anyRow xs f = (later xs f) ()
+
+given : Rank a (Unit -> <> Int) => List a -> Int
+given xs = (rank xs : Unit -> <> Int) ()
+
+interface Shown a where
+  shown : a -> String
+
+impl Shown Int where
+  shown n = intToString n
+
+impl Shown (List a) requires Shown a where
+  shown xs = match xs
+    x :: _ => shown x
+    [] => ""
+
+carried : Shown a => List a -> String
+carried xs = shown xs
+
+nested xs = shown [xs]
+
+main : <Stdout> Unit
+main =
+  println (atHeadRow [1] ())
+  println (anyRow [1] loud)
+  println (carried [1, 2])
+  println (nested [3])

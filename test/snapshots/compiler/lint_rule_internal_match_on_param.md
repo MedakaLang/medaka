@@ -1,5 +1,5 @@
 # META
-source_lines=166
+source_lines=170
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-match-on-param: a function whose whole body is a `match` on one of its own bare parameters (STYLE §8).
@@ -27,6 +27,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
+  armRebindsParam,
   armToClause,
   isBareParam,
   matchBodyOnBareParam,
@@ -131,6 +132,8 @@ matchParamHit loc name pats p
 --     whole-word scan of the PRINTED arm body: the printer renders every `EVar p`
 --     as the token `p`, so a real reference is never missed (the scan can only
 --     over-bail, which is safe).
+--   * NO arm's pattern binds a name another parameter binds.
+-- The driver also withholds a split where another clause of the function follows.
 matchParamFix : Oracle -> Decl -> Option (List Decl)
 matchParamFix _ (DFunDef vis name pats body _ _) = do
   (p, k, arms) <- matchBodyOnBareParam pats body
@@ -148,6 +151,7 @@ matchParamFixArms vis name pats p k arms
   | listLen arms < 2 = None
   | anyList armHasGuard arms = None
   | anyList (armUnsafeMention p) arms = None
+  | anyList (armRebindsParam pats k) arms = None
   | otherwise = Some (map (armToClause vis name p pats k) arms)
 
 -- an arm with any guard qualifier (refutable bind or boolean) can't be a clause
@@ -177,7 +181,7 @@ armPatIsWild (Arm pat _ _) = patIsWild pat
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "armToClause" false) (mem "isBareParam" false) (mem "matchBodyOnBareParam" false) (mem "patIsWild" false) (mem "ruleNameMatchParam" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "armRebindsParam" false) (mem "armToClause" false) (mem "isBareParam" false) (mem "matchBodyOnBareParam" false) (mem "patIsWild" false) (mem "ruleNameMatchParam" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameMatchParam")) (fa "summary" (ELit (LString "function body is a `match` on a bare parameter (prefer multi-clause; STYLE §8)"))) (fa "doc" (ELit (LString "A function whose whole body is a `match` on one of its own parameters is clearer as several clauses: the patterns move into the parameter position and the extra indentation level goes away. This enforces STYLE section 8, a repository taste ruling.\n\nBefore:\n  len xs = match xs\n    [] => 0\n    _ :: t => 1 + len t\nAfter:\n  len [] = 0\n  len (_ :: t) = 1 + len t"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit))))) (EVar "ruleMatchOnParam")) (EApp (EVar "Some") (EVar "matchParamFix"))))
 (DTypeSig false "ruleMatchOnParam" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
@@ -201,7 +205,7 @@ armPatIsWild (Arm pat _ _) = patIsWild pat
 (DFunDef false "matchParamFix" (PWild (PCon "DFunDef" (PVar "vis") (PVar "name") (PVar "pats") (PVar "body") PWild PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchBodyOnBareParam") (EVar "pats")) (EVar "body"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "p") (PVar "k") (PVar "arms")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "matchParamFixArms") (EVar "vis")) (EVar "name")) (EVar "pats")) (EVar "p")) (EVar "k")) (EVar "arms")))))))
 (DFunDef false "matchParamFix" (PWild PWild) (EVar "None"))
 (DTypeSig false "matchParamFixArms" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "matchParamFixArms" ((PVar "vis") (PVar "name") (PVar "pats") (PVar "p") (PVar "k") (PVar "arms")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "arms")) (ELit (LInt 2))) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EVar "armHasGuard")) (EVar "arms")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "armUnsafeMention") (EVar "p"))) (EVar "arms")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "armToClause") (EVar "vis")) (EVar "name")) (EVar "p")) (EVar "pats")) (EVar "k"))) (EVar "arms"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "matchParamFixArms" ((PVar "vis") (PVar "name") (PVar "pats") (PVar "p") (PVar "k") (PVar "arms")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "arms")) (ELit (LInt 2))) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EVar "armHasGuard")) (EVar "arms")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "armUnsafeMention") (EVar "p"))) (EVar "arms")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "armRebindsParam") (EVar "pats")) (EVar "k"))) (EVar "arms")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "armToClause") (EVar "vis")) (EVar "name")) (EVar "p")) (EVar "pats")) (EVar "k"))) (EVar "arms"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "armHasGuard" (TyFun (TyCon "Arm") (TyCon "Bool")))
 (DFunDef false "armHasGuard" ((PCon "Arm" PWild (PVar "guards") PWild)) (EApp (EVar "isNonEmptyL") (EVar "guards")))
 (DTypeSig false "armMentionsParam" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Bool"))))
@@ -219,7 +223,7 @@ armPatIsWild (Arm pat _ _) = patIsWild pat
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "armToClause" false) (mem "isBareParam" false) (mem "matchBodyOnBareParam" false) (mem "patIsWild" false) (mem "ruleNameMatchParam" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "armRebindsParam" false) (mem "armToClause" false) (mem "isBareParam" false) (mem "matchBodyOnBareParam" false) (mem "patIsWild" false) (mem "ruleNameMatchParam" false) (mem "unwrapLoc" false) (mem "wholeWordIn" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameMatchParam")) (fa "summary" (ELit (LString "function body is a `match` on a bare parameter (prefer multi-clause; STYLE §8)"))) (fa "doc" (ELit (LString "A function whose whole body is a `match` on one of its own parameters is clearer as several clauses: the patterns move into the parameter position and the extra indentation level goes away. This enforces STYLE section 8, a repository taste ruling.\n\nBefore:\n  len xs = match xs\n    [] => 0\n    _ :: t => 1 + len t\nAfter:\n  len [] = 0\n  len (_ :: t) = 1 + len t"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit))))) (EVar "ruleMatchOnParam")) (EApp (EVar "Some") (EVar "matchParamFix"))))
 (DTypeSig false "ruleMatchOnParam" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
@@ -243,7 +247,7 @@ armPatIsWild (Arm pat _ _) = patIsWild pat
 (DFunDef false "matchParamFix" (PWild (PCon "DFunDef" (PVar "vis") (PVar "name") (PVar "pats") (PVar "body") PWild PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchBodyOnBareParam") (EVar "pats")) (EVar "body"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "p") (PVar "k") (PVar "arms")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "matchParamFixArms") (EVar "vis")) (EVar "name")) (EVar "pats")) (EVar "p")) (EVar "k")) (EVar "arms")))))))
 (DFunDef false "matchParamFix" (PWild PWild) (EVar "None"))
 (DTypeSig false "matchParamFixArms" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "matchParamFixArms" ((PVar "vis") (PVar "name") (PVar "pats") (PVar "p") (PVar "k") (PVar "arms")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "arms")) (ELit (LInt 2))) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EVar "armHasGuard")) (EVar "arms")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "armUnsafeMention") (EVar "p"))) (EVar "arms")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "armToClause") (EVar "vis")) (EVar "name")) (EVar "p")) (EVar "pats")) (EVar "k"))) (EVar "arms"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "matchParamFixArms" ((PVar "vis") (PVar "name") (PVar "pats") (PVar "p") (PVar "k") (PVar "arms")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "arms")) (ELit (LInt 2))) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EVar "armHasGuard")) (EVar "arms")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "armUnsafeMention") (EVar "p"))) (EVar "arms")) (EVar "None") (EIf (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "armRebindsParam") (EVar "pats")) (EVar "k"))) (EVar "arms")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "armToClause") (EVar "vis")) (EVar "name")) (EVar "p")) (EVar "pats")) (EVar "k"))) (EVar "arms"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "armHasGuard" (TyFun (TyCon "Arm") (TyCon "Bool")))
 (DFunDef false "armHasGuard" ((PCon "Arm" PWild (PVar "guards") PWild)) (EApp (EVar "isNonEmptyL") (EVar "guards")))
 (DTypeSig false "armMentionsParam" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Bool"))))

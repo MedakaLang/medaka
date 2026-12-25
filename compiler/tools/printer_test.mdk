@@ -9,9 +9,7 @@ import frontend.ast.{Decl(..)}
 import frontend.lex_literal.{readCharacter}
 import frontend.parser.{parse, parseWithPositionsOpt}
 import string.{contains, endsWith, join}
-import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue
-}
+import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
 import tools.fmt.{formatSource}
 import tools.printer.{
   escStringLit,
@@ -253,27 +251,15 @@ listScrutinee comment =
     ++ comment
     ++ ["    let a = work", "    a"]
 
-test "a comment inside a `match`'s scrutinee moves to the first arm in one run" =
-  let source = """
-    f x = match g x [
-      alpha,  -- why
-      beta,
-    ]
-      _ => 1
-    """
-  let laidOut =
-    """
-    f x = match g x [
-      alpha,
-      beta,
-    ]
-      -- why
-
-      _ => 1
-    """
-  expectAll [
-    expectEqual laidOut (formatSource source),
-    expectEqual laidOut (formatSource laidOut),
+test "a comment in the list that ends a `match`'s scrutinee stays by its element" = expectEach
+  [
+    unchanged "beside an element" [
+      "f x = match g x [",
+      "  alpha,  -- why",
+      "  beta,",
+      "]",
+      "  _ => 1",
+    ],
   ]
 
 test "a comment inside a bracketed `match` scrutinee stays between the brackets" = expectEach
@@ -399,6 +385,12 @@ test "a record update keeps its parentheses after a bare constructor" = expectEa
       "m r = f x { r | a = 1 }",
     ],
   ]
+
+test "a negative operand of `!` keeps its parentheses" = expectEach [
+  unchanged "as an argument" ["v = f !(-1)"],
+  unchanged "alone" ["v = !(-x)"],
+  unchanged "a positive one needs none" ["v = f !x"],
+]
 
 test "a comment between a body and its `where` stays between them" = expectEach
   [

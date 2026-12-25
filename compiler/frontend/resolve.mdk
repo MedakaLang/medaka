@@ -263,6 +263,9 @@ public export data ResError =
   -- exporting module ids (never empty).  The remedy is to select it from the
   -- import, as `UnboundVariableExported` is for a value.
   | UnknownTypeExported String (List String) (Option Loc)
+  -- a type position holding the name of an interface: the name as written and the
+  -- interface, which differ where the name is another language's
+  | InterfaceAsType String String (Option Loc)
   | UnknownEffect String (Option Loc)
   | UnknownField String (Option Loc)
   | FieldNotInRecord String String (Option Loc)
@@ -514,6 +517,9 @@ resImportHelp : ResError -> Option String
 resImportHelp (UnboundVariableExported n ms _) =
   Some "add \{importChoices n ms}\{preludeNameNote n}"
 resImportHelp (UnknownTypeExported n ms _) = Some "add \{importChoices n ms}"
+resImportHelp (InterfaceAsType n iface _) =
+  Some
+    "`\{iface}` is an interface, not a type\{haskellNote n iface}: write a type variable and constrain it, as in `\{iface} a => …`"
 resImportHelp (CtorTypeNotImported _ homes _) =
   Some "add \{orChoices (map ctorImport homes)}"
 resImportHelp (PrivateNameElsewhere n _ ms _) =
@@ -567,6 +573,7 @@ resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
 resErrorLoc (UnknownConstructor _ l _ _) = l
 resErrorLoc (UnknownType _ l _) = l
 resErrorLoc (UnknownTypeExported _ _ l) = l
+resErrorLoc (InterfaceAsType _ _ l) = l
 resErrorLoc (UnknownEffect _ l) = l
 resErrorLoc (UnknownField _ l) = l
 resErrorLoc (FieldNotInRecord _ _ l) = l
@@ -662,7 +669,7 @@ public export data Env = Env {
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
   sugCtorsMemo : Ref (Option (List SugCand)),
   localValues : OrdMap Unit,  -- this file's own top-level value names only — never
--- prelude/imported; lets `localBinding` tell "own binding" apart from "elsewhere".
+  -- prelude/imported; lets `localBinding` tell "own binding" apart from "elsewhere".
 }  -- imported module (needs a selective import, not a typo fix; audit #5).
 -- (modId, expValues) pairs for every non-`core` module this file `import`s
 -- (multi-module path only; single-file `buildEnv` leaves this `[]`) — lets
@@ -1982,8 +1989,17 @@ nearestAmong names n =
 -- nearest type name in scope.
 unknownTypeErrors : Env -> String -> Option Loc -> List ResError
 unknownTypeErrors env n loc = match dedup (modulesExportingType env n)
-  [] => [UnknownType n loc (suggestType env n)]
+  [] => match interfaceMeant env n
+    Some iface => [InterfaceAsType n iface loc]
+    None => [UnknownType n loc (suggestType env n)]
   mods => [UnknownTypeExported n mods loc]
+
+-- The interface in scope that [n], which names no type, is or is another language's
+-- name for.
+interfaceMeant : Env -> String -> Option String
+interfaceMeant env n =
+  let named = optionOr n (lookupAssoc n interfaceAliases)
+  if contains named env.interfaces then Some named else None
 
 -- module ids, of the modules this file imports, that export a type [n]
 modulesExportingType : Env -> String -> List String
@@ -3696,6 +3712,7 @@ resErrorSexp (UnknownConstructor n _ _ _) =
 resErrorSexp (UnknownType n _ _) = "(UnknownType " ++ escStr n ++ ")"
 resErrorSexp (UnknownTypeExported n ms _) =
   "(UnknownTypeExported \{escStr n} \{joinWith " " (map escStr ms)})"
+resErrorSexp (InterfaceAsType n _ _) = "(UnknownType " ++ escStr n ++ ")"
 resErrorSexp (UnknownEffect n _) = "(UnknownEffect " ++ escStr n ++ ")"
 resErrorSexp (UnknownField n _) = "(UnknownField " ++ escStr n ++ ")"
 resErrorSexp (FieldNotInRecord f r _) =
@@ -3954,6 +3971,7 @@ ppResError (UnboundQualifiedMember n m b _ _) =
 ppResError (UnknownConstructor n _ _ _) = "unknown constructor `\{n}`"
 ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
 ppResError (UnknownType n _ _) = "unknown type `\{n}`"
+ppResError (InterfaceAsType n _ _) = "unknown type `\{n}`"
 ppResError (UnknownEffect n _) =
   if n == "Mut" || n == "Panic" then
     "unknown effect `\{n}`: the `Mut` and `Panic` purity labels were removed; delete the annotation"
@@ -4129,6 +4147,7 @@ resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
 resErrorCode (UnknownConstructor _ _ _ _) = RUnknownCtor
 resErrorCode (UnknownType _ _ _) = RUnknownType
 resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
+resErrorCode (InterfaceAsType _ _ _) = RUnknownType
 resErrorCode (UnknownEffect _ _) = RUnknownEffect
 resErrorCode (UnknownField _ _) = RUnknownField
 resErrorCode (FieldNotInRecord _ _ _) = RFieldNotInRecord

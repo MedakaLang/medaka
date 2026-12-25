@@ -60,3 +60,9 @@ commentOutside o =
 suppressedMatch o = match o
   None => None
   Some x => Some (g x)
+
+-- `mk 1` is a call: as the argument of `map` it would be made once, and also for a
+-- `None`, so the lambda stays around it.
+partialCall k m = match lookup k m
+  None => None
+  Some x => Some (mk 1 x)

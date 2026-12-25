@@ -2,28 +2,23 @@
 --
 -- A codemod is a NAMED, source-preserving AST transform: parse a `.mdk` file
 -- (WITH positions + comments), rewrite its declarations, and re-render through
--- the comment-preserving formatter (`tools.fmt.formatProgram`).  The registry
+-- the comment-preserving formatter (`tools.fmt.formatRewritten`).  The registry
 -- mirrors `tools.lint`'s `Rule` pattern — adding a codemod is ONE constructor
 -- function + ONE entry in `allCodemods`.  The CLI layer (medaka_cli.mdk) never
 -- touches the record fields directly; it goes through the exported accessors
 -- (`codemodName`/`codemodMk`/`codemodWarnDecls`/…) exactly as it does for lint.
 --
 -- ── Position/comment invariant (why re-render is safe) ──────────────────────
--- `codemodSource` threads the parser's position side-channels
--- (`positionsDecls`/`positionsVariantLines`/`positionsChainLines`/
--- `positionsLastContentLine`) BACK INTO `formatProgram` UNCHANGED.  That is only
--- sound because a codemod transform NEVER adds, removes, or reorders a decl, a
--- `data` variant, or a continuation-chain operand — it only rewrites TYPES in
--- place.  A transform that violates that (e.g. one that splices a new decl) would
--- desynchronise the side-channels and MUST NOT reuse this core.
+-- `codemodSource` prints the rewritten declarations over the positions the source
+-- was parsed with.  That is only sound because a codemod transform NEVER adds,
+-- removes, or reorders a decl, a `data` variant, or a continuation-chain operand —
+-- it only rewrites TYPES in place.  A transform that violates that (e.g. one that
+-- splices a new decl) would desynchronise the positions and MUST NOT reuse this
+-- core.
 --
--- ⚠️ VERBATIM SAFETY-NET CAVEAT.  `formatProgram`'s Option-C net (fmt.mdk:336-417)
--- re-emits a NON-data decl's ORIGINAL source lines verbatim whenever that decl
--- carries an INTERIOR single-line comment the chain/block paths can't anchor.
--- For such a decl the type rewrite is present in the AST but SILENTLY DISCARDED
--- from the rendered output (the original text wins).  Callers doing a bulk strip
--- MUST grep for residue afterwards (the PR-1 harness does exactly this).  Data
--- decls are exempt (their comments are placed per-variant, a reflow-safe path).
+-- A declaration with a comment the printer cannot place is kept as its source text,
+-- which would drop the rewrite.  `codemodSource` answers `KeptAsWritten` then, and no
+-- part of the file is rewritten.
 --
 -- No stdlib imports (compiler isolation): generic helpers come from support.util.
 --
@@ -42,15 +37,10 @@ import frontend.parser.{
   parseResult,
   ParseError,
   parseSourceSyntaxPairs,
-  positionsDecls,
-  positionsVariantLines,
 }
-import frontend.lexer.{collectComments, tokenizeWithOffsetPairs}
-import frontend.parse_result.{
-  parsedDecls, parsedPositions, parsedMetadata, metadataTrailingCommas,
-  metadataUnitStarts
-}
-import tools.fmt.{formatProgram}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parse_result.{parsedDecls}
+import tools.fmt.{formatRewritten}
 import support.util.{
   escStr,
   reverseL,
@@ -83,6 +73,11 @@ public export data Codemod = Codemod {
   mk : List String -> Result String (Decl -> (Decl, Bool)),
   warn : List String -> List Decl -> List String,
 }
+
+-- Why a file could not be rewritten: it does not parse, or the declaration at a line
+-- has a comment that its rewritten text cannot keep in place.  Both cases are failures.
+-- lint-disable-next-line rule-clone-type
+public export data CodemodFault = Unparsed ParseError | KeptAsWritten Int
 
 -- ── registry ────────────────────────────────────────────────────────────────
 -- Adding a codemod = one mkX/warnX pair + one entry here.
@@ -143,42 +138,21 @@ codemodListingLine c =
 -- and — ONLY when something changed — re-render through the comment-preserving
 -- formatter.  `None` = nothing changed (the caller MUST NOT write: this keeps a
 -- codemod from doubling as `fmt` and keeps it off non-fmt-clean or #51 float
--- files that carry no target label).  Parse errors surface as `Err ParseError`
--- so the CLI reports them through the shared `ppParseError` path.
+-- files that carry no target label).
 export
 codemodSource : (Decl -> (Decl, Bool)) ->
   String ->
-  Result ParseError (Option String)
+  Result CodemodFault (Option String)
 codemodSource xf src = do
-  _ <- parseResult src
+  _ <- mapErr Unparsed (parseResult src)
   let (toks, pairs) = tokenizeWithOffsetPairs src
   let parsed =
     optionOrPanic "parse error" (parseSourceSyntaxPairs src toks pairs)
-  let decls = parsedDecls parsed
-  let pos = parsedPositions parsed
-  let metadata = parsedMetadata parsed
-  let (decls2, changed) = mapDeclsChanged xf decls
-  if not changed then
-    Ok None
+  let rewritten = map xf (parsedDecls parsed)
+  if any snd rewritten then
+    mapErr KeptAsWritten (map Some (formatRewritten src parsed rewritten))
   else
-    let comments = collectComments src
-    Ok
-      (Some
-        (formatProgram
-          decls2
-          (positionsDecls pos)
-          (positionsVariantLines pos)
-          (metadataTrailingCommas metadata)
-          (metadataUnitStarts metadata)
-          comments
-          src))
-
-mapDeclsChanged : (Decl -> (Decl, Bool)) -> List Decl -> (List Decl, Bool)
-mapDeclsChanged _ [] = ([], False)
-mapDeclsChanged xf (d :: ds) =
-  let (d2, c1) = xf d
-  let (ds2, c2) = mapDeclsChanged xf ds
-  (d2 :: ds2, c1 || c2)
+    Ok None
 
 -- ── the `effect-labels` transform ────────────────────────────────────────────
 -- Per-label action, parsed from `--strip`/`--rename`.  Not an `Option String`

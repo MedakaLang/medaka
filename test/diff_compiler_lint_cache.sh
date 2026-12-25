@@ -562,7 +562,9 @@ CACHE="$CACHE_SAVE"
 # active, so populating with every index-reading rule disabled (`rule-stdlib-reimpl`,
 # `rule-let-underscore-unit`, `rule-discarded-result`,
 # `rule-foldable-on-result`, `rule-walker-wildcard`,
-# `rule-comment-stale-backtick`, `rule-unused-import`) must not poison the
+# `rule-comment-stale-backtick`, `rule-unused-import`, `rule-bool-simplify`,
+# `rule-concat-to-interp`, `rule-double-reverse`, `rule-fuse-list-pipeline`,
+# `rule-match-to-map`) must not poison the
 # entry with a degraded (empty) stdlib index: a LATER default-rules `--cache`
 # read of the same entry must still see the finding.
 # corpus/stdlib-reimpl.mdk (copied in from test/lint_rule_fixtures above) reimplements
@@ -573,7 +575,7 @@ CACHE="$CACHE_SAVE"
 rm -rf "$CACHE" "$XDG_CACHE_HOME" corpus8
 mkdir corpus8
 cp corpus/stdlib-reimpl.mdk corpus8/
-DISABLE8=rule-stdlib-reimpl,rule-let-underscore-unit,rule-discarded-result,rule-foldable-on-result,rule-walker-wildcard,rule-comment-stale-backtick,rule-unused-import
+DISABLE8=rule-stdlib-reimpl,rule-let-underscore-unit,rule-discarded-result,rule-foldable-on-result,rule-walker-wildcard,rule-comment-stale-backtick,rule-unused-import,rule-bool-simplify,rule-concat-to-interp,rule-double-reverse,rule-fuse-list-pipeline,rule-match-to-map
 "$MEDAKA" lint --disable "$DISABLE8" --cache corpus8 > "$WORK/warm8_populate.txt" 2>&1
 printf '%s\n' "$?" >> "$WORK/warm8_populate.txt"
 if grep -q 'rule-stdlib-reimpl' "$WORK/warm8_populate.txt"; then

@@ -686,6 +686,171 @@ share_at "$side"; share_case no "a commit that reached main only inside a merged
 share_at "$m2"; git -C "$SHARE" update-ref -d refs/remotes/origin/main; share_case no "a repository with no origin/main"
 cd "$WORK" || exit 1
 
+# ── Whose builder a tree may take (builder_kin, test/lib/builder_share.sh) ────────
+#
+# A tree with no builder takes the one of a worktree on its own line of work. Every
+# case below that must be refused is a builder that would compile a tree whose work
+# it is no part of, or one that cannot compile it in one stage.
+#
+#   M0 ── M1 ── M2(origin/main)      G1: a branch that has merged
+#          \    / ├── W1 ── W2       the branch the asking tree is on
+#           G1 ─┘  └── S1            another branch
+KIN="$WORK/kin"
+kin_setup() {
+  mkdir -p "$KIN/repo" && cd "$KIN/repo" || return 1
+  git init -q . || return 1
+  git symbolic-ref HEAD refs/heads/main || return 1
+  git config user.email preflight@test.invalid || return 1
+  git config user.name preflight || return 1
+  git config commit.gpgsign false || return 1
+  echo m0 >a.txt && git add . && git commit -qm M0 || return 1
+  echo m1 >>a.txt && git commit -qam M1 || return 1
+  k_m1="$(git rev-parse HEAD)"
+  git checkout -q -b merged || return 1
+  echo g1 >g.txt && git add . && git commit -qm G1 || return 1
+  k_g1="$(git rev-parse HEAD)"
+  git checkout -q main || return 1
+  git merge -q --no-ff -m M2 merged || return 1
+  k_m2="$(git rev-parse HEAD)"
+  git update-ref refs/remotes/origin/main "$k_m2" || return 1
+  git checkout -q -b work || return 1
+  echo w1 >>a.txt && git commit -qam W1 || return 1
+  k_w1="$(git rev-parse HEAD)"
+  echo w2 >>a.txt && git commit -qam W2 || return 1
+  k_w2="$(git rev-parse HEAD)"
+  git checkout -q -b side "$k_m2" || return 1
+  echo s1 >b.txt && git add . && git commit -qm S1 || return 1
+  k_s1="$(git rev-parse HEAD)"
+  git checkout -q --detach "$k_m2" || return 1
+  git worktree add -q --detach "$KIN/asks" "$k_w2" || return 1
+  git worktree add -q --detach "$KIN/p" "$k_w2" || return 1
+  git worktree add -q --detach "$KIN/q" "$k_w1" || return 1
+}
+kin_setup || {
+  echo "FAIL: could not build the repo for the kin cases, so they did not run."
+  exit 1
+}
+kin_none() { rm -rf "${KIN:?}/${1:?}/.medaka"; }
+# kin_builder TREE GENERATION CODEGEN [SOURCES]: give TREE a builder with those stamps.
+# SOURCES `main` writes the stamp the build script writes, with the builder's digest;
+# any other text is written as it is.
+kin_builder() {
+  kin_none "$1"
+  mkdir -p "$KIN/$1/.medaka/builder" "$KIN/$1/.medaka/package" || return 1
+  printf '#!/bin/sh\n# MEDAKA_EMITTER_MODE %s\n' "$1" >"$KIN/$1/.medaka/builder/medaka_emitter" && chmod +x "$KIN/$1/.medaka/builder/medaka_emitter"
+  printf '%s\n' "$2" >"$KIN/$1/.medaka/builder/generation"
+  printf '%s\n' "$3" >"$KIN/$1/.medaka/builder/codegen.srcstamp"
+  echo be >"$KIN/$1/.medaka/builder/backend.srcstamp"
+  echo "package of $1" >"$KIN/$1/.medaka/package/package.o"
+  case "${4:-}" in
+    '') ;;
+    main) printf 'main %s\n' "$(builder_digest "$KIN/$1/.medaka/builder/medaka_emitter")" >"$KIN/$1/.medaka/builder/sources" ;;
+    *) printf '%s\n' "$4" >"$KIN/$1/.medaka/builder/sources" ;;
+  esac
+}
+kin_at() { git -C "$KIN/$1" checkout -q --detach "$2"; }
+# kin_case WANT LABEL: builder_kin for $KIN/asks, generation 5, code generator cg,
+# prints the tree named WANT (p or q), or nothing when WANT is none.
+kin_case() {
+  _kc="$(builder_kin "$KIN/asks" 5 cg)"
+  _kc_rc=$?
+  case "$1" in
+    none) [ -z "$_kc" ] && [ "$_kc_rc" != 0 ] || fail "builder kin: $2: answered '$_kc', should be none" ;;
+    *) [ -n "$_kc" ] && [ "$_kc_rc" = 0 ] && [ "$_kc" -ef "$KIN/$1" ] || fail "builder kin: $2: answered '$_kc', should be $1" ;;
+  esac
+}
+
+kin_case none "no worktree has a builder"
+kin_builder p 5 cg; kin_case p "a worktree at the same branch commit"
+kin_builder asks 5 cg; kin_none p; kin_case none "the asking tree's own builder is not an answer"
+kin_none asks
+kin_builder p 4 cg; kin_case none "a builder of another generation"
+kin_builder p 5 other; kin_case none "a builder with another code generator"
+kin_builder p 5 cg; rm -f "$KIN/p/.medaka/package/package.o"; kin_case none "a builder with no kept package"
+kin_builder p 5 cg; rm -f "$KIN/p/.medaka/builder/backend.srcstamp"; kin_case none "a builder with no stamp of its passes"
+kin_builder p 5 cg; chmod -x "$KIN/p/.medaka/builder/medaka_emitter"; kin_case none "a builder that is not executable"
+kin_none p
+kin_builder q 5 cg; kin_case q "a worktree at an earlier commit of the branch"
+kin_builder p 5 cg; kin_case p "the nearer of two worktrees on the branch"
+kin_at q "$k_w2"; kin_builder q 5 cg main; kin_case q "of two equally near, the one whose builder is of main's sources"
+kin_builder p 5 cg "main 0000"; kin_case q "a main stamp that speaks of another binary is no main stamp"
+kin_at asks "$k_m2"; kin_at p "$k_m2"; kin_at q "$k_m2"; kin_builder p 5 cg "main 0000"; kin_builder q 5 cg main
+kin_case q "on main, a tree with a stale stamp does not hide one with a good stamp"
+kin_at asks "$k_w2"; kin_at p "$k_w2"
+kin_at q "$k_w1"; kin_none p; kin_none q
+kin_at asks "$k_w1"; kin_at p "$k_w2"; kin_builder p 5 cg; kin_case p "a worktree at a later commit of the branch"
+kin_none p
+kin_at asks "$k_w2"; kin_at p "$k_s1"; kin_builder p 5 cg; kin_case none "a worktree on another branch"
+kin_at p "$k_m1"; kin_builder p 5 cg; kin_case none "a worktree at a commit of main, its builder of its own edits"
+kin_builder p 5 cg main; kin_case p "a worktree at a commit of main, its builder of main's sources"
+kin_at p "$k_g1"; kin_builder p 5 cg; kin_case none "a worktree left at a commit of a branch that has merged"
+kin_builder p 5 cg main; kin_case p "that worktree with a builder of main's sources"
+kin_at asks "$k_m2"; kin_builder p 5 cg; kin_case none "the asking tree on main, a worktree left on a merged branch"
+kin_at p "$k_m2"; kin_builder p 5 cg; kin_case none "two trees at one commit of main, a builder of one's own edits"
+kin_builder p 5 cg main; kin_case p "two trees at one commit of main, a builder of main's sources"
+kin_at p "$k_w1"; kin_builder p 5 cg; kin_case none "the asking tree on main, the other on a branch off it"
+kin_at asks "$k_w2"; kin_at p "$k_w2"; kin_builder p 5 cg
+git -C "$KIN/repo" update-ref refs/remotes/origin/main "$k_m1"
+git -C "$KIN/repo" update-ref refs/remotes/other/main "$k_w2"; kin_case none "a commit that is in another remote's main"
+git -C "$KIN/repo" update-ref -d refs/remotes/other/main
+git -C "$KIN/repo" update-ref refs/remotes/team/fork/main "$k_w2"; kin_case none "a commit that is in the main of a remote with a slash in its name"
+git -C "$KIN/repo" update-ref -d refs/remotes/team/fork/main
+git -C "$KIN/repo" update-ref -d refs/remotes/origin/main; kin_case none "a repository with no origin/main"
+git -C "$KIN/repo" update-ref refs/remotes/origin/main "$k_m2"
+
+# The take (builder_from_kin, test/build_native_medaka.sh) judges what it copies
+# again, because the tree it was pointed at may have built or moved in between. Here
+# it is pointed at $KIN/p whatever state that tree is in.
+eval "$(sed -n '/^builder_from_kin() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+# take_case WANT LABEL: the take by $KIN/asks succeeds (yes) or is refused (no).
+take_case() {
+  _tc="$(
+    ROOT="$KIN/asks"
+    BUILDER_GENERATION=5
+    FP_CODEGEN=cg
+    BUILDER_DIR="$ROOT/.medaka/builder"
+    BUILDER="$BUILDER_DIR/medaka_emitter"
+    BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
+    BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
+    BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
+    BUILDER_SOURCES_STAMP="$BUILDER_DIR/sources"
+    PKG_KEEP_DIR="$ROOT/.medaka/package"
+    PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
+    BASE_RECORD_DIR="$ROOT/.medaka/base-record"
+    builder_kin() { printf '%s\n' "$KIN/p"; }
+    mkdir -p "$BUILDER_DIR"
+    if builder_from_kin; then echo yes; else echo no; fi
+  )"
+  [ "$_tc" = "$1" ] || fail "builder take: $2: answered $_tc, should be $1"
+}
+took() { cat "$KIN/asks/.medaka/$1" 2>/dev/null; }
+
+kin_none asks; kin_at asks "$k_w2"; kin_at p "$k_w2"
+kin_builder p 5 cg; echo k >"$KIN/p/.medaka/package/key"; echo r >"$KIN/p/.medaka/package/runtime"
+mkdir -p "$KIN/p/.medaka/base-record"; echo rec >"$KIN/p/.medaka/base-record/base-1.rec"; echo ll >"$KIN/p/.medaka/base-record/base-1.ll"
+take_case yes "a builder of the same branch commit"
+cmp -s "$KIN/asks/.medaka/builder/medaka_emitter" "$KIN/p/.medaka/builder/medaka_emitter" || fail "builder take: the builder is not the other tree's"
+[ "$(took builder/codegen.srcstamp)/$(took builder/generation)/$(took builder/backend.srcstamp)" = "cg/5/be" ] || fail "builder take: the stamps are not the other tree's"
+[ "$(took package/package.o)/$(took package/key)/$(took package/runtime)" = "package of p/k/r" ] || fail "builder take: the package or its key is not the other tree's"
+[ "$(took base-record/base-1.rec)/$(took base-record/base-1.ll)" = "rec/ll" ] || fail "builder take: the pair is not the other tree's"
+[ ! -e "$KIN/asks/.medaka/builder/sources" ] || fail "builder take: a builder of a tree's own edits was stamped main"
+kin_none asks; kin_builder p 5 cg "main 0000"; take_case yes "a branch builder beside a main stamp that speaks of another binary"
+[ ! -e "$KIN/asks/.medaka/builder/sources" ] || fail "builder take: a main stamp of another binary was carried over"
+kin_none asks; kin_builder p 5 other; take_case no "a builder whose stamp names another code generator"
+[ ! -e "$KIN/asks/.medaka/builder/medaka_emitter" ] || fail "builder take: a refused builder was installed"
+kin_builder p 4 cg; take_case no "a builder of another generation"
+kin_builder p 5 cg; rm -f "$KIN/p/.medaka/builder/backend.srcstamp"; take_case no "a builder with no stamp of its passes"
+kin_builder p 5 cg; printf '#!/bin/sh\n' >"$KIN/p/.medaka/builder/medaka_emitter"; take_case no "a file that is no medaka"
+kin_at p "$k_s1"; kin_builder p 5 cg; take_case no "a tree that moved to another branch"
+kin_at p "$k_m1"; kin_builder p 5 cg; take_case no "a tree at a commit of main, its builder of its own edits"
+kin_builder p 5 cg; printf 'main\n' >"$KIN/p/.medaka/builder/sources"; take_case no "a main stamp with no digest"
+kin_builder p 5 cg "main 0000"; take_case no "a main stamp that speaks of another binary"
+kin_builder asks 5 other; take_case no "a refusal"
+grep -q "MEDAKA_EMITTER_MODE asks" "$KIN/asks/.medaka/builder/medaka_emitter" 2>/dev/null || fail "builder take: a refused take replaced the asking tree's own builder"
+kin_none asks; kin_builder p 5 cg main; take_case yes "a tree at a commit of main, its builder of main's sources"
+[ "$(took builder/sources)" = "$(cat "$KIN/p/.medaka/builder/sources")" ] || fail "builder take: a builder of main's sources lost its stamp"
+cd "$WORK" || exit 1
+
 # ── When the stdlib's interface files are left alone (test/lib/interface_stamp.sh) ──
 #
 # A build that skips the write vouches for files it did not make. Every case that

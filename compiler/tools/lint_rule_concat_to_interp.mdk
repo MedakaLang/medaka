@@ -56,6 +56,7 @@ import tools.lint_core.{
   mkVisitorRule,
 }
 import list.{last, somes}
+import tools.lint_pins.{Pins(..), pinsOf, typeDecided}
 import tools.lint_shared.{
   bindingOf,
   rebinds,
@@ -79,13 +80,13 @@ rule =
       summary =
         "`++` chain mixing string literals and expressions. Prefer string interpolation `\"…\\{e}…\"` (hlint 'use interpolation')",
       doc =
-        "A `++` chain mixing string literals with expressions reads better as string interpolation.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\"",
+        "A `++` chain mixing string literals with expressions reads better as string interpolation. `++` makes each operand a `String` and an interpolation does not, so the fix is unsafe unless the enclosing declaration has a signature or each operand says its own type.\n\nBefore:\n  \"n = \" ++ show n ++ \"!\"\nAfter:\n  \"n = \\{show n}!\"",
       category = Style,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = Fixable,
-      needs = [NeedsScopes, NeedsWildIndex],
+      needs = [NeedsScopes, NeedsStdlibIndex, NeedsWildIndex],
     }
     ruleConcatToInterp
     None
@@ -189,12 +190,14 @@ concatChainOf _ = None
 -- location (a field access); the finding then points from the first located
 -- operand to the last, so it lands on the chain, not on its declaration.  The
 -- chain is picked at its bracketing node when there is one, because an
--- interpolated string is atomic and takes the brackets with it.
+-- interpolated string is atomic and takes the brackets with it.  [chOperands] are the
+-- operands as written.
 data ChainHit = ChainHit {
   chRewritten : Expr,
   chSpan : Option Loc,
   chAt : Option Loc,
   chBrackets : Option Loc,
+  chOperands : List Expr,
 }
 
 concatChainPick : FileFacts -> Expr -> Option (Option ChainHit, List Expr)
@@ -214,6 +217,7 @@ chainHit rewritten brackets chain = ChainHit {
   chSpan = tightSpan chain,
   chAt = orElseLoc (tightSpan chain) (operandsSpan chain),
   chBrackets = brackets,
+  chOperands = concatOperands chain,
 }
 
 operandsSpan : Expr -> Option Loc
@@ -229,32 +233,34 @@ ruleConcatToInterp : StdlibIndex ->
   Positions ->
   List Decl ->
   List Visitor
-ruleConcatToInterp idx _ facts _ _ = [OnDecl (concatToInterpAt idx facts)]
+ruleConcatToInterp idx _ facts _ _ =
+  [OnDecl (concatToInterpAt facts (pinsOf idx facts))]
 
-concatToInterpAt : StdlibIndex -> FileFacts -> Ctx -> Decl -> List Finding
-concatToInterpAt idx facts ctx d =
+concatToInterpAt : FileFacts -> Pins -> Ctx -> Decl -> List Finding
+concatToInterpAt facts pins ctx d =
   map
-    (concatToInterpHit idx facts ctx)
+    (concatToInterpHit pins ctx)
     (somes (declHeadHits (concatChainPick facts) d))
 
-concatToInterpHit : StdlibIndex -> FileFacts -> Ctx -> ChainHit -> Finding
-concatToInterpHit idx facts ctx hit =
-  let rewritten = holeValues idx facts hit.chRewritten
+concatToInterpHit : Pins -> Ctx -> ChainHit -> Finding
+concatToInterpHit pins ctx hit =
+  let rewritten = holeValues pins.pnIndex pins.pnFacts hit.chRewritten
   concatToInterpFinding
     (orElseLoc hit.chAt ctx.ctxSpan)
     rewritten
     (fixLater (_ =>
       concatToInterpFix
-        idx
-        facts
+        (interpTrust pins ctx hit)
+        pins
         ctx
         (replaceSpan (bindingOf rewritten) hit.chBrackets hit.chSpan)
         rewritten))
 
--- A hole renders its value with `display`, which on an `Int`, a `Float` or a `Char` is
--- the prelude's `intToString`, `floatToString` or `charToStr`.  A hole holding one of
--- those, or `display`, applied to a value holds the value instead.  A call whose head
--- the file rebinds keeps its place.
+-- A hole renders its value with `display`, which on an `Int` or a `Char` is the
+-- prelude's `intToString` or `charToStr`.  A hole holding one of those, or `display`,
+-- applied to a value holds the value instead.  A call whose head the file rebinds
+-- keeps its place.  So does `floatToString`: it may be all that makes its argument a
+-- `Float`, as in `floatToString 1`, where the `1` alone is an `Int`.
 holeValues : StdlibIndex -> FileFacts -> Expr -> Expr
 holeValues idx facts (EStringInterp parts) =
   EStringInterp (map (holeValuePart idx facts) parts)
@@ -271,7 +277,24 @@ holeValue idx facts e = match unwrapLoc e
 
 isDisplayConversion : Expr -> Bool
 isDisplayConversion f = match unwrapLoc f
-  EVar n => contains n ["intToString", "floatToString", "charToStr", "display"]
+  EVar n => contains n ["intToString", "charToStr", "display"]
+  _ => False
+
+-- `++` beside a string literal makes each operand a `String`, and a dropped conversion
+-- its argument an `Int` or a `Char`; a hole takes any `Display`.
+interpTrust : Pins -> Ctx -> ChainHit -> Applicability
+interpTrust pins ctx hit =
+  if all (holeDecided pins ctx) hit.chOperands then Safe else Unsafe
+
+holeDecided : Pins -> Ctx -> Expr -> Bool
+holeDecided pins ctx e = match unwrapLoc e
+  EApp f _ if isDisplayCall f && usesPreludeName pins.pnIndex pins.pnFacts f =>
+    True
+  _ => typeDecided pins ctx (holeValue pins.pnIndex pins.pnFacts e)
+
+isDisplayCall : Expr -> Bool
+isDisplayCall f = match unwrapLoc f
+  EVar n => n == "display"
   _ => False
 
 concatToInterpFinding : Option Loc -> Expr -> Memo (Option Fix) -> Finding
@@ -289,18 +312,18 @@ concatToInterpFinding loc rewritten fix = Finding {
 -- The fix replaces the chain's span with the interpolated string.  An interpolation
 -- hole desugars to a call of `display`, so the fix is withheld where the file binds
 -- `display`: that binding would capture the new call.
-concatToInterpFix : StdlibIndex ->
-  FileFacts ->
+concatToInterpFix : Applicability ->
+  Pins ->
   Ctx ->
   Option Loc ->
   Expr ->
   Option Fix
-concatToInterpFix idx facts ctx span rewritten =
-  if rebinds idx facts ctx "display" then
+concatToInterpFix trust pins ctx span rewritten =
+  if rebinds pins.pnIndex pins.pnFacts ctx "display" then
     None
   else
     replaceFix
-      Safe
+      trust
       "interpolate the string"
       span
       (bindingOf rewritten)

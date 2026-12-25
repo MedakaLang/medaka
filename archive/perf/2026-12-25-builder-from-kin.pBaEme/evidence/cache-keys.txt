@@ -1,0 +1,3 @@
+binaries the box stored, by the date in their key (entries and tombstones of the build cache):
+  2026-12-23: two-stage 210 (of a clean tree 76), one-stage 310
+  2026-12-24: two-stage 248 (of a clean tree 79), one-stage 462

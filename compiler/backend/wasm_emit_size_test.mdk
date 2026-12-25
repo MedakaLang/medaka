@@ -1,0 +1,164 @@
+-- Sibling test for `compiler/backend/wasm_emit.mdk` ([P-TEST-SIBLING]): how the text of
+-- a program grows with it.  Each shape is emitted at n, 2n and 3n, and what the second
+-- step adds is what the first added, which only a text linear in n gives.  The shapes of
+-- shared match arms are emitted by the LLVM backend too, which shares the rule.
+
+import backend.llvm_emit_test_support_test.{llOf}
+import backend.wasm_emit_test_support_test.{watOf}
+import list.{drop}
+import string.{lines, trimLeft, unlines}
+import test.{Expectation, expectAll, expectEqual, labelFail}
+
+-- [sizeOf] measures the program [srcAt] gives.
+expectLinear : (String -> Int) -> Int -> (Int -> String) -> Expectation
+expectLinear sizeOf n srcAt =
+  let at = k => sizeOf (srcAt (n * k))
+  let one = at 1
+  let two = at 2
+  let three = at 3
+  expectEqual (two - one) (three - two)
+
+watLines : String -> Int
+watLines src = length (lines (watOf src))
+
+llLines : String -> Int
+llLines src = length (lines (llOf src))
+
+-- Every name has three digits, whatever its number.
+numbered : (Int -> String) -> Int -> List String
+numbered line n = map (i => line (100 + i)) [0..n]
+
+-- A group of [n] functions whose bodies are [bodyOf], all held by a list.
+groupOf : (Int -> String) -> Int -> String
+groupOf bodyOf n =
+  unlines
+    ([
+        "data Fs = End | More (Int -> Int) Fs", "each fs = match fs",
+        "  End => 0", "  More f rest => f 1 + each rest", ""
+      ]
+      ++ [
+        "g a b = each (\{foldRight (i acc => "(More h\{100 + i} \{acc})") "End" [0..n]})",
+      ]
+      ++ ["  where"]
+      ++ numbered (i => "    h\{i} x = if x > 5 then a + b else \{bodyOf i}") n
+      ++ ["", "main = g 1 2"])
+
+test "a chain of local functions" =
+  expectLinear
+    watLines
+    10
+    (groupOf (i => if i == 100 then "x" else "h\{i - 1} (x + 1)"))
+
+test "a chain of local functions, callers first" = expectLinear
+  watLines
+  10
+  (n => groupOf (i => if i == 99 + n then "x" else "h\{i + 1} (x + 1)") n)
+
+test "a cycle of local functions" = expectLinear watLines 10 (n =>
+  groupOf (i => if i == 99 + n then "h100 (x + 1)" else "h\{i + 1} (x + 1)") n)
+
+-- The last arm has a leaf under each constructor.
+wildcardOf : Int -> String
+wildcardOf n =
+  unlines
+    (["data T"]
+      ++ ["  = C100 Int"]
+      ++ drop 1 (numbered (i => "  | C\{i} Int") n)
+      ++ ["", "h x = if x > 900 then h (x - 1) else x", ""]
+      ++ ["g t u x = match (t, u)"]
+      ++ numbered (i => "  (C\{i} a, C\{i} b) => a + b") n
+      ++ ["  _ => \{joinPlus (numbered (i => "h (x + \{i})") n)}"]
+      ++ ["", "main = g (C100 1) (C101 2) 3"])
+
+joinPlus : List String -> String
+joinPlus [] = "0"
+joinPlus (x :: xs) = fold (acc y => "\{acc} + \{y}") x xs
+
+test "an arm that every constructor's leaf selects" = expectAll [
+  labelFail "Wasm" (expectLinear watLines 10 wildcardOf),
+  labelFail "LLVM" (expectLinear llLines 10 wildcardOf),
+]
+
+-- Arms with a leaf under each of two heads and a body apiece.
+sharedOf : Int -> String
+sharedOf n =
+  unlines
+    (["data O = N | S Int", "", "data T", "  = C100"]
+      ++ drop 1 (numbered (i => "  | C\{i}") n)
+      ++ ["", "h x = if x > 900 then h (x - 1) else x", ""]
+      ++ ["g a m x = match (a, m)", "  (S 1, _) => 1"]
+      ++ numbered
+        (i =>
+          "  (_, C\{i}) => \{joinPlus (map (k => "h (x + \{i + k})") [0..12])}")
+        n
+      ++ ["", "main = g N C101 3"])
+
+deepestIndent : String -> Int
+deepestIndent src =
+  let indentOf line = stringLength line - stringLength (trimLeft line)
+  fold (acc line => max acc (indentOf line)) 0 (lines src)
+
+test "arms that two leaves select" = expectAll [
+  labelFail "Wasm" (expectLinear watLines 10 sharedOf),
+  labelFail "LLVM" (expectLinear llLines 10 sharedOf),
+]
+
+-- A level of indentation for each arm is a copy of the tree's lines for each arm.
+test "the text of one shared arm's block is not nested in the next's" =
+  expectEqual
+    (deepestIndent (watOf (sharedOf 2)))
+    (deepestIndent (watOf (sharedOf 12)))
+
+-- Matches in the last arm of one another, each with two leaves that select it.
+nestedOf : Int -> String
+nestedOf n =
+  unlines
+    (["data O = N | S Int", ""]
+      ++ ["g x\{joinSpaced (numbered (i => " a\{i} b\{i}") n)} ="]
+      ++ nestedArms 1 (numbered intToString n)
+      ++ ["", "main = g 7\{joinSpaced (numbered (_ => " N (S 1)") n)}"])
+
+joinSpaced : List String -> String
+joinSpaced = fold (++) ""
+
+nestedArms : Int -> List String -> List String
+nestedArms depth [] = ["\{pad depth}x"]
+nestedArms depth (i :: rest) =
+  [
+      "\{pad depth}match (a\{i}, b\{i})",
+      "\{pad depth}  (S u, S v) => u + v + \{i}",
+      "\{pad depth}  _ =>",
+    ]
+    ++ nestedArms (depth + 2) rest
+
+pad : Int -> String
+pad depth = if depth <= 0 then "" else "  \{pad (depth - 1)}"
+
+test "matches nested in each other's wildcard arm" = expectAll [
+  labelFail "Wasm" (expectLinear watLines 5 nestedOf),
+  labelFail "LLVM" (expectLinear llLines 5 nestedOf),
+]
+
+-- Under each constructor, a switch with a branch for that constructor alone.
+sameCtorOf : Int -> String
+sameCtorOf n =
+  unlines
+    (["data T"]
+      ++ ["  = C100 Int"]
+      ++ drop 1 (numbered (i => "  | C\{i} Int") n)
+      ++ ["", "same t u = match t"]
+      ++ flatMap
+        (i => ["  C\{i} a => match u", "    C\{i} b => a - b", "    _ => 1"])
+        [100..100 + n]
+      ++ ["", "main = same (C100 1) (C101 2)"])
+
+test "a switch with one branch over many constructors" =
+  expectLinear watLines 10 sameCtorOf
+
+-- The text of a nest deeper than the emitter indents.
+ifChainOf : Int -> String
+ifChainOf n =
+  "g x = \{fold (acc i => "if x == \{i} then \{i + 200} else (\{acc})") "x" [100..100 + n]}\n\nmain = g 7"
+
+test "the characters of a chain of conditions" =
+  expectLinear (src => stringLength (watOf src)) 30 ifChainOf

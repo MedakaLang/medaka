@@ -29,7 +29,9 @@ import tools.lint_core.{
 }
 import tools.lint_index.{ProjectIndex}
 import tools.lint_scope.{FileScopes}
-import tools.lint_shared.{ruleNameLetUnderscoreUnit, unwrapLoc}
+import tools.lint_shared.{
+  earlier, outerStart, ruleNameLetUnderscoreUnit, unwrapLoc
+}
 
 export
 rule : Rule
@@ -103,12 +105,3 @@ headStart : Expr -> Option Loc
 headStart (EApp f _) = headStart f
 headStart (ELoc l _) = Some l
 headStart _ = None
-
-outerStart : Expr -> Option Loc
-outerStart (ELoc l _) = Some l
-outerStart _ = None
-
-earlier : Loc -> Loc -> Loc
-earlier a b = match (a, b)
-  (Loc _ al ac _ _, Loc _ bl bc _ _) =>
-    if al < bl || al == bl && ac <= bc then a else b

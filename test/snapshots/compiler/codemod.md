@@ -1,33 +1,28 @@
 # META
-source_lines=319
+source_lines=293
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/codemod.mdk — the `medaka codemod` framework + registry.
 --
 -- A codemod is a NAMED, source-preserving AST transform: parse a `.mdk` file
 -- (WITH positions + comments), rewrite its declarations, and re-render through
--- the comment-preserving formatter (`tools.fmt.formatProgram`).  The registry
+-- the comment-preserving formatter (`tools.fmt.formatRewritten`).  The registry
 -- mirrors `tools.lint`'s `Rule` pattern — adding a codemod is ONE constructor
 -- function + ONE entry in `allCodemods`.  The CLI layer (medaka_cli.mdk) never
 -- touches the record fields directly; it goes through the exported accessors
 -- (`codemodName`/`codemodMk`/`codemodWarnDecls`/…) exactly as it does for lint.
 --
 -- ── Position/comment invariant (why re-render is safe) ──────────────────────
--- `codemodSource` threads the parser's position side-channels
--- (`positionsDecls`/`positionsVariantLines`/`positionsChainLines`/
--- `positionsLastContentLine`) BACK INTO `formatProgram` UNCHANGED.  That is only
--- sound because a codemod transform NEVER adds, removes, or reorders a decl, a
--- `data` variant, or a continuation-chain operand — it only rewrites TYPES in
--- place.  A transform that violates that (e.g. one that splices a new decl) would
--- desynchronise the side-channels and MUST NOT reuse this core.
+-- `codemodSource` prints the rewritten declarations over the positions the source
+-- was parsed with.  That is only sound because a codemod transform NEVER adds,
+-- removes, or reorders a decl, a `data` variant, or a continuation-chain operand —
+-- it only rewrites TYPES in place.  A transform that violates that (e.g. one that
+-- splices a new decl) would desynchronise the positions and MUST NOT reuse this
+-- core.
 --
--- ⚠️ VERBATIM SAFETY-NET CAVEAT.  `formatProgram`'s Option-C net (fmt.mdk:336-417)
--- re-emits a NON-data decl's ORIGINAL source lines verbatim whenever that decl
--- carries an INTERIOR single-line comment the chain/block paths can't anchor.
--- For such a decl the type rewrite is present in the AST but SILENTLY DISCARDED
--- from the rendered output (the original text wins).  Callers doing a bulk strip
--- MUST grep for residue afterwards (the PR-1 harness does exactly this).  Data
--- decls are exempt (their comments are placed per-variant, a reflow-safe path).
+-- A declaration with a comment the printer cannot place is kept as its source text,
+-- which would drop the rewrite.  `codemodSource` answers `KeptAsWritten` then, and no
+-- part of the file is rewritten.
 --
 -- No stdlib imports (compiler isolation): generic helpers come from support.util.
 --
@@ -46,15 +41,10 @@ import frontend.parser.{
   parseResult,
   ParseError,
   parseSourceSyntaxPairs,
-  positionsDecls,
-  positionsVariantLines,
 }
-import frontend.lexer.{collectComments, tokenizeWithOffsetPairs}
-import frontend.parse_result.{
-  parsedDecls, parsedPositions, parsedMetadata, metadataTrailingCommas,
-  metadataUnitStarts
-}
-import tools.fmt.{formatProgram}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parse_result.{parsedDecls}
+import tools.fmt.{formatRewritten}
 import support.util.{
   escStr,
   reverseL,
@@ -87,6 +77,11 @@ public export data Codemod = Codemod {
   mk : List String -> Result String (Decl -> (Decl, Bool)),
   warn : List String -> List Decl -> List String,
 }
+
+-- Why a file could not be rewritten: it does not parse, or the declaration at a line
+-- has a comment that its rewritten text cannot keep in place.  Both cases are failures.
+-- lint-disable-next-line rule-clone-type
+public export data CodemodFault = Unparsed ParseError | KeptAsWritten Int
 
 -- ── registry ────────────────────────────────────────────────────────────────
 -- Adding a codemod = one mkX/warnX pair + one entry here.
@@ -147,42 +142,21 @@ codemodListingLine c =
 -- and — ONLY when something changed — re-render through the comment-preserving
 -- formatter.  `None` = nothing changed (the caller MUST NOT write: this keeps a
 -- codemod from doubling as `fmt` and keeps it off non-fmt-clean or #51 float
--- files that carry no target label).  Parse errors surface as `Err ParseError`
--- so the CLI reports them through the shared `ppParseError` path.
+-- files that carry no target label).
 export
 codemodSource : (Decl -> (Decl, Bool)) ->
   String ->
-  Result ParseError (Option String)
+  Result CodemodFault (Option String)
 codemodSource xf src = do
-  _ <- parseResult src
+  _ <- mapErr Unparsed (parseResult src)
   let (toks, pairs) = tokenizeWithOffsetPairs src
   let parsed =
     optionOrPanic "parse error" (parseSourceSyntaxPairs src toks pairs)
-  let decls = parsedDecls parsed
-  let pos = parsedPositions parsed
-  let metadata = parsedMetadata parsed
-  let (decls2, changed) = mapDeclsChanged xf decls
-  if not changed then
-    Ok None
+  let rewritten = map xf (parsedDecls parsed)
+  if any snd rewritten then
+    mapErr KeptAsWritten (map Some (formatRewritten src parsed rewritten))
   else
-    let comments = collectComments src
-    Ok
-      (Some
-        (formatProgram
-          decls2
-          (positionsDecls pos)
-          (positionsVariantLines pos)
-          (metadataTrailingCommas metadata)
-          (metadataUnitStarts metadata)
-          comments
-          src))
-
-mapDeclsChanged : (Decl -> (Decl, Bool)) -> List Decl -> (List Decl, Bool)
-mapDeclsChanged _ [] = ([], False)
-mapDeclsChanged xf (d :: ds) =
-  let (d2, c1) = xf d
-  let (ds2, c2) = mapDeclsChanged xf ds
-  (d2 :: ds2, c1 || c2)
+    Ok None
 
 -- ── the `effect-labels` transform ────────────────────────────────────────────
 -- Per-label action, parsed from `--strip`/`--rename`.  Not an `Option String`
@@ -324,13 +298,14 @@ declEffectWarn _ _ = []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Loc" false) (mem "Decl" true) (mem "mapTyInDecl" false) (mem "EffAtomTy" true) (mem "effAtomSurface" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "ParseError" false) (mem "parseSourceSyntaxPairs" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false) (mem "parsedPositions" false) (mem "parsedMetadata" false) (mem "metadataTrailingCommas" false) (mem "metadataUnitStarts" false))))
-(DUse false (UseGroup ("tools" "fmt") ((mem "formatProgram" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "ParseError" false) (mem "parseSourceSyntaxPairs" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
+(DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false))))
+(DUse false (UseGroup ("tools" "fmt") ((mem "formatRewritten" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false))))
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
 (DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
+(DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
 (DTypeSig true "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
 (DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod")))
 (DTypeSig false "effectLabelsCodemod" (TyCon "Codemod"))
@@ -354,11 +329,8 @@ declEffectWarn _ _ = []
 (DFunDef false "codemodListing" () (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "codemodListingLine")) (EVar "allCodemods"))))
 (DTypeSig false "codemodListingLine" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodListingLine" ((PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "codemodName") (EVar "c")))) (ELit (LString " — "))) (EApp (EVar "$core.display") (EApp (EVar "codemodDescr") (EVar "c")))) (ELit (LString "\n    "))) (EApp (EVar "$core.display") (EApp (EVar "codemodArgHelp") (EVar "c")))) (ELit (LString ""))))
-(DTypeSig true "codemodSource" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "codemodSource" ((PVar "xf") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseResult") (EVar "src"))) (ELam (PWild) (ELet false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (ELet false (PVar "parsed") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))) (ELet false (PVar "decls") (EApp (EVar "parsedDecls") (EVar "parsed")) (ELet false (PVar "pos") (EApp (EVar "parsedPositions") (EVar "parsed")) (ELet false (PVar "metadata") (EApp (EVar "parsedMetadata") (EVar "parsed")) (ELet false (PTuple (PVar "decls2") (PVar "changed")) (EApp (EApp (EVar "mapDeclsChanged") (EVar "xf")) (EVar "decls")) (EIf (EApp (EVar "not") (EVar "changed")) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "formatProgram") (EVar "decls2")) (EApp (EVar "positionsDecls") (EVar "pos"))) (EApp (EVar "positionsVariantLines") (EVar "pos"))) (EApp (EVar "metadataTrailingCommas") (EVar "metadata"))) (EApp (EVar "metadataUnitStarts") (EVar "metadata"))) (EVar "comments")) (EVar "src"))))))))))))))))
-(DTypeSig false "mapDeclsChanged" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
-(DFunDef false "mapDeclsChanged" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
-(DFunDef false "mapDeclsChanged" ((PVar "xf") (PCons (PVar "d") (PVar "ds"))) (EBlock (DoLet false false (PTuple (PVar "d2") (PVar "c1")) (EApp (EVar "xf") (EVar "d"))) (DoLet false false (PTuple (PVar "ds2") (PVar "c2")) (EApp (EApp (EVar "mapDeclsChanged") (EVar "xf")) (EVar "ds"))) (DoExpr (ETuple (EBinOp "::" (EVar "d2") (EVar "ds2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
+(DTypeSig true "codemodSource" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "CodemodFault")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "codemodSource" ((PVar "xf") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Unparsed")) (EApp (EVar "parseResult") (EVar "src")))) (ELam (PWild) (ELet false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (ELet false (PVar "parsed") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))) (ELet false (PVar "rewritten") (EApp (EApp (EVar "map") (EVar "xf")) (EApp (EVar "parsedDecls") (EVar "parsed"))) (EIf (EApp (EApp (EVar "any") (EVar "snd")) (EVar "rewritten")) (EApp (EApp (EVar "mapErr") (EVar "KeptAsWritten")) (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EApp (EVar "formatRewritten") (EVar "src")) (EVar "parsed")) (EVar "rewritten")))) (EApp (EVar "Ok") (EVar "None")))))))))
 (DData Private "EffAction" () ((variant "ADrop" (ConPos)) (variant "ARename" (ConPos (TyCon "String")))) ())
 (DTypeSig false "mkEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))))))
 (DFunDef false "mkEffectLabels" ((PVar "args")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "need at least one --strip <labels> or --rename Old=New")))) (arm (PCon "Ok" (PVar "acts")) () (EApp (EVar "Ok") (EApp (EVar "mapTyInDecl") (EApp (EVar "effTyNode") (EVar "acts")))))))
@@ -406,13 +378,14 @@ declEffectWarn _ _ = []
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Loc" false) (mem "Decl" true) (mem "mapTyInDecl" false) (mem "EffAtomTy" true) (mem "effAtomSurface" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "ParseError" false) (mem "parseSourceSyntaxPairs" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false) (mem "parsedPositions" false) (mem "parsedMetadata" false) (mem "metadataTrailingCommas" false) (mem "metadataUnitStarts" false))))
-(DUse false (UseGroup ("tools" "fmt") ((mem "formatProgram" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "ParseError" false) (mem "parseSourceSyntaxPairs" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
+(DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false))))
+(DUse false (UseGroup ("tools" "fmt") ((mem "formatRewritten" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false))))
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
 (DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
+(DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
 (DTypeSig true "allCodemods" (TyApp (TyCon "List") (TyCon "Codemod")))
 (DFunDef false "allCodemods" () (EListLit (EVar "effectLabelsCodemod")))
 (DTypeSig false "effectLabelsCodemod" (TyCon "Codemod"))
@@ -436,11 +409,8 @@ declEffectWarn _ _ = []
 (DFunDef false "codemodListing" () (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "codemodListingLine")) (EVar "allCodemods"))))
 (DTypeSig false "codemodListingLine" (TyFun (TyCon "Codemod") (TyCon "String")))
 (DFunDef false "codemodListingLine" ((PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "codemodName") (EVar "c")))) (ELit (LString " — "))) (EApp (EVar "$core.display") (EApp (EVar "codemodDescr") (EVar "c")))) (ELit (LString "\n    "))) (EApp (EVar "$core.display") (EApp (EVar "codemodArgHelp") (EVar "c")))) (ELit (LString ""))))
-(DTypeSig true "codemodSource" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "codemodSource" ((PVar "xf") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseResult") (EVar "src"))) (ELam (PWild) (ELet false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (ELet false (PVar "parsed") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))) (ELet false (PVar "decls") (EApp (EVar "parsedDecls") (EVar "parsed")) (ELet false (PVar "pos") (EApp (EVar "parsedPositions") (EVar "parsed")) (ELet false (PVar "metadata") (EApp (EVar "parsedMetadata") (EVar "parsed")) (ELet false (PTuple (PVar "decls2") (PVar "changed")) (EApp (EApp (EVar "mapDeclsChanged") (EVar "xf")) (EVar "decls")) (EIf (EApp (EVar "not") (EVar "changed")) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "formatProgram") (EVar "decls2")) (EApp (EVar "positionsDecls") (EVar "pos"))) (EApp (EVar "positionsVariantLines") (EVar "pos"))) (EApp (EVar "metadataTrailingCommas") (EVar "metadata"))) (EApp (EVar "metadataUnitStarts") (EVar "metadata"))) (EVar "comments")) (EVar "src"))))))))))))))))
-(DTypeSig false "mapDeclsChanged" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
-(DFunDef false "mapDeclsChanged" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
-(DFunDef false "mapDeclsChanged" ((PVar "xf") (PCons (PVar "d") (PVar "ds"))) (EBlock (DoLet false false (PTuple (PVar "d2") (PVar "c1")) (EApp (EVar "xf") (EVar "d"))) (DoLet false false (PTuple (PVar "ds2") (PVar "c2")) (EApp (EApp (EVar "mapDeclsChanged") (EVar "xf")) (EVar "ds"))) (DoExpr (ETuple (EBinOp "::" (EVar "d2") (EVar "ds2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
+(DTypeSig true "codemodSource" (TyFun (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "CodemodFault")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "codemodSource" ((PVar "xf") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Unparsed")) (EApp (EVar "parseResult") (EVar "src")))) (ELam (PWild) (ELet false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (ELet false (PVar "parsed") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))) (ELet false (PVar "rewritten") (EApp (EApp (EMethodRef "map") (EVar "xf")) (EApp (EVar "parsedDecls") (EVar "parsed"))) (EIf (EApp (EApp (EDictApp "any") (EVar "snd")) (EVar "rewritten")) (EApp (EApp (EVar "mapErr") (EVar "KeptAsWritten")) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EApp (EVar "formatRewritten") (EVar "src")) (EVar "parsed")) (EVar "rewritten")))) (EApp (EVar "Ok") (EVar "None")))))))))
 (DData Private "EffAction" () ((variant "ADrop" (ConPos)) (variant "ARename" (ConPos (TyCon "String")))) ())
 (DTypeSig false "mkEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool"))))))
 (DFunDef false "mkEffectLabels" ((PVar "args")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "Err") (EVar "msg"))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "need at least one --strip <labels> or --rename Old=New")))) (arm (PCon "Ok" (PVar "acts")) () (EApp (EVar "Ok") (EApp (EVar "mapTyInDecl") (EApp (EVar "effTyNode") (EVar "acts")))))))

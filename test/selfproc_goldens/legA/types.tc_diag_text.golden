@@ -131,6 +131,7 @@ implSubject : String -> String -> String
 implTupleHeadKindMsg : String -> Int -> List Kind -> String
 indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : List Atom -> List Atom -> String
+instanceHeadDiffersMsg : String -> List Mono -> List Mono -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
 interpolateHelp : String

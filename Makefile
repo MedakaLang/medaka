@@ -249,7 +249,7 @@ inlang-types:
 ## The unit-rows codec and binder renumbering; no entry imports the module or
 ## its sibling.
 inlang-ir-core-tests:
-	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk compiler/ir/core_codec_test.mdk compiler/ir/unit_rows_test.mdk compiler/ir/core_locs_test.mdk
+	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/match_decision_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk compiler/ir/core_codec_test.mdk compiler/ir/unit_rows_test.mdk compiler/ir/core_locs_test.mdk
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:
@@ -411,9 +411,12 @@ inlang-backend-global-plan-test:
 ## String-literal segments of wasm_emit.mdk: one `(data $strseg_N)` per distinct
 ## payload, shared by every site that spells the same bytes.
 ##
+## The plan of a group of local functions (backend/wasm_let_groups.mdk), and the
+## size of the emitted text of groups, matches and conditions, linear in each.
+##
 ## The edge loader text of wasm_loader.mdk; no entry imports the sibling.
 inlang-backend-wasm-emit-tests:
-	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
+	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_emit_size_test.mdk compiler/backend/wasm_let_groups_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
 
 ## The Wasm physical-identity registry (backend/wasm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
@@ -459,7 +462,7 @@ inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk
 
 inlang-tools-native-probe-printer-test:
-	./medaka test compiler/tools/native_probe_printer_test.mdk compiler/tools/printer_test.mdk
+	./medaka test compiler/tools/native_probe_printer_test.mdk compiler/tools/printer_test.mdk compiler/tools/fmt_faithful_test.mdk
 
 inlang-tools-native-probe-tco-test:
 	./medaka test compiler/tools/native_probe_tco_test.mdk
@@ -546,7 +549,7 @@ inlang-compiler-cli-test-support:
 ## directory and the flag combinations do. compiler/tools/lint_cli_test.mdk is
 ## outside every entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-lint-parts-tests:
-	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_cli_test.mdk
+	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_pins_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_cli_test.mdk
 
 ## #2701 leg 3: compiler/tools/lint_test.mdk is outside every entry's
 ## import closure ([W-MODULE-BLIND]), so its renderer-parity property

@@ -102,9 +102,10 @@ export import tools.lint_walk.{
 }
 
 -- ── fixing ───────────────────────────────────────────────────────────────────
--- A source fixed to its fixed point: the span edits of the active rules first,
--- then the whole-declaration fixers over the result.  Returns the fixed source
--- and the number of fixes made, or why it was left alone.  The CLI's `--fix` and
+-- A source fixed to its fixed point: rounds of the span edits of the active rules and
+-- then the whole-declaration fixers over the result, until a round leaves nothing for
+-- the declaration fixers or `LF.fixPassLimit` of them have run.  Returns the fixed
+-- source and the number of fixes made, or why it was left alone.  The CLI's `--fix` and
 -- the fixture drivers share this one path.  `place` holds what the
 -- rules read of the files around the source (`fixPlaceOf`).
 export
@@ -116,34 +117,39 @@ fixSource : StdlibIndex ->
   String ->
   String ->
   Result String LF.FixRun
-fixSource idx limit only disable place path src = match lintParseSource src
-  Err e => Err (parseFailure src path e)
-  Ok parsed =>
-    let editRules = filter emitsEdits (selectRules only disable)
-    if isEmpty editRules then
-      wholeDeclFix only disable (LF.Settled src 0) parsed
-    else match (LF.applyFixes
-      (editLinter idx editRules place src parsed)
-      limit
-      path
-      src)
-      Err e => Err "\{path}: \{LF.fixErrorText e}"
-      Ok run => match LF.runParts run
-        (_, 0) => wholeDeclFix only disable run parsed
-        (edited, _) => match lintParseSource edited
-          Err e => Err (parseFailure edited path e)
-          Ok reparsed => wholeDeclFix only disable run reparsed
-
--- The whole-declaration fixers over the source `run` left, keeping its cap.
-wholeDeclFix : List String ->
-  List String ->
-  LF.FixRun ->
-  (List Decl, Positions) ->
-  Result String LF.FixRun
-wholeDeclFix only disable run (decls, pos) =
-  let (edited, n) = LF.runParts run
-  let (out, adapted) = applyFixes only disable edited decls pos
-  Ok (LF.sameCap run out (n + adapted))
+fixSource idx limit only disable place path src0 = rounds LF.fixPassLimit src0 0
+  where
+    editRules = filter emitsEdits (selectRules only disable)
+    rounds left src made = do
+      parsed <- mapErr (parseFailure src path) (lintParseSource src)
+      edited <- if isEmpty editRules then
+        Ok (LF.Settled src 0)
+      else
+        mapErr
+          (e => "\{path}: \{LF.fixErrorText e}")
+          (LF.applyFixes
+            (editLinter idx editRules place src parsed)
+            limit
+            path
+            src)
+      let (text, edits) = LF.runParts edited
+      (decls, pos) <- if edits == 0 then
+        Ok parsed
+      else
+        mapErr (parseFailure text path) (lintParseSource text)
+      let (out, adapted) = applyFixes limit only disable text decls pos
+      let total = made + edits + adapted
+      if adapted == 0 || out == text then
+        Ok (LF.sameCap edited text (made + edits))
+      else match lintParseSource out
+        Err e =>
+          let why = parseFailure out path e
+          Err "\{path}: \{LF.fixErrorText (LF.FixedOutputDoesNotParse 1 why)}"
+        Ok _ =>
+          if left <= 1 then
+            Ok (LF.Capped out total)
+          else
+            rounds (left - 1) out total
 
 parseFailure : String -> String -> ParseError -> String
 parseFailure src path e = ppDiagCliSrc src path (parseErrDiag path e)
@@ -163,7 +169,9 @@ indexForRules only =
 -- What `--fix` left in the fixed source `src`: one entry per finding the rules
 -- `only` and `disable` select still report, holding its fix's applicability, or
 -- `None` when it has no fix.  A fix over a comment counts as `Suggest`, as `--fix`
--- treats it.  A source that does not parse leaves nothing to report.
+-- treats it.  A finding of a rule that rewrites whole declarations carries no fix of
+-- its own, and is `Unsafe` where the rule is.  A source that does not parse leaves
+-- nothing to report.
 export
 fixLeftovers : StdlibIndex ->
   List String ->
@@ -175,19 +183,27 @@ fixLeftovers : StdlibIndex ->
 fixLeftovers idx only disable place path src = match lintParseSource src
   Err _ => []
   Ok parsed =>
-    let found =
-      editFindings idx (selectRules only disable) place path src parsed
+    let active = selectRules only disable
+    let found = editFindings idx active place path src parsed
+    let unsafeRules =
+      map
+        (r => r.name)
+        (filter
+          (r =>
+            isSome r.fix && maxApplicability r.meta.fixability == Some Unsafe)
+          active)
     map
-      (f => map (fx => fx.fixApplicability) (memoGet f.fix))
+      (f => match memoGet f.fix
+        Some fx => Some fx.fixApplicability
+        None => if elem f.rule unsafeRules then Some Unsafe else None)
       (LF.demoteOverComments path src found)
 
 -- A rule whose fixes are span edits rather than a whole-declaration rewrite:
 -- fixable, yet carrying no declaration fixer.
 emitsEdits : Rule -> Bool
 emitsEdits r = match r.meta.fixability
-  Fixable => isNone r.fix
   NotFixable => False
-  _ => True
+  _ => isNone r.fix
 
 -- The findings of a source under `rules`, or why it does not parse.  A finding
 -- that an inline directive suppresses carries no fix: the directive says the

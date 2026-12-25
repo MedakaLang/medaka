@@ -234,6 +234,7 @@ import types.tc_solve_check.{
   finalizeNumBoundary,
   gateRefutes,
   goalResiduals,
+  holdDeferredGoals,
   withKnownSupers,
   numConstrainedIds,
   oblPredOf,
@@ -1922,19 +1923,24 @@ inferUserImplBodies env allProg ce cur decls =
     ce
     cur
     (filterList (i => implHeadParametric (snd i)) impls)
-  let keptImpl =
-    filterList
-      (uOblIsDecidableNow env.teDyn.dcModule.mcGraph)
+  let decidable = uOblIsDecidableNow env.teDyn.dcModule.mcGraph
+  let (keptImpl, openImpl) =
+    partition
+      decidable
       (wWindow env.teDyn.dcModule.mcCells.implObls (snd implOblsSnap))
-  let keptCall =
-    filterList
-      (uOblIsDecidableNow env.teDyn.dcModule.mcGraph)
-      (wWindow env.teDyn.dcModule.mcCells.obls (snd callSnap))
+  let (keptCall, openCall) =
+    partition decidable (wWindow env.teDyn.dcModule.mcCells.obls (snd callSnap))
   wRestore env.teDyn.dcModule.mcCells.implObls implOblsSnap
   wRestore env.teDyn.dcModule.mcCells.obls callSnap
   wPushAll env.teDyn.dcModule.mcCells.implObls (reverseL keptImpl)
   wPushAll env.teDyn.dcModule.mcCells.obls (reverseL keptCall)
-  ()
+  -- The undecided goals leave the list, and with it the undetermined-goal
+  -- verdict; the instance that reduces one is still held to it, now that
+  -- every body is checked and the heads' and methods' variables are declared.
+  holdDeferredGoals
+    env.teDyn.dcModule
+    env.teDyn.dcModule.mcCells.residualUnivRef.value
+    (reverseL openImpl ++ reverseL openCall)
 
 -- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias or constructor
 -- in the head has its own report, and says nothing of the type its writer meant, so the

@@ -1,0 +1,29 @@
+   2.1 make: Entering directory '<scratch>/kin-E'
+   2.1 sh test/build_native_medaka.sh
+   2.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   3.8 bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+   3.9   build cache: no entry for emitter-cbd24fab02559ac981b6e84395d1390c2c44f292e8b9efccd8acfe736aadc450--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   4.1 cold start: no <scratch>/kin-E/medaka_emitter; the first emitter is a stored builder (builder-g
+   4.1 stage A: emitter provenance unknown (fresh bootstrap, or copied in from another tree) — rebuilding from current source ...
+  31.4 stage A: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/kin-E/medaka_emitte
+  36.6   codegen: partition 2s; compile 1s (508 of 509 partitions from the partition cache); ThinLTO link 2s.
+  36.6 stage A: link done (thinlto-mod-auto-hot, 509 partitions, 5s).
+  36.7 stage A: rebuilt <scratch>/kin-E/medaka_emitter from current source (thinlto-mod-auto-hot, 33s 
+  36.7   build cache: stored emitter-cbd24fab02559ac981b6e84395d1390c2c44f292e8b9efccd8acfe736aadc450--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4dff
+  36.8   build cache: evicted medaka-6770063b72a971275a68556e791260458a44520dde5a822e18db50a0d8dd921d-8699e1801eaa415e9d3fb6ba67a8c35862d5ef433b99c764a52346b
+  36.8   build cache: no entry for medaka-60d38be6d07bc30ff00d7222e751f5cca78ae5e922efdb15dba4fd0ea5ebe039-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+  36.8 stage B: package: emitting the stdlib package beside the CLI emit ...
+  36.8 stage B: medaka_emitter -> medaka_cli.ll ...
+  82.9 stage B: package: hit (20901834 bytes of IR; emit 6s, hit 1s).
+  82.9 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/kin-E/medaka ...
+  85.1   codegen: 470 units and the entry; 470 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.
+  85.1 stage B: link done (thinlto-mod-auto-hot, 470 partitions, 2s).
+  85.1 stage B: built <scratch>/kin-E/medaka (thinlto-mod-auto-hot, 48s for emit + link).
+  85.2   build cache: stored medaka-60d38be6d07bc30ff00d7222e751f5cca78ae5e922efdb15dba4fd0ea5ebe039-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de66122
+  85.2   build cache: evicted medaka-b7cb4afe0552217f0260c5191b341e09bd9d17811809a4516bdfa3e735fb66a2-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de6612
+  85.4 stdlib interface files: restored from the build cache (iface-a00c402d181cbea6e580a5ba38f766468e22b834fe83756bde4092a598054d31).
+  85.4 builder: <scratch>/kin-E/medaka is kept as the builder of the one-stage builds after this one.
+  85.8 
+  85.8 BUILT <scratch>/kin-E/medaka
+  85.9 make: Leaving directory '<scratch>/kin-E'
+  85.9 exit 0

@@ -1574,7 +1574,7 @@ formatFile check path = match readFile path
         (None, Some fault) =>
           Unformattable
             "was not rewritten: the formatted text does not parse (\{fault}). This is a fault in the formatter, and the file is unchanged"
-        (None, None) => match rewriteSource path formatted
+        (None, None) => match rewriteSource path src formatted
           Err e => Unformattable "cannot be written: \{hostTextAt path e}"
           Ok _ => Reformatted runs
 

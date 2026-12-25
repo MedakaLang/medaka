@@ -4312,6 +4312,16 @@ ifaceMember = defer
   t <- peekP
   ifaceMemberRest name (Some (locOfSpan ctx s q)) pats t
 
+-- The position of the last token consumed that is not a layout token: a type wrapped
+-- onto deeper lines ends in the dedents that close them.
+lastCodePos : Parser Int
+lastCodePos = ParserE (ctx pos => POk (codeBefore (contextTokens ctx) pos) pos)
+
+codeBefore : Array Token -> Int -> Int
+codeBefore toks pos = match peekTok toks (pos - 1)
+  TNewline | TIndent | TDedent if pos > 1 => codeBefore toks (pos - 1)
+  _ => pos - 1
+
 ifaceMemberRest : String ->
   Option Loc ->
   List Pat ->
@@ -4320,6 +4330,8 @@ ifaceMemberRest : String ->
 ifaceMemberRest name nameLoc _ TColon = defer
   advance
   ty <- sigTy
+  end <- lastCodePos
+  recordUnitStart 6 end
   deferPure (IfaceMethod name ty None nameLoc)
 ifaceMemberRest name nameLoc pats t
   | startsClauseBody t = defer
@@ -5552,7 +5564,7 @@ parseProgram = defer
 
 -- ── Position side-channel ─────────────────────────────────────────────────
 -- Three channels, surfaced for `medaka fmt`'s
--- comment-interleaving engine (`formatProgram`):
+-- comment-interleaving engine (`formatParsed`):
 --   * decl_positions  — per top-level decl, a (line, end_line) pair, in source
 --                        order;
 --   * variant_lines   — start line of each `data` variant, flat across the file

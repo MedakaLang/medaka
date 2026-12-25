@@ -1,6 +1,6 @@
 -- Fixture for rule-double-reverse autofix.
--- NEGATIVE: `import list.*` exports its own `reverse`, so the fix is withheld.
+-- POSITIVE: `import list.*` brings in the `reverse` the rule is about.
 
 import list.*
 
-dbl xs = reverse (reverse xs)
+dbl xs = xs

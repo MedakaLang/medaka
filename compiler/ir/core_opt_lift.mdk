@@ -27,9 +27,9 @@ import ir.core_walk.{
   foldExpr,
   rewriteExpr,
 }
-import list.{get, indexed, reverse}
+import ir.let_group.{byCycle}
+import list.{get, reverse}
 import map.{entries}
-import support.scc.{tarjanSCCs}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -181,9 +181,8 @@ withLiftedOrigins lifted facts = match facts.factSymbolOrigins
 -- One walk of the group judges the calls of every run.
 admit : OrdMap a -> OrdMap Unit -> List CBind -> CExpr -> OrdMap (List String)
 admit scope copied binds body =
-  let members = omFromNames (bindNames binds) omEmpty
   let read = map (b => (b, freeNames (bindClauses b))) binds
-  let candidates = filterMap (candidate scope copied) (runsOf members read)
+  let candidates = filterMap (candidate scope copied) (byCycle omKeys read)
   let calls = omFromPairs (flatMap runCalls candidates) omEmpty
   if not (isEmpty candidates) then noteCalls calls binds body
   omFromPairs
@@ -246,37 +245,6 @@ runCalls run =
         ))
         (shapeOf b))
     run.ruMembers
-
--- The members of a group, each with the names it reads, grouped by reference
--- cycle: the strongly connected components of "reads the other's name".
-runsOf : OrdMap Unit ->
-  List (CBind, OrdMap Bool) ->
-  List (List (CBind, OrdMap Bool))
-runsOf members read =
-  let edges =
-    omFromPairs
-      (map
-        ((b, free) => (
-          bindName b,
-          filter (x => omHasKey x members) (omKeys free),
-        ))
-        read)
-      omEmpty
-  let comps = tarjanSCCs (map ((b, _) => bindName b) read) edges
-  let compOf =
-    omFromPairs
-      (flatMap ((i, comp) => map (x => (x, i)) comp) (indexed comps))
-      omEmpty
-  let byComp =
-    fold
-      (acc (row@(b, _)) => match omLookup (bindName b) compOf
-        Some i =>
-          let key = intToString i
-          omInsert key (row :: optionOr [] (omLookup key acc)) acc
-        None => acc)
-      omEmpty
-      (reverse read)
-  filterMap ((i, _) => omLookup (intToString i) byComp) (indexed comps)
 
 -- The clause arity of [b] and how many of its leading parameters are its own
 -- dictionaries, if its clauses share one arity and a call can name an argument.

@@ -1,0 +1,12 @@
+-- The same for a qualifier: an instance head writes none, so a goal at a
+-- written bound is not the instance's.
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a (List String) where
+  rank _ = ["b/secret"]
+
+held : List a -> List (String @FileRead "a/*")
+held xs = rank xs
+
+main = println (held [1])
