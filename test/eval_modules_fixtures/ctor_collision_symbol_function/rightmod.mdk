@@ -1,0 +1,5 @@
+public export data Tag = Tag String
+
+export
+tagText : Tag -> String
+tagText (Tag s) = s

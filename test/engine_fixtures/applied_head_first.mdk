@@ -1,0 +1,21 @@
+-- The head of an application is evaluated before the arguments, also when the
+-- head is a decided `if`, a `match` or a `let` that ends in a call.
+named : String -> a -> <Stdout> a
+named label x =
+  println label
+  x
+
+adder : Int -> <Stdout> (Int -> Int)
+adder n =
+  println "adder"
+  let k = n * 10
+  x => x + k
+
+main =
+  println ((if 1 < 2 then named "if" (+ 1) else (+ 2)) (named "arg" 3))
+  println ((let n = 4 in adder n) (named "arg" 5))
+  println
+    ((match Some 6
+        Some n => adder n
+        None => (+ 0))
+      (named "arg" 7))

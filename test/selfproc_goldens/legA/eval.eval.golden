@@ -131,7 +131,7 @@ evalOneFacts : ProgramFacts -> List Decl -> (String, List Decl) -> <e> List (Str
 evalOneOutputFacts : ProgramFacts -> List Decl -> (String, List Decl) -> String
 evalOneRootEnvFacts : ProgramFacts -> List (String, Value e) -> List Decl -> (String, List Decl) -> <e> List (String, Value e)
 evalOr : EvalEnv (Value e) -> Value e -> Expr -> <e> Value e
-evalOrArm : Loc -> EvalEnv (Value e) -> Value e -> List (Pat, List Guard) -> Expr -> List Arm -> <e> Value e
+evalOrArm : Loc -> EvalEnv (Value e) -> Value e -> List Pat -> List Guard -> Expr -> List Arm -> <e> Value e
 evalOutputWithFacts : ProgramFacts -> List Decl -> List Decl -> String
 evalRange : Value e -> Value e -> Bool -> (List Int -> Value e) -> Value e
 evalRecLet : EvalEnv (Value e) -> String -> Expr -> Expr -> <e> Value e
@@ -552,7 +552,10 @@ receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
 recordCreateVals : String -> List String -> List (String, Value e) -> List (Value e)
 recordCreateValue : String -> List (String, Value e) -> Value e
 reexport : ModExports (Value e) -> List (String, ModExports (Value e)) -> UsePath -> List (String, Ref (Value e))
+refuseSaturated : Value e -> <e> Value e
 refusedCopy : Value <IO> -> String -> <IO> Value <IO>
+refusingLast : List Pat -> List Pat
+refusingRest : Value e -> Option (Value e)
 renderValue : (Bool -> String) -> Value e -> String
 reportIfUndecidable : String -> List (Value e) -> Unit
 requireMethodRoute : String -> String -> Route -> Route

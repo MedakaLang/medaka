@@ -11,6 +11,9 @@
 -- side (Rect 2 7): the guard-bind's alternatives are re-tried too: Sq misses,
 -- n = 2 fails, n = 7 passes -> `side 2`, `side 7`, `7`; side (Sq 9) ->
 -- `side 9`, `9`.
+-- once: the expression of a guard bind runs once, whatever the alternatives, so
+-- `value` prints once for each call: 1 (the alternative 5), 0 (none), and with a
+-- later guard that fails under n = 2 and passes under n = 7, `7`.
 -- order ((1, 2), (3, 4)): nested alternatives are tried leftmost slowest, so the
 -- guard sees 13, 14, 23, 24, and every run fails -> those four lines, then `0`.
 seen : String -> Int -> <IO> Bool
@@ -30,6 +33,21 @@ side s = match s
   _ if (Sq n | Rect n _ | Rect _ n) <- s, seen "side" n => n
   _ => 0
 
+value : a -> <IO> a
+value x =
+  println "value"
+  x
+
+once : Int -> <IO> Int
+once k = match k
+  _ if (2 | 3 | 5) <- value k => 1
+  _ => 0
+
+onceThen : Shape -> <IO> Int
+onceThen s = match 0
+  0 if (Sq n | Rect n _ | Rect _ n) <- value s, big <- n * 2, big > 5 => big / 2
+  _ => 0
+
 order : ((Int, Int), (Int, Int)) -> <IO> Int
 order p = match p
   ((x, _) | (_, x), (y, _) | (_, y)) if seen "order" (x * 10 + y) && False =>
@@ -42,4 +60,7 @@ main =
   println (pick (0 - 1, 0 - 2))
   println (side (Rect 2 7))
   println (side (Sq 9))
+  println (once 5)
+  println (once 4)
+  println (onceThen (Rect 2 7))
   println (order ((1, 2), (3, 4)))

@@ -14,7 +14,6 @@ argHeadVar : Ty -> List String
 argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind) -> Ty -> Kind
 bindingDeclared : TcEnv -> String -> Option CDeclared
 bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
-boundNames : UsePath -> Option (Map String Unit)
 buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> List DeclEnvModule -> ClassEnv -> ClassEnv
 buildFlatImplEnv : List Decl -> ImplEnv
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc

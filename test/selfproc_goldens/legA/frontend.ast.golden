@@ -1,5 +1,4 @@
 arithDispatchMethod : String -> Option String
-armCandidates : Pat -> List Guard -> List (Pat, List Guard)
 armHasOr : Pat -> List Guard -> Bool
 authTermNames : List EffParamTy -> List String
 authTermSurface : (String -> String) -> EffParamTy -> String
@@ -43,7 +42,6 @@ fieldTyOf : Field -> Ty
 firstTyLoc : Ty -> Option Loc
 firstTyLocList : List Ty -> Option Loc
 fixedWidthMask : String -> Option Int
-guardCandidates : List Guard -> List (List Guard)
 guardHasOr : Guard -> Bool
 guardMiss : Pat
 guardMissName : String

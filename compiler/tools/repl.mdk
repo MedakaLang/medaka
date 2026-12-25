@@ -15,7 +15,7 @@
 --
 -- Implementation strategy (no try/catch in Medaka):
 --   1. Read input with the expression and declaration grammars.
---   2. Expression input wrapped as `__repl__ () = <src>` so parse succeeds; the
+--   2. Expression input wrapped as `expr () = <src>` so parse succeeds; the
 --      unit function keeps an effectful expression out of the top-level value rule
 --      (L1 I2) and is applied once to run it.
 --   3. Re-run pipeline (parse → desugar → resolve → typecheck → eval) on
@@ -203,8 +203,10 @@ userSchemes ((n, s) :: rest) known
   | startsWithAt n = userSchemes rest known
   | otherwise = (n, s) :: userSchemes rest known
 
+-- No module a session imports has it: a module id is a dotted path of names.
+export
 sessionModuleId : String
-sessionModuleId = "__repl__"
+sessionModuleId = "$repl"
 
 -- The walk a session line resolves under: the internal-extern guard on, the
 -- session module exempt from it when [trust] says so, and the modules it imports
@@ -517,13 +519,25 @@ schemeToBinding : (String, PubScheme) -> (String, String)
 schemeToBinding (n, s) = (n, ppPubScheme s)
 
 -- ── Process an expression input ───────────────────────────────────────────
--- An expression is bound as the unit function `__repl__`, the source text after the
--- `__repl__ () = ` prefix of [replWrapLen] characters.
+-- An expression is read as the body of a unit function, the source text after
+-- a prefix of [replWrapLen] characters.
 replWrapPrefix : String
-replWrapPrefix = "__repl__ () = "
+replWrapPrefix = "expr () = "
 
-replWrap : String -> String
-replWrap src = replWrapPrefix ++ src
+-- The name the parsed function takes in place of the prefix's.  The `$` keeps it
+-- from every name a session declares or an expression reads.
+export
+replBinderName : String
+replBinderName = "$replExpr"
+
+-- [src] read as an expression: the unit function it is the body of.
+export
+parseExpression : String -> Result ParseError (List Decl)
+parseExpression src = map bound (parseResult (replWrapPrefix ++ src))
+  where
+    bound ((DFunDef pub _ ps body loc bid) :: rest) =
+      DFunDef pub replBinderName ps body loc bid :: rest
+    bound ds = ds
 
 replWrapLen : Int
 replWrapLen = stringLength replWrapPrefix
@@ -544,8 +558,8 @@ processExprParsed newDecls =
   match errs
     e :: _ => mapIO_ printErr errs
     [] =>
-      let valOpt = lookupBinding "__repl__" bindings
-      let schemeOpt = lookupAssoc "__repl__" allSchemes
+      let valOpt = lookupBinding replBinderName bindings
+      let schemeOpt = lookupAssoc replBinderName allSchemes
       match (valOpt, schemeOpt)
         (Some v, Some scheme) => match replResultScheme scheme
           Some rs =>
@@ -560,7 +574,7 @@ processTypeCmd commandLen exprSrc =
   let trimmed = trimAscii exprSrc
   if trimmed == "" then
     ePutStrLn ":type requires an expression"
-  else match parseResult (replWrap exprSrc)
+  else match parseExpression exprSrc
     Err e => printParseErr (replWrapLen - commandLen) e
     Ok raw => processTypeParsed raw
 
@@ -569,7 +583,7 @@ processTypeParsed newDecls =
   let (errs, allSchemes, _) = runPipeline "" newDecls
   match errs
     e :: _ => mapIO_ printErr errs
-    [] => match lookupAssoc "__repl__" allSchemes
+    [] => match lookupAssoc replBinderName allSchemes
       Some scheme => match replResultScheme scheme
         Some rs => putStrLn (ppPubScheme rs)
         None => ()
@@ -674,7 +688,7 @@ dispatchInput src =
   else
     -- A bare annotation such as `x : Int` is also a file-level signature.
     -- At the prompt it requests the value of the annotated expression.
-    let expression = parseResult (replWrap src)
+    let expression = parseExpression src
     match expression
       Ok [expr] => processExprParsed [expr]
       _ => match parseResult src

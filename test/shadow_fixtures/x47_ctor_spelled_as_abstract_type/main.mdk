@@ -1,0 +1,19 @@
+-- NS6: `P.Box` in an expression or a pattern is the constructor `parcel` exports, whatever
+-- the abstract type of that spelling withholds; `P.Box` in a type is that type.
+import parcel as P
+import parcel
+import hub as H
+
+open : P.Parcel -> Int
+open (P.Box n) = n
+open (P.Bag n) = n + 100
+
+weight : P.Box -> Int
+weight b = P.weigh b
+
+main =
+  println (open (P.Box 1))
+  println (open (Parcel.Box 2))
+  println (weight (P.seal 3))
+  println (match H.Crate 4
+    H.Crate n => n)

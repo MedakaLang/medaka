@@ -1,9 +1,9 @@
 import support.symbol_encoding.{encodePair}
-import frontend.ast.{Addr(..), Pat(..), Loc(..), noBinderId}
+import frontend.ast.{Addr(..), Pat(..), Loc(..), noBinderId, noDeclLoc}
 import ir.core_walk.{bindPats, patBinders, rewriteProgramScoped}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..), CallSite,
-  CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..), CallSite(..),
+  CallMode(..), CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
   MethodEvidence(..), DeclFacts(..), undecidedCall
 }
 import ir.extern_types.{ExternDeclFact(..)}
@@ -21,8 +21,9 @@ import support.ordmap.{
 import support.util.{
   listLen,
   fallthroughName,
+  isEmptyL,
 }
-import list.{range, reverse, zip}
+import list.{drop, range, reverse, take, zip}
 
 export type ExternVisitor = OrdMap Unit -> Int -> String -> Addr -> CExpr
 
@@ -337,7 +338,9 @@ isCellExtern ForeignBinding = False
 -- An extern applied to fewer arguments than its lowered arity becomes a lambda
 -- over the missing ones, each supplied argument that is not plain let-bound first
 -- so it is evaluated once, at the partial application (the shape
--- `tc_elab.saturateGrants` gives a grant-carrying extern).  It must run before
+-- `tc_elab.saturateGrants` gives a grant-carrying extern).  One applied to more
+-- than its arity is called with that many, and its result with the rest: an
+-- emitter lowers a call of an extern at its arity alone.  It must run before
 -- `binder-stamps`, which stamps the binders it adds, and while the call heads
 -- are still source names or, for a user extern, already its symbol (the
 -- `SymbolHead` arm of `headFact`).
@@ -352,8 +355,11 @@ saturateExternCalls input decls prog =
         match headFact (pick scope (listLen args) name)
           Some fact => match fact.callableShape
             Some shape =>
-              if listLen args < shape.loweredCoreArity then
-                saturateCall name addr args shape.loweredCoreArity site
+              let arity = shape.loweredCoreArity
+              if listLen args < arity then
+                saturateCall name addr args arity site
+              else if arity > 0 && listLen args > arity then
+                splitCall name addr args arity site
               else
                 e
             None => e
@@ -371,20 +377,46 @@ isPlainArg _ = False
 saturateCall : String -> Addr -> List CExpr -> Int -> CallSite -> CExpr
 saturateCall name addr args arity site =
   let given = listLen args
-  let bound = zip (map (k => "$sat_a\{intToString k}") (range 0 given)) args
+  let bound = namedArgs args
   let missing = map (k => "$sat_m\{intToString k}") (range given arity)
-  let argOf = b => if isPlainArg (snd b) then snd b else CVar (fst b) AGlobal
   let call =
     CApp
       (CVar name addr)
-      (map argOf bound ++ map (m => CVar m AGlobal) missing)
+      (map namedArg bound ++ map (m => CVar m AGlobal) missing)
       site
   let lam = CLam (map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing) call
+  bindArgs bound lam
+
+-- Every argument is evaluated before the extern runs.
+splitCall : String -> Addr -> List CExpr -> Int -> CallSite -> CExpr
+splitCall name addr args arity (CallSite mode tail loc) =
+  let bound = if all isPlainArg (drop arity args) then [] else namedArgs args
+  let ready = if isEmptyL bound then args else map namedArg bound
+  let call = CApp (CVar name addr) (take arity ready) (CallSite mode False loc)
+  let rest = CallSite CallDynamic tail loc
+  bindArgs
+    bound
+    (CLet
+      False
+      (PVar "$sat_f" noDeclLoc noBinderId)
+      call
+      (CApp (CVar "$sat_f" AGlobal) (drop arity ready) rest))
+
+namedArgs : List CExpr -> List (String, CExpr)
+namedArgs args =
+  zip (map (k => "$sat_a\{intToString k}") (range 0 (listLen args))) args
+
+namedArg : (String, CExpr) -> CExpr
+namedArg (name, arg) = if isPlainArg arg then arg else CVar name AGlobal
+
+-- [body] after each argument it reads by name, in order.
+bindArgs : List (String, CExpr) -> CExpr -> CExpr
+bindArgs bound body0 =
   fold
-    (body b =>
-      if isPlainArg (snd b) then
+    (body (name, arg) =>
+      if isPlainArg arg then
         body
       else
-        CLet False (PVar (fst b) (Loc "" 0 0 0 0) noBinderId) (snd b) body)
-    lam
+        CLet False (PVar name noDeclLoc noBinderId) arg body)
+    body0
     (reverse bound)

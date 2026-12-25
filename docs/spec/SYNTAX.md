@@ -852,7 +852,8 @@ patterns starts an equation guard instead, as in `f x | x > 0 = x`.
   If it fails under one alternative, the next matching alternative is tried with its
   own bindings before control moves to the next arm (Rust RFC 2535). A single value
   can therefore run a guard more than once. Guard binds and equation guards follow
-  the same rule.
+  the same rule. The expression of a guard bind runs once for the alternatives of its
+  own pattern: `(2 | 3) <- f x` calls `f` once and tries both on its result.
 - An alternative that an earlier arm, or an earlier alternative of the same unguarded
   arm, already covers warns `W-UNREACHABLE-ALT`. An arm whose alternatives are all covered
   warns `W-UNREACHABLE-ARM` instead. Alternatives nested in a pattern are checked too,

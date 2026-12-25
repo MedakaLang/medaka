@@ -1,5 +1,5 @@
 # META
-source_lines=700
+source_lines=714
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted Medaka REPL (Stage 4, Phase B.9)
@@ -19,7 +19,7 @@ stages=DESUGAR,MARK
 --
 -- Implementation strategy (no try/catch in Medaka):
 --   1. Read input with the expression and declaration grammars.
---   2. Expression input wrapped as `__repl__ () = <src>` so parse succeeds; the
+--   2. Expression input wrapped as `expr () = <src>` so parse succeeds; the
 --      unit function keeps an effectful expression out of the top-level value rule
 --      (L1 I2) and is applied once to run it.
 --   3. Re-run pipeline (parse → desugar → resolve → typecheck → eval) on
@@ -207,8 +207,10 @@ userSchemes ((n, s) :: rest) known
   | startsWithAt n = userSchemes rest known
   | otherwise = (n, s) :: userSchemes rest known
 
+-- No module a session imports has it: a module id is a dotted path of names.
+export
 sessionModuleId : String
-sessionModuleId = "__repl__"
+sessionModuleId = "$repl"
 
 -- The walk a session line resolves under: the internal-extern guard on, the
 -- session module exempt from it when [trust] says so, and the modules it imports
@@ -521,13 +523,25 @@ schemeToBinding : (String, PubScheme) -> (String, String)
 schemeToBinding (n, s) = (n, ppPubScheme s)
 
 -- ── Process an expression input ───────────────────────────────────────────
--- An expression is bound as the unit function `__repl__`, the source text after the
--- `__repl__ () = ` prefix of [replWrapLen] characters.
+-- An expression is read as the body of a unit function, the source text after
+-- a prefix of [replWrapLen] characters.
 replWrapPrefix : String
-replWrapPrefix = "__repl__ () = "
+replWrapPrefix = "expr () = "
 
-replWrap : String -> String
-replWrap src = replWrapPrefix ++ src
+-- The name the parsed function takes in place of the prefix's.  The `$` keeps it
+-- from every name a session declares or an expression reads.
+export
+replBinderName : String
+replBinderName = "$replExpr"
+
+-- [src] read as an expression: the unit function it is the body of.
+export
+parseExpression : String -> Result ParseError (List Decl)
+parseExpression src = map bound (parseResult (replWrapPrefix ++ src))
+  where
+    bound ((DFunDef pub _ ps body loc bid) :: rest) =
+      DFunDef pub replBinderName ps body loc bid :: rest
+    bound ds = ds
 
 replWrapLen : Int
 replWrapLen = stringLength replWrapPrefix
@@ -548,8 +562,8 @@ processExprParsed newDecls =
   match errs
     e :: _ => mapIO_ printErr errs
     [] =>
-      let valOpt = lookupBinding "__repl__" bindings
-      let schemeOpt = lookupAssoc "__repl__" allSchemes
+      let valOpt = lookupBinding replBinderName bindings
+      let schemeOpt = lookupAssoc replBinderName allSchemes
       match (valOpt, schemeOpt)
         (Some v, Some scheme) => match replResultScheme scheme
           Some rs =>
@@ -564,7 +578,7 @@ processTypeCmd commandLen exprSrc =
   let trimmed = trimAscii exprSrc
   if trimmed == "" then
     ePutStrLn ":type requires an expression"
-  else match parseResult (replWrap exprSrc)
+  else match parseExpression exprSrc
     Err e => printParseErr (replWrapLen - commandLen) e
     Ok raw => processTypeParsed raw
 
@@ -573,7 +587,7 @@ processTypeParsed newDecls =
   let (errs, allSchemes, _) = runPipeline "" newDecls
   match errs
     e :: _ => mapIO_ printErr errs
-    [] => match lookupAssoc "__repl__" allSchemes
+    [] => match lookupAssoc replBinderName allSchemes
       Some scheme => match replResultScheme scheme
         Some rs => putStrLn (ppPubScheme rs)
         None => ()
@@ -678,7 +692,7 @@ dispatchInput src =
   else
     -- A bare annotation such as `x : Int` is also a file-level signature.
     -- At the prompt it requests the value of the annotated expression.
-    let expression = parseResult (replWrap src)
+    let expression = parseExpression src
     match expression
       Ok [expr] => processExprParsed [expr]
       _ => match parseResult src
@@ -760,8 +774,8 @@ printInputError declError exprError =
 (DTypeSig false "userSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
 (DFunDef false "userSchemes" ((PList) PWild) (EListLit))
 (DFunDef false "userSchemes" ((PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest")) (PVar "known")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "known")) (EApp (EApp (EVar "userSchemes") (EVar "rest")) (EVar "known")) (EIf (EApp (EVar "startsWithAt") (EVar "n")) (EApp (EApp (EVar "userSchemes") (EVar "rest")) (EVar "known")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "n") (EVar "s")) (EApp (EApp (EVar "userSchemes") (EVar "rest")) (EVar "known"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "sessionModuleId" (TyCon "String"))
-(DFunDef false "sessionModuleId" () (ELit (LString "__repl__")))
+(DTypeSig true "sessionModuleId" (TyCon "String"))
+(DFunDef false "sessionModuleId" () (ELit (LString "$repl")))
 (DTypeSig true "sessionWalk" (TyFun (TyCon "EntryTrust") (TyFun (TyCon "Imported") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))))
 (DFunDef false "sessionWalk" ((PVar "trust") (PVar "imported") (PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwAllowInternal" (EVar "False")) (fa "rwTrusted" (EIf (EFieldAccess (EVar "trust") "etTrusted") (EBinOp "::" (EVar "sessionModuleId") (EFieldAccess (EVar "imported") "trusted")) (EFieldAccess (EVar "imported") "trusted"))) (fa "rwClasses" (EFieldAccess (EVar "imported") "classes")))))
 (DData Public "Imported" () ((variant "Imported" (ConNamed (field "imports" (TyApp (TyCon "List") (TyCon "Decl"))) (field "modules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "trusted" (TyApp (TyCon "List") (TyCon "String"))) (field "classes" (TyCon "TrustClasses")) (field "owned" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -821,19 +835,21 @@ printInputError declError exprError =
 (DTypeSig false "schemeToBinding" (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "schemeToBinding" ((PTuple (PVar "n") (PVar "s"))) (ETuple (EVar "n") (EApp (EVar "ppPubScheme") (EVar "s"))))
 (DTypeSig false "replWrapPrefix" (TyCon "String"))
-(DFunDef false "replWrapPrefix" () (ELit (LString "__repl__ () = ")))
-(DTypeSig false "replWrap" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "replWrap" ((PVar "src")) (EBinOp "++" (EVar "replWrapPrefix") (EVar "src")))
+(DFunDef false "replWrapPrefix" () (ELit (LString "expr () = ")))
+(DTypeSig true "replBinderName" (TyCon "String"))
+(DFunDef false "replBinderName" () (ELit (LString "$replExpr")))
+(DTypeSig true "parseExpression" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "parseExpression" ((PVar "src")) (ELetGroup ((lgb "bound" (clause ((PCons (PCon "DFunDef" (PVar "pub") PWild (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "replBinderName")) (EVar "ps")) (EVar "body")) (EVar "loc")) (EVar "bid")) (EVar "rest"))) (clause ((PVar "ds")) (EVar "ds")))) (EApp (EApp (EVar "map") (EVar "bound")) (EApp (EVar "parseResult") (EBinOp "++" (EVar "replWrapPrefix") (EVar "src"))))))
 (DTypeSig false "replWrapLen" (TyCon "Int"))
 (DFunDef false "replWrapLen" () (EApp (EVar "stringLength") (EVar "replWrapPrefix")))
 (DTypeSig true "replResultScheme" (TyFun (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "PubScheme"))))
 (DFunDef false "replResultScheme" ((PVar "published")) (EMatch (EFieldAccess (EVar "published") "psScheme") (arm (PCon "Forall" (PVar "qs") (PVar "es") (PVar "auths") (PVar "residual") PWild (PVar "t")) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild (PVar "row") (PVar "res")) () (EApp (EVar "Some") (EApp (EApp (EVar "PubScheme") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EVar "qs")) (EVar "es")) (EVar "auths")) (EVar "residual")) (EVar "row")) (EVar "res"))) (EFieldAccess (EVar "published") "psContext")))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "processExprParsed" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "processExprParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") (PVar "bindings")) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EBlock (DoLet false false (PVar "valOpt") (EApp (EApp (EVar "lookupBinding") (ELit (LString "__repl__"))) (EVar "bindings"))) (DoLet false false (PVar "schemeOpt") (EApp (EApp (EVar "lookupAssoc") (ELit (LString "__repl__"))) (EVar "allSchemes"))) (DoExpr (EMatch (ETuple (EVar "valOpt") (EVar "schemeOpt")) (arm (PTuple (PCon "Some" (PVar "v")) (PCon "Some" (PVar "scheme"))) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EBlock (DoLet false false (PVar "vStr") (EApp (EApp (EVar "renderValue") (EVar "display")) (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "vStr"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "rs")))) (ELit (LString ""))))))) (arm (PCon "None") () (ELit LUnit)))) (arm PWild () (ELit LUnit))))))))))
+(DFunDef false "processExprParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") (PVar "bindings")) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EBlock (DoLet false false (PVar "valOpt") (EApp (EApp (EVar "lookupBinding") (EVar "replBinderName")) (EVar "bindings"))) (DoLet false false (PVar "schemeOpt") (EApp (EApp (EVar "lookupAssoc") (EVar "replBinderName")) (EVar "allSchemes"))) (DoExpr (EMatch (ETuple (EVar "valOpt") (EVar "schemeOpt")) (arm (PTuple (PCon "Some" (PVar "v")) (PCon "Some" (PVar "scheme"))) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EBlock (DoLet false false (PVar "vStr") (EApp (EApp (EVar "renderValue") (EVar "display")) (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "vStr"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "rs")))) (ELit (LString ""))))))) (arm (PCon "None") () (ELit LUnit)))) (arm PWild () (ELit LUnit))))))))))
 (DTypeSig false "processTypeCmd" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "processTypeCmd" ((PVar "commandLen") (PVar "exprSrc")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "exprSrc"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "parseResult") (EApp (EVar "replWrap") (EVar "exprSrc"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "replWrapLen") (EVar "commandLen"))) (EVar "e"))) (arm (PCon "Ok" (PVar "raw")) () (EApp (EVar "processTypeParsed") (EVar "raw"))))))))
+(DFunDef false "processTypeCmd" ((PVar "commandLen") (PVar "exprSrc")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "exprSrc"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "parseExpression") (EVar "exprSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "replWrapLen") (EVar "commandLen"))) (EVar "e"))) (arm (PCon "Ok" (PVar "raw")) () (EApp (EVar "processTypeParsed") (EVar "raw"))))))))
 (DTypeSig false "processTypeParsed" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "processTypeParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") PWild) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "__repl__"))) (EVar "allSchemes")) (arm (PCon "Some" (PVar "scheme")) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EApp (EVar "putStrLn") (EApp (EVar "ppPubScheme") (EVar "rs")))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit))))))))
+(DFunDef false "processTypeParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") PWild) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "replBinderName")) (EVar "allSchemes")) (arm (PCon "Some" (PVar "scheme")) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EApp (EVar "putStrLn") (EApp (EVar "ppPubScheme") (EVar "rs")))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit))))))))
 (DTypeSig false "processBrowse" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "processBrowse" (PWild) (EBlock (DoLet false false (PVar "bindings") (EUnOp "!" (EVar "userBindingsRef"))) (DoExpr (EIf (EApp (EVar "listNull") (EVar "bindings")) (EApp (EVar "putStrLn") (ELit (LString "(no user-defined bindings)"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EVar "sortByKey") (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "mapIO_") (EVar "printBrowseLine")) (EVar "sorted"))))))))
 (DTypeSig false "printBrowseLine" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -856,7 +872,7 @@ printInputError declError exprError =
 (DTypeSig false "replLoopGo" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "replLoopGo" ((PVar "buf") (PVar "cont")) (EBlock (DoExpr (EApp (EVar "putStr") (EIf (EVar "cont") (ELit (LString "  ")) (ELit (LString "> "))))) (DoExpr (EMatch (EApp (EVar "readLineOpt") (ELit LUnit)) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PVar "newBuf") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "buf"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "\n")))) (DoExpr (EIf (EApp (EVar "not") (EVar "cont")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "trimmed")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "trimmed")) (ELit (LString ":")))) (EBlock (DoLet false false (PVar "keepGoing") (EApp (EVar "processCommand") (EVar "trimmed"))) (DoExpr (EIf (EVar "keepGoing") (EApp (EApp (EVar "replLoopGo") (ELit (LString ""))) (EVar "False")) (ELit LUnit)))) (EIf (EApp (EVar "needsMore") (EVar "newBuf")) (EApp (EApp (EVar "replLoopGo") (EVar "newBuf")) (EVar "True")) (EBlock (DoExpr (EApp (EVar "dispatchInput") (EVar "newBuf"))) (DoExpr (EApp (EApp (EVar "replLoopGo") (ELit (LString ""))) (EVar "False")))))))) (EIf (EApp (EVar "needsMore") (EVar "newBuf")) (EApp (EApp (EVar "replLoopGo") (EVar "newBuf")) (EVar "True")) (EBlock (DoExpr (EApp (EVar "dispatchInput") (EVar "newBuf"))) (DoExpr (EApp (EApp (EVar "replLoopGo") (ELit (LString ""))) (EVar "False")))))))))))))
 (DTypeSig false "dispatchInput" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "dispatchInput" ((PVar "src")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (ELit LUnit) (EBlock (DoLet false false (PVar "expression") (EApp (EVar "parseResult") (EApp (EVar "replWrap") (EVar "src")))) (DoExpr (EMatch (EVar "expression") (arm (PCon "Ok" (PList (PVar "expr"))) () (EApp (EVar "processExprParsed") (EListLit (EVar "expr")))) (arm PWild () (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Ok" (PList)) () (ELit LUnit)) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EVar "processDeclParsed") (EVar "src")) (EVar "decls"))) (arm (PCon "Err" (PVar "declError")) () (EMatch (EVar "expression") (arm (PCon "Err" (PVar "exprError")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "exprError"))) (arm PWild () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))))))))))))
+(DFunDef false "dispatchInput" ((PVar "src")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (ELit LUnit) (EBlock (DoLet false false (PVar "expression") (EApp (EVar "parseExpression") (EVar "src"))) (DoExpr (EMatch (EVar "expression") (arm (PCon "Ok" (PList (PVar "expr"))) () (EApp (EVar "processExprParsed") (EListLit (EVar "expr")))) (arm PWild () (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Ok" (PList)) () (ELit LUnit)) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EVar "processDeclParsed") (EVar "src")) (EVar "decls"))) (arm (PCon "Err" (PVar "declError")) () (EMatch (EVar "expression") (arm (PCon "Err" (PVar "exprError")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "exprError"))) (arm PWild () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))))))))))))
 (DTypeSig false "printInputError" (TyFun (TyCon "ParseError") (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printInputError" ((PVar "declError") (PVar "exprError")) (EBlock (DoLet false false (PVar "declLine") (EApp (EVar "parseErrorLine") (EVar "declError"))) (DoLet false false (PVar "exprLine") (EApp (EVar "parseErrorLine") (EVar "exprError"))) (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "exprLine") (ELit (LInt 1))) (EVar "replWrapLen") (ELit (LInt 0)))) (DoLet false false (PVar "exprCol") (EBinOp "-" (EApp (EVar "parseErrorCol") (EVar "exprError")) (EVar "prefix"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">" (EVar "declLine") (EVar "exprLine")) (EBinOp "&&" (EBinOp "==" (EVar "declLine") (EVar "exprLine")) (EBinOp ">" (EApp (EVar "parseErrorCol") (EVar "declError")) (EVar "exprCol")))) (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError")) (EApp (EApp (EVar "printParseErr") (EVar "replWrapLen")) (EVar "exprError"))))))
 # MARK
@@ -917,8 +933,8 @@ printInputError declError exprError =
 (DTypeSig false "userSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
 (DFunDef false "userSchemes" ((PList) PWild) (EListLit))
 (DFunDef false "userSchemes" ((PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest")) (PVar "known")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "known")) (EApp (EApp (EVar "userSchemes") (EVar "rest")) (EVar "known")) (EIf (EApp (EVar "startsWithAt") (EVar "n")) (EApp (EApp (EVar "userSchemes") (EVar "rest")) (EVar "known")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "n") (EVar "s")) (EApp (EApp (EVar "userSchemes") (EVar "rest")) (EVar "known"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "sessionModuleId" (TyCon "String"))
-(DFunDef false "sessionModuleId" () (ELit (LString "__repl__")))
+(DTypeSig true "sessionModuleId" (TyCon "String"))
+(DFunDef false "sessionModuleId" () (ELit (LString "$repl")))
 (DTypeSig true "sessionWalk" (TyFun (TyCon "EntryTrust") (TyFun (TyCon "Imported") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))))
 (DFunDef false "sessionWalk" ((PVar "trust") (PVar "imported") (PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwAllowInternal" (EVar "False")) (fa "rwTrusted" (EIf (EFieldAccess (EVar "trust") "etTrusted") (EBinOp "::" (EVar "sessionModuleId") (EFieldAccess (EVar "imported") "trusted")) (EFieldAccess (EVar "imported") "trusted"))) (fa "rwClasses" (EFieldAccess (EVar "imported") "classes")))))
 (DData Public "Imported" () ((variant "Imported" (ConNamed (field "imports" (TyApp (TyCon "List") (TyCon "Decl"))) (field "modules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "trusted" (TyApp (TyCon "List") (TyCon "String"))) (field "classes" (TyCon "TrustClasses")) (field "owned" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -978,19 +994,21 @@ printInputError declError exprError =
 (DTypeSig false "schemeToBinding" (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "schemeToBinding" ((PTuple (PVar "n") (PVar "s"))) (ETuple (EVar "n") (EApp (EVar "ppPubScheme") (EVar "s"))))
 (DTypeSig false "replWrapPrefix" (TyCon "String"))
-(DFunDef false "replWrapPrefix" () (ELit (LString "__repl__ () = ")))
-(DTypeSig false "replWrap" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "replWrap" ((PVar "src")) (EBinOp "++" (EVar "replWrapPrefix") (EVar "src")))
+(DFunDef false "replWrapPrefix" () (ELit (LString "expr () = ")))
+(DTypeSig true "replBinderName" (TyCon "String"))
+(DFunDef false "replBinderName" () (ELit (LString "$replExpr")))
+(DTypeSig true "parseExpression" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "parseExpression" ((PVar "src")) (ELetGroup ((lgb "bound" (clause ((PCons (PCon "DFunDef" (PVar "pub") PWild (PVar "ps") (PVar "body") (PVar "loc") (PVar "bid")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "replBinderName")) (EVar "ps")) (EVar "body")) (EVar "loc")) (EVar "bid")) (EVar "rest"))) (clause ((PVar "ds")) (EVar "ds")))) (EApp (EApp (EMethodRef "map") (EVar "bound")) (EApp (EVar "parseResult") (EBinOp "++" (EVar "replWrapPrefix") (EVar "src"))))))
 (DTypeSig false "replWrapLen" (TyCon "Int"))
 (DFunDef false "replWrapLen" () (EApp (EVar "stringLength") (EVar "replWrapPrefix")))
 (DTypeSig true "replResultScheme" (TyFun (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "PubScheme"))))
 (DFunDef false "replResultScheme" ((PVar "published")) (EMatch (EFieldAccess (EVar "published") "psScheme") (arm (PCon "Forall" (PVar "qs") (PVar "es") (PVar "auths") (PVar "residual") PWild (PVar "t")) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild (PVar "row") (PVar "res")) () (EApp (EVar "Some") (EApp (EApp (EVar "PubScheme") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EVar "qs")) (EVar "es")) (EVar "auths")) (EVar "residual")) (EVar "row")) (EVar "res"))) (EFieldAccess (EVar "published") "psContext")))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "processExprParsed" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "processExprParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") (PVar "bindings")) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EBlock (DoLet false false (PVar "valOpt") (EApp (EApp (EVar "lookupBinding") (ELit (LString "__repl__"))) (EVar "bindings"))) (DoLet false false (PVar "schemeOpt") (EApp (EApp (EVar "lookupAssoc") (ELit (LString "__repl__"))) (EVar "allSchemes"))) (DoExpr (EMatch (ETuple (EVar "valOpt") (EVar "schemeOpt")) (arm (PTuple (PCon "Some" (PVar "v")) (PCon "Some" (PVar "scheme"))) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EBlock (DoLet false false (PVar "vStr") (EApp (EApp (EVar "renderValue") (EMethodRef "display")) (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "vStr"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "rs")))) (ELit (LString ""))))))) (arm (PCon "None") () (ELit LUnit)))) (arm PWild () (ELit LUnit))))))))))
+(DFunDef false "processExprParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") (PVar "bindings")) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EBlock (DoLet false false (PVar "valOpt") (EApp (EApp (EVar "lookupBinding") (EVar "replBinderName")) (EVar "bindings"))) (DoLet false false (PVar "schemeOpt") (EApp (EApp (EVar "lookupAssoc") (EVar "replBinderName")) (EVar "allSchemes"))) (DoExpr (EMatch (ETuple (EVar "valOpt") (EVar "schemeOpt")) (arm (PTuple (PCon "Some" (PVar "v")) (PCon "Some" (PVar "scheme"))) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EBlock (DoLet false false (PVar "vStr") (EApp (EApp (EVar "renderValue") (EMethodRef "display")) (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "vStr"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "rs")))) (ELit (LString ""))))))) (arm (PCon "None") () (ELit LUnit)))) (arm PWild () (ELit LUnit))))))))))
 (DTypeSig false "processTypeCmd" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "processTypeCmd" ((PVar "commandLen") (PVar "exprSrc")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "exprSrc"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "parseResult") (EApp (EVar "replWrap") (EVar "exprSrc"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "replWrapLen") (EVar "commandLen"))) (EVar "e"))) (arm (PCon "Ok" (PVar "raw")) () (EApp (EVar "processTypeParsed") (EVar "raw"))))))))
+(DFunDef false "processTypeCmd" ((PVar "commandLen") (PVar "exprSrc")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "exprSrc"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "parseExpression") (EVar "exprSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "replWrapLen") (EVar "commandLen"))) (EVar "e"))) (arm (PCon "Ok" (PVar "raw")) () (EApp (EVar "processTypeParsed") (EVar "raw"))))))))
 (DTypeSig false "processTypeParsed" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "processTypeParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") PWild) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "__repl__"))) (EVar "allSchemes")) (arm (PCon "Some" (PVar "scheme")) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EApp (EVar "putStrLn") (EApp (EVar "ppPubScheme") (EVar "rs")))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit))))))))
+(DFunDef false "processTypeParsed" ((PVar "newDecls")) (EBlock (DoLet false false (PTuple (PVar "errs") (PVar "allSchemes") PWild) (EApp (EApp (EVar "runPipeline") (ELit (LString ""))) (EVar "newDecls"))) (DoExpr (EMatch (EVar "errs") (arm (PCons (PVar "e") PWild) () (EApp (EApp (EVar "mapIO_") (EVar "printErr")) (EVar "errs"))) (arm (PList) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "replBinderName")) (EVar "allSchemes")) (arm (PCon "Some" (PVar "scheme")) () (EMatch (EApp (EVar "replResultScheme") (EVar "scheme")) (arm (PCon "Some" (PVar "rs")) () (EApp (EVar "putStrLn") (EApp (EVar "ppPubScheme") (EVar "rs")))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit))))))))
 (DTypeSig false "processBrowse" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "processBrowse" (PWild) (EBlock (DoLet false false (PVar "bindings") (EUnOp "!" (EVar "userBindingsRef"))) (DoExpr (EIf (EApp (EVar "listNull") (EVar "bindings")) (EApp (EVar "putStrLn") (ELit (LString "(no user-defined bindings)"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EVar "sortByKey") (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "mapIO_") (EVar "printBrowseLine")) (EVar "sorted"))))))))
 (DTypeSig false "printBrowseLine" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -1013,6 +1031,6 @@ printInputError declError exprError =
 (DTypeSig false "replLoopGo" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "replLoopGo" ((PVar "buf") (PVar "cont")) (EBlock (DoExpr (EApp (EVar "putStr") (EIf (EVar "cont") (ELit (LString "  ")) (ELit (LString "> "))))) (DoExpr (EMatch (EApp (EVar "readLineOpt") (ELit LUnit)) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PVar "newBuf") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "buf"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "\n")))) (DoExpr (EIf (EApp (EVar "not") (EVar "cont")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "trimmed")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "trimmed")) (ELit (LString ":")))) (EBlock (DoLet false false (PVar "keepGoing") (EApp (EVar "processCommand") (EVar "trimmed"))) (DoExpr (EIf (EVar "keepGoing") (EApp (EApp (EVar "replLoopGo") (ELit (LString ""))) (EVar "False")) (ELit LUnit)))) (EIf (EApp (EVar "needsMore") (EVar "newBuf")) (EApp (EApp (EVar "replLoopGo") (EVar "newBuf")) (EVar "True")) (EBlock (DoExpr (EApp (EVar "dispatchInput") (EVar "newBuf"))) (DoExpr (EApp (EApp (EVar "replLoopGo") (ELit (LString ""))) (EVar "False")))))))) (EIf (EApp (EVar "needsMore") (EVar "newBuf")) (EApp (EApp (EVar "replLoopGo") (EVar "newBuf")) (EVar "True")) (EBlock (DoExpr (EApp (EVar "dispatchInput") (EVar "newBuf"))) (DoExpr (EApp (EApp (EVar "replLoopGo") (ELit (LString ""))) (EVar "False")))))))))))))
 (DTypeSig false "dispatchInput" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "dispatchInput" ((PVar "src")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (ELit LUnit) (EBlock (DoLet false false (PVar "expression") (EApp (EVar "parseResult") (EApp (EVar "replWrap") (EVar "src")))) (DoExpr (EMatch (EVar "expression") (arm (PCon "Ok" (PList (PVar "expr"))) () (EApp (EVar "processExprParsed") (EListLit (EVar "expr")))) (arm PWild () (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Ok" (PList)) () (ELit LUnit)) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EVar "processDeclParsed") (EVar "src")) (EVar "decls"))) (arm (PCon "Err" (PVar "declError")) () (EMatch (EVar "expression") (arm (PCon "Err" (PVar "exprError")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "exprError"))) (arm PWild () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))))))))))))
+(DFunDef false "dispatchInput" ((PVar "src")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (ELit LUnit) (EBlock (DoLet false false (PVar "expression") (EApp (EVar "parseExpression") (EVar "src"))) (DoExpr (EMatch (EVar "expression") (arm (PCon "Ok" (PList (PVar "expr"))) () (EApp (EVar "processExprParsed") (EListLit (EVar "expr")))) (arm PWild () (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Ok" (PList)) () (ELit LUnit)) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EVar "processDeclParsed") (EVar "src")) (EVar "decls"))) (arm (PCon "Err" (PVar "declError")) () (EMatch (EVar "expression") (arm (PCon "Err" (PVar "exprError")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "exprError"))) (arm PWild () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))))))))))))
 (DTypeSig false "printInputError" (TyFun (TyCon "ParseError") (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "printInputError" ((PVar "declError") (PVar "exprError")) (EBlock (DoLet false false (PVar "declLine") (EApp (EVar "parseErrorLine") (EVar "declError"))) (DoLet false false (PVar "exprLine") (EApp (EVar "parseErrorLine") (EVar "exprError"))) (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "exprLine") (ELit (LInt 1))) (EVar "replWrapLen") (ELit (LInt 0)))) (DoLet false false (PVar "exprCol") (EBinOp "-" (EApp (EVar "parseErrorCol") (EVar "exprError")) (EVar "prefix"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">" (EVar "declLine") (EVar "exprLine")) (EBinOp "&&" (EBinOp "==" (EVar "declLine") (EVar "exprLine")) (EBinOp ">" (EApp (EVar "parseErrorCol") (EVar "declError")) (EVar "exprCol")))) (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError")) (EApp (EApp (EVar "printParseErr") (EVar "replWrapLen")) (EVar "exprError"))))))

@@ -460,9 +460,8 @@ test "a method carrying its own constraint is named, and an unconstrained one is
 test "a name outside the dispatch registry is only a constructor head by its spelling" = expectAll
   [
     expectTrue (ctorHeadShaped "Some"),
-    expectTrue (ctorHeadShaped "m__Some"),
     expectFalse (ctorHeadShaped "some"),
-    expectFalse (ctorHeadShaped "m__some"),
+    expectFalse (ctorHeadShaped "m__Some"),
     expectFalse (ctorHeadShaped ""),
   ]
 

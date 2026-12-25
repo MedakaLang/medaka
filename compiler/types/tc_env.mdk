@@ -3,7 +3,7 @@
 -- site it finds (`importLocFor`), the export and definer tables; their construction from
 -- declarations is `tc_decls`), the identity keys (including the built-in classes' spellings and
 -- references, `builtinClassName`, `builtinIfaceRef`), the imported-binding rows
--- (`importedBindings`, `boundNames`), the alias table's two ordinal projections
+-- (`importedBindings`), the alias table's two ordinal projections
 -- (`aliasUniverseAt`, `aliasOwnAt`), and the term environment (`TcEnv` extension and lookup);
 -- which names an import makes visible is `tc_scope`.
 --
@@ -3845,15 +3845,6 @@ importedBindings (UseName ns)
 -- A module alias enumerates the dependency's schemes, so it cannot be expressed as a
 -- fixed member list — importFormSchemes handles it directly.
 importedBindings (UseAlias _ _) = Some []
-
--- The names an import form binds, as the resolver counts them
--- (`importedNamesMM`): a member list binds its locals, a single dotted name its
--- last component, an alias nothing bare, and a wildcard (`None`) every name it
--- reaches.
-export
-boundNames : UsePath -> Option (OrdMap Unit)
-boundNames path =
-  map (rows => omFromNames (map snd rows) omEmpty) (importedBindings path)
 
 memberBinding : UseMember -> (String, String)
 memberBinding m = (useMemberOrigin m, useMemberLocal m)

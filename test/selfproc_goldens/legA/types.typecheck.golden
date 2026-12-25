@@ -1,6 +1,5 @@
 abstractTypeWords : String -> List Decl -> List String
-aliasSchemeEntry : List (String, List (String, a)) -> String -> (String, a) -> (String, a)
-aliasSchemes : List (String, List (String, a)) -> String -> List (String, a) -> List (String, a)
+aliasSchemes : String -> List (String, a) -> List (String, a)
 allModuleLines : List (String, List (String, PubScheme)) -> List String
 ambiguousImportBinding : ModuleCtx -> Unit -> ExportBinding
 ambiguousImports : List (String, (Option String, a)) -> Map String Unit
@@ -13,7 +12,6 @@ attachEntryPayload : (a -> a) -> List (String, a) -> List (String, a)
 autoPrintEvidence : ModuleCtx -> String -> ScopeId -> IfaceRef -> Mono -> EvId
 autoPrintWanted : ModuleCtx -> Bool -> Option String -> List DrainFinding -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List Decl -> List (String, List Decl) -> (List DrainFinding, Option EvId)
 bindingGrantArity : DriveOutputs -> String -> Scheme -> Int
-bindsName : Option (Map String Unit) -> String -> Bool
 buildDispositions : GraphCtx -> DeclEnvs -> DispositionTable
 captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 chainArgs : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> DriveArgs
@@ -99,14 +97,12 @@ hadMatchWarnings : DriveOutputs -> Bool
 hadTypeErrors : DriveOutputs -> Bool
 identKeysByName : Map String (List String) -> List (String, Ident) -> Map String (List String)
 ifaceSuperCountOfRow : GraphCtx -> ImplRow -> (String, Int)
-importFormSchemes : List (String, List (String, a)) -> UsePath -> List (String, a) -> List (String, a)
+importFormSchemes : UsePath -> List (String, a) -> List (String, a)
 importSeed : GraphCtx -> String -> List (String, a) -> List Decl -> List (String, List (String, a)) -> List (String, (Option String, a))
 importSupplierKey : String -> Map String (String, String) -> Map String (List String) -> String -> String
 importedBindingWinners : ModuleCtx -> List (String, (Option String, ExportBinding)) -> Map String Unit -> Map String Unit -> List (String, ExportBinding)
 ioJoinAtoms : List (String, Param) -> List (String, EffParamTy) -> List Atom
 isAliasPath : UsePath -> Bool
-isMangledExportOfAny : List (String, List (String, a)) -> String -> Bool
-isMangledFor : String -> String -> Bool
 judgeAutoPrintUse : ModuleCtx -> IfaceRef -> Scheme -> Option Loc -> Mono
 judgeMainUse : ModuleCtx -> (Mono -> Unit) -> Scheme -> Mono
 keepsMember : List (String, String) -> UseMember -> Bool
