@@ -1,0 +1,14 @@
+warm/warm rc=0 | 
+== v1 the body of an exported value no other module names (fallthroughExternDecl)
+v1/stat rc=0 15.28 G 4.8 s | units: support.util changed since the last emission; frontend.desugar, frontend.visibility, types.ffi_bindings
+  units lowered: 6
+== v2 the body of an exported value five modules name (testFileSuffix)
+v2/stat rc=0 49.58 G 14.7 s | units: 5 of 460 have another key than at the last emission; another source: support.util; another interface di
+  units lowered: 5
+== v3 a new exported value with a signature
+v3/stat rc=0 5.98 G 1.7 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== v4 a value's body stops being a value (a call)
+v4/stat rc=0 49.72 G 13.5 s | units: 5 of 460 have another key than at the last emission; another source: support.util; another interface di
+  units lowered: 5
+ 18:06:18 up 68 days, 17:54,  7 users,  load average: 8.48, 10.15, 10.89

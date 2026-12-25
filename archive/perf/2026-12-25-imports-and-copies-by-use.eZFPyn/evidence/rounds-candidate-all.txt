@@ -1,0 +1,49 @@
+warm/warm rc=0 | 
+stored: 461 IR files, 460 weak keys
+nochange/stat rc=0 4.15 G 1.2 s | units: no module changed since the last emission
+== e1 comment in a hub (support/util)
+e1/stat rc=0 5.72 G 1.5 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e1.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e2 body of a function only its module calls (editRow)
+e2/stat rc=0 5.97 G 1.9 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e2.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e3 body of a small function many units call (maxI)
+e3/stat rc=0 24.36 G 6.0 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  units lowered: 5
+e3.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e4 body of an impl method (DeferredMappable ParserE)
+e4/stat rc=0 23.40 G 6.6 s | units: frontend.parse_engine changed since the last emission; frontend.parser read what moved and are lowered 
+  units lowered: 2
+e4.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e5 a new exported function in a hub
+e5/stat rc=0 5.99 G 1.9 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e5.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e6 body in a leaf (tools/fmt)
+e6/stat rc=0 9.16 G 2.5 s | units: tools.fmt changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e6.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e7 a small function grows past the limit (maxI)
+e7/stat rc=0 24.41 G 6.6 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  units lowered: 5
+e7.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== e8 a small exported function comes to call a private one
+e8/stat rc=0 38.28 G 10.0 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  units lowered: 5
+e8.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== s1 back and forth: e3, then the base again, over the same stores
+s1a/stat rc=0 24.36 G 7.4 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+s1b/cont rc=0 18.26 G 5.0 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  lowered going back: 0
+  back at the base keys
+ 17:52:32 up 68 days, 17:41,  7 users,  load average: 13.27, 12.05, 10.57
