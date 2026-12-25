@@ -20,7 +20,7 @@ import frontend.parser.{
   declPosLine,
   positionsDecls,
 }
-import string.{length as strLength, sliceClamped}
+import string.{contains as holdsText, length as strLength, sliceClamped}
 import array.{get as arrayGet}
 import tools.lint_core.{
   Applicability(..),
@@ -54,7 +54,7 @@ import tools.lint_scope.{
   unusedBinders,
   usesNamedIn,
 }
-import tools.lint_shared.{ruleNameUnusedParam}
+import tools.lint_shared.{ruleNameUnusedParam, sourceLine}
 
 export
 rule : Rule
@@ -155,15 +155,17 @@ declPosRange d = (declPosLine d, declPosEndLine d)
 -- The fix of every site of the binder.  An unused as-binder that is only ever
 -- written as one drops its `x@`.  Otherwise the sites are renamed.  No fix when
 -- the walk did not place the binder's own token, or a site is not exactly its
--- name's width: the edit would then land on the wrong text.  A suggestion
--- instead of a fix when a pun is among the sites, or `_name` is already used in
--- the declaration.
+-- name's width: the edit would then land on the wrong text.  Nor one when the
+-- declaration writes `${name}`, which `rule-shell-interpolation` takes for a
+-- misspelled use of the parameter.  A suggestion instead of a fix when a pun is
+-- among the sites, or `_name` is already used in the declaration.
 paramFix : FileFacts -> (Int, Int) -> Binder -> List NameSite -> Option Fix
 paramFix facts range b mine =
   let name = b.binderName
   let hasPun = any (s => siteKind s == SitePun) mine
   if not (any (s => siteLoc s == b.binderSpan) mine)
-    || not (all (exactName name) mine) then
+    || not (all (exactName name) mine)
+    || shellMentions facts range name then
     None
   else if all (s => siteKind s == SiteAs) mine then
     dropAsFix (factLines facts) mine
@@ -171,6 +173,14 @@ paramFix facts range b mine =
     Some (renameFix Suggest name mine)
   else
     Some (renameFix Safe name mine)
+
+-- Whether a line of the range holds `${name`.
+shellMentions : FileFacts -> (Int, Int) -> String -> Bool
+shellMentions facts (lo, hi) name =
+  holdsText "${\{name}" facts.ffSrc
+    && any
+      (n => any (holdsText "${\{name}") (sourceLine facts n))
+      [lo..=min hi (arrayLength (factLines facts))]
 
 renameFix : Applicability -> String -> List NameSite -> Fix
 renameFix applicability name mine = Fix {

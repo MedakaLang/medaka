@@ -119,7 +119,7 @@ fieldOperand p =
 -- A hole renders its value with `display`, so a prelude conversion that
 -- `display` would make is dropped from the hole.
 -- expect-next-line rule-concat-to-interp
-conversionHole n x c = "n=\{n} x=\{x} c=\{c}"
+conversionHole n x c = "n=\{n} x=\{floatToString x} c=\{c}"
 
 -- An interpolated string is atomic, so the parentheses around the chain go with
 -- it: in an operand position, doubled, around a chain nested on the left, and
@@ -145,3 +145,7 @@ parenCommentInside x y = show ( {- kept -} "a" ++ x ++ "b" ++ y)
 localConversion n m = "a\{intToString n}b\{intToString m}"
   where
     intToString k = debug k
+
+-- `floatToString` is what makes the `1` a `Float`, so it stays in the hole.
+-- expect-next-line rule-concat-to-interp
+floatHole = "a\{floatToString 1}b\{2}"

@@ -23,6 +23,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
+  armRebindsParam,
   armToClause,
   isBareParam,
   matchBodyOnBareParam,
@@ -127,6 +128,8 @@ matchParamHit loc name pats p
 --     whole-word scan of the PRINTED arm body: the printer renders every `EVar p`
 --     as the token `p`, so a real reference is never missed (the scan can only
 --     over-bail, which is safe).
+--   * NO arm's pattern binds a name another parameter binds.
+-- The driver also withholds a split where another clause of the function follows.
 matchParamFix : Oracle -> Decl -> Option (List Decl)
 matchParamFix _ (DFunDef vis name pats body _ _) = do
   (p, k, arms) <- matchBodyOnBareParam pats body
@@ -144,6 +147,7 @@ matchParamFixArms vis name pats p k arms
   | listLen arms < 2 = None
   | anyList armHasGuard arms = None
   | anyList (armUnsafeMention p) arms = None
+  | anyList (armRebindsParam pats k) arms = None
   | otherwise = Some (map (armToClause vis name p pats k) arms)
 
 -- an arm with any guard qualifier (refutable bind or boolean) can't be a clause

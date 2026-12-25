@@ -1527,6 +1527,7 @@ collectSplices facts live cmtLines orc rules decls0 = go decls0
       let liveRules =
         filterList (ruleLiveIn live (declPosLine dp, declPosEndLine dp)) rules
       match firstFix orc liveRules d
+        Some newDecls if splitsBeforeClause newDecls rest => go rest
         Some newDecls =>
           let delta = testVerbDelta d newDecls
           if spanHasComment cmtLines (declPosLine dp) (declPosEndLine dp)
@@ -1544,6 +1545,16 @@ collectSplices facts live cmtLines orc rules decls0 = go decls0
               )
               :: go rest
         None => go rest
+
+-- A clause split into several, with another clause of the function after it: a value
+-- that none of the split clauses takes would reach that clause, where the unsplit one
+-- took the call and failed in its body.
+splitsBeforeClause : List Decl -> List (Decl, DeclPos) -> Bool
+splitsBeforeClause ((DFunDef _ name _ _ _ _) :: _ :: _) ((next, _) :: _) =
+  match bareDecl next
+    DFunDef _ after _ _ _ _ => after == name
+    _ => False
+splitsBeforeClause _ _ = False
 
 -- True iff some comment line falls within the inclusive span `[startLine, endLine]`.
 spanHasComment : List Int -> Int -> Int -> Bool

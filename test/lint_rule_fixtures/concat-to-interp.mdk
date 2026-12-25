@@ -145,3 +145,7 @@ parenCommentInside x y = show ( {- kept -} "a" ++ x ++ "b" ++ y)
 localConversion n m = "a" ++ intToString n ++ "b" ++ intToString m
   where
     intToString k = debug k
+
+-- `floatToString` is what makes the `1` a `Float`, so it stays in the hole.
+-- expect-next-line rule-concat-to-interp
+floatHole = "a" ++ floatToString 1 ++ "b" ++ intToString 2
