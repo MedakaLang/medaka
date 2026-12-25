@@ -899,6 +899,46 @@ test "diff_compiler_check_policy: one key is judged against each label it names"
     ),
   ]
 
+test "diff_compiler_check_policy: --allow's own forms are read as a policy file's lines" = expectEach
+  [
+    (
+      "a comma inside a quoted member does not split it into a `*`",
+      verdictOfModules storeUser "cp_one" "Stdout,Store={\"x,*,y\"}" 1 [
+        "rejected.", "Store \"x,*,y\""
+      ],
+    ),
+    (
+      "a module key in single quotes is refused, not left for the bare key",
+      verdictOfModules
+        storeUser
+        "cp_one"
+        "Stdout,Store,'cp_store.Store' = \"b\""
+        1
+        ["rejected.", "is no label"],
+    ),
+    (
+      "the same key in double quotes decides for its module",
+      verdictOfModules
+        storeUser
+        "cp_one"
+        "Stdout,Store,\"cp_store.Store\" = \"b\""
+        1
+        ["rejected.", "cp_store.Store \"b\""],
+    ),
+    (
+      "`IO` under any value is refused beside a good entry",
+      verdictOfModules storeUser "cp_one" "Stdout,Store=a,IO=a" 1 [
+        "rejected.", "`IO` is shorthand"
+      ],
+    ),
+    (
+      "a text that is no label is refused, not printed back as a grant",
+      verdictOfModules storeUser "cp_one" "Stdout,Store \"a\"" 1 [
+        "rejected.", "is no label"
+      ],
+    ),
+  ]
+
 test "diff_compiler_check_policy: a large table is not multiplied out" = expectEach
   [
     (

@@ -98,8 +98,10 @@ accepted. countNotes requires only <FileRead "notes.txt">
 read as the manifest writes it, a string with its escapes, a list of them or
 a Product label's table of axes, so a line of a manifest is a legal entry
 (`--allow 'Stdout,FileRead = ["a", "b"]'`), and an element that holds a comma
-goes in quotes (`--allow 'FileRead="a,b"'`). A value with neither is the
-element as typed. A label granted whole is its bare name: the manifest's
+goes in quotes (`--allow 'FileRead="a,b"'`, `--allow 'FileRead={"a,b",c}'`).
+A value with neither is the element as typed, without the spaces around it.
+Each entry is read as the line of a policy file it says, so a key or a value
+that file would refuse is refused here. A label granted whole is its bare name: the manifest's
 `Exec = true` is `--allow Exec`, and `--allow Exec=true` grants the program
 named `true`. An entry of several lines is read as lines of a manifest, where
 `Exec = true` is the whole label. A `#` comment is refused in `--allow`.

@@ -222,3 +222,45 @@ atomToToml keyOf a =
         "\{label} = true  # unresolved: \{unresolvedWhy a}"
       else
         label ++ " = true"
+
+test "--allow's own forms say a line of a policy file, read by its reader" = expectAll
+  [
+    -- A member in quotes is one string, its commas and escapes included.
+    expectEqual (Ok ["Store \"x,*,y\""]) (allowed "Store={\"x,*,y\"}"),
+    expectEqual (Ok ["Store \"a\\\\b\""]) (allowed "Store={\"a\\\\b\"}"),
+    expectEqual (Ok ["Web Host=\"x,*,y\""]) (allowed "Web=Host={\"x,*,y\"}"),
+    expectEqual (Ok ["m.Store \"b\""]) (allowed "\"m.\\u0053tore\"=b"),
+    -- Spaces around a member, an axis and its value are not part of them.
+    expectEqual
+      (Ok ["Store \"b\"", "Store \"a/1\""])
+      (allowed "Store={b, a/1}"),
+    expectEqual
+      (Ok ["Web Host=\"a.com\" Method={\"GET\", \"PUT\"}"])
+      (allowed "Web=Host = a.com ; Method = {GET, PUT} ;"),
+    expectEqual
+      (Ok ["Web Host={\"a.com\", \"b.com\"}"])
+      (allowed "Web=Host=[\"a.com\", \"b.com\"]"),
+    expectEqual (Ok ["Stdout"]) (allowed "  ,Stdout,  "),
+    -- A key the file's reader refuses is refused here, in every spelling.
+    expectErrContains "`IO` is shorthand" (allowed "IO=a"),
+    expectErrContains "`IO` is shorthand" (allowed "x.IO"),
+    expectErrContains "is no label a policy grants" (allowed ".Exec"),
+    expectErrContains "is an array of tables" (allowed "0=a"),
+    expectErrContains "no label stands before the `=`" (allowed "=a"),
+    -- A key that is no label is no grant.  In single quotes it named a module
+    -- to nobody, and the bare key then decided for that module's label.
+    expectErrContains "is no label" (allowed "Store,'m.Store' = \"b\""),
+    expectErrContains "is no label" (allowed "Store \"a/1\""),
+    expectErrContains "is no label" (allowed "Exec git"),
+    -- A value left open is no value.
+    expectErrContains "is not closed" (allowed "Exec={x"),
+    expectErrContains "is not closed" (allowed "Exec={\"unclosed"),
+    expectErrContains "has an empty member" (allowed "Store={a/1,}"),
+    expectErrContains "defined twice" (allowed "Web=Host=a;Host=b"),
+    -- Entries for one key grant the same in any order.
+    expectEqual (Ok ["Web"]) (allowed "Web=a.com,Web=Host=b,Web"),
+    expectEqual (Ok ["Web"]) (allowed "Web,Web=Host=b,Web=a.com"),
+    expectErrContains
+      "write each value as a table of its axis"
+      (allowed "Web=Host=b,Web=a.com"),
+  ]

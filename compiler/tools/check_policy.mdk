@@ -3,16 +3,14 @@ import types.capability_manifest.{
   InvocationProtocol(..), FrozenAtom(..), FrozenAuthority(..), FrozenVariable,
   lookupManifest
 }
-import types.capability_policy.{
-  ioNotGranted, manifestAllowedBy, permitAmong, qualifiedLabel
-}
+import types.capability_policy.{manifestAllowedBy, permitAmong, qualifiedLabel}
 import map as FV
 import map.{Map}
 import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
-import string.{contains as hasText, lines, stripPrefix, trim, trimLeft}
+import string.{chars, contains as hasText, lines, stripPrefix, trim, trimLeft}
 import tools.run_policy.{
   AxisGrants, Grant(..), RunPolicy(..), decidingEntries, grantEntries,
   policyKey, qualifiedKeys, readPolicy
@@ -23,7 +21,7 @@ import types.effect_domain.{
   programSpelling
 }
 import types.effect_authority.{authConsts}
-import types.effect_param_decode.{atomOfLabel, decodeSetParam, dtopIn}
+import types.effect_param_decode.{atomOfLabel, dtopIn}
 import backend.core_validate.{externLabels}
 import types.effect_policy as EP
 import types.effect_policy.{
@@ -170,41 +168,130 @@ filterNonEmpty (x :: xs) =
 --
 -- The policy an `--allow` list states: the one `run --policy` would read from
 -- a file that grants the same, so that the verdict is the run's
--- (`policyVerdict`).  A rhs that opens with `"`, `[` or a table's `{` is a
--- value as `medaka manifest` prints one, and its entry is a line of that
--- file, read by its reader (`readPolicy`); so is `true` under a key in
--- quotes, which only a manifest writes: the whole label.  Under a bare key a
--- manifest's `L = true` is the bare `L` here: `Exec=true` is the program of
--- that name.  An entry of several lines is lines of that file, each its own
--- grant.  A label granted by several entries is granted all of them.
+-- (`policyVerdict`).  Each entry is rewritten to the line of that file it
+-- says (`entryLine`) and read by the file's reader (`readPolicy`); an entry
+-- of several lines is lines of that file already.  A label granted by several
+-- entries is granted all of them.
 parsePolicy : String -> Result String RunPolicy
 parsePolicy s = do
-  entries <- allOk (map parsePolicyTok (splitComma s))
+  entries <- allOk
+    (map parsePolicyTok (filter (tok => trim tok /= "") (splitComma s)))
   grants <- joinedGrants (flatMap identity entries)
   Ok RunPolicy { file = "--allow", grants = grants, declared = [] }
 
 parsePolicyTok : String -> Result String (List (String, Grant))
 parsePolicyTok spelled =
   let tok = trim spelled
-  match splitOnFirstEq (stringToChars tok) (arrayLength (stringToChars tok)) 0
-    _ if hasText "\n" tok => policyLines tok tok
-    None => match unquote tok
-      "IO" => Err ioNotGranted
-      label => Ok [(label, Whole)]
+  if hasText "\n" tok then
+    policyLines tok tok
+  else match entryLine tok
+    Ok line => policyLines tok line
+    Err why => Err "policy entry '\{tok}': \{why}"
+
+-- The line of a policy file that the one-line entry [tok] says.  Every form
+-- is rewritten to that line and read by the file's reader, so that a key, a
+-- string and its escapes mean here what they mean there.
+entryLine : String -> Result String String
+entryLine tok =
+  let cs = stringToChars tok
+  let n = arrayLength cs
+  match splitOnFirstEq cs n 0
+    None => map (key => "\{key} = true") (keyText tok)
+    Some i => do
+      let written = trim (sliceStr cs 0 i)
+      key <- keyText written
+      value <- valueText (isQuoted written) (trim (sliceStr cs (i + 1) n))
+      Ok "\{key} = \{value}"
+
+-- A key as a policy file writes it: one in double quotes is the file's
+-- already, and a bare one is a label or `module.label`, quoted so that its
+-- `.` stays part of the key.
+keyText : String -> Result String String
+keyText key
+  | key == "" = Err "no label stands before the `=`"
+  | isQuoted key = Ok key
+  | all labelChar (chars key) = Ok (tomlQuoted key)
+  | otherwise =
+    Err
+      "`\{key}` is no label; write `L`, `L=value` or `module.L=value`, or the key in double quotes as a manifest prints it"
+
+labelChar : Char -> Bool
+labelChar c = charIsAlpha c || c >= '0' && c <= '9' || c == '_' || c == '.'
+
+-- The value of an entry as a policy file writes it.  One that opens with `"`,
+-- `[` or a table's `{` is the file's already.  `{a,b}` is the array of its
+-- members, `Axis=v;Axis={a,b}` a table of axes, and any other text is the
+-- string holding it: `Exec=true` is the program of that name, unless the key
+-- is in quotes, as only a manifest writes it.
+valueText : Bool -> String -> Result String String
+valueText quotedKey rhs
+  | stringStartsWith "\"" rhs || stringStartsWith "[" rhs = Ok rhs
+  | isBraced rhs && rhsIsProduct rhs = Ok rhs
+  | isBraced rhs = membersText rhs
+  | quotedKey && rhs == "true" = Ok rhs
+  | rhsIsProduct rhs =
+    map
+      (axes => "{ \{joinWith ", " axes} }")
+      (allOk (map axisText (filter (part => trim part /= "") (splitSemi rhs))))
+  | otherwise = bareText rhs
+
+-- Text with no quotes around it, as the string holding it.  A quote or a
+-- brace in it is one of the forms above left open, which is no value.
+bareText : String -> Result String String
+bareText text
+  | any (c => c == '"' || c == '{' || c == '}') (chars text) =
+    Err
+      "`\{text}` is no value: a quote or a brace in it is not closed; write the value in double quotes if it holds one"
+  | otherwise = Ok (tomlQuoted text)
+
+isBraced : String -> Bool
+isBraced rhs = stringStartsWith "{" rhs && stringEndsWith "}" rhs
+
+-- `{a, "b,c"}` as an array of strings: a member in quotes is a string already,
+-- any other is the text between the commas.
+membersText : String -> Result String String
+membersText braced =
+  let inner = stringSlice 1 (stringLength braced - 1) braced
+  if trim inner == "" then
+    Ok "[]"
+  else
+    map
+      (members => "[\{joinWith ", " members}]")
+      (allOk
+        (map (written => memberText braced (trim written)) (splitAt ',' inner)))
+
+memberText : String -> String -> Result String String
+memberText braced written
+  | stringStartsWith "\"" written = Ok written
+  | written == "" =
+    Err "`\{braced}` has an empty member; write `\"\"` for the empty string"
+  | otherwise = bareText written
+
+-- One axis of `Axis=value;Axis={a,b}` as a key of an inline table.
+axisText : String -> Result String String
+axisText spec =
+  let cs = stringToChars spec
+  let n = arrayLength cs
+  match splitOnFirstEq cs n 0
+    None =>
+      Err
+        "axis '\{trim spec}' has no value; write `\{trim spec}=…`, or leave the axis out for its whole domain"
     Some i =>
-      let cs = stringToChars tok
-      let n = arrayLength cs
-      let key = trim (sliceStr cs 0 i)
-      let label = unquote key
-      let rhs = trim (sliceStr cs (i + 1) n)
-      if isManifestValue rhs || isQuoted key && rhs == "true" then
-        manifestEntries tok key rhs
-      else if rhsIsProduct rhs then
-        map (entry => [entry]) (productEntry tok label rhs)
-      else if rhsIsSet rhs then
-        Ok [(label, Elements (map unquote (decodeSetParam rhs)))]
+      let axis = trim (sliceStr cs 0 i)
+      let value = trim (sliceStr cs (i + 1) n)
+      if axis == "" || not (all labelChar (chars axis)) || hasText "." axis then
+        Err "`\{axis}` is no axis name"
+      else if value == "" then
+        Err
+          "axis '\{axis}' has no value; write `\{axis}=…`, or leave the axis out for its whole domain"
       else
-        Ok [(label, Elements [rhs])]
+        map (text => "\{axis} = \{text}") (axisValueText value)
+
+axisValueText : String -> Result String String
+axisValueText value
+  | stringStartsWith "\"" value || stringStartsWith "[" value = Ok value
+  | isBraced value = membersText value
+  | otherwise = bareText value
 
 -- One grant for each key, in the order the keys first appear.
 joinedGrants : List (String, Grant) -> Result String (List (String, Grant))
@@ -213,30 +300,40 @@ joinedGrants entries =
     None => (key :: order, FV.insert key [grant] byKey)
     Some later => (order, FV.insert key (grant :: later) byKey)
   let (order, byKey) = fold add ([], FV.empty) entries
-  let joined key = match reverse (optionOr [] (FV.get key byKey))
-    [] => Ok (key, Whole)
-    first :: rest =>
-      match fold (so next => flatMap (joinTwo next) so) (Some first) rest
-        Some grant => Ok (key, grant)
-        None =>
-          Err
-            "`\{key}` is granted both values and tables of axes; write the tables as one array, `\{key} = [{ … }, { … }]`"
+  let joined key =
+    map
+      (grant => (key, grant))
+      (joinGrants key (reverse (optionOr [] (FV.get key byKey))))
   allOk (map joined (reverse order))
 
--- What two entries for one label grant together: the union of their elements,
--- or of their tables.  None for elements beside tables, which no one grant says.
-joinTwo : Grant -> Grant -> Option Grant
-joinTwo next earlier = match (earlier, next)
-  (Whole, _) => Some Whole
-  (_, Whole) => Some Whole
-  (Elements a, Elements b) => Some (Elements (a ++ b))
-  _ => match (tablesOf earlier, tablesOf next)
-    (Some a, Some b) =>
-      Some
+-- What the entries for one key grant together, whatever their order: the
+-- whole label if any says so, else the union of their elements or of their
+-- tables.  Elements beside tables are refused: which axis an element is on is
+-- the label's to say, and a policy has no domain.
+joinGrants : String -> List Grant -> Result String Grant
+joinGrants _ [only] = Ok only
+joinGrants key grants
+  | any isWhole grants = Ok Whole
+  | otherwise = match (traverse elementsOf grants, traverse tablesOf grants)
+    (Some elements, _) => Ok (Elements (flatMap identity elements))
+    (_, Some tables) =>
+      Ok
         (Tables
           (FV.fromList
-            (mapWithIndex (i axes => (intToString i, axes)) (a ++ b))))
-    _ => None
+            (mapWithIndex
+              (i axes => (intToString i, axes))
+              (flatMap identity tables))))
+    _ =>
+      Err
+        "`\{key}` is granted both values and tables of axes; write each value as a table of its axis, `\{key} = [{ Axis = \"value\" }, { … }]`"
+
+isWhole : Grant -> Bool
+isWhole Whole = True
+isWhole _ = False
+
+elementsOf : Grant -> Option (List String)
+elementsOf (Elements elements) = Some elements
+elementsOf _ = None
 
 tablesOf : Grant -> Option (List AxisGrants)
 tablesOf (Axes axes) = Some [axes]
@@ -245,23 +342,6 @@ tablesOf _ = None
 
 isQuoted : String -> Bool
 isQuoted key = stringStartsWith "\"" key
-
-isManifestValue : String -> Bool
-isManifestValue rhs =
-  stringStartsWith "\"" rhs
-    || stringStartsWith "[" rhs
-    || stringStartsWith "{" rhs && rhsIsProduct rhs
-
--- The grants of a value written as a manifest writes it, under the key as
--- written: a quoted key is TOML's to decode, a bare one is quoted first so a
--- `.` in it stays part of the label.
-manifestEntries : String ->
-  String ->
-  String ->
-  Result String (List (String, Grant))
-manifestEntries tok key rhs =
-  let line = if isQuoted key then key else tomlQuoted key
-  policyLines tok "\{line} = \{rhs}"
 
 -- The grants of [lines] as lines of a policy file's `[agent.capabilities]`.
 -- An entry of several lines is read so whole.  A `#` outside a string is
@@ -282,50 +362,21 @@ policyLines tok lines =
       Err
         "policy entry '\{tok}': \{optionOr said (stripPrefix "line 2: " said)}"
 
--- One product axis `Axis=value`: a set `{a,b}` or a pattern, quoted or bare.
-policyAxis : String -> Result String (String, Option (List String))
-policyAxis spec =
-  match splitOnFirstEq (stringToChars spec) (arrayLength (stringToChars spec)) 0
-    None =>
-      Err
-        "axis '\{spec}' has no value; write `\{spec}=…`, or leave the axis out for its whole domain"
-    Some i =>
-      let cs = stringToChars spec
-      let name = sliceStr cs 0 i
-      let v = sliceStr cs (i + 1) (arrayLength cs)
-      if rhsIsSet v then
-        Ok (name, Some (map unquote (decodeSetParam v)))
-      else
-        Ok (name, Some [unquote v])
-
--- A product entry's axes, or the first malformed one, named with its entry.
-productEntry : String -> String -> String -> Result String (String, Grant)
-productEntry tok label rhs = match allOk (map policyAxis (splitSemi rhs))
-  Ok axes => Ok (label, Axes axes)
-  Err m => Err "policy entry '\{tok}': \{m}"
-
--- A pattern written quoted (`Host="a.com/*"`) or bare (`a.com/*`).
-unquote : String -> String
-unquote v =
-  let n = stringLength v
-  if n >= 2 && stringSlice 0 1 v == "\"" && stringSlice (n - 1) n v == "\"" then
-    stringSlice 1 (n - 1) v
-  else
-    v
-
--- Split a product rhs on `;`, the axis separator (a set's `,` is inside braces
--- and never meets a `;`).
-splitSemi : String -> List String
-splitSemi s = splitSemiGo (stringToChars s) (arrayLength (stringToChars s)) 0 0
-
-splitSemiGo : Array Char -> Int -> Int -> Int -> List String
-splitSemiGo cs n start0 i0 = go start0 i0
+-- Split [s] at each [sep] outside quotes: a product rhs at `;`, the axis
+-- separator, and a set's members at `,`.
+splitAt : Char -> String -> List String
+splitAt sep s = go 0 0
   where
+    cs = stringToChars s
+    n = arrayLength cs
     go start i
       | i >= n = [sliceStr cs start n]
       | arrayGetUnsafe i cs == '"' = go start (afterQuote cs n (i + 1))
-      | arrayGetUnsafe i cs == ';' = sliceStr cs start i :: go (i + 1) (i + 1)
+      | arrayGetUnsafe i cs == sep = sliceStr cs start i :: go (i + 1) (i + 1)
       | otherwise = go start (i + 1)
+
+splitSemi : String -> List String
+splitSemi = splitAt ';'
 
 -- a policy rhs is a product when it contains an axis assignment `=` (after the
 -- label `=` already consumed) — e.g. `Host="…"` / `Method={…}`.  A bare prefix
@@ -334,13 +385,6 @@ rhsIsProduct : String -> Bool
 rhsIsProduct rhs =
   isSome
     (splitOnFirstEq (stringToChars rhs) (arrayLength (stringToChars rhs)) 0)
-
--- a policy rhs is a set when it is brace-delimited (`Env={HOME,PATH}`) with no
--- axis `=` inside (that's the product case, already routed above).
-rhsIsSet : String -> Bool
-rhsIsSet rhs =
-  let n = stringLength rhs
-  n >= 2 && stringSlice 0 1 rhs == "{" && stringSlice (n - 1) n rhs == "}"
 
 -- The index after the `"` that closes a quoted pattern opened before [i], or
 -- [n] when none does.  A separator inside the quotes is part of the pattern:
