@@ -1,7 +1,7 @@
 -- lint rule rule-if-max-min: an `if` that selects the larger or smaller of two operands. Prefer `max`/`min`.
 
 import frontend.ast.{Loc(..), Expr(..), Decl(..)}
-import frontend.ast_walk.{ExprKind(..)}
+import frontend.ast_walk.{ExprKind(..), exprKind}
 import frontend.parser.{Positions(..)}
 import ir.sexp.{exprSexp}
 import driver.diagnostics.{Severity(..)}
@@ -109,7 +109,7 @@ isLiteralExpr e = match unwrapLoc e
 -- of which branch order matched) — or `None` if not eligible.
 ifMaxMinOf : Expr -> Expr -> Expr -> Option (String, Expr, Expr)
 ifMaxMinOf cond t el = match unwrapLoc cond
-  EBinOp op a b _ if ifMaxMinCompareOp op =>
+  EBinOp op a b _ if ifMaxMinCompareOp op && pairsByKind a b t el =>
     let aK = exprSexp a
     let bK = exprSexp b
     let tK = exprSexp t
@@ -123,6 +123,24 @@ ifMaxMinOf cond t el = match unwrapLoc cond
     else
       None
   _ => None
+
+-- Whether the kinds of the four nodes allow the branches to be the two operands.  A
+-- branch is serialized only when they do: a chain of nested `if`s would otherwise be
+-- serialized once at each of its levels.
+pairsByKind : Expr -> Expr -> Expr -> Expr -> Bool
+pairsByKind a b t el =
+  sameKind t a && sameKind el b || sameKind t b && sameKind el a
+
+sameKind : Expr -> Expr -> Bool
+sameKind x y = printedKind x == printedKind y
+
+-- The kind `exprSexp` prints: two operands it prints alike have the same one.  Literals
+-- are not told apart, since `isLiteralExpr` refuses them as operands.
+printedKind : Expr -> ExprKind
+printedKind (ELoc _ e) = printedKind e
+printedKind (EDoOrigin _ e) = printedKind e
+printedKind (ERef _ _) = KVar
+printedKind e = exprKind e
 
 -- ── check ─────────────────────────────────────────────────────────────────────
 -- Only `EIf` nodes can match, so only those are visited.

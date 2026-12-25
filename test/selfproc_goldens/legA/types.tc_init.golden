@@ -1,8 +1,9 @@
 addClause : String -> List Pat -> Expr -> Loc -> List RawNode -> List RawNode
-addSteps : String -> List String -> Map String (List String) -> Map String (List String)
+addSteps : String -> List a -> Map String (List a) -> Map String (List a)
 adjacency : InitGraph -> Map String (List String)
 aliasImports : List Decl -> List (String, String)
 appShape : InitWalk -> WalkCtx -> Map String Unit -> Expr -> Int -> AppShape
+atNodes : InitGraph -> InitGraph
 bareSpelling : String -> String
 bindPat : Pat -> Map String Unit -> Map String Unit
 bindPats : List Pat -> Map String Unit -> Map String Unit
@@ -26,8 +27,11 @@ dispatchClosureOf : DeclEnvs -> String -> Map String (List String)
 dispatchKey : InitWalk -> InitMention -> String -> List InitMention -> List InitMention
 dispatchTo : InitWalk -> InitMention -> List String -> List InitMention -> List InitMention
 evalCtx : WalkCtx -> WalkCtx
+everyImpl : String
 expandFrontier : (String -> Bool) -> Map String (List String) -> List String -> Map String (Option String) -> (List String, Map String (Option String))
 graphBy : (InitWalk -> Map String (List LocalDefault) -> Map String Unit -> List RawNode -> List InitNode) -> InitInputs -> InitGraph
+implSetOf : String -> String
+implsOfWords : Map String (List LocalImpl) -> List String -> List LocalImpl
 initGraphOf : InitInputs -> InitGraph
 initInputsAt : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (String -> Option String) -> (String -> Option String) -> InitInputs
 initOrder : InitGraph -> List String
@@ -56,10 +60,12 @@ methodRef : InitWalk -> WalkCtx -> Map String Unit -> String -> Option EvId -> L
 namePos : WalkCtx -> InitPosition
 nameRef : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
 nameShape : InitWalk -> WalkCtx -> Map String Unit -> String -> Int -> AppShape
-narrowMentions : (EvId -> Option (List Route)) -> Map String (List String) -> List InitMention -> List InitMention
-narrowRun : (EvId -> Option (List Route)) -> Map String (List String) -> EvId -> List InitMention -> List InitMention
+narrowMention : Map String (List String) -> List LocalImpl -> InitMention -> List InitMention
+narrowMentions : (EvId -> Option (List Route)) -> InitGraph -> List InitMention -> List InitMention
+narrowRun : (EvId -> Option (List Route)) -> InitGraph -> EvId -> List InitMention -> List InitMention
 narrowSolvedSites : (EvId -> Option (List Route)) -> InitGraph -> InitGraph
 narrowablePart : InitGraph -> Option InitGraph
+nodeMentions : Map String (List String) -> InitMention -> List InitMention
 operatorRef : InitWalk -> WalkCtx -> Option EvId -> Option String -> List InitMention -> List InitMention
 orderOf : Option MayReach -> List InitNode -> InitGraph -> List String
 orderOver : Map String Int -> List InitNode -> InitGraph -> List String
@@ -81,7 +87,7 @@ solvedRouteWords : List Route -> Option (List String)
 spine : Expr -> List Expr -> (Expr, List Expr)
 sugarMethodRef : InitWalk -> WalkCtx -> String -> List InitMention -> List InitMention
 toEvery : InitWalk -> InitMention -> List InitMention -> List InitMention
-toImpls : InitMention -> List String -> List InitMention -> List InitMention
+toSet : InitWalk -> InitMention -> String -> List InitMention -> List InitMention
 turnOf : InitGraph -> List InitNode -> Int
 tyConstraintKeys : Ty -> List String -> List String
 unwindPath : Map String (Option String) -> String -> List String -> List String

@@ -71,3 +71,7 @@ commentOutside a b =
 -- A directive that silences a finding silences its fix too.
 -- lint-disable-next-line rule-if-max-min
 suppressedIf a b = if a > b then a else b
+
+-- NEGATIVE: an operand is an `if`, and so is a branch, but not the same one.
+negIfOperand a b c =
+  if (if c then a else b) > b then (if c then b else a) else b

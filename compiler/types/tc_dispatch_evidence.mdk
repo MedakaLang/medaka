@@ -170,7 +170,7 @@ directGivens mctx =
         == here
   filter
     declaredHere
-    (flatMap identity (IntMap.values mctx.mcGraph.graphRun.gGiven.value))
+    (flatMap (g => g.sgAll) (IntMap.values mctx.mcGraph.graphRun.gGiven.value))
 
 -- A name is the parameter's in the elaborated code, so two impls' methods of one name share
 -- it: the scope of a use tells them apart (`givenAt`).

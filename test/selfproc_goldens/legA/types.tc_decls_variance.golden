@@ -10,9 +10,8 @@ fieldTyOf : Field -> Ty
 inferParamPolarities : List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List Polarity
 joinPolarities : List Polarity -> Polarity
 joinPolaritiesGo : Polarity -> List Polarity -> Polarity
-paramOccPolarities : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List Polarity
+occurrencePolarities : List (TabKey, List Polarity) -> List Ty -> Map String (List Polarity)
 paramOccurrences : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List (Polarity, List EffAtomTy)
-paramOccurrencesArgs : List (TabKey, List Polarity) -> String -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List (Polarity, List EffAtomTy)
 payloadAstTypes : ConPayload -> List Ty
 polJoin : Polarity -> Polarity -> Polarity
 polMul : Polarity -> Polarity -> Polarity
@@ -31,4 +30,6 @@ seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit
 tabKeyIndex : List TabKey -> Map String (List TabKey)
 tabKeyIndexGo : List TabKey -> Map String (List TabKey) -> Map String (List TabKey)
 tabKeyIndexHas : Map String (List TabKey) -> TabKey -> Bool
+typeOccurrences : List (TabKey, List Polarity) -> Polarity -> Ty -> List (String, (Polarity, List EffAtomTy))
+typeOccurrencesArgs : List (TabKey, List Polarity) -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List (String, (Polarity, List EffAtomTy))
 variantPayload : Variant -> ConPayload

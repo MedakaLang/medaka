@@ -428,3 +428,25 @@ use _ = thirds small
 
 main = use 0
 """)
+
+-- `step` is applied and passed on; no clause reads `unused`, though each call passes it.
+test "a parameter no clause reads stays a parameter beside one that is copied for" =
+  expectCase
+    "(CApp (CVar \"walk\" AGlobal) ((CVar \"double\" AGlobal) (CLit (LInt 7)) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$0$walk\" AGlobal) ((CLit (LInt 7)) (CVar \"xs\" AGlobal)) CallExact true)"
+    "6"
+    (passCase
+      "start"
+      """
+walk : (Int -> Int) -> Int -> List Int -> Int
+walk step unused (x :: xs) = step x + walk step 0 xs
+walk _ _ [] = 0
+
+double : Int -> Int
+double x = x * 2
+
+start : List Int -> Int
+start xs = walk double 7 xs
+
+main = start [1, 2]
+""")

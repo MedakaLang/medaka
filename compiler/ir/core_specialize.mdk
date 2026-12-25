@@ -17,7 +17,7 @@ import ir.core_ir.{
   originModule,
 }
 import ir.core_opt_inline.{isSited, raisesUnsited}
-import ir.core_walk.{bindName, bindPats, foldExpr, rewriteExprScoped}
+import ir.core_walk.{bindName, bindPats, foldExpr, isLambda, rewriteExprScoped}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
@@ -395,10 +395,6 @@ selectSite kind budget candidates occupied state caller scope (e@(CApp (CDict na
                       CApp (CDict worker [route]) args site
       _ => skip "dictionary-arguments"
 selectSite _ _ _ _ _ _ _ e = e
-
-isLambda : CExpr -> Bool
-isLambda (CLam _ _) = True
-isLambda _ = False
 
 budgetRejection : SpecializeBudget ->
   Candidate ->
