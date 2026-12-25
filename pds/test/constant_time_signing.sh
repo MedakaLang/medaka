@@ -551,6 +551,8 @@ physical_symbol() {
     mdk_lib_field__*) module=lib.field ;;
     mdk_lib_secp256k1__*) module=lib.secp256k1 ;;
     mdk_lib_sign__*) module=lib.sign ;;
+    mdk_lib_jwt__*) module=lib.jwt ;;
+    mdk_lib_credential__*) module=lib.credential ;;
     mdk_crypto_sha256__*) module=crypto.sha256 ;;
     mdk_lib_hmac_sha256__*) module=lib.hmac_sha256 ;;
     mdk_bit_witness__*) module=bit_witness ;;
@@ -1979,10 +1981,274 @@ for section in 1 2 3 4; do
 done
 pass "linked -O2 secret text code has zero digit-tainted memcheck reports; hex.decode has $(ingress_reports "$WORK/ingress-clean" 5) and a secret-indexed table $(ingress_reports "$WORK/ingress-clean" 6)"
 
+# ── Memcheck taint over the token and password checks (#3392) ─────────────
+#
+# The same harness over `lib.jwt` and `lib.credential`. The session-token
+# secret, the presented password and the stored password digest are undefined;
+# the token and its signature are the client's, and defined.
+#
+#   1. `hs256Matches`, for a forged and for the right MAC: no report.
+#   2. `verifyToken` whole, for a good token, a forged one and one whose
+#      signature is not a MAC's text: the branch on the answer and nothing else.
+#   3. `credentialVerify`, for a wrong and for the right password: no report.
+#   4. `loginCheckAdvance`, the check in slices that the server runs, for the
+#      same two passwords: the branch on the answer and nothing else.
+#   5. `hs256Signature`, a control that must report: the base64 encoder
+#      branches on the digits of the MAC.
+#
+# The answers of sections 1 and 3 are read back with their undefined bits,
+# which a comparison that had branched on the secret would have lost.
+#
+# `verifySegments` and `loginCheckAdvance` each branch on the answer once, and
+# that compiles to one jump for each constructor of `Bool`. So sections 2 and 4
+# allow two places, both in that function.
+
+VERIFY_PROBE="$WORK/pds/test/constant_time_verify_probe_main.mdk"
+
+cat > "$VERIFY_PROBE" <<'EOF'
+import bytes as B
+import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain}
+import crypto.hmac as Hmac
+import u8 as U8
+import lib.credential.{
+  LoginCheck,
+  LoginOutcome(..),
+  Password,
+  credentialDigest,
+  credentialVerify,
+  loginCheckAdvance,
+  loginCheckBegin,
+  loginCheckVerdict,
+  loginOutcome,
+  makeCredential,
+  passwordFromText,
+}
+import lib.jwt.{
+  Claims,
+  JwtError,
+  JwtError(..),
+  Mint,
+  SessionKey,
+  hs256Matches,
+  hs256Signature,
+  mintAccessToken,
+  sessionKeyFromBytes,
+  verifyToken,
+}
+import lib.pbkdf2.{Kdf}
+
+extern ctTaintLoad : Int -> <FFI "c"> Int
+extern ctSecretByte : Int -> <FFI "c"> Int
+extern ctTextLoad : Int -> <FFI "c"> Int
+extern ctTextByte : Int -> <FFI "c"> Int
+extern ctSection : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+declassifyAll : Bytes -> <FFI "c*"> Bytes
+declassifyAll bytes =
+  fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (i => ctDeclassify (U8.toInt bytes[i])))
+
+loadSecret : Int -> <FFI "c*"> Bytes
+loadSecret k =
+  let _ = ctTaintLoad k
+  fromArrayAssumeByteDomain (arrayMakeWith 32 ctSecretByte)
+
+sessionKey : Bytes -> SessionKey
+sessionKey bytes =
+  resultOrPanic "verify probe: session key" (sessionKeyFromBytes bytes)
+
+-- `mac` with bit 0 of its last byte changed, so an early exit has 31 equal
+-- bytes to run over.
+flipLast : Bytes -> Bytes
+flipLast mac =
+  fromArrayAssumeByteDomain
+    (arrayMakeWith
+      32
+      (i => bitXor (U8.toInt mac[i]) (if i == 31 then 1 else 0)))
+
+describe : Result JwtError Claims -> String
+describe (Ok _) = "ok"
+describe (Err JwtBadSignature) = "bad-signature"
+describe (Err _) = "other"
+
+answerLine : String -> Bool -> <IO, FFI "c*"> Unit
+answerLine label matched =
+  let bit = if matched then 1 else 0
+  println "\{label} \{ctDeclassify bit} vbits \{ctVbits bit}"
+
+probeToken : Int -> <IO, FFI "c*", Mint "access"> Unit
+probeToken k =
+  let secret = loadSecret k
+  let known = declassifyAll secret
+  let token =
+    mintAccessToken
+      (sessionKey known)
+      "did:plc:probe"
+      "did:web:probe"
+      "id"
+      1000
+      2000
+  let input = "probe.\{k}"
+  let mac = Hmac.sha256 known (encodeUtf8 input)
+  let forgedMac = flipLast mac
+  let _ = ctSection 1
+  let forged = hs256Matches secret input forgedMac
+  let good = hs256Matches secret input mac
+  let _ = ctSection 0
+  let () = answerLine "mac \{k} forged" forged
+  let () = answerLine "mac \{k} good" good
+  let altered = "x\{token}"
+  let truncated = stringSlice 0 (stringLength token - 1) token
+  let key = sessionKey secret
+  let _ = ctSection 2
+  let accepted = verifyToken key "did:plc:probe" "did:web:probe" 1500 token
+  let refused = verifyToken key "did:plc:probe" "did:web:probe" 1500 altered
+  let unspelled = verifyToken key "did:plc:probe" "did:web:probe" 1500 truncated
+  let _ = ctSection 0
+  println
+    "token \{k} vbits \{ctVbits (U8.toInt secret[0])} \{describe accepted} \{describe refused} \{describe unspelled}"
+
+loadPassword : Int -> <FFI "c*"> Password
+loadPassword k =
+  let _ = ctTextLoad k
+  passwordFromText
+    (B.decodeUtf8Lossy
+      (fromArrayAssumeByteDomain (arrayMakeWith 64 (i => ctTextByte (i + 1)))))
+
+-- `check` advanced two HMAC calls at a time until it settles.
+settle : LoginCheck -> <Kdf> LoginCheck
+settle check = match loginCheckVerdict check
+  Some _ => check
+  None => settle (loginCheckAdvance 2 check)
+
+probePassword : Unit -> <IO, FFI "c*", Kdf> Unit
+probePassword () =
+  let right = loadPassword 0
+  let wrong = loadPassword 2
+  let salt = fromArrayAssumeByteDomain (arrayMake 16 7)
+  let record =
+    resultOrPanic "verify probe: credential" (makeCredential salt 3 right)
+  let _ = ctSection 3
+  let refused = credentialVerify wrong record
+  let accepted = credentialVerify right record
+  let _ = ctSection 0
+  let () = answerLine "password wrong" refused
+  let () = answerLine "password right" accepted
+  let checkWrong = loginCheckBegin wrong salt 3 record
+  let checkRight = loginCheckBegin right salt 3 record
+  let _ = ctSection 4
+  let settledWrong = settle checkWrong
+  let settledRight = settle checkRight
+  let _ = ctSection 0
+  let grade = settled => match loginCheckVerdict settled
+    None => "unsettled"
+    Some verdict => match loginOutcome verdict record
+      LoginAccepted => "accepted"
+      _ => "refused"
+  println "login \{grade settledWrong} \{grade settledRight}"
+  println "digest vbits \{ctVbits (U8.toInt (credentialDigest record)[0])}"
+
+controlEncode : Unit -> <IO, FFI "c*"> Unit
+controlEncode () =
+  let secret = loadSecret 0
+  let _ = ctSection 5
+  println "control \{stringLength (hs256Signature secret "probe.0")}"
+
+main : <IO, FFI "c*", Kdf, Mint "access"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let () = probeToken 0
+  let () = probeToken 1
+  let () = probeToken 2
+  let () = probePassword ()
+  let () = controlEncode ()
+  let _ = ctSection 0
+  println "gc \{ctGcCount 0 - gc0}"
+EOF
+
+# The answers are right and no collection ran.
+verify_run_is_right() {
+  bin=$1
+  for k in 0 1 2; do
+    grep -q "^mac $k forged 0 vbits " "$bin.out" || return 1
+    grep -q "^mac $k good 1 vbits " "$bin.out" || return 1
+    grep -x -q "token $k vbits 255 ok bad-signature bad-signature" "$bin.out" || return 1
+  done
+  grep -q '^password wrong 0 vbits ' "$bin.out" || return 1
+  grep -q '^password right 1 vbits ' "$bin.out" || return 1
+  grep -x -q 'login refused accepted' "$bin.out" || return 1
+  grep -x -q 'digest vbits 255' "$bin.out" || return 1
+  grep -x -q 'control 43' "$bin.out" || return 1
+  grep -x -q 'gc 0' "$bin.out"
+}
+
+# Whether section $2 reports the branch on the answer in function $3 and
+# nothing else.
+verify_only_answer_reports() {
+  ingress_reports "$1" "$2" > /dev/null
+  memcheck_uninit_reports "$1.section" | awk -F '\t' -v symbol="$(physical_symbol "$3")" '
+    $3 == "other" { next }
+    $2 != symbol { elsewhere = 1; next }
+    !seen[$1]++ { places++ }
+    END { exit !(!elsewhere && (places == 1 || places == 2)) }'
+}
+
+TAINT_PROBE=$VERIFY_PROBE
+apply_mutation M-verify-encode "$WORK/pds/lib/jwt.mdk" '  ctEq (hs256Mac secret signingInput) presented' \
+  's/  ctEq \(hs256Mac secret signingInput\) presented/  ctEq (encodeUtf8 (hs256Signature secret signingInput)) (encodeUtf8 (b64uEncode presented))/'
+build_taint_probe "$WORK/verify-encode"
+cp "$ROOT/pds/lib/jwt.mdk" "$WORK/pds/lib/jwt.mdk"
+run_memcheck "$WORK/verify-encode"
+verify_run_is_right "$WORK/verify-encode" || { cat "$WORK/verify-encode.out" >&2; fail 'M-verify-encode probe answers rightly'; }
+encode_reports=$(ingress_reports "$WORK/verify-encode" 1)
+[ "$encode_reports" -gt 0 ] || fail 'M-verify-encode text comparison unexpectedly unreported by memcheck'
+pass "M-verify-encode comparison of the expected MAC as base64 text is caught by memcheck ($encode_reports reports)"
+
+apply_mutation M-verify-error "$WORK/pds/lib/jwt.mdk" '    Err JwtBadSignature' \
+  's/    Err JwtBadSignature/    if B.take 1 secret == encodeUtf8 "?" then Err JwtMalformed else Err JwtBadSignature/'
+apply_mutation M-verify-password "$WORK/pds/lib/credential.mdk" '  ctEq digest derived' \
+  's/^  ctEq digest derived$/  digest == derived/m'
+apply_mutation M-verify-login "$WORK/pds/lib/credential.mdk" 'derived = ctEq digest derived' \
+  's/derived = ctEq digest derived/derived = digest == derived/'
+build_taint_probe "$WORK/verify-mutant"
+for rel in pds/lib/jwt.mdk pds/lib/credential.mdk; do cp "$ROOT/$rel" "$WORK/$rel"; done
+run_memcheck "$WORK/verify-mutant"
+verify_run_is_right "$WORK/verify-mutant" || { cat "$WORK/verify-mutant.out" >&2; fail 'M-verify-error, M-verify-password and M-verify-login probe answers rightly'; }
+if verify_only_answer_reports "$WORK/verify-mutant" 2 mdk_lib_jwt__verifySegments; then fail 'M-verify-error branch on a secret byte unexpectedly unreported by memcheck'; fi
+[ "$(ingress_reports "$WORK/verify-mutant" 3)" -gt 0 ] || fail 'M-verify-password early-exit comparison unexpectedly unreported by memcheck'
+if verify_only_answer_reports "$WORK/verify-mutant" 4 mdk_lib_credential__loginCheckAdvance; then fail 'M-verify-login early-exit comparison unexpectedly unreported by memcheck'; fi
+pass 'M-verify-error, M-verify-password and M-verify-login, a secret-dependent error and two early-exit digest comparisons, are each caught by memcheck'
+
+for rel in pds/lib/jwt.mdk pds/lib/credential.mdk pds/lib/hmac_sha256.mdk; do
+  cmp "$ROOT/$rel" "$WORK/$rel" >/dev/null || fail "token and password probe builds against the unmutated $rel"
+done
+build_taint_probe "$WORK/verify-clean"
+run_memcheck "$WORK/verify-clean"
+verify_run_is_right "$WORK/verify-clean" || { cat "$WORK/verify-clean.out" >&2; fail 'token and password probe answers rightly and its control reports'; }
+[ "$(awk '($1 == "mac" || $1 == "password") && $NF != 0' "$WORK/verify-clean.out" | wc -l)" -eq 8 ] || fail 'every token and password answer carries live taint'
+for section in 1 3; do
+  if [ "$(ingress_reports "$WORK/verify-clean" "$section")" -ne 0 ]; then
+    cat "$WORK/verify-clean.section" >&2
+    fail "token and password section $section has no memcheck report tainted by the secret"
+  fi
+done
+for spec in 2:mdk_lib_jwt__verifySegments 4:mdk_lib_credential__loginCheckAdvance; do
+  verify_only_answer_reports "$WORK/verify-clean" "${spec%%:*}" "${spec#*:}" || {
+    cat "$WORK/verify-clean.section" >&2
+    fail "${spec#*:} has no secret-tainted memcheck report but the branch on its answer"
+  }
+done
+control_reports=$(ingress_reports "$WORK/verify-clean" 5)
+[ "$control_reports" -gt 0 ] || fail 'the base64 encoder control reports'
+pass "linked -O2 token and password checks have zero secret-tainted memcheck reports before the answer; the base64 encoder has $control_reports"
+
 printf 'receipt: %s\n' "$(valgrind --version)"
 printf 'receipt: memcheck %s\n' "$(grep 'ERROR SUMMARY' "$WORK/taint-clean.memcheck" | sed 's/^==[0-9]*== //')"
 
 printf 'receipt: target=%s %s\n' "$(uname -s)" "$(uname -m)"
 printf 'receipt: compiler=%s\n' "$(clang --version | sed -n '1p')"
-[ "$checked" -ge 54 ] || fail "assertion floor (expected at least 54, got $checked)"
+[ "$checked" -ge 57 ] || fail "assertion floor (expected at least 57, got $checked)"
 printf 'PASS: native signing constant-time closure — %s assertions\n' "$checked"
