@@ -89,9 +89,18 @@ reads a failed import's state), and nothing is written.
 
 [evidence/controls.txt](evidence/controls.txt) holds the three controls:
 
-- A sweep of 1,668 `.mdk` files of the repository, each checked with no store, over
-  one store while it fills, and over it filled: exit code, output and error output
-  agree for every one. An earlier state of the change differed on two, both now tests.
+- A sweep of every `.mdk` file `sweep.py` selects at stride 1 (7,619 targets), each
+  checked with no store, over one store all of them share while it fills, and over it
+  filled: exit code, output and error output agree for every one, and the store ends
+  with 1,832 module versions. An earlier state of the change differed on two of a
+  1,668-file sweep, both now tests.
+- A stored module's facts do not turn on the program that stored them: 30 entries of
+  the compiler, `pds/` and `agent-service/`, each checked over a store of its own
+  ([evidence/facts-fixed.py.txt](evidence/facts-fixed.py.txt)), leave 334 modules in
+  two stores or more. With type-variable and binder ids renamed by first appearance
+  ([evidence/facts-norm.py.txt](evidence/facts-norm.py.txt)) 331 are the same file in
+  every store; the other three differ at one token where a binder's number in one
+  program equals a number the renaming had seen in another role.
 - Three mutations of the change, each of which reds a test of
   `compiler/driver/module_store_test.mdk` (29 tests).
 - The emitter's module store reads the same key and identity code. Its drive

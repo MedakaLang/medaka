@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""A stored module's files must not turn on the program that stored them: check many
+entries, each over a store of its own, and compare every file two stores both hold.
+usage: facts_fixed.py <tree> <out-dir> <jobs> <target>..."""
+import os, subprocess, sys, hashlib, concurrent.futures, collections
+tree, out, jobs, targets = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4:]
+medaka = os.path.join(tree, 'medaka')
+os.makedirs(out, exist_ok=True)
+def one(target):
+    store = os.path.join(out, hashlib.md5(target.encode()).hexdigest()[:10])
+    env = dict(os.environ); env.pop('MEDAKA_NO_CHECK_STORE', None); env['MEDAKA_CHECK_STORE'] = store
+    try:
+        r = subprocess.run([medaka, 'check', target], cwd=tree, env=env, capture_output=True, text=True, timeout=600)
+        return target, store, r.returncode
+    except subprocess.TimeoutExpired:
+        return target, store, -9
+seen = collections.defaultdict(list)
+with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
+    for target, store, rc in ex.map(one, targets):
+        base = os.path.join(store, 'checked')
+        n = 0
+        for d, _, fs in os.walk(base):
+            for f in fs:
+                full = os.path.join(d, f)
+                seen[os.path.relpath(full, base)].append((target, hashlib.sha256(open(full, 'rb').read()).hexdigest(), full))
+                n += 1
+        print(f'rc={rc} files={n} {target}', flush=True)
+shared = 0; bad = 0
+for rel, rows in sorted(seen.items()):
+    if len(rows) < 2: continue
+    shared += 1
+    if len({h for _, h, _ in rows}) > 1:
+        bad += 1
+        print(f'DIFFERS {rel}')
+        for t, h, full in rows[:4]: print(f'   {h[:12]} {t} {full}')
+print(f'{len(seen)} stored files, {shared} held by two stores or more, {bad} differ')
