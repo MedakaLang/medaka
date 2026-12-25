@@ -13,7 +13,7 @@
 import frontend.ast as A
 import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
-import support.util.{fallthroughName}
+import support.util.{fallthroughName, lenKey}
 import ir.core_ir.{
   CArm(..),
   CBind(..),
@@ -75,6 +75,33 @@ mapBodies f =
     (mapBindClauses ((CClause pats body) =>
       CClause pats (f (bindPats pats omEmpty) body)))
     (mapImplBody (pats body => f (bindPats pats omEmpty) body))
+
+-- `mapBodies`, with [f] also given a word for the body's owner: a top-level
+-- binding's name, the same for each of its clauses, or an impl entry's interface,
+-- instance and method.  No two owners of a program share a word.
+export
+mapOwnedBodies : (String -> OrdMap Unit -> CExpr -> CExpr) ->
+  CProgram ->
+  CProgram
+mapOwnedBodies f =
+  mapProgram
+    (b => match b
+      CBind name _ _ _ =>
+        mapBindClauses
+          ((CClause pats body) =>
+            CClause pats (f name (bindPats pats omEmpty) body))
+          b)
+    (ent =>
+      mapImplBody
+        (pats body => f (entryOwnerWord ent) (bindPats pats omEmpty) body)
+        ent)
+
+-- A top-level binding's name has no space, so no entry's word is one.
+entryOwnerWord : CImplEntry -> String
+entryOwnerWord (CImplEntry method _ _ (CImplTagged _ key iface _ _ _ _)) =
+  "impl \{lenKey iface}\{lenKey key}\{method}"
+entryOwnerWord (CImplEntry method _ _ (CImplDefault iface tag key _ _ _ _)) =
+  "default \{lenKey iface}\{lenKey tag}\{lenKey key}\{method}"
 
 -- Fold [f] over every node, a node before its children, children left to right.
 export
