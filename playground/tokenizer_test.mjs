@@ -113,6 +113,29 @@ console.log('\n=== Medaka tokenizer unit tests ===\n');
   check('triple string body', strs.some((x) => x.text.includes('triple')));
 }
 
+// 6a. raw literals: no escape, no interpolation, and the code after resumes
+{
+  const one = tokenize('p = r"\\d+\\{x}" ++ after');
+  check('raw one-line literal is all string', one.filter((x) => x.type === 'string').map((x) => x.text).join('') === 'r"\\d+\\{x}"',
+    'toks: ' + JSON.stringify(one));
+  check('raw one-line: no escape, no interpolation', !one.some((x) => x.type === 'escape' || x.type === 'interpolation'));
+  check('raw one-line: after is code', typeOf(one, 'after') === 'variableName');
+  const hashed = tokenize('p = r#"say "hi""# ++ after');
+  check('hashed raw literal ends at "#', hashed.filter((x) => x.type === 'string').map((x) => x.text).join('') === 'r#"say "hi""#',
+    'toks: ' + JSON.stringify(hashed));
+  check('hashed raw: after is code', typeOf(hashed, 'after') === 'variableName');
+  const two = tokenize('p = r##"a"#b"## ++ after');
+  check('two hashes pass a "# in the text', two.filter((x) => x.type === 'string').map((x) => x.text).join('') === 'r##"a"#b"##');
+  const lines = tokenize('p = r#"\n  let s = """\n  x "\n"#\nafter = 1');
+  check('hashed raw spans lines: body is string', typeOf(lines, '  let s = """') === 'string', 'toks: ' + JSON.stringify(lines));
+  check('hashed raw spans lines: after is code', typeOf(lines, 'after') === 'variableName');
+  const triple = tokenize('p = r"""a "b" \\{c}""" ++ after');
+  check('raw triple: after is code', typeOf(triple, 'after') === 'variableName' && !triple.some((x) => x.type === 'interpolation'));
+  const ident = tokenize('xr"a" ++ r "b"');
+  check('an identifier ending in r is not a raw prefix', typeOf(ident, 'xr') === 'variableName' && typeOf(ident, 'r') === 'variableName',
+    'toks: ' + JSON.stringify(ident));
+}
+
 // 6b. multi-line triple string
 {
   const t = tokenize('s = """line1\nline2"""\nafter = 1');
