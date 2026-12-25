@@ -248,9 +248,12 @@ copiesBase : Expr -> List FieldAssign -> Bool
 copiesBase base fields =
   not (isNamePath base) && any (isPathThrough base) fields
 
+-- A path that may read a `Ref` is not one: an override can write the `Ref`
+-- between two reads of the path.
 isNamePath : Expr -> Bool
 isNamePath e = match stripLocE e
   EVar _ => True
+  EFieldAccess _ "value" _ => False
   EFieldAccess inner _ _ => isNamePath inner
   _ => False
 
