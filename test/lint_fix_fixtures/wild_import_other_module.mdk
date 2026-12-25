@@ -2,6 +2,7 @@
 -- `import hash_map.*` exports none of `not`, `reverse` or `when`, so each fix applies.
 
 import hash_map.*
+import list.{reverse}
 
 notEq a b = not (a == b)
 dbl xs = reverse (reverse xs)

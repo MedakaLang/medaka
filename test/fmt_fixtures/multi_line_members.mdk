@@ -1,0 +1,8 @@
+-- The comment after a member that spans lines stays with it.
+interface Wide a where
+  longMethodNameForTheInterface : a -> SomeLongArgumentType -> AnotherLongArgumentType -> Result -- wide
+  next : a
+
+data Shape =
+  | Circle { radiusOfTheCircle : Float, centreOfTheCircle : (Float, Float), nameOfIt : String } -- round
+  | Dot

@@ -1,5 +1,5 @@
 # META
-source_lines=15558
+source_lines=15554
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -26,6 +26,7 @@ import backend.llvm_symbol_names as LN
 import ir.core_locs.{mapEntryLocs}
 import support.symbol_encoding.{encodeComponent, encodePair, hashName}
 import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
+import ir.match_decision.{sharedArms}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -10155,16 +10156,17 @@ emitGuardedArm e env roots arms occs pat guards body share fail slot endL ftL rt
   emit e (failL ++ ":")
   emitTree e env roots arms occs slot endL ftL rty fail
 
--- ── or-pattern arms: one shared body block ─────────────────────────────────
--- An or-pattern arm reaches the tree as several candidate arms (`CArm` then
--- `CArmAlt`s naming it), each with leaves of its own.  A leaf of a candidate
--- binds its own variables, then branches to the arm's one join block through an
--- edge block of its own; the join block takes each variable as a `phi` over
--- those edges and emits the body once.  The join blocks are emitted after the
--- whole tree, when every edge is known.  A tree with no candidate arm keeps no
--- scope, so its IR does not change.
+-- ── one body block for an arm of several leaves ────────────────────────────
+-- Several leaves can select one arm: an or-pattern arm reaches the tree as several
+-- candidate arms (`CArm` then `CArmAlt`s naming it), and an arm with a wildcard over
+-- a column an earlier arm tests has a leaf under each head of it.  A leaf of a
+-- shared arm (`sharedArms`) binds its own variables, then branches to the arm's one
+-- join block through an edge block of its own; the join block takes each variable as
+-- a `phi` over those edges and emits the body once.  The join blocks are emitted
+-- after the whole tree, when every edge is known.  A tree with no shared arm keeps
+-- no scope.
 data OrScope = OrScope {
-  -- the arms some candidate shares the body of
+  -- the arms whose body is shared
   osOwners : OrdMap Unit,
   -- the join blocks opened so far, in the order they opened
   osJoins : List OrJoin,
@@ -10216,7 +10218,7 @@ emitTreeShared : Emit ->
   Unit
 emitTreeShared e env roots arms occs slot endL ftL rty tree =
   let saved = !e.orScope
-  let owners = altOwners arms omEmpty
+  let owners = sharedArms arms tree
   let scope = OrScope { osOwners = owners, osJoins = [] }
   e.orScope := if omSize owners == 0 then None else Some scope
   emitTree e env roots arms occs slot endL ftL rty tree
@@ -10225,12 +10227,6 @@ emitTreeShared e env roots arms occs slot endL ftL rty tree =
     None => []
   e.orScope := saved
   each (emitOrJoin e slot endL rty) joins
-
-altOwners : List CArm -> OrdMap Unit -> OrdMap Unit
-altOwners [] acc = acc
-altOwners ((CArmAlt _ _ owner) :: rest) acc =
-  altOwners rest (omInsert (intToString owner) () acc)
-altOwners (_ :: rest) acc = altOwners rest acc
 
 -- A shared arm's leaf: [env2] is the tree's [env] with the candidate's
 -- variables bound.  Branch to the owner's join block through a fresh edge block.
@@ -15573,6 +15569,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "core_locs") ((mem "mapEntryLocs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false) (mem "encodePair" false) (mem "hashName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "foldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "sharedArms" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementFacts" false))))
@@ -17254,11 +17251,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "sharedOwner" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "sharedOwner" ((PVar "e") (PVar "i")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EFieldAccess (EVar "e") "orScope"))) (ELam ((PVar "sc")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EFieldAccess (EVar "sc") "osOwners")) (EApp (EVar "Some") (EVar "i")) (EVar "None")))))
 (DTypeSig false "emitTreeShared" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "LTy")) (TyFun (TyCon "CTree") (TyCon "Unit"))))))))))))
-(DFunDef false "emitTreeShared" ((PVar "e") (PVar "env") (PVar "roots") (PVar "arms") (PVar "occs") (PVar "slot") (PVar "endL") (PVar "ftL") (PVar "rty") (PVar "tree")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EFieldAccess (EVar "e") "orScope"))) (DoLet false false (PVar "owners") (EApp (EApp (EVar "altOwners") (EVar "arms")) (EVar "omEmpty"))) (DoLet false false (PVar "scope") (ERecordCreate "OrScope" ((fa "osOwners" (EVar "owners")) (fa "osJoins" (EListLit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "scope"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTree") (EVar "e")) (EVar "env")) (EVar "roots")) (EVar "arms")) (EVar "occs")) (EVar "slot")) (EVar "endL")) (EVar "ftL")) (EVar "rty")) (EVar "tree"))) (DoLet false false (PVar "joins") (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "orScope")) (arm (PCon "Some" (PVar "sc")) () (EFieldAccess (EVar "sc") "osJoins")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EVar "emitOrJoin") (EVar "e")) (EVar "slot")) (EVar "endL")) (EVar "rty"))) (EVar "joins")))))
-(DTypeSig false "altOwners" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "altOwners" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "altOwners" ((PCons (PCon "CArmAlt" PWild PWild (PVar "owner")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "altOwners") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "owner"))) (ELit LUnit)) (EVar "acc"))))
-(DFunDef false "altOwners" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "altOwners") (EVar "rest")) (EVar "acc")))
+(DFunDef false "emitTreeShared" ((PVar "e") (PVar "env") (PVar "roots") (PVar "arms") (PVar "occs") (PVar "slot") (PVar "endL") (PVar "ftL") (PVar "rty") (PVar "tree")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EFieldAccess (EVar "e") "orScope"))) (DoLet false false (PVar "owners") (EApp (EApp (EVar "sharedArms") (EVar "arms")) (EVar "tree"))) (DoLet false false (PVar "scope") (ERecordCreate "OrScope" ((fa "osOwners" (EVar "owners")) (fa "osJoins" (EListLit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "scope"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTree") (EVar "e")) (EVar "env")) (EVar "roots")) (EVar "arms")) (EVar "occs")) (EVar "slot")) (EVar "endL")) (EVar "ftL")) (EVar "rty")) (EVar "tree"))) (DoLet false false (PVar "joins") (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "orScope")) (arm (PCon "Some" (PVar "sc")) () (EFieldAccess (EVar "sc") "osJoins")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EVar "emitOrJoin") (EVar "e")) (EVar "slot")) (EVar "endL")) (EVar "rty"))) (EVar "joins")))))
 (DTypeSig false "orJoinEdge" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Unit"))))))))
 (DFunDef false "orJoinEdge" ((PVar "e") (PVar "env") (PVar "env2") (PVar "arms") (PVar "owner") (PVar "body")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "orScope")) (arm (PCon "Some" (PVar "sc")) () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "orOwnerVars") (EVar "arms")) (EVar "owner"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "map") (EApp (EApp (EVar "orBound") (EVar "e")) (EVar "env2"))) (EVar "names"))) (DoLet false false (PVar "edge") (EBinOp "++" (ELit (LString "oredge")) (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  br label %")) (EVar "edge")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "edge") (ELit (LString ":"))))) (DoLet false false (PTuple (PVar "joins") (PVar "label")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addOrEdge") (EVar "e")) (EFieldAccess (EVar "sc") "osJoins")) (EVar "owner")) (EVar "names")) (EVar "bound")) (EVar "env")) (EVar "body")) (ETuple (EVar "edge") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "bound"))))) (DoLet false false (PVar "sc2") (ERecordUpdate (EVar "sc") ((fa "osJoins" (EVar "joins"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EApp (EVar "Some") (EVar "sc2")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  br label %")) (EVar "label")))))) (arm (PCon "None") () (EApp (EApp (EVar "gapU") (EVar "e")) (ELit (LString "or-pattern candidate leaf outside its decision tree"))))))
 (DTypeSig false "orBound" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy"))))))
@@ -18177,6 +18170,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "core_locs") ((mem "mapEntryLocs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false) (mem "encodePair" false) (mem "hashName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "foldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "sharedArms" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementFacts" false))))
@@ -19858,11 +19852,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "sharedOwner" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "sharedOwner" ((PVar "e") (PVar "i")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EFieldAccess (EVar "e") "orScope"))) (ELam ((PVar "sc")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EFieldAccess (EVar "sc") "osOwners")) (EApp (EVar "Some") (EVar "i")) (EVar "None")))))
 (DTypeSig false "emitTreeShared" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyCon "LTy")) (TyFun (TyCon "CTree") (TyCon "Unit"))))))))))))
-(DFunDef false "emitTreeShared" ((PVar "e") (PVar "env") (PVar "roots") (PVar "arms") (PVar "occs") (PVar "slot") (PVar "endL") (PVar "ftL") (PVar "rty") (PVar "tree")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EFieldAccess (EVar "e") "orScope"))) (DoLet false false (PVar "owners") (EApp (EApp (EVar "altOwners") (EVar "arms")) (EVar "omEmpty"))) (DoLet false false (PVar "scope") (ERecordCreate "OrScope" ((fa "osOwners" (EVar "owners")) (fa "osJoins" (EListLit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "scope"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTree") (EVar "e")) (EVar "env")) (EVar "roots")) (EVar "arms")) (EVar "occs")) (EVar "slot")) (EVar "endL")) (EVar "ftL")) (EVar "rty")) (EVar "tree"))) (DoLet false false (PVar "joins") (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "orScope")) (arm (PCon "Some" (PVar "sc")) () (EFieldAccess (EVar "sc") "osJoins")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EVar "saved"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EVar "emitOrJoin") (EVar "e")) (EVar "slot")) (EVar "endL")) (EVar "rty"))) (EVar "joins")))))
-(DTypeSig false "altOwners" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "altOwners" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "altOwners" ((PCons (PCon "CArmAlt" PWild PWild (PVar "owner")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "altOwners") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "owner"))) (ELit LUnit)) (EVar "acc"))))
-(DFunDef false "altOwners" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "altOwners") (EVar "rest")) (EVar "acc")))
+(DFunDef false "emitTreeShared" ((PVar "e") (PVar "env") (PVar "roots") (PVar "arms") (PVar "occs") (PVar "slot") (PVar "endL") (PVar "ftL") (PVar "rty") (PVar "tree")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EFieldAccess (EVar "e") "orScope"))) (DoLet false false (PVar "owners") (EApp (EApp (EVar "sharedArms") (EVar "arms")) (EVar "tree"))) (DoLet false false (PVar "scope") (ERecordCreate "OrScope" ((fa "osOwners" (EVar "owners")) (fa "osJoins" (EListLit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "owners")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "scope"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitTree") (EVar "e")) (EVar "env")) (EVar "roots")) (EVar "arms")) (EVar "occs")) (EVar "slot")) (EVar "endL")) (EVar "ftL")) (EVar "rty")) (EVar "tree"))) (DoLet false false (PVar "joins") (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "orScope")) (arm (PCon "Some" (PVar "sc")) () (EFieldAccess (EVar "sc") "osJoins")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EVar "saved"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EVar "emitOrJoin") (EVar "e")) (EVar "slot")) (EVar "endL")) (EVar "rty"))) (EVar "joins")))))
 (DTypeSig false "orJoinEdge" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyCon "Unit"))))))))
 (DFunDef false "orJoinEdge" ((PVar "e") (PVar "env") (PVar "env2") (PVar "arms") (PVar "owner") (PVar "body")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "orScope")) (arm (PCon "Some" (PVar "sc")) () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "orOwnerVars") (EVar "arms")) (EVar "owner"))) (DoLet false false (PVar "bound") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "orBound") (EVar "e")) (EVar "env2"))) (EVar "names"))) (DoLet false false (PVar "edge") (EBinOp "++" (ELit (LString "oredge")) (EApp (EVar "intToString") (EApp (EVar "freshLocal") (EVar "e"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  br label %")) (EVar "edge")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EVar "edge") (ELit (LString ":"))))) (DoLet false false (PTuple (PVar "joins") (PVar "label")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addOrEdge") (EVar "e")) (EFieldAccess (EVar "sc") "osJoins")) (EVar "owner")) (EVar "names")) (EVar "bound")) (EVar "env")) (EVar "body")) (ETuple (EVar "edge") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "bound"))))) (DoLet false false (PVar "sc2") (ERecordUpdate (EVar "sc") ((fa "osJoins" (EVar "joins"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "orScope")) (EApp (EVar "Some") (EVar "sc2")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  br label %")) (EVar "label")))))) (arm (PCon "None") () (EApp (EApp (EVar "gapU") (EVar "e")) (ELit (LString "or-pattern candidate leaf outside its decision tree"))))))
 (DTypeSig false "orBound" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy"))))))

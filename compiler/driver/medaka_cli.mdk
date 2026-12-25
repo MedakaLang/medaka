@@ -240,6 +240,7 @@ import tools.codemod.{
   codemodListing,
   codemodSource,
   CodeMode(..),
+  CodemodFault(..),
 }
 import tools.lint_cmd.{
   explainRule,
@@ -1596,7 +1597,7 @@ fmtOneReport mode file = match readForFmt mode file
               Some fault =>
                 ePutStrLn (fmtFaultLine file fault)
                 (True, False)
-              None => match rewriteSource file formatted
+              None => match rewriteSource file src formatted
                 Err msg =>
                   ePutStrLn "\{file}: \{hostTextAt file msg}"
                   (True, False)
@@ -1669,7 +1670,7 @@ fmtOne mode file = match readForFmt mode file
             Some refusal => dieMsg refusal
             None => match formattedParseFault formatted
               Some fault => dieMsg (fmtFaultLine file fault)
-              None => match rewriteSource file formatted
+              None => match rewriteSource file src formatted
                 Err msg => dieMsg "\{file}: \{hostTextAt file msg}"
                 Ok _ => putStrLn "formatted 1 file"
 
@@ -1808,7 +1809,7 @@ codemodStdout : (Decl -> (Decl, Bool)) ->
 codemodStdout xf warnFn file = match readSourceE file
   Err e => dieMsg (sourceReadLine file e)
   Ok src => match codemodSource xf src
-    Err e => dieMsg (ppParseError src file e)
+    Err e => dieMsg (codemodFaultLine src file e)
     Ok result =>
       emitCodemodWarns warnFn file src
       match result
@@ -1842,7 +1843,7 @@ codemodOneReport mode xf warnFn file = match readSourceE file
     True
   Ok src => match codemodSource xf src
     Err e =>
-      ePutStrLn (ppParseError src file e)
+      ePutStrLn (codemodFaultLine src file e)
       True
     Ok result =>
       emitCodemodWarns warnFn file src
@@ -1854,7 +1855,7 @@ codemodOneReport mode xf warnFn file = match readSourceE file
             Some refusal =>
               ePutStrLn refusal
               True
-            None => match rewriteSource file out
+            None => match rewriteSource file src out
               Err msg =>
                 ePutStrLn "\{file}: \{hostTextAt file msg}"
                 True
@@ -1862,6 +1863,11 @@ codemodOneReport mode xf warnFn file = match readSourceE file
           _ =>
             putStrLn "would rewrite: \{file}"
             True
+
+codemodFaultLine : String -> String -> CodemodFault -> String
+codemodFaultLine src file (Unparsed e) = ppParseError src file e
+codemodFaultLine _ file (KeptAsWritten line) =
+  "\{file}:\{line}: not rewritten: a comment inside this declaration has no place in its rewritten text. Move the comment out of the declaration, or make this change by hand; the file is unchanged"
 
 -- Emit a codemod's advisory warnings for one file to stderr.  Safe to reparse:
 -- the caller only reaches here after `codemodSource` proved the source parses.

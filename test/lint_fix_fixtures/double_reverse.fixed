@@ -1,5 +1,7 @@
 -- Fixture for rule-double-reverse autofix.
 
+import list.{reverse}
+
 dbl xs = xs
 dblApp f xs = f xs
 

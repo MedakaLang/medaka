@@ -7,6 +7,8 @@ import frontend.ast.{
   noDeclLoc
 }
 import ir.core_ir.{CArm(..), CExpr(..), CTBranch(..), CTree(..), FailSite(..)}
+import ir.core_walk.{foldKids, guardBinders, patBinders}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.util.{listLen, reverseL}
 
 -- [t] with every miss leaf raising [site].
@@ -55,8 +57,8 @@ firstBranchFailSite ((CTBranch _ t) :: rest) = match treeFailSiteOpt t
 -- the arms after it.  A value reaches that arm when no earlier arm takes it, guards
 -- included, which is when the arms after the cut are to be tried, so the first arm
 -- that matches is the same one.  An engine emits an arm's body once however many
--- leaves select it, so the parts add up and are not multiplied.  The scrutinee is
--- evaluated once: a part reads it from variables.
+-- leaves select it (`sharedArms`), so the parts add up and are not multiplied.  The
+-- scrutinee is evaluated once: a part reads it from variables.
 
 -- The decision of [arms] over [scrut].  [within] is the tree of some arms when it
 -- takes no more than so many nodes, and [whole] is their tree whatever it takes.
@@ -208,3 +210,68 @@ export
 eraseByteGuard : Guard -> Guard
 eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
 eraseByteGuard g = g
+
+-- ── arms that several leaves select ─────────────────────────────────────────
+
+-- The arms, by index, whose body an emitter writes once and has each leaf branch to:
+-- those a candidate names, and those that more than one leaf selects and whose body is
+-- not small.  A copy at each leaf would multiply the body by its leaves, and a match
+-- inside it once more.
+export
+sharedArms : List CArm -> CTree -> OrdMap Unit
+sharedArms arms tree =
+  let leaves = leafCounts tree omEmpty
+  let note (acc, i) arm =
+    let next = match arm
+      CArmAlt _ _ owner => omInsert (intToString owner) () acc
+      CArm pat guards body =>
+        let count = optionOr 0 (omLookup (intToString i) leaves)
+        if count > 1
+          && isWorthSharing count body
+          && listLen (patBinders pat ++ flatMap guardBinders guards)
+            <= sharedBinderCap then
+          omInsert (intToString i) () acc
+        else
+          acc
+    (next, i + 1)
+  fst (fold note (omEmpty, 0) arms)
+
+-- How many leaves select each arm, by index.
+leafCounts : CTree -> OrdMap Int -> OrdMap Int
+leafCounts (CTFail _) acc = acc
+leafCounts (CTLeaf i) acc = countLeaf i acc
+leafCounts (CTGuard i t) acc = leafCounts t (countLeaf i acc)
+leafCounts (CTDrop t) acc = leafCounts t acc
+leafCounts (CTSwitch branches t) acc =
+  leafCounts
+    t
+    (fold (acc2 (CTBranch _ sub) => leafCounts sub acc2) acc branches)
+
+countLeaf : Int -> OrdMap Int -> OrdMap Int
+countLeaf i acc =
+  let key = intToString i
+  omInsert key (1 + optionOr 0 (omLookup key acc)) acc
+
+-- The most variables an arm shares its body under.  A leaf hands them all over, and a
+-- Wasm block has at most 1,000 results.
+sharedBinderCap : Int
+sharedBinderCap = 100
+
+-- Whether [count] copies of [body] take more than one copy and a branch from each
+-- leaf.  A body of a few nodes is no larger than the branch, and a call or a constant
+-- where it is needed runs a jump sooner.
+isWorthSharing : Int -> CExpr -> Bool
+isWorthSharing count body =
+  let nodes = sharedCopyNodes - nodesLeft sharedCopyNodes body
+  nodes >= sharedBodyNodes && nodes * (count - 1) >= sharedCopyNodes
+
+sharedBodyNodes : Int
+sharedBodyNodes = 8
+
+sharedCopyNodes : Int
+sharedCopyNodes = 32
+
+-- What is left of [budget] after one for each node of [e]; the walk stops at none.
+nodesLeft : Int -> CExpr -> Int
+nodesLeft budget e =
+  if budget <= 0 then 0 else foldKids nodesLeft (budget - 1) e

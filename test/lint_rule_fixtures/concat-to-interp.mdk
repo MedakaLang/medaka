@@ -54,6 +54,7 @@ alreadyBrace : String -> String -> String
 alreadyBrace x y = "a\\{" ++ x ++ "b" ++ y
 
 -- The interpolated string takes the place of the chain, which here is an argument.
+inArgument : String -> String -> String
 -- expect-next-line rule-concat-to-interp
 inArgument x y = show ("a" ++ x ++ "b" ++ y)
 
@@ -63,6 +64,7 @@ inArgument x y = show ("a" ++ x ++ "b" ++ y)
 commentInside x y = "a" ++ x ++ {- kept -} "b" ++ y
 
 -- A comment above the body is outside the chain, so the fix keeps it.
+commentOutside : String -> String -> String
 commentOutside x y =
   -- explains the choice
   -- expect-next-line rule-concat-to-interp
@@ -70,6 +72,7 @@ commentOutside x y =
 
 -- An operand that is an interpolated string gives its parts: a hole cannot
 -- hold one.
+interpOperand : String -> String -> String
 -- expect-next-line rule-concat-to-interp
 interpOperand n word = "\{n} " ++ word ++ "s"
 
@@ -118,21 +121,26 @@ fieldOperand p =
 
 -- A hole renders its value with `display`, so a prelude conversion that
 -- `display` would make is dropped from the hole.
+conversionHole : Int -> Float -> Char -> String
 -- expect-next-line rule-concat-to-interp
 conversionHole n x c = "n=" ++ intToString n ++ " x=" ++ floatToString x ++ " c=" ++ charToStr c
 
 -- An interpolated string is atomic, so the parentheses around the chain go with
 -- it: in an operand position, doubled, around a chain nested on the left, and
 -- with a comment outside them.
+inOperand : String -> String -> Bool
 -- expect-next-line rule-concat-to-interp
 inOperand x y = x == ("a" ++ x ++ "b" ++ y)
 
+inDoubleParens : String -> String -> String
 -- expect-next-line rule-concat-to-interp
 inDoubleParens x y = show (("a" ++ x ++ "b" ++ y))
 
+inNestedLeft : String -> String -> String
 -- expect-next-line rule-concat-to-interp
 inNestedLeft x y = show (("a" ++ x) ++ "b" ++ y)
 
+parenCommentOutside : String -> String -> String
 -- expect-next-line rule-concat-to-interp
 parenCommentOutside x y = show ("a" ++ x ++ "b" ++ y) -- kept
 
@@ -141,7 +149,23 @@ parenCommentOutside x y = show ("a" ++ x ++ "b" ++ y) -- kept
 parenCommentInside x y = show ( {- kept -} "a" ++ x ++ "b" ++ y)
 
 -- A conversion the file binds is not the prelude's, so the hole keeps the call.
+localConversion : Int -> Int -> String
 -- expect-next-line rule-concat-to-interp
 localConversion n m = "a" ++ intToString n ++ "b" ++ intToString m
   where
     intToString k = debug k
+
+-- `floatToString` is what makes the `1` a `Float`, so it stays in the hole.
+-- expect-next-line rule-concat-to-interp
+floatHole = "a" ++ floatToString 1 ++ "b" ++ intToString 2
+
+-- Without a signature nothing else makes `x` a `String`, so the fix is unsafe; a
+-- call of `debug` is one.
+-- expect-next-line rule-concat-to-interp unfixed
+unsigned x y = "a" ++ x ++ "b" ++ y
+-- expect-next-line rule-concat-to-interp unfixed
+unsignedConversion n m = "a" ++ intToString n ++ "b" ++ intToString m
+-- expect-next-line rule-concat-to-interp
+unsignedDebug n m = "a" ++ debug n ++ "b" ++ debug m
+-- expect-next-line rule-concat-to-interp
+unsignedDisplay n m = "a" ++ display n ++ "b" ++ display m

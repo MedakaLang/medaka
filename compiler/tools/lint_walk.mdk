@@ -114,6 +114,7 @@ import frontend.lexer.{
   commentText,
 }
 import tools.lint_core.{
+  Applicability(..),
   Ctx(..),
   DirScope(..),
   Directive(..),
@@ -224,14 +225,16 @@ mkFileFacts src prog pos =
 -- of the same name, so its exports are unknown to the stdlib index.
 export
 projectWildMods : String -> List Decl -> <IO> List String
-projectWildMods path prog = match wildModsOf prog
+projectWildMods path prog = match askedModsOf prog
   [] => []
   wild => localModsIn (targetEntryRoots (lintStdlibDir ()) path) wild
 
--- The dotted names of the program's `import m.*` modules, once each.
+-- The dotted names of the modules a rule may take for the library's, once each: the
+-- program's `import m.*` modules, and `list` where it imports members of it, which a
+-- hint row may name as the home of a head (`HeadFrom`).
 export
-wildModsOf : List Decl -> List String
-wildModsOf prog = dedup (map (joinWith ".") (flatMap wildPathsOf prog))
+askedModsOf : List Decl -> List String
+askedModsOf prog = dedup (map (joinWith ".") (flatMap askedPathsOf prog))
 
 -- For each of `mods`, whether it is a file of the project as seen from the file
 -- at `path`.
@@ -251,10 +254,15 @@ localModsIn roots (m :: rest) =
 hasModuleFile : List String -> String -> <IO> Bool
 hasModuleFile roots m = isSome (moduleFileOf [] roots m)
 
-wildPathsOf : Decl -> List (List String)
-wildPathsOf d = match bareDecl d
-  DUse _ (UseWild p) _ => [p]
+askedPathsOf : Decl -> List (List String)
+askedPathsOf d = match bareDecl d
+  DUse _ path _ => askedPaths path
   _ => []
+
+askedPaths : UsePath -> List (List String)
+askedPaths (UseWild p) = [p]
+askedPaths (UseGroup ["list"] _) = [["list"]]
+askedPaths _ = []
 
 -- `facts` knowing which wildcard imports are the project's own modules.
 export
@@ -356,8 +364,8 @@ withFixPlace place ff =
     (memoReady place.fpSiblingReads)
     (withLocalMods place.fpLocalMods ff)
 
--- `mkFileFacts` for a file on disk, reading which wildcard imports are the
--- project's own modules.
+-- `mkFileFacts` for a file on disk, reading which modules it asks about
+-- (`askedModsOf`) are the project's own.
 export
 mkFileFactsAt : String -> String -> List Decl -> Positions -> <IO> FileFacts
 mkFileFactsAt path src prog pos =
@@ -377,7 +385,7 @@ mkFileFactsIn : StdlibIndex ->
   Positions ->
   <IO> (StdlibIndex, FileFacts)
 mkFileFactsIn idx path src prog pos =
-  let wild = wildModsOf prog
+  let wild = askedModsOf prog
   let idxHere = withStdlibLocalMods (localModStates path wild) idx
   let local = filterList (stdlibLocalModAsked idxHere) wild
   (
@@ -1271,8 +1279,8 @@ ruleLiveIn live (s, e) r =
   anyList (p => fst p == r.name && s <= snd p && snd p <= e) live
 
 -- ── autofix driver (Task A3) ───────────────────────────────────────────────────
--- The CLI calls this for `--fix`, passing only plain data (the
--- `--only`/`--disable` name lists, the source text, the parsed decls +
+-- The CLI calls this for `--fix`, passing only plain data (how far a rule's fixes may
+-- be trusted at most, the `--only`/`--disable` name lists, the source text, the parsed decls +
 -- `Positions`) and getting plain data back.
 --
 -- Algorithm: for each decl, the first active fixable rule whose fixer applies
@@ -1281,14 +1289,15 @@ ruleLiveIn live (s, e) r =
 -- are applied bottom-up (descending start line) so earlier line numbers stay
 -- valid.  Returns `(rewrittenSource, fixedCount)`; unchanged source if no fix.
 export
-applyFixes : List String ->
+applyFixes : Applicability ->
+  List String ->
   List String ->
   String ->
   List Decl ->
   Positions ->
   (String, Int)
-applyFixes only disable src prog pos =
-  let rules = filterList (ruleActiveFixable only disable) allRules
+applyFixes limit only disable src prog pos =
+  let rules = filterList (ruleActiveFixable limit only disable) allRules
   let orc = buildOracle prog
   let cmts = collectComments src
   let cmtLines = map commentLine cmts
@@ -1494,12 +1503,13 @@ insertSpliceAsc (s, e, t) ((s2, e2, t2) :: rest)
 
 -- a rule participates in `--fix` iff it is enabled, passes the --only/--disable
 -- filters, AND carries a fixer.
-ruleActiveFixable : List String -> List String -> Rule -> Bool
-ruleActiveFixable only disable r =
+ruleActiveFixable : Applicability -> List String -> List String -> Rule -> Bool
+ruleActiveFixable limit only disable r =
   r.enabled
     && (isEmptyL only || contains r.name only)
     && not (contains r.name disable)
     && ruleHasFixer r
+    && (limit == Unsafe || maxApplicability r.meta.fixability == Some Safe)
 
 ruleHasFixer : Rule -> Bool
 ruleHasFixer r = isSome r.fix
@@ -1527,6 +1537,7 @@ collectSplices facts live cmtLines orc rules decls0 = go decls0
       let liveRules =
         filterList (ruleLiveIn live (declPosLine dp, declPosEndLine dp)) rules
       match firstFix orc liveRules d
+        Some newDecls if splitsBeforeClause newDecls rest => go rest
         Some newDecls =>
           let delta = testVerbDelta d newDecls
           if spanHasComment cmtLines (declPosLine dp) (declPosEndLine dp)
@@ -1544,6 +1555,16 @@ collectSplices facts live cmtLines orc rules decls0 = go decls0
               )
               :: go rest
         None => go rest
+
+-- A clause split into several, with another clause of the function after it: a value
+-- that none of the split clauses takes would reach that clause, where the unsplit one
+-- took the call and failed in its body.
+splitsBeforeClause : List Decl -> List (Decl, DeclPos) -> Bool
+splitsBeforeClause ((DFunDef _ name _ _ _ _) :: _ :: _) ((next, _) :: _) =
+  match bareDecl next
+    DFunDef _ after _ _ _ _ => after == name
+    _ => False
+splitsBeforeClause _ _ = False
 
 -- True iff some comment line falls within the inclusive span `[startLine, endLine]`.
 spanHasComment : List Int -> Int -> Int -> Bool

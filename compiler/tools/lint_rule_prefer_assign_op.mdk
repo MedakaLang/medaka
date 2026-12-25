@@ -33,9 +33,11 @@ import tools.lint_core.{
   mkVisitorRule,
 }
 import tools.lint_shared.{
+  earlier,
   exprRuleEditVisitors,
   isEVarNamed,
   noExcl,
+  outerStart,
   replaceNodeFix,
   ruleNamePreferAssignOp,
   tightSpan,
@@ -218,7 +220,10 @@ collapseEdit (DoLet _ _ PWild rhs (Loc f sl sc el ec))
 collapseEdit _ = []
 
 -- The write's start is its left operand's: the `ELoc` over an assignment starts
--- at the `:=` token, so the operands are read instead.  `None` (no edit) when
--- the left operand is a node whose own tokens no `ELoc` covers.
+-- at the `:=` token, so the operands are read instead, and the bracket of a
+-- parenthesised write.  `None` (no edit) when the left operand is a node whose own
+-- tokens no `ELoc` covers.
 rhsStart : Expr -> Option Loc
-rhsStart e = tightSpan (unwrapLoc e)
+rhsStart e = do
+  operand <- tightSpan (unwrapLoc e)
+  Some (optionOr operand (map (earlier operand) (outerStart e)))

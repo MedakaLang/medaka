@@ -12,7 +12,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-bind-then-destructure`](#rule-bind-then-destructure) | universal | style | gated | fixable | file |
 | [`rule-lambda-section`](#rule-lambda-section) | universal | style | gated | fixable | file |
 | [`rule-if-max-min`](#rule-if-max-min) | universal | style | gated | fixable-unsafe | file |
-| [`rule-andthen-pure-map`](#rule-andthen-pure-map) | universal | style | gated | fixable | file |
+| [`rule-andthen-pure-map`](#rule-andthen-pure-map) | universal | style | gated | fixable-unsafe | file |
 | [`rule-destructure-in-param`](#rule-destructure-in-param) | universal | style | gated | fixable | file |
 | [`rule-missing-signature`](#rule-missing-signature) | universal | style | gated | not-fixable | file |
 | [`rule-not-eq`](#rule-not-eq) | universal | style | gated | fixable | file |
@@ -47,7 +47,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-shell-interpolation`](#rule-shell-interpolation) | universal | suspicious | gated | fixable-unsafe | file |
 | [`rule-test-bool-literal-equal`](#rule-test-bool-literal-equal) | internal | style | gated | fixable | file |
 | [`rule-test-bool-helper`](#rule-test-bool-helper) | internal | style | gated | not-fixable | file |
-| [`rule-test-equal-in-true`](#rule-test-equal-in-true) | internal | style | gated | fixable | file |
+| [`rule-test-equal-in-true`](#rule-test-equal-in-true) | internal | style | gated | fixable-unsafe | file |
 | [`rule-prelude-shadow`](#rule-prelude-shadow) | universal | suspicious | gated | not-fixable | file |
 | [`rule-accumulator-append`](#rule-accumulator-append) | universal | perf | gated | not-fixable | file |
 | [`rule-reslice-in-loop`](#rule-reslice-in-loop) | universal | perf | gated | not-fixable | file |
@@ -212,7 +212,7 @@ After:
 
 redundant boolean shape (`if c then True else False`, `x == True`, `not (not x)`, …). Simplify
 
-A boolean expression with a redundant shape: `if c then True else False`, `x == True`, `not (not x)`. Each simplifies to a shorter equivalent.
+A boolean expression with a redundant shape: `if c then True else False`, `x == True`, `not (not x)`. Each simplifies to a shorter equivalent. A fix that leaves an operand without the operation that made it a `Bool` is unsafe unless the enclosing declaration has a signature or the operand says its own type.
 
 ```
 Before:
@@ -238,7 +238,7 @@ After:
 
 `reverse (reverse x)` is `x`. Drop the double reversal
 
-Reversing a list twice returns the original list after two traversals.
+Reversing a list twice returns the original list after two traversals. `reverse` is the one of `list`. The fix drops what made the value a list, so it is unsafe unless the enclosing declaration has a signature or the value says its own type.
 
 ```
 Before:
@@ -251,7 +251,7 @@ After:
 
 a traversal with a single stdlib name: `somes (map f xs)`, `length (filter p xs)`, `length xs == 0`, `xs == []`
 
-Several traversals build an intermediate list, or count a whole list to learn whether it is empty, where one stdlib name does the work in one pass.
+Several traversals build an intermediate list, or count a whole list to learn whether it is empty, where one stdlib name does the work in one pass. The fix for `somes (map f xs)` (`somes` of `list`) drops what made `xs` a list, so it is unsafe unless the enclosing declaration has a signature or `xs` says its own type.
 
 ```
 Before:
@@ -268,7 +268,7 @@ After:
 
 `if b then m else pure ()` / `if b then pure () else m`. Prefer `when b m` / `unless b m`
 
-An `if` with `pure ()` in one branch is `when` or `unless`.
+An `if` with `pure ()` in one branch is `when` or `unless`. Both are functions, which evaluate the action before the condition decides, so the fix is offered only where the action is a name or a literal.
 
 ```
 Before:
@@ -294,7 +294,7 @@ After:
 
 2-arm `match` on Option/Result that reconstructs the failure ctor and re-wraps the success ctor. That IS a functor `map` (hlint 'use fmap')
 
-A two-arm `match` on an `Option` or `Result` that passes the failure constructor through and re-wraps the success value is `map` (hlint "use fmap").
+A two-arm `match` on an `Option` or `Result` that passes the failure constructor through and re-wraps the success value is `map` (hlint "use fmap"). The constructors say what type is matched on and `map` does not, so the fix is unsafe unless the enclosing declaration has a signature or the scrutinee says its own type.
 
 ```
 Before:
@@ -416,7 +416,7 @@ After:
 
 `++` chain mixing string literals and expressions. Prefer string interpolation `"…\{e}…"` (hlint 'use interpolation')
 
-A `++` chain mixing string literals with expressions reads better as string interpolation.
+A `++` chain mixing string literals with expressions reads better as string interpolation. `++` makes each operand a `String` and an interpolation does not, so the fix is unsafe unless the enclosing declaration has a signature or each operand says its own type.
 
 ```
 Before:
@@ -668,7 +668,7 @@ After:
 
 an `==`/`/=` comparison wrapped in `expectTrue`/`expectFalse`. Prefer `expectEqual a b` / `expectNotEqual a b`, which report both operands on failure
 
-An `==`/`/=` comparison wrapped in `expectTrue`/`expectFalse` reports neither operand on failure; use `expectEqual`/`expectNotEqual`. `--fix` rewrites it only where every verb involved is `test`'s own import: a verb that resolves to a local or top-level binding, or to another module's import, is left alone.
+An `==`/`/=` comparison wrapped in `expectTrue`/`expectFalse` reports neither operand on failure; use `expectEqual`/`expectNotEqual`. `--fix` rewrites it only where every verb involved is `test`'s own import: a verb that resolves to a local or top-level binding, or to another module's import, is left alone. `expectEqual` needs a `Debug` instance for the operands, which `expectTrue` does not, so the fix is unsafe.
 
 ```
 Before:

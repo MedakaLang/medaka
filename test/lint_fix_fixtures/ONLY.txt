@@ -41,8 +41,8 @@ test_import_widen_own_verb rule-test-equal-in-true,rule-test-bool-literal-equal
 test_import_widen_string_literal rule-test-equal-in-true,rule-test-bool-literal-equal
 test_import_widen_top_level_collision rule-test-equal-in-true,rule-test-bool-literal-equal
 test_import_widen_trailing_comment rule-test-equal-in-true,rule-test-bool-literal-equal
-test_import_widen_true_direction rule-test-equal-in-true,rule-test-bool-literal-equal
-test_import_widen_wildcard rule-test-equal-in-true,rule-test-bool-literal-equal
+test_import_widen_true_direction rule-test-bool-literal-equal
+test_import_widen_wildcard rule-test-bool-literal-equal
 test_verb_alias_inverts rule-test-equal-in-true,rule-test-bool-literal-equal
 test_verb_do_bind rule-test-equal-in-true,rule-test-bool-literal-equal
 test_verb_foreign_wildcard rule-test-equal-in-true,rule-test-bool-literal-equal
@@ -50,7 +50,7 @@ test_verb_guard_bind rule-test-equal-in-true,rule-test-bool-literal-equal
 test_verb_guard_bind_equal rule-test-equal-in-true,rule-test-bool-literal-equal
 test_verb_lambda_bind rule-test-equal-in-true,rule-test-bool-literal-equal
 test_verb_param_shadow rule-test-equal-in-true,rule-test-bool-literal-equal
-test_verb_resolves_to_import rule-test-equal-in-true,rule-test-bool-literal-equal
+test_verb_resolves_to_import rule-test-bool-literal-equal
 test_verb_where_bound_introduced rule-test-equal-in-true,rule-test-bool-literal-equal
 test_verb_where_bound_swapped rule-test-equal-in-true,rule-test-bool-literal-equal
 when_unless rule-when-unless

@@ -1,0 +1,49 @@
+import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{
+  CArm(..), CExpr(..), CHead(..), CTBranch(..), CTree(..), FailSite(..), mkApp
+}
+import ir.match_decision.{sharedArms}
+import list.{replicate}
+import support.ordmap.{omKeys}
+import test.{expectEqual}
+
+-- Sibling test module for `compiler/ir/match_decision.mdk` ([P-TEST-SIBLING]): the arms
+-- whose body an emitter writes once.
+
+arm : CExpr -> CArm
+arm = CArm (PVar "x" noDeclLoc noBinderId) []
+
+small : CExpr
+small = CLit LUnit
+
+-- a body of [n] calls, two nodes each and one for the list
+calls : Int -> CExpr
+calls n = CList (replicate n (mkApp (CVar "f" AGlobal) [small]))
+
+-- arm 0 at one leaf, arm 1 at [n]
+treeOf : Int -> CTree
+treeOf n =
+  CTSwitch
+    (CTBranch (HCon "A" 0) (CTLeaf 0)
+      :: replicate (n - 1) (CTBranch (HCon "B" 0) (CTLeaf 1)))
+    (CTGuard 1 (CTFail (NoArm noDeclLoc)))
+
+test "a large body two leaves select is shared, one with a single leaf is not" =
+  expectEqual
+    ["1"]
+    (omKeys (sharedArms [arm (calls 20), arm (calls 20)] (treeOf 2)))
+
+test "a small body is copied" =
+  expectEqual [] (omKeys (sharedArms [arm small, arm small] (treeOf 50)))
+
+test "a body of some nodes is shared once its copies add up" =
+  expectEqual
+    [[], ["1"]]
+    (map
+      (n => omKeys (sharedArms [arm small, arm (calls 5)] (treeOf n)))
+      [2, 6])
+
+test "an arm a candidate names is shared whatever its size" =
+  expectEqual
+    ["0"]
+    (omKeys (sharedArms [arm small, CArmAlt PWild [] 0] (treeOf 1)))

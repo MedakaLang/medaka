@@ -75,3 +75,11 @@ impl Shape Int where
 prop "a prop parameter" (_dead : Int) = 1 == 1
 
 prop "a used prop parameter" (live : Int) = live == live
+
+-- A string that writes the name the shell's way may have meant to use it, so the
+-- parameter keeps its name.
+-- expect-next-line rule-unused-param unfixed
+greet name = "hello ${name}"
+
+-- expect-next-line rule-unused-param
+other _name = "hello ${host}"

@@ -28,3 +28,7 @@ dup p = match p
 -- NEGATIVE (unchanged): guarded arm → declined.
 guarded p = match p
   (a, b) if a > b => a
+
+-- The pattern binds the name of another parameter, which it shadows: left as it is.
+shadowsParam p x = match p
+  (x, y) => x + y

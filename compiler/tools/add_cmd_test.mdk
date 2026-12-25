@@ -8,19 +8,23 @@
 
 import test.{
   Expectation(..),
+  expectAll,
   expectEach,
   expectEqual,
   expectErrContains,
   expectFalse,
   expectTextContainsAll,
   expectTrue,
+  fail,
 }
 import test_process.{withScratchDir}
 import fs.{makeDirAll}
+import list.{sort}
 import string.{contains}
 import tools.add_cmd.{
   cannotAdd,
   edited,
+  replaceText,
   resolveRef,
   shellWord,
   splitArg,
@@ -402,3 +406,22 @@ test "a package whose name cannot be a dependency is refused with no line to wri
       expectFalse (contains "own choosing" said),
     ),
   ]
+
+test "a manifest that changed since it was read is left, and a linked one is written through its link" = withScratchDir
+  (dir =>
+    let file = "\{dir}/medaka.toml"
+    let link = "\{dir}/link.toml"
+    match runCommand "sh" [
+      "-c",
+      "printf new > '\{file}' && ln -s medaka.toml '\{link}'",
+    ]
+      Ok (0, _, _) => expectAll [
+        expectEqual
+          (Err "\{file}: changed since it was read; nothing was written")
+          (replaceText file "old" "mine"),
+        expectEqual (Ok "new") (readFile file),
+        expectEqual (Ok ()) (replaceText link "new" "mine"),
+        expectEqual (Ok "mine") (readFile file),
+        expectEqual (Ok ["link.toml", "medaka.toml"]) (map sort (listDir dir)),
+      ]
+      other => fail "setup: \{debug other}")

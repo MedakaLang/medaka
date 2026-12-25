@@ -16,3 +16,7 @@ inside b act = if b then act {- keep -} else pure ()
 
 -- NEGATIVE: must stay untouched.
 negPlain b act other = if b then act else other
+
+-- `when` is a function, so the call would make its action, `act n`, whatever `b` is:
+-- left as it is.
+action b act n = if b then act n else pure ()

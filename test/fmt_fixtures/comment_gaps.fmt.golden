@@ -1,0 +1,26 @@
+-- A comment stays between the tokens it was written between.
+sum = 1 {- one -} + 2
+
+branch c = if c {- the test -} then 1 else 2
+
+chosen =
+  if first -- the first test
+    && second then
+    1
+  else -- neither
+    match rest
+      Some x => x
+      None => 0
+
+arms x = match x
+  1 =>
+    -- one
+    match y
+      _ => 2
+  _ => 3
+
+call = f {- before the argument -} (1 + 2)
+
+outer x = inner x  -- the call
+  where
+    inner y = y

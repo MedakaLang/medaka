@@ -397,10 +397,10 @@ runStaged on targetPath rsrc csrc tsrc =
   -- input. Full backend-divergence spec: `docs/spec/WASM-SEMANTICS.md` §6.
   wasmStage on (perfWasmEnabled ()) outputs rDecls live cprog declsOp
   -- fmt: the whole comment-preserving format pass (collectComments +
-  -- parseWithPositions + formatProgram).  Profiled because it was NOT before, and
+  -- parseWithPositions + formatParsed).  Profiled because it was NOT before, and
   -- an unprofiled pass is where a quadratic hides: the comment side-channel's
   -- offset→line map (lexer.posLineColFrom) was rescanned from offset 0 per comment
-  -- (O(comments × filesize)) and formatProgram rescanned the whole remaining
+  -- (O(comments × filesize)) and formatParsed rescanned the whole remaining
   -- comment tail per decl (O(decls × comments)) — BOTH pure scans that allocate
   -- almost nothing, so only the TIME signal (the `comments` shape) catches them.
   let tF0 = now ()

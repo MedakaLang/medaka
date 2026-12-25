@@ -25,7 +25,7 @@ import tools.lint_core.{
   mkVisitorRule,
 }
 import tools.lint_shared.{
-  andThenEtaFn,
+  etaNameFn,
   rebinds,
   childExprs,
   exprLoc,
@@ -50,7 +50,7 @@ rule =
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
-      fixability = Fixable,
+      fixability = FixableUnsafe,
       needs = [NeedsScopes, NeedsWildIndex],
     }
     ruleAndThenPureMap
@@ -60,12 +60,13 @@ rule =
 -- back into the monad — exactly the functor law `m >>= (pure . f) ≡ fmap f m`.
 -- In Medaka the bind is `andThen`, the wrap is `pure`, and the functor map is
 -- `map`, so the idiom collapses to `map (x => body) m`.  When `body` is exactly
--- `f x` (x as `f`'s sole final argument, `f` not mentioning x) it eta-reduces
--- further to `map f m`.
+-- `f x` with `f` a name it eta-reduces further to `map f m` (`etaNameFn`).
 --
 -- SOUNDNESS: `Thenable m requires Applicative m`, `Applicative f requires
 -- Mappable f` (stdlib/core.mdk), so ANY type with `andThen`/`pure` necessarily
--- has a `map` instance — the rewrite always has a `map` to resolve to.
+-- has a `map` instance — the rewrite always has a `map` to resolve to.  The fix is
+-- `Unsafe` because nothing holds an instance to the law, and because the `map` of
+-- the type may itself be defined by the function that holds the bind.
 --
 -- CONSERVATISM (a false positive here CORRUPTS code):
 --   * the continuation must be a SINGLE-param, plain-`PVar`, guard-free lambda
@@ -95,7 +96,7 @@ countVarList x (e :: es) = countVar x e + countVarList x es
 -- build the `map …` replacement for `andThen m (x => pure arg)`: eta-reduce to
 -- `map f m` when `arg` is `f x`, else `map (x => arg) m`.
 buildAndThenMap : String -> Expr -> Expr -> Expr
-buildAndThenMap x arg m = match andThenEtaFn x arg
+buildAndThenMap x arg m = match etaNameFn x arg
   Some f => EApp (EApp (EVar "map") f) m
   None =>
     EApp (EApp (EVar "map") (ELam [PVar x (Loc "" 0 0 0 0) noBinderId] arg)) m
@@ -170,7 +171,7 @@ andThenPureMapFix : StdlibIndex ->
 andThenPureMapFix idx facts ctx e rewritten =
   if andThenPureMapUsesPrelude idx facts e
     && not (rebinds idx facts ctx "map") then
-    replaceNodeFix Safe "rewrite the bind as a map" ctx e rewritten
+    replaceNodeFix Unsafe "rewrite the bind as a map" ctx e rewritten
   else
     None
 

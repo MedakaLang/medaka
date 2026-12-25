@@ -58,3 +58,9 @@ collapseCommentInside r =
 -- A directive that silences a finding silences its fix too.
 -- lint-disable-next-line rule-prefer-assign-op
 suppressed r = setRef r 12
+
+-- A bracketed write keeps its brackets.
+-- expect-next-line rule-prefer-assign-op
+collapseBracketed r =
+  (r := 13)
+  ()

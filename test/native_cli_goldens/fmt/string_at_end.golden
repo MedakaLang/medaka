@@ -1,0 +1,6 @@
+-- A declaration kept as written ends where its last string does.
+text = ({- kept -}) + """
+  a
+  b
+  """
+after = 1

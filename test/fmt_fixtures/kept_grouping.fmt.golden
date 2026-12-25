@@ -1,0 +1,19 @@
+-- Brackets that decide what a program means.
+apply : (<IO> Int) -> Int
+apply x = 1
+
+dangling a b c d = if a then (if b then c) else d
+
+scaled = map ((a + b) * _) xs
+
+piped = map ((x => x) |> _) fs
+
+negated f y = f !(!y)
+
+byteBinder x =
+  let (b'x') = x
+  1
+
+shadowing =
+  let x x = x () => x
+  x

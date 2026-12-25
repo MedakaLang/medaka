@@ -1,0 +1,67 @@
+-- An arm that many pairs of constructors select, in tail and in value position, with
+-- and without variables, and matches nested in one another's last arm.
+-- Expected, derived from the source:
+-- `meet (A 1) (C 2) 0`: (B, C), (B, A), (C, A), (C, C) at n = 4, so 4000 + 200 + 10 + 2 =
+-- `4212`.
+-- `meet (A 1) (C 2) 200000`: the same four steps, `200004212`.
+-- `label (B 3) (D 4)`: `<B3-D4-B3-D4>`; `label (D 4) (D 5)`: `<d9>`.
+-- `firstPair None (Some 1) (Some 4) None (Some 2) (Some 3)`: 2 * 3 + 20 = `26`;
+-- all `None`: `-1`.
+data T = A Int | B Int | C Int | D Int
+
+next : T -> T
+next (A x) = B x
+next (B x) = C x
+next (C x) = D x
+next (D x) = A x
+
+meet : T -> T -> Int -> Int
+meet t u n = match (t, u)
+  (A x, A y) => n * 1000 + x * 10 + y
+  (B x, B y) => n * 1000 + 100 + x * 10 + y
+  (C x, C y) => n * 1000 + 200 + x * 10 + y
+  (D x, D y) => n * 1000 + 300 + x * 10 + y
+  _ =>
+    if n % 2 == 0 then
+      meet (next t) u (n + 1)
+    else
+      meet t (next (next u)) (n + 1)
+
+name : T -> String
+name (A x) = "A\{x}"
+name (B x) = "B\{x}"
+name (C x) = "C\{x}"
+name (D x) = "D\{x}"
+
+label : T -> T -> String
+label t u =
+  let inner = match (t, u)
+    (A x, A y) => "a\{x + y}"
+    (B x, B y) => "b\{x + y}"
+    (C x, C y) => "c\{x + y}"
+    (D x, D y) => "d\{x + y}"
+    (p, q) => name p ++ "-" ++ name q ++ "-" ++ name p ++ "-" ++ name q
+  "<" ++ inner ++ ">"
+
+firstPair : Option Int ->
+  Option Int ->
+  Option Int ->
+  Option Int ->
+  Option Int ->
+  Option Int ->
+  Int
+firstPair a b c d e f = match (a, b)
+  (Some x, Some y) => x * y
+  _ => match (c, d)
+    (Some x, Some y) => x * y + 10
+    _ => match (e, f)
+      (Some x, Some y) => x * y + 20
+      _ => -1
+
+main =
+  println (meet (A 1) (C 2) 0)
+  println (meet (A 1) (C 2) 200000)
+  println (label (B 3) (D 4))
+  println (label (D 4) (D 5))
+  println (firstPair None (Some 1) (Some 4) None (Some 2) (Some 3))
+  println (firstPair None None None None None None)

@@ -24,6 +24,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
+  armRebindsParam,
   armToClause,
   ctorIsSingle,
   matchBodyOnBareParam,
@@ -178,7 +179,7 @@ destructureInParamFixArms : Oracle ->
   List Arm ->
   Option (List Decl)
 destructureInParamFixArms orc vis name pats p k [arm] =
-  if destructureArmFires orc p arm then
+  if destructureArmFires orc p arm && not (armRebindsParam pats k arm) then
     Some [armToClause vis name p pats k arm]
   else
     None

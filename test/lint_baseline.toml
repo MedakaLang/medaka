@@ -104,12 +104,12 @@ count = 1
 [[entry]]
 file = "compiler/backend/wasm_emit.mdk"
 rule = "rule-comment-emoji"
-count = 2
+count = 1
 
 [[entry]]
 file = "compiler/backend/wasm_emit.mdk"
 rule = "rule-comment-shout"
-count = 6
+count = 5
 
 [[entry]]
 file = "compiler/backend/wasm_emit.mdk"
@@ -299,7 +299,7 @@ count = 32
 [[entry]]
 file = "compiler/frontend/exhaust.mdk"
 rule = "rule-comment-emoji"
-count = 2
+count = 1
 
 [[entry]]
 file = "compiler/frontend/exhaust.mdk"
@@ -379,7 +379,7 @@ count = 1
 [[entry]]
 file = "compiler/ir/core_ir_lower.mdk"
 rule = "rule-comment-shout"
-count = 4
+count = 3
 
 [[entry]]
 file = "compiler/ir/core_ir_lower.mdk"
@@ -439,7 +439,7 @@ count = 1
 [[entry]]
 file = "compiler/tools/gate_cmd.mdk"
 rule = "rule-comment-emoji"
-count = 7
+count = 6
 
 [[entry]]
 file = "compiler/tools/gate_cmd.mdk"
@@ -560,11 +560,6 @@ count = 1
 file = "compiler/tools/printer.mdk"
 rule = "rule-comment-shout"
 count = 2
-
-[[entry]]
-file = "compiler/tools/prop_runner.mdk"
-rule = "rule-comment-emoji"
-count = 1
 
 [[entry]]
 file = "compiler/tools/prop_runner.mdk"
