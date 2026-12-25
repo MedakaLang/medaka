@@ -9,8 +9,8 @@ import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import test_process.{underRoot, withScratchDir, boundedVerb}
 import test.{
-  Expectation, expectEqual, expectAll, expectEach, expectTrue,
-  expectTextContainsAll, fail
+  expectErrContains, Expectation, expectEqual, expectAll, expectEach,
+  expectTrue, expectTextContainsAll, fail
 }
 import string.{contains}
 
@@ -205,21 +205,27 @@ test "VM value results preserve their checked builtin scalar type" = withPrelude
           ),
         ]))
 
-test "VM scalar result proof rejects aggregate and shadowed builtin types" = withPrelude
+refusedWith : List Decl -> List Decl -> String -> String -> <IO> Expectation
+refusedWith runtime core wanted source =
+  expectErrContains wanted (executeScalar runtime core source)
+
+test "VM scalar result proof rejects aggregate types" = withPrelude
   (runtime core =>
     expectAll
-      (map
-        (source => expectTrue (match executeScalar runtime core source
-          Err reason => contains "builtin scalar main result" reason
-          Ok _ => False))
-        [
-          "main = [1, 2]",
-          "main = (1, True)",
-          "main x = x",
-          "data Int = LocalInt\nmain = LocalInt",
-          "data Float = LocalFloat\nmain = LocalFloat",
-          "data String = LocalString\nmain = LocalString",
-        ]))
+      (map (refusedWith runtime core "builtin scalar main result") [
+        "main = [1, 2]",
+        "main = (1, True)",
+        "main x = x",
+      ]))
+
+test "VM probe refuses a program type spelled as a built-in one" = withPrelude
+  (runtime core =>
+    expectAll
+      (map (refusedWith runtime core "requires a checked program") [
+        "data Int = LocalInt\nmain = LocalInt",
+        "data Float = LocalFloat\nmain = LocalFloat",
+        "data String = LocalString\nmain = LocalString",
+      ]))
 
 test "VM probe executes typed arithmetic and recursion with the real prelude" = withPrelude
   (runtime core => expectAll [
