@@ -366,6 +366,38 @@ test "a reached type of a record's spelling does not lend that record's fields" 
     ),
   ]
 
+-- `reader.mdk` imports nothing of `apart.mdk`, which the entry loads before it.
+apartProgram : String -> String -> Files
+apartProgram apart reader = [
+  ("apart.mdk", apart),
+  ("reader.mdk", reader),
+  (
+    "main.mdk",
+    "import apart\nimport reader.{spare}\n\nmain : <Stdout> Unit\nmain = println (debug spare)\n",
+  ),
+]
+
+test "an interface a module has no import path to gives its names nothing to dispatch to" =
+  let files =
+    (
+        "shared.mdk",
+        "export interface Sized a where\n  size : a -> Int\n\nexport\nmeasure : a -> Int\nmeasure _ = 1\n",
+      )
+      :: apartProgram
+        "import shared.{Sized}\n\nexport interface Weighed a requires Sized a where\n  measure : a -> Int\n"
+        "import shared.{Sized, measure}\n\ndata T = T\n\nimpl Sized T where\n  size _ = held + 1\n\nheld : Int\nheld = measure T\n\nexport\nspare : Int\nspare = held\n"
+  checks files []
+
+recursiveAlias : String -> String
+recursiveAlias at =
+  "error: \{at}: type alias `Loop` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
+
+test "a recursive alias is reported by its module and at an import that reaches it, nowhere else" = checks
+  (apartProgram
+    "export type Loop = List Loop\n"
+    "export\nspare : Int\nspare = 1\n")
+  [recursiveAlias "apart.mdk:1:19", recursiveAlias "main.mdk:1:0"]
+
 test "a value main that cannot be printed is one error, at its body" =
   let program =
     params => [("main.mdk", "data Foo \{params} = Foo b\n\nmain = Foo ()\n")]

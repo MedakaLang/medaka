@@ -46,7 +46,6 @@ cohPreludeRows : ImplEnv -> List ImplRow
 cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohPushSoft : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohRanked : ModuleCtx -> ImplEnv -> CohImpl -> CohImpl -> Bool
-cohReaches : Map String (Map String Unit) -> String -> String -> Bool
 cohRefile : (List CohEntry -> List CohEntry) -> CohEntry -> Map String CohFile -> Map String CohFile
 cohRowsOf : ImplEnv -> List ImplRow
 cohRowsOwnedBy : Int -> ImplEnv -> List ImplRow

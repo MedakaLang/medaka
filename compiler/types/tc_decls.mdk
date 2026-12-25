@@ -109,6 +109,7 @@ import types.tc_env.{
   implScopesOf,
   markMalformedHeads,
   importLocFor,
+  moduleReaches,
   kindHasArrow,
   kindPublicDataDecl,
   methodEnvGo,
@@ -995,16 +996,20 @@ emitCyclicAliasErrors mctx prog table xs0 = go xs0
         "type alias `\{tabKeyName key}` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
 
 -- Whether the module being checked reports a cycle through the alias keyed [key]: one of
--- its own, or one another module exports.  A private alias is out of its reader's hands,
--- and the module declaring it reports it.
+-- its own, or one a module it reaches exports.  A private alias is out of its reader's
+-- hands, and the module declaring it reports it; so is the alias of a module this one
+-- has no import path to, which it could name at no import.
 reportsAlias : ModuleCtx -> TabKey -> Bool
 reportsAlias mctx key =
-  aliasDeclaredBy mctx.mcCells.currentModuleRef.value key
+  let cur = mctx.mcCells.currentModuleRef.value
+  let envs = mctx.mcGraph.declEnvsRef.value
+  aliasDeclaredBy cur key
     || anyList
       (m =>
         Some m.demId == tabKeyModule key
+          && moduleReaches envs.deReach cur m.demId
           && anyList (declaresAlias (tabKeyName key)) m.demPubDecls)
-      mctx.mcGraph.declEnvsRef.value.deModules
+      envs.deModules
 
 declaresAlias : String -> Decl -> Bool
 declaresAlias name d = match overlayUnattributed d

@@ -57,14 +57,14 @@ import support.ordmap.{
   omMapValues, omSize
 }
 import support.scc.{tarjanSCCs}
-import support.util.{isEmptyL, isNonEmptyL, joinWith, reverseL}
+import support.util.{filterList, isEmptyL, isNonEmptyL, joinWith, reverseL}
 import types.effect_rows.{renderAtoms, rowFlat}
 import types.evidence_complete.{isInstanceKey}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
 import types.route_key.{implRouteKeyWord}
 import types.tc_env.{
-  ceRowIface, ceRowMethods, ceRowSupers, ieRowTriple, ieRowsRequiring,
-  ieScopedFor, methodRowIface
+  ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers, ieRowTriple, ieRowsRequiring,
+  ieScopedFor, methodRowIface, reachesOrd
 }
 import types.tc_types.{
   ClassEnv(..),
@@ -436,8 +436,7 @@ initInputsAt mid seed bindings marked mctx envs binop unop =
     iiModule = mid,
     iiDecls = marked,
     iiSchemes = bindings.mbStandaloneSchemes,
-    iiMethodIfaces =
-      if dispatching then methodIfacesOf envs.deMethods else omEmpty,
+    iiMethodIfaces = if dispatching then methodIfacesOf envs mid else omEmpty,
     iiDispatchClosure =
       if dispatching then dispatchClosureOf envs mid else omEmpty,
     iiCalleeIfaces = if dispatching then calleeIfacesOf mctx else omEmpty,
@@ -466,9 +465,18 @@ declaresImpl (_ :: rest) = declaresImpl rest
 refKey : IfaceRef -> String
 refKey r = ifaceIdentity r.irOrigin r.irName
 
-methodIfacesOf : MethodEnv -> OrdMap (List String)
-methodIfacesOf env =
-  omMapValues (rows => map (r => refKey (methodRowIface r)) rows) env.meByName
+-- Each method name with the interfaces module [mid] reaches that declare it.  A
+-- name is kept with none, which reads as a name that is no method: an interface
+-- the module has no import path to gives its names nothing to dispatch to, and
+-- the module's verdict may not turn on what else the program loads.
+methodIfacesOf : DeclEnvs -> String -> OrdMap (List String)
+methodIfacesOf envs mid =
+  omMapValues
+    (rows =>
+      map
+        (r => refKey (methodRowIface r))
+        (filterList (r => reachesOrd mid envs r.mrOrd) rows))
+    envs.deMethods.meByName
 
 calleeIfacesOf : ModuleCtx -> OrdMap (List String)
 calleeIfacesOf mctx =
@@ -497,8 +505,9 @@ constrainedOf mctx =
 
 -- One step of the dispatch closure from each interface key, then its reflexive-transitive
 -- closure for every key that has a step.  The impl rows are the ones module [mid] can
--- select (DICT-SEMANTICS §8 I5); the interface rows are the whole graph's, since a
--- `requires` may name an interface declared after this module.
+-- select (DICT-SEMANTICS §8 I5), and the interface rows those of the modules it
+-- reaches: a `requires` of a row in scope names an interface its own module
+-- imports, which [mid] then reaches too.
 dispatchClosureOf : DeclEnvs -> String -> OrdMap (List String)
 dispatchClosureOf envs mid =
   let withSupers =
@@ -513,7 +522,7 @@ dispatchClosureOf envs mid =
               (ceRowMethods row))
           acc)
       omEmpty
-      envs.deIfaces.ceRows
+      (filterList (r => reachesOrd mid envs (ceRowOrd r)) envs.deIfaces.ceRows)
   let steps =
     fold
       (acc row => match ieRowTriple row

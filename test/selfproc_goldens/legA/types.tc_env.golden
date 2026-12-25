@@ -279,6 +279,7 @@ methodRowsByIdentity : List MethodSchemeRow -> Registry MethodSchemeRow -> Regis
 methodRowsInto : GraphCtx -> Int -> List Decl -> Map String (List MethodRow) -> Map String (List MethodRow)
 methodRowsOfIface : Int -> IfaceRef -> RegKey -> List String -> List (String, List Kind) -> List IfaceMethod -> Map String (List MethodRow) -> Map String (List MethodRow)
 methodSlotKey : IfaceRef -> String -> String
+moduleReaches : Map String (Map String Unit) -> String -> String -> Bool
 monoAppSpine : Mono -> (Mono, List Mono)
 monoMisfits : (TyConOrigin -> String -> Option (List Kind)) -> Option Kind -> Mono -> Bool
 namesToSet : List String -> Map String Unit -> Map String Unit
@@ -304,6 +305,7 @@ publicDataDecl : Decl -> Bool
 publicDataDecls : List Decl -> List Decl
 qualKey : String -> String -> (String, String)
 rangedOver : GraphCtx -> EffLabel -> Bool -> Bool
+reachesOrd : String -> DeclEnvs -> Int -> Bool
 recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)
 reexportedIfaceMethods : Map String (List (String, List String)) -> List Decl -> List (String, List String)
