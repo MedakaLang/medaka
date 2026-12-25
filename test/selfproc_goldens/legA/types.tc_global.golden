@@ -70,7 +70,8 @@ gatesBodyCascade : MethodBodyKind -> Bool
 globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option String, Option String)
 graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
 headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List Kind)
-headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
+headVarNarrowed : Map String Unit -> Map String HeadVarRoot -> (String, HeadVarRoot) -> Bool
+headVarRootKey : HeadVarRoot -> String
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
 implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List PredicateSlot
 implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> (List (String, Mono), SigVars, List Mono)
@@ -127,6 +128,7 @@ reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (If
 requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
 requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
+rootsMergedInto : Map String HeadVarRoot -> List (String, HeadVarRoot) -> Map String Unit
 rowInPartialType : ModuleCtx -> Mono -> Bool
 scopeImplMethods : ModuleCtx -> IfaceRef -> ScopeId -> List ImplMethod -> List ScopedImplMethod
 slotKindsFor : List Kind -> List Ty -> List (Option Kind, Ty)

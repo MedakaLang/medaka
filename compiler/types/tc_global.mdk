@@ -2935,20 +2935,43 @@ headVarsNarrowedBy : List (String, HeadVarRoot) ->
   List (String, Mono) ->
   List String
 headVarsNarrowedBy before implTvMap =
-  let after = implHeadVarRoots implTvMap
-  map fst (filterList (headVarNarrowed before after) before)
+  let after =
+    fold
+      (acc (name, root) => omInsert name root acc)
+      omEmpty
+      (reverseL (implHeadVarRoots implTvMap))
+  let merged = rootsMergedInto after before
+  map fst (filterList (headVarNarrowed merged after) before)
 
-headVarNarrowed : List (String, HeadVarRoot) ->
-  List (String, HeadVarRoot) ->
+headVarNarrowed : OrdMap Unit ->
+  OrdMap HeadVarRoot ->
   (String, HeadVarRoot) ->
   Bool
-headVarNarrowed before after (name, root0) = match lookupAssoc name after
+headVarNarrowed merged after (name, _) = match omLookup name after
   None => True
-  Some root =>
-    anyList
-      (other =>
-        snd other /= root0 && lookupAssoc (fst other) after == Some root)
-      before
+  Some root => omHasKey (headVarRootKey root) merged
+
+-- The roots of [after] that head variables of two different roots of [before] now have.
+rootsMergedInto : OrdMap HeadVarRoot ->
+  List (String, HeadVarRoot) ->
+  OrdMap Unit
+rootsMergedInto after before = snd (fold note (omEmpty, omEmpty) before)
+  where
+    note (sources, merged) (name, root0) = match omLookup name after
+      None => (sources, merged)
+      Some root =>
+        let key = headVarRootKey root
+        match omLookup key sources
+          None => (omInsert key root0 sources, merged)
+          Some source =>
+            if source == root0 then
+              (sources, merged)
+            else
+              (sources, omInsert key () merged)
+
+headVarRootKey : HeadVarRoot -> String
+headVarRootKey (TypeVarRoot id) = "type \{intToString id}"
+headVarRootKey (RowVarRoot id) = "row \{intToString id}"
 
 -- A body that fixes a head variable holds only for the narrower head it implies,
 -- yet the instance is registered for the written one, so a receiver the written
