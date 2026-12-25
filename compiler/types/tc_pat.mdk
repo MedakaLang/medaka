@@ -483,7 +483,8 @@ inferPatRec env at name org fields =
         (orElseLoc at env.teDyn.dcModule.mcLoc)
         (unknownRecordMsg name)
       (freshVar env.teDyn.dcModule (), bindRecPatFieldsFresh env fields)
-    Some ri => inferPatRecWith env name ri fields
+    -- A field whose label has no place is reported at the record's name.
+    Some ri => inferPatRecWith (envAtIfSome at env) name ri fields
 
 -- bind a record pattern's fields against fresh types, NO unknown-field check
 -- (the record itself is already-reported unknown; see inferPatRec error path)
@@ -637,9 +638,12 @@ settlePatLitsOnly dyn saved =
   dyn.dcModule.mcCells.patLitPending := saved
 
 -- [final]: the module is done, so an unknown var defaults instead of deferring.
+-- A literal that does not fit is a mismatch of the pattern, never of the monad of the
+-- do-chain it stands in.
 settlePatLitsGo : DynCtx -> Bool -> List (Mono, Int, Option Loc) -> Unit
 settlePatLitsGo dyn final xs0 = go xs0
   where
+    here loc = dynAtIfSome loc { dyn | dcDo = None }
     go [] = ()
     go ((a, n, loc) :: rest) =
       match normalize a
@@ -650,11 +654,11 @@ settlePatLitsGo dyn final xs0 = go xs0
           refuseBoxedLitPat dyn.dcModule tag (intToString n) loc
         TVar _ =>
           if final then
-            unifyIn (dynAtIfSome loc dyn) (tconBuiltin "Int") a
+            unifyIn (here loc) (tconBuiltin "Int") a
           else
             dyn.dcModule.mcCells.patLitDeferred :=
               (a, n, loc) :: dyn.dcModule.mcCells.patLitDeferred.value
-        _ => unifyIn (dynAtIfSome loc dyn) (tconBuiltin "Int") a
+        _ => unifyIn (here loc) (tconBuiltin "Int") a
       go rest
 
 -- The module's inference is complete: every deferred literal pattern takes the

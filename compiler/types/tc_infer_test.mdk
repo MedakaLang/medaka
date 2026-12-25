@@ -1696,8 +1696,8 @@ test "a field given two values is rejected by code, naming the field" = expectAl
 
 test "a field matched twice in one pattern is rejected, naming the field" = recSays
   ""
-  "main = match P { a = 1, b = True }\n  P { a = 1, a = 2 } => 1\n  _ => 0"
-  "a"
+  "main = match P { a = 1, b = True }\n  P { a = 1, a = 2 } => 'x'\n  _ => 'y'"
+  "Char"
   ["field `a` of `P` is matched twice; keep one of them"]
 
 test "a field the record does not declare is rejected by code" =

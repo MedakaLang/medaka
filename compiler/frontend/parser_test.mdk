@@ -1874,6 +1874,27 @@ h = do
     expectTextContainsAll ["(B2 { k }) =>"] (formatSource src),
   ]
 
+-- Only a variable is bound and then ascribed its type; a constructor tests the value and
+-- `_` names nothing a `let` could read.
+test "an annotated do-bind of a constructor or `_` keeps its pattern" =
+  let formatted =
+    """h = do
+  (None : Option Int) <- m
+  (_ : Int) <- n
+  pure 1
+"""
+  expectAll [
+    expectEqual
+      formatted
+      (formatSource
+        """h = do
+  None : Option Int <- m
+  _ : Int <- n
+  pure 1
+"""),
+    expectEqual formatted (formatSource formatted),
+  ]
+
 -- A wildcard would print as `_`, so a formatted empty record pattern shows it was kept.
 test "empty record patterns in lambda and do-bind positions are kept" =
   let src =

@@ -5454,7 +5454,7 @@ bindStmts lhs = match stripLoc lhs
 
 bindAnnot : Expr -> Ty -> Option (Expr -> List DoStmt)
 bindAnnot inner ty = match punLabel inner
-  Some (x, loc) => Some (rhs => [
+  Some (x, loc) if not (x == "_" || isCtorName x) => Some (rhs => [
     DoBind (PVar x unplaced noBinderId) rhs,
     DoLet False False (PVar x loc noBinderId) (EAnnot (EVar x) ty) noDeclLoc,
   ])
