@@ -1,0 +1,18 @@
+#!/bin/sh
+# rest_probe.sh <sha> <mid>...: the parts of the interface digest of the modules at the
+# commit's parent and at the commit, from two emissions into empty stores.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; P=$S/restprobe
+W=/root/medaka/.claude/worktrees/silly-noodling-ullman; BIN=$S/cli.imp2p; T=$P/tree
+c=$1; shift
+one() { # one <sha> <label>
+  mkdir -p $P/$2 $T; find "$T" -mindepth 1 -delete; git -C $W archive "$1" compiler stdlib | tar -x -C $T
+  D=$P/out.$2; mkdir -p $D/units $D/u $D/m; find $D/u $D/m -mindepth 1 -delete
+  ( cd $T && env MEDAKA_PROBE_REST=$P/$2 MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$D/u MEDAKA_UNIT_COMPILER=probe \
+    MEDAKA_MODULE_STORE=$D/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=3 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    nice -n 10 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > /dev/null 2> $D/err ); echo "  $2 rc=$?"
+}
+one "$c^" a; one "$c" b
+for m in "$@"; do for part in rows facts observed identity mentioned; do
+  if cmp -s $P/a/$m.$part $P/b/$m.$part; then echo "  $m.$part same"; else echo "  $m.$part DIFFERS ($(wc -c < $P/a/$m.$part) -> $(wc -c < $P/b/$m.$part) bytes)"; fi
+done; done

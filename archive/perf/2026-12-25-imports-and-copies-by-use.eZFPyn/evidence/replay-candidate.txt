@@ -1,0 +1,45 @@
+== 1e7cec5a9 types: MEDAKA_TC_TRACE=1 names the pass and binding that recorded each type error
+  files: support/stage_count.mdk types/tc_diag.mdk types/tc_module.mdk 
+  (parent:  1e7cec5a9.parent rc=0 317.4 G)
+  1e7cec5a9 rc=0 115.6 G
+    units: the whole program is emitted: the entry driver.medaka_cli read what support.stage_count tells otherwise
+    units: 8 of 461 have another key than at the last emission; another source: support.stage_count, types.tc_diag, types.tc_module; another interface digest: none
+  units lowered: 8
+  same keys and entry as an emission from nothing (461 units)
+== 4df37247c run --policy: fixes from the second review of the wave
+  files: support/char.mdk tools/run_policy.mdk 
+  (parent:  4df37247c.parent rc=0 269.0 G)
+  4df37247c rc=0 34.5 G
+    units: support.char, tools.run_policy changed since the last emission; tools.test_options read what moved and are lowered again, and no other unit is
+  units lowered: 3
+  1 keys differ from an emission from nothing: 1 with the same IR and interface file, 0 WITH OTHER CONTENT; entry same
+== 0cb3d7bcb units: the prelude's interface digest does not count the program's ids
+  files: tools/emit_units.mdk 
+  (parent:  0cb3d7bcb.parent rc=0 152.9 G)
+  0cb3d7bcb rc=0 33.0 G
+    units: tools.emit_units changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+  6 keys differ from an emission from nothing: 5 with the same IR and interface file, 1 WITH OTHER CONTENT; entry same
+== 20491405b types: one name written as an effect row and as a type in one signature is T-EFFECT-KIND-M
+  files: DIAGNOSTIC-CODES-DESIGN.md types/tc_decls.mdk types/tc_decls_types.mdk types/tc_diag_text.mdk types/tc_effects.mdk types/tc_global.mdk 
+  (parent:  20491405b.parent rc=0 184.6 G)
+  20491405b rc=0 42.8 G
+    units: types.tc_diag_text, types.tc_decls_types, types.tc_decls, types.tc_effects, types.tc_global changed since the last emission; types.tc_infer, types.tc_module, types.tc_unify read what moved and are lowered again, and no other unit is
+  units lowered: 7
+  same keys and entry as an emission from nothing (461 units)
+== ef982bcb6 check-policy: --allow reads a value as a manifest writes it
+  files: tools/check_policy.mdk 
+  (parent:  ef982bcb6.parent rc=0 140.6 G)
+  ef982bcb6 rc=0 87.4 G
+    units: the whole program is emitted: tools.check_policy changed in more than function bodies and signatures
+    units: 39 of 460 have another key than at the last emission; another source: tools.check_policy; another interface digest: tools.check_policy
+  units lowered: 39
+  1 keys differ from an emission from nothing: 1 with the same IR and interface file, 0 WITH OTHER CONTENT; entry same
+== d605e8ae5 inline: a binder an inlining leaves cannot capture a later read
+  files: ir/core_ir_lower.mdk ir/core_opt_inline.mdk 
+  (parent:  d605e8ae5.parent rc=0 88.2 G)
+  d605e8ae5 rc=0 99.9 G
+    units: the whole program is emitted: ir.core_opt_inline changed in more than function bodies and signatures
+    units: 53 of 461 have another key than at the last emission; another source: ir.core_opt_inline, ir.core_ir_lower; another interface digest: ir.core_opt_inline
+  units lowered: 51
+  6 keys differ from an emission from nothing: 5 with the same IR and interface file, 1 WITH OTHER CONTENT; entry same

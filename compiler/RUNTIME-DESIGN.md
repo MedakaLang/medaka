@@ -880,6 +880,12 @@ build lists and arrays and are stopped by the check when linked against a
 libgc without the stack rule. A new kind of store into an existing cell, in
 generated code or in a C helper, needs its barrier and a fixture there.
 
+The nightly job `gc-generational-soak` (`.github/workflows/nightly.yml`) is the
+wider evidence: it runs gates of the merge tier with the mode and the check on
+in every process they start, the compiler's and the built programs'. Its list
+is the gates that put the compiler's verbs over the most inputs, the compiler
+compiling itself among them. A red there is read as a missed barrier first.
+
 Measured: `archive/perf/2026-12-24-generational-mode-stage1.cEdUho/REPORT.md`.
 
 ---

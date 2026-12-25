@@ -366,18 +366,21 @@ handshake offer params =
 
 -- What a client tells its model before any tool is called. A client may hold the
 -- tools back until they are searched for and show only this, and cuts it off
--- (Claude Code at 4,096 characters). The compiler's own server says the like in
+-- (Claude Code at 4,096 characters), so it goes from what a caller wants to know
+-- to the tool that says it. The compiler's own server says the like in
 -- `compiler/tools/mcp.mdk`.
 instructions : String
-instructions = Str.join " " [
-  "The Medaka compiler, as tools, for work on `.mdk` files in any checkout or worktree: give absolute paths, and each call is answered by the compiler of the checkout it names.",
-  "After an edit, call medaka_check with no file: it checks the files that changed and every file that depends on them in one process, which is much faster than a shell loop of `medaka check`; `fix` formats them too.",
-  "medaka_test_job runs test files in the background while other calls are answered.",
-  "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
-  "medaka_rename renames in the whole project and writes the files, checked.",
-  "medaka_explain gives the type at a place, and which `impl` a call there uses and why.",
-  "medaka_search finds a library function, a piece of syntax or a diagnostic code in the documentation.",
-  "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
+instructions = Str.join "\n" [
+  "The Medaka compiler, as tools, for work on `.mdk` files in any checkout or worktree: give absolute paths, and each call is answered by the compiler of the checkout it names. Which to call, by what you want to know:",
+  "- Did an edit break something? medaka_check with no file: it checks the files that changed and every file that depends on them in one process, which is much faster than a shell loop of `medaka check`; `fix` formats them too.",
+  "- Where is a name used, declared or implemented? medaka_find with the `name`: it answers by binder, with the source line of each use, so it is right where grep is not, under shadowing and for names several modules declare.",
+  "- Which exports of a file does no other file use? medaka_find with the `file` and `what: \"uses\"`.",
+  "- Does the project or the library already have a function for this? medaka_find with a `query` of several words or of a type; medaka_search finds a library function, a piece of syntax or a diagnostic code in the documentation.",
+  "- Rename something everywhere? medaka_rename: the whole project, written and checked.",
+  "- Which `impl` does a call use, or what type has an expression? medaka_explain, as the typechecker decided it.",
+  "- Do the tests pass? medaka_test for one file; medaka_test_job runs test files in the background while other calls are answered.",
+  "- A string, a word of a comment, or a file that is not `.mdk`? grep: these tools read code.",
+  "An answer that may lack something says INCOMPLETE in its first lines, before what it found. Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
 ]
 
 statusTool : Json

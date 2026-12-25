@@ -291,6 +291,10 @@ Reinstall: `cp .githooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/pre
 - **[H-LINT-BASELINE]** / **[H-COMMENT-REGISTER]** Per-file count ratchets that may only fall;
   the comment register is the `rule-comment-*` rules. Regenerate with
   `sh test/diff_compiler_lint_baseline.sh --write`, never by hand.
+- **[H-EDIT-CHECK]** A Claude Code session checks each `.mdk` file after an Edit or Write of
+  it, in the background (`.claude/hooks/check-after-edit.py`: the file and its imports, by its
+  checkout's `./medaka`). Errors arrive as a reminder; silence means none, or no built binary.
+  Dependents are not checked: `./medaka check --changed`. Off: `MEDAKA_NO_EDIT_CHECK=1`.
 - **[H-EMOJI-SHOUT]** A commit may not ADD a 🚨/⚠️/🔒 line, or a run of 3+ ALL-CAPS words, to a
   `.mdk` comment (check 6 lints HEAD vs staged). Rewriting a sigil line counts as adding one.
 

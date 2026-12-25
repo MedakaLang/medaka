@@ -22,8 +22,8 @@ import string.{contains, endsWith, join, split, startsWith, stripPrefix, trim}
 import support.path.{canonicalOrSelf}
 import support.util.{gitAsksOnly}
 import tools.agent_symbols.{
-  Session, isCurrent, openSnapshot, pathInSnapshot, rootOf, snapshotRoot,
-  sourceText
+  Coverage(..), Session, coverageOf, isCurrent, openSnapshot, pathInSnapshot,
+  rootOf, snapshotRoot, sourceText
 }
 import tools.change_check.{ScopeCheck(..), Toolchain(..), checkScope}
 import tools.diagnostic_delta.{Finding(..)}
@@ -210,29 +210,36 @@ projectReport session toolchain limit (within, mayStart) files =
       []
     else
       ["A file of the project changed while this ran: call again."]
+  let said = hmNew ()
+  each (f => hmSet (shown f.fdFile) () said) check.skFindings
+  let unread =
+    filter (p => isNone (hmGet (shown p) said)) (coverageOf snap).cvUnparsed
   ProjectReport {
     prRoot = snapshotRoot snap,
     prFiles = items "files" (jObject [("files", entries)]),
     prLines =
-      headline
-        :: flatMap fileLines (items "files" (jObject [("files", entries)]))
-          ++ (if leftOut == 0 then
-            []
-          else
-            [
-              "\{counted leftOut "warning"} in files that were not asked about \{wasOrWere leftOut} left out.",
-            ])
-          ++ listed
-            "INCOMPLETE: these files depend on the change and were NOT checked (\{notChecked})"
-            check.skUnchecked
-          ++ listed
-            "These programs were checked as modules only, so whether what their `main` gives can be shown was not judged (the same call goes on from here)"
-            check.skAsModules
-          ++ listed
-            "The types of these files were not checked, because a name in them or in a file they import does not resolve"
-            check.skUntyped
-          ++ listed "Tests that reach these files" tests
-          ++ stale,
+      listed
+          "INCOMPLETE: these files depend on the change and were NOT checked (\{notChecked})"
+          check.skUnchecked
+        ++ listed
+          "INCOMPLETE: these files of the project do not parse, so whether they depend on the change is not known, and no check read them"
+          unread
+        ++ (headline
+          :: flatMap fileLines (items "files" (jObject [("files", entries)])))
+        ++ (if leftOut == 0 then
+          []
+        else
+          [
+            "\{counted leftOut "warning"} in files that were not asked about \{wasOrWere leftOut} left out.",
+          ])
+        ++ listed
+          "These programs were checked as modules only, so whether what their `main` gives can be shown was not judged (the same call goes on from here)"
+          check.skAsModules
+        ++ listed
+          "The types of these files were not checked, because a name in them or in a file they import does not resolve"
+          check.skUntyped
+        ++ listed "Tests that reach these files" tests
+        ++ stale,
     prJson = jObject [
       ("root", JString (snapshotRoot snap)),
       ("files", names held),

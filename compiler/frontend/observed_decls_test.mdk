@@ -284,8 +284,8 @@ test "no signature stands alone in a module whose test sibling the program holds
       "m"
       (desugarIn "m" (parse partsSource))).opSigned
 
--- An import in what another module reads: the modules, and of the functions
--- it lists those a declaration the other module reads writes.
+-- An import in what another module reads: of the names it lists one by one,
+-- those a declaration the other module reads writes.
 
 importingSource : String
 importingSource =
@@ -314,7 +314,21 @@ signed n = n
 seenImporting : String -> String -> String
 seenImporting from to = seen (replaceAll from to importingSource)
 
-test "another module reads of an import its modules and the functions a read declaration writes" = expectAll
+-- An unsigned body that writes a qualifier its module's import derives.
+qualifyingSource : String
+qualifyingSource =
+  """
+import far.{reach}
+
+export
+through n = Far.used n
+
+export
+signed : Int -> Int
+signed n = reach n
+"""
+
+test "another module reads of an import the names a read declaration writes" = expectAll
   [
     labelFail
       "a function listed for a signed function's body"
@@ -338,20 +352,55 @@ test "another module reads of an import its modules and the functions a read dec
         (seen importingSource)
         (seenImporting ", used" ", other as used")),
     labelFail
-      "a type listed"
-      (expectNotEqual
+      "a type listed that no read declaration writes"
+      (expectEqual
         (seen importingSource)
         (seenImporting "Far, " "Far, Near, ")),
+    labelFail
+      "the type a signature writes, no longer listed"
+      (expectNotEqual (seen importingSource) (seenImporting "Far, " "")),
     labelFail
       "a type listed with its constructors"
       (expectNotEqual
         (seen importingSource)
         (seenImporting "Far, " "Far(..), ")),
     labelFail
-      "another module imported"
+      "a type no read declaration writes, listed with its constructors"
       (expectNotEqual
         (seen importingSource)
-        (seenImporting "import wide.*" "import wide.*\nimport more.{reach}")),
+        (seenImporting "Far, " "Far, Near(..), ")),
+    labelFail
+      "another module imported for a signed function's body"
+      (expectEqual
+        (seen importingSource)
+        (seenImporting
+          "import wide.*"
+          "import wide.*\nimport more.{extra, Spare}")),
+    labelFail
+      "the function an unsigned body calls, listed from another module"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting ", used}" "}\nimport more.{used}")),
+    labelFail
+      "every name of another module imported"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "import wide.*" "import wide.*\nimport more.*")),
+    labelFail
+      "another module imported under a name"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "import wide.*" "import wide.*\nimport more as M")),
+    labelFail
+      "the module whose qualifier an unsigned body writes"
+      (expectNotEqual
+        (seen qualifyingSource)
+        (seen (replaceAll "import far." "import other.far." qualifyingSource))),
+    labelFail
+      "that module's import of a function for a signed body, beside its qualifier"
+      (expectEqual
+        (seen qualifyingSource)
+        (seen (replaceAll "{reach}" "{reach, extra}" qualifyingSource))),
     labelFail
       "a module's names listed where every one was imported"
       (expectNotEqual

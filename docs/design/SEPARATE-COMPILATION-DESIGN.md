@@ -46,7 +46,11 @@ the key is the same. The key is made in two steps.
 The **weak key** (`weakKey`) is a digest of the compiler, the run's configuration, the
 module's id and source, whether the program holds the module's test sibling (§2.4), the
 ids the program gives its types and file, and the **interface digest** of every other
-unit it sees (`restDigest`). An interface digest covers what the unit hands on, and the
+unit it sees (`restDigest`): the prelude's, then the others' by module id (`visibleTo`),
+which is also the order the unit is lowered against them in. That order is a function
+of which modules the unit sees and of nothing else, so an import added to one of them
+moves the unit's key only when it brings a module the unit did not see. An interface
+digest covers what the unit hands on, and the
 declarations of its module as an importer reads them
 (`frontend.observed_decls.observedDecls`), except what the unit tells **by name**: the
 bodies it exposes (§2.5) and what it tells of one function or value (§2.6). It does not
@@ -243,10 +247,17 @@ What makes these reads sound, kind by kind:
    digest holds the answer the module gets for each such name (`restDigest`).
    `test/build_cmd_test.mdk` has a unit that follows a signature two modules away
    through an unsigned function, with nothing told by name changing.
-6. **Only an owner's names are told by name.** A Core name `m<module>__<name>` is one
-   module's. A pass makes copies under names that several units share, and those stay
-   in the interface digest. `core` tells nothing by name: lowering names its functions
-   whatever the program holds (`ir.core_ir_lower.siteTrapCalls`).
+6. **A unit tells its own names and the copies it made by name** (`toldByName`). A Core
+   name `m<module>__<name>` is one module's, read under `r:`. A copy a pass made (of a
+   function called with a constant argument, of a function at one instance, of a
+   lifted local) has a name no module owns, which several units may hold, so it is
+   read under `c:` and the answer names every unit seen that tells it. A unit that
+   calls a copy holds its name in its own program, so `namesRead` finds it as it
+   finds any other. Told with the rest, a copy that an exposed body gained or lost
+   moved the interface digest and with it the key of every unit that sees the module.
+   A row under a Core name of another module stays in the interface digest, and
+   `core` tells nothing by name: lowering names its functions whatever the program
+   holds (`ir.core_ir_lower.siteTrapCalls`).
 7. **A read that found nothing is in the key**, as for bodies: a function that comes to
    exist under a name a unit read moves that unit's key.
 
@@ -268,15 +279,20 @@ head or under its effect row, is still written whole, and so is one with no sign
 A module whose signature promises more than its body gives (a polymorphic signature
 over a body that is not a value) is refused by its own check, which every path runs.
 
-**An import, as another module reads it.** `observedDecls` writes a module's imports,
-since they say which modules it sees and how the names in the declarations read of it
-resolve. Of the functions and values an import lists it writes those that one of the
-other declarations it writes names (`importsRead`): a function imported for the body of
-a function that has a signature is no part of what another module reads. So adding a
-function to an import list and calling it changes the importing module's unit and no
-other's key, and the module store's identity of the module (§3) stays as it was. A type,
-a constructor, an interface or an effect label in the list, a re-exported import, an
-import of every name and an import under another name are written as they stand.
+**An import, as another module reads it.** `observedDecls` writes a module's imports
+where they say how the names in the declarations read of it resolve. Of the functions,
+values and plain type names an import lists it writes those that one of the other
+declarations it writes names (`importsRead`), and an import left with no member is not
+written unless a declaration writes its qualifier: what a module imports for the body
+of a function that has a signature is no part of what another module reads. Which
+modules the module sees is not read from this text: a reader's unit key holds the
+interface digest of each module it sees, and the module store's identity of a module
+(§3) holds each module of its import closure by id. So adding a function to an import
+list, or a whole import, and calling it from such a body changes the importing module's
+unit and no other's key when the readers saw the imported module already; a reader
+that did not sees one module more, and its key says so. A member written `T(..)`, a
+re-exported import, an import of every name and an import under another name are
+written as they stand.
 
 ## 3. The module store's cutoff
 
@@ -373,7 +389,8 @@ that no other module names yet.
 
 A finished emission leaves a record in the unit store (`tools.emit_units`, "the program
 record"): for every unit its source digest, its key, its interface digest, a digest of
-its imports, a digest of the ids the program gives its types and file, and a digest of
+its imports, a digest of the modules it sees, a digest of the ids the program gives its
+types and file, and a digest of
 its surface, which is `observedDecls` over the module as parsed less the signatures that
 stand alone (§2.6); beside them the names the program's ids were planned over, the
 entry's IR and the names the entry's lowering read. A record is filed under the
@@ -389,8 +406,10 @@ the same modules (`partPlanOf`):
   process of its own for the attempt (`attemptPart`). That process loads an entry that
   imports the changed modules and nothing else, runs the ordinary front end over it,
   which is over their import closures, and lowers each changed unit against the
-  recorded identity and the recorded interface digests of what it sees (`emitPart`). If
-  each changed unit imports what it did, declares the types it did, has the interface
+  recorded identity and the recorded interface digests of what it sees (`emitPart`). A
+  changed module may import other modules than it did when every other unit still sees
+  the modules it saw (`planAgainst`, from the modules as parsed). If
+  each changed unit declares the types it did, has the interface
   digest it had, and tells nothing otherwise under a name that another unit or the entry
   read (from the reads the store keeps beside each recorded unit), no other
   unit's key has moved and the entry reads nothing that changed: the process writes the
@@ -423,7 +442,8 @@ Why the result is the whole emission's result:
    gives it the same tree over its import closure as over the program. The key already
    held nothing of a module outside the closure; the part makes the front end's input
    match the key's.
-3. The order a unit sees its imports in is a function of its closure (§2.2), and the ids
+3. The order a unit sees its imports in is a function of which modules they are (§2.2),
+   which the plan found unchanged for every unit it keeps, and the ids
    of its types and file are the recorded ones while it declares the types it did.
 4. Every other unit's key, and the entry's IR, are functions of their own source, of
    interface digests and of what they read by name (§2.5, §2.6). With the changed

@@ -160,8 +160,11 @@ a tool error. The server continues handling subsequent requests.
   made. A further one is started only within 60 seconds of the call's start, and
   only while the checks load no more than `limit` files in all, 5000 by default; a
   project too large for one load within `limit` is checked entry by entry. A
-  dependent left out is listed on a line that starts `INCOMPLETE:`, which says how
-  many more checks reach the rest and which bound stopped the call, and a program
+  dependent left out is listed on a line that starts `INCOMPLETE:`, the answer's
+  first, which says how
+  many more checks reach the rest and which bound stopped the call. A file of the
+  project that does not parse is listed on such a line too, unless a check read it
+  and reported its error: whether it depends on the change is not known. A program
   that was checked only as a module of the one load is listed on a line of its own
   and in `asModulesOnly`. A server keeps what its checks found while no file
   changes, so the same call goes on from where the last one stopped. The project's
@@ -254,7 +257,9 @@ are on disk at the call. What a name means is the reference index's answer
   the file reaches more than one field of that name: the record's type decides,
   and the index has no types. `.value` always does, since it also reads a `Ref`.
 - **An answer with `incomplete` may lack something; one without it does not.** The
-  text says `INCOMPLETE`, and the members say why:
+  text says `INCOMPLETE` in its first lines, before what was found, and the members
+  say why. The uses of a file's exports (`file` with `what: "uses"`) say it too: a
+  file that does not parse may hold the one use of a name.
 
   | Member | What may be missing |
   |--------|---------------------|
@@ -553,6 +558,26 @@ install. If `./medaka` is missing it says `no built binary at …` and exits: ru
 `make medaka` and reconnect. It does not build, which would outlast the handshake, or
 borrow another checkout's binary, which would answer for the wrong compiler. After a
 rebuild, reconnect; until then results carry `staleBinary`, described below.
+
+### Diagnostics with no call: the check after an edit
+
+The repository's `.claude/settings.json` runs `.claude/hooks/check-after-edit.py` after
+every Edit or Write of a `.mdk` file. It runs `medaka check` on the file, with the
+compiler of the checkout the file is in, while the session goes on, and says nothing
+unless the check finds an error: then the model is given the errors as `medaka check`
+prints them. It needs no connection to this server and nothing installed. In a checkout
+with no compiler built nothing is checked.
+
+- **The check is of the file and what it imports.** The files that depend on it are
+  `medaka_check`'s, or `medaka check --changed`.
+- **An edit that follows takes over.** The check under way is stopped, and the next
+  one covers the files of both, so a change made in two files is judged once it is
+  whole. A file that changed while it was checked is not reported.
+- **It takes what `medaka check <file>` takes**: a tenth of a second for a module of
+  the library, 3 s for a leaf of the compiler, 14 s and more than a gigabyte for its
+  largest programs. A quarter of the machine's cores run such checks at a time, over
+  all of a user's sessions; `MEDAKA_EDIT_CHECK_SLOTS` sets the number.
+- **`MEDAKA_NO_EDIT_CHECK=1`** in a session's environment turns it off.
 
 ### Diagnostics with no call: the language-server plugin
 

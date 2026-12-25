@@ -256,7 +256,8 @@ deltaReport snap edits check isExported listsKept =
         else
           [("incomplete", jObject (fst missing))]),
     drLines =
-      [
+      map (reason => "INCOMPLETE: \{reason}") (snd missing)
+        ++ [
           if check.ccCompared then
             deltaHeadline delta kept
           else
@@ -280,7 +281,6 @@ deltaReport snap edits check isExported listsKept =
             [
               "That check did not load \{counted n "other file"} that \{verb} on the change. The rename reaches them too, and every name in them means what it meant; `medaka_check` with them as `paths` checks their types: \{join ", " (take mostNotLoaded paths)}\{more}",
             ])
-        ++ map (reason => "INCOMPLETE: \{reason}") (snd missing)
         ++ section "New" added
         ++ section "Gone (ranges in the text before)" gone
         ++ flatMap

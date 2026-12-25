@@ -1,0 +1,10 @@
+#!/bin/sh
+# ord_emit.sh <bin> <label> [env...]: emit the compiler under c0/ord/tree in units into empty stores.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/ord/tree
+BIN=$1; L=$2; shift 2
+D=$S/ord/$L; mkdir -p $D/units $D/u $D/m; find $D/units $D/u $D/m -mindepth 1 -delete
+cd $T && env "$@" MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$D/u MEDAKA_UNIT_COMPILER=probe \
+  MEDAKA_MODULE_STORE=$D/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=3 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+  nice -n 10 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+  $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/entry.ll 2> $D/err
+echo "$L rc=$? units=$(wc -l < $D/units/manifest)"

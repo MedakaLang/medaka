@@ -337,15 +337,16 @@ implementationsSummary doc =
 answerLines : (Json -> List String) -> Json -> List String
 answerLines found doc
   | not (isSet "ambiguous" doc) =
-    (if isSome (get "matches" doc) then missLines doc else found doc)
-      ++ incompleteLines doc
+    incompleteLines doc
+      ++ (if isSome (get "matches" doc) then missLines doc else found doc)
+      ++ possibleLines doc
   | isSome (get "symbol" doc) =
     "'\{textOr "?" "symbol" doc}' is on the line more than once."
       :: flatMap (columnLines found) (items "matches" doc)
   | otherwise =
     "AMBIGUOUS: \{textOr "" "note" doc}."
-      :: flatMap (symbolRowLines False) (items "matches" doc)
-        ++ incompleteLines doc
+      :: incompleteLines doc
+        ++ flatMap (symbolRowLines False) (items "matches" doc)
 
 columnLines : (Json -> List String) -> Json -> List String
 columnLines found entry =
@@ -418,29 +419,37 @@ implementationLine row =
 methodRange : Json -> Option String
 methodRange row = andThen (get "method" row) rangeText
 
--- What an answer may lack, one line for each reason.
+{- | What an answer may lack, one line for each reason. They are an answer's
+   first lines: a reader who stops at what was found has read them. -}
+export
 incompleteLines : Json -> List String
 incompleteLines doc = match get "incomplete" doc
   None => []
   Some why =>
     map
-        (reason => "INCOMPLETE: \{reason}")
-        (limitReason why
-          ++ unparsedReason why
-          ++ (if isSet "fileLimitReached" why then
-            ["the project has more files than one call reads"]
-          else
-            [])
-          ++ otherProjectsReason why
-          ++ unresolvedReason why
-          ++ withoutNameReason why
-          ++ map unplacedReason (items "unplacedUses" why)
-          ++ possibleReason why)
-      ++ flatMap
-        referenceLines
-        (groupBy
-          (a b => textField "uri" a == textField "uri" b)
-          (items "possibleUses" why))
+      (reason => "INCOMPLETE: \{reason}")
+      (limitReason why
+        ++ unparsedReason why
+        ++ (if isSet "fileLimitReached" why then
+          ["the project has more files than one call reads"]
+        else
+          [])
+        ++ otherProjectsReason why
+        ++ unresolvedReason why
+        ++ withoutNameReason why
+        ++ map unplacedReason (items "unplacedUses" why)
+        ++ possibleReason why)
+
+-- The places `possibleReason` speaks of, which follow what was found.
+possibleLines : Json -> List String
+possibleLines doc =
+  match option [] (items "possibleUses") (get "incomplete" doc)
+    [] => []
+    places =>
+      "Not decided, as said above:"
+        :: flatMap
+          referenceLines
+          (groupBy (a b => textField "uri" a == textField "uri" b) places)
 
 limitReason : Json -> List String
 limitReason why = match intField "limitReached" why
@@ -490,7 +499,7 @@ possibleReason why = match intField "possibleFieldUses" why
     let places =
       if n == 1 then "1 more place reads" else "\{n} more places read"
     [
-      "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and a check of the project could not tell them apart, which it does when the project has no errors of its own. They are:",
+      "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and a check of the project could not tell them apart, which it does when the project has no errors of its own. They are listed last",
     ]
 
 {- | A medaka_find search: each symbol with its place, handle, signature, doc
@@ -534,11 +543,8 @@ searchSummary doc =
       ]
   joinWith
     "\n"
-    (headline
-      :: below
-        ++ flatMap (symbolRowLines True) rows
-        ++ next
-        ++ incompleteLines doc)
+    (incompleteLines doc
+      ++ (headline :: below ++ flatMap (symbolRowLines True) rows ++ next))
 
 -- How many projects below a search names.
 mostBelow : Int
