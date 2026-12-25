@@ -46,7 +46,7 @@ import test.{
   pass,
 }
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import list.{drop, take}
 import string.{endsWith}
 import ir.core_walk.{clauseBody, foldExpr}
@@ -1843,7 +1843,7 @@ loweredSource src = do
     elaborateOneFacts
       defaultDriveInputs
       (resolveFile
-        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        (openWalk (desugar (parse rsrc)) (desugarPrelude (parse csrc)))
         "main"
         (grantWholeDomain (desugar (parse src))))
   Ok (lowerProgramEmitWith facts decls)

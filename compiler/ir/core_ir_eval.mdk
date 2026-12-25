@@ -57,7 +57,7 @@ import ir.core_ir_lower.{
 }
 import ir.let_group.{cellExterns}
 import types.program_facts.{ProgramFacts(..), emptyFacts}
-import support.util.{dedup, contains, filterList}
+import support.util.{dedup, contains, filterList, preludeModuleId}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
@@ -119,6 +119,7 @@ import eval.eval.{
   moduleGlobalFrames,
   coreImportExports,
   moduleCoreExports,
+  CoreSurface(..),
   ffiExternNamesRef,
   externDeclNamesOfDecls,
   foreignCells,
@@ -533,7 +534,10 @@ cevalProgram facts decls (CProgram groups ctorArs ctorToType implEntries _ _) =
       ++ cImplMethodNames implEntries
   let cells = map (n => (n, Ref VUnit)) allNames
   let imports =
-    importFrameOf (moduleCoreExports (ModExports [] []) cells decls) [] decls
+    importFrameOf
+      (moduleCoreExports (CoreWithin (ModExports [] [])) cells decls)
+      []
+      decls
   let frame = indexedFrame (cells ++ imports)
   let env = EvalEnv facts [frame]
   installFrameConsts frame boolSeeds
@@ -795,7 +799,7 @@ cevalModules facts preludeDecls0 modules0 =
   initScope
     facts
     True
-    "core"
+    preludeModuleId
     (cInits globalEnv globalCells preludeShared
       ++ cInits globalEnv privateCells preludePrivate)
   each
@@ -834,7 +838,7 @@ externAliases named externs =
 -- pass 1: lower + allocate each module's local cells and build its env (imports
 -- resolved against already-processed modules, since loader order is
 -- dependency-first).  Mirror of eval.mdk's buildModInfos, lowering groups/impls.
--- The `globalCells`/`coreExports` split is eval.mdk's, for eval.mdk's reason — see
+-- The `globalCells`/`coreSurface` split is eval.mdk's, for eval.mdk's reason — see
 -- `coreImportExports` there.
 cBuildModInfos : ProgramFacts ->
   List ((String, String, String), List Int) ->
@@ -843,12 +847,12 @@ cBuildModInfos : ProgramFacts ->
   EnvFrame (Value e) ->
   List (String, Ref (Value e)) ->
   EnvFrame (Value e) ->
-  ModExports (Value e) ->
+  CoreSurface (Value e) ->
   List (String, ModExports (Value e)) ->
   List (String, ModExports (Value e)) ->
   List (String, List Decl) ->
   List (CModInfo (Value e))
-cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFrame coreExports fulls exportsMap mods =
+cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFrame coreSurface fulls exportsMap mods =
   let go fullsSoFar exportsSoFar pending = match pending
     [] => []
     (mid, decls) :: rest =>
@@ -871,9 +875,10 @@ cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFram
       let localCells =
         map (n => (n, Ref VUnit)) (map cBindName cbinds ++ map fst modCtors)
           ++ foreignCells mid decls
+      let coreExports = moduleCoreExports coreSurface localCells decls
       let imports =
         importFrameOf
-          (moduleCoreExports coreExports localCells decls)
+          coreExports
           (importsMapFor facts.pfSibling mid fullsSoFar exportsSoFar)
           decls
       let menv =

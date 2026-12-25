@@ -45,8 +45,6 @@ fixedWidthMask : String -> Option Int
 guardHasOr : Guard -> Bool
 guardMiss : Pat
 guardMissName : String
-hasFoldable : List Decl -> Bool
-hasOrdering : List Decl -> Bool
 holdsPlace : Pat -> Bool
 hostRows : String -> List (String, (List (String, String), a)) -> List (String, (String, a))
 hostSymbol : String -> List (String, String) -> Option String
@@ -141,7 +139,6 @@ patternMark : Bool -> String
 placedPat : Loc -> Pat -> Pat
 preludeAlias : String
 preludeQualified : String -> String
-programIsCore : List Decl -> Bool
 propParamName : PropParam -> String
 qualTermLabels : List EffParamTy -> List String
 qualifiedLocal : String -> String -> String

@@ -91,6 +91,7 @@ nameArgument : GrantState -> Expr -> (List (String, Expr), Expr)
 nameArguments : GrantState -> Expr -> (List (String, Expr), Expr)
 negatedI32Lit : Expr -> Option Int
 negatedInI32 : Int -> Option Int
+operatorGoalKind : GraphCtx -> Bool -> String -> Mono -> EntailKind
 ownedBy : String -> ModuleCtx -> ModuleCtx
 passIndex : PassEvidence -> EvIndex
 passMethodFacts : EvVal -> PassMethod

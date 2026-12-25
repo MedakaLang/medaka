@@ -32,7 +32,7 @@ import types.module_interface_test_support.{
   stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
 }
 import frontend.ast.{Decl(..), Ty(..), noDeclLoc}
-import frontend.desugar.{desugar, reserveBinderOrdinals}
+import frontend.desugar.{desugarPrelude, reserveBinderOrdinals}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
 import frontend.parser.{parseLocated}
@@ -206,7 +206,7 @@ loadedAt sh dir decls shift =
 desugaredOnto : Int -> String -> List Decl
 desugaredOnto first csrc =
   let at = reserveBinderOrdinals 0
-  relocDecls (first - at) (desugar (parsePrelude csrc))
+  relocDecls (first - at) (desugarPrelude (parsePrelude csrc))
 
 -- A seeded miss after [shift] more ordinals: the file's tree, moved onto the
 -- counter where it stood, is the in-process desugar's there, and the counter

@@ -1,4 +1,4 @@
--- Source-keyed memoization of `desugar (parsePrelude src)`.
+-- Source-keyed memoization of `desugarPrelude (parsePrelude src)`.
 --
 -- `parse_cache.mdk` memoizes the prelude PARSE by source string; re-running
 -- `desugar` on the (memoized) parse result at every call site would pay desugar
@@ -27,7 +27,7 @@
 
 import frontend.ast.{Decl}
 import frontend.parse_cache.{parsePrelude, takeFirstN}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarPrelude}
 import support.util.{lookupAssoc, dropAssoc}
 
 desugarCacheLimit : Int
@@ -75,7 +75,7 @@ registerPreludeDecls src decode = match lookupAssoc src !desugarCacheRef
     desugarCacheRef :=
       takeFirstN desugarCacheLimit ((src, Pending decode) :: !desugarCacheRef)
 
--- `desugar (parsePrelude src)`, memoized by source string.
+-- `desugarPrelude (parsePrelude src)`, memoized by source string.
 export
 desugaredPrelude : String -> List Decl
 desugaredPrelude src = snd (desugaredPreludeEntry src)
@@ -105,4 +105,4 @@ desugaredPreludeEntry src = match lookupAssoc src !desugarCacheRef
 
 -- `src` parsed and desugared now, and entered under a new generation.
 mintFresh : String -> (Int, List Decl)
-mintFresh src = noteDesugaredPrelude src (desugar (parsePrelude src))
+mintFresh src = noteDesugaredPrelude src (desugarPrelude (parsePrelude src))

@@ -962,7 +962,7 @@ checkEntry toolchain snap parses extra textAt entry =
   }
   let analysis =
     analyzeProjectResolved
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader roots)
       (checkQuery load stdlibDir)
   let judged =
     withTargetRefusal

@@ -121,7 +121,7 @@ import tools.lint_cmd.{
   dropQuadParse,
 }
 import frontend.ast.{Decl, Loc(..)}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarStamped}
 import frontend.parser.{
   Positions,
   parseResult,
@@ -147,7 +147,7 @@ import tools.lint.{
   StdlibIndex,
 }
 import driver.loader.{targetSearchRoots}
-import tools.target_parse.{TestTarget(..)}
+import tools.target_parse.{TestTarget(..), singleRootId}
 import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
@@ -2117,6 +2117,8 @@ testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
   let outcome = match parseResult tsrc
     Err err => Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
     Ok decls =>
+      let roots = targetSearchRoots stdlibDir path
+      let moduleId = singleRootId roots path
       runTestGradedReport
         TestOptions {
           engines = engines,
@@ -2128,8 +2130,9 @@ testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
         TestTarget {
           path = path,
           source = tsrc,
-          decls = desugar decls,
-          roots = targetSearchRoots stdlibDir path,
+          decls = desugarStamped moduleId "" decls,
+          roots = roots,
+          moduleId = moduleId,
         }
   testReportJson path engines outcome
 

@@ -67,13 +67,6 @@ import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
 import tools.target_check.{foldTargetDiags}
 
--- The import hint's reader for `check`/`run`/`build`: `stdlibDir` is the stdlib
--- directory every verb resolves `stdlib/` against, supplied by the caller.
--- Called only once resolve has reported an unbound name (`hintResErrors`).
-export
-cliStdlibExports : String -> List String -> <IO> List (String, List String)
-cliStdlibExports stdlibDir names = stdlibExportsReader stdlibDir names
-
 export
 ppParseError : String -> String -> ParseError -> String
 ppParseError src file e =
@@ -189,7 +182,7 @@ frontGateUsing parser allowInternal stdlibDir rsrc csrc entry =
       let (trusted, classes) = projectTrust entry roots stdlibDir pairs
       let resolved =
         gateResolve allowInternal trusted classes rsrc csrc roots mods
-      match resolveRefusal stdlibDir entry mods resolved
+      match resolveRefusal roots entry mods resolved
         Some msg => Err msg
         None => match mainRefusal entry pairs
           Some msg => Err msg
@@ -236,26 +229,26 @@ loadRefusal stdlibDir entry lerr = match readSource entry
 -- Resolve's verdict, by module count.  One module: the errors of the raw-tree
 -- surface passes (`surfaceErrors`), against the entry file.  A graph: each
 -- module's resolve errors against its own file (`resolvedErrorsByFile`), the
--- seam `check` uses.
+-- seam `check` uses.  [roots] are the load's search roots.
 export
-resolveRefusal : String ->
+resolveRefusal : List String ->
   String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   <IO> Option String
-resolveRefusal stdlibDir entry [(_, _, raw)] resolved =
+resolveRefusal roots entry [(_, _, raw)] resolved =
   let errs =
-    surfaceErrors (cliStdlibExports stdlibDir) raw (resolvedErrors resolved)
+    surfaceErrors (stdlibExportsReader roots) raw (resolvedErrors resolved)
   match errs
     [] => None
     _ =>
       let lines = srcLinesArr (entrySource entry)
       Some (joinNl (map (ppDiagCliLines lines entry) errs))
-resolveRefusal stdlibDir _ mods resolved =
+resolveRefusal roots _ mods resolved =
   let text =
     ppResolveErrorsByFile
       (hintResErrorPairs
-        (cliStdlibExports stdlibDir)
+        (stdlibExportsReader roots)
         (resolvedErrorsByFile (map modIdToPath mods) resolved))
   if text == "" then None else Some text
 

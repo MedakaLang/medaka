@@ -795,7 +795,7 @@ export
 scopeAnswersOf : ResolvedProgram -> ScopeAnswers
 scopeAnswersOf rp =
   let scopes = resolvedScopes rp
-  let userScopes = omDelete "core" scopes
+  let userScopes = omDelete preludeModuleId scopes
   let built = Ref None
   let rung = Ref None
   let coreScope = _ => coreScopeIn built scopes (_ => resolvedCoreScope rp)
@@ -845,9 +845,7 @@ answerFrom scopes read none coreOf mid =
 -- prelude for a reference, which a prelude-free resolve answers too, with no
 -- declaration of core's, and the prelude rung for a type, interface or label.  A
 -- drive that takes core from its interface stamps none of core's text and never
--- asks.  A single file whose text is core's is scoped as `__user__`; that row is
--- never read here, because its own rung names core's constructors and methods as
--- the module's.
+-- asks.
 coreScopeIn : Ref (Option NameScope) ->
   OrdMap NameScope ->
   (Unit -> NameScope) ->
@@ -855,7 +853,7 @@ coreScopeIn : Ref (Option NameScope) ->
 coreScopeIn memo scopes fallback = match !memo
   Some scope => scope
   None =>
-    let scope = match omLookup "core" scopes
+    let scope = match omLookup preludeModuleId scopes
       Some own => own
       None => fallback ()
     memo := Some scope

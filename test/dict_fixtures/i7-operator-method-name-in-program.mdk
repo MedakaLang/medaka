@@ -1,0 +1,48 @@
+-- An operator dispatches on the prelude's class (DICT-SEMANTICS §8 I7), so an
+-- interface of the program whose methods are spelled as the operators' methods are
+-- changes no operator, at a type with an instance of it or without one.
+data T = T Int
+
+impl Eq T where
+  eq (T a) (T b) = a % 10 == b % 10
+
+-- The larger number is the lesser value.
+impl Ord T where
+  compare (T a) (T b) = if a > b then Lt else if a < b then Gt else Eq
+
+impl Semigroup T where
+  append (T a) (T b) = T (a * 100 + b)
+
+interface Own a where
+  eq : a -> Int -> Int
+  compare : a -> Int -> Int
+  lt : a -> Int -> Int
+  gte : a -> Int -> Int
+  append : a -> Int -> Int
+
+impl Own Int where
+  eq n m = n * 1000 + m
+  compare n m = n * 1000 + m + 1
+  lt n m = n * 1000 + m + 2
+  gte n m = n * 1000 + m + 3
+  append n m = n * 1000 + m + 4
+
+impl Own (List a) where
+  eq _ m = m
+  compare _ m = m
+  lt _ m = m
+  gte _ m = m
+  append _ m = m
+
+number : T -> Int
+number (T n) = n
+
+given : (Ord a, Semigroup a) => a -> a -> List Bool
+given x y = [x == y, x < y, x >= y, x ++ y == x ++ y]
+
+main =
+  println [T 12 == T 2, T 12 /= T 2, T 1 < T 2, T 1 >= T 2]
+  println [[T 12] == [T 2], [T 1] < [T 2], Some (T 1) >= Some (T 2)]
+  println (given (T 1) (T 2))
+  println [number (T 1 ++ T 2), eq 4 5, compare 4 5, lt 4 5, gte 4 5, append 4 5]
+  println [eq [T 1] 6, append [T 1] 7]

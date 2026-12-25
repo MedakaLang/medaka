@@ -44,6 +44,7 @@ import types.tc_state.{dictParamName, interners}
 import types.tc_env.{
   builtinClassOfMethod,
   builtinClassName,
+  builtinIfaceRef,
   builtinClassOrigin,
   declTopFnNames,
   importerReachIndex,
@@ -57,10 +58,12 @@ import types.tc_unify.{lookupQualPayload}
 import types.tc_decls.{importerDefiners, methodDictArityOf}
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve_entail.{
-  entail, implDictRoutesForRow, rowRouteKey, selectedCallSupers
+  builtinOperandHead, entail, implDictRoutesForRow, rowRouteKey,
+  selectedCallSupers
 }
 import types.tc_solve.{
   admittedSelection,
+  builtinClassPresent,
   exactReturnRoutes,
   isLocalAbsName,
   methodReturnAmbiguousWithoutGiven,
@@ -527,9 +530,9 @@ resolveArithSite dref m = match !dref
   _ => ()
 
 -- A thin adapter over `entail` (EKOp kind).  `entail`'s ladder IS this
--- resolver's ladder: assum = the given that states the operator's class at the operand → RDict; inst = stampOpRouteVal (builtin head →
--- RNone; else RKey with the element reqs PACKED in, so `snd` is empty and no separate
--- implRef exists); fallback = RNone.  Op-site route cells are minted `RNone`-seeded
+-- resolver's ladder: assum = the given that states the operator's class at the operand → RDict; inst = RNone at a
+-- builtin head, else RKey with the element reqs PACKED in, so `snd` is empty and no
+-- separate implRef exists; fallback = RNone.  Op-site route cells are minted `RNone`-seeded
 -- (`mintOpSite`), and the mark pass mints each site once, so the two do-nothing arms
 -- (builtin-inst, fallback) both yield RNone and the RNone guard preserves that seed.
 export
@@ -542,9 +545,26 @@ resolveOpSite : SiteCtx ->
   ScopeId ->
   Unit
 resolveOpSite sx isBinop method tagRef operandMono encl scope =
-  match fst (entail sx method operandMono encl scope (EKOp isBinop))
+  let kind = operatorGoalKind sx.sxModule.mcGraph isBinop method operandMono
+  match fst (entail sx method operandMono encl scope kind)
     RNone => ()
     route => tagRef := route
+
+-- The goal an operator site of [method] poses at the operand type [m].  Its instance is
+-- one of the operator's built-in class, whichever interface the module's scope binds the
+-- method's name to, so the class goes with the goal wherever an instance is to be selected.
+operatorGoalKind : GraphCtx -> Bool -> String -> Mono -> EntailKind
+operatorGoalKind gctx isBinop method m = match (
+  builtinOperandHead isBinop SKOp method m,
+  builtinClassOfMethod method,
+)
+  (None, Some c) if builtinClassPresent
+    gctx
+    c => EKPredicateOp isBinop ClassPredicate {
+    predicateInterface = builtinIfaceRef gctx c,
+    predicateArguments = [m],
+  }
+  _ => EKOp isBinop
 
 export
 resolvePredicateOpSite : SiteCtx ->

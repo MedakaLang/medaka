@@ -1,5 +1,5 @@
 # META
-source_lines=181
+source_lines=177
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_doctests.mdk — the doctest phase: the engine each batch of
@@ -9,7 +9,7 @@ stages=DESUGAR,MARK
 -- Extraction, the synthesized bindings and the judging belong to
 -- `tools/doctest.mdk` and are shared by every engine.
 
-import frontend.ast.{Decl, programIsCore}
+import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram}
 import types.typecheck.{elaborateModules}
@@ -26,15 +26,16 @@ import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
 import tools.probe_backend.{ProbeBackend, probeBackendOf}
 import support.ordmap.{OrdMap, omLookup}
+import support.util.{preludeModuleId}
 import tools.test_options.{TestOptions}
 import tools.test_trees.{
   ProgramTrees, TestPrelude, exampleDiagLines, injectedExampleDiags,
-  livePreludeOf, resolveSingle, singleOwnership, singleRootId, testDriveInputs
+  livePreludeOf, resolveSingle, singleOwnership, testDriveInputs
 }
 
 -- What the DOCTEST phase's interpreter arm evaluates.  The two shapes are not
 -- interchangeable: the single-file arm elaborates the one `__main__` unit
--- beside the whole of core, and a core file under test (`programIsCore`) runs
+-- beside the whole of core, and the prelude under test runs
 -- with core folded into that unit, so cross-unit constructor mangling sees a
 -- different program than the pair form's shape does.
 --
@@ -71,8 +72,7 @@ compiledDoctests : Engine ->
 compiledDoctests engine backend target merged batch =
   match armResultsFor engine merged
     Some (NativeArmResults _ result _ _ _) => result
-    None =>
-      runNativeDoctests backend target.path target.source target.decls batch
+    None => runNativeDoctests backend target.path target.source batch
 
 -- What the interpreter evaluates examples in: the root environment of the
 -- elaborated module, and the message of each example the typechecker refused, by
@@ -90,7 +90,7 @@ public export data ExampleEnv = ExampleEnv {
 -- dict-elaborates and runs core beside the module.  When the file under test IS the prelude
 -- (`medaka test stdlib/core.mdk`) it already declares everything the prelude provides, so
 -- prepending it would duplicate every top-level decl (two `Bounded Char` impls, etc.) and
--- corrupt return-position dispatch — hence `programIsCore`.  That case alone is flattened to
+-- corrupt return-position dispatch — hence `isCore`.  That case alone is flattened to
 -- the shape `evalOneRootEnvFacts` consumes (`elaborateOne`'s), keeping the module's
 -- diagnostics for the examples, and its root frame carries the examples' synth
 -- bindings the same way the pair arm's does.
@@ -109,16 +109,12 @@ exampleEnv (DtPair (Ok trees)) _ =
   Ok ExampleEnv { bindings = env, refused = injectedExampleDiags.value }
 exampleEnv (DtSingle prelude target examplesProgram) batch =
   let allUser = target.decls ++ buildSynthDecls batch.bindings
-  let isCore = programIsCore target.decls
-  let livePrelude = livePreludeOf prelude.coreDecls target.decls
+  let isCore = target.moduleId == preludeModuleId
+  let livePrelude = livePreludeOf prelude.coreDecls target
   let resolved = match examplesProgram
     Some program => program
     None =>
-      resolveSingle
-        prelude.runtimeDecls
-        livePrelude
-        (singleRootId target.roots target.path)
-        allUser
+      resolveSingle prelude.runtimeDecls livePrelude target.moduleId allUser
   modulePathMap := [("__main__", target.path)]
   let elab =
     elaborateModules
@@ -185,7 +181,7 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
       _ => (engine, runChosenOn engine target interpreted merged batch)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModules" false))))
@@ -196,18 +192,19 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
-(DUse false (UseGroup ("tools" "test_trees") ((mem "ProgramTrees" false) (mem "TestPrelude" false) (mem "exampleDiagLines" false) (mem "injectedExampleDiags" false) (mem "livePreludeOf" false) (mem "resolveSingle" false) (mem "singleOwnership" false) (mem "singleRootId" false) (mem "testDriveInputs" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "ProgramTrees" false) (mem "TestPrelude" false) (mem "exampleDiagLines" false) (mem "injectedExampleDiags" false) (mem "livePreludeOf" false) (mem "resolveSingle" false) (mem "singleOwnership" false) (mem "testDriveInputs" false))))
 (DData Public "DoctestTrees" () ((variant "DtPair" (ConPos (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")))) (variant "DtSingle" (ConPos (TyCon "TestPrelude") (TyCon "TestTarget") (TyApp (TyCon "Option") (TyCon "ResolvedProgram"))))) ())
 (DTypeSig true "runChosenOn" (TyFun (TyCon "Engine") (TyFun (TyCon "TestTarget") (TyFun (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
 (DFunDef false "runChosenOn" ((PVar "engine") (PVar "target") (PVar "interpreted") (PVar "merged") (PVar "batch")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "interpreted") (EVar "batch"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EVar "compiledDoctests") (EVar "engine")) (EVar "backend")) (EVar "target")) (EVar "merged")) (EVar "batch")))))
 (DTypeSig false "compiledDoctests" (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
-(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EFieldAccess (EVar "target") "decls")) (EVar "batch")))))
+(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EVar "batch")))))
 (DData Public "ExampleEnv" () ((variant "ExampleEnv" (ConNamed (field "bindings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))) (field "refused" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
 (DTypeSig true "exampleEnv" (TyFun (TyCon "DoctestTrees") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ExampleEnv"))))))
 (DFunDef false "exampleEnv" ((PCon "DtPair" (PCon "Err" (PVar "e"))) PWild) (EApp (EVar "Err") (EVar "e")))
 (DFunDef false "exampleEnv" ((PCon "DtPair" (PCon "Ok" (PVar "trees"))) PWild) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EFieldAccess (EVar "trees") "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EFieldAccess (EVar "trees") "core")) (EFieldAccess (EVar "trees") "modules"))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "ExampleEnv" ((fa "bindings" (EVar "env")) (fa "refused" (EFieldAccess (EVar "injectedExampleDiags") "value"))))))))
-(DFunDef false "exampleEnv" ((PCon "DtSingle" (PVar "prelude") (PVar "target") (PVar "examplesProgram")) (PVar "batch")) (EBlock (DoLet false false (PVar "allUser") (EBinOp "++" (EFieldAccess (EVar "target") "decls") (EApp (EVar "buildSynthDecls") (EFieldAccess (EVar "batch") "bindings")))) (DoLet false false (PVar "isCore") (EApp (EVar "programIsCore") (EFieldAccess (EVar "target") "decls"))) (DoLet false false (PVar "livePrelude") (EApp (EApp (EVar "livePreludeOf") (EFieldAccess (EVar "prelude") "coreDecls")) (EFieldAccess (EVar "target") "decls"))) (DoLet false false (PVar "resolved") (EMatch (EVar "examplesProgram") (arm (PCon "Some" (PVar "program")) () (EVar "program")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "resolveSingle") (EFieldAccess (EVar "prelude") "runtimeDecls")) (EVar "livePrelude")) (EApp (EApp (EVar "singleRootId") (EFieldAccess (EVar "target") "roots")) (EFieldAccess (EVar "target") "path"))) (EVar "allUser"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EListLit (ETuple (ELit (LString "__main__")) (EFieldAccess (EVar "target") "path"))))) (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EApp (EApp (EApp (EVar "testDriveInputs") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (EListLit)) (EVar "livePrelude"))) (EVar "resolved"))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "perModule") (EFieldAccess (EVar "elab") "erPerModule")) (DoLet false false (PVar "facts") (EApp (EVar "factsOfElab") (EVar "elab"))) (DoLet false false (PVar "env") (EIf (EVar "isCore") (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EListLit)) (ETuple (ELit (LString "__main__")) (EBinOp "++" (EVar "coreE") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesE"))))) (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreE")) (ETuple (ELit (LString "__main__")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesE")))))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "ExampleEnv" ((fa "bindings" (EVar "env")) (fa "refused" (EApp (EVar "exampleDiagLines") (EVar "perModule")))))))))
+(DFunDef false "exampleEnv" ((PCon "DtSingle" (PVar "prelude") (PVar "target") (PVar "examplesProgram")) (PVar "batch")) (EBlock (DoLet false false (PVar "allUser") (EBinOp "++" (EFieldAccess (EVar "target") "decls") (EApp (EVar "buildSynthDecls") (EFieldAccess (EVar "batch") "bindings")))) (DoLet false false (PVar "isCore") (EBinOp "==" (EFieldAccess (EVar "target") "moduleId") (EVar "preludeModuleId"))) (DoLet false false (PVar "livePrelude") (EApp (EApp (EVar "livePreludeOf") (EFieldAccess (EVar "prelude") "coreDecls")) (EVar "target"))) (DoLet false false (PVar "resolved") (EMatch (EVar "examplesProgram") (arm (PCon "Some" (PVar "program")) () (EVar "program")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "resolveSingle") (EFieldAccess (EVar "prelude") "runtimeDecls")) (EVar "livePrelude")) (EFieldAccess (EVar "target") "moduleId")) (EVar "allUser"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EListLit (ETuple (ELit (LString "__main__")) (EFieldAccess (EVar "target") "path"))))) (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EApp (EApp (EApp (EVar "testDriveInputs") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (EListLit)) (EVar "livePrelude"))) (EVar "resolved"))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "perModule") (EFieldAccess (EVar "elab") "erPerModule")) (DoLet false false (PVar "facts") (EApp (EVar "factsOfElab") (EVar "elab"))) (DoLet false false (PVar "env") (EIf (EVar "isCore") (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EListLit)) (ETuple (ELit (LString "__main__")) (EBinOp "++" (EVar "coreE") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesE"))))) (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreE")) (ETuple (ELit (LString "__main__")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesE")))))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "ExampleEnv" ((fa "bindings" (EVar "env")) (fa "refused" (EApp (EVar "exampleDiagLines") (EVar "perModule")))))))))
 (DTypeSig true "renderOneExample" (TyFun (TyCon "ExampleEnv") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "renderOneExample" (PWild (PCon "Err" (PVar "synthMsg")) PWild PWild) (EApp (EVar "Err") (EVar "synthMsg")))
 (DFunDef false "renderOneExample" ((PVar "env") (PCon "Ok" PWild) (PVar "i") (PVar "ex")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex")))) (EFieldAccess (EVar "env") "refused")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupBinding") (EApp (EVar "synthBinderName") (EVar "i"))) (EFieldAccess (EVar "env") "bindings")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "exampleLabel") (EVar "ex"))))) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "ppValue") (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))))))))
@@ -215,7 +212,7 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
 (DFunDef false "doctestReport" ((PVar "options") (PVar "target") (PVar "interpreted") (PVar "merged") (PVar "batch")) (ELetGroup ((lgb "resultOf" (clause ((PVar "engine")) (EMatch (EFieldAccess (EVar "batch") "examples") (arm (PList) () (ETuple (EVar "engine") (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))) (arm PWild () (ETuple (EVar "engine") (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "engine")) (EVar "target")) (EVar "interpreted")) (EVar "merged")) (EVar "batch")))))))) (EApp (EApp (EVar "map") (EVar "resultOf")) (EFieldAccess (EVar "options") "engines"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModules" false))))
@@ -226,18 +223,19 @@ doctestReport options target interpreted merged batch = map resultOf options.eng
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
-(DUse false (UseGroup ("tools" "test_trees") ((mem "ProgramTrees" false) (mem "TestPrelude" false) (mem "exampleDiagLines" false) (mem "injectedExampleDiags" false) (mem "livePreludeOf" false) (mem "resolveSingle" false) (mem "singleOwnership" false) (mem "singleRootId" false) (mem "testDriveInputs" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "ProgramTrees" false) (mem "TestPrelude" false) (mem "exampleDiagLines" false) (mem "injectedExampleDiags" false) (mem "livePreludeOf" false) (mem "resolveSingle" false) (mem "singleOwnership" false) (mem "testDriveInputs" false))))
 (DData Public "DoctestTrees" () ((variant "DtPair" (ConPos (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")))) (variant "DtSingle" (ConPos (TyCon "TestPrelude") (TyCon "TestTarget") (TyApp (TyCon "Option") (TyCon "ResolvedProgram"))))) ())
 (DTypeSig true "runChosenOn" (TyFun (TyCon "Engine") (TyFun (TyCon "TestTarget") (TyFun (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
 (DFunDef false "runChosenOn" ((PVar "engine") (PVar "target") (PVar "interpreted") (PVar "merged") (PVar "batch")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "interpreted") (EVar "batch"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EVar "compiledDoctests") (EVar "engine")) (EVar "backend")) (EVar "target")) (EVar "merged")) (EVar "batch")))))
 (DTypeSig false "compiledDoctests" (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
-(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EFieldAccess (EVar "target") "decls")) (EVar "batch")))))
+(DFunDef false "compiledDoctests" ((PVar "engine") (PVar "backend") (PVar "target") (PVar "merged") (PVar "batch")) (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild (PVar "result") PWild PWild PWild)) () (EVar "result")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EVar "batch")))))
 (DData Public "ExampleEnv" () ((variant "ExampleEnv" (ConNamed (field "bindings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))) (field "refused" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
 (DTypeSig true "exampleEnv" (TyFun (TyCon "DoctestTrees") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ExampleEnv"))))))
 (DFunDef false "exampleEnv" ((PCon "DtPair" (PCon "Err" (PVar "e"))) PWild) (EApp (EVar "Err") (EVar "e")))
 (DFunDef false "exampleEnv" ((PCon "DtPair" (PCon "Ok" (PVar "trees"))) PWild) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EFieldAccess (EVar "trees") "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EFieldAccess (EVar "trees") "core")) (EFieldAccess (EVar "trees") "modules"))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "ExampleEnv" ((fa "bindings" (EVar "env")) (fa "refused" (EFieldAccess (EVar "injectedExampleDiags") "value"))))))))
-(DFunDef false "exampleEnv" ((PCon "DtSingle" (PVar "prelude") (PVar "target") (PVar "examplesProgram")) (PVar "batch")) (EBlock (DoLet false false (PVar "allUser") (EBinOp "++" (EFieldAccess (EVar "target") "decls") (EApp (EVar "buildSynthDecls") (EFieldAccess (EVar "batch") "bindings")))) (DoLet false false (PVar "isCore") (EApp (EVar "programIsCore") (EFieldAccess (EVar "target") "decls"))) (DoLet false false (PVar "livePrelude") (EApp (EApp (EVar "livePreludeOf") (EFieldAccess (EVar "prelude") "coreDecls")) (EFieldAccess (EVar "target") "decls"))) (DoLet false false (PVar "resolved") (EMatch (EVar "examplesProgram") (arm (PCon "Some" (PVar "program")) () (EVar "program")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "resolveSingle") (EFieldAccess (EVar "prelude") "runtimeDecls")) (EVar "livePrelude")) (EApp (EApp (EVar "singleRootId") (EFieldAccess (EVar "target") "roots")) (EFieldAccess (EVar "target") "path"))) (EVar "allUser"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EListLit (ETuple (ELit (LString "__main__")) (EFieldAccess (EVar "target") "path"))))) (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EApp (EApp (EApp (EVar "testDriveInputs") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (EListLit)) (EVar "livePrelude"))) (EVar "resolved"))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "perModule") (EFieldAccess (EVar "elab") "erPerModule")) (DoLet false false (PVar "facts") (EApp (EVar "factsOfElab") (EVar "elab"))) (DoLet false false (PVar "env") (EIf (EVar "isCore") (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EListLit)) (ETuple (ELit (LString "__main__")) (EBinOp "++" (EVar "coreE") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesE"))))) (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreE")) (ETuple (ELit (LString "__main__")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesE")))))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "ExampleEnv" ((fa "bindings" (EVar "env")) (fa "refused" (EApp (EVar "exampleDiagLines") (EVar "perModule")))))))))
+(DFunDef false "exampleEnv" ((PCon "DtSingle" (PVar "prelude") (PVar "target") (PVar "examplesProgram")) (PVar "batch")) (EBlock (DoLet false false (PVar "allUser") (EBinOp "++" (EFieldAccess (EVar "target") "decls") (EApp (EVar "buildSynthDecls") (EFieldAccess (EVar "batch") "bindings")))) (DoLet false false (PVar "isCore") (EBinOp "==" (EFieldAccess (EVar "target") "moduleId") (EVar "preludeModuleId"))) (DoLet false false (PVar "livePrelude") (EApp (EApp (EVar "livePreludeOf") (EFieldAccess (EVar "prelude") "coreDecls")) (EVar "target"))) (DoLet false false (PVar "resolved") (EMatch (EVar "examplesProgram") (arm (PCon "Some" (PVar "program")) () (EVar "program")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "resolveSingle") (EFieldAccess (EVar "prelude") "runtimeDecls")) (EVar "livePrelude")) (EFieldAccess (EVar "target") "moduleId")) (EVar "allUser"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EListLit (ETuple (ELit (LString "__main__")) (EFieldAccess (EVar "target") "path"))))) (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EApp (EApp (EApp (EVar "testDriveInputs") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (EListLit)) (EVar "livePrelude"))) (EVar "resolved"))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "perModule") (EFieldAccess (EVar "elab") "erPerModule")) (DoLet false false (PVar "facts") (EApp (EVar "factsOfElab") (EVar "elab"))) (DoLet false false (PVar "env") (EIf (EVar "isCore") (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EListLit)) (ETuple (ELit (LString "__main__")) (EBinOp "++" (EVar "coreE") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesE"))))) (EApp (EApp (EApp (EApp (EVar "evalOneRootEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreE")) (ETuple (ELit (LString "__main__")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesE")))))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "ExampleEnv" ((fa "bindings" (EVar "env")) (fa "refused" (EApp (EVar "exampleDiagLines") (EVar "perModule")))))))))
 (DTypeSig true "renderOneExample" (TyFun (TyCon "ExampleEnv") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "renderOneExample" (PWild (PCon "Err" (PVar "synthMsg")) PWild PWild) (EApp (EVar "Err") (EVar "synthMsg")))
 (DFunDef false "renderOneExample" ((PVar "env") (PCon "Ok" PWild) (PVar "i") (PVar "ex")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex")))) (EFieldAccess (EVar "env") "refused")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupBinding") (EApp (EVar "synthBinderName") (EVar "i"))) (EFieldAccess (EVar "env") "bindings")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "exampleLabel") (EVar "ex"))))) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "ppValue") (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))))))))

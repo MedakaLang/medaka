@@ -53,6 +53,8 @@ derivedAt : Option Loc -> Decl -> Decl
 derivedImpl : String -> String -> List ImplMethod -> Decl
 desugar : List Decl -> List Decl
 desugarIn : String -> List Decl -> List Decl
+desugarPrelude : List Decl -> List Decl
+desugarStamped : String -> String -> List Decl -> List Decl
 doCont : Option Loc -> Pat -> Expr -> Expr
 doResultLoc : List DoStmt -> Option Loc
 doStmtLoc : DoStmt -> Option Loc

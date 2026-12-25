@@ -76,7 +76,6 @@ import frontend.ast.{
   useMemberOrigin,
   useMemberAlias,
   qualifiedLocal,
-  programIsCore,
   PropParam(..),
   MethodDefault(..),
   IfaceMethod(..),
@@ -106,12 +105,12 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, groupBy, replicate, take, zip}
+import list.{findMap, groupBy, replicate, zip}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
   lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy, splitOnChar,
-  startsWith, sortUniqS, isEmptyL, isNonEmptyL
+  startsWith, sortUniqS, isEmptyL, isNonEmptyL, preludeModuleId
 }
 import frontend.ast.{SiblingPair}
 import frontend.visibility.{
@@ -529,16 +528,21 @@ resErrorHelp e = match resErrorDidYouMean e
 -- exports, for the errors that know of one.
 resImportHelp : ResError -> Option String
 resImportHelp (UnboundVariableExported n ms _) =
-  Some "add \{importChoices n ms}\{preludeNameNote n}"
-resImportHelp (UnknownTypeExported n ms _) = Some "add \{importChoices n ms}"
+  map (choices => "add \{choices}\{preludeNameNote n}") (importChoices n ms)
+resImportHelp (UnknownTypeExported n ms _) =
+  map ("add " ++ _) (importChoices n ms)
 resImportHelp (InterfaceAsType n iface _) =
   Some
     "`\{iface}` is an interface, not a type\{haskellNote n iface}: write a type variable and constrain it, as in `\{iface} a => …`"
 resImportHelp (CtorTypeNotImported _ homes _) =
-  Some "add \{orChoices (map ctorImport homes)}"
+  match filter (isImportSpelling << fst) homes
+    [] => None
+    importable => Some "add \{orChoices (map ctorImport importable)}"
 resImportHelp (PrivateNameElsewhere n _ ms _) =
-  Some
-    "it is exported by \{orChoices (map backticked ms)}: write \{importChoices n ms}"
+  map
+    (choices =>
+      "it is exported by \{orChoices (map backticked (filter isImportSpelling ms))}: write \{choices}")
+    (importChoices n ms)
 resImportHelp _ = None
 
 -- A resolve error as one text for a report that prints no caret block: the
@@ -551,7 +555,7 @@ resErrorText e = match resErrorHelp e
 
 resSuggestionAdvice : ResError -> String -> String -> String
 resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
-  " add \{importChoices sug ms}"
+  optionOr "" (map (" add " ++ _) (importChoices sug ms))
 resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownConstructor _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
@@ -2209,6 +2213,7 @@ storeSugPool cell pool =
 test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
+      userModuleId
       (nameScopeWith
         userModuleId
         (preludeNamesOf omEmpty builtinNames (coreExports []))
@@ -2228,6 +2233,7 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
 test "the type pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
+      userModuleId
       (nameScopeWith
         userModuleId
         (preludeNamesOf omEmpty builtinNames (coreExports []))
@@ -3127,14 +3133,15 @@ lastOf [x] = x
 lastOf (_ :: rest) = lastOf rest
 
 -- ── build_env ─────────────────────────────────────────────────────────────
-buildEnv : NameScope ->
+buildEnv : String ->
+  NameScope ->
   List Decl ->
   ModuleExports ->
   List Decl ->
   InternalGuard ->
   Env
-buildEnv scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
-  let seed = not (programIsCore prog)
+buildEnv modId scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
+  let seed = modId /= preludeModuleId
   let pTypes = whenL seed coreExp.expTypes
   let pCtors = whenL seed coreExp.expCtors
   let pIfaces = whenL seed coreExp.expIfaceMethods
@@ -3206,12 +3213,13 @@ ownedBy m pairs = map (p => (fst p, (snd p, m))) pairs
 --   - a name flagged by dupSignatureErrors is excluded from contiguityErrors'
 --     findings — the accurate "already defined at line NNN" message replaces
 --     the "must be contiguous" one for that name.
-buildErrors : NameScope ->
+buildErrors : String ->
+  NameScope ->
   List Decl ->
   ModuleExports ->
   List Decl ->
   List ResError
-buildErrors scope preludeDecls coreExp prog =
+buildErrors modId scope preludeDecls coreExp prog =
   let dupValErrs = dupValueBindingErrors prog
   let nullaryDupNames = map dvbName dupValErrs
   let sigDups =
@@ -3219,7 +3227,7 @@ buildErrors scope preludeDecls coreExp prog =
   let sigDupNames = map dupSigName sigDups
   let contigErrs = filterOutNamesIn sigDupNames dbName (contiguityErrors prog)
   externWithBodyErrors (externNames prog) prog
-    ++ duplicateErrors preludeDecls prog
+    ++ duplicateErrors modId preludeDecls prog
     ++ methodValueCollisions scope prog
     ++ coreUseErrors coreExp prog
     ++ sigDups
@@ -3528,16 +3536,14 @@ externWithBodyErrors externs prog = filterMap bodyError prog
 -- by its spelling downstream (#3471), and shadowing covers types only (an
 -- interface is out of #3465's scope).  Each report is located at the
 -- declaration's name; a constructor's report at its type's name, since a
--- variant carries no span of its own.  The prelude itself reserves nothing, and a
--- program that copies it (`copiesPrelude`) is refused at its first interface.
-duplicateErrors : List Decl -> List Decl -> List ResError
-duplicateErrors preludeDecls prog =
-  let seed = not (programIsCore prog)
+-- variant carries no span of its own.  The prelude itself reserves nothing.
+duplicateErrors : String -> List Decl -> List Decl -> List ResError
+duplicateErrors modId preludeDecls prog =
+  let seed = modId /= preludeModuleId
   let types = namedLocs dataRecordNames prog
   let ctors = namedLocs ctorNames prog
   let ifaces = namedLocs (ds => map fst (interfaceList ds)) prog
-  let preludeIfaces = map fst (interfaceList preludeDecls)
-  let ifaceClashes = reservedClashes "prelude interface" preludeIfaces ifaces
+  let preludeIfaces = whenL seed (map fst (interfaceList preludeDecls))
   -- `IO` in a row is shorthand for the host's labels, never one label
   let effects = namedLocs effectNames prog
   let preludeCtors = whenL seed (ctorNames preludeDecls)
@@ -3551,26 +3557,10 @@ duplicateErrors preludeDecls prog =
       "constructor"
       (unreserved (primitiveConstructors ++ preludeCtors) ctors)
       omEmpty
-    ++ (if seed then
-      ifaceClashes
-    else if copiesPrelude preludeIfaces prog then
-      take 1 ifaceClashes
-    else
-      [])
-    ++ ownDups
-      "interface"
-      (unreserved (whenL seed preludeIfaces) ifaces)
-      omEmpty
+    ++ reservedClashes "prelude interface" preludeIfaces ifaces
+    ++ ownDups "interface" (unreserved preludeIfaces ifaces) omEmpty
     ++ ownDups "extern" (externSites prog) omEmpty
     ++ ifaceMethodCollisions prog
-
--- Whether [prog] declares every interface of the prelude and a `main`, which the
--- prelude does not: a literal or an operator in it would name two classes.
-copiesPrelude : List String -> List Decl -> Bool
-copiesPrelude preludeIfaces prog =
-  let own = map fst (interfaceList prog)
-  contains "main" (userValueNames prog)
-    && all (n => contains n own) preludeIfaces
 
 -- Every declaration of a name in [reserved], as a [kind] clash.
 reservedClashes : String ->
@@ -3941,10 +3931,10 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
   -- to how the prelude rung's names are built goes to both.
   let prelude = preludeNamesOf externs builtinNames coreExp
   let scope = nameScopeWith name prelude prog surfaces
-  let env = buildEnv scope runtimeDecls coreExp prog internalGuard
+  let env = buildEnv name scope runtimeDecls coreExp prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors scope preludeDecls coreExp prog
+      (buildErrors name scope preludeDecls coreExp prog
         ++ importOwnNameErrors prog scope
         ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
@@ -3954,8 +3944,42 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
 backticked : String -> String
 backticked s = "`" ++ s ++ "`"
 
-importChoices : String -> List String -> String
-importChoices n ms = orChoices (map (m => "`import \{m}.{\{n}}`") ms)
+-- None when no import can write any of the modules.
+importChoices : String -> List String -> Option String
+importChoices n ms = match filter isImportSpelling ms
+  [] => None
+  importable => Some (orChoices (map (m => "`import \{m}.{\{n}}`") importable))
+
+-- Whether an import can write the module [m] by its id.  A module the loader
+-- keyed by its file has a path there, which no import spells.
+isImportSpelling : String -> Bool
+isImportSpelling m = not (S.contains "/" m)
+
+-- [e] with each module its remedy tells the reader to import from named by
+-- [spellingOf] its id: the spelling an import of the project writes it with, which
+-- for a module keyed by its file is not its id.  The module a message says holds or
+-- lacks a name keeps its id, which tells two modules of one spelling apart.
+export
+spellImports : (String -> String) -> ResError -> ResError
+spellImports spellingOf (UnboundVariableExported n ms l) =
+  UnboundVariableExported n (map spellingOf ms) l
+spellImports spellingOf (UnboundVariableRenamed n sug ms l) =
+  UnboundVariableRenamed n sug (map spellingOf ms) l
+spellImports spellingOf (UnknownTypeExported n ms l) =
+  UnknownTypeExported n (map spellingOf ms) l
+spellImports spellingOf (PrivateNameElsewhere n m ms l) =
+  PrivateNameElsewhere n m (map spellingOf ms) l
+spellImports spellingOf (CtorTypeNotImported n homes l) =
+  CtorTypeNotImported n (map ((m, t) => (spellingOf m, t)) homes) l
+spellImports spellingOf (TypeOnlyCtor n t m l) =
+  TypeOnlyCtor n t (spellingOf m) l
+spellImports spellingOf (BareCtorImport n t homes l) =
+  BareCtorImport n t (map ((m, d) => (m, spellingOf d)) homes) l
+spellImports spellingOf (NoExportedConstructors n m l (Some (d, DeclData))) =
+  NoExportedConstructors n m l (Some (spellingOf d, DeclData))
+spellImports spellingOf (SettledConstructors n m d l) =
+  SettledConstructors n m (spellingOf d) l
+spellImports _ e = e
 
 -- Remedies of which any one will do, as a phrase: `a`, `a or b`, `a, b or c`.
 orChoices : List String -> String
@@ -4015,7 +4039,10 @@ ppResError (UnboundVariableIsModule n _) =
 ppResError (UnboundVariableIsUnimportedModule n ms _) =
   let valueNote = match ms
     [] => ""
-    _ => "; for a value named `\{n}`, add \{importChoices n ms}"
+    _ =>
+      optionOr
+        ""
+        (map ("; for a value named `\{n}`, add " ++ _) (importChoices n ms))
   "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}` and `\{moduleQualifier n}.name`, or `import \{n}.{name}` to bind a name of it\{valueNote}"
 ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
@@ -4172,7 +4199,7 @@ ppResError (MisplacedContext OnAlias ifaces _) =
 ppResError (MisplacedContext OnField ifaces _) =
   "the \{contextPhrase ifaces} is written on a constructor's field, which cannot carry one; write it on the signatures of the functions that use the field"
 ppResError (AmbiguousEffect n mods _) =
-  "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; name the one you mean in one import, \{importChoices n mods}, and in no other"
+  "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; name the one you mean in one import\{optionOr "" (map (choices => ", \{choices},") (importChoices n mods))} and in no other"
 ppResError (AmbiguousInterface n mods _) =
   "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
 ppResError (InternalExternAccess n cls _) =
@@ -4931,21 +4958,22 @@ preludeScopeStore k runtimeDecls preludeDecls =
   preludeScopeMemoRef := Some (k, ps)
   ps
 
-buildEnvMM : NameScope ->
+buildEnvMM : String ->
+  NameScope ->
   PreludeScope ->
   OrdMap ModuleExports ->
   List Decl ->
   ImportAdds ->
   InternalGuard ->
   Env
-buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
+buildEnvMM modId scope ps known prog adds (InternalGuard cls guardedNames) =
   -- `ps` is the caller's (`resolveModuleG` derives or looks it up once per
   -- module), so an unkeyed caller pays one derivation per module, as it did
   -- before the scope was hoisted.
   -- `seed` is False for exactly one program — the prelude resolved AS a module —
   -- which gets no prelude names seeded into its own scope and so cannot resume
   -- from the shared maps.  It builds its three from `omEmpty` as before.
-  let seed = not (programIsCore prog)
+  let seed = modId /= preludeModuleId
   let pIfaces = whenL seed ps.psCoreExports.expIfaceMethods
   let uIfaces = interfaceList prog
   let owners = ownedBy "" (fieldOwnersOf prog) ++ adds.iaFieldOwners
@@ -5160,8 +5188,8 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
     if checked then
       importErrs
     else
-      let env = buildEnvMM scope ps seen prog adds internalGuard
-      buildErrors scope preludeDecls ps.psCoreExports prog
+      let env = buildEnvMM modId scope ps seen prog adds internalGuard
+      buildErrors modId scope preludeDecls ps.psCoreExports prog
         ++ importErrs
         ++ flatMap (checkDecl env) prog
   let errs =
@@ -5389,6 +5417,13 @@ keyedWalk runtimeDecls preludeDecls key =
 export
 userModuleId : String
 userModuleId = "__user__"
+
+-- The name the single file [modId] is resolved and driven under: `userModuleId`,
+-- except that the prelude, whose id says there is no other beside it, keeps its own.
+export
+fileDriveName : String -> String
+fileDriveName modId =
+  if modId == preludeModuleId then preludeModuleId else userModuleId
 
 -- [errs] one per line, or [clean ()] when resolve found none: the report of a
 -- single-file check, which typechecks only a program resolve accepted.

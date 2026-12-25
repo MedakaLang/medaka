@@ -4,7 +4,7 @@
 -- added, missing or repeated diagnostic fails it.
 
 import test.{Expectation(..), expectEach, expectEqual, expectTrue, fail}
-import test_process.{boundedVerb, medakaBin, withScratchDir}
+import test_process.{boundedVerb, medakaBin, underRoot, withScratchDir}
 import fs.{makeDirAll}
 import list.{drop, head, mapWithIndex, scan, sort, take, zip}
 import string.{contains, join, repeat, replaceAll, split, startsWith, toChars}
@@ -1809,17 +1809,13 @@ test "a unary operator is reported from the operator, as a binary one from its l
     ),
   ]
 
-test "a prelude-shaped entry with no main is refused for that by every verb that runs it" =
-  let core =
-    "data Ordering = Lt\n\ninterface Foldable t where\n  toList : t a -> List a\n"
+-- The prelude is no program: it has no `main`, and nothing beside it to run over.
+test "the prelude as the entry is refused for its missing main by every verb that runs it" =
+  let entry = underRoot "stdlib/core.mdk"
   let refused =
     verb => withScratchDir (dir =>
-      let entry = "\{dir}/main.mdk"
       let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
-      let ran = do
-        _ <- writeFiles dir (only core)
-        boundedVerb (medakaBin ()) (words ++ [entry])
-      match ran
+      match boundedVerb (medakaBin ()) (words ++ [entry])
         Err e => fail e
         Ok (code, _, err) =>
           expectEqual
@@ -1832,6 +1828,130 @@ test "a prelude-shaped entry with no main is refused for that by every verb that
     |> filter ((name, _) => name /= "check")
     |> map ((name, verb) => (name, refused verb))
     |> expectEach
+
+-- A program that declares both of these is an ordinary one over the prelude, and
+-- is told of the name it may not reuse and of nothing else.
+test "a program that declares an Ordering and a Foldable is refused for the interface alone" =
+  let shaped =
+    "public export data Ordering = Lesser | Greater deriving (Eq, Debug)\nexport interface Foldable t where\n  size : t -> Int\nmain = println (debug Lesser)\n"
+  expectEach
+    (map
+      ((name, verb) => (
+        name,
+        reports (only shaped) "main.mdk" verb 1 [
+          "error: main.mdk:2:17: `Foldable` is a prelude interface, and a program's interface cannot share its name; rename the interface",
+        ],
+      ))
+      verbs)
+
+-- ── an import remedy, followed ────────────────────────────────────────────
+
+-- A project's own `test.mdk`, which every `import test` of the project reads in
+-- place of the library's.
+ownTest : String
+ownTest =
+  """
+export shout : String -> String
+shout s = "\\{s}!"
+
+public export data Loud = Loud Int
+"""
+
+-- A project that holds [ownTest], with the entry [body].
+besideOwnTest : String -> Files
+besideOwnTest body = [("test.mdk", ownTest), ("main.mdk", body)]
+
+-- The entry [body] beside [ownTest] is refused with [error] and offered [helps],
+-- and [followed] in its place checks.
+ownTestAdvises : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+ownTestAdvises body error helps followed =
+  advises (besideOwnTest body) [error] helps (besideOwnTest followed)
+
+test "a remedy names a project module by the import that reads it, not by its file" = expectEach
+  [
+    (
+      "a value",
+      ownTestAdvises
+        "import test\nmain = println (shout \"x\")\n"
+        "error: main.mdk:2:16: unbound variable `shout`"
+        ["add `import test.{shout}`"]
+        "import test.{shout}\nmain = println (shout \"x\")\n",
+    ),
+    (
+      "a type",
+      ownTestAdvises
+        "import test\nf : Loud -> Int\nf _ = 1\nmain = ()\n"
+        "error: main.mdk:2:4: unknown type `Loud`"
+        ["add `import test.{Loud}`"]
+        "import test.{Loud}\nf : Loud -> Int\nf _ = 1\nmain = ()\n",
+    ),
+    (
+      "a constructor",
+      ownTestAdvises
+        "import test\nf = Loud 1\nmain = ()\n"
+        "error: main.mdk:2:4: unknown constructor `Loud`"
+        ["add `import test.{Loud(..)}`"]
+        "import test.{Loud(..)}\nf = Loud 1\nmain = ()\n",
+    ),
+    (
+      "a constructor whose type is imported",
+      ownTestAdvises
+        "import test.{Loud}\nf = Loud 1\nmain = ()\n"
+        "error: main.mdk:2:4: unknown constructor `Loud`: importing the type `Loud` without `(..)` binds none of its constructors; write `import test.{Loud(..)}`"
+        []
+        "import test.{Loud(..)}\nf = Loud 1\nmain = ()\n",
+    ),
+  ]
+
+test "a library module a project hides is no remedy, for no import reads it" = expectEach
+  [
+    (
+      "imported from the module that hides it",
+      ownTestAdvises
+        "import test.{expectEqual}\nmain = ()\n"
+        "error: main.mdk:1:13: module `test.mdk` has no export `expectEqual`"
+        []
+        "import test.{shout}\nmain = ()\n",
+    ),
+    (
+      "with no import",
+      ownTestAdvises
+        "f = expectEqual 1 1\nmain = ()\n"
+        "error: main.mdk:1:4: unbound variable `expectEqual`"
+        []
+        "main = ()\n",
+    ),
+    (
+      "hidden by nothing",
+      advises
+        (only "f = expectEqual 1 1\nmain = ()\n")
+        ["error: main.mdk:1:4: unbound variable `expectEqual`"]
+        ["add `import test.{expectEqual}`"]
+        (only "import test.{expectEqual}\nf = expectEqual 1 1\nmain = ()\n"),
+    ),
+  ]
+
+test "a `test` body has the library's `Expectation`, not a type of the program spelled so" = expectEach
+  [
+    (
+      "the module's own",
+      checks (only
+        "data Expectation = Pass String String | Fail\ntest \"t\" = Pass \"a\" \"b\"\n") [
+        "error: main.mdk:2:11: type mismatch: Expectation vs test.Expectation",
+      ],
+    ),
+    (
+      "the library's",
+      checks
+        (only
+          "import test.{Expectation, expectEqual}\nt : Expectation\nt = expectEqual 1 1\ntest \"t\" = t\n")
+        [],
+    ),
+  ]
 
 -- ── two declarations under one name ───────────────────────────────────────
 

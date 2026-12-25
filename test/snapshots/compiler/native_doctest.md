@@ -1,5 +1,5 @@
 # META
-source_lines=721
+source_lines=702
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_doctest.mdk — the NATIVE doctest execution engine
@@ -47,7 +47,7 @@ stages=DESUGAR,MARK
 -- "this passed"; that is the failure mode the whole suite exists to prevent.
 --
 import support.path.{canonicalOrSelf, hostText, joinPath, baseOf}
-import frontend.ast.{Decl(..), programIsCore}
+import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
   makeTempDir,
   ScratchManifestError(..),
@@ -60,7 +60,7 @@ import driver.build_cmd.{
   ppBuildReport,
   probeBuildOptions,
 }
-import driver.loader.{targetEntryRoots}
+import driver.loader.{isPreludeFile, targetEntryRoots}
 import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
   ProbeBackend(..),
@@ -161,39 +161,22 @@ forgedTranscript backend =
 -- examples alone, and they reach its exports as any module does.  An example
 -- that names a private declaration of the prelude errors.
 --
--- That judges the prelude this toolchain compiles against.  A prelude-shaped
--- file anywhere else is a whole-file error: its examples would be judged against
--- another file's definitions.
+-- That judges the prelude this toolchain compiles against, told by its file.
 --
 -- The same holds of the extern catalog: every module has its names, and a copy
 -- of its externs in a probe would be the probe's own foreign declarations.
-probedSource : ProbeBackend ->
-  String ->
-  String ->
-  List Decl ->
-  <IO> Result String String
-probedSource backend target tsrc userDecls
-  | isToolchain "runtime.mdk" = Ok ""
-  | not (programIsCore userDecls) = Ok tsrc
-  | isToolchain "core.mdk" = Ok ""
-  | otherwise =
-    Err
-      "\{probeLabel backend} doctest runner: SKIPPED \{target}: it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against \{toolchain "core.mdk"}. No example was executed \{skippedHow backend}."
+probedSource : String -> String -> <IO> String
+probedSource target tsrc
+  | isPreludeFile stdlib target || isCatalog = ""
+  | otherwise = tsrc
   where
-    toolchain file = joinPath (probeBuildPaths "" "").bpRoot "stdlib/\{file}"
-    isToolchain file =
-      canonicalOrSelf target == canonicalOrSelf (toolchain file)
-
--- Where the examples would have run, for the skip text.
-skippedHow : ProbeBackend -> String
-skippedHow NativeProbe = "natively"
-skippedHow WasmProbe = "on wasm"
-skippedHow VmProbe = "on the VM"
+    stdlib = joinPath (probeBuildPaths "" "").bpRoot "stdlib"
+    isCatalog =
+      canonicalOrSelf target == canonicalOrSelf (joinPath stdlib "runtime.mdk")
 
 -- ── entry point ─────────────────────────────────────────────────────────────
--- `target`/`tsrc` are the module under test and its verbatim source;
--- `userDecls` its desugared decls, which tell the prelude; `batch` is the
--- one the interpreter arm gets, so both engines judge the same example list
+-- `target`/`tsrc` are the module under test and its verbatim source; `batch` is
+-- the one the interpreter arm gets, so both engines judge the same example list
 -- with the same indices.
 --
 -- The build environment (repo root, `medaka`, `CC`) is read here rather than
@@ -202,12 +185,11 @@ export
 runNativeDoctests : ProbeBackend ->
   String ->
   String ->
-  List Decl ->
   DoctestBatch ->
   <IO> RunResult
-runNativeDoctests backend target tsrc userDecls batch =
+runNativeDoctests backend target tsrc batch =
   let DoctestBatch { examples, bindings } = batch
-  let rendered = nativeRendered backend target tsrc userDecls examples bindings
+  let rendered = nativeRendered backend target tsrc examples bindings
   buildDetailsFrom rendered batch
 
 -- The engine's obligation as data: Err = one whole-file failure, Ok = one
@@ -215,13 +197,12 @@ runNativeDoctests backend target tsrc userDecls batch =
 nativeRendered : ProbeBackend ->
   String ->
   String ->
-  List Decl ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> Result String (List (Result String String))
-nativeRendered backend target tsrc userDecls examples synthResults = andThen
-  (probedSource backend target tsrc userDecls)
-  (probed => match makeTempDir ()
+nativeRendered backend target tsrc examples synthResults =
+  let probed = probedSource target tsrc
+  match makeTempDir ()
     Err e =>
       Err
         "\{probeLabel backend} doctest runner: could not create a scratch directory: \{e}"
@@ -236,7 +217,7 @@ nativeRendered backend target tsrc userDecls examples synthResults = andThen
       let rendered =
         runInTmp backend target probed examples synthResults tmpDir nonce
       cleanupTempDir tmpDir
-      rendered)
+      rendered
 
 -- ── the scratch project ─────────────────────────────────────────────────────
 -- The copy's internal externs are not judged here.  `medaka test` judged them
@@ -726,9 +707,9 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "BuildReport" false) (mem "ppBuildReport" false) (mem "probeBuildOptions" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeBuiltHow" false) (mem "probeLabel" false) (mem "probeLineIn" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "mapWithIndex" false) (mem "span" false))))
@@ -747,16 +728,12 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DFunDef false "valueTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ".value"))))
 (DTypeSig false "forgedTranscript" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "forgedTranscript" ((PVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which example each value belongs to. No example was judged from it."))))
-(DTypeSig false "probedSource" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "probedSource" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls")) (ELetGroup ((lgb "toolchain" (clause ((PVar "file")) (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))) (lgb "isToolchain" (clause ((PVar "file")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EApp (EVar "toolchain") (EVar "file"))))))) (EIf (EApp (EVar "isToolchain") (ELit (LString "runtime.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "userDecls"))) (EApp (EVar "Ok") (EVar "tsrc")) (EIf (EApp (EVar "isToolchain") (ELit (LString "core.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: SKIPPED "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against "))) (EApp (EVar "$core.display") (EApp (EVar "toolchain") (ELit (LString "core.mdk"))))) (ELit (LString ". No example was executed "))) (EApp (EVar "$core.display") (EApp (EVar "skippedHow") (EVar "backend")))) (ELit (LString ".")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
-(DTypeSig false "skippedHow" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
-(DFunDef false "skippedHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
-(DFunDef false "skippedHow" ((PCon "WasmProbe")) (ELit (LString "on wasm")))
-(DFunDef false "skippedHow" ((PCon "VmProbe")) (ELit (LString "on the VM")))
-(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
-(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch")))))
-(DTypeSig false "nativeRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))))
-(DFunDef false "nativeRendered" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EVar "andThen") (EApp (EApp (EApp (EApp (EVar "probedSource") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (ELam ((PVar "probed")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "doctestProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmp") (EVar "backend")) (EVar "target")) (EVar "probed")) (EVar "examples")) (EVar "synthResults")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "rendered"))))))))
+(DTypeSig false "probedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "probedSource" ((PVar "target") (PVar "tsrc")) (ELetGroup ((lgb "stdlib" (clause () (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (ELit (LString "stdlib"))))) (lgb "isCatalog" (clause () (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "stdlib")) (ELit (LString "runtime.mdk")))))))) (EIf (EBinOp "||" (EApp (EApp (EVar "isPreludeFile") (EVar "stdlib")) (EVar "target")) (EVar "isCatalog")) (ELit (LString "")) (EIf (EVar "otherwise") (EVar "tsrc") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult")))))))
+(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "examples")) (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch")))))
+(DTypeSig false "nativeRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))))
+(DFunDef false "nativeRendered" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "examples") (PVar "synthResults")) (EBlock (DoLet false false (PVar "probed") (EApp (EApp (EVar "probedSource") (EVar "target")) (EVar "tsrc"))) (DoExpr (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "doctestProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmp") (EVar "backend")) (EVar "target")) (EVar "probed")) (EVar "examples")) (EVar "synthResults")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "rendered"))))))))
 (DTypeSig false "scratchEntryName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "scratchEntryName" ((PVar "target")) (EBinOp "++" (ELit (LString "dt_")) (EApp (EVar "baseOf") (EVar "target"))))
 (DTypeSig false "runInTmp" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))))))
@@ -841,9 +818,9 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "programIsCore" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "BuildReport" false) (mem "ppBuildReport" false) (mem "probeBuildOptions" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeBuiltHow" false) (mem "probeLabel" false) (mem "probeLineIn" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "mapWithIndex" false) (mem "span" false))))
@@ -862,16 +839,12 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DFunDef false "valueTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ".value"))))
 (DTypeSig false "forgedTranscript" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "forgedTranscript" ((PVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which example each value belongs to. No example was judged from it."))))
-(DTypeSig false "probedSource" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "probedSource" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls")) (ELetGroup ((lgb "toolchain" (clause ((PVar "file")) (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))) (lgb "isToolchain" (clause ((PVar "file")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EApp (EVar "toolchain") (EVar "file"))))))) (EIf (EApp (EVar "isToolchain") (ELit (LString "runtime.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "userDecls"))) (EApp (EVar "Ok") (EVar "tsrc")) (EIf (EApp (EVar "isToolchain") (ELit (LString "core.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: SKIPPED "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against "))) (EApp (EVar "$core.display") (EApp (EVar "toolchain") (ELit (LString "core.mdk"))))) (ELit (LString ". No example was executed "))) (EApp (EVar "$core.display") (EApp (EVar "skippedHow") (EVar "backend")))) (ELit (LString ".")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
-(DTypeSig false "skippedHow" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
-(DFunDef false "skippedHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
-(DFunDef false "skippedHow" ((PCon "WasmProbe")) (ELit (LString "on wasm")))
-(DFunDef false "skippedHow" ((PCon "VmProbe")) (ELit (LString "on the VM")))
-(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
-(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch")))))
-(DTypeSig false "nativeRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))))
-(DFunDef false "nativeRendered" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EApp (EApp (EVar "probedSource") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (ELam ((PVar "probed")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "doctestProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmp") (EVar "backend")) (EVar "target")) (EVar "probed")) (EVar "examples")) (EVar "synthResults")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "rendered"))))))))
+(DTypeSig false "probedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "probedSource" ((PVar "target") (PVar "tsrc")) (ELetGroup ((lgb "stdlib" (clause () (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (ELit (LString "stdlib"))))) (lgb "isCatalog" (clause () (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "stdlib")) (ELit (LString "runtime.mdk")))))))) (EIf (EBinOp "||" (EApp (EApp (EVar "isPreludeFile") (EVar "stdlib")) (EVar "target")) (EVar "isCatalog")) (ELit (LString "")) (EIf (EVar "otherwise") (EVar "tsrc") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult")))))))
+(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "examples")) (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch")))))
+(DTypeSig false "nativeRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))))
+(DFunDef false "nativeRendered" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "examples") (PVar "synthResults")) (EBlock (DoLet false false (PVar "probed") (EApp (EApp (EVar "probedSource") (EVar "target")) (EVar "tsrc"))) (DoExpr (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "doctestProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmp") (EVar "backend")) (EVar "target")) (EVar "probed")) (EVar "examples")) (EVar "synthResults")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "rendered"))))))))
 (DTypeSig false "scratchEntryName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "scratchEntryName" ((PVar "target")) (EBinOp "++" (ELit (LString "dt_")) (EApp (EVar "baseOf") (EVar "target"))))
 (DTypeSig false "runInTmp" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))))))

@@ -20,7 +20,7 @@
 -- Use test/profile_compiler.sh [N] to collect min-of-N and print a table.
 
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{openWalk, resolveGraph, resolvedErrorsByModule}
 import driver.loader.{loadProgram}
 import types.typecheck.{checkModules}
@@ -72,7 +72,7 @@ runStaged on coreP rsrc csrc entry roots =
   let aP0 = allocSnap ()
   let oP0 = opSnap ()
   let rDecls = desugar (parse rsrc)
-  let cDecls = desugar (parse csrc)
+  let cDecls = desugarPrelude (parse csrc)
   let tP1 = now ()
   emitPhaseAO
     on

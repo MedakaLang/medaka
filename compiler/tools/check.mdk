@@ -26,7 +26,7 @@
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
 import frontend.resolve.{
   userModuleId,
@@ -122,7 +122,10 @@ checkHasErrors rsrc csrc tsrc =
     _ :: _ => True
     [] =>
       let resolved =
-        resolveFile (openWalk runtimeP (desugar coreP)) userModuleId desugared
+        resolveFile
+          (openWalk runtimeP (desugarPrelude coreP))
+          userModuleId
+          desugared
       isNonEmptyL (resolvedErrors resolved)
         || checkOneErrorsWithRuntime defaultDriveInputs resolved
 

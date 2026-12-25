@@ -14,7 +14,7 @@
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, fail}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
-import frontend.desugar.{desugar, desugarIn}
+import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.ast.{BinderId(..)}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
@@ -43,7 +43,7 @@ rowsOf modules = do
     elaborateModules
       defaultDriveInputs
       (resolveGraph
-        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        (openWalk (desugar (parse rsrc)) (desugarPrelude (parse csrc)))
         (map
           (m => (fst m, desugarIn (fst m) (parseLocated (joinNl (snd m)))))
           modules))

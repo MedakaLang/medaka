@@ -92,11 +92,11 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  LoadError(..), stdlibHolds, entryFileFrom, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords, GraphJudged, judgeGraphFrom, overrideNotesOf,
-  targetSearchRootsOf, loadErrorMessage, EntryTrust(..), entryTrustFrom,
-  DerivedProject(..), deriveProject, projectDirOf, projectRootFrom, textEntry,
-  namesPrelude
+  LoadError(..), isPreludeFile, stdlibHolds, entryFileFrom, parseCachedLocated,
+  retainParsed, clearLoadedSourceRecords, GraphJudged, judgeGraphFrom,
+  overrideNotesOf, targetSearchRootsOf, loadErrorMessage, EntryTrust(..),
+  entryTrustFrom, DerivedProject(..), deriveProject, projectDirOf,
+  projectRootFrom, textEntry, namesPrelude
 }
 import driver.package_graph.{
   PackageError, faultSites, faultManifests, rootDependent, graphPackages,
@@ -134,14 +134,14 @@ import frontend.parser.{
   declPosChildLocs,
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
+import frontend.resolve.{fileDriveName, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.display_text.{displayText}
-import support.util.{utf8Len, startsWith, allList}
+import support.util.{utf8Len, startsWith, allList, preludeModuleId}
 import string.{stripCR, stripPrefix, indexOf}
 import int as Int
 import regex.{Regex, compileOrPanic, find}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugarStamped}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
 import types.repr.{Scheme(..)}
@@ -619,15 +619,16 @@ defZipLocOr index len None p =
 -- uses `parseLocatedResult`).  Prelude sources go through the S-1 memoized
 -- `parsePrelude` (the cheap unlocated entry, cached) and are parsed FIRST, so
 -- the live loc-state at typecheck time is this buffer's.
-docEnv : String -> String -> String -> Option HoverEnv
-docEnv runtimeSrc coreSrc src =
+docEnv : String -> String -> String -> String -> Option HoverEnv
+docEnv runtimeSrc coreSrc docId src =
   -- Hover, completion and inlay hints report no faults, so the env is built
   -- with the internal-extern guard off whatever the buffer's file is trusted for.
   let walk = internalFrontWalk [] runtimeSrc coreSrc
   match parseLocatedResult src
     Err _ => None
     Ok userRaw =>
-      let resolved = resolveFile walk userModuleId (desugar userRaw)
+      let resolved =
+        resolveFile walk (fileDriveName docId) (desugarStamped docId "" userRaw)
       let report =
         checkOneReportK
           (driveInputsFor !selectedProfile False [])
@@ -644,11 +645,28 @@ reportEnv report =
 
 -- `docEnv` answered from what the buffer's last publish kept, when that
 -- publish analyzed exactly `src`; otherwise a fresh drive.
-docEnvFor : String -> String -> String -> String -> Docs -> Option HoverEnv
-docEnvFor runtimeSrc coreSrc uri src docs = match docsKept uri docs
-  Some (KeptOne keptSrc env) =>
-    if keptSrc == src then Some env else docEnv runtimeSrc coreSrc src
-  _ => docEnv runtimeSrc coreSrc src
+docEnvFor : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Docs ->
+  <IO> Option HoverEnv
+docEnvFor runtimeSrc coreSrc stdlibDir uri src docs = match docsKept uri docs
+  Some (KeptOne keptSrc env) if keptSrc == src => Some env
+  _ =>
+    docEnv
+      runtimeSrc
+      coreSrc
+      (documentId stdlibDir (placementOf stdlibDir uri))
+      src
+
+-- The module id of a document analysed alone: the prelude's for the prelude's own
+-- file, and none for any other.
+documentId : String -> Placement -> <IO> String
+documentId stdlibDir (OnDisk file _) =
+  if isPreludeFile stdlibDir file then preludeModuleId else ""
+documentId _ (NoFile _) = ""
 
 -- The lookup tiers one drive gave a document: the entry's own schemes, then the
 -- prelude's (a project's are in its seed), then the locals and the import seed
@@ -824,7 +842,7 @@ hoverEnvFor : String ->
 hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
   | bufferHasImports src =
     projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs
-  | otherwise = docEnvFor runtimeSrc coreSrc uri src docs
+  | otherwise = docEnvFor runtimeSrc coreSrc stdlibDir uri src docs
 
 -- Load the import graph rooted at this buffer (same loader, cache and disk
 -- fallback as `projectAnalysis`) and return the ENTRY module's own
@@ -849,7 +867,7 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) [] pa)
     (projectEntryAnalysisOr
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader (placedRoots stdlibDir (placementOf stdlibDir uri)))
       (keptGraph uri src docs)
       load)
 
@@ -1277,7 +1295,7 @@ completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
   | otherwise =
     map
       (env => (env, env.heSchemes ++ offered omEmpty env.hePrelude))
-      (docEnvFor runtimeSrc coreSrc uri src docs)
+      (docEnvFor runtimeSrc coreSrc stdlibDir uri src docs)
   where
     private = corePrivateNames (desugaredPrelude coreSrc)
     offered imported = filter ((name, _) =>
@@ -1862,8 +1880,8 @@ singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls =
     NoFile _ => False
   let front =
     fileFront
-      (stdlibExportsReader stdlibDir)
-      ""
+      (stdlibExportsReader (placedRoots stdlibDir placement))
+      (documentId stdlibDir placement)
       ofStdlib
       trust.etTrusted
       trust.etClass
@@ -1959,6 +1977,11 @@ placedTrust stdlibDir (OnDisk file derived) =
 placedTrust _ (NoFile _) =
   EntryTrust { etTrusted = False, etClass = TrustNoFile }
 
+-- The search roots of the document's imports, the stdlib last.
+placedRoots : String -> Placement -> List String
+placedRoots stdlibDir (OnDisk _ derived) = targetSearchRootsOf derived stdlibDir
+placedRoots stdlibDir (NoFile _) = [stdlibDir]
+
 export
 uriOfPath : String -> String
 uriOfPath path = fileUri path
@@ -2016,7 +2039,7 @@ projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text opens docs =
   -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
   let analysed =
     analyzeProjectKeyedSources
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader (placedRoots stdlibDir placement))
       (checkQuery load stdlibDir)
   let judged =
     withTargetRefusal
@@ -2270,7 +2293,8 @@ analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs =
           singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls
         let kept = do
           report <- driven
-          if report.trPartial.paModule == userModuleId then
+          let driven = fileDriveName (documentId stdlibDir placement)
+          if report.trPartial.paModule == driven then
             Some (KeptOne text (reportEnv report))
           else
             None

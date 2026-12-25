@@ -13,7 +13,8 @@
 import support.stage_count.{stageBump}
 import support.content_digest.{sha256Hex}
 import support.path.{
-  hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf
+  hostTextAt, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf,
+  joinPath
 }
 import fs.{errCode}
 import support.ordmap.{
@@ -1918,6 +1919,17 @@ moduleFileOf deps roots spelling =
     Found file _ => Some file
     _ => None
 
+-- Whether an `import` spelled [mid], the id of a module of the stdlib, reads that
+-- module in a load over the search [roots], whose last is the stdlib: a project's
+-- own file of the spelling is read before it.  No dependency has such a name.
+export
+readsStdlib : List String -> String -> <IO> Bool
+readsStdlib roots mid = match last roots
+  Some stdlibDir =>
+    map canonicalOrSelf (moduleFileOf [] roots mid)
+      == Some (canonicalOrSelf (fileOfModuleId stdlibDir mid))
+  None => False
+
 -- The spelling an `import` in a load with `deps` and the search `roots` reaches
 -- the file at `path` by: the first of its paths below a dependency's root
 -- (prefixed by the dependency's name), then below a search root, written with
@@ -2547,6 +2559,13 @@ export
 stdlibHolds : String -> String -> <IO> Bool
 stdlibHolds stdlibRoot file =
   underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file)
+
+-- Is [file] the prelude of the stdlib at [stdlibRoot]?  A load answers by the id
+-- it mints; this is for a file read without one.
+export
+isPreludeFile : String -> String -> <IO> Bool
+isPreludeFile stdlibRoot file =
+  canonicalOrSelf file == canonicalOrSelf (joinPath stdlibRoot "core.mdk")
 
 -- `stdlibOwnership` of the one file [file], checked under the module id [mid]
 -- with no graph loaded.

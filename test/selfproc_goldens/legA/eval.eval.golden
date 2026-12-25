@@ -32,7 +32,7 @@ boolEq : Bool -> Bool -> Bool
 boolSeeds : List (String, Value e)
 boolToInt : Bool -> Int
 buildMethodReqCounts : Option DispositionTable -> List Decl -> List ((String, String), Int)
-buildModInfos : ProgramFacts -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> EnvFrame (Value e) -> ModExports (Value e) -> List SiblingPair -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e)) -> List (String, List Decl) -> List (ModInfo (Value e))
+buildModInfos : ProgramFacts -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> EnvFrame (Value e) -> CoreSurface (Value e) -> List SiblingPair -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e)) -> List (String, List Decl) -> List (ModInfo (Value e))
 buildRootModuleStateWith : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> (List (ModInfo (Value e)), List (String, Ref (Value e)))
 buildStampExterns : Unit -> List (String, Value e)
 builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
@@ -78,7 +78,7 @@ confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO>
 consVal : Value e -> Value e -> Value e
 containsInt : Int -> List Int -> Bool
 coreAliasCells : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
-coreImportExports : List (String, Ref (Value e)) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
+coreImportExports : List (String, Ref (Value e)) -> List (String, Ref (Value e)) -> List Decl -> CoreSurface (Value e)
 ctorEntry : Variant -> (String, Value e)
 ctorFieldOrderFor : String -> List String
 ctorFieldOrdersRef : Ref (Map String (List String))
@@ -286,7 +286,7 @@ methodReqCountIndexGo : List ((String, String), Int) -> Map String (Map String I
 methodReqCountRef : Ref (Map String (Map String Int))
 mkGroup : List (String, (List Pat, Expr, Loc)) -> String -> (String, List (List Pat, Expr, Loc))
 modImplEntries : ProgramFacts -> List ((String, String, String), List Int) -> ModInfo (Value e) -> List (String, (Int, Value e))
-moduleCoreExports : ModExports (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
+moduleCoreExports : CoreSurface (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
 moduleExports : ExportView -> ModExports (Value e) -> List (String, ModExports (Value e)) -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
 moduleFileOf : String -> String
 moduleGlobalFrames : List (String, Ref (Value e)) -> EnvFrame (Value e) -> List Decl -> List (EnvFrame (Value e))

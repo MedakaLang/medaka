@@ -216,6 +216,7 @@ tconFrom : TyConOrigin -> String -> Mono
 tconIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 tconTupleHead : Int -> Mono
 tconUnresolved : String -> Mono
+testExpectation : Mono
 tupleMono : List Mono -> Mono
 tupleSpineOf : Mono -> List Mono -> Mono
 tyAppSpine : Ty -> (Ty, List Ty)

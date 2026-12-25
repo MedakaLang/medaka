@@ -2563,22 +2563,6 @@ declAttrs : Decl -> List Attr
 declAttrs (DAttrib attrs d) = attrs ++ declAttrs d
 declAttrs _ = []
 
--- The prelude is the unique program declaring both the `Ordering` data type
--- and the `Foldable` interface.
-export
-programIsCore : List Decl -> Bool
-programIsCore prog = hasOrdering prog && hasFoldable prog
-
-hasOrdering : List Decl -> Bool
-hasOrdering [] = False
-hasOrdering ((DData { dataName = "Ordering" }) :: _) = True
-hasOrdering (_ :: rest) = hasOrdering rest
-
-hasFoldable : List Decl -> Bool
-hasFoldable [] = False
-hasFoldable ((DInterface { name = "Foldable", ... }) :: _) = True
-hasFoldable (_ :: rest) = hasFoldable rest
-
 -- [extra] appended to the decls of the LAST of [mods], the entry: the loader
 -- returns modules dependency-first.  The position, not a recomputed module id,
 -- because a key recomputed from the target path and roots can differ from the

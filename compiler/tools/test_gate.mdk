@@ -93,18 +93,18 @@ diagnosticGate sources results =
 -- elaborated.  An unbound name carries `check`'s import remedy
 -- (`hintResErrorPairs`).
 export
-resolveGate : String ->
+resolveGate : List String ->
   OrdMap String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   <IO> Option TestReportError
-resolveGate stdlibDir sources mods written =
+resolveGate roots sources mods written =
   diagnosticGate
     sources
     (map
       ((file, errs) => (file, map diagOfResError errs))
       (hintResErrorPairs
-        (stdlibExportsReader stdlibDir)
+        (stdlibExportsReader roots)
         (resolvedErrorsByFile (map modIdToPath mods) written)))
 
 -- What a gate's refusal prints: [err]'s diagnostics under the line that says

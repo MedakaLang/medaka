@@ -23,7 +23,7 @@ import test.{
   labelFail,
 }
 import frontend.parser.{parse}
-import frontend.desugar.{desugar}
+import frontend.desugar.{desugar, desugarPrelude}
 import ir.core_opt_unfold_test.{elaboratedWith}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
@@ -771,7 +771,7 @@ corpusRoundTrip full = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
   let runtimeDecls = desugar (parse rsrc)
-  let coreDecls = desugar (parse csrc)
+  let coreDecls = desugarPrelude (parse csrc)
   let names =
     if full then
       sortOn

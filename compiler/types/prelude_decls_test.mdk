@@ -8,7 +8,7 @@
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail, labelFail}
 import test_process.{underRoot}
 import frontend.ast.{Decl}
-import frontend.desugar.{desugar, freshBinderId}
+import frontend.desugar.{desugarPrelude, freshBinderId}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
 import string as S
@@ -36,7 +36,7 @@ sources _ = match (
 
 -- A fresh desugar of [src]: its binder ordinals are minted past the counter.
 freshTree : String -> List Decl
-freshTree src = desugar (parsePrelude src)
+freshTree src = desugarPrelude (parsePrelude src)
 
 -- Moves the process's binder counter by [n].
 advance : Int -> Unit
