@@ -1233,36 +1233,14 @@ mentionsIn : List Loc ->
 mentionsIn unknown edited pins path text old = match wordOffsets old text
   [] => Mentions { mnAll = [], mnStale = [], mnMarked = [] }
   offsets =>
-    let index = indexSource text
-    let tokens = hmNew ()
     let code = codeTokens text
-    let isUnknown (Loc _ line col _ _) =
-      any
-        ((Loc _ sl sc el ec) =>
-          sl <= line
-            && line <= el
-            && (sc == 0 && ec == 0 || sl == line && sc == col))
-        unknown
-    each
-      (t => if not (isUnknown t.tkLoc) then hmSet (startKey t.tkLoc) () tokens)
-      code
     let onlyRenamed = match edited
       Some places =>
         all
           (t => t.tkText /= old || isSome (hmGet (startKey t.tkLoc) places))
           code
       None => False
-    let found =
-      filterMap
-        (from => do
-          (sl, sc) <- offsetToSourcePosition index from
-          (el, ec) <- offsetToSourcePosition index (from + stringLength old)
-          let loc = Loc "" sl sc el ec
-          if isNone (hmGet (startKey loc) tokens) then
-            Some (from, Site path loc)
-          else
-            None)
-        offsets
+    let found = proseAmong code unknown path text old offsets
     let strings = if onlyRenamed then stringSpans text else []
     let isProse (from, _) =
       match find ((start, end, _) => start <= from && from < end) strings
@@ -1271,17 +1249,94 @@ mentionsIn unknown edited pins path text old = match wordOffsets old text
           not (contains "name = \{stringSlice start end text}" pins)
         Some _ => False
     let stale = if onlyRenamed then filter isProse found else []
-    let size = stringLength old
-    let quoted (from, _) =
-      let before = stringSlice (from - 1) from text
-      let after = stringSlice (from + size) (from + size + 1) text
-      before == "`" && after == "`" || before == "[" && after == "]"
+    let quoted (from, _) = isBetween ["`", "["] text old from
     let marked = if isCompound old then stale else filter quoted stale
     Mentions {
       mnAll = map snd found,
       mnStale = map snd stale,
       mnMarked = map snd marked,
     }
+
+-- Those of [offsets], where [old] stands as a word of [text], that are no token of its
+-- code: places in a comment or a string, and the [unknown] ones of its doctests.
+proseAmong : List Tok ->
+  List Loc ->
+  String ->
+  String ->
+  String ->
+  List Int ->
+  List (Int, Site)
+proseAmong code unknown path text old offsets =
+  let index = indexSource text
+  let tokens = hmNew ()
+  let isUnknown (Loc _ line col _ _) =
+    any
+      ((Loc _ sl sc el ec) =>
+        sl <= line
+          && line <= el
+          && (sc == 0 && ec == 0 || sl == line && sc == col))
+      unknown
+  each
+    (t => if not (isUnknown t.tkLoc) then hmSet (startKey t.tkLoc) () tokens)
+    code
+  filterMap
+    (from => do
+      (sl, sc) <- offsetToSourcePosition index from
+      (el, ec) <- offsetToSourcePosition index (from + stringLength old)
+      let loc = Loc "" sl sc el ec
+      if isNone (hmGet (startKey loc) tokens) then
+        Some (from, Site path loc)
+      else
+        None)
+    offsets
+
+-- Whether [old], at the offset [from] of [text], stands between one of [opening] and
+-- what closes it.
+isBetween : List String -> String -> String -> Int -> Bool
+isBetween opening text old from =
+  let size = stringLength old
+  let before = stringSlice (from - 1) from text
+  let after = stringSlice (from + size) (from + size + 1) text
+  elem before opening && after == (if before == "[" then "]" else before)
+
+{- | Where the comments and strings of the project hold the word [name]: text, where no
+   binder says what it names.  First the places that write it as a name: between
+   backticks, brackets or the quotes of a string, and every place when the word is
+   spelled as no word of a sentence is.  Then how many more places have it.
+
+   Telling a comment from code takes the tokens of a file, so a name whose text more
+   than `mostHolding` files have is not looked for: the last number is how many have
+   it, and 0 for a name that was. -}
+export
+wordMentions : Snapshot -> String -> (List Site, Int, Int)
+wordMentions snap name =
+  let holding = filter (s => contains name s.scText) (projectSources snap)
+  if length holding > mostHolding then
+    ([], 0, length holding)
+  else
+    let found =
+      flatMap
+        (s => match wordOffsets name s.scText
+          [] => []
+          offsets =>
+            map
+              ((from, site) =>
+                (isBetween ["`", "[", "\""] s.scText name from, site))
+              (proseAmong
+                (codeTokens s.scText)
+                (unknownInExamples snap s.scPath name)
+                s.scPath
+                s.scText
+                name
+                offsets))
+        holding
+    let named = if isCompound name then found else filter fst found
+    (map snd named, length found - length named, 0)
+
+{- | The most files whose comments and strings one call reads for a name. -}
+export
+mostHolding : Int
+mostHolding = 40
 
 -- Whether [name] is spelled as no word of a sentence is: with a capital, a digit or an
 -- underscore after its first letter.

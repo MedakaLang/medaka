@@ -272,6 +272,17 @@ are on disk at the call. What a name means is the reference index's answer
   | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
   | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
 
+- **An answer that lacks no use says so**: `No other use is in the project's code.`
+  follows the count. The code includes the expressions of doctests. A comment or a
+  string that holds the name is text and no use, and it is what a search by text would
+  add, so the answer has it too, after the uses and in the member `mentions`: the
+  places that write the name as one (`named`, `namedCount`: between backticks, brackets
+  or the quotes of a string, and every place for a name no sentence has as a word, such
+  as `joinWith`), and a count of the other places with the word (`others`). Telling a
+  comment from code takes a file's tokens, so for a name whose text more than 40 files
+  have, comments and strings are not read and the answer says how many files have it
+  (`unreadFiles`). A document with `mentions` is the object `{"locations", "mentions"}`
+  where it would have been the array of locations alone.
 - **The uses of a record field are decided by a check.** Where a file reaches two
   fields of one name, the index cannot say which a `r.name` reads. `medaka_find`
   then asks the compiler, as `medaka_rename` does: it checks the project with the
@@ -578,6 +589,7 @@ with no compiler built nothing is checked.
   largest programs. A quarter of the machine's cores run such checks at a time, over
   all of a user's sessions; `MEDAKA_EDIT_CHECK_SLOTS` sets the number.
 - **`MEDAKA_NO_EDIT_CHECK=1`** in a session's environment turns it off.
+- **Each run leaves one line** in the usage record: see "Whether agents use it" below.
 
 ### Diagnostics with no call: the language-server plugin
 
@@ -850,6 +862,34 @@ STRESS-TEST. If any tool crashes, returns a wrong or misleading answer, leaks
 a path, or is just awkward to call, file a GitHub issue with `ws:tooling`.
 This is exactly how the tools got hardened so far — a dogfood soak already
 found and fixed #298/#299/#300/#301/#331/#332. Keep the flywheel turning.
+
+### Whether agents use it
+
+`python3 scripts/agent_usage.py` prints, for the last 7 days (`--days N`; `--json`
+for the numbers alone), what three records hold:
+
+- **The calls of the server.** `scripts/medaka-mcp-wrapper.sh` has each connection
+  write the events of "Completion telemetry" below to a file of its own, under
+  `~/.local/state/medaka/usage/mcp/`: the tool, how the call ended, the time it took
+  and the size of its answer, with no argument and no answer. The report gives each
+  tool's calls, their outcomes and the median time of one. The tools the agent
+  service answers itself (`medaka_status`, `medaka_search`, `medaka_docs`,
+  `medaka_test_job`) are not in it.
+- **The checks after an edit.** `.claude/hooks/check-after-edit.py` writes one line a
+  run to `edit-check.jsonl` beside them: the checkout, the file, the seconds, and
+  whether the check was clean, reported errors, was overtaken by a later edit, ran
+  out of time, found the file changed, or found no compiler.
+- **The sessions of Claude Code**, from its transcripts under `~/.claude/projects`,
+  which need nothing recorded beforehand: by day, the sessions of this repository's
+  checkouts, how many called a tool of the server, how many the server did not
+  connect in, the calls by tool, and the `medaka check` commands run in a shell. A
+  subagent's calls are counted with its session's. This is the record that tells a
+  tool nobody calls from a server nobody reached.
+
+The records stay on the machine: the report reads them and prints. `MEDAKA_USAGE_DIR`
+names another directory for the first two, and `MEDAKA_NO_USAGE_RECORD=1` in a
+session's environment writes neither. A `MEDAKA_MCP_TRACE` that is already set is
+left as it is, so its events go where it says and not to the usage directory.
 
 ### Completion telemetry
 

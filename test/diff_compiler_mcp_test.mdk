@@ -1324,7 +1324,7 @@ test "mcp telemetry records completion and cancellation requests without payload
 wrapperDefaultCase : String -> <Exec, IO, FileRead> Expectation
 wrapperDefaultCase dir = match boundedVerbSeconds 30 "sh" [
   "-c",
-  "ln -s \"$2\" \"$1/medaka\"; ln -s \"$3/stdlib\" \"$1/stdlib\"; unset MEDAKA_MCP_LOG; MEDAKA_MCP_PREFIX=\"$1/none\" CLAUDE_PROJECT_DIR=\"$1\" \"$3/scripts/medaka-mcp-wrapper.sh\" < /dev/null; test ! -e \"$1/.medaka-mcp.log\"",
+  "ln -s \"$2\" \"$1/medaka\"; ln -s \"$3/stdlib\" \"$1/stdlib\"; unset MEDAKA_MCP_LOG; MEDAKA_USAGE_DIR=\"$1/usage\" MEDAKA_MCP_PREFIX=\"$1/none\" CLAUDE_PROJECT_DIR=\"$1\" \"$3/scripts/medaka-mcp-wrapper.sh\" < /dev/null; test ! -e \"$1/.medaka-mcp.log\"",
   "sh",
   dir,
   medakaBin (),
@@ -1339,6 +1339,48 @@ wrapperDefaultCase dir = match boundedVerbSeconds 30 "sh" [
 
 test "wrapper does not enable raw logging by default" =
   withScratchDir wrapperDefaultCase
+
+-- The wrapper has a connection record its calls, without their arguments, in a file
+-- of its own; `MEDAKA_NO_USAGE_RECORD` leaves none.  What the shell prints: the
+-- number of files recorded, then `off` if the second run made its directory, then
+-- the record.
+wrapperUsageCase : String -> <Exec, IO, FileRead> Expectation
+wrapperUsageCase dir =
+  let input = "\{dir}/input"
+  let run flags =
+    "\{flags} MEDAKA_MCP_PREFIX=\"$1/none\" CLAUDE_PROJECT_DIR=\"$1\" \"$3/scripts/medaka-mcp-wrapper.sh\" < \"$4\" > /dev/null 2>&1"
+  let recording = run "MEDAKA_USAGE_DIR=\"$1/usage\""
+  let silent = run "MEDAKA_NO_USAGE_RECORD=1 MEDAKA_USAGE_DIR=\"$1/off\""
+  match writeFile input telemetryTranscript
+    Err e => fail e
+    Ok _ => match boundedVerbSeconds 60 "sh" [
+      "-c",
+      "ln -s \"$2\" \"$1/medaka\"; ln -s \"$3/stdlib\" \"$1/stdlib\"; unset MEDAKA_MCP_TRACE MEDAKA_MCP_LOG; \{recording}; \{silent}; ls \"$1/usage/mcp\" | wc -l | tr -d ' '; test ! -e \"$1/off\" || echo off; cat \"$1\"/usage/mcp/*.jsonl",
+      "sh",
+      dir,
+      medakaBin (),
+      medakaRoot (),
+      input,
+    ]
+      Err e => fail e
+      Ok (code, out, _) => match split "\n" out
+        files :: events => expectAll [
+          expectEqual 0 code,
+          expectEqual "1" files,
+          expectFalse (elem "off" events),
+          expectEqual 3 (telemetryEventCount "finish" (join "\n" events)),
+          expectTextContainsAll
+            [
+              "\"tool\":\"medaka_check\"", "\"outcome\":\"tool_error\"",
+              "\"classification\":\"organic\"", "\"session_id\":\"20"
+            ]
+            out,
+          expectFalse (contains "main = 1" out),
+        ]
+        [] => fail "the shell printed nothing"
+
+test "wrapper has a connection record its calls, and not their arguments" =
+  withScratchDir wrapperUsageCase
 
 interruptedCase : String -> <Exec, IO, FileRead> Expectation
 interruptedCase dir =
@@ -3328,10 +3370,13 @@ gapsFirstRun dir =
     Ok [uses, exports, search, checked, checkedBroken] => expectEach [
       (
         "the uses of a name",
-        expectTextStartsWithAndContains
-          unread
-          ["4 references in 2 files"]
-          (resultText uses),
+        expectAll [
+          expectTextStartsWithAndContains
+            unread
+            ["4 references in 2 files"]
+            (resultText uses),
+          expectFalse (contains "No other use" (resultText uses)),
+        ],
       ),
       (
         "the uses of a file's exports",
@@ -3368,6 +3413,101 @@ gapsFirstRun dir =
 
 test "mcp answers say what a file that does not parse leaves out before what they found" =
   withScratchDir gapsFirstRun
+
+-- A comment or a string that holds a name is text: no use, and what a search by text
+-- would add to the uses.  The answer has those places, so it can say that it lacks none.
+mentionsRun : String -> <Exec, IO, FileRead> Expectation
+mentionsRun dir =
+  let shapes =
+    """{- | The area of a rectangle; see also `spare` and [area].
+
+   > area 2 3
+   6
+-}
+export
+area : Int -> Int -> Int
+area w h = w * h
+
+-- the area again, and `area`
+label : String
+label = "area"
+
+export
+rowCount : Int
+rowCount = 2 -- rowCount is two
+
+export
+spare : Int
+spare = 1
+"""
+  let named name = ("medaka_find", jObject [("name", JString name)])
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/shapes.mdk" shapes
+    _ <- writeOk
+      "\{dir}/main.mdk"
+      "import shapes.{area}\n\nmain = println (area 2 3)\n"
+    _ <- traverse
+      (i =>
+        writeOk
+          "\{dir}/m\{intToString i}.mdk"
+          "-- beside `spare`\nv\{intToString i} : Int\nv\{intToString i} = \{intToString i}\n")
+      [1..=40]
+    sessionAnswers dir [
+      named "area",
+      named "rowCount",
+      named "label",
+      named "spare",
+    ]
+  match staged
+    Err e => fail e
+    Ok [area, rowCount, label, spare] => expectEach [
+      (
+        "the places that write the name, and a count of the rest",
+        expectTextStartsWithAndContains
+          "5 references in 2 files, each at the line:col it starts. No other use is in the project's code."
+          [
+            "  3:5  > area 2 3",
+            "Comments and strings write the name in 3 places, where no binder says what it names:",
+            "  1:52  {- | The area of a rectangle; see also `spare` and [area].",
+            "  10:24  -- the area again, and `area`",
+            "  12:9  label = \"area\"",
+            "2 more places of comments and strings have the word, as a sentence may."
+          ]
+          (resultText area),
+      ),
+      (
+        "a name no sentence has as a word is one wherever it is written",
+        expectTextContainsAll
+          [
+            "Comments and strings write the name in 1 place",
+            "  16:16  rowCount = 2 -- rowCount is two"
+          ]
+          (resultText rowCount),
+      ),
+      (
+        "a name no comment or string holds",
+        expectAll [
+          expectTextContainsAll
+            ["2 references in 1 file", "No other use is in the project's code."]
+            (resultText label),
+          expectFalse (contains "Comments and strings" (resultText label)),
+        ],
+      ),
+      (
+        "a name whose text too many files have",
+        expectTextContainsAll
+          [
+            "2 references in 1 file",
+            "Comments and strings were not searched for the name: 41 files have its text"
+          ]
+          (resultText spare),
+      ),
+    ]
+    Ok _ => fail "expected four answers"
+
+test "mcp medaka_find lists the comments and strings that hold a name, and says when it lacks no use" =
+  withScratchDir mentionsRun
 
 -- `medaka check --changed` takes `--since` and nothing else, and `--since` is its own.
 changedFlagRow : List String -> String -> <Exec, IO, FileRead> Expectation
@@ -3506,7 +3646,7 @@ shellIn dir command = match boundedVerbSeconds 30 "sh" [
 
 usesRows : String
 usesRows =
-  """5 references in 2 files, each at the line:col it starts.
+  """5 references in 2 files, each at the line:col it starts. No other use is in the project's code.
 ./lib.mdk
   7:0  count : List Int -> Int
   8:0  count xs = length xs
@@ -3514,6 +3654,7 @@ usesRows =
   1:34  import lib.{Person(..), Town(..), count, greet}
   9:45  println (label Town { name = "Ely", size = count [1, 2] })
   10:11  println (count [3] + 1)
+4 places of comments and strings have the word, as a sentence may.
 """
 
 shadowedUsesRun : String -> <Exec, IO, FileRead> Expectation
@@ -3528,7 +3669,10 @@ shadowedUsesRun dir =
     Ok ([found], (out, _)) =>
       let text = resultText found
       expectEach [
-        ("exactly the declaration and its uses", expectEqual usesRows text),
+        (
+          "exactly the declaration and its uses, and a count of the text that has the word",
+          expectEqual usesRows text,
+        ),
         (
           "grep lists twice as many lines",
           expectEqual 10 (length (dropLastEmpty (split "\n" out))),

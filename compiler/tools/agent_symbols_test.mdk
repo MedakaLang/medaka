@@ -90,7 +90,7 @@ import tools.mcp_reply.{
 
 -- The uses a name has by the index alone, with no check to decide a field's.
 undecidedReferences : Session -> String -> Json -> <IO> Result String Json
-undecidedReferences = referencesReply (_ _ => None)
+undecidedReferences = referencesReply (_ _ => None) (_ _ => ([], 0, 0))
 
 -- ── the project ──────────────────────────────────────────────────────────────
 

@@ -852,7 +852,7 @@ echo 'x = BAD' >"$EC/one/notes.txt"
 # What it says goes to <out>, and its exit code is the function's.
 edited() {
   python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Edit", "cwd": sys.argv[2], "tool_input": {"file_path": sys.argv[1]}}))' "$1" "$EC" \
-    | MEDAKA_EDIT_CHECK_DIR="$EC/state" MEDAKA_EDIT_CHECK_SLOTS="${SLOTS:-2}" CLAUDE_PROJECT_DIR="$EC" python3 "$EDIT" >"$2" 2>&1
+    | MEDAKA_EDIT_CHECK_DIR="$EC/state" MEDAKA_USAGE_DIR="$EC/usage" MEDAKA_EDIT_CHECK_SLOTS="${SLOTS:-2}" CLAUDE_PROJECT_DIR="$EC" python3 "$EDIT" >"$2" 2>&1
 }
 # edit_check <name> <expect_exit> <expect_log> <file> [needle...]
 edit_check() {
@@ -963,6 +963,71 @@ else
   fail=$((fail + 1))
   echo "FAIL: check-after-edit: with one slot, two checks ran at a time" >&2
   sed 's/^/    | /' "$EC/log" >&2
+fi
+
+# Each run above left a line in the usage record, and the runs that checked
+# nothing but a checkout with no compiler left none.
+recorded() { grep -c "\"outcome\": \"$1\"" "$EC/usage/edit-check.jsonl" 2>/dev/null || true; }
+if [ "$(recorded clean)" -ge 3 ] && [ "$(recorded errors)" = 3 ] && [ "$(recorded no-compiler)" = 1 ] \
+  && [ "$(recorded changed)" = 1 ] && [ "$(recorded overtaken)" = 1 ] \
+  && grep -qF '"file": "src/bad.mdk"' "$EC/usage/edit-check.jsonl" \
+  && ! grep -q "notes.txt" "$EC/usage/edit-check.jsonl"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: check-after-edit: the usage record of the runs above" >&2
+  sed 's/^/    | /' "$EC/usage/edit-check.jsonl" >&2
+fi
+before=$(wc -l <"$EC/usage/edit-check.jsonl")
+MEDAKA_NO_USAGE_RECORD=1 edit_check "a run with the record turned off still checks" 0 "start $EC/one/src/good.mdk;end $EC/one/src/good.mdk;" "$EC/one/src/good.mdk"
+if [ "$(wc -l <"$EC/usage/edit-check.jsonl")" = "$before" ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: check-after-edit: MEDAKA_NO_USAGE_RECORD left a line" >&2
+fi
+
+# ---------------------------------------------------------------------------
+# scripts/agent_usage.py — the report of the three records
+# ---------------------------------------------------------------------------
+
+# A server's record with two calls and a probe's, the hook's record from above,
+# and a session's transcript: two calls of the server's tools (one a subagent's),
+# one `medaka check` in a shell, and the notice of a server that did not connect.
+# A line that is not the assistant's turn repeats a call and is not one.
+mkdir -p "$EC/usage/mcp" "$EC/transcripts/-x-proj-wt/s1/subagents" "$EC/transcripts/-other/s9"
+cat >"$EC/usage/mcp/20261225-wt-1.jsonl" <<'TRACE'
+{"schema_version":1,"session_id":"s","request_id":"1","tool":"medaka_check","classification":"organic","event":"start","outcome":null,"duration_ns":null,"response_bytes":null}
+{"schema_version":1,"session_id":"s","request_id":"1","tool":"medaka_check","classification":"organic","event":"finish","outcome":"success","duration_ns":2000000000,"response_bytes":40}
+{"schema_version":1,"session_id":"s","request_id":"2","tool":"medaka_find","classification":"organic","event":"finish","outcome":"tool_error","duration_ns":500000000,"response_bytes":40}
+{"schema_version":1,"session_id":"s","request_id":"3","tool":"medaka_find","classification":"probe","event":"finish","outcome":"success","duration_ns":1,"response_bytes":40}
+TRACE
+cat >"$EC/transcripts/-x-proj-wt/s1.jsonl" <<'LINES'
+{"type":"assistant","timestamp":"2026-12-25T01:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__medaka__medaka_check","input":{}}]}}
+{"type":"api-request-blob","timestamp":"2026-12-25T01:00:30.000Z","message":{"content":[{"type":"tool_use","name":"mcp__medaka__medaka_check","input":{}}]}}
+{"type":"assistant","timestamp":"2026-12-25T01:01:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"./medaka check a.mdk"}},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"attachment","timestamp":"2026-12-26T09:00:00.000Z","attachment":{"type":"deferred_tools_delta","text":"The following MCP servers are configured but failed to connect: medaka (CONNECTION_CLOSED)"}}
+LINES
+cat >"$EC/transcripts/-x-proj-wt/s1/subagents/agent-a.jsonl" <<'LINES'
+{"type":"assistant","timestamp":"2026-12-25T02:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__medaka__medaka_find","input":{}}]}}
+LINES
+cp "$EC/transcripts/-x-proj-wt/s1.jsonl" "$EC/transcripts/-other/s9.jsonl"
+if python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj --json >"$EC/usage.json" 2>"$EC/usage.err" \
+  && python3 -c 'import json, sys
+r = json.load(open(sys.argv[1]))
+server, days = r["server"], r["sessions"]
+assert server["connections"] == 1, server
+assert server["tools"]["medaka_check"] == {"calls": 1, "outcomes": {"success": 1}, "median_seconds": 2.0}, server
+assert server["tools"]["medaka_find"] == {"calls": 1, "outcomes": {"tool_error": 1}, "median_seconds": 0.5}, server
+edits = list(r["edits"].values())
+assert len(edits) == 1 and edits[0]["outcomes"]["errors"] == 3 and edits[0]["outcomes"]["overtaken"] == 1, edits
+assert days["2026-12-25"] == {"sessions": 1, "with_tool_calls": 1, "not_connected": 0, "tool_calls": {"medaka_check": 1, "medaka_find": 1}, "shell_checks": 1}, days
+assert days["2026-12-26"] == {"sessions": 1, "with_tool_calls": 0, "not_connected": 1, "tool_calls": {}, "shell_checks": 0}, days' "$EC/usage.json" 2>>"$EC/usage.err" \
+  && python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj | grep -q '^  2026-12-25  1 *1 *0 *medaka_check 1, medaka_find 1 *1$'; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  echo "FAIL: agent_usage: the report of a server's record, the hook's and a transcript" >&2
+  sed 's/^/    | /' "$EC/usage.err" "$EC/usage.json" >&2
 fi
 
 # ---------------------------------------------------------------------------

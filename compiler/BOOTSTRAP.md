@@ -841,13 +841,16 @@ fails the build if that fails. It sits after the three-way stage-B choice (skip-
 hit, real link), so all three paths leave a freshly derived, gitignored `stdlib/core.mdki`; a stale
 file never survives a build. It is skipped when the output is not `$ROOT/medaka`, because that binary
 resolves a different stdlib root, and when the write would change nothing: the stamp
-`.medaka/stdlib-interfaces.stamp` names the binary that wrote the files, its sources and the number of
-files, and nothing below `stdlib/` is newer than it (`iface_fresh`, `test/lib/interface_stamp.sh`). CI does not ship the file in the build-once artifact: the
+`.medaka/stdlib-interfaces.stamp` names what made the binary that wrote the files, its sources and the
+number of files, and nothing below `stdlib/` is newer than it (`iface_fresh`, `test/lib/interface_stamp.sh`).
+What made a binary is its name in the build cache less the commit and the date it carries (`iface_maker`
+in `test/build_native_medaka.sh`), so a tree linked again after a commit, on another day or after its
+cache entry was evicted keeps its files; a binary the cache has no name for is named by its bytes. CI does not ship the file in the build-once artifact: the
 `binary: artifact` arm of `.github/actions/setup-medaka/action.yml` re-runs `interface write` and
 `interface verify` after the download.
 
 Where the write is due, two things shorten it. The set of files a binary writes from given sources
-is kept in the build cache beside the binary (`iface-<digest>.tgz`, keyed by the binary's bytes and
+is kept in the build cache beside the binary (`iface-<digest>.tgz`, keyed by what made the binary and
 its sources' digest; `iface_key`, `iface_restore`, `iface_store` in `test/lib/interface_stamp.sh`),
 so a build that restores a cached binary unpacks its set instead of checking the stdlib again. And a
 one-stage build that links starts the write with the linked binary while that binary emits the

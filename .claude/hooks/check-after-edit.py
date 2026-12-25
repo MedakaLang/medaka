@@ -18,6 +18,11 @@ of sessions.
 number of checks at a time (default: a quarter of the cores), and
 `MEDAKA_EDIT_CHECK_DIR` names the directory its state is kept in (default:
 under the temporary directory).
+
+Each run leaves one line in `edit-check.jsonl` of the usage directory
+(`MEDAKA_USAGE_DIR`, default `~/.local/state/medaka/usage`): when, the
+checkout, the file, the seconds it took and how it ended. `scripts/agent_usage.py`
+reads it. `MEDAKA_NO_USAGE_RECORD=1` leaves none.
 """
 
 import fcntl
@@ -55,10 +60,12 @@ def main():
     path = os.path.abspath(os.path.join(str(event.get("cwd") or "."), path))
     if not os.path.isfile(path):
         return 0
+    began = time.time()
     root = checkout_with_compiler(
         [os.path.dirname(path), event.get("cwd"), os.environ.get("CLAUDE_PROJECT_DIR")]
     )
     if root is None:
+        record("", path, began, "no-compiler", 0)
         return 0
     state = state_dir(root)
     token = "%d %r" % (os.getpid(), time.time())
@@ -71,29 +78,78 @@ def main():
     def superseded():
         return read_lines(os.path.join(state, "latest")) != [token]
 
+    def ended(outcome, errors=0):
+        record(root, path, began, outcome, errors)
+        return 2 if outcome == "errors" else 0
+
+    def stopped():
+        return ended("overtaken" if superseded() else "out-of-time")
+
     deadline = time.time() + BUDGET
     files = [p for p in reversed(pending) if os.path.isfile(p)][:MOST_FILES]
     slot = take_slot(superseded, deadline)
     if slot is None:
-        return 0
+        return stopped()
     stamps = {p: stamp(p) for p in files}
     reports = []
     for file in files:
         found = check(root, file, superseded, deadline)
         if found is None:
-            return 0
+            return stopped()
         if found:
             reports.append(found)
     os.close(slot)
     with locked(state):
         if superseded():
-            return 0
+            return ended("overtaken")
         write_lines(os.path.join(state, "pending"), [])
+    if not reports:
+        return ended("clean")
     # A file that changed under the check was not the file checked.
-    if not reports or any(stamp(p) != stamps[p] for p in files):
-        return 0
-    sys.stderr.write(worded(root, path, files, reports))
-    return 2
+    if any(stamp(p) != stamps[p] for p in files):
+        return ended("changed")
+    text, errors = worded(root, path, files, reports)
+    sys.stderr.write(text)
+    return ended("errors", errors)
+
+
+def usage_dir():
+    if os.environ.get("MEDAKA_NO_USAGE_RECORD"):
+        return None
+    given = os.environ.get("MEDAKA_USAGE_DIR")
+    if given:
+        return given
+    state = os.environ.get("XDG_STATE_HOME")
+    if not state and os.environ.get("HOME"):
+        state = os.path.join(os.environ["HOME"], ".local", "state")
+    return os.path.join(state, "medaka", "usage") if state else None
+
+
+def record(root, path, began, outcome, errors):
+    """One line of the usage record. A record that cannot be written is not kept."""
+    directory = usage_dir()
+    if directory is None:
+        return
+    relative = os.path.relpath(path, root) if root else path
+    line = json.dumps(
+        {
+            "time": int(began),
+            "root": root,
+            "file": path if relative.startswith("..") else relative,
+            "seconds": round(time.time() - began, 2),
+            "outcome": outcome,
+            "errors": errors,
+        }
+    )
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(directory, "edit-check.jsonl"), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, (line + "\n").encode())
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 def checkout_with_compiler(starts):
@@ -221,6 +277,7 @@ def check(root, file, superseded, deadline):
 
 
 def worded(root, edited, files, reports):
+    """What the model is told, and the number of errors in it."""
     def shown(path):
         relative = os.path.relpath(path, root)
         return path if relative.startswith("..") else relative
@@ -243,7 +300,7 @@ def worded(root, edited, files, reports):
         "" if count == 1 else "s",
     )
     foot = "Checked with what the file imports. The files that depend on it were not checked: medaka_check, or `medaka check --changed`, does those."
-    return "%s\n%s\n%s\n" % (head, body, foot)
+    return "%s\n%s\n%s\n" % (head, body, foot), count
 
 
 def is_staleness(line):

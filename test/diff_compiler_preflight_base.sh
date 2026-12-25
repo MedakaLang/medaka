@@ -690,12 +690,15 @@ cd "$WORK" || exit 1
 #
 # A build that skips the write vouches for files it did not make. Every case that
 # must take the write is a state in which the files may differ from what this
-# binary would write: another binary, other sources, a file gone, added or rewritten.
+# binary would write: a binary made another way, other sources, a file gone, added
+# or rewritten. A binary is named by what made it (the maker), so one linked again
+# from the same sources, which differs in the commit and the date it carries, takes
+# no write.
 . "$ROOT/test/lib/emitter_fingerprint.sh"
 . "$ROOT/test/lib/interface_stamp.sh"
 IFACE="$WORK/iface"
 mkdir -p "$IFACE/stdlib/crypto" || exit 1
-echo binary-one >"$IFACE/medaka"
+IMAKER=maker-one
 for _m in core list crypto/sha256; do
   echo source >"$IFACE/stdlib/$_m.mdk"
   for _x in mdki mdke mdkd; do echo "$_m" >"$IFACE/stdlib/$_m.$_x"; done
@@ -704,12 +707,12 @@ done
 # time, so the files and the stamp are dated apart and every later write is newer.
 iface_settle() {
   find "$IFACE/stdlib" -exec touch -t 202001010000 {} + || return 1
-  iface_stamp "$IFACE/stamp" "$IFACE/stdlib" "$IFACE/medaka" "$1" || return 1
+  iface_stamp "$IFACE/stamp" "$IFACE/stdlib" "$IMAKER" "$1" || return 1
   touch -t 202001010001 "$IFACE/stamp"
 }
 # iface_case WANT LABEL [SOURCES]: iface_fresh answers WANT (skip or write).
 iface_case() {
-  if iface_fresh "$IFACE/stamp" "$IFACE/stdlib" "$IFACE/medaka" "${3-sources-one}"; then _got=skip; else _got=write; fi
+  if iface_fresh "$IFACE/stamp" "$IFACE/stdlib" "$IMAKER" "${3-sources-one}"; then _got=skip; else _got=write; fi
   [ "$_got" = "$1" ] || fail "interface stamp: $2: answered $_got, should be $1"
 }
 if [ "$HASH_KIND" = cksum ]; then
@@ -717,11 +720,12 @@ if [ "$HASH_KIND" = cksum ]; then
 else
   rm -f "$IFACE/stamp"; iface_case write "no stamp"
   iface_settle sources-one || fail "interface stamp: could not write the stamp"
-  iface_case skip "the files as the same binary left them"
+  iface_case skip "the files as a binary so made left them"
   iface_case write "other sources" sources-two
   iface_case write "a binary whose sources moved" ""
-  echo binary-two >"$IFACE/medaka"; iface_case write "another binary"
-  echo binary-one >"$IFACE/medaka"; iface_case skip "the first binary back"
+  IMAKER=maker-two; iface_case write "a binary made another way"
+  IMAKER=; iface_case write "a binary with no maker"
+  IMAKER=maker-one; iface_case skip "the first maker back"
   rm -f "$IFACE/stdlib/list.mdki"; iface_case write "a file deleted"
   iface_settle sources-one; iface_case skip "stamped again without it"
   echo list >"$IFACE/stdlib/list.mdki"; iface_case write "a file added"
@@ -731,49 +735,47 @@ else
   echo cfg >"$IFACE/stdlib/medaka.toml"; iface_case write "a new file that is not an interface file"
   iface_settle sources-one
   : >"$IFACE/stamp"; iface_case write "an empty stamp"
-  iface_settle sources-one
-  rm -f "$IFACE/medaka"; iface_case write "no binary" 2>/dev/null
+  rm -f "$IFACE/stamp"; IMAKER=; iface_settle sources-one
+  IMAKER=maker-one; iface_case write "no stamp is left for a binary with no maker"
 fi
 
 # ── A binary's set of interface files, kept in the build cache ─────────────────────
 #
 # A set that is restored stands for a write that did not run, so a restore must
-# leave the bytes the binary wrote, and must be refused for any other binary, other
-# sources, or an entry that is not whole.
+# leave the bytes the binary wrote, and must be refused for a binary made another
+# way, other sources, or an entry that is not whole.
 ICACHE="$WORK/iface-cache"
 # iface_sums DIR: the interface files below DIR and their contents, in one line each.
 iface_sums() {
   ( cd "$1" && find . -type f \( -name '*.mdki' -o -name '*.mdke' -o -name '*.mdkd' \) -print | LC_ALL=C sort \
       | while IFS= read -r _f; do printf '%s %s\n' "$_f" "$(hash_stream < "$_f" | cut -d' ' -f1)"; done )
 }
-echo binary-one >"$IFACE/medaka"
 for _m in core list crypto/sha256; do
-  for _x in mdki mdke mdkd; do echo "$_m as binary-one writes it" >"$IFACE/stdlib/$_m.$_x"; done
+  for _x in mdki mdke mdkd; do echo "$_m as maker-one writes it" >"$IFACE/stdlib/$_m.$_x"; done
 done
 if [ "$HASH_KIND" = cksum ]; then
-  [ -z "$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)" ] || fail "interface cache: a key under the cksum floor"
+  [ -z "$(iface_key "$ICACHE" maker-one sources-one)" ] || fail "interface cache: a key under the cksum floor"
 else
-  _k1="$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)"
-  [ -n "$_k1" ] || fail "interface cache: no key for a binary and its sources"
-  [ -z "$(iface_key "" "$IFACE/medaka" sources-one)" ] || fail "interface cache: a key with no cache"
-  [ -z "$(iface_key "$ICACHE" "$IFACE/medaka" "")" ] || fail "interface cache: a key for a binary whose sources moved"
-  [ "$(iface_key "$ICACHE" "$IFACE/medaka" sources-two)" != "$_k1" ] || fail "interface cache: other sources, the same key"
+  _k1="$(iface_key "$ICACHE" maker-one sources-one)"
+  [ -n "$_k1" ] || fail "interface cache: no key for a maker and its sources"
+  [ -z "$(iface_key "" maker-one sources-one)" ] || fail "interface cache: a key with no cache"
+  [ -z "$(iface_key "$ICACHE" maker-one "")" ] || fail "interface cache: a key for a binary whose sources moved"
+  [ -z "$(iface_key "$ICACHE" "" sources-one)" ] || fail "interface cache: a key for a binary with no maker"
+  [ "$(iface_key "$ICACHE" maker-one sources-two)" != "$_k1" ] || fail "interface cache: other sources, the same key"
   iface_restore "$ICACHE" "$_k1" "$IFACE/stdlib" && fail "interface cache: a set restored before any was kept"
   iface_restore "$ICACHE" "" "$IFACE/stdlib" && fail "interface cache: a set restored under no key"
   _wrote="$(iface_sums "$IFACE/stdlib")"
   iface_store "$ICACHE" "$_k1" "$IFACE/stdlib" 3
   [ -f "$ICACHE/$_k1.tgz" ] && [ -f "$ICACHE/$_k1.tgz.sha" ] || fail "interface cache: the set was not kept"
-  # Another binary writes other files over them; the first binary's set comes back whole.
-  echo binary-two >"$IFACE/medaka"
-  _k2="$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)"
-  [ "$_k2" != "$_k1" ] || fail "interface cache: another binary, the same key"
-  iface_restore "$ICACHE" "$_k2" "$IFACE/stdlib" && fail "interface cache: another binary took the first one's set"
+  # A binary made another way writes other files over them; the first one's set comes back whole.
+  _k2="$(iface_key "$ICACHE" maker-two sources-one)"
+  [ "$_k2" != "$_k1" ] || fail "interface cache: another maker, the same key"
+  iface_restore "$ICACHE" "$_k2" "$IFACE/stdlib" && fail "interface cache: a binary made another way took the first one's set"
   for _m in core list crypto/sha256; do
-    for _x in mdki mdke mdkd; do echo "$_m as binary-two writes it" >"$IFACE/stdlib/$_m.$_x"; done
+    for _x in mdki mdke mdkd; do echo "$_m as maker-two writes it" >"$IFACE/stdlib/$_m.$_x"; done
   done
   rm -f "$IFACE/stdlib/list.mdke"
-  echo binary-one >"$IFACE/medaka"
-  iface_restore "$ICACHE" "$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)" "$IFACE/stdlib" \
+  iface_restore "$ICACHE" "$(iface_key "$ICACHE" maker-one sources-one)" "$IFACE/stdlib" \
     || fail "interface cache: the kept set was not restored"
   [ "$(iface_sums "$IFACE/stdlib")" = "$_wrote" ] || fail "interface cache: the restored files are not the ones kept"
   [ "$(cat "$IFACE/stdlib/core.mdk")" = source ] || fail "interface cache: a restore touched a source file"
