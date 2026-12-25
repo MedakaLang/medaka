@@ -1,5 +1,5 @@
 # META
-source_lines=6104
+source_lines=6105
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -465,11 +465,12 @@ paramsForCtor c app
 
 -- head of an EApp spine.  App nodes are un-wrapped (the app level builds bare
 -- EApp), but the leaf head is ELoc-wrapped — strip it so callers can match the
--- raw `EVar`/etc. shape.  An application under an ELoc is one in parentheses: a
--- spine of its own, and the head of the one around it.
+-- raw `EVar`/etc. shape.  Only the one ELoc of the atom is stripped: what is left
+-- under a second is in parentheses, where an application is a spine of its own and
+-- a constructor name takes no argument from outside them.
 spineHead : Expr -> Expr
 spineHead (EApp f _) = spineHead f
-spineHead e = stripLoc e
+spineHead e = stripLoc1 e
 
 -- flatten an EApp spine into [head, arg1, arg2, …]
 spineList : Expr -> List Expr
@@ -6222,7 +6223,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "paramsForCtor" ((PVar "c") (PVar "app")) (EIf (EApp (EVar "isCtorName") (EVar "c")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EListLit (EVar "p")))) (EApp (EVar "exprToPat") (EVar "app"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "traverse") (EVar "exprToPat")) (EApp (EVar "spineList") (EVar "app"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "spineHead" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "spineHead" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "spineHead") (EVar "f")))
-(DFunDef false "spineHead" ((PVar "e")) (EApp (EVar "stripLoc") (EVar "e")))
+(DFunDef false "spineHead" ((PVar "e")) (EApp (EVar "stripLoc1") (EVar "e")))
 (DTypeSig false "spineList" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "spineList" ((PVar "e")) (EApp (EApp (EVar "spineOnto") (EVar "e")) (EListLit)))
 (DTypeSig false "spineOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
@@ -7947,7 +7948,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "paramsForCtor" ((PVar "c") (PVar "app")) (EIf (EApp (EVar "isCtorName") (EVar "c")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EListLit (EVar "p")))) (EApp (EVar "exprToPat") (EVar "app"))) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "traverse") (EVar "exprToPat")) (EApp (EVar "spineList") (EVar "app"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "spineHead" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "spineHead" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "spineHead") (EVar "f")))
-(DFunDef false "spineHead" ((PVar "e")) (EApp (EVar "stripLoc") (EVar "e")))
+(DFunDef false "spineHead" ((PVar "e")) (EApp (EVar "stripLoc1") (EVar "e")))
 (DTypeSig false "spineList" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "spineList" ((PVar "e")) (EApp (EApp (EVar "spineOnto") (EVar "e")) (EListLit)))
 (DTypeSig false "spineOnto" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr")))))
