@@ -151,7 +151,7 @@ patIrrefutable orc (PCon c _ ps) =
   ctorIsSingle orc c && allList (patIrrefutable orc) ps
 patIrrefutable orc (PRec c _ fs _) =
   ctorIsSingle orc c && allList (recPatFieldIrrefutable orc) fs
-patIrrefutable orc (PAs _ _ _ p) = patIrrefutable orc p
+patIrrefutable orc (PAs _ _ _ p | PLoc _ p) = patIrrefutable orc p
 patIrrefutable _ (PLit _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PAnn _ _) =
   False
 
@@ -221,7 +221,7 @@ destructureInParamFixArms _ _ _ _ _ _ _ = None
 (DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "allList") (EApp (EVar "patIrrefutable") (EVar "orc"))) (EVar "ps")))
 (DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EApp (EVar "allList") (EApp (EVar "patIrrefutable") (EVar "orc"))) (EVar "ps"))))
 (DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PRec" (PVar "c") PWild (PVar "fs") PWild)) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EApp (EVar "allList") (EApp (EVar "recPatFieldIrrefutable") (EVar "orc"))) (EVar "fs"))))
-(DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "patIrrefutable") (EVar "orc")) (EVar "p")))
+(DFunDef false "patIrrefutable" ((PVar "orc") (POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EVar "patIrrefutable") (EVar "orc")) (EVar "p")))
 (DFunDef false "patIrrefutable" (PWild (POr (PCon "PLit" PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "False"))
 (DTypeSig false "recPatFieldIrrefutable" (TyFun (TyCon "Oracle") (TyFun (TyCon "RecPatField") (TyCon "Bool"))))
 (DFunDef false "recPatFieldIrrefutable" (PWild (PCon "RecPatField" PWild PWild PWild (PCon "None"))) (EVar "True"))
@@ -268,7 +268,7 @@ destructureInParamFixArms _ _ _ _ _ _ _ = None
 (DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "allList") (EApp (EVar "patIrrefutable") (EVar "orc"))) (EVar "ps")))
 (DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EApp (EVar "allList") (EApp (EVar "patIrrefutable") (EVar "orc"))) (EVar "ps"))))
 (DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PRec" (PVar "c") PWild (PVar "fs") PWild)) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EApp (EVar "allList") (EApp (EVar "recPatFieldIrrefutable") (EVar "orc"))) (EVar "fs"))))
-(DFunDef false "patIrrefutable" ((PVar "orc") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "patIrrefutable") (EVar "orc")) (EVar "p")))
+(DFunDef false "patIrrefutable" ((PVar "orc") (POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EVar "patIrrefutable") (EVar "orc")) (EVar "p")))
 (DFunDef false "patIrrefutable" (PWild (POr (PCon "PLit" PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "False"))
 (DTypeSig false "recPatFieldIrrefutable" (TyFun (TyCon "Oracle") (TyFun (TyCon "RecPatField") (TyCon "Bool"))))
 (DFunDef false "recPatFieldIrrefutable" (PWild (PCon "RecPatField" PWild PWild PWild (PCon "None"))) (EVar "True"))

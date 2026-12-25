@@ -27,18 +27,46 @@ import ir.core_walk.{
   foldExpr,
   freeNames,
   guardBinders,
-  mapChildren,
-  nodeCount,
+  foldKids,
+  isLambda,
+  mapBodies,
   patBinders,
+  readName,
   rewriteExprScoped,
   rewriteProgram,
-  rewriteProgramScoped,
+  stmtExpr,
+}
+import ir.core_opt_held.{
+  Held(..),
+  Store,
+  assigns,
+  assignsTo,
+  decidedIn,
+  decidesOn,
+  freeIn,
+  heldAt,
+  holdAll,
+  mentions,
+  newStore,
+  noStore,
+  opened,
+  readCount,
+  readsKeyOf,
+  readsName,
+  rewriteInto,
+  sizeOf,
+  touches,
+  walkHeld,
+  withHeld,
 }
 import list.{findMap, get, group, indexed, mapWithIndex, sort, zipWith}
+import map.{entries, union}
 import support.ordmap.{
   OrdMap,
   omEmpty,
+  omDelete,
   omFromNames,
+  omFromPairs,
   omHasKey,
   omInsert,
   omKeys,
@@ -75,11 +103,12 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 --   occurs once and not inside a lambda: it is a value, so building it later
 --   changes nothing, and it is still built at most once;
 -- - (R7) a `match` on an `if`, a `match` or a block whose every result is such a
---   constructor is pushed into those results, each becoming the arm it selects,
---   when no selected arm reads a name bound on the way to its result and every
---   arm selected more than once is small enough to copy (GHC's case-of-case
---   with dupable alternatives; a larger arm would need a join point).  A `let` of such an `if` that the `match` then reads is
---   not rewritten: only the `if` written as the scrutinee is;
+--   constructor, or a top-level value R8 reads through, is pushed into those
+--   results, each becoming the arm it selects, when no selected arm reads a name
+--   bound on the way to its result and every arm selected more than once is
+--   small enough to copy (GHC's case-of-case with dupable alternatives; a larger
+--   arm would need a join point).  A `let` of such an `if` that the `match` then
+--   reads is not rewritten: only the `if` written as the scrutinee is;
 -- - (R8) a `match` on a name that a non-recursive `let`, or a top-level value,
 --   binds to a saturated constructor application becomes the arm its decision
 --   tree selects, with the fields read through the binding, as GHC's
@@ -136,11 +165,13 @@ copyBudget = 48
 -- constructor's declared arity; [values] holds the top-level values R8 reads
 -- through (`valueTable`).  A top-level name is read through only where no
 -- enclosing binder rebinds it, so a walk over a fragment takes the fragment's
--- enclosing scope (`simplifyExpr`), or takes no values.
+-- enclosing scope (`simplifyExpr`), or takes no values.  [store] has the held
+-- terms of the expression at hand (`core_opt_held`).
 public export data SimplifyFacts = SimplifyFacts {
   binders : Option BinderTypeTable,
   ctors : ConstructorFacts,
   values : OrdMap Bound,
+  store : Store,
 }
 
 -- A value R8 reads through its binding: its constructor and each field.
@@ -163,7 +194,12 @@ simplifyProgram table prog =
   let facts = programFacts table prog
   rewriteProgram
     (sameScrutinee facts.ctors)
-    (settle (fires => rewriteProgramScoped (step facts fires)) maxRounds prog)
+    (mapBodies (simplifyBody facts) prog)
+
+-- A whole body simplified, a large one with its parts held.
+simplifyBody : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
+simplifyBody facts scope body = withHeld facts.store body (_ =>
+  simplifyExpr facts scope (holdAll facts.store body))
 
 -- The facts the rules read about [prog]: its constructors and its top-level
 -- values.
@@ -171,7 +207,7 @@ export
 programFacts : Option BinderTypeTable -> CProgram -> SimplifyFacts
 programFacts table prog =
   let ctors = planConstructors prog
-  SimplifyFacts table ctors (valueTable ctors prog)
+  SimplifyFacts table ctors (valueTable ctors prog) (newStore ctors)
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
 -- [scope] holds the binders that enclose [e]: a top-level value is read through
@@ -243,7 +279,8 @@ copiedRow ctors b = match valueRow ctors b
 valueRow : ConstructorFacts -> CBind -> Option (String, Bound)
 valueRow ctors (CBind name [CClause [] body] _ _) =
   map
-    ((ctor, args) => (name, Bound ctor (map (fieldRead False) args)))
+    ((ctor, args) =>
+      (name, Bound ctor (map (fieldRead (noStore ()) False) args)))
     (knownCtor ctors (unStatic body))
 valueRow _ _ = None
 
@@ -328,15 +365,15 @@ unStatic e = e
 
 -- How a field may be read; [moved] says the binding is dropped once it is read,
 -- so a lambda moves rather than being copied.
-fieldRead : Bool -> CExpr -> FieldRead
-fieldRead _ (a@(CVar _ _)) = ReadAtom a
-fieldRead _ (a@(CLit l)) = if sharedLit l then ReadAtom a else ReadNone
-fieldRead moved (lam@(CLam _ _)) =
-  ReadLam lam (moved || nodeCount lam <= copyBudget)
-fieldRead _ _ = ReadNone
+fieldRead : Store -> Bool -> CExpr -> FieldRead
+fieldRead _ _ (a@(CVar _ _)) = ReadAtom a
+fieldRead _ _ (a@(CLit l)) = if sharedLit l then ReadAtom a else ReadNone
+fieldRead st moved (lam@(CLam _ _)) =
+  ReadLam lam (moved || sizeOf st lam <= copyBudget)
+fieldRead _ _ _ = ReadNone
 
 -- [x] rewritten by [rewrite] until a round fires no rule, or [rounds] run out.
-settle : (Ref Int -> a -> a) -> Int -> a -> a
+settle : (Ref Int -> CExpr -> CExpr) -> Int -> CExpr -> CExpr
 settle rewrite rounds x =
   if rounds <= 0 then
     x
@@ -353,9 +390,10 @@ fired fires x =
 
 -- One rule at the root of [e]; [scope] holds the binders enclosing it.
 step : SimplifyFacts -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
-step _ fires scope (CIf cond yes no)
+step facts fires scope (e@(CVar _ (ALocal _ _))) = stepHeld facts fires scope e
+step facts fires scope (CIf cond yes no)
   | (Some taken) <- knownBool scope cond =
-    fired fires (if taken then yes else no)
+    fired fires (opened facts.store (if taken then yes else no))
 step _ fires _ (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
@@ -363,33 +401,39 @@ step _ fires _ (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
 -- A rule below can leave an application where a head stood.
 step _ fires _ (CApp (CApp f inner _) args (CallSite _ tail loc)) =
   fired fires (CApp f (inner ++ args) (CallSite CallDynamic tail loc))
-step _ fires _ (e@(CApp (CLam pats body) args _)) =
-  optionOr e (map (out => fired fires out) (boundBlock pats args body))
-step _ fires _ (CLet False (PVar y _ _) rhs (CDecision (CVar x _) arms tree))
-  | x == y && not (armsRead x arms) = fired fires (CDecision rhs arms tree)
+step facts fires _ (e@(CApp (CLam pats body) args _)) =
+  optionOr
+    e
+    (map (out => fired fires out) (boundBlock facts.store pats args body))
+step facts fires _ (CLet False (PVar y _ _) rhs (CDecision (CVar x _) arms tree))
+  | x == y && not (armsRead facts.store x arms) =
+    fired fires (CDecision rhs arms tree)
 step facts fires _ (e@(CLet False (pat@(PVar y _ bid)) rhs body)) =
   match atomFor facts.binders bid rhs
     Some atom =>
-      optionOr e (map (out => fired fires out) (substitute y atom body))
-    None => match bindingRule facts.ctors y rhs body
+      optionOr
+        e
+        (map (out => fired fires out) (substitute facts.store y atom body))
+    None => match bindingRule facts y rhs body
       Some (Rebound True body2) => fired fires (CLet False pat rhs body2)
       Some (Rebound False body2) => fired fires body2
       None => e
-step _ fires _ (e@(CLet False (PTuple pats) rhs body)) =
+step facts fires _ (e@(CLet False (PTuple pats) rhs body)) =
   optionOr
     e
     (map
       (stmts => fired fires (CBlock (stmts ++ [CSExpr body])))
-      (splitTuple pats rhs body))
+      (splitTuple facts.store pats rhs body))
 step facts fires _ (CBlock stmts) =
   CBlock
     (scrutineeLet
+      facts.store
       fires
-      (bindStmts facts.ctors fires (stepStmts facts.binders fires stmts)))
+      (bindStmts facts fires (stepStmts facts fires stmts)))
 step facts fires scope (e@(CDecision scrut arms tree)) =
   match knownDecision facts scrut arms tree
     Some known => fired fires known
-    None => match caseOfCase facts arms tree scrut
+    None => match caseOfCase facts scope arms tree scrut
       Some out => fired fires out
       None =>
         optionOr
@@ -398,6 +442,12 @@ step facts fires scope (e@(CDecision scrut arms tree)) =
             (out => fired fires out)
             (topLevelDecision facts scope scrut arms tree))
 step _ _ _ e = e
+
+-- `step` at every node of the held term [e] stands for.
+stepHeld : SimplifyFacts -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
+stepHeld facts fires scope e =
+  let round own = rewriteExprScoped (step facts own) scope
+  walkHeld facts.store (h => h.heStepped) round fires e
 
 -- The Bool a condition is known to be: a literal, the lowered constructor
 -- `True`/`False`, or the prelude's `otherwise` where no binder in [scope]
@@ -499,7 +549,7 @@ knownArm facts scrut arms tree = do
   (ctor, args) <- knownCtor facts.ctors scrut
   i <- selectedLeaf ctor tree
   arm <- get i arms
-  out <- fieldsBlock ctor args arm
+  out <- fieldsBlock facts.store ctor args arm
   Some (i, out)
 
 -- The constructor of a scrutinee and its arguments, when it is applied to exactly
@@ -542,19 +592,19 @@ branchFor ctor (CTBranch (HCon c _) t) = if c == ctor then Some t else None
 branchFor _ _ = None
 
 -- The block that binds the fields of [arm] to [args] in order and ends in its body.
-fieldsBlock : String -> List CExpr -> CArm -> Option CExpr
-fieldsBlock ctor args (CArm (PCon c _ pats) [] body)
-  | c == ctor = boundBlock pats args body
-fieldsBlock _ _ _ = None
+fieldsBlock : Store -> String -> List CExpr -> CArm -> Option CExpr
+fieldsBlock st ctor args (CArm (PCon c _ pats) [] body)
+  | c == ctor = boundBlock st pats args body
+fieldsBlock _ _ _ _ = None
 
 -- The block that binds each of [pats], a variable or a wildcard, to its
 -- argument in order and ends in [body].  `None` when the counts differ or an
 -- argument reads the name an earlier pattern binds.
-boundBlock : List Pat -> List CExpr -> CExpr -> Option CExpr
-boundBlock pats args body =
+boundBlock : Store -> List Pat -> List CExpr -> CExpr -> Option CExpr
+boundBlock st pats args body =
   if length pats == length args
     && all simpleComponent pats
-    && laterFree pats args then
+    && laterFree st pats args then
     Some (CBlock (zipWith (CSLet False) pats args ++ [CSExpr body]))
   else
     None
@@ -567,28 +617,64 @@ data Rebound = Rebound { keepsLet : Bool, continuation : CExpr }
 
 -- R6 and R8 at a non-recursive `let` of [x] to [rhs] before [body].  `None`
 -- when nothing changes.
-bindingRule : ConstructorFacts -> String -> CExpr -> CExpr -> Option Rebound
-bindingRule _ x (rhs@(CLam _ _)) body = map (Rebound
-  False) (match applyOnce x rhs omEmpty body
-  None => placeOnce x rhs body
-  applied => applied)
-bindingRule ctors x rhs body = do
-  (ctor, args) <- knownCtor ctors rhs
-  let moved = isValue ctors rhs && readCount x body == 1
-  body2 <- throughBinding x (Bound ctor (map (fieldRead moved) args)) body
-  Some (Rebound (not (isValue ctors rhs) || mentions [x] body2) body2)
+bindingRule : SimplifyFacts -> String -> CExpr -> CExpr -> Option Rebound
+bindingRule facts x (rhs@(CLam _ _)) body =
+  if readCount facts.store x body /= 1 then
+    None
+  else
+    let taken = match applyOnce facts.store x rhs omEmpty body
+      None => placeIfOnce facts.store x rhs body
+      applied => applied
+    map (Rebound False) taken
+bindingRule facts x rhs body = do
+  let st = facts.store
+  (ctor, args) <- knownCtor facts.ctors rhs
+  -- Only the reading of a lambda field asks whether the binding is dropped.
+  let value = isValue facts.ctors rhs
+  let moved = any isLambda args && value && readCount st x body == 1
+  body2 <- throughBinding st x (Bound ctor (map (fieldRead st moved) args)) body
+  Some (Rebound (not value || mentions st [x] body2) body2)
 
 -- The block rules of `bindingRule`, each `let` before the statements after it.
-bindStmts : ConstructorFacts -> Ref Int -> List CStmt -> List CStmt
-bindStmts ctors fires stmts = go stmts
+-- `placeLambdas` gives a block of many lambda `let`s the same rules in one walk.
+bindStmts : SimplifyFacts -> Ref Int -> List CStmt -> List CStmt
+bindStmts facts fires stmts = match placeLambdas facts stmts
+  Some (placed, count) =>
+    fires := !fires + count
+    placed
+  None => match filterMap (ctorLet facts.ctors) stmts
+    _ :: _ :: _ :: _ :: _ =>
+      go
+        (Some (decidedIn facts.store (CBlock stmts)))
+        (openLast facts.store stmts)
+    _ => go None stmts
   where
-    go ((s@(CSLet False (PVar x _ _) rhs)) :: rest@(_ :: _)) =
-      match bindingRule ctors x rhs (CBlock rest)
-        Some (Rebound True (CBlock rest2)) => fired fires (s :: go rest2)
-        Some (Rebound False (CBlock rest2)) => fired fires (go rest2)
-        _ => s :: go rest
-    go (s :: rest) = s :: go rest
-    go [] = []
+    -- [decided] has the variables a decision in these statements is on, once a
+    -- `let` of a constructor asked.  A rule that fires moves decisions and adds
+    -- none on another variable, so the set stays an upper bound.
+    go decided ((s@(CSLet False (PVar x _ _) rhs)) :: rest@(_ :: _))
+      | isSome (knownCtor facts.ctors rhs) =
+        let names = match decided
+          Some known => known
+          None => decidedIn facts.store (CBlock (s :: rest))
+        if omHasKey x names then
+          bindOne (Some names) s x rhs rest
+        else
+          s :: go (Some names) rest
+      | isLambda rhs = bindOne decided s x rhs rest
+    go decided (s :: rest) = s :: go decided rest
+    go _ [] = []
+    bindOne decided s x rhs rest = match bindingRule facts x rhs (CBlock rest)
+      Some (Rebound True (CBlock rest2)) => fired fires (s :: go decided rest2)
+      Some (Rebound False (CBlock rest2)) => fired fires (go decided rest2)
+      _ => s :: go decided rest
+
+-- [stmts] with the last one open: each constructor `let` above it may rewrite it,
+-- and a held term is summed up again after every rewrite.
+openLast : Store -> List CStmt -> List CStmt
+openLast st stmts = match reverseL stmts
+  (CSExpr last) :: revLead => reverseL (CSExpr (opened st last) :: revLead)
+  _ => stmts
 
 -- An expression whose evaluation has no effect and does no work but allocate.
 isValue : ConstructorFacts -> CExpr -> Bool
@@ -603,42 +689,51 @@ isValue ctors e = match knownCtor ctors e
 -- [body] with each decision on [x], where no binder in [body] rebinds it, read
 -- through [bound].  `None` when none is, or [body] assigns [x] or a name a
 -- field reads.
-throughBinding : String -> Bound -> CExpr -> Option CExpr
-throughBinding x bound body =
-  if assignsAny (x :: boundNames bound) body then
+throughBinding : Store -> String -> Bound -> CExpr -> Option CExpr
+throughBinding st x bound body =
+  if not (decidesOn st x body)
+    || assignsAny (x :: boundNames st bound) body then
     None
   else
-    rewriteOnce (readThrough x bound) body
+    rewriteOnce st x (readThrough st x bound) body
 
--- [body] rewritten by the scoped rule [f], which sets its flag when it fires.
--- `None` when it never did.
-rewriteOnce : (Ref Bool -> OrdMap Unit -> CExpr -> CExpr) ->
+-- [body] rewritten by the scoped rule [f] at reads of [x], which sets its flag
+-- when it fires.  `None` when it never did.
+rewriteOnce : Store ->
+  String ->
+  (Ref Bool -> OrdMap Unit -> CExpr -> CExpr) ->
   CExpr ->
   Option CExpr
-rewriteOnce f body =
+rewriteOnce st x f body =
   let done = Ref False
-  let out = rewriteExprScoped (f done) omEmpty body
+  let out = rewriteInto st (readsName x) (f done) omEmpty body
   if !done then Some out else None
 
-readThrough : String -> Bound -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
-readThrough x bound done scope (e@(CDecision (CVar y _) arms tree))
+readThrough : Store ->
+  String ->
+  Bound ->
+  Ref Bool ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+readThrough st x bound done scope (e@(CDecision (CVar y _) arms tree))
   | y == x
     && not
       (omHasKey
         x
-        scope) = match selectThrough bound (omInsert x () scope) arms tree
+        scope) = match selectThrough st bound (omInsert x () scope) arms tree
     Some out => block done out
     None => e
-readThrough _ _ _ _ e = e
+readThrough _ _ _ _ _ e = e
 
 -- The names a bound value's fields read.
-boundNames : Bound -> List String
-boundNames (Bound _ reads) = flatMap readNames reads
+boundNames : Store -> Bound -> List String
+boundNames st (Bound _ reads) = flatMap (readNames st) reads
 
-readNames : FieldRead -> List String
-readNames (ReadAtom a) = atomNames a
-readNames (ReadLam lam _) = freeNames [] lam
-readNames ReadNone = []
+readNames : Store -> FieldRead -> List String
+readNames _ (ReadAtom a) = atomNames a
+readNames st (ReadLam lam _) = freeIn st lam
+readNames _ ReadNone = []
 
 -- R8 at a decision on a top-level value no binder in [scope] rebinds.
 topLevelDecision : SimplifyFacts ->
@@ -650,83 +745,116 @@ topLevelDecision : SimplifyFacts ->
 topLevelDecision facts scope (CVar x _) arms tree
   | not (omHasKey x scope) = do
     bound <- omLookup x facts.values
-    selectThrough bound scope arms tree
+    selectThrough facts.store bound scope arms tree
 topLevelDecision _ _ _ _ _ = None
+
+-- The index of the arm a decision on a top-level value selects, with its block.
+valueArm : SimplifyFacts ->
+  OrdMap Unit ->
+  CExpr ->
+  List CArm ->
+  CTree ->
+  Option (Int, CExpr)
+valueArm facts scope (CVar x _) arms tree
+  | not (omHasKey x scope) = do
+    bound <- omLookup x facts.values
+    out <- selectThrough facts.store bound scope arms tree
+    i <- selectedLeaf (boundCtor bound) tree
+    Some (i, out)
+valueArm _ _ _ _ _ = None
+
+boundCtor : Bound -> String
+boundCtor (Bound ctor _) = ctor
 
 -- The arm a decision on [bound] selects, as a block that binds each atom field
 -- by a `let` and reduces the arm's application of each lambda field.  [outer]
 -- holds the names that a binder between the value's binding and the decision
 -- gives another meaning; a field reading one of them is captured.
-selectThrough : Bound -> OrdMap Unit -> List CArm -> CTree -> Option CExpr
-selectThrough (Bound ctor reads) outer arms tree = do
+selectThrough : Store ->
+  Bound ->
+  OrdMap Unit ->
+  List CArm ->
+  CTree ->
+  Option CExpr
+selectThrough st (Bound ctor reads) outer arms tree = do
   i <- selectedLeaf ctor tree
   arm <- get i arms
-  readArm ctor reads outer arm
+  readArm st ctor reads outer arm
 
-readArm : String -> List FieldRead -> OrdMap Unit -> CArm -> Option CExpr
-readArm ctor reads outer (CArm (PCon c _ pats) [] body)
+readArm : Store ->
+  String ->
+  List FieldRead ->
+  OrdMap Unit ->
+  CArm ->
+  Option CExpr
+readArm st ctor reads outer (CArm (PCon c _ pats) [] body)
   | c == ctor && length pats == length reads && all simpleComponent pats = do
-    (lets, body2) <- readFields (bindPats pats outer) pats reads body
+    (lets, body2) <- readFields st (bindPats pats outer) pats reads body
     Some (CBlock (lets ++ [CSExpr body2]))
-readArm _ _ _ _ = None
+readArm _ _ _ _ _ = None
 
 -- The `let`s that bind the atom fields in order, and [body] with each lambda
 -- field reduced; [inner] adds the arm's own binders to the captured names.
-readFields : OrdMap Unit ->
+readFields : Store ->
+  OrdMap Unit ->
   List Pat ->
   List FieldRead ->
   CExpr ->
   Option (List CStmt, CExpr)
-readFields inner pats0 reads0 body = go pats0 reads0
+readFields st inner pats0 reads0 body = go pats0 reads0
   where
     go (pat :: pats) (read :: reads) = do
       (lets, body2) <- go pats reads
-      readField inner pat read lets body2
+      readField st inner pat read lets body2
     go _ _ = Some ([], body)
 
-readField : OrdMap Unit ->
+readField : Store ->
+  OrdMap Unit ->
   Pat ->
   FieldRead ->
   List CStmt ->
   CExpr ->
   Option (List CStmt, CExpr)
-readField _ PWild _ lets body = Some (lets, body)
-readField inner (pat@(PVar _ _ _)) (ReadAtom a) lets body =
+readField _ _ PWild _ lets body = Some (lets, body)
+readField _ inner (pat@(PVar _ _ _)) (ReadAtom a) lets body =
   if capturedIn inner a then None else Some (CSLet False pat a :: lets, body)
-readField _ (PVar p _ _) _ lets body
-  | not (mentions [p] body) = Some (lets, body)
-readField inner (PVar p _ _) (ReadLam lam True) lets body =
-  map (body2 => (lets, body2)) (applyOnce p lam inner body)
-readField _ _ _ _ _ = None
+readField st _ (PVar p _ _) _ lets body
+  | not (mentions st [p] body) = Some (lets, body)
+readField st inner (PVar p _ _) (ReadLam lam True) lets body =
+  map (body2 => (lets, body2)) (applyOnce st p lam inner body)
+readField _ _ _ _ _ _ = None
 
 -- [body] with its one read of [x], the head of an application R6 reduces,
 -- replaced by that reduction of [lam].  `None` when [x] is read anywhere else or
 -- assigned, the body assigns a name [lam] reads, or a binder at the read or a
 -- name in [outer] gives such a name another meaning.
-applyOnce : String -> CExpr -> OrdMap Unit -> CExpr -> Option CExpr
-applyOnce x (lam@(CLam pats lamBody)) outer body =
-  let free = freeNames [] lam
-  if readCount x body /= 1
-    || any (n => omHasKey n outer) free
-    || assignsAny free body then
-    None
-  else
-    rewriteOnce (applyAt x pats lamBody free) body
-applyOnce _ _ _ _ = None
+applyOnce : Store -> String -> CExpr -> OrdMap Unit -> CExpr -> Option CExpr
+applyOnce st x (lam@(CLam pats lamBody)) outer body
+  | readCount st x body == 1 =
+    let free = freeIn st lam
+    if any (n => omHasKey n outer) free || assignsAny free body then
+      None
+    else
+      rewriteOnce st x (applyAt st x pats lamBody free) body
+applyOnce _ _ _ _ _ = None
 
 -- [body] with its one read of [x], outside every lambda and local function,
 -- replaced by [lam].  `None` when [x] is read or assigned anywhere else, the
 -- body assigns a name [lam] reads, or a binder at the read gives [x] or such a
 -- name another meaning.
+export
 placeOnce : String -> CExpr -> CExpr -> Option CExpr
-placeOnce x lam body =
-  let free = freeNames [] lam
-  if readCount x body /= 1
-    || outsideReads x body /= 1
-    || assignsAny free body then
-    None
-  else
-    rewriteOnce (placeAt x lam free) body
+placeOnce = placeIfOnce (noStore ())
+
+placeIfOnce : Store -> String -> CExpr -> CExpr -> Option CExpr
+placeIfOnce st x lam body
+  | readCount st x body == 1 && outsideReads st x body == 1 =
+    let free = freeIn st lam
+    if assignsAny free body then
+      None
+    else
+      rewriteOnce st x (placeAt x lam free) body
+  | otherwise = None
 
 placeAt : String ->
   CExpr ->
@@ -742,20 +870,17 @@ placeAt _ _ _ _ _ e = e
 
 -- How many nodes of [e] outside every lambda and local function read or assign
 -- [x].
-outsideReads : String -> CExpr -> Int
-outsideReads _ (CLam _ _) = 0
-outsideReads x (CLetGroup _ body) = outsideReads x body
-outsideReads x e =
-  let n = Ref (if touches [x] e then 1 else 0)
-  let _ = mapChildren (countInto n x) e
-  !n
+outsideReads : Store -> String -> CExpr -> Int
+outsideReads st x e0 = go e0
+  where
+    go (CLam _ _) = 0
+    go (CLetGroup _ body) = go body
+    go e = match heldAt st e
+      Some h => if readsName x h then go h.heBody else 0
+      None => foldKids (n kid => n + go kid) (if touches [x] e then 1 else 0) e
 
-countInto : Ref Int -> String -> CExpr -> CExpr
-countInto n x child =
-  n := !n + outsideReads x child
-  child
-
-applyAt : String ->
+applyAt : Store ->
+  String ->
   List Pat ->
   CExpr ->
   List String ->
@@ -763,14 +888,10 @@ applyAt : String ->
   OrdMap Unit ->
   CExpr ->
   CExpr
-applyAt x pats lamBody free done scope (e@(CApp (CVar f _) args _))
+applyAt st x pats lamBody free done scope (e@(CApp (CVar f _) args _))
   | f == x && not (omHasKey x scope) && not (any (n => omHasKey n scope) free) =
-    optionOr e (map (out => block done out) (boundBlock pats args lamBody))
-applyAt _ _ _ _ _ _ e = e
-
--- How many nodes of [e] read or assign [x], shadowed or not.
-readCount : String -> CExpr -> Int
-readCount x e = foldExpr (n node => if touches [x] node then n + 1 else n) 0 e
+    optionOr e (map (out => block done out) (boundBlock st pats args lamBody))
+applyAt _ _ _ _ _ _ _ e = e
 
 -- [e] assigns one of [names] somewhere.
 assignsAny : List String -> CExpr -> Bool
@@ -779,6 +900,270 @@ assignsAny names e = foldExpr (acc node => acc || assignsIn names node) False e
 assignsIn : List String -> CExpr -> Bool
 assignsIn names (CBlock stmts) = any (assignsTo names) stmts
 assignsIn _ _ = False
+
+-- ── the lambdas of a block, placed in one walk ────────────────────────────
+
+-- The fewest `let`s of a lambda for which `placeLambdas` walks a block.  Below
+-- it a walk per `let` costs less than the walk that finds every read.
+batchLeast : Int
+batchLeast = 4
+
+-- The one read of a lambda's `let`: whether an application is headed by it, and
+-- whether a lambda or local function lies between.
+data ReadPlace = ReadPlace { rpHead : Bool, rpUnder : Bool }
+
+-- The reads of the lambda `let`s of a block, found in one walk.
+-- - [rsLets]: the statement each `let` stands at;
+-- - [rsCount], [rsPlace]: how often each name is read, and where it was last;
+-- - [rsReaders]: the statements that read one;
+-- - [rsCells]: the names a `let` of a known constructor binds;
+-- - [rsOther]: a shape the one walk does not follow, so the `let`s are taken in
+--   turn: an assignment, a decision on one of [rsCells], a name read at or
+--   before its own `let`, a `let` whose right-hand side is one of the names.
+data Reads = Reads {
+  rsLets : OrdMap Int,
+  rsCount : Ref (OrdMap Int),
+  rsPlace : Ref (OrdMap ReadPlace),
+  rsReaders : Ref (OrdMap Unit),
+  rsCells : OrdMap Unit,
+  rsOther : Ref Bool,
+}
+
+-- A lambda whose `let`, at statement [plAt], is dropped once its read takes it;
+-- [plFree] holds the names it reads and does not bind.
+data Placing = Placing {
+  plAt : Int,
+  plLam : CExpr,
+  plFree : OrdMap Unit,
+  plPlace : ReadPlace,
+  plDone : Ref Bool,
+}
+
+-- What the rewriting walk carries: the lambdas passed, the statement that last
+-- bound each name, the lambdas the current statement took, and whether a read
+-- met a case only the one-at-a-time rule decides.
+data Placer = Placer {
+  prLams : Ref (OrdMap Placing),
+  prBound : Ref (OrdMap Int),
+  prTaken : Ref (List (String, Placing)),
+  prNames : OrdMap Int,
+  prCount : Ref Int,
+  prStuck : Ref Bool,
+  prStore : Store,
+}
+
+-- [stmts] with every `let` of a lambda that `bindingRule` drops placed at its
+-- one read, as taking the `let`s in order does, and how many there were.  The
+-- `let`s are independent: a lambda placed in a later statement adds reads of
+-- names bound before its own `let` only, and reduction drops no read, so the
+-- counts of one walk hold throughout.  A constructor's `let` that a decision
+-- reads can drop an arm and its reads, so a block with one is left to the rules
+-- in turn, as is one [rsOther] describes.
+placeLambdas : SimplifyFacts -> List CStmt -> Option (List CStmt, Int)
+placeLambdas facts stmts = do
+  let numbered = indexed stmts
+  let lets = filterMap lambdaLet numbered
+  if length lets < batchLeast then None else Some ()
+  let cells = omFromNames (filterMap (ctorLet facts.ctors) stmts) omEmpty
+  let reads = readsOf facts.store (omFromPairs lets omEmpty) cells numbered
+  if omSize reads.rsLets < length lets || !reads.rsOther then
+    None
+  else
+    let once = onceRead reads
+    if omSize once == 0 then
+      Some (stmts, 0)
+    else
+      let pr = Placer {
+        prLams = Ref omEmpty,
+        prBound = Ref omEmpty,
+        prTaken = Ref [],
+        prNames = reads.rsLets,
+        prCount = Ref 0,
+        prStuck = Ref False,
+        prStore = facts.store,
+      }
+      let out = map (placeStmt pr once !reads.rsReaders) numbered
+      if !pr.prStuck then
+        None
+      else
+        Some (filterMap (keptStmt !pr.prLams) out, !pr.prCount)
+
+lambdaLet : (Int, CStmt) -> Option (String, Int)
+lambdaLet (i, CSLet False (PVar x _ _) (CLam _ _)) = Some (x, i)
+lambdaLet _ = None
+
+ctorLet : ConstructorFacts -> CStmt -> Option String
+ctorLet ctors (CSLet False (PVar x _ _) rhs) =
+  map (_ => x) (knownCtor ctors rhs)
+ctorLet _ _ = None
+
+-- The reads of the `let`s [lets] in a block's statements.
+readsOf : Store -> OrdMap Int -> OrdMap Unit -> List (Int, CStmt) -> Reads
+readsOf st lets cells stmts =
+  let rs = Reads {
+    rsLets = lets,
+    rsCount = Ref omEmpty,
+    rsPlace = Ref omEmpty,
+    rsReaders = Ref omEmpty,
+    rsCells = cells,
+    rsOther = Ref False,
+  }
+  each (scanStmt st rs) stmts
+  rs
+
+scanStmt : Store -> Reads -> (Int, CStmt) -> Unit
+scanStmt st rs (j, stmt) =
+  if startsOther rs stmt then
+    rs.rsOther := True
+  else
+    scanReads st rs j False (stmtExpr stmt)
+
+startsOther : Reads -> CStmt -> Bool
+startsOther _ (CSAssign _ _) = True
+startsOther rs (CSLet _ _ (CVar x _)) = omHasKey x rs.rsLets
+startsOther _ _ = False
+
+-- [under] says a lambda or local function lies between statement [j] and the
+-- node.
+scanReads : Store -> Reads -> Int -> Bool -> CExpr -> Unit
+scanReads st rs j under0 e0 = go under0 e0
+  where
+    go under (CApp (CVar x _) args _) =
+      noteRead rs j x (ReadPlace True under)
+      each (go under) args
+    go _ (CLam _ body) = go True body
+    go under (CLetGroup binds body) =
+      each ((CBind _ clauses _ _) => each goClause clauses) binds
+      go under body
+    go under e = match heldAt st e
+      Some h =>
+        if readsKeyOf rs.rsLets h || readsKeyOf rs.rsCells h then
+          go under h.heBody
+      None =>
+        noteOther rs e
+        match readName e
+          Some x => noteRead rs j x (ReadPlace False under)
+          None => foldKids (_ kid => go under kid) () e
+    goClause (CClause _ rhs) = go True rhs
+
+-- [e] has a shape at its root that the one walk does not follow.
+noteOther : Reads -> CExpr -> Unit
+noteOther rs (CBlock stmts) = if any assigns stmts then rs.rsOther := True
+noteOther rs (CDecision (CVar x _) _ _) =
+  if omHasKey x rs.rsCells then rs.rsOther := True
+noteOther _ _ = ()
+
+noteRead : Reads -> Int -> String -> ReadPlace -> Unit
+noteRead rs j x place = match omLookup x rs.rsLets
+  Some i =>
+    if j <= i then rs.rsOther := True
+    rs.rsCount :=
+      omInsert x (1 + optionOr 0 (omLookup x !rs.rsCount)) !rs.rsCount
+    rs.rsPlace := omInsert x place !rs.rsPlace
+    rs.rsReaders := omInsert (intToString j) () !rs.rsReaders
+  None => ()
+
+-- The names read once, where `applyOnce` or `placeOnce` may take the lambda.
+onceRead : Reads -> OrdMap ReadPlace
+onceRead rs =
+  let counts = !rs.rsCount
+  omFromPairs
+    (filter
+      ((x, place) =>
+        omLookup x counts == Some 1 && (place.rpHead || not place.rpUnder))
+      (entries !rs.rsPlace))
+    omEmpty
+
+-- Statement [j] with the lambdas passed so far placed at the reads it holds;
+-- its own lambda, when [once] has it, is then ready for a later one.
+placeStmt : Placer ->
+  OrdMap ReadPlace ->
+  OrdMap Unit ->
+  (Int, CStmt) ->
+  (Int, CStmt)
+placeStmt pr once readers (j, stmt) =
+  pr.prTaken := []
+  let out =
+    if omHasKey (intToString j) readers then placeIn pr once stmt else stmt
+  match (lambdaLet (j, stmt), out)
+    (Some (x, _), CSLet _ _ lam) => match omLookup x once
+      Some place =>
+        let placing =
+          Placing
+            j
+            lam
+            (freeAfter pr.prStore !pr.prTaken (stmtExpr stmt))
+            place
+            (Ref False)
+        pr.prLams := omInsert x placing !pr.prLams
+      None => ()
+    _ => ()
+  each (n => pr.prBound := omInsert n j !pr.prBound) (leadBinders stmt)
+  (j, out)
+
+placeIn : Placer -> OrdMap ReadPlace -> CStmt -> CStmt
+placeIn pr once stmt =
+  let entered = readsKeyOf once
+  match rewriteInto pr.prStore entered (placeRead pr) omEmpty (CBlock [stmt])
+    CBlock (s :: _) => s
+    _ => stmt
+
+-- The names a statement's lambda [lam] reads once it holds [taken].
+freeAfter : Store -> List (String, Placing) -> CExpr -> OrdMap Unit
+freeAfter st taken lam =
+  fold
+    (acc (x, placing) => union placing.plFree (omDelete x acc))
+    (omFromNames (freeIn st lam) omEmpty)
+    taken
+
+-- The one read of a lambda, replaced as `applyAt` or `placeAt` replaces it.  A
+-- read a binder captures stays, and so does its `let`.
+placeRead : Placer -> OrdMap Unit -> CExpr -> CExpr
+placeRead pr scope (e@(CApp (CVar x _) args site)) = match placingAt pr scope x
+  Some (placing@(Placing { plLam = (CLam pats body) })) =>
+    if length pats == length args && all simpleComponent pats then
+      if laterFree pr.prStore pats args
+        && not (any (n => omHasKey n pr.prNames) (flatMap patBinders pats)) then
+        let _ = take pr x placing
+        CBlock (zipWith (CSLet False) pats args ++ [CSExpr body])
+      else
+        block pr.prStuck e
+    else if placing.plPlace.rpUnder then
+      e
+    else
+      CApp (take pr x placing) args site
+  _ => e
+placeRead pr scope (e@(CVar x _)) = match placingAt pr scope x
+  Some placing if not placing.plPlace.rpHead => take pr x placing
+  _ => e
+placeRead _ _ e = e
+
+take : Placer -> String -> Placing -> CExpr
+take pr x placing =
+  placing.plDone := True
+  pr.prCount := !pr.prCount + 1
+  pr.prTaken := (x, placing) :: !pr.prTaken
+  placing.plLam
+
+-- The lambda the read of [x] names, unless a binder passed since its `let`
+-- gives [x] or a name the lambda reads another meaning.
+placingAt : Placer -> OrdMap Unit -> String -> Option Placing
+placingAt pr scope x = do
+  placing <- omLookup x !pr.prLams
+  let rebound n =
+    omHasKey n scope || optionOr 0 (omLookup n !pr.prBound) > placing.plAt
+  if rebound x || any rebound (omKeys placing.plFree) then
+    None
+  else
+    Some placing
+
+-- A statement that stays: every one but the `let` of a lambda its read took.
+keptStmt : OrdMap Placing -> (Int, CStmt) -> Option CStmt
+keptStmt lams (j, stmt) = match lambdaLet (j, stmt)
+  Some (x, _) => match omLookup x lams
+    Some placing if !placing.plDone => None
+    _ => Some stmt
+  None => Some stmt
 
 -- ── case of case ───────────────────────────────────────────────────────────
 
@@ -790,12 +1175,20 @@ assignsIn _ _ = False
 -- The scrutinee's own tests, guards, failures and statements stay where they
 -- are, so everything runs in the order it did, and the arms no result selects
 -- are dropped unrun.
-caseOfCase : SimplifyFacts -> List CArm -> CTree -> CExpr -> Option CExpr
-caseOfCase facts arms tree scrut = withinCopyBudget arms (pushedRoot scrut)
+caseOfCase : SimplifyFacts ->
+  OrdMap Unit ->
+  List CArm ->
+  CTree ->
+  CExpr ->
+  Option CExpr
+caseOfCase facts scope arms tree scrut = withinCopyBudget st arms (pushedRoot scrut)
   where
+    st = facts.store
     pushedRoot e = if resultForm e then pushed [] e else None
     -- [e] with its results replaced, and the arms they select in result order;
     -- [bound] holds the names bound on the way from the scrutinee to [e].
+    pushed bound (e@(CVar _ (ALocal _ _)))
+      | (Some h) <- heldAt st e = pushed bound h.heBody
     pushed bound (CIf cond yes no) = do
       (yes2, picksYes) <- pushed bound yes
       (no2, picksNo) <- pushed bound no
@@ -808,8 +1201,10 @@ caseOfCase facts arms tree scrut = withinCopyBudget arms (pushedRoot scrut)
       (CSExpr result) :: revLead => pushedBlock bound (reverseL revLead) result
       _ => None
     pushed bound leaf = do
-      (i, out) <- knownArm facts leaf arms tree
-      if captures bound (get i arms) then None else Some (out, [i])
+      (i, out) <- orElse
+        (knownArm facts leaf arms tree)
+        (valueArm facts (omFromNames bound scope) leaf arms tree)
+      if captures st bound (get i arms) then None else Some (out, [i])
     pushedBlock bound lead result = do
       (result2, picked) <- pushed (bound ++ flatMap leadBinders lead) result
       Some (CBlock (lead ++ [CSExpr result2]), picked)
@@ -842,43 +1237,46 @@ armBinders (CArmAlt pat guards _) =
   patBinders pat ++ flatMap guardBinders guards
 
 -- The selected arm's body reads a name bound on the way to its new place.
-captures : List String -> Option CArm -> Bool
-captures bound (Some (CArm _ _ body)) = mentions bound body
-captures _ _ = True
+captures : Store -> List String -> Option CArm -> Bool
+captures st bound (Some (CArm _ _ body)) = mentions st bound body
+captures _ _ _ = True
 
 -- The pushed expression, when each arm that two or more results select is
 -- small enough to copy: its extra copies together have at most `copyBudget`
 -- nodes.  Only one copy runs, so a copy duplicates code, not work (GHC's
 -- dupable alternatives).
-withinCopyBudget : List CArm -> Option (CExpr, List Int) -> Option CExpr
-withinCopyBudget arms (Some (out, picked))
-  | all (copiesFit arms) (group (sort picked)) = Some out
-withinCopyBudget _ _ = None
+withinCopyBudget : Store ->
+  List CArm ->
+  Option (CExpr, List Int) ->
+  Option CExpr
+withinCopyBudget st arms (Some (out, picked))
+  | all (copiesFit st arms) (group (sort picked)) = Some out
+withinCopyBudget _ _ _ = None
 
 -- The arm selected once per entry of [same] fits its copies in `copyBudget`.
-copiesFit : List CArm -> List Int -> Bool
-copiesFit _ [_] = True
-copiesFit arms (i :: rest) = match get i arms
-  Some (CArm _ _ body) => length rest * nodeCount body <= copyBudget
+copiesFit : Store -> List CArm -> List Int -> Bool
+copiesFit _ _ [_] = True
+copiesFit st arms (i :: rest) = match get i arms
+  Some (CArm _ _ body) => length rest * sizeOf st body <= copyBudget
   _ => False
-copiesFit _ [] = True
+copiesFit _ _ [] = True
 
 -- R10 over a block: its last two statements, a `let` of a variable and a decision
 -- on that variable whose arms do not read it, become the decision on the `let`'s
 -- right-hand side.  Nothing runs between the two, so the value is computed at
 -- the same point, once.
-scrutineeLet : Ref Int -> List CStmt -> List CStmt
-scrutineeLet fires stmts = match reverseL stmts
-  (CSExpr (CDecision (CVar x _) arms tree)) :: (CSLet False (PVar y _ _) rhs) :: revLead =>
-    if x == y && not (armsRead x arms) then
-      fired fires (reverseL (CSExpr (CDecision rhs arms tree) :: revLead))
-    else
-      stmts
+scrutineeLet : Store -> Ref Int -> List CStmt -> List CStmt
+scrutineeLet st fires stmts = match reverseL stmts
+  (CSExpr last) :: (CSLet False (PVar y _ _) rhs) :: revLead =>
+    match opened st last
+      CDecision (CVar x _) arms tree if x == y && not (armsRead st x arms) =>
+        fired fires (reverseL (CSExpr (CDecision rhs arms tree) :: revLead))
+      _ => stmts
   _ => stmts
 
 -- Some arm of a decision reads [x], in its pattern, a guard or its body.
-armsRead : String -> List CArm -> Bool
-armsRead x arms = mentions [x] (CDecision (CLit LUnit) arms (CTLeaf 0))
+armsRead : Store -> String -> List CArm -> Bool
+armsRead st x arms = mentions st [x] (CDecision (CLit LUnit) arms (CTLeaf 0))
 
 -- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
 compareInts : String -> Int -> Int -> Option Bool
@@ -895,11 +1293,11 @@ compareInts _ _ _ = None
 -- of its statements that carries the pending atoms (see `runPass`).  A `let` the
 -- walk finds it may not substitute is named by its ordinal among the candidate
 -- lets, and the block is walked again with that `let` kept.
-stepStmts : Option BinderTypeTable -> Ref Int -> List CStmt -> List CStmt
-stepStmts table fires stmts = attempt []
+stepStmts : SimplifyFacts -> Ref Int -> List CStmt -> List CStmt
+stepStmts facts fires stmts = attempt []
   where
     attempt kept =
-      let walk = runPass table kept stmts
+      let walk = runPass facts kept stmts
       match walk.walkRefused
         None =>
           fires := !fires + walk.walkFired
@@ -924,10 +1322,11 @@ data Pass = Pass {
   psOrd : Ref Int,
   psFired : Ref Int,
   psRefused : Ref (Option Int),
+  psStore : Store,
 }
 
-newPass : Unit -> Pass
-newPass _ =
+newPass : Store -> Pass
+newPass st =
   Pass
     (Ref omEmpty)
     (Ref omEmpty)
@@ -936,6 +1335,7 @@ newPass _ =
     (Ref 0)
     (Ref 0)
     (Ref None)
+    st
 
 -- What one walk produced: its statements, the rules it fired, and the lowest
 -- ordinal it refused.
@@ -951,10 +1351,10 @@ data Walk = Walk {
 -- ordinal can name another `let` on a later walk and a refusal found earlier need
 -- not recur; a refused ordinal is never one already kept, so each retry keeps one
 -- more and the retries end.
-runPass : Option BinderTypeTable -> List Int -> List CStmt -> Walk
-runPass table kept stmts =
-  let ps = newPass ()
-  let out = passStmts table kept ps stmts
+runPass : SimplifyFacts -> List Int -> List CStmt -> Walk
+runPass facts kept stmts =
+  let ps = newPass facts.store
+  let out = passStmts facts.binders kept ps stmts
   Walk out !ps.psFired !ps.psRefused
 
 -- [stmts] in order.  Each statement is rewritten by the pending atoms when it is
@@ -986,7 +1386,7 @@ passStmt table kept ps tick (s@(CSLet False (PVar y _ bid) rhs)) (rest@(_ :: _))
       adopt ps tick ord y atom
       passStmts table kept ps rest
 passStmt table kept ps tick (s@(CSLet False (PTuple pats) rhs)) rest =
-  match splitCheck pats rhs
+  match splitCheck ps.psStore pats rhs
     None => keepStmt table kept ps tick s rest
     Some (stmts, leadNames) =>
       if isEmpty leadNames then
@@ -998,7 +1398,7 @@ passStmt table kept ps tick (s@(CSLet False (PTuple pats) rhs)) rest =
         -- variable, and an atom named by one is captured.
         bindStmt ps tick s
         let rest2 = applyStmts ps rest
-        if mentions leadNames (CBlock rest2) then
+        if mentions ps.psStore leadNames (CBlock rest2) then
           keepStmt table kept ps tick s rest2
         else
           fire ps
@@ -1068,9 +1468,11 @@ applyStmts : Pass -> List CStmt -> List CStmt
 applyStmts ps stmts =
   if omSize !ps.psEnv == 0 then
     stmts
-  else match rewriteExprScoped (applyRead ps) omEmpty (CBlock stmts)
-    CBlock out => out
-    _ => stmts
+  else
+    let entered = readsKeyOf !ps.psEnv
+    match rewriteInto ps.psStore entered (applyRead ps) omEmpty (CBlock stmts)
+      CBlock out => out
+      _ => stmts
 
 applyStmt : Pass -> CStmt -> CStmt
 applyStmt ps s = match applyStmts ps [s]
@@ -1142,13 +1544,14 @@ statesType table bid l = match binderRowIn table bid
 -- it, or the body assigns to [y] or to the atom.  A read under a binder of [y]
 -- is another variable and stays.  A body that mentions neither name is returned
 -- as it is, so a dead `let` costs a walk, not a rebuild of the rest of the block.
-substitute : String -> CExpr -> CExpr -> Option CExpr
-substitute y atom body =
-  if not (mentions (y :: atomNames atom) body) then
+substitute : Store -> String -> CExpr -> CExpr -> Option CExpr
+substitute st y atom body =
+  if not (mentions st (y :: atomNames atom) body) then
     Some body
   else
     let blocked = Ref False
-    let out = rewriteExprScoped (replaceRead y atom blocked) omEmpty body
+    let out =
+      rewriteInto st (readsName y) (replaceRead y atom blocked) omEmpty body
     if !blocked then None else Some out
 
 replaceRead : String -> CExpr -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
@@ -1172,10 +1575,6 @@ block blocked x =
   blocked := True
   x
 
-assignsTo : List String -> CStmt -> Bool
-assignsTo names (CSAssign x _) = elem x names
-assignsTo _ _ = False
-
 -- ── tuple split ────────────────────────────────────────────────────────────
 
 -- The statements that bind a tuple pattern's variables one at a time, for
@@ -1185,29 +1584,31 @@ assignsTo _ _ = False
 -- not a variable or a wildcard, the arity differs, a component reads an earlier
 -- component's name (the `let`s would capture it), or [continuation] reads a name
 -- a leading statement binds (it would now see it).
-splitTuple : List Pat -> CExpr -> CExpr -> Option (List CStmt)
-splitTuple pats rhs continuation = do
-  (stmts, leadNames) <- splitCheck pats rhs
-  if mentions leadNames continuation then None else Some stmts
+splitTuple : Store -> List Pat -> CExpr -> CExpr -> Option (List CStmt)
+splitTuple st pats rhs continuation = do
+  (stmts, leadNames) <- splitCheck st pats rhs
+  if mentions st leadNames continuation then None else Some stmts
 
 -- The split statements and the names its leading statements bind, when the shape
 -- allows a split at all.
-splitCheck : List Pat -> CExpr -> Option (List CStmt, List String)
-splitCheck pats rhs = do
-  (lead, parts) <- tupleParts rhs
+splitCheck : Store -> List Pat -> CExpr -> Option (List CStmt, List String)
+splitCheck st pats rhs = do
+  (lead, parts) <- tupleParts st rhs
   if length parts == length pats
     && all simpleComponent pats
-    && laterFree pats parts then
+    && laterFree st pats parts then
     Some (lead ++ zipWith (CSLet False) pats parts, flatMap leadBinders lead)
   else
     None
 
-tupleParts : CExpr -> Option (List CStmt, List CExpr)
-tupleParts (CTuple parts) = Some ([], parts)
-tupleParts (CBlock stmts) = match reverseL stmts
-  (CSExpr (CTuple parts)) :: revLead => Some (reverseL revLead, parts)
+tupleParts : Store -> CExpr -> Option (List CStmt, List CExpr)
+tupleParts _ (CTuple parts) = Some ([], parts)
+tupleParts st (CBlock stmts) = match reverseL stmts
+  (CSExpr last) :: revLead => match opened st last
+    CTuple parts => Some (reverseL revLead, parts)
+    _ => None
   _ => None
-tupleParts _ = None
+tupleParts _ _ = None
 
 export
 simpleComponent : Pat -> Bool
@@ -1216,24 +1617,12 @@ simpleComponent PWild = True
 simpleComponent _ = False
 
 -- No component reads the name an earlier component binds.
-laterFree : List Pat -> List CExpr -> Bool
-laterFree ((PVar x _ _) :: pats) (_ :: parts) =
-  not (any (mentions [x]) parts) && laterFree pats parts
-laterFree (_ :: pats) (_ :: parts) = laterFree pats parts
-laterFree _ _ = True
+laterFree : Store -> List Pat -> List CExpr -> Bool
+laterFree st ((PVar x _ _) :: pats) (_ :: parts) =
+  not (any (mentions st [x]) parts) && laterFree st pats parts
+laterFree st (_ :: pats) (_ :: parts) = laterFree st pats parts
+laterFree _ _ _ = True
 
 leadBinders : CStmt -> List String
 leadBinders (CSLet _ pat _) = patBinders pat
 leadBinders _ = []
-
--- [e] reads or assigns one of [names] anywhere, shadowed or not.  A method or
--- constrained-function occurrence reads its name from the scope.
-mentions : List String -> CExpr -> Bool
-mentions names e = foldExpr (acc n => acc || touches names n) False e
-
-touches : List String -> CExpr -> Bool
-touches names (CVar x _) = elem x names
-touches names (CMethod x _) = elem x names
-touches names (CDict x _) = elem x names
-touches names (CBlock stmts) = any (assignsTo names) stmts
-touches _ _ = False

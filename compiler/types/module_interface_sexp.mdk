@@ -63,7 +63,7 @@
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
 import frontend.ast.{BinderId(..), Loc(..)}
 import frontend.ast_codec.{sexpBinderId}
-import list.{mapAccum, zipWith}
+import list.{mapAccum}
 import string as S
 import support.diag_codes.{codeOfText, codeText}
 import support.sexp_value.{
@@ -111,7 +111,10 @@ public export data ModuleSection = ModuleSection {
 -- reader owns the bytes checked by each index entry's digest.
 public export data ModuleFileCodec = ModuleFileCodec {
   mfTag : String,
-  mfEncode : ModuleSection -> String,
+  -- The text of an interface in a section: all of the section but its joins.
+  mfBody : ModuleInterface -> String,
+  -- The section of the joins it is given over a text `mfBody` gave.
+  mfLine : List (List Atom) -> String -> String,
   mfDecode : SectionReader,
 }
 
@@ -130,7 +133,8 @@ export
 factsFileCodecReading : SectionReader -> ModuleFileCodec
 factsFileCodecReading reader = ModuleFileCodec {
   mfTag = fileTag,
-  mfEncode = sectionLine,
+  mfBody = sectionBody,
+  mfLine = sectionLine,
   mfDecode = reader,
 }
 
@@ -174,6 +178,7 @@ diagNode (TcDiag code severity loc message help fix) = tagged "tcdiag" [
 ]
 
 -- The carried block's line: none for no diagnostics.
+export
 carriedText : List TcDiag -> String
 carriedText [] = ""
 carriedText diags =
@@ -308,36 +313,39 @@ observedIdentity decls observed imports =
         :: sha256Hex observed
         :: map ((i, ident) => "\{i}=\{ident}") imports))
 
-sectionLine : ModuleSection -> String
-sectionLine s =
-  renderSExp
-      (tagged "section" [
-        tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
-        interfaceNode s.msInterface,
-      ])
-    ++ "\n"
+sectionBody : ModuleInterface -> String
+sectionBody mi = renderSExp (interfaceNode mi)
 
--- The index line of [sections], whose texts are [texts], under the writer's
--- high-water [high], with the carried block [carried] (its text).
-indexLine : Int -> String -> List ModuleSection -> List String -> String
-indexLine high carried sections texts =
+joinsNode : List (List Atom) -> SExp
+joinsNode joins = tagged "joins" [listSExp (listSExp atomSExp) joins]
+
+-- The line `renderSExp` writes for the node `section` of [joins] and the
+-- interface whose text is [body]: a list is written as its items with one
+-- space between them.
+sectionLine : List (List Atom) -> String -> String
+sectionLine joins body = "(section \{renderSExp (joinsNode joins)} \{body})\n"
+
+-- The index line of the sections [lines], each the joins and the text of one,
+-- under the writer's high-water [high], with the carried block [carried] (its
+-- text).
+indexLine : Int -> String -> List (List (List Atom), String) -> String
+indexLine high carried lines =
   renderSExp
       (tagged
         "index"
-        (intNode (length sections)
+        (intNode (length lines)
           :: intNode high
           :: tagged "carried" [
             intNode (S.byteLength carried),
             SAtom (sha256Hex carried),
           ]
-          :: zipWith
-            (s t => tagged "entry" [
-              tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
-              intNode (S.byteLength t),
-              SAtom (sha256Hex t),
+          :: map
+            ((joins, text) => tagged "entry" [
+              joinsNode joins,
+              intNode (S.byteLength text),
+              SAtom (sha256Hex text),
             ])
-            sections
-            texts))
+            lines))
     ++ "\n"
 
 -- The file for [sections] under [key], whose existential and pattern-authority ids
@@ -363,15 +371,33 @@ encodeModuleFileCarrying : ModuleFileCodec ->
   List ModuleSection ->
   String
 encodeModuleFileCarrying codec key high carried sections =
-  let texts = map codec.mfEncode sections
-  let block = carriedText carried
+  encodeModuleFileOf
+    codec
+    key
+    high
+    (carriedText carried)
+    (map (s => (s.msJoins, codec.mfBody s.msInterface)) sections)
+
+-- `encodeModuleFileCarrying` for what is already written: [block] is the
+-- carried block (`carriedText`), and each of [bodies] is the joins of a section
+-- and the text `codec.mfBody` gave for its interface.  A writer that compares
+-- two sections by their text writes each once.
+export
+encodeModuleFileOf : ModuleFileCodec ->
+  FileKey ->
+  Int ->
+  String ->
+  List (List (List Atom), String) ->
+  String
+encodeModuleFileOf codec key high block bodies =
+  let lines = map ((joins, body) => (joins, codec.mfLine joins body)) bodies
   framedFilePrefix
     codec.mfTag
     moduleFormatVersion
     (moduleHeaderFields key high
-      ++ [tagged "sections" [intNode (length sections)]])
-    (indexLine high block sections texts)
-    (block ++ stringJoin "" texts)
+      ++ [tagged "sections" [intNode (length lines)]])
+    (indexLine high block lines)
+    (block ++ stringJoin "" (map snd lines))
 
 -- ── reading ─────────────────────────────────────────────────────────────────
 

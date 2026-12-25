@@ -54,9 +54,10 @@ inferPropBodies : TcEnv -> List Decl -> Unit
 inferTestBodies : TcEnv -> List Decl -> Unit
 initStepOf : InitRules -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
 initViolationDiag : Option Loc -> InitViolation -> TcDiag
+isLiveMember : ModuleCtx -> Mono -> Bool
 judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
 liveGoalsOf : ModuleCtx -> List Mono -> List UObligation -> List (WrittenContext, UObligation) -> List LiveGoal
-liveMemberIds : ModuleCtx -> List Mono -> Map String Unit
+liveMemberIds : ModuleCtx -> Map String Unit
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
 mapLocalSchemes : ModuleCtx -> List LocalBinder -> List (String, PubScheme, Option Loc)
@@ -68,6 +69,7 @@ memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mo
 memberRefFaults : (String -> Ident -> GlobalStanding) -> Option (List (List Pat, Expr)) -> List RefFault
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 moduleRefNameSet : List Decl -> Map String Unit
+noteLiveMembers : ModuleCtx -> List Mono -> Unit
 ordinalIsSentinel : Int -> Bool
 ordinalSentinelGuard : ModuleCtx -> Int -> Unit
 originRowsOf : List (String, (String, String)) -> List (String, String)

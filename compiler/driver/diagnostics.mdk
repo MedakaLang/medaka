@@ -95,7 +95,7 @@ import frontend.visibility.{
   useModuleIds,
 }
 import list.{last, partition}
-import support.char.{isIdentChar, containsWord}
+import support.char.{isIdentChar, containsAnyWord, containsWord, wordSetOf}
 import support.display_text.{displaySource, displayText}
 import string.{split}
 import support.ordmap.{
@@ -313,17 +313,29 @@ sourcesMentioning : String ->
   List String ->
   <IO> List (String, String)
 sourcesMentioning _ _ [] = []
-sourcesMentioning root ids names = flatMap (sourceMentioning root names) ids
+sourcesMentioning root ids names =
+  flatMap (sourceMentioning root names (spellsOneOf names)) ids
 
-sourceMentioning : String -> List String -> String -> <IO> List (String, String)
-sourceMentioning root names mid = match moduleFileOf [] [root] mid
+-- Whether a text spells one of [names].  A search for one name costs far less than a walk
+-- over the text's words, which costs the same for any number of them.
+spellsOneOf : List String -> String -> Bool
+spellsOneOf names =
+  if listLen names < 16 then
+    src => any (n => spellsName n src) names
+  else
+    let (words, others) = partition isWord names
+    let sought = wordSetOf words
+    src => containsAnyWord sought src || any (n => spellsName n src) others
+
+sourceMentioning : String ->
+  List String ->
+  (String -> Bool) ->
+  String ->
+  <IO> List (String, String)
+sourceMentioning root names spelled mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
-    Ok src =>
-      if contains mid names || any (n => spellsName n src) names then
-        [(mid, src)]
-      else
-        []
+    Ok src => if contains mid names || spelled src then [(mid, src)] else []
     Err _ => []
 
 -- Whether `src` can hold a declaration of `n`.  The substring search answers
@@ -331,8 +343,10 @@ sourceMentioning root names mid = match moduleFileOf [] [root] mid
 -- one identifier (an operator) has no word boundary to look for.
 spellsName : String -> String -> Bool
 spellsName n src =
-  isSome (stringIndexOf n src)
-    && (not (all isIdentChar (stringToChars n)) || containsWord n src)
+  isSome (stringIndexOf n src) && (not (isWord n) || containsWord n src)
+
+isWord : String -> Bool
+isWord n = all isIdentChar (stringToChars n)
 
 -- (module id, which of `names` it exports) for each module source given, with
 -- modules that export none of them, or fail to parse, left out.  A module whose

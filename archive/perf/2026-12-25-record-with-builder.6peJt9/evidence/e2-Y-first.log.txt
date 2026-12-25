@@ -1,0 +1,14 @@
+   0.0 make: Entering directory '<scratch>/emu2Y'
+   0.1 sh test/build_native_medaka.sh
+   0.1 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.4 bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+   1.5   build cache: no entry for emitter-17c3fafb504386a269c8d22d0544b0cf16665c65c7fc7c7455331f2160492156--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   1.6 builder: taken from the build cache (builder-g5-80adfeb469f1f4d5d5a046512aa47ef87c29060040df38fc207a9fabacea5687--O2-thinlto-mod-auto-hot-gcstatic3349
+   1.6 stage A: not taken — <scratch>/emu2Y/.medaka/builder/medaka_emitter compiles this tree (one sta
+   1.7 stage B: medaka restored from build cache (medaka-caa7d95d76d552682421f17c919c4b100ed451255993a0f2861a19e917bffa5e-d48bdce15289b9e5b3ffb1c52d7d217cbec
+   1.7 stage B: <scratch>/emu2Y/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/
+   1.8 stdlib interface files: restored from the build cache (iface-a6a006dd86a20802d3056b5d18003672f3b2d669407b601d06de7a021ce7522d).
+   2.3 
+   2.3 BUILT <scratch>/emu2Y/medaka
+   2.3 make: Leaving directory '<scratch>/emu2Y'
+   2.3 exit 0

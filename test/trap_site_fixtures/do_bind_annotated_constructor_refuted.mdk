@@ -1,0 +1,5 @@
+only : Result String (Option Int) -> Result String Int
+only r = do
+  None : Option Int <- r
+  Ok 0
+main = println (only (Ok (Some 3)))

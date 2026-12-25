@@ -13,6 +13,7 @@ armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pa
 armsOracle : ModuleCtx -> List Arm -> Oracle
 beginsWithSpan : Option Loc -> Loc -> Bool
 binderMarker : String
+binderPlace : List Arm -> Option Loc
 binopSpanLoc : Expr -> Expr -> Option Loc
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> TcEnv
@@ -155,7 +156,7 @@ ordCompareOp : DynCtx -> Mono -> Mono -> Mono
 otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
 parameterOf : Mono -> Option Mono
 patIsVar : Pat -> Bool
-peelOntoParams : DynCtx -> Option Mono -> List Mono -> List Pat -> Unit
+peelOntoParams : TcEnv -> Option Mono -> List Mono -> List Pat -> List Mono
 pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
 plainAppHead : Expr -> Bool
 plainParameters : List Pat -> Option (List String)
@@ -188,6 +189,5 @@ unifyFieldAssignIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> 
 unifyFieldAssignsIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> List FieldAssign -> Unit
 unopSpanLoc : Loc -> Expr -> Option Loc
 valueSpanLoc : Expr -> Option Loc
-warnedAt : Option Loc -> TcDiag -> Bool
 wideFitsI64 : Int -> Int -> Bool -> Bool
 writtenPredicates : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List PredicateSlot

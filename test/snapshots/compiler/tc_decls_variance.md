@@ -1,5 +1,5 @@
 # META
-source_lines=596
+source_lines=611
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_variance: polarity and variance of declared types: occurrence polarity, polarity joins
@@ -44,7 +44,9 @@ import frontend.ast.{
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
-import support.util.{anyList, filterList, listLen, orElseOpt, reverseL, zipL}
+import support.util.{
+  anyList, filterList, isEmptyL, listLen, orElseOpt, reverseL, zipL
+}
 import list.{indexed, sortOn}
 import types.invocation_basis.{
   extendPolarityTable,
@@ -344,7 +346,7 @@ declEnvPolarityEntries tab ((DNewtype { newtypeName = n, newtypeParams = ps, new
 -- later round, like any other wrapper).
 --
 -- The entry is recorded under the ALIAS's own key, not its RHS head's, so an
--- occurrence `Cell a` resolves through `paramOccurrences`' `TyApp` spine arm
+-- occurrence `Cell a` resolves through `typeOccurrences`' `TyApp` spine arm
 -- against `tyTabKey tyAliasOrigin "Cell"` — the same decl-borne identity
 -- `DData`/`DNewtype` use, so a same-named alias in another module cannot answer
 -- for this one.
@@ -369,7 +371,7 @@ declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 -- separated them: a head that is a type *parameter* (`data W f a = MkW (f a)`)
 -- can never become registered by iterating, because its polarity is not a fact
 -- about this declaration at all — it depends on what `f` is instantiated to at
--- each use.  See that arm's own note in `paramOccurrences` below.
+-- each use.  See that arm's own note in `typeOccurrences` below.
 -- The table it composes against is an argument, not a module record's, and that is
 -- load-bearing: `declEnvPolarityChain` runs this over the WHOLE import graph
 -- while building the cross-module seed, at a point where the per-run ref holds
@@ -384,15 +386,15 @@ inferParamPolarities : List (TabKey, List Polarity) ->
   List Polarity
 inferParamPolarities tab params anns variants =
   let fieldTys = flatMap (v => payloadAstTypes (variantPayload v)) variants
+  let occurrences =
+    if isEmptyL params then omEmpty else occurrencePolarities tab fieldTys
   map
     (pk => match snd pk
       -- An authority index is invariant by kind (§6.4), whatever its
       -- occurrences: a qualifier or an atom is not a type position this
       -- walk could read a variance off.
       Some (KindAuthority _ _ _ _) => PInv
-      _ =>
-        joinPolarities
-          (flatMap (t => paramOccPolarities tab (fst pk) PCo t) fieldTys))
+      _ => joinPolarities (optionOr [] (omLookup (fst pk) occurrences)))
     (zipL params (padAnns params anns))
 
 -- A data declaration's parameter polarities.  An `extern data` has no
@@ -417,32 +419,45 @@ export
 variantPayload : Variant -> ConPayload
 variantPayload (Variant _ payload) = payload
 
--- The polarity of every occurrence of parameter [p] inside [t] (`paramOccurrences`).
-paramOccPolarities : List (TabKey, List Polarity) ->
-  String ->
-  Polarity ->
-  Ty ->
-  List Polarity
-paramOccPolarities tab p pol t = map fst (paramOccurrences tab p pol t)
+-- The polarities of the occurrences of each variable in [tys], in the order they occur.
+occurrencePolarities : List (TabKey, List Polarity) ->
+  List Ty ->
+  OrdMap (List Polarity)
+occurrencePolarities tab tys =
+  fold
+    (acc (n, (pol, _)) => omInsert n (pol :: optionOr [] (omLookup n acc)) acc)
+    omEmpty
+    (reverseL (flatMap (typeOccurrences tab PCo) tys))
 
--- Every occurrence of parameter [p] inside [t], each reported at the polarity
--- [pol] the surrounding context gives it, with the atoms written beside it: those of
--- the row whose tail it is, none for an occurrence that is no tail.  `TyFun`'s DOMAIN flips (mirroring
--- `argPerformableOccs`' flip convention); `TyEffect`/`TyConstrained`/
--- `TyTuple` pass the context through.  An `Effect` parameter occurs where it is a
--- row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs it.
+-- The occurrences of [p] among `typeOccurrences`.
 export
 paramOccurrences : List (TabKey, List Polarity) ->
   String ->
   Polarity ->
   Ty ->
   List (Polarity, List EffAtomTy)
-paramOccurrences tab p pol0 x0 = go pol0 x0
+paramOccurrences tab p pol t =
+  filterMap
+    ((n, occurrence) => if n == p then Some occurrence else None)
+    (typeOccurrences tab pol t)
+
+-- Every occurrence of a type or row variable inside [t] with its name, each reported at
+-- the polarity [pol] the surrounding context gives it, with the atoms written beside it:
+-- those of the row whose tail it is, none for an occurrence that is no tail.  `TyFun`'s
+-- domain flips (mirroring `argPerformableOccs`' flip convention); `TyEffect`,
+-- `TyConstrained` and `TyTuple` pass the context through.  An `Effect` parameter occurs
+-- where it is a row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs
+-- it.
+typeOccurrences : List (TabKey, List Polarity) ->
+  Polarity ->
+  Ty ->
+  List (String, (Polarity, List EffAtomTy))
+typeOccurrences tab pol0 x0 = go pol0 x0
   where
-    go pol (TyVar n) = if n == p then [(pol, [])] else []
+    go pol (TyVar n) = [(n, (pol, []))]
     go _ (TyCon { tyConName = _ }) = []
     go pol (TyFun a b) = go (polMul pol PContra) a ++ go pol b
-    go pol (TyTuple ts) = flatMap (paramOccurrences tab p pol) ts
+    go pol (TyTuple ts) = flatMap (typeOccurrences tab pol) ts
     go pol (TyEffect labels tails t) = tailOccs pol labels tails ++ go pol t
     go pol (TyConstrained _ t) = go pol t
     go pol (TyRow labels tails _) = tailOccs pol labels tails
@@ -454,9 +469,8 @@ paramOccurrences tab p pol0 x0 = go pol0 x0
       -- `argPerformableOccs`' spine arm, for the same reason — the head's name and
       -- its acquired identity must be read off one pattern so they cannot drift.
       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-        paramOccurrencesArgs
+        typeOccurrencesArgs
           tab
-          p
           pol
           (orElseOpt
             (paramPolaritiesIn tab (tyTabKey o n))
@@ -490,22 +504,23 @@ paramOccurrences tab p pol0 x0 = go pol0 x0
       -- The count is preserved rather than fabricated: `map` over the occurrences
       -- the two sides actually report, so a parameter that does not occur here
       -- still contributes nothing.
-      _ => map ((q, labels) => (polMul PInv q, labels)) (go pol a ++ go pol b)
-    tailOccs pol labels tails =
-      map (_ => (pol, labels)) (filterList (== p) tails)
+      _ =>
+        map
+          ((n, (q, labels)) => (n, (polMul PInv q, labels)))
+          (go pol a ++ go pol b)
+    tailOccs pol labels tails = map (n => (n, (pol, labels))) tails
 
-paramOccurrencesArgs : List (TabKey, List Polarity) ->
-  String ->
+typeOccurrencesArgs : List (TabKey, List Polarity) ->
   Polarity ->
   Option (List Polarity) ->
   Int ->
   List Ty ->
-  List (Polarity, List EffAtomTy)
-paramOccurrencesArgs tab p pol headPols i0 xs0 = go i0 xs0
+  List (String, (Polarity, List EffAtomTy))
+typeOccurrencesArgs tab pol headPols i0 xs0 = go i0 xs0
   where
     go _ [] = []
     go i (t :: rest) =
-      paramOccurrences tab p (polMul pol (polarityAtOr headPols i)) t
+      typeOccurrences tab (polMul pol (polarityAtOr headPols i)) t
         ++ go (i + 1) rest
 
 -- Sign composition over {+1, -1, 0} ≅ {PCo, PContra, PInv}: commutative, `PCo`
@@ -606,7 +621,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsIn" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "KindAnn" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "tabKeyEq" false) (mem "tabKeyName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "extendPolarityTable" false) (mem "paramPolaritiesIn" false) (mem "pushPolarityEntries" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -677,17 +692,19 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "inferParamPolarities") (EVar "tab")) (EVar "ps")) (EVar "ks")) (EListLit (EApp (EApp (EVar "Variant") (EVar "n")) (EApp (EVar "ConPos") (EListLit (EVar "rhs")))))))) (DoExpr (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "declEnvPolarityEntries") (EBinOp "::" (EVar "entry") (EVar "tab"))) (EVar "rest"))))))
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "declEnvPolarityEntries") (EVar "tab")) (EVar "rest")))
 (DTypeSig true "inferParamPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Polarity")))))))
-(DFunDef false "inferParamPolarities" ((PVar "tab") (PVar "params") (PVar "anns") (PVar "variants")) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "pk")) (EMatch (EApp (EVar "snd") (EVar "pk")) (arm (PCon "Some" (PCon "KindAuthority" PWild PWild PWild PWild)) () (EVar "PInv")) (arm PWild () (EApp (EVar "joinPolarities") (EApp (EApp (EVar "flatMap") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "paramOccPolarities") (EVar "tab")) (EApp (EVar "fst") (EVar "pk"))) (EVar "PCo")) (EVar "t")))) (EVar "fieldTys"))))))) (EApp (EApp (EVar "zipL") (EVar "params")) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns")))))))
+(DFunDef false "inferParamPolarities" ((PVar "tab") (PVar "params") (PVar "anns") (PVar "variants")) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants"))) (DoLet false false (PVar "occurrences") (EIf (EApp (EVar "isEmptyL") (EVar "params")) (EVar "omEmpty") (EApp (EApp (EVar "occurrencePolarities") (EVar "tab")) (EVar "fieldTys")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "pk")) (EMatch (EApp (EVar "snd") (EVar "pk")) (arm (PCon "Some" (PCon "KindAuthority" PWild PWild PWild PWild)) () (EVar "PInv")) (arm PWild () (EApp (EVar "joinPolarities") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "fst") (EVar "pk"))) (EVar "occurrences")))))))) (EApp (EApp (EVar "zipL") (EVar "params")) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns")))))))
 (DTypeSig true "dataParamPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Polarity"))))))))
 (DFunDef false "dataParamPolarities" ((PVar "tab") (PVar "isExtern") (PVar "params") (PVar "anns") (PVar "variants")) (EIf (EVar "isExtern") (EApp (EApp (EVar "map") (ELam (PWild) (EVar "PInv"))) (EVar "params")) (EApp (EApp (EApp (EApp (EVar "inferParamPolarities") (EVar "tab")) (EVar "params")) (EVar "anns")) (EVar "variants"))))
 (DTypeSig true "variantPayload" (TyFun (TyCon "Variant") (TyCon "ConPayload")))
 (DFunDef false "variantPayload" ((PCon "Variant" PWild (PVar "payload"))) (EVar "payload"))
-(DTypeSig false "paramOccPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "String") (TyFun (TyCon "Polarity") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Polarity")))))))
-(DFunDef false "paramOccPolarities" ((PVar "tab") (PVar "p") (PVar "pol") (PVar "t")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "paramOccurrences") (EVar "tab")) (EVar "p")) (EVar "pol")) (EVar "t"))))
+(DTypeSig false "occurrencePolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Polarity"))))))
+(DFunDef false "occurrencePolarities" ((PVar "tab") (PVar "tys")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "n") (PTuple (PVar "pol") PWild))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "pol") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EVar "PCo"))) (EVar "tys")))))
 (DTypeSig true "paramOccurrences" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "String") (TyFun (TyCon "Polarity") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))
-(DFunDef false "paramOccurrences" ((PVar "tab") (PVar "p") (PVar "pol0") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PVar "pol") (PCon "TyVar" (PVar "n"))) (EIf (EBinOp "==" (EVar "n") (EVar "p")) (EListLit (ETuple (EVar "pol") (EListLit))) (EListLit))) (clause (PWild (PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit)) (clause ((PVar "pol") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "pol")) (EVar "PContra"))) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))) (clause ((PVar "pol") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "paramOccurrences") (EVar "tab")) (EVar "p")) (EVar "pol"))) (EVar "ts"))) (clause ((PVar "pol") (PCon "TyEffect" (PVar "labels") (PVar "tails") (PVar "t"))) (EBinOp "++" (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t")))) (clause ((PVar "pol") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyRow" (PVar "labels") (PVar "tails") PWild)) (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails"))) (clause (PWild (PCon "TyAuth" PWild PWild)) (EListLit)) (clause ((PVar "pol") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "paramOccurrencesArgs") (EVar "tab")) (EVar "p")) (EVar "pol")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "tab")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")))) (EApp (EVar "builtinPolarities") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))))) (ELit (LInt 0))) (EVar "args"))) (arm PWild () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "q") (PVar "labels"))) (ETuple (EApp (EApp (EVar "polMul") (EVar "PInv")) (EVar "q")) (EVar "labels")))) (EBinOp "++" (EApp (EApp (EVar "go") (EVar "pol")) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))))))) (lgb "tailOccs" (clause ((PVar "pol") (PVar "labels") (PVar "tails")) (EApp (EApp (EVar "map") (ELam (PWild) (ETuple (EVar "pol") (EVar "labels")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "p")))) (EVar "tails")))))) (EApp (EApp (EVar "go") (EVar "pol0")) (EVar "x0"))))
-(DTypeSig false "paramOccurrencesArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "String") (TyFun (TyCon "Polarity") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))))
-(DFunDef false "paramOccurrencesArgs" ((PVar "tab") (PVar "p") (PVar "pol") (PVar "headPols") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "paramOccurrences") (EVar "tab")) (EVar "p")) (EApp (EApp (EVar "polMul") (EVar "pol")) (EApp (EApp (EVar "polarityAtOr") (EVar "headPols")) (EVar "i")))) (EVar "t")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
+(DFunDef false "paramOccurrences" ((PVar "tab") (PVar "p") (PVar "pol") (PVar "t")) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "n") (PVar "occurrence"))) (EIf (EBinOp "==" (EVar "n") (EVar "p")) (EApp (EVar "Some") (EVar "occurrence")) (EVar "None")))) (EApp (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EVar "pol")) (EVar "t"))))
+(DTypeSig false "typeOccurrences" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "Polarity") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))
+(DFunDef false "typeOccurrences" ((PVar "tab") (PVar "pol0") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PVar "pol") (PCon "TyVar" (PVar "n"))) (EListLit (ETuple (EVar "n") (ETuple (EVar "pol") (EListLit))))) (clause (PWild (PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit)) (clause ((PVar "pol") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "pol")) (EVar "PContra"))) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))) (clause ((PVar "pol") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EVar "pol"))) (EVar "ts"))) (clause ((PVar "pol") (PCon "TyEffect" (PVar "labels") (PVar "tails") (PVar "t"))) (EBinOp "++" (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t")))) (clause ((PVar "pol") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyRow" (PVar "labels") (PVar "tails") PWild)) (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails"))) (clause (PWild (PCon "TyAuth" PWild PWild)) (EListLit)) (clause ((PVar "pol") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "typeOccurrencesArgs") (EVar "tab")) (EVar "pol")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "tab")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")))) (EApp (EVar "builtinPolarities") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))))) (ELit (LInt 0))) (EVar "args"))) (arm PWild () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PTuple (PVar "q") (PVar "labels")))) (ETuple (EVar "n") (ETuple (EApp (EApp (EVar "polMul") (EVar "PInv")) (EVar "q")) (EVar "labels"))))) (EBinOp "++" (EApp (EApp (EVar "go") (EVar "pol")) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))))))) (lgb "tailOccs" (clause ((PVar "pol") (PVar "labels") (PVar "tails")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "pol") (EVar "labels"))))) (EVar "tails"))))) (EApp (EApp (EVar "go") (EVar "pol0")) (EVar "x0"))))
+(DTypeSig false "typeOccurrencesArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "Polarity") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))))
+(DFunDef false "typeOccurrencesArgs" ((PVar "tab") (PVar "pol") (PVar "headPols") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EApp (EApp (EVar "polMul") (EVar "pol")) (EApp (EApp (EVar "polarityAtOr") (EVar "headPols")) (EVar "i")))) (EVar "t")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
 (DTypeSig false "polMul" (TyFun (TyCon "Polarity") (TyFun (TyCon "Polarity") (TyCon "Polarity"))))
 (DFunDef false "polMul" ((PCon "PPhantom") PWild) (EVar "PPhantom"))
 (DFunDef false "polMul" (PWild (PCon "PPhantom")) (EVar "PPhantom"))
@@ -736,7 +753,7 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsIn" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "KindAnn" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "tabKeyEq" false) (mem "tabKeyName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "extendPolarityTable" false) (mem "paramPolaritiesIn" false) (mem "pushPolarityEntries" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
@@ -807,17 +824,19 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoLet false false (PVar "entry") (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "inferParamPolarities") (EVar "tab")) (EVar "ps")) (EVar "ks")) (EListLit (EApp (EApp (EVar "Variant") (EVar "n")) (EApp (EVar "ConPos") (EListLit (EVar "rhs")))))))) (DoExpr (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "declEnvPolarityEntries") (EBinOp "::" (EVar "entry") (EVar "tab"))) (EVar "rest"))))))
 (DFunDef false "declEnvPolarityEntries" ((PVar "tab") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "declEnvPolarityEntries") (EVar "tab")) (EVar "rest")))
 (DTypeSig true "inferParamPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Polarity")))))))
-(DFunDef false "inferParamPolarities" ((PVar "tab") (PVar "params") (PVar "anns") (PVar "variants")) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "pk")) (EMatch (EApp (EVar "snd") (EVar "pk")) (arm (PCon "Some" (PCon "KindAuthority" PWild PWild PWild PWild)) () (EVar "PInv")) (arm PWild () (EApp (EVar "joinPolarities") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "paramOccPolarities") (EVar "tab")) (EApp (EVar "fst") (EVar "pk"))) (EVar "PCo")) (EVar "t")))) (EVar "fieldTys"))))))) (EApp (EApp (EVar "zipL") (EVar "params")) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns")))))))
+(DFunDef false "inferParamPolarities" ((PVar "tab") (PVar "params") (PVar "anns") (PVar "variants")) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants"))) (DoLet false false (PVar "occurrences") (EIf (EApp (EVar "isEmptyL") (EVar "params")) (EVar "omEmpty") (EApp (EApp (EVar "occurrencePolarities") (EVar "tab")) (EVar "fieldTys")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "pk")) (EMatch (EApp (EVar "snd") (EVar "pk")) (arm (PCon "Some" (PCon "KindAuthority" PWild PWild PWild PWild)) () (EVar "PInv")) (arm PWild () (EApp (EVar "joinPolarities") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "fst") (EVar "pk"))) (EVar "occurrences")))))))) (EApp (EApp (EVar "zipL") (EVar "params")) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns")))))))
 (DTypeSig true "dataParamPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Polarity"))))))))
 (DFunDef false "dataParamPolarities" ((PVar "tab") (PVar "isExtern") (PVar "params") (PVar "anns") (PVar "variants")) (EIf (EVar "isExtern") (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "PInv"))) (EVar "params")) (EApp (EApp (EApp (EApp (EVar "inferParamPolarities") (EVar "tab")) (EVar "params")) (EVar "anns")) (EVar "variants"))))
 (DTypeSig true "variantPayload" (TyFun (TyCon "Variant") (TyCon "ConPayload")))
 (DFunDef false "variantPayload" ((PCon "Variant" PWild (PVar "payload"))) (EVar "payload"))
-(DTypeSig false "paramOccPolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "String") (TyFun (TyCon "Polarity") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Polarity")))))))
-(DFunDef false "paramOccPolarities" ((PVar "tab") (PVar "p") (PVar "pol") (PVar "t")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "paramOccurrences") (EVar "tab")) (EVar "p")) (EVar "pol")) (EVar "t"))))
+(DTypeSig false "occurrencePolarities" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Polarity"))))))
+(DFunDef false "occurrencePolarities" ((PVar "tab") (PVar "tys")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "n") (PTuple (PVar "pol") PWild))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EVar "pol") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EVar "PCo"))) (EVar "tys")))))
 (DTypeSig true "paramOccurrences" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "String") (TyFun (TyCon "Polarity") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))
-(DFunDef false "paramOccurrences" ((PVar "tab") (PVar "p") (PVar "pol0") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PVar "pol") (PCon "TyVar" (PVar "n"))) (EIf (EBinOp "==" (EVar "n") (EVar "p")) (EListLit (ETuple (EVar "pol") (EListLit))) (EListLit))) (clause (PWild (PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit)) (clause ((PVar "pol") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "pol")) (EVar "PContra"))) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))) (clause ((PVar "pol") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "paramOccurrences") (EVar "tab")) (EVar "p")) (EVar "pol"))) (EVar "ts"))) (clause ((PVar "pol") (PCon "TyEffect" (PVar "labels") (PVar "tails") (PVar "t"))) (EBinOp "++" (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t")))) (clause ((PVar "pol") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyRow" (PVar "labels") (PVar "tails") PWild)) (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails"))) (clause (PWild (PCon "TyAuth" PWild PWild)) (EListLit)) (clause ((PVar "pol") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "paramOccurrencesArgs") (EVar "tab")) (EVar "p")) (EVar "pol")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "tab")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")))) (EApp (EVar "builtinPolarities") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))))) (ELit (LInt 0))) (EVar "args"))) (arm PWild () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "q") (PVar "labels"))) (ETuple (EApp (EApp (EVar "polMul") (EVar "PInv")) (EVar "q")) (EVar "labels")))) (EBinOp "++" (EApp (EApp (EVar "go") (EVar "pol")) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))))))) (lgb "tailOccs" (clause ((PVar "pol") (PVar "labels") (PVar "tails")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (ETuple (EVar "pol") (EVar "labels")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "p")))) (EVar "tails")))))) (EApp (EApp (EVar "go") (EVar "pol0")) (EVar "x0"))))
-(DTypeSig false "paramOccurrencesArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "String") (TyFun (TyCon "Polarity") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))))
-(DFunDef false "paramOccurrencesArgs" ((PVar "tab") (PVar "p") (PVar "pol") (PVar "headPols") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "paramOccurrences") (EVar "tab")) (EVar "p")) (EApp (EApp (EVar "polMul") (EVar "pol")) (EApp (EApp (EVar "polarityAtOr") (EVar "headPols")) (EVar "i")))) (EVar "t")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
+(DFunDef false "paramOccurrences" ((PVar "tab") (PVar "p") (PVar "pol") (PVar "t")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "n") (PVar "occurrence"))) (EIf (EBinOp "==" (EVar "n") (EVar "p")) (EApp (EVar "Some") (EVar "occurrence")) (EVar "None")))) (EApp (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EVar "pol")) (EVar "t"))))
+(DTypeSig false "typeOccurrences" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "Polarity") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))
+(DFunDef false "typeOccurrences" ((PVar "tab") (PVar "pol0") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PVar "pol") (PCon "TyVar" (PVar "n"))) (EListLit (ETuple (EVar "n") (ETuple (EVar "pol") (EListLit))))) (clause (PWild (PRec "TyCon" ((rf "tyConName" PWild)) false)) (EListLit)) (clause ((PVar "pol") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "go") (EApp (EApp (EVar "polMul") (EVar "pol")) (EVar "PContra"))) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))) (clause ((PVar "pol") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EVar "pol"))) (EVar "ts"))) (clause ((PVar "pol") (PCon "TyEffect" (PVar "labels") (PVar "tails") (PVar "t"))) (EBinOp "++" (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t")))) (clause ((PVar "pol") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyRow" (PVar "labels") (PVar "tails") PWild)) (EApp (EApp (EApp (EVar "tailOccs") (EVar "pol")) (EVar "labels")) (EVar "tails"))) (clause (PWild (PCon "TyAuth" PWild PWild)) (EListLit)) (clause ((PVar "pol") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "t"))) (clause ((PVar "pol") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "typeOccurrencesArgs") (EVar "tab")) (EVar "pol")) (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "paramPolaritiesIn") (EVar "tab")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")))) (EApp (EVar "builtinPolarities") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))))) (ELit (LInt 0))) (EVar "args"))) (arm PWild () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PTuple (PVar "q") (PVar "labels")))) (ETuple (EVar "n") (ETuple (EApp (EApp (EVar "polMul") (EVar "PInv")) (EVar "q")) (EVar "labels"))))) (EBinOp "++" (EApp (EApp (EVar "go") (EVar "pol")) (EVar "a")) (EApp (EApp (EVar "go") (EVar "pol")) (EVar "b")))))))) (lgb "tailOccs" (clause ((PVar "pol") (PVar "labels") (PVar "tails")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "pol") (EVar "labels"))))) (EVar "tails"))))) (EApp (EApp (EVar "go") (EVar "pol0")) (EVar "x0"))))
+(DTypeSig false "typeOccurrencesArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "Polarity") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Polarity") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))))))))
+(DFunDef false "typeOccurrencesArgs" ((PVar "tab") (PVar "pol") (PVar "headPols") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "typeOccurrences") (EVar "tab")) (EApp (EApp (EVar "polMul") (EVar "pol")) (EApp (EApp (EVar "polarityAtOr") (EVar "headPols")) (EVar "i")))) (EVar "t")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
 (DTypeSig false "polMul" (TyFun (TyCon "Polarity") (TyFun (TyCon "Polarity") (TyCon "Polarity"))))
 (DFunDef false "polMul" ((PCon "PPhantom") PWild) (EVar "PPhantom"))
 (DFunDef false "polMul" (PWild (PCon "PPhantom")) (EVar "PPhantom"))

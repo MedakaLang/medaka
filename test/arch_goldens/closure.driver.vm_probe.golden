@@ -27,6 +27,7 @@ backend.extern_catalog
 backend.extern_requirements
 backend.global_plan
 backend.impl_groups
+backend.let_group_uses
 backend.llvm_emit
 backend.llvm_preamble
 backend.llvm_symbol_names
@@ -94,8 +95,10 @@ ir.core_ir_sexp
 ir.core_lint
 ir.core_locs
 ir.core_opt_devirt
+ir.core_opt_held
 ir.core_opt_inline
 ir.core_opt_lift
+ir.core_opt_local_functions
 ir.core_opt_num_sites
 ir.core_opt_simplify
 ir.core_opt_static

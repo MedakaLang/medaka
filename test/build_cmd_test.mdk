@@ -812,7 +812,93 @@ test "unit build: arithmetic through a Num dictionary traps at the operator" = w
         "xmod_generic/lib.mdk:3:",
       ],
     ),
+    (
+      "a scan copied for its dictionaries and its step",
+      genericTrap work "specialised_scan_overflow.mdk" [
+        "specialised_scan_overflow.mdk:6:33: ",
+      ],
+    ),
+    (
+      "a local loop used at one type",
+      genericTrap work "specialised_loop_division.mdk" [
+        "specialised_loop_division.mdk:7:17: ",
+      ],
+    ),
   ])
+
+-- `forward` and `later` hand their unit's callers a method the unit knows one
+-- impl of, which takes both parameters.  The entry's own impl takes one and keeps
+-- a total for each partial application, so neither function may take the second.
+earlyLib : String
+earlyLib =
+  """
+export interface Step a where
+  step : a -> Int -> Int
+  again : a -> Int -> Int
+  again x = step x
+
+export data Plain = Plain
+
+export
+plain : Plain
+plain = Plain
+
+export impl Step Plain where
+  step _ n = n + 1
+
+export
+forward : Step a => a -> Int -> Int
+forward x = step x
+
+export
+later : Step a => a -> Int -> Int
+later x =
+  let y = x
+  forward y
+"""
+
+earlyMain : String
+earlyMain =
+  """
+import lib.*
+
+data Summing = Summing
+
+impl Step Summing where
+  step _ =
+    let total = Ref 0
+    (n =>
+      total := !total + n
+      !total)
+
+twice : (Int -> Int) -> (Int, Int)
+twice f =
+  let first = f 1
+  (first, f 1)
+
+main =
+  println (twice (forward plain))
+  println (twice (forward Summing))
+  println (twice (later Summing))
+  println (twice (again Summing))
+"""
+
+test "unit build: a partial application of a forwarded method keeps one state" = withScratchDir
+  (work => match writeTree work [("lib.mdk", earlyLib), ("main.mdk", earlyMain)]
+    Err e => fail e
+    Ok () => match bothBuilds work "\{work}/main.mdk"
+      Err e => fail e
+      Ok (whole, units) =>
+        expectEach
+          (map
+            ((name, bin) => (
+              name,
+              match runWith [] bin
+                Ok (0, out, "") =>
+                  expectEqual "(2, 2)\n(1, 2)\n(1, 2)\n(1, 2)\n" out
+                other => fail (debug other),
+            ))
+            [("whole", whole), ("units", units)]))
 
 -- # Unit builds over a warm store
 
@@ -1375,7 +1461,8 @@ emitUnder runtime work store tag sets = do
   let argv =
     flatMap
         (name => ["-u", name])
-        (unitKnobs ++ ["MEDAKA_UNIT_PART", "MEDAKA_MODULE_STORE"])
+        (unitKnobs
+          ++ ["MEDAKA_UNIT_PART", "MEDAKA_MODULE_STORE", "MEDAKA_UNIT_BASE"])
       ++ [
         "MEDAKA_EMITTER_MODE=1",
         "MEDAKA_EMIT_UNITS=1",
@@ -1694,6 +1781,105 @@ test "unit emit: an emission from the record leaves what an emission of the whol
             :: recordRows work ("shapes.mdk", shapesSrc) 0 recordEdits
               ++ recordRows work ("mid.mdk", midSrc) 100 importEdits))
 
+-- The program of three modules, its `shapes` as [shapes].
+threeModules : String -> List (String, String)
+threeModules shapes = [
+  ("shapes.mdk", shapes),
+  ("mid.mdk", midSrc),
+  ("main.mdk", entrySrc),
+  ("medaka.toml", "[project]\nname = \"three\"\nsite-root = \".\"\n"),
+]
+
+-- A tree's record is filed under its entry's path, so `two` has none.  The
+-- pair `one` left in its unit directory stands in for it; `three`, the same
+-- sources with no pair, emits the whole program and must leave what `two`
+-- left.  Each tree names its trap sites from its own root, as the compiler's
+-- project does: a pair is of the files it names.  The part `two` emitted files the entry's IR with its record, so the
+-- emission after it plans from `two`'s own.
+test "unit emit: a tree with no record plans from the pair another tree's emission left" = withScratchDir
+  (work =>
+    let store = "\{work}/store"
+    let edited = threeModules (replaceAll "+ 40" "+ 41" shapesSrc)
+    match (do
+      _ <- writeTree "\{work}/one" (threeModules shapesSrc)
+      _ <- emitOver "\{work}/one" store "one" []
+      _ <- writeTree "\{work}/two" edited
+      handed <- emitOver "\{work}/two" store "two" [
+        "MEDAKA_UNIT_BASE=\{store}.one",
+      ]
+      _ <- writeTree "\{work}/three" edited
+      alone <- emitOver "\{work}/three" store "three" []
+      _ <- writeTree
+        "\{work}/two"
+        (threeModules (replaceAll "+ 40" "+ 42" shapesSrc))
+      own <- emitOver "\{work}/two" store "two-again" []
+      Ok (handed, alone, own))
+      Err e => fail e
+      Ok (Emitted code out err listed, Emitted aloneCode aloneOut aloneErr aloneListed, Emitted ownCode _ ownErr _) => expectAll
+        [
+          labelFail
+            "the exit statuses"
+            (expectEqual (0, 0, 0) (code, aloneCode, ownCode)),
+          labelFail "from the pair" (expectEqual FromPart (cameBy err)),
+          labelFail
+            "and says so"
+            (expectTextContainsAll ["plans from the one handed to it"] err),
+          labelFail "with no pair" (expectEqual FromWhole (cameBy aloneErr)),
+          labelFail "the entry's IR" (expectEqual aloneOut out),
+          labelFail "the manifest" (expectEqual aloneListed listed),
+          labelFail "from its own record" (expectEqual FromPart (cameBy ownErr)),
+        ])
+
+-- Run [script] with `sh`: an error unless it exits 0 and says nothing.
+shDone : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+shDone script = do
+  (code, _, err) <- boundedInTree 60 "sh" ["-c", script]
+  if code == 0 && err == "" then
+    Ok ()
+  else
+    Err "sh exited \{intToString code}: \{err}"
+
+-- An emission that finds nothing changed leaves the pair as well: the binary
+-- its build links may be the first of its name.  And a pair is two files
+-- copied one at a time, so an entry IR that is not the text the record names
+-- is no pair: the emission that is handed it emits the whole program.
+test "unit emit: an unchanged emission leaves the pair, and a pair with another entry IR is refused" = withScratchDir
+  (work =>
+    let store = "\{work}/store"
+    let edited = threeModules (replaceAll "+ 40" "+ 41" shapesSrc)
+    let spoil =
+      "for f in \{store}.again/base-*.ll; do echo '; spoiled' >> \"$f\"; done"
+    match (do
+      _ <- writeTree "\{work}/one" (threeModules shapesSrc)
+      _ <- emitOver "\{work}/one" store "one" []
+      again <- emitOver "\{work}/one" store "again" []
+      _ <- writeTree "\{work}/two" edited
+      handed <- emitOver "\{work}/two" store "two" [
+        "MEDAKA_UNIT_BASE=\{store}.again",
+      ]
+      _ <- shDone spoil
+      _ <- writeTree "\{work}/three" edited
+      spoiled <- emitOver "\{work}/three" store "three" [
+        "MEDAKA_UNIT_BASE=\{store}.again",
+      ]
+      Ok (again, handed, spoiled))
+      Err e => fail e
+      Ok (Emitted _ _ againErr _, Emitted code out err listed, Emitted spoiledCode spoiledOut spoiledErr spoiledListed) => expectAll
+        [
+          labelFail
+            "the exit statuses"
+            (expectEqual (0, 0) (code, spoiledCode)),
+          labelFail
+            "nothing changed"
+            (expectEqual FromRecord (cameBy againErr)),
+          labelFail "from the pair" (expectEqual FromPart (cameBy err)),
+          labelFail
+            "from the spoiled pair"
+            (expectEqual FromWhole (cameBy spoiledErr)),
+          labelFail "the entry's IR" (expectEqual spoiledOut out),
+          labelFail "the manifest" (expectEqual spoiledListed listed),
+        ])
+
 -- An extern is called by its declared type, and no unit's interface names one.
 rootSrc : String
 rootSrc = """
@@ -1890,10 +2076,233 @@ test "unit emit: an emission of the whole over a record says why the record was 
         "a new type"
         (expectTextContainsAll
           [
-            "units: the whole program is emitted: step changed in more than function bodies and signatures",
+            "units: the whole program is emitted: step changed in more than function bodies, signatures and constructors",
           ]
           surface),
     ])
+
+-- A module of three types, one exported with its constructors and two it
+-- keeps to itself.  Its functions are too big to be handed on.
+kindsSrc : String
+kindsSrc =
+  """
+public export data Kind =
+  | Small
+  | Large Int
+
+data Inner = Inner Int | Empty
+
+data Wrapped f = Wrapped (f Int) | Bare
+
+export
+make : Int -> Kind
+make n = if n > 9 then Large (n + \{sumTerms ()}) else Small
+
+export
+inner : Int -> Int
+inner n = match Inner n
+  Inner k => k + \{sumTerms ()}
+  _ => 0
+"""
+
+-- Matches on each constructor of `Kind`, so that one more is a warning here.
+weigherSrc : String
+weigherSrc =
+  """
+import kinds.{Kind(..)}
+
+export
+weigh : Kind -> Int
+weigh Small = 1 + \{sumTerms ()}
+weigh (Large _) = 0
+"""
+
+-- Hands values of `Kind` on and names none of its constructors.
+passSrc : String
+passSrc =
+  """
+import kinds.{Kind, make}
+
+export
+again : Int -> Kind
+again n = make (n + \{sumTerms ()})
+"""
+
+kindsMain : String
+kindsMain =
+  """
+import kinds.{inner}
+import weigher.{weigh}
+import pass.{again}
+
+main : <IO> Unit
+main = println (intToString (weigh (again 12) + inner 1))
+"""
+
+-- Edits of `kinds.mdk`: a unit reads the constructors of a type where it
+-- names one, and `weigher` alone names one of `Kind`.
+kindEdits : List RecordEdit
+kindEdits = [
+  RecordEdit
+    "a constructor added to a type the module keeps to itself"
+    "Inner Int | Empty"
+    "Inner Int | Empty | Spare"
+    FromPart,
+  RecordEdit
+    "a constructor added to a type an importer matches on"
+    "  | Large Int\n"
+    "  | Large Int\n  | Huge\n"
+    FromReaders,
+  RecordEdit
+    "the constructors of that type in another order"
+    "  | Small\n  | Large Int\n"
+    "  | Large Int\n  | Small\n"
+    FromReaders,
+  RecordEdit "the first types again" "| Small" "| Small" FromReaders,
+  -- the impl a `deriving` clause becomes is read by every importer
+  RecordEdit
+    "an interface derived for that type"
+    "  | Large Int\n"
+    "  | Large Int\n  deriving (Eq)\n"
+    FromWhole,
+  RecordEdit "the first types after it" "| Small" "| Small" FromWhole,
+  -- the kind of a parameter comes from the constructors
+  RecordEdit
+    "a constructor added to a type with a parameter"
+    "Wrapped (f Int) | Bare"
+    "Wrapped (f Int) | Bare | Both"
+    FromWhole,
+  RecordEdit "the first types once more" "| Small" "| Small" FromWhole,
+]
+
+passImport : String
+passImport = "import kinds.{Kind, make}"
+
+-- Edits of `pass.mdk` over the first `kinds.mdk`: the constructors an import
+-- brings say nothing to another module while no declaration it reads writes
+-- one.
+passEdits : List RecordEdit
+passEdits = [
+  RecordEdit
+    "the constructors of a type listed in an import, for a function the module keeps to itself"
+    passImport
+    "import kinds.{Kind(..), make}\n\nspare : Kind -> Int\nspare Small = 1\nspare _ = 2"
+    FromPart,
+  RecordEdit
+    "a constructor a function with no signature builds"
+    passImport
+    "import kinds.{Kind(..), make}\n\nexport\nsmallest = Small"
+    FromWhole,
+]
+
+test "unit emit: a constructor that moves lowers the units that name one of its type" = withScratchDir
+  (work => match writeTree work [
+    ("kinds.mdk", kindsSrc),
+    ("weigher.mdk", weigherSrc),
+    ("pass.mdk", passSrc),
+    ("main.mdk", kindsMain),
+  ]
+    Err e => fail e
+    Ok () => match emitOver work "\{work}/recorded" "base" []
+      Err e => fail e
+      Ok (Emitted code _ err _) =>
+        expectEach
+          (("the empty store", expectEqual (0, FromWhole) (code, cameBy err))
+            :: recordRows work ("kinds.mdk", kindsSrc) 0 kindEdits
+              ++ recordRows work ("pass.mdk", passSrc) 100 passEdits))
+
+-- A module of an exported record, a record it keeps to itself with a field
+-- of the same name, and a type it keeps to itself that a function small
+-- enough to be copied builds.
+recsSrc : String
+recsSrc =
+  """
+public export data Shown = Shown { amount : Int, label : String }
+
+data Kept = Kept { amount : Int, spare : Int }
+
+data Pair = Pair Int Int
+
+export
+shown : Int -> Shown
+shown n = Shown { amount = n + \{sumTerms ()}, label = "s" }
+
+export
+kept : Int -> Int
+kept n = (Kept { amount = n, spare = \{sumTerms ()} }).amount
+
+export
+tiny : Int -> Pair
+tiny n = Pair n 1
+
+export
+first : Pair -> Int
+first (Pair a _) = a + \{sumTerms ()}
+"""
+
+-- Reads the field `amount` of `Shown` and of a record of its own, and holds
+-- the body of `tiny`.
+recsUserSrc : String
+recsUserSrc =
+  """
+import recs.{Shown, first, shown, tiny}
+
+data Mine = Mine { amount : Int }
+
+export
+total : Int -> Int
+total n =
+  (Mine { amount = n + \{sumTerms ()} }).amount
+    + (shown n).amount
+    + first (tiny n)
+"""
+
+recsMain : String
+recsMain =
+  """
+import recs.{kept}
+import user.{total}
+
+main : <IO> Unit
+main = println (intToString (total 1 + kept 2))
+"""
+
+-- Edits of `recs.mdk`.  The source of another module can write a field of
+-- `Shown` alone, and a program holds a record by its constructor.
+recEdits : List RecordEdit
+recEdits = [
+  RecordEdit
+    "the fields of a record the module keeps to itself, in another order"
+    "Kept { amount : Int, spare : Int }"
+    "Kept { spare : Int, amount : Int }"
+    FromPart,
+  RecordEdit
+    "the fields of an exported record an importer reads, in another order"
+    "Shown { amount : Int, label : String }"
+    "Shown { label : String, amount : Int }"
+    FromReaders,
+  RecordEdit "the first records again" "data Kept" "data Kept" FromReaders,
+  -- the clauses of `first` no longer cover the type, and the emission says so
+  RecordEdit
+    "a constructor added to a type kept to the module, which a body another unit copied builds"
+    "data Pair = Pair Int Int"
+    "data Pair = Pair Int Int | Solo"
+    FromReaders,
+]
+
+test "unit emit: a field that moves lowers the units that write it or hold its record" = withScratchDir
+  (work => match writeTree work [
+    ("recs.mdk", recsSrc),
+    ("user.mdk", recsUserSrc),
+    ("main.mdk", recsMain),
+  ]
+    Err e => fail e
+    Ok () => match emitOver work "\{work}/recorded" "base" []
+      Err e => fail e
+      Ok (Emitted code _ err _) =>
+        expectEach
+          (("the empty store", expectEqual (0, FromWhole) (code, cameBy err))
+            :: recordRows work ("recs.mdk", recsSrc) 0 recEdits))
 
 -- A module whose one function is too big to be handed on.
 leafSrc : String

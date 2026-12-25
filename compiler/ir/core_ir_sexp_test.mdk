@@ -620,6 +620,7 @@ corpusSample : List String
 corpusSample = [
   "arrays_ranges.mdk",
   "authority_handle.mdk",
+  "call_mode_over_order.mdk",
   "debug_control_chars.mdk",
   "fs_family_links_times.mdk",
   "fs_family_messy_tree.mdk",

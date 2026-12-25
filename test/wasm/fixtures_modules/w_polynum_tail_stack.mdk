@@ -1,8 +1,28 @@
 -- P0-7 regression: an un-annotated (Num-polymorphic) self-tail-recursive loop.
 -- Its recursive call lowers to a `CDict` head (the dict-pass widens the callee with
--- a leading Num dict param), which historically stayed a plain `call` + `return` on
--- wasm — growing the stack and overflowing V8.  The recursive self-call MUST now be a
--- `return_call` (constant stack); N=1_000_000 would overflow a plain-call stack.
--- (No signature on purpose: the annotated monomorphic path already tail-called.)
+-- leading dict params) and must be a `return_call` (constant stack): N=1_000_000
+-- overflows V8's stack under a plain `call` + `return`.
+-- (No signature on purpose: an annotated monomorphic loop has no dictionary.)
+-- `grow` calls itself at a larger type each round, so no copy of `polyLoop` can be
+-- made for a known dictionary: the last round runs it at `Wrap (Wrap Int)`.
+data Wrap a = Wrap a deriving (Eq)
+
+impl Num (Wrap a) requires Num a where
+  add (Wrap a) (Wrap b) = Wrap (a + b)
+  sub (Wrap a) (Wrap b) = Wrap (a - b)
+  mul (Wrap a) (Wrap b) = Wrap (a * b)
+  div (Wrap a) (Wrap b) = Wrap (div a b)
+  rem (Wrap a) (Wrap b) = Wrap (rem a b)
+  negate (Wrap a) = Wrap (negate a)
+  abs (Wrap a) = Wrap (abs a)
+  signum (Wrap a) = Wrap (signum a)
+  fromInt n = Wrap (fromInt n)
+
 polyLoop acc n = if n == 0 then acc else polyLoop (acc + n) (n - 1)
-main = println (polyLoop 0 1000000)
+
+grow : (Num a, Eq a) => Int -> a -> a -> Bool
+grow 0 n total = polyLoop 0 n == total
+grow k n total = grow (k - 1) (Wrap n) (Wrap total)
+
+-- 1 + 2 + … + 1000000 = 1000000 * 1000001 / 2
+main = println (grow 2 1000000 500000500000)

@@ -385,11 +385,19 @@ externDeclNamesOfDecls ((DAttrib _ inner) :: rest) =
   externDeclNamesOfDecls [inner] ++ externDeclNamesOfDecls rest
 externDeclNamesOfDecls (_ :: rest) = externDeclNamesOfDecls rest
 
--- named-field constructor field order: maps ctor name → ordered field name list.
--- Only ConNamed variants produce entries; positional ConPos ones produce nothing.
+-- Each named-field constructor's field names, in declaration order.  A positional
+-- constructor has no entry.  Read at every field access, so it is a map: a program
+-- may declare hundreds.
+ctorFieldOrdersRef : Ref (OrdMap (List String))
+ctorFieldOrdersRef = Ref omEmpty
+
+-- Reads the table off a program's declarations.  The first declaration of a
+-- constructor name wins.
 export
-ctorFieldOrdersRef : Ref (List (String, List String))
-ctorFieldOrdersRef = Ref []
+installCtorFieldOrders : List Decl -> Unit
+installCtorFieldOrders decls =
+  ctorFieldOrdersRef :=
+    omFromPairs (reverseL (declaredRecordFieldOrders decls)) omEmpty
 
 -- ARGSTAMP-UNIFY / genuine #21: per (impl-method-name, route-word) the number of
 -- LEADING dict params the elaborated impl method consumes.  An arg-position RDict site
@@ -901,7 +909,7 @@ matchPat (PRng (LByte lo) (LByte hi) incl) (VInt v)
 -- binds them (its first alternative's), which the slots `annotate` numbers follow
 matchPat (POr alts) v =
   map (orderBinds (patBindings (POr alts))) (findMap (a => matchPat a v) alts)
-matchPat (PAnn p _) v = matchPat p v
+matchPat (PAnn p _ | PLoc _ p) v = matchPat p v
 matchPat _ _ = None
 
 orderBinds : List String -> List (String, Value e) -> List (String, Value e)
@@ -939,7 +947,7 @@ matchRecFields ((RecPatField f _ _ mp) :: rest) fs = match lookupAssoc f fs
 -- declaration order; `None` for a constructor `ctorFieldOrdersRef` does not hold.
 namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
 namedCtorFields ctor vals =
-  map (order => zipFieldOrder order vals) (lookupAssoc ctor !ctorFieldOrdersRef)
+  map (order => zipFieldOrder order vals) (omLookup ctor !ctorFieldOrdersRef)
 
 -- Zip a registered ctor's field order with its positional VCon vals into a
 -- name->value assoc, so a record pattern can match a named-field data variant
@@ -1882,7 +1890,7 @@ evalFieldAssign env (FieldAssign k e) = (k, eval env e)
 -- value was built.  A constructor the table does not hold builds a VRecord.
 export
 recordCreateValue : String -> List (String, Value e) -> Value e
-recordCreateValue name assigns = match lookupAssoc name !ctorFieldOrdersRef
+recordCreateValue name assigns = match omLookup name !ctorFieldOrdersRef
   Some order => VCon name (recordCreateVals name order assigns)
   None => VRecord name assigns
 
@@ -1902,7 +1910,7 @@ evalRecordUpdate : Value e -> List (String, Value e) -> Value e
 evalRecordUpdate (VRecord name existing) updates =
   VRecord name (map (mergeField updates) existing)
 evalRecordUpdate (VCon name vals) updates =
-  match lookupAssoc name !ctorFieldOrdersRef
+  match omLookup name !ctorFieldOrdersRef
     Some order => VCon name (applyVariantUpdates updates order vals)
     None => panic "record update on non-record"
 evalRecordUpdate _ _ = panic "record update on non-record"
@@ -1945,7 +1953,7 @@ evalVariantUpdate con v _ =
   panic "evalVariantUpdate: not a constructor: \{con} got \{ppValue v}"
 
 ctorFieldOrderFor : String -> List String
-ctorFieldOrderFor con = match lookupAssoc con !ctorFieldOrdersRef
+ctorFieldOrderFor con = match omLookup con !ctorFieldOrdersRef
   Some fs => fs
   None => panic ("evalVariantUpdate: unknown constructor " ++ con)
 
@@ -4586,10 +4594,8 @@ export
 funNamesOf : List Decl -> List String
 funNamesOf decls = map fst (funDefs decls)
 
+-- [decls] without the functions named in [names].
 export
-dropShadowedExp : List String -> List Decl -> List Decl
-dropShadowedExp names decls = dropShadowed names decls
-
 dropShadowed : List String -> List Decl -> List Decl
 dropShadowed _ [] = []
 dropShadowed names (d :: rest)
@@ -5047,7 +5053,7 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
   let allDecls = preludeDecls ++ moduleDecls
   let dispositions = facts.pfDispositions
   ctorToTypeRef := buildCtorToType allDecls
-  ctorFieldOrdersRef := declaredRecordFieldOrders allDecls
+  installCtorFieldOrders allDecls
   ffiExternNamesRef := externDeclNamesOfDecls allDecls
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls

@@ -22,6 +22,8 @@ import ir.core_ir.{
   UnfoldTarget(..),
   Unfolding(..),
   entryParts,
+  instanceWord,
+  intNumKey,
   leadingDictParams,
   originOf,
 }
@@ -99,7 +101,31 @@ tableHeadNames (Some (ForwardWithLiteral _ _ head _)) = [headName head]
 tableHeadNames (Some (ForwardAtLeast _ _ _ head _)) = [headName head]
 tableHeadNames _ = []
 
--- Replace every call of a trivial definition by its unfolding.  [noInline] names
+-- An application of `Num Int`'s own arithmetic method as the operator the method
+-- runs, at the application's location.
+export
+intOperator : CExpr -> List CExpr -> CallSite -> Option CExpr
+intOperator (CMethod name ev) args (CallSite _ _ loc)
+  | instanceWord ev.meDispatch == Some intNumKey = match args
+    [a, b] => map (op => CBinPrim op a b "Int" loc) (operatorOf name)
+    [a] if name == "negate" => Some (CBinPrim "-" (CLit (LInt 0)) a "Int" loc)
+    _ => None
+intOperator _ _ _ = None
+
+-- The primitive operator a `Num` method is at `Int`.
+export
+operatorOf : String -> Option String
+operatorOf "add" = Some "+"
+operatorOf "sub" = Some "-"
+operatorOf "mul" = Some "*"
+operatorOf "div" = Some "/"
+operatorOf "rem" = Some "%"
+operatorOf _ = None
+
+-- Replace every call of a trivial definition by its unfolding, and every call of
+-- `Num Int`'s arithmetic by its operator.  A dictionary made constant leaves
+-- such calls where the source wrote an operator, and the method's own body
+-- names no location an overflow could be reported at.  [noInline] names
 -- the top-level functions a `@noinline` attribute marks; they keep their calls.
 export
 inlineTrivialCalls : List String -> CProgram -> CProgram
@@ -145,11 +171,13 @@ scalarLit (LFloat _) = False
 scalarLit _ = True
 
 unfoldSite : OrdMap Unfolding -> OrdMap Unit -> CExpr -> CExpr
-unfoldSite table scope (e@(CApp head args site)) = match siteTarget scope head
-  Some target => match omLookup (targetKey target) table
-    Some u => optionOr e (unfoldAt u args site)
-    None => e
-  None => e
+unfoldSite table scope (e@(CApp head args site)) =
+  match intOperator head args site
+    Some operator => operator
+    None => optionOr e (do
+      target <- siteTarget scope head
+      u <- omLookup (targetKey target) table
+      unfoldAt u args site)
 unfoldSite _ _ e = e
 
 -- The definition a call head names, when a binder in [scope] does not rebind it.

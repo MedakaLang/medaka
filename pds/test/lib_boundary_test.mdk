@@ -1,7 +1,7 @@
 {- | The `pds/lib` ⇄ `pds/shell` boundary and the secret-containment
    properties that share its source.
 
-   Six source-shape checks, each a fold over a file's lines:
+   Seven source-shape checks, each a fold over a file's lines:
 
    1. `pds/lib/*.mdk` must never import `pds/shell/` — the pure core
       performs no I/O (`pds/README.md`'s "Layout").
@@ -35,6 +35,9 @@
       carries `Sign` or `Mint`. Test and vector files that grade the raw
       primitives are allowed by file and name, each with its reason. Its
       scope is every `.mdk` file under `pds/`.
+   7. The secrets kept as hex text are read and written by `lib.secret_text`,
+      whose code `pds/test/constant_time_signing.sh` runs under memcheck, and
+      not by `hex`, which branches on every digit.
 
    These are source-shape properties, so they are graded here rather than in
    `pds/test/trust_boundary_guards_test.mdk`, whose cells run one probe
@@ -650,6 +653,48 @@ rawSignerLedger = [
   ),
 ]
 
+-- # Check 7 — secret hex text goes through `lib.secret_text`
+
+{- | The expressions that turn a secret's hex text into bytes or back, with the
+   file each one is in. The other two modules also handle public hex, so
+   `hex` itself is refused only in `pds/serve.mdk`, which has none. -}
+secretHexSites : List (String, String)
+secretHexSites = [
+  ("serve.mdk", "match decodeSecretFile text"),
+  ("serve.mdk", "hasDistinctBytes minSecretDistinctBytes bytes"),
+  ("serve.mdk", "\\{encodeSecretHex bytes}"),
+  ("serve.mdk", "digest <- decodeSecretHex digestText"),
+  ("keygen.mdk", "writeFilePrivate path \"\\{encodeSecretHex bytes}"),
+  ("persist.mdk", "\\{encodeSecretHex (credentialDigest record)}"),
+]
+
+-- | One violation line per secret codec site missing from its file, and one
+-- per import of `hex` in the entry point.
+secretHexHits : (String, String) -> List String
+secretHexHits (path, content) =
+  let base = basename path
+  let missing =
+    filter
+      ((file, site) => file == base && not (contains site content))
+      secretHexSites
+  let imports =
+    filter
+      (line => base == "serve.mdk" && startsWith "import hex" line)
+      (lines content)
+  map
+      ((_, site) => "\{path}: a secret's hex text is not handled by `\{site}`")
+      missing
+    ++ map
+      (line => "\{path}: `\{line}` brings a codec that branches on digits")
+      imports
+
+secretHexSources : Unit -> <FileRead, IO> Result String (List (String, String))
+secretHexSources () = withContents [
+  entryPath (),
+  underRoot "pds/shell/keygen.mdk",
+  underRoot "pds/shell/persist.mdk",
+]
+
 -- | The prefix `repoRelative` strips: the repository root and a separator.
 rootPrefix : Unit -> <IO> String
 rootPrefix () = underRoot ""
@@ -835,6 +880,11 @@ test "no module outside lib.sign, lib.secp256k1 and lib.jwt imports a raw signer
   expectNoFindings
     "real tree: a raw signer is imported outside its labelled wrapper"
     (sweep (overFiles (rawSignerHits (rootPrefix ()))) (pdsSources ()))
+
+test "a secret kept as hex text is read and written by lib.secret_text" =
+  expectNoFindings
+    "a secret's hex text handled outside lib.secret_text"
+    (sweep (overFiles secretHexHits) (secretHexSources ()))
 
 test "every raw-signer ledger row is still used" =
   expectNoFindings
@@ -1231,6 +1281,25 @@ test "mutation control: the raw-signer ledger is per name, not per file" =
       (withImports (underRoot "pds/test/jwt_test.mdk") [
         "import lib.secp256k1.{ecdsaSignDigest}",
       ]))
+
+test "mutation control: a secret file decoded by hex in pds/serve.mdk is caught" =
+  expectFindings
+    "the entry point's secret read put back on hex.decode"
+    (sweep
+      (overFiles secretHexHits)
+      (map
+        (map ((path, content) => (
+          path,
+          replaceAll "decodeSecretFile text" "decode (trim text)" content,
+        )))
+        (secretHexSources ())))
+
+test "mutation control: an import of hex in pds/serve.mdk is caught" =
+  expectFindings
+    "hex imported into the entry point"
+    (sweep
+      (overFiles secretHexHits)
+      (withImports (entryPath ()) ["import hex.{decode}"]))
 
 -- # Non-vacuity
 

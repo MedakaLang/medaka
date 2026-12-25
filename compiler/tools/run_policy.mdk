@@ -397,7 +397,10 @@ firstMalformed atom choices first =
   let malformed entry =
     not
       (isEmpty
-        (effectParamProblems atom.label atom.domainTop (EPProduct entry)))
+        (effectParamProblems
+          (EffLabel atom.label atom.origin)
+          atom.domainTop
+          (EPProduct entry)))
   let isBad (axis, value) = malformed [(axis, value)]
   let bad =
     findMap

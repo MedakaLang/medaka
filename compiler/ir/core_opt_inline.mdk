@@ -40,15 +40,28 @@ import ir.core_walk.{
   clauseBody,
   foldExpr,
   freeNames,
+  mapBodies,
   mapChildren,
   patBinders,
   readsFallthrough,
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
-  rewriteProgramScoped,
 }
 import ir.constructor_facts.{declaredCtorArity, declaredCtorOwner}
+import ir.core_opt_held.{
+  Held(..),
+  Store,
+  allocations,
+  freeIn,
+  hasIf,
+  holdAll,
+  holdParts,
+  mentions,
+  opened,
+  walkHeld,
+  withHeld,
+}
 import ir.core_opt_wrapper.{forwardsToWorker}
 import ir.core_opt_simplify.{
   SimplifyFacts(..),
@@ -62,7 +75,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
 import string.{indexOf}
-import support.util.{lenKey, reverseL, startsWith}
+import support.util.{fallthroughName, lenKey, reverseL, startsWith}
 import types.runtime_types.{
   BinderRow(..),
   BinderTypeTable,
@@ -234,7 +247,11 @@ inlineRound round reach noInline table (prog@(CProgram _ _ _ _ _ declFacts)) =
     inOrdinal = Ref 0,
     inRefused = Ref omEmpty,
   }
-  rewriteProgramScoped (visit inliner 0 (Ref 0)) prog
+  let spent = Ref 0
+  mapBodies
+    (scope body => withHeld facts.store body (_ =>
+      rewriteExprScoped (visitSite inliner spent) scope body))
+    prog
 
 -- ── profitability ─────────────────────────────────────────────────────────
 
@@ -259,12 +276,13 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 --   The LLVM emitter's output is inlined again by clang, so there P1 to P5 are
 --   the calls only this pass can settle; bytecode runs as emitted, and a call
 --   it keeps costs a frame every time it runs;
--- - P7: the callee is a function, not an impl entry (P5 judges those), and an
---   argument is a lambda the body passes to another call, itself or inside a
---   lambda it passes, so a loop it reaches can be copied for it
+-- - P7: an argument is a lambda the body passes to another call, itself or
+--   inside a lambda it passes, so a loop it reaches can be copied for it
 --   (`specializeStaticArgs`), as GHC's inliner favours a lambda argument.  A
 --   body that only calls the lambda gains one indirect call, which clang's
---   inlining can take as well;
+--   inlining can take as well.  An impl entry has to pass the lambda on when it
+--   is called: one that returns a closure over it, as a state monad's bind does,
+--   is judged by P5, whose block has the calls in that closure inlined;
 -- - P8: the call has a source location and the body can abort at a place that has
 --   none, as a library function's `panic` does.  The copy takes the call's
 --   location (`inheritCalls`), so the message names the call at no cost to a run
@@ -292,7 +310,7 @@ profitable inliner scope site call callee args =
     || settledByLiterals inliner.inFacts scope callee args
     || settlesDecision inliner.inFacts scope site callee args
     || inliner.inReach == EverySmallCall && callee.ceSize <= smallBodyBudget
-    || not callee.ceEntry && passesLambda callee args
+    || passesLambda inliner.inFacts callee args
     || inliner.inReach == ThroughWrappers
       && (callee.ceForwards || callee.ceUnwraps)
 
@@ -324,13 +342,24 @@ abortingExterns : List String
 abortingExterns =
   ["panic", "indexError", "indexErrorAt", "sliceError", "stringSliceBytes"]
 
-passesLambda : Callee -> List CExpr -> Bool
-passesLambda callee args =
+passesLambda : SimplifyFacts -> Callee -> List CExpr -> Bool
+passesLambda facts callee args =
+  let passes = if callee.ceEntry then passesNow facts else passesOn
   any
     (pair => match pair
-      (PVar v _ _, CLam _ _) => passesOn v callee.ceBody
+      (PVar v _ _, CLam _ _) => passes v callee.ceBody
       _ => False)
     (zip callee.ceParams args)
+
+-- [v] is an argument of a call that [body] makes in its own activation, or is
+-- read in a lambda that is an argument of a function so called.
+passesNow : SimplifyFacts -> String -> CExpr -> Bool
+passesNow _ _ (CLam _ _) = False
+passesNow facts v e =
+  not (buildsConstructor facts e) && passedHere v e
+    || (match coreChildren e
+      Some kids => any (passesNow facts v) kids
+      None => False)
 
 -- [v] is an argument of a call in [body], or is read in a lambda that is.
 passesOn : String -> CExpr -> Bool
@@ -452,9 +481,10 @@ tupleArity _ = None
 settledByLiterals : SimplifyFacts -> OrdMap Unit -> Callee -> List CExpr -> Bool
 settledByLiterals facts scope callee args =
   callee.ceBranches
-    && hasIf callee.ceBody
+    && hasIf facts.store callee.ceBody
     && any isLiteral args
-    && not (hasIf (simplifyExpr facts scope (trialBlock callee args)))
+    && not
+      (hasIf facts.store (simplifyExpr facts scope (trialBlock callee args)))
 
 trialBlock : Callee -> List CExpr -> CExpr
 trialBlock callee args =
@@ -465,35 +495,21 @@ isLiteral : CExpr -> Bool
 isLiteral (CLit _) = True
 isLiteral _ = False
 
-hasIf : CExpr -> Bool
-hasIf e = foldExpr (acc n => acc || isIf n) False e
-
-isIf : CExpr -> Bool
-isIf (CIf _ _ _) = True
-isIf _ = False
-
 -- The body has an `if` or a decision, so its result may be chosen by a test.
 hasBranch : CExpr -> Bool
-hasBranch e = foldExpr (acc n => acc || isIf n || isDecision n) False e
+hasBranch e = foldExpr (acc n => acc || isBranch n) False e
 
-isDecision : CExpr -> Bool
-isDecision (CDecision _ _ _) = True
-isDecision _ = False
-
--- The closures and constructor cells [e] builds: a lambda, a saturated
--- constructor application, a tuple and a record.
-allocations : SimplifyFacts -> CExpr -> Int
-allocations facts e = foldExpr (n x => n + allocates facts x) 0 e
-
-allocates : SimplifyFacts -> CExpr -> Int
-allocates _ (CLam _ _) = 1
-allocates _ (CTuple _) = 1
-allocates _ (CRecord _ _) = 1
-allocates facts (CApp (CVar c _) args _) =
-  if declaredCtorArity facts.ctors c == Some (length args) then 1 else 0
-allocates _ _ = 0
+isBranch : CExpr -> Bool
+isBranch (CIf _ _ _) = True
+isBranch (CDecision _ _ _) = True
+isBranch _ = False
 
 -- ── sites ─────────────────────────────────────────────────────────────────
+
+-- `visit` at a node outside every inlined body, its large parts held.
+visitSite : Inliner -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
+visitSite inliner spent scope e =
+  visit inliner 0 spent scope (holdParts inliner.inFacts.store e)
 
 -- One node of the walk at nesting [depth]; [spent] counts the inlinings the
 -- enclosing outermost site has opened.
@@ -845,7 +861,7 @@ trialled : Inliner ->
   List CExpr ->
   Option CExpr
 trialled inliner depth spent scope callee args
-  | allocations inliner.inFacts (trialBlock callee args) == 0
+  | allocations inliner.inFacts.store (trialBlock callee args) == 0
     && not (hasCall callee.ceBody) = None
   | otherwise = run omEmpty trialRuns
   where
@@ -872,9 +888,9 @@ trialled inliner depth spent scope callee args
           if paysOff
             inliner.inFacts
             callee
-            (allocations inliner.inFacts raw)
-            (allocations inliner.inFacts out) then
-            Some out
+            (allocations inliner.inFacts.store raw)
+            (allocations inliner.inFacts.store out) then
+            Some (holdAll inliner.inFacts.store out)
           else
             inliner.inFresh := numbered
             None
@@ -941,10 +957,9 @@ expand : Inliner ->
   List CExpr ->
   CExpr
 expand inliner depth spent scope callee args =
-  settle
-    inliner.inFacts
-    scope
-    (unsettled inliner depth spent scope noDeclLoc callee args)
+  let block = unsettled inliner depth spent scope noDeclLoc callee args
+  let out = settle inliner.inFacts scope block
+  if depth == 0 then holdAll inliner.inFacts.store out else out
 
 -- The block a call becomes before it is simplified: the arguments bound, then the
 -- body with its own calls inlined.  [fail] is the failure site of the decisions
@@ -989,10 +1004,10 @@ settle : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
 settle facts scope block =
   let once = simplifyExpr facts scope block
   let moved = Ref 0
-  let flat = rewriteExpr (tidy moved) once
+  let flat = rewriteExpr (tidy facts.store moved) once
   let settled = if !moved == 0 then once else simplifyExpr facts scope flat
-  match rewriteExpr (tidy (Ref 0)) settled
-    CBlock [CSExpr only] => only
+  match rewriteExpr (tidy facts.store (Ref 0)) settled
+    CBlock [CSExpr only] => opened facts.store only
     other => other
 
 -- A block of one expression is that expression.  A `let` of a block whose other
@@ -1000,29 +1015,38 @@ settle facts scope block =
 -- none read by the statements after the `let`, is the block's statements and a
 -- `let` of its last expression.  An inlined body may shadow its own binder, and
 -- both then carry one name, so such a read is of the outer one.
-tidy : Ref Int -> CExpr -> CExpr
-tidy moved (CBlock [CSExpr e]) =
+tidy : Store -> Ref Int -> CExpr -> CExpr
+tidy st moved (CBlock [CSExpr e]) =
   moved := !moved + 1
-  e
-tidy moved (CBlock stmts) = CBlock (floated moved stmts)
-tidy _ e = e
+  opened st e
+tidy st moved (CBlock stmts) = CBlock (floated st moved stmts)
+tidy st moved (e@(CVar _ (ALocal _ _))) = tidyHeld st moved e
+tidy _ _ e = e
 
-floated : Ref Int -> List CStmt -> List CStmt
-floated _ [] = []
-floated moved ((stmt@(CSLet False pat (CBlock inner))) :: rest) =
-  let after = floated moved rest
-  match floatable inner
-    Some (lead, e) if not (readsBinders lead pat rest) =>
-      moved := !moved + 1
-      lead ++ (CSLet False pat e :: after)
-    _ => stmt :: after
-floated moved (stmt :: rest) = stmt :: floated moved rest
+-- `tidy` at every node of the held term [e] stands for.
+tidyHeld : Store -> Ref Int -> CExpr -> CExpr
+tidyHeld st moved e =
+  walkHeld st (h => h.heTidied) (own => rewriteExpr (tidy st own)) moved e
+
+floated : Store -> Ref Int -> List CStmt -> List CStmt
+floated st moved stmts = go stmts
+  where
+    go [] = []
+    go ((stmt@(CSLet False pat (CBlock inner))) :: rest) =
+      let after = go rest
+      match floatable st inner
+        Some (lead, e) if not (readsBinders st lead pat rest) =>
+          moved := !moved + 1
+          lead ++ (CSLet False pat e :: after)
+        _ => stmt :: after
+    go (stmt :: rest) = stmt :: go rest
 
 -- [rest], which follows a `let` of [pat], reads a name that [lead] binds.
-readsBinders : List CStmt -> Pat -> List CStmt -> Bool
-readsBinders lead pat rest =
+readsBinders : Store -> List CStmt -> Pat -> List CStmt -> Bool
+readsBinders st lead pat rest =
+  let own = omFromNames (patBinders pat) omEmpty
   let bound = omFromNames (flatMap stmtBinders lead) omEmpty
-  any (x => omHasKey x bound) (freeNames (patBinders pat) (CBlock rest))
+  any (x => omHasKey x bound && not (omHasKey x own)) (freeIn st (CBlock rest))
 
 stmtBinders : CStmt -> List String
 stmtBinders (CSLet _ pat _) = patBinders pat
@@ -1030,10 +1054,10 @@ stmtBinders _ = []
 
 -- The statements before the last expression of a block, and that expression,
 -- when there is at least one statement before it and each binds renamed names.
-floatable : List CStmt -> Option (List CStmt, CExpr)
-floatable inner = match reverseL inner
+floatable : Store -> List CStmt -> Option (List CStmt, CExpr)
+floatable st inner = match reverseL inner
   (CSExpr e) :: rest@(_ :: _) =>
-    if all renamedStmt rest then Some (reverseL rest, e) else None
+    if all renamedStmt rest then Some (reverseL rest, opened st e) else None
   _ => None
 
 renamedStmt : CStmt -> Bool
@@ -1101,12 +1125,16 @@ statements e = [CSExpr e]
 fallsThrough : SimplifyFacts -> OrdMap Unit -> Callee -> List CExpr -> Bool
 fallsThrough facts scope callee args =
   callee.ceFallsThrough
-    && readsFallthrough (simplifyExpr facts scope (trialBlock callee args))
+    && mentions
+      facts.store
+      [fallthroughName]
+      (simplifyExpr facts scope (trialBlock callee args))
 
 -- [e] with each guard arm `if otherwise then a else b` replaced by `a`.
 -- `otherwise` is the prelude's `True`, and a callee body reads it as the
 -- top-level name, since `renameCapturingLocals` ran first, so the test always
 -- holds.
+export
 skipOtherwise : CExpr -> CExpr
 skipOtherwise e = rewriteExpr dropOtherwise e
 

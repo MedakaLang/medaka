@@ -1,0 +1,22 @@
+#!/bin/sh
+# Programs that import the stdlib, checked under a target with the stdlib's
+# interface files and without them: the two answers must be the same.
+# usage: served_vs_fresh.sh <medaka> <target or ""> <limit>
+BIN=$1; TARGET=$2; LIMIT=$3
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+OUT=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/svf
+mkdir -p "$OUT"
+n=0; bad=0; errs=0
+for f in $(grep -l "^import" "$R"/test/engine_fixtures/*.mdk | head -n "$LIMIT"); do
+  n=$((n+1))
+  if [ -n "$TARGET" ]; then
+    "$BIN" check --types --target "$TARGET" "$f" > "$OUT/served" 2>/dev/null; a=$?
+    MEDAKA_NO_INTERFACE=1 "$BIN" check --types --target "$TARGET" "$f" > "$OUT/fresh" 2>/dev/null; b=$?
+  else
+    "$BIN" check --types "$f" > "$OUT/served" 2>/dev/null; a=$?
+    MEDAKA_NO_INTERFACE=1 "$BIN" check --types "$f" > "$OUT/fresh" 2>/dev/null; b=$?
+  fi
+  [ "$a" != 0 ] && errs=$((errs+1))
+  if [ "$a" != "$b" ] || ! cmp -s "$OUT/served" "$OUT/fresh"; then bad=$((bad+1)); echo "DIFFERS $f ($a vs $b)"; fi
+done
+echo "target '$TARGET': $n programs, $bad differ, $errs with a nonzero exit"

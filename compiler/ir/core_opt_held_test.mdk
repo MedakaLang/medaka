@@ -1,0 +1,173 @@
+import test.{expectAll, expectEqual}
+import frontend.ast.{
+  Addr(..), Lit(..), Pat(..), TyConOrigin(..), noBinderId, noDeclLoc
+}
+import ir.constructor_facts.{ConstructorFacts, planConstructors}
+import ir.core_ir.{
+  CArm(..),
+  CExpr(..),
+  CHead(..),
+  CProgram(..),
+  CStmt(..),
+  CTBranch(..),
+  CTree(..),
+  FailSite(..),
+  mkApp,
+  noDeclFacts,
+}
+import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_held.{
+  Held(..),
+  Store,
+  allocations,
+  decidesOn,
+  freeIn,
+  hasIf,
+  heldAt,
+  holdAll,
+  mentions,
+  newStore,
+  readCount,
+  readsName,
+  rewriteInto,
+  sizeOf,
+  walkHeld,
+  withHeld,
+}
+import ir.core_walk.{nodeCount, rewriteExpr}
+import list.{replicate}
+import support.ordmap.{omEmpty, omFromNames, omKeys}
+-- Sibling test module for `compiler/ir/core_opt_held.mdk` ([P-TEST-SIBLING]).
+--
+-- `nest n` is `n` matches, each in the `Some` arm of the one before, large
+-- enough that `holdAll` leaves a chain of held terms, each in the last.
+
+name : String -> CExpr
+name x = CVar x AGlobal
+
+pvar : String -> Pat
+pvar x = PVar x noDeclLoc noBinderId
+
+facts : ConstructorFacts
+facts =
+  planConstructors
+    (CProgram
+      []
+      [("Some", 1), ("None", 0)]
+      [("Some", "Option"), ("None", "Option")]
+      []
+      []
+      noDeclFacts)
+
+-- `match f x<n> { None => None; Some x<n-1> => ... }`, ending in a match on
+-- `x0`.  Each level makes a list so that it is large enough to hold.
+nest : Int -> CExpr
+nest 0 =
+  CDecision
+    (name "x0")
+    [CArm PWild [] (CIf (name "x0") (name "out") (name "out"))]
+    (CTLeaf 0)
+nest n =
+  CDecision
+    (mkApp (name "f") [name "x\{n}", CList (map name (replicate 40 "pad"))])
+    [
+      CArm (PCon "None" (OriginModule "core") []) [] (name "None"),
+      CArm
+        (PCon "Some" (OriginModule "core") [pvar "x\{n - 1}"])
+        []
+        (nest (n - 1)),
+    ]
+    (CTSwitch
+      [
+        CTBranch (HCon "None" 0) (CTLeaf 0),
+        CTBranch (HCon "Some" 1) (CTLeaf 1),
+      ]
+      (CTFail (NoArm noDeclLoc)))
+
+sexpOf : CExpr -> String
+sexpOf = cexprSexp defaultSexpMode
+
+-- What [ask] answers of the store and `nest 20` with its parts held.  `withHeld`
+-- answers an expression, so the answer comes back as a literal.
+whileHeld : Debug a => (Store -> CExpr -> a) -> String
+whileHeld ask =
+  let st = newStore facts
+  let e = nest 20
+  match withHeld st e (_ => CLit (LString (debug (ask st (holdAll st e)))))
+    CLit (LString answer) => answer
+    _ => "no answer"
+
+test "the parts of a large term are held, those of a small one are not" = expectAll
+  [
+    expectEqual
+      "True"
+      (whileHeld (st e => match e
+        CDecision _ [_, CArm _ _ body] _ => isSome (heldAt st body)
+        _ => False)),
+    expectEqual (sexpOf (nest 2)) (sexpOf (holdAll (newStore facts) (nest 2))),
+  ]
+
+test "a pass that holds and changes nothing returns the term" =
+  let st = newStore facts
+  expectEqual
+    (sexpOf (nest 20))
+    (sexpOf (withHeld st (nest 20) (_ => holdAll st (nest 20))))
+
+test "a question is answered for the whole term, held parts included" = expectAll
+  [
+    expectEqual "800" (whileHeld (st e => readCount st "pad" e)),
+    expectEqual "1" (whileHeld (st e => readCount st "x7" e)),
+    expectEqual "2" (whileHeld (st e => readCount st "x0" e)),
+    expectEqual "0" (whileHeld (st e => readCount st "nowhere" e)),
+    expectEqual "True" (whileHeld (st e => mentions st ["nowhere", "out"] e)),
+    expectEqual "False" (whileHeld (st e => mentions st ["nowhere"] e)),
+    expectEqual "True" (whileHeld (st e => decidesOn st "x0" e)),
+    expectEqual "False" (whileHeld (st e => decidesOn st "x7" e)),
+    expectEqual "True" (whileHeld (st e => hasIf st e)),
+    expectEqual "0" (whileHeld (st e => allocations st e)),
+    expectEqual (debug (nodeCount (nest 20))) (whileHeld (st e => sizeOf st e)),
+  ]
+
+test "a name an outer pattern binds is free in the held part, not in the term" =
+  expectEqual
+    (debug ["None", "f", "out", "pad", "x20"])
+    (whileHeld (st e => omKeys (omFromNames (freeIn st e) omEmpty)))
+
+test "a rewrite enters a held term that reads the name" =
+  let rename e = match e
+    CVar "out" a => CVar "in" a
+    _ => e
+  let st = newStore facts
+  expectEqual
+    (sexpOf (rewriteExpr rename (nest 20)))
+    (sexpOf
+      (withHeld st (nest 20) (_ =>
+        rewriteInto
+          st
+          (readsName "out")
+          (_ e => rename e)
+          omEmpty
+          (holdAll st (nest 20)))))
+
+-- The walk of the term renames `out`, which is read twice.
+test "a held term is walked once for each version of it" =
+  let st = newStore facts
+  let seen = Ref 0
+  let rename changes e = match e
+    CVar "out" a =>
+      seen := !seen + 1
+      changes := !changes + 1
+      CVar "in" a
+    CVar _ (ALocal _ _) =>
+      walkHeld st (h => h.heStepped) (own => rewriteExpr (rename own)) changes e
+    _ => e
+  let twice _ =
+    let held = holdAll st (nest 20)
+    let _ = rewriteExpr (rename (Ref 0)) held
+    rewriteExpr (rename (Ref 0)) held
+  let out = withHeld st (nest 20) twice
+  expectAll [
+    expectEqual 2 !seen,
+    expectEqual 0 (readCount (newStore facts) "out" out),
+    expectEqual 2 (readCount (newStore facts) "in" out),
+  ]

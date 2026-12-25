@@ -449,6 +449,9 @@ tagPOr () = 10
 tagPAnn : Unit -> Int
 tagPAnn () = 11
 
+tagPLoc : Unit -> Int
+tagPLoc () = 12
+
 -- Guard
 tagGBool : Unit -> Int
 tagGBool () = 0
@@ -812,6 +815,7 @@ sexpPat (PRec a0 a1 a2 a3) = SList [
   sexpBool a3,
 ]
 sexpPat (PAnn a0 a1) = SList [tagAtom (tagPAnn ()), sexpPat a0, sexpTy a1]
+sexpPat (PLoc a0 a1) = SList [tagAtom (tagPLoc ()), sexpLoc a0, sexpPat a1]
 
 sexpRecPatField : RecPatField -> SExp
 sexpRecPatField (RecPatField a0 a1 a2 a3) =
@@ -1603,6 +1607,10 @@ readPatTagged t cur
     let a0 = readPat cur
     let a1 = readTy cur
     PAnn a0 a1
+  | t == tagPLoc () =
+    let a0 = readLoc cur
+    let a1 = readPat cur
+    PLoc a0 a1
   | otherwise = cursorFail cur dfltPat
 
 readRecPatField : SexpCursor -> RecPatField

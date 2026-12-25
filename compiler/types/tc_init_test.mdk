@@ -775,6 +775,39 @@ test "a method whose dictionary is a parameter reaches every local impl" =
     ["total: total -> pass -> impl Gives Box -> total"]
     (solvedCycles (givesReads ++ body))
 
+-- `impl#0` is the impl for `Box` and `impl#1` the one for `Crate`.
+test "sites that share an interface each reach the local impls their own dictionary allows" =
+  let body =
+    """
+    data Crate = Crate
+
+    impl Gives Crate where
+      give _ = 1
+
+    pass : Gives a => a -> Int
+    pass x = give x
+
+    again : Gives a => a -> Int
+    again x = give x + pass x
+
+    one : Int
+    one = give Crate
+    """
+  let edges = solvedEdges (givesReads ++ body)
+  expectAll [
+    expectEqual
+      ["impl#0:Gives dispatch deref", "impl#1:Gives dispatch deref"]
+      (edges "pass"),
+    expectEqual
+      [
+        "impl#0:Gives dispatch deref",
+        "impl#1:Gives dispatch deref",
+        "pass name deref",
+      ]
+      (edges "again"),
+    expectEqual ["impl#1:Gives dispatch deref"] (edges "one"),
+  ]
+
 test "a constrained call solved to a local impl reaches it" =
   let body = """
     total : Int

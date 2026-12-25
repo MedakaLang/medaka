@@ -1,5 +1,5 @@
 # META
-source_lines=6031
+source_lines=6075
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -43,6 +43,9 @@ import support.source_index.{
 import support.stage_count.{stageBump}
 import frontend.ast.{
   guardMiss,
+  holdsPlace,
+  writtenLoc,
+  placedPat,
   OpPlace(..),
   TyConOrigin(..),
   noBinderId,
@@ -480,7 +483,7 @@ exprToPat : Expr -> Option Pat
 exprToPat (ELoc loc (EVar x)) = Some (ctorOrVar loc x)
 exprToPat (ELoc loc (EAsPat x sub)) =
   map (PAs x (nameAtStart x loc) noBinderId) (exprToPat sub)
-exprToPat (ELoc _ e) = exprToPat e
+exprToPat (ELoc loc e) = map (p => placedPat (headSpan p loc) p) (exprToPat e)
 exprToPat (EVar x) = Some (ctorOrVar unplaced x)
 exprToPat (ELit l) = Some (PLit l)
 -- PLAN.md #11 §0.4: an integer in pattern (binding-LHS) position stays a
@@ -508,10 +511,11 @@ exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ |
 unplaced : Loc
 unplaced = Loc "" 0 0 0 0
 
--- the span of [name] where [loc] starts.
+-- the span of [name] where [loc] starts; [loc] when it is no span of the source.
 nameAtStart : String -> Loc -> Loc
-nameAtStart name (Loc file line col _ _) =
-  Loc file line col line (col + stringLength name)
+nameAtStart name (loc@(Loc file line col _ _)) = match writtenLoc loc
+  None => loc
+  Some _ => Loc file line col line (col + stringLength name)
 
 -- `C { a, b }` and `C {}` are parsed as set literals; as a pattern they are a pun record
 -- and an empty record pattern (a constructor test). A non-name item is not a record pattern.
@@ -551,12 +555,13 @@ orPatOf ps = POr (flatMap orAlts ps)
 
 orAlts : Pat -> List Pat
 orAlts (POr qs) = qs
+orAlts (PLoc _ (POr qs)) = qs
 orAlts p = [p]
 
 ctorOrVar : Loc -> String -> Pat
 ctorOrVar loc x
-  | x == "_" = PWild
-  | isCtorName x = PCon x OriginUnresolved []
+  | x == "_" = placedPat loc PWild
+  | isCtorName x = placedPat loc (PCon x OriginUnresolved [])
   | otherwise = PVar x loc noBinderId
 
 -- constructor-application pattern: the spine head must be uppercase
@@ -570,8 +575,14 @@ appToPatH _ _ = None
 appToPatCtor : String -> List Expr -> Option Pat
 appToPatCtor c spine
   | isCtorName c =
-    map (PCon c OriginUnresolved) (traverse exprToPat (dropFirst spine))
+    map
+      (args => placedPat (spineHeadLoc spine) (PCon c OriginUnresolved args))
+      (traverse exprToPat (dropFirst spine))
   | otherwise = None
+
+spineHeadLoc : List Expr -> Loc
+spineHeadLoc ((ELoc loc _) :: _) = loc
+spineHeadLoc _ = unplaced
 
 dropFirst : List a -> List a
 dropFirst [] = []
@@ -2108,10 +2119,17 @@ armGuardFor _ = deferPure []
 -- keeps the targeted `if` message; it is committed (`barSteer`) so the steer
 -- survives `armsLoop`'s backtracking (#591).
 parseArmPat : Parser Pat
-parseArmPat = defer
-  p <- parsePat
-  t <- peekP
-  armPatAlts [p] t
+parseArmPat = ParserE (ctx pos =>
+  placedAt
+    ctx
+    pos
+    (runPWith
+      ctx
+      (defer
+        p <- parsePat
+        t <- peekP
+        armPatAlts [p] t)
+      pos))
 
 armPatAlts : List Pat -> Token -> Parser Pat
 armPatAlts acc TPipe = barSteer (defer
@@ -2168,12 +2186,26 @@ parseAsPat = defer
 
 parsePatCons : Parser Pat
 parsePatCons = ParserE (ctx pos =>
-  runPWith
+  placedAt
     ctx
-    (defer
-      p <- parseOrElse parseAsPat parsePatApp
-      parseOrElse (patConsTail p) (deferPure p))
-    pos)
+    pos
+    (runPWith
+      ctx
+      (defer
+        p <- parseOrElse parseAsPat parsePatApp
+        parseOrElse (patConsTail p) (deferPure p))
+      pos))
+
+-- The pattern read from [pos] with its place (`PLoc`), unless it has one.
+placedAt : ParseContext -> Int -> PR Pat -> PR Pat
+placedAt ctx pos (POk p q)
+  | not (holdsPlace p) = POk (placedPat (headSpan p (locOfSpan ctx pos q)) p) q
+placedAt _ _ r = r
+
+-- The span of a constructor's name where [span] starts, or [span] of any other pattern.
+headSpan : Pat -> Loc -> Loc
+headSpan (PCon c _ _ | PRec c _ _ _) span = nameAtStart c span
+headSpan _ span = span
 
 patConsTail : Pat -> Parser Pat
 patConsTail p = defer
@@ -2182,9 +2214,16 @@ patConsTail p = defer
   deferPure (PCons p q)
 
 parsePatApp : Parser Pat
-parsePatApp = defer
-  t <- peekP
-  patAppFor t
+parsePatApp = ParserE (ctx pos =>
+  placedAt
+    ctx
+    pos
+    (runPWith
+      ctx
+      (defer
+        t <- peekP
+        patAppFor t)
+      pos))
 
 patAppFor : Token -> Parser Pat
 patAppFor (TUpper c) = defer
@@ -2334,11 +2373,13 @@ reservedOrPatFail t = match reservedIdentKeyword t
 -- ever increments at `parseAtom`.
 parsePatAtom : Parser Pat
 parsePatAtom = ParserE (ctx pos =>
-  runPWith
+  placedAt
     ctx
-    (defer
-      withDepth maxNestDepth (FailMsg nestTooDeepMsg) parsePatAtomRaw)
-    pos)
+    pos
+    (runPWith
+      ctx
+      (withDepth maxNestDepth (FailMsg nestTooDeepMsg) parsePatAtomRaw)
+      pos))
 
 parsePatAtomRaw : Parser Pat
 parsePatAtomRaw = defer
@@ -2518,13 +2559,16 @@ patParenFor _ = defer
 -- `p | q | ...` inside parentheses.
 parsePatAlts : Parser Pat
 parsePatAlts = ParserE (ctx pos =>
-  runPWith
+  placedAt
     ctx
-    (defer
-      p <- parsePat
-      rest <- many patAlt
-      deferPure (orPatOf (p :: rest)))
-    pos)
+    pos
+    (runPWith
+      ctx
+      (defer
+        p <- parsePat
+        rest <- many patAlt
+        deferPure (orPatOf (p :: rest)))
+      pos))
 
 patAlt : Parser Pat
 patAlt = defer
@@ -5414,7 +5458,7 @@ bindStmts lhs = match stripLoc lhs
 
 bindAnnot : Expr -> Ty -> Option (Expr -> List DoStmt)
 bindAnnot inner ty = match punLabel inner
-  Some (x, loc) => Some (rhs => [
+  Some (x, loc) if not (x == "_" || isCtorName x) => Some (rhs => [
     DoBind (PVar x unplaced noBinderId) rhs,
     DoLet False False (PVar x loc noBinderId) (EAnnot (EVar x) ty) noDeclLoc,
   ])
@@ -6044,7 +6088,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "lineStartsOf" false) (mem "lineStartsOfChars" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "DeriveRef" true) (mem "Lit" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "effAtomAt" false) (mem "effectDeclUnstamped" false) (mem "KindAnn" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "tyConUnresolved" false) (mem "tyConBuiltin" false) (mem "dDataUnresolved" false) (mem "externDataUnresolved" false) (mem "kindAnnSource" false) (mem "kindAuthorityUnstamped" false) (mem "dTypeAliasUnresolved" false) (mem "dNewtypeUnresolved" false) (mem "dInterfaceUnresolved" false) (mem "setDataCtorLocs" false) (mem "setDeclNameLoc" false) (mem "dImplUnresolved" false) (mem "constraintUnresolved" false) (mem "superUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMiss" false) (mem "holdsPlace" false) (mem "writtenLoc" false) (mem "placedPat" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "DeriveRef" true) (mem "Lit" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "effAtomAt" false) (mem "effectDeclUnstamped" false) (mem "KindAnn" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "tyConUnresolved" false) (mem "tyConBuiltin" false) (mem "dDataUnresolved" false) (mem "externDataUnresolved" false) (mem "kindAnnSource" false) (mem "kindAuthorityUnstamped" false) (mem "dTypeAliasUnresolved" false) (mem "dNewtypeUnresolved" false) (mem "dInterfaceUnresolved" false) (mem "setDataCtorLocs" false) (mem "setDeclNameLoc" false) (mem "dImplUnresolved" false) (mem "constraintUnresolved" false) (mem "superUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "Route" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "LexedSource" true) (mem "lexSource" false) (mem "tokenize" false) (mem "tokenizeWithOffsetPairs" false) (mem "isThenTok" false))))
 (DUse true (UseGroup ("frontend" "parse_positions") ((mem "DeclPos" true) (mem "Positions" true) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "positionsChainLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
 (DUse false (UseGroup ("frontend" "parse_positions") ((mem "positionsFromSpans" false))))
@@ -6158,7 +6202,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "exprToPat" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Pat"))))
 (DFunDef false "exprToPat" ((PCon "ELoc" (PVar "loc") (PCon "EVar" (PVar "x")))) (EApp (EVar "Some") (EApp (EApp (EVar "ctorOrVar") (EVar "loc")) (EVar "x"))))
 (DFunDef false "exprToPat" ((PCon "ELoc" (PVar "loc") (PCon "EAsPat" (PVar "x") (PVar "sub")))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EApp (EApp (EVar "nameAtStart") (EVar "x")) (EVar "loc"))) (EVar "noBinderId"))) (EApp (EVar "exprToPat") (EVar "sub"))))
-(DFunDef false "exprToPat" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "exprToPat") (EVar "e")))
+(DFunDef false "exprToPat" ((PCon "ELoc" (PVar "loc") (PVar "e"))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "placedPat") (EApp (EApp (EVar "headSpan") (EVar "p")) (EVar "loc"))) (EVar "p")))) (EApp (EVar "exprToPat") (EVar "e"))))
 (DFunDef false "exprToPat" ((PCon "EVar" (PVar "x"))) (EApp (EVar "Some") (EApp (EApp (EVar "ctorOrVar") (EVar "unplaced")) (EVar "x"))))
 (DFunDef false "exprToPat" ((PCon "ELit" (PVar "l"))) (EApp (EVar "Some") (EApp (EVar "PLit") (EVar "l"))))
 (DFunDef false "exprToPat" ((PCon "ENumLit" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n")))))
@@ -6177,7 +6221,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "unplaced" (TyCon "Loc"))
 (DFunDef false "unplaced" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "nameAtStart" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "Loc"))))
-(DFunDef false "nameAtStart" ((PVar "name") (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (EVar "col")) (EVar "line")) (EBinOp "+" (EVar "col") (EApp (EVar "stringLength") (EVar "name")))))
+(DFunDef false "nameAtStart" ((PVar "name") (PAs "loc" (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild))) (EMatch (EApp (EVar "writtenLoc") (EVar "loc")) (arm (PCon "None") () (EVar "loc")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (EVar "col")) (EVar "line")) (EBinOp "+" (EVar "col") (EApp (EVar "stringLength") (EVar "name")))))))
 (DTypeSig false "setLitToPat" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyCon "Pat")))))
 (DFunDef false "setLitToPat" ((PVar "c") (PCon "Some" (PVar "ns"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "map") (EVar "punField")) (EVar "ns"))) (EVar "False"))))
 (DFunDef false "setLitToPat" (PWild PWild) (EVar "None"))
@@ -6200,16 +6244,20 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "orPatOf" ((PVar "ps")) (EApp (EVar "POr") (EApp (EApp (EVar "flatMap") (EVar "orAlts")) (EVar "ps"))))
 (DTypeSig false "orAlts" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "orAlts" ((PCon "POr" (PVar "qs"))) (EVar "qs"))
+(DFunDef false "orAlts" ((PCon "PLoc" PWild (PCon "POr" (PVar "qs")))) (EVar "qs"))
 (DFunDef false "orAlts" ((PVar "p")) (EListLit (EVar "p")))
 (DTypeSig false "ctorOrVar" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "Pat"))))
-(DFunDef false "ctorOrVar" ((PVar "loc") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "_"))) (EVar "PWild") (EIf (EApp (EVar "isCtorName") (EVar "x")) (EApp (EApp (EApp (EVar "PCon") (EVar "x")) (EVar "OriginUnresolved")) (EListLit)) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "ctorOrVar" ((PVar "loc") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "_"))) (EApp (EApp (EVar "placedPat") (EVar "loc")) (EVar "PWild")) (EIf (EApp (EVar "isCtorName") (EVar "x")) (EApp (EApp (EVar "placedPat") (EVar "loc")) (EApp (EApp (EApp (EVar "PCon") (EVar "x")) (EVar "OriginUnresolved")) (EListLit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "appToPat" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Pat"))))
 (DFunDef false "appToPat" ((PVar "app")) (EApp (EApp (EVar "appToPatH") (EApp (EVar "spineHead") (EVar "app"))) (EApp (EVar "spineList") (EVar "app"))))
 (DTypeSig false "appToPatH" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Pat")))))
 (DFunDef false "appToPatH" ((PCon "EVar" (PVar "c")) (PVar "spine")) (EApp (EApp (EVar "appToPatCtor") (EVar "c")) (EVar "spine")))
 (DFunDef false "appToPatH" (PWild PWild) (EVar "None"))
 (DTypeSig false "appToPatCtor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Pat")))))
-(DFunDef false "appToPatCtor" ((PVar "c") (PVar "spine")) (EIf (EApp (EVar "isCtorName") (EVar "c")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved"))) (EApp (EApp (EVar "traverse") (EVar "exprToPat")) (EApp (EVar "dropFirst") (EVar "spine")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "appToPatCtor" ((PVar "c") (PVar "spine")) (EIf (EApp (EVar "isCtorName") (EVar "c")) (EApp (EApp (EVar "map") (ELam ((PVar "args")) (EApp (EApp (EVar "placedPat") (EApp (EVar "spineHeadLoc") (EVar "spine"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EVar "args"))))) (EApp (EApp (EVar "traverse") (EVar "exprToPat")) (EApp (EVar "dropFirst") (EVar "spine")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "spineHeadLoc" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Loc")))
+(DFunDef false "spineHeadLoc" ((PCons (PCon "ELoc" (PVar "loc") PWild) PWild)) (EVar "loc"))
+(DFunDef false "spineHeadLoc" (PWild) (EVar "unplaced"))
 (DTypeSig false "dropFirst" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "dropFirst" ((PList)) (EListLit))
 (DFunDef false "dropFirst" ((PCons PWild (PVar "xs"))) (EVar "xs"))
@@ -6695,7 +6743,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "armGuardFor" ((PCon "TIf")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "sepBy1") (EVar "parseGuard")) (EApp (EVar "expectTok") (EVar "TComma"))))))
 (DFunDef false "armGuardFor" (PWild) (EApp (EVar "deferPure") (EListLit)))
 (DTypeSig false "parseArmPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parseArmPat" () (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armPatAlts") (EListLit (EVar "p"))) (EVar "t")))))))
+(DFunDef false "parseArmPat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armPatAlts") (EListLit (EVar "p"))) (EVar "t"))))))) (EVar "pos"))))))
 (DTypeSig false "armPatAlts" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat")))))
 (DFunDef false "armPatAlts" ((PVar "acc") (PCon "TPipe")) (EApp (EVar "barSteer") (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armAltEnd") (EBinOp "::" (EVar "q") (EVar "acc"))) (EVar "t"))))))))))
 (DFunDef false "armPatAlts" ((PVar "acc") PWild) (EApp (EVar "deferPure") (EApp (EVar "orPatOf") (EApp (EVar "reverseL") (EVar "acc")))))
@@ -6714,11 +6762,17 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "parseAsPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parseAsPat" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAsAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePatApp")) (ELam ((PVar "sub")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))) (EVar "noBinderId")) (EVar "sub"))))))))))))))))
 (DTypeSig false "parsePatCons" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatCons" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "parseOrElse") (EVar "parseAsPat")) (EVar "parsePatApp"))) (ELam ((PVar "p")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "patConsTail") (EVar "p"))) (EApp (EVar "deferPure") (EVar "p")))))) (EVar "pos")))))
+(DFunDef false "parsePatCons" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "parseOrElse") (EVar "parseAsPat")) (EVar "parsePatApp"))) (ELam ((PVar "p")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "patConsTail") (EVar "p"))) (EApp (EVar "deferPure") (EVar "p")))))) (EVar "pos"))))))
+(DTypeSig false "placedAt" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "PR") (TyCon "Pat")) (TyApp (TyCon "PR") (TyCon "Pat"))))))
+(DFunDef false "placedAt" ((PVar "ctx") (PVar "pos") (PCon "POk" (PVar "p") (PVar "q"))) (EIf (EApp (EVar "not") (EApp (EVar "holdsPlace") (EVar "p"))) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "placedPat") (EApp (EApp (EVar "headSpan") (EVar "p")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "pos")) (EVar "q")))) (EVar "p"))) (EVar "q")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "placedAt" (PWild PWild (PVar "r")) (EVar "r"))
+(DTypeSig false "headSpan" (TyFun (TyCon "Pat") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "headSpan" ((POr (PCon "PCon" (PVar "c") PWild PWild) (PCon "PRec" (PVar "c") PWild PWild PWild)) (PVar "span")) (EApp (EApp (EVar "nameAtStart") (EVar "c")) (EVar "span")))
+(DFunDef false "headSpan" (PWild (PVar "span")) (EVar "span"))
 (DTypeSig false "patConsTail" (TyFun (TyCon "Pat") (TyApp (TyCon "Parser") (TyCon "Pat"))))
 (DFunDef false "patConsTail" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TCons"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePatCons")) (ELam ((PVar "q")) (EApp (EVar "deferPure") (EApp (EApp (EVar "PCons") (EVar "p")) (EVar "q"))))))))
 (DTypeSig false "parsePatApp" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatApp" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "patAppFor") (EVar "t")))))
+(DFunDef false "parsePatApp" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "patAppFor") (EVar "t"))))) (EVar "pos"))))))
 (DTypeSig false "patAppFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat"))))
 (DFunDef false "patAppFor" ((PCon "TUpper" (PVar "c"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "upperQualTail") (EVar "c"))) (ELam ((PVar "n")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "upperPatRest") (EVar "n")) (EVar "t")))))))))
 (DFunDef false "patAppFor" (PWild) (EVar "parsePatAtom"))
@@ -6778,7 +6832,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "reservedOrPatFail" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat"))))
 (DFunDef false "reservedOrPatFail" ((PVar "t")) (EMatch (EApp (EVar "reservedIdentKeyword") (EVar "t")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "fatalP") (EApp (EVar "reservedKeywordMsg") (EVar "name")))) (arm (PCon "None") () (EApp (EVar "failP") (ELit (LString "expected a pattern"))))))
 (DTypeSig false "parsePatAtom" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatAtom" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EApp (EVar "withDepth") (EVar "maxNestDepth")) (EApp (EVar "FailMsg") (EVar "nestTooDeepMsg"))) (EVar "parsePatAtomRaw"))) (EVar "pos")))))
+(DFunDef false "parsePatAtom" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EApp (EVar "withDepth") (EVar "maxNestDepth")) (EApp (EVar "FailMsg") (EVar "nestTooDeepMsg"))) (EVar "parsePatAtomRaw"))) (EVar "pos"))))))
 (DTypeSig false "parsePatAtomRaw" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parsePatAtomRaw" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PCon "TIdent" (PVar "x")) () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EBinOp "+" (EVar "s") (ELit (LInt 1))))) (EVar "noBinderId")))))))) (arm (PCon "TUnderscore") () (EApp (EVar "emit") (EVar "PWild"))) (arm (PCon "TInt" (PVar "n") PWild) ((GBool (EApp (EVar "isIntMinLit") (EVar "n")))) (EApp (EVar "fatalP") (EVar "intLitTooBigMsg"))) (arm (PCon "TInt" (PVar "n") PWild) () (EApp (EVar "intPatRest") (EApp (EVar "LInt") (EVar "n")))) (arm (PCon "TWideInt" PWild PWild (PVar "lx")) () (EApp (EVar "fatalP") (EApp (EVar "widePatMsg") (EVar "lx")))) (arm (PCon "TMinus") () (EVar "negIntPat")) (arm (PCon "TMinusTight") () (EVar "negIntPat")) (arm (PCon "TFloat" (PVar "f")) () (EApp (EVar "emit") (EApp (EVar "PLit") (EApp (EVar "LFloat") (EVar "f"))))) (arm (PCon "TString" (PVar "s")) () (EApp (EVar "emit") (EApp (EVar "PLit") (EApp (EVar "LString") (EVar "s"))))) (arm (PCon "TChar" (PVar "s")) () (EApp (EVar "charPatRest") (EApp (EVar "LChar") (EVar "s")))) (arm (PCon "TByte" (PVar "n")) () (EApp (EVar "bytePatRest") (EApp (EVar "LByte") (EVar "n")))) (arm (PCon "TUpper" (PVar "c")) () (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "upperQualTail") (EVar "c"))) (ELam ((PVar "n")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t2")) (EApp (EApp (EVar "upperAtomRest") (EVar "n")) (EVar "t2"))))))))) (arm (PCon "TLParen") () (EVar "parsePatParen")) (arm (PCon "TLBracket") () (EVar "parsePatList")) (arm PWild () (EApp (EVar "reservedOrPatFail") (EVar "t")))))))))
 (DTypeSig false "upperAtomRest" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat")))))
@@ -6838,7 +6892,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "patParenFor" ((PCon "TRParen")) (EApp (EVar "emit") (EApp (EVar "PLit") (EVar "LUnit"))))
 (DFunDef false "patParenFor" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "parsePatAlts")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "optTrailingCommaTuple") (EVar "ps"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "tuplePatOrSingle") (EVar "ps"))))))))))
 (DTypeSig false "parsePatAlts" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatAlts" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "patAlt"))) (ELam ((PVar "rest")) (EApp (EVar "deferPure") (EApp (EVar "orPatOf") (EBinOp "::" (EVar "p") (EVar "rest"))))))))) (EVar "pos")))))
+(DFunDef false "parsePatAlts" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "patAlt"))) (ELam ((PVar "rest")) (EApp (EVar "deferPure") (EApp (EVar "orPatOf") (EBinOp "::" (EVar "p") (EVar "rest"))))))))) (EVar "pos"))))))
 (DTypeSig false "patAlt" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "patAlt" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TPipe"))) (ELam (PWild) (EVar "parsePat"))))
 (DTypeSig false "parsePatList" (TyApp (TyCon "Parser") (TyCon "Pat")))
@@ -7626,7 +7680,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "bindStmts" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
 (DFunDef false "bindStmts" ((PVar "lhs")) (EMatch (EApp (EVar "stripLoc") (EVar "lhs")) (arm (PCon "EAnnot" (PVar "inner") (PVar "ty")) () (EApp (EApp (EVar "bindAnnot") (EVar "inner")) (EVar "ty"))) (arm PWild () (EApp (EApp (EVar "map") (EVar "bindTo")) (EApp (EVar "exprToPat") (EVar "lhs"))))))
 (DTypeSig false "bindAnnot" (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt")))))))
-(DFunDef false "bindAnnot" ((PVar "inner") (PVar "ty")) (EMatch (EApp (EVar "punLabel") (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "loc"))) () (EApp (EVar "Some") (ELam ((PVar "rhs")) (EListLit (EApp (EApp (EVar "DoBind") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "unplaced")) (EVar "noBinderId"))) (EVar "rhs")) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "False")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "EVar") (EVar "x"))) (EVar "ty"))) (EVar "noDeclLoc")))))) (arm PWild () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EVar "bindTo") (EApp (EApp (EVar "PAnn") (EVar "p")) (EVar "ty"))))) (EApp (EVar "exprToPat") (EVar "inner"))))))
+(DFunDef false "bindAnnot" ((PVar "inner") (PVar "ty")) (EMatch (EApp (EVar "punLabel") (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "loc"))) ((GBool (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EVar "x") (ELit (LString "_"))) (EApp (EVar "isCtorName") (EVar "x")))))) (EApp (EVar "Some") (ELam ((PVar "rhs")) (EListLit (EApp (EApp (EVar "DoBind") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "unplaced")) (EVar "noBinderId"))) (EVar "rhs")) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "False")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "EVar") (EVar "x"))) (EVar "ty"))) (EVar "noDeclLoc")))))) (arm PWild () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EVar "bindTo") (EApp (EApp (EVar "PAnn") (EVar "p")) (EVar "ty"))))) (EApp (EVar "exprToPat") (EVar "inner"))))))
 (DTypeSig false "assignFromLhs" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "DoStmt"))))))
 (DFunDef false "assignFromLhs" ((PVar "startPos") (PVar "lhs") (PVar "rhs")) (EMatch (EApp (EVar "flattenFieldPath") (EVar "lhs")) (arm (PCon "Some" (PTuple (PVar "x") (PList))) () (EApp (EVar "deferPure") (EApp (EApp (EVar "DoAssign") (EVar "x")) (EVar "rhs")))) (arm (PCon "Some" (PTuple (PVar "x") (PVar "fs"))) () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EVar "fieldAssignRemovedMsg") (EVar "x")) (EVar "fs"))) (EVar "startPos"))) (arm (PCon "None") () (EApp (EVar "failP") (ELit (LString "invalid assignment target in this block"))))))
 (DTypeSig false "fieldAssignRemovedMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
@@ -7747,7 +7801,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "lineStartsOf" false) (mem "lineStartsOfChars" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "DeriveRef" true) (mem "Lit" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "effAtomAt" false) (mem "effectDeclUnstamped" false) (mem "KindAnn" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "tyConUnresolved" false) (mem "tyConBuiltin" false) (mem "dDataUnresolved" false) (mem "externDataUnresolved" false) (mem "kindAnnSource" false) (mem "kindAuthorityUnstamped" false) (mem "dTypeAliasUnresolved" false) (mem "dNewtypeUnresolved" false) (mem "dInterfaceUnresolved" false) (mem "setDataCtorLocs" false) (mem "setDeclNameLoc" false) (mem "dImplUnresolved" false) (mem "constraintUnresolved" false) (mem "superUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMiss" false) (mem "holdsPlace" false) (mem "writtenLoc" false) (mem "placedPat" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "DeriveRef" true) (mem "Lit" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "effAtomAt" false) (mem "effectDeclUnstamped" false) (mem "KindAnn" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "tyConUnresolved" false) (mem "tyConBuiltin" false) (mem "dDataUnresolved" false) (mem "externDataUnresolved" false) (mem "kindAnnSource" false) (mem "kindAuthorityUnstamped" false) (mem "dTypeAliasUnresolved" false) (mem "dNewtypeUnresolved" false) (mem "dInterfaceUnresolved" false) (mem "setDataCtorLocs" false) (mem "setDeclNameLoc" false) (mem "dImplUnresolved" false) (mem "constraintUnresolved" false) (mem "superUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "Route" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "LexedSource" true) (mem "lexSource" false) (mem "tokenize" false) (mem "tokenizeWithOffsetPairs" false) (mem "isThenTok" false))))
 (DUse true (UseGroup ("frontend" "parse_positions") ((mem "DeclPos" true) (mem "Positions" true) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "positionsChainLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
 (DUse false (UseGroup ("frontend" "parse_positions") ((mem "positionsFromSpans" false))))
@@ -7861,7 +7915,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "exprToPat" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Pat"))))
 (DFunDef false "exprToPat" ((PCon "ELoc" (PVar "loc") (PCon "EVar" (PVar "x")))) (EApp (EVar "Some") (EApp (EApp (EVar "ctorOrVar") (EVar "loc")) (EVar "x"))))
 (DFunDef false "exprToPat" ((PCon "ELoc" (PVar "loc") (PCon "EAsPat" (PVar "x") (PVar "sub")))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EApp (EApp (EVar "nameAtStart") (EVar "x")) (EVar "loc"))) (EVar "noBinderId"))) (EApp (EVar "exprToPat") (EMethodRef "sub"))))
-(DFunDef false "exprToPat" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "exprToPat") (EVar "e")))
+(DFunDef false "exprToPat" ((PCon "ELoc" (PVar "loc") (PVar "e"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "placedPat") (EApp (EApp (EVar "headSpan") (EVar "p")) (EVar "loc"))) (EVar "p")))) (EApp (EVar "exprToPat") (EVar "e"))))
 (DFunDef false "exprToPat" ((PCon "EVar" (PVar "x"))) (EApp (EVar "Some") (EApp (EApp (EVar "ctorOrVar") (EVar "unplaced")) (EVar "x"))))
 (DFunDef false "exprToPat" ((PCon "ELit" (PVar "l"))) (EApp (EVar "Some") (EApp (EVar "PLit") (EVar "l"))))
 (DFunDef false "exprToPat" ((PCon "ENumLit" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n")))))
@@ -7880,7 +7934,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "unplaced" (TyCon "Loc"))
 (DFunDef false "unplaced" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "nameAtStart" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "Loc"))))
-(DFunDef false "nameAtStart" ((PVar "name") (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (EVar "col")) (EVar "line")) (EBinOp "+" (EVar "col") (EApp (EVar "stringLength") (EVar "name")))))
+(DFunDef false "nameAtStart" ((PVar "name") (PAs "loc" (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild))) (EMatch (EApp (EVar "writtenLoc") (EVar "loc")) (arm (PCon "None") () (EVar "loc")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (EVar "col")) (EVar "line")) (EBinOp "+" (EVar "col") (EApp (EVar "stringLength") (EVar "name")))))))
 (DTypeSig false "setLitToPat" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyCon "Pat")))))
 (DFunDef false "setLitToPat" ((PVar "c") (PCon "Some" (PVar "ns"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EApp (EMethodRef "map") (EVar "punField")) (EVar "ns"))) (EVar "False"))))
 (DFunDef false "setLitToPat" (PWild PWild) (EVar "None"))
@@ -7903,16 +7957,20 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "orPatOf" ((PVar "ps")) (EApp (EVar "POr") (EApp (EApp (EDictApp "flatMap") (EVar "orAlts")) (EVar "ps"))))
 (DTypeSig false "orAlts" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "orAlts" ((PCon "POr" (PVar "qs"))) (EVar "qs"))
+(DFunDef false "orAlts" ((PCon "PLoc" PWild (PCon "POr" (PVar "qs")))) (EVar "qs"))
 (DFunDef false "orAlts" ((PVar "p")) (EListLit (EVar "p")))
 (DTypeSig false "ctorOrVar" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "Pat"))))
-(DFunDef false "ctorOrVar" ((PVar "loc") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "_"))) (EVar "PWild") (EIf (EApp (EVar "isCtorName") (EVar "x")) (EApp (EApp (EApp (EVar "PCon") (EVar "x")) (EVar "OriginUnresolved")) (EListLit)) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "ctorOrVar" ((PVar "loc") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (ELit (LString "_"))) (EApp (EApp (EVar "placedPat") (EVar "loc")) (EVar "PWild")) (EIf (EApp (EVar "isCtorName") (EVar "x")) (EApp (EApp (EVar "placedPat") (EVar "loc")) (EApp (EApp (EApp (EVar "PCon") (EVar "x")) (EVar "OriginUnresolved")) (EListLit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "appToPat" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Pat"))))
 (DFunDef false "appToPat" ((PVar "app")) (EApp (EApp (EVar "appToPatH") (EApp (EVar "spineHead") (EVar "app"))) (EApp (EVar "spineList") (EVar "app"))))
 (DTypeSig false "appToPatH" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Pat")))))
 (DFunDef false "appToPatH" ((PCon "EVar" (PVar "c")) (PVar "spine")) (EApp (EApp (EVar "appToPatCtor") (EVar "c")) (EVar "spine")))
 (DFunDef false "appToPatH" (PWild PWild) (EVar "None"))
 (DTypeSig false "appToPatCtor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Pat")))))
-(DFunDef false "appToPatCtor" ((PVar "c") (PVar "spine")) (EIf (EApp (EVar "isCtorName") (EVar "c")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved"))) (EApp (EApp (EMethodRef "traverse") (EVar "exprToPat")) (EApp (EVar "dropFirst") (EVar "spine")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "appToPatCtor" ((PVar "c") (PVar "spine")) (EIf (EApp (EVar "isCtorName") (EVar "c")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "args")) (EApp (EApp (EVar "placedPat") (EApp (EVar "spineHeadLoc") (EVar "spine"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EVar "args"))))) (EApp (EApp (EMethodRef "traverse") (EVar "exprToPat")) (EApp (EVar "dropFirst") (EVar "spine")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "spineHeadLoc" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Loc")))
+(DFunDef false "spineHeadLoc" ((PCons (PCon "ELoc" (PVar "loc") PWild) PWild)) (EVar "loc"))
+(DFunDef false "spineHeadLoc" (PWild) (EVar "unplaced"))
 (DTypeSig false "dropFirst" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "dropFirst" ((PList)) (EListLit))
 (DFunDef false "dropFirst" ((PCons PWild (PVar "xs"))) (EVar "xs"))
@@ -8398,7 +8456,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "armGuardFor" ((PCon "TIf")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "sepBy1") (EVar "parseGuard")) (EApp (EVar "expectTok") (EVar "TComma"))))))
 (DFunDef false "armGuardFor" (PWild) (EApp (EMethodRef "deferPure") (EListLit)))
 (DTypeSig false "parseArmPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parseArmPat" () (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armPatAlts") (EListLit (EVar "p"))) (EVar "t")))))))
+(DFunDef false "parseArmPat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armPatAlts") (EListLit (EVar "p"))) (EVar "t"))))))) (EVar "pos"))))))
 (DTypeSig false "armPatAlts" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat")))))
 (DFunDef false "armPatAlts" ((PVar "acc") (PCon "TPipe")) (EApp (EVar "barSteer") (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "armAltEnd") (EBinOp "::" (EVar "q") (EVar "acc"))) (EVar "t"))))))))))
 (DFunDef false "armPatAlts" ((PVar "acc") PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "orPatOf") (EApp (EVar "reverseL") (EVar "acc")))))
@@ -8417,11 +8475,17 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "parseAsPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parseAsPat" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAsAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePatApp")) (ELam ((PVar "sub")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))) (EVar "noBinderId")) (EMethodRef "sub"))))))))))))))))
 (DTypeSig false "parsePatCons" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatCons" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "parseOrElse") (EVar "parseAsPat")) (EVar "parsePatApp"))) (ELam ((PVar "p")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "patConsTail") (EVar "p"))) (EApp (EMethodRef "deferPure") (EVar "p")))))) (EVar "pos")))))
+(DFunDef false "parsePatCons" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "parseOrElse") (EVar "parseAsPat")) (EVar "parsePatApp"))) (ELam ((PVar "p")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "patConsTail") (EVar "p"))) (EApp (EMethodRef "deferPure") (EVar "p")))))) (EVar "pos"))))))
+(DTypeSig false "placedAt" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "PR") (TyCon "Pat")) (TyApp (TyCon "PR") (TyCon "Pat"))))))
+(DFunDef false "placedAt" ((PVar "ctx") (PVar "pos") (PCon "POk" (PVar "p") (PVar "q"))) (EIf (EApp (EVar "not") (EApp (EVar "holdsPlace") (EVar "p"))) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "placedPat") (EApp (EApp (EVar "headSpan") (EVar "p")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "pos")) (EVar "q")))) (EVar "p"))) (EVar "q")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "placedAt" (PWild PWild (PVar "r")) (EVar "r"))
+(DTypeSig false "headSpan" (TyFun (TyCon "Pat") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "headSpan" ((POr (PCon "PCon" (PVar "c") PWild PWild) (PCon "PRec" (PVar "c") PWild PWild PWild)) (PVar "span")) (EApp (EApp (EVar "nameAtStart") (EVar "c")) (EVar "span")))
+(DFunDef false "headSpan" (PWild (PVar "span")) (EVar "span"))
 (DTypeSig false "patConsTail" (TyFun (TyCon "Pat") (TyApp (TyCon "Parser") (TyCon "Pat"))))
 (DFunDef false "patConsTail" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TCons"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePatCons")) (ELam ((PVar "q")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "PCons") (EVar "p")) (EVar "q"))))))))
 (DTypeSig false "parsePatApp" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatApp" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "patAppFor") (EVar "t")))))
+(DFunDef false "parsePatApp" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "patAppFor") (EVar "t"))))) (EVar "pos"))))))
 (DTypeSig false "patAppFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat"))))
 (DFunDef false "patAppFor" ((PCon "TUpper" (PVar "c"))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "upperQualTail") (EVar "c"))) (ELam ((PVar "n")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "upperPatRest") (EVar "n")) (EVar "t")))))))))
 (DFunDef false "patAppFor" (PWild) (EVar "parsePatAtom"))
@@ -8481,7 +8545,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "reservedOrPatFail" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat"))))
 (DFunDef false "reservedOrPatFail" ((PVar "t")) (EMatch (EApp (EVar "reservedIdentKeyword") (EVar "t")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "fatalP") (EApp (EVar "reservedKeywordMsg") (EVar "name")))) (arm (PCon "None") () (EApp (EVar "failP") (ELit (LString "expected a pattern"))))))
 (DTypeSig false "parsePatAtom" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatAtom" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EApp (EVar "withDepth") (EVar "maxNestDepth")) (EApp (EVar "FailMsg") (EVar "nestTooDeepMsg"))) (EVar "parsePatAtomRaw"))) (EVar "pos")))))
+(DFunDef false "parsePatAtom" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EApp (EVar "withDepth") (EVar "maxNestDepth")) (EApp (EVar "FailMsg") (EVar "nestTooDeepMsg"))) (EVar "parsePatAtomRaw"))) (EVar "pos"))))))
 (DTypeSig false "parsePatAtomRaw" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parsePatAtomRaw" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PCon "TIdent" (PVar "x")) () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EBinOp "+" (EVar "s") (ELit (LInt 1))))) (EVar "noBinderId")))))))) (arm (PCon "TUnderscore") () (EApp (EVar "emit") (EVar "PWild"))) (arm (PCon "TInt" (PVar "n") PWild) ((GBool (EApp (EVar "isIntMinLit") (EVar "n")))) (EApp (EVar "fatalP") (EVar "intLitTooBigMsg"))) (arm (PCon "TInt" (PVar "n") PWild) () (EApp (EVar "intPatRest") (EApp (EVar "LInt") (EVar "n")))) (arm (PCon "TWideInt" PWild PWild (PVar "lx")) () (EApp (EVar "fatalP") (EApp (EVar "widePatMsg") (EVar "lx")))) (arm (PCon "TMinus") () (EVar "negIntPat")) (arm (PCon "TMinusTight") () (EVar "negIntPat")) (arm (PCon "TFloat" (PVar "f")) () (EApp (EVar "emit") (EApp (EVar "PLit") (EApp (EVar "LFloat") (EVar "f"))))) (arm (PCon "TString" (PVar "s")) () (EApp (EVar "emit") (EApp (EVar "PLit") (EApp (EVar "LString") (EVar "s"))))) (arm (PCon "TChar" (PVar "s")) () (EApp (EVar "charPatRest") (EApp (EVar "LChar") (EVar "s")))) (arm (PCon "TByte" (PVar "n")) () (EApp (EVar "bytePatRest") (EApp (EVar "LByte") (EVar "n")))) (arm (PCon "TUpper" (PVar "c")) () (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "upperQualTail") (EVar "c"))) (ELam ((PVar "n")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t2")) (EApp (EApp (EVar "upperAtomRest") (EVar "n")) (EVar "t2"))))))))) (arm (PCon "TLParen") () (EVar "parsePatParen")) (arm (PCon "TLBracket") () (EVar "parsePatList")) (arm PWild () (EApp (EVar "reservedOrPatFail") (EVar "t")))))))))
 (DTypeSig false "upperAtomRest" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Pat")))))
@@ -8541,7 +8605,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "patParenFor" ((PCon "TRParen")) (EApp (EVar "emit") (EApp (EVar "PLit") (EVar "LUnit"))))
 (DFunDef false "patParenFor" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "parsePatAlts")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "optTrailingCommaTuple") (EVar "ps"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "tuplePatOrSingle") (EVar "ps"))))))))))
 (DTypeSig false "parsePatAlts" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parsePatAlts" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "patAlt"))) (ELam ((PVar "rest")) (EApp (EMethodRef "deferPure") (EApp (EVar "orPatOf") (EBinOp "::" (EVar "p") (EVar "rest"))))))))) (EVar "pos")))))
+(DFunDef false "parsePatAlts" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "placedAt") (EVar "ctx")) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePat")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "patAlt"))) (ELam ((PVar "rest")) (EApp (EMethodRef "deferPure") (EApp (EVar "orPatOf") (EBinOp "::" (EVar "p") (EVar "rest"))))))))) (EVar "pos"))))))
 (DTypeSig false "patAlt" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "patAlt" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TPipe"))) (ELam (PWild) (EVar "parsePat"))))
 (DTypeSig false "parsePatList" (TyApp (TyCon "Parser") (TyCon "Pat")))
@@ -9329,7 +9393,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "bindStmts" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt"))))))
 (DFunDef false "bindStmts" ((PVar "lhs")) (EMatch (EApp (EVar "stripLoc") (EVar "lhs")) (arm (PCon "EAnnot" (PVar "inner") (PVar "ty")) () (EApp (EApp (EVar "bindAnnot") (EVar "inner")) (EVar "ty"))) (arm PWild () (EApp (EApp (EMethodRef "map") (EVar "bindTo")) (EApp (EVar "exprToPat") (EVar "lhs"))))))
 (DTypeSig false "bindAnnot" (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt")))))))
-(DFunDef false "bindAnnot" ((PVar "inner") (PVar "ty")) (EMatch (EApp (EVar "punLabel") (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "loc"))) () (EApp (EVar "Some") (ELam ((PVar "rhs")) (EListLit (EApp (EApp (EVar "DoBind") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "unplaced")) (EVar "noBinderId"))) (EVar "rhs")) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "False")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "EVar") (EVar "x"))) (EVar "ty"))) (EVar "noDeclLoc")))))) (arm PWild () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EVar "bindTo") (EApp (EApp (EVar "PAnn") (EVar "p")) (EVar "ty"))))) (EApp (EVar "exprToPat") (EVar "inner"))))))
+(DFunDef false "bindAnnot" ((PVar "inner") (PVar "ty")) (EMatch (EApp (EVar "punLabel") (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "loc"))) ((GBool (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EVar "x") (ELit (LString "_"))) (EApp (EVar "isCtorName") (EVar "x")))))) (EApp (EVar "Some") (ELam ((PVar "rhs")) (EListLit (EApp (EApp (EVar "DoBind") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "unplaced")) (EVar "noBinderId"))) (EVar "rhs")) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "False")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "loc")) (EVar "noBinderId"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "EVar") (EVar "x"))) (EVar "ty"))) (EVar "noDeclLoc")))))) (arm PWild () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EVar "bindTo") (EApp (EApp (EVar "PAnn") (EVar "p")) (EVar "ty"))))) (EApp (EVar "exprToPat") (EVar "inner"))))))
 (DTypeSig false "assignFromLhs" (TyFun (TyCon "Int") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "DoStmt"))))))
 (DFunDef false "assignFromLhs" ((PVar "startPos") (PVar "lhs") (PVar "rhs")) (EMatch (EApp (EVar "flattenFieldPath") (EVar "lhs")) (arm (PCon "Some" (PTuple (PVar "x") (PList))) () (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "DoAssign") (EVar "x")) (EVar "rhs")))) (arm (PCon "Some" (PTuple (PVar "x") (PVar "fs"))) () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EVar "fieldAssignRemovedMsg") (EVar "x")) (EVar "fs"))) (EVar "startPos"))) (arm (PCon "None") () (EApp (EVar "failP") (ELit (LString "invalid assignment target in this block"))))))
 (DTypeSig false "fieldAssignRemovedMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))

@@ -100,6 +100,7 @@ suites =
       ("pbkdf2_test", (4, NativeSpeed)),
       ("jwt_test", (32, NativeSpeed)),
       ("credential_test", (20, NativeSpeed)),
+      ("secret_text_test", (9, NativeSpeed)),
       ("session_routes_test", (49, NativeCapability)),
       ("auth_seam_test", (44, NativeCapability)),
       -- reads its answer key and the verifier's own source with `readFile`,
@@ -321,6 +322,7 @@ libExempt = [
   ("ratelimit", "0 assertions"),
   ("repo", "0 assertions"),
   ("secp256k1", "0 assertions"),
+  ("secret_text", "0 assertions"),
   ("server_core", "0 assertions"),
   ("sign", "0 assertions"),
   ("store", "0 assertions"),
@@ -628,6 +630,9 @@ test "pds/test/jwt_test.mdk executed >= 32 assertions" =
 
 test "pds/test/credential_test.mdk executed >= 20 assertions" =
   floorExpectation "credential_test"
+
+test "pds/test/secret_text_test.mdk executed >= 9 assertions" =
+  floorExpectation "secret_text_test"
 
 test "pds/test/session_routes_test.mdk executed >= 49 assertions" =
   floorExpectation "session_routes_test"

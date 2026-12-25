@@ -12,7 +12,7 @@
 --   `No impl of Eq for Opaque; add 'deriving Eq' to the 'Opaque' type, …`
 -- pointed at `foo (Box Opaque)` — a constraint THIS PROGRAM NEVER WROTE, imposed by
 -- the OTHER module's class. `findMatchingImplReqsU`'s concrete leg re-minted its query
--- through `ifaceRefBare`, so `ieEntriesForIface` compared a bare SPELLING and reached
+-- through `ifaceRefBare`, so `ieEntriesForGoals` compared a bare SPELLING and reached
 -- `amod`'s row first. Its own HEADLESS sibling leg one line below was already
 -- identity-keyed (`univHeadless` → `oblIfaceKey`), so the function disagreed with
 -- itself.

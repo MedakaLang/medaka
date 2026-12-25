@@ -208,7 +208,7 @@ lowered, 368 of them byte for byte what they were, their IR, their rows, their f
 their interface digests. Among sessions building on this box the median build lowered
 202 units to compile 3.
 
-A unit now tells four more things by name, each with a digest, and a reader's key holds
+A unit now tells six more things by name, each with a digest, and a reader's key holds
 the ones it read:
 
 | Read | What the owner tells under it | When a unit reads it |
@@ -216,6 +216,8 @@ the ones it read:
 | `r:<Core name>` | the binding row, the unfolding and the emitter facts of one function or value (`namedItems`) | for each Core name of another module that its program held before the passes, after the optimising ones or at the end, that a body it read holds, or that an unfolding of one of those forwards to (`namesRead`) |
 | `s:<symbol>` | the prototype of one exported symbol | for each symbol its text declares (`llvm_emit.declareForeign`) |
 | `t:<name>` | one signature, by the name the module declares (`toldDecls`) | for each identifier of its source, each name in its program, and each name the bodies in its own interface digest mention (`readsOf`) |
+| `d:<name>` | the constructors of one `public export data` declaration with no parameter, by the name of each constructor and each field (`toldDecls`) | for each capitalised identifier of its source, each identifier it writes after a `.` or inside braces, and each word the bodies in its own interface digest write (`readsOf`) |
+| `k:<name>` | the constructors of one `data` or `newtype` declaration with no parameter, exported or not, by the same names | for each constructor and record its programs hold, each field of a record no node names, and each constructor the emitter read by its type (`Lowering.lwTypes`) |
 | `h:<head>` | the unfoldings that forward to one head (`headItems`) | for each local binder the renaming pass asks about (`ir.core_ir.noteBinderAsked`) |
 
 What makes these reads sound, kind by kind:
@@ -260,9 +262,47 @@ What makes these reads sound, kind by kind:
    holds (`ir.core_ir_lower.siteTrapCalls`).
 7. **A read that found nothing is in the key**, as for bodies: a function that comes to
    exist under a name a unit read moves that unit's key.
+8. **The constructors of a type are read where one of them, or a field, is written
+   or held.** A module's check reaches the constructors of another module's type from
+   a name it writes: a constructor in an expression or a pattern, a field after a `.`
+   or inside the braces of a record, an update or a pattern. A match that names no
+   constructor needs none to be exhaustive, and a value passed on is checked by the
+   type's head. Only a type exported with its constructors can be reached so: a
+   module that names a constructor or a field of a type exported without them, or
+   not exported, does not check, so such a type tells its constructors under `k:`
+   alone. Lowering reads a constructor's row by the constructors and records in the
+   programs it holds (`Lowering.lwTypes`), which a body copied from another unit can
+   add to, of any type; a field access, a record and an update name their record's
+   constructor, so a unit that reads a field of its own record does not read the
+   other records that have a field of that name. Every name of a declaration answers
+   with the declaration's whole constructor list, and two types of one module that
+   share a name answer together under it, so a constructor added to a type moves
+   each unit that names or holds any constructor of it. The head of the type stays in the interface digest: its
+   name, whether it is a `newtype`, what it derives, its visibility. Three kinds of
+   type stay whole. A type with a parameter does, since the kind of a parameter that
+   declares none is worked out from the constructors
+   (`types.tc_env.kindsFixpoint`), and a module reads that kind wherever it writes
+   the type's name, in its own types too. A type does when a body the interface
+   digest keeps (an unsigned function, a definition with no parameter and a context)
+   writes one of its names, since the type of that body is read with the body. And
+   `extern data` and a type with no constructor have nothing to tell.
+   The emitter reads one constructor fact by a type and not by a name the program
+   holds: a chain that dispatches a method with no route on its argument's tag tests
+   the constructors of each impl's head (`llvm_emit.emitArgDispatchChain`). It
+   reports those, and the unit reads them with the rest. A checked program has no
+   such site (`types.evidence_complete`), so no test reaches the chain.
+   `MEDAKA_UNIT_READ_CHECK=1` tests the lowering half: the second lowering of a unit
+   sees, of every other module's types that stand alone, only those it read under
+   `k:` (`namedTypes`).
 
-Types, constructors, interfaces, instances, effects and externs are not told by name:
-they stay in the interface digest, whole.
+Interfaces, instances, effects, externs, type synonyms and the types of the last
+paragraph are not told by name: they stay in the interface digest, whole.
+
+**The clauses of an impl's method.** A method that takes parameters is written once for
+each name and number of parameters, its patterns as wildcards (`implPlain`): the type of
+a method comes from the interface and the impl's head, so a clause for a new constructor
+is a body edit. A method with no parameter is written whole, as a definition with no
+parameter is.
 
 **A definition with no parameter.** An importer's check reads one thing of such a
 definition beyond its type: whether it is a value, which decides what a `let` bound to a
@@ -290,9 +330,17 @@ interface digest of each module it sees, and the module store's identity of a mo
 (§3) holds each module of its import closure by id. So adding a function to an import
 list, or a whole import, and calling it from such a body changes the importing module's
 unit and no other's key when the readers saw the imported module already; a reader
-that did not sees one module more, and its key says so. A member written `T(..)`, a
-re-exported import, an import of every name and an import under another name are
-written as they stand.
+that did not sees one module more, and its key says so. A member written `T(..)` is
+written so where a declaration read writes one of the type's constructors or fields,
+as `T` where one writes only the type's name, and not at all otherwise
+(`broughtNames`). A re-exported import, an import of every name and an import under
+another name are written as they stand.
+
+Each thing told by name carries the imports its own declaration reads: a signature
+that stands alone and a type's constructors are each written after the imports that
+say how their names resolve, and the interface digest holds the imports the rest
+reads. A type a module imports for the field of one constructor is read by the units
+that name that constructor.
 
 ## 3. The module store's cutoff
 
@@ -336,9 +384,13 @@ differs and the importer is checked again.
   costs: the module store's identity still covers a module's declarations whole. An
   emission of the whole after edits the record took checks the importers the record
   spared.
-- A new type, constructor, interface or instance, an import of another module or of a
-  type, an exported value, and a function with no signature change the interface
-  digest, so every unit that sees the module is lowered again.
+- A constructor or a field added to a type lowers the units that name a constructor or
+  a field of it (§2.6, kind 8). For a type many modules match on that is most of the
+  program, and where the entry is one of them the whole program is emitted (§7).
+- A new type, a constructor of a type with a parameter, a new interface or instance,
+  an import of every name of another module, an exported value with a context, and a
+  function with no signature change the interface digest, so every unit that sees
+  the module is lowered again.
 - The first stage of a two-stage build does not use units.
 
 ## 5. Switches
@@ -351,6 +403,7 @@ differs and the importer is checked again.
 | `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
 | `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
 | `MEDAKA_UNIT_PART=0` | The emitter never emits from the program record (§7): every emission runs the front end over the whole program. |
+| `MEDAKA_UNIT_BASE=<dir>` | Where an emission with no record of its own looks for the pair another tree's emission left (§7.1). `make medaka` names `.medaka/base-record` unless it is set; empty names none. |
 | `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
 | `MEDAKA_UNIT_READ_CHECK=1` | Every unit lowered is lowered again against only what it read by name, and must come out the same (§2.6). Twice the lowering. |
 
@@ -391,8 +444,8 @@ A finished emission leaves a record in the unit store (`tools.emit_units`, "the 
 record"): for every unit its source digest, its key, its interface digest, a digest of
 its imports, a digest of the modules it sees, a digest of the ids the program gives its
 types and file, and a digest of
-its surface, which is `observedDecls` over the module as parsed less the signatures that
-stand alone (§2.6); beside them the names the program's ids were planned over, the
+its surface, which is `observedDecls` over the module as parsed less the signatures and
+the constructors that stand alone (§2.6); beside them the names the program's ids were planned over, the
 entry's IR and the names the entry's lowering read. A record is filed under the
 compiler, the configuration, the entry's path, and the program's modules and files in
 order.
@@ -413,11 +466,15 @@ the same modules (`partPlanOf`):
   digest it had, and tells nothing otherwise under a name that another unit or the entry
   read (from the reads the store keeps beside each recorded unit), no other
   unit's key has moved and the entry reads nothing that changed: the process writes the
-  manifest with the new keys and the new record, and the emitter prints the recorded
-  entry.
-- **A unit that is kept read what a changed one tells otherwise** (a body, a row or a
-  signature). Its key is another one, and only lowering it gives that key. The attempt
-  leaves the names of those units (`readersOf`) and ends, and the emitter makes the
+  manifest with the new keys and the new record, and the emitter prints what the
+  attempt wrote to standard error, which is the warnings of the modules it checked,
+  and the recorded entry. Until 2026-12-25 an attempt's standard error went nowhere,
+  and a warning an edit brought was printed by the next emission of the whole
+  program and by none before it. The warnings of a module the part does not check
+  are still printed by an emission of the whole alone.
+- **A unit that is kept read what a changed one tells otherwise** (a body, a row, a
+  signature or the constructors of a type). Its key is another one, and only lowering
+  it gives that key. The attempt leaves the names of those units (`readersOf`) and ends, and the emitter makes the
   attempt again with them in the part: each is lowered from its recorded source under
   the conditions above, and may in turn tell something otherwise that a further unit
   read. A part grows that way to at most sixteen units over three attempts. On the
@@ -429,7 +486,7 @@ the same modules (`partPlanOf`):
   told otherwise, a part that would grow past sixteen units, an error, more than six
   changed modules, a new or missing module, a changed entry or prelude): the emitter goes on
   as it did before the record existed. The attempt wrote nothing but units, each under
-  the key of what it was lowered from, and its output went nowhere, so the whole
+  the key of what it was lowered from, and what it said is not printed, so the whole
   emission reports whatever there is to report and finds those units in the store.
 
 Why the result is the whole emission's result:
@@ -453,9 +510,11 @@ Why the result is the whole emission's result:
    writes its name: a use, an import by name, a binding of its own that the name would
    now collide with. A unit reads the signature under every name its source writes and
    every name its program holds, whichever module it means by it (§2.6, kind 4), and a
-   module with an unsigned body that names the function reads it too (kind 5). So a
-   module none of whose reads moved checks as it did, error for error, and one whose
-   read moved sends the emission to the whole program, where every module is checked.
+   module with an unsigned body that names the function reads it too (kind 5). The
+   constructors of a type that stand alone can, and only for a module that writes a
+   constructor or a field of the type (kind 8). So a module none of whose reads moved
+   checks as it did, error for error, and one whose read moved is lowered with the
+   part, after the front end has checked it there.
 
 What holds it to that: `test/build_cmd_test.mdk` ("unit emit: an emission from the
 record leaves what an emission of the whole leaves") emits a small program twice after
@@ -469,6 +528,45 @@ took 2.6 s against 10.3 s after an edit to a body, and `make medaka` 13 to 18 s 
 
 Only an emitter with no front-end gate before it asks for a record (the compiler's
 build); `medaka build` with units does not.
+
+### 7.1 The record of a tree that has emitted nothing
+
+A record is filed under its entry's path, so a new worktree has none. Its binary comes
+from the build cache, and its first build after an edit emitted the whole program: 28 s
+of a 40 s build where a tree with a record takes 2 to 6 s
+(`archive/perf/2026-12-25-record-for-fresh-trees.BNyeKX/REPORT.md`).
+
+Nothing in a record or in the entry's IR names the tree it was made in: the trap-site
+files are written from the project's `site-root`. So every emission that leaves a record
+also leaves it, with the entry's IR, in its unit directory under a name that holds the
+compiler, the configuration and the program's modules and files, and no path
+(`base-<id>.rec`, `base-<id>.ll`; `writeBase`). `test/build_native_medaka.sh` keeps that
+pair in the build cache beside the binary the emission made (`record_store`), and a build
+that restores the binary puts the pair in `.medaka/base-record` (`record_restore`), which
+every emission of the tree is given as `MEDAKA_UNIT_BASE`.
+
+An emission that finds no record of its own reads the pair (`baseRecord`) and plans from
+it as from its own. The pair is held to what its own record is held to and to two things
+more: its modules are the program's, in order, and the entry's IR is the text whose
+digest the record holds, because the two files are copied one at a time. The plan then
+compares every module's source with the recorded one, as it always does, so a pair of
+other sources costs what its difference costs and a pair of sources too far away emits
+the whole program. The first emission from a pair files the entry's IR with the tree's
+own record, and the pair is not read again.
+
+A pair is of one compiler: the tree's builder must be the binary, or one of the same
+emitter sources, that made the cached binary's units. A tree whose builder is another
+finds no pair under its name and emits the whole program as before.
+
+A record is also lost when a tree's builder is replaced by the box's (`builder_take`),
+because it is filed under the compiler that emitted: the tree has its sources' record
+under the old builder's name and none under the new one's. So the builder's archive in
+the build cache holds the pair of the emission that made the builder (`builder_put`),
+and a tree that takes the builder takes the pair. The pair is of the main commit the
+builder was built from, and the tree's sources are compared with it module by module as
+with any record: a branch a few modules away from that commit emits those modules, 2 s
+where the whole program took 35
+(`archive/perf/2026-12-25-record-with-builder.6peJt9/REPORT.md`).
 
 
 ## 8. What a unit may not decide for its program

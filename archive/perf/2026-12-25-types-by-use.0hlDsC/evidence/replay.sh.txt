@@ -1,0 +1,49 @@
+#!/bin/sh
+# replay.sh <sha>...: for each commit, emit its parent's sources and then its own over
+# the same stores, and say what the second emission lowered and why.
+S=<scratch>; P=$S/${RP:-replay}
+W=<tree>; BIN=${BIN:-$S/cli.fin}; T=$P/tree
+mkdir -p $P/m $P/u
+tree() { # tree <sha>
+  [ -d "$T" ] && find "$T" -mindepth 1 -delete
+  mkdir -p $T; git -C $W archive "$1" compiler stdlib | tar -x -C $T
+}
+emit() { # emit <label>
+  D=$P/out.$1; mkdir -p $D/units
+  ( cd $T && env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$P/u MEDAKA_UNIT_COMPILER=replay \
+    MEDAKA_MODULE_STORE=$P/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=3 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    nice -n 10 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    perf stat -e instructions:u,task-clock -x, -o $D/stat $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err )
+  rc=$?
+  G=$(grep instructions $D/stat | cut -d, -f1 | awk '{printf "%.1f", $1/1e9}')
+  echo "  $1 rc=$rc ${G} G"
+  grep '^units: ' $D/err | cut -c1-420 | sed 's/^/    /'
+  [ $rc != 0 ] && grep -v '^units: \|^module store' $D/err | head -3 | cut -c1-200 | sed 's/^/    ! /'
+}
+fresh() { # fresh <label>: the same sources into empty stores, for the keys and the entry's IR
+  D=$P/out.$1.fresh; mkdir -p $D/units $D/u $D/m; find $D/u $D/m -mindepth 1 -delete
+  ( cd $T && env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$D/u MEDAKA_UNIT_COMPILER=replay \
+    MEDAKA_MODULE_STORE=$D/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=3 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    nice -n 10 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err )
+  sed 's#.*/##' $P/out.$1/units/manifest > $P/keys.over; sed 's#.*/##' $D/units/manifest > $P/keys.fresh
+  if cmp -s $P/keys.over $P/keys.fresh && cmp -s $P/out.$1/out.ll $D/out.ll; then echo "  same keys and entry as an emission from nothing ($(wc -l < $P/keys.fresh) units)"
+  else
+    paste $P/keys.over $P/keys.fresh | awk '$1!=$2{print $1" "$2}' > $P/keys.differ; same=0; other=0
+    while read a b; do a=${a%.ll}; b=${b%.ll}
+      if cmp -s $P/u/$a.ll $D/u/$b.ll && cmp -s $P/u/$a.iface $D/u/$b.iface; then same=$((same+1)); else other=$((other+1)); fi
+    done < $P/keys.differ
+    cmp -s $P/out.$1/out.ll $D/out.ll && e=same || e=OTHER
+    echo "  $(wc -l < $P/keys.differ) keys differ from an emission from nothing: $same with the same IR and interface file, $other WITH OTHER CONTENT; entry $e"
+  fi
+  [ -n "$KEEP" ] || { find $D/u $D/m -mindepth 1 -delete; rm -f $D/out.ll $P/out.$1/out.ll; }
+}
+for c in "$@"; do
+  echo "== $c $(git -C $W log -1 --format=%s $c | cut -c1-90)"
+  echo "  files: $(git -C $W diff --name-only $c^ $c -- compiler stdlib | grep -v '_test.mdk$' | sed 's#^compiler/##' | tr '\n' ' ' | cut -c1-300)"
+  tree "$c^"; emit $c.parent > $P/parent.log 2>&1; grep ' rc=' $P/parent.log | sed 's/^/  (parent:/; s/$/)/'
+  ls $P/u | grep -c '\.ll$' > $P/before.n
+  tree "$c"; emit $c
+  echo "  units lowered: $(( $(ls $P/u | grep -c '\.ll$') - $(cat $P/before.n) ))"
+  [ -n "$FRESH" ] && fresh $c
+done

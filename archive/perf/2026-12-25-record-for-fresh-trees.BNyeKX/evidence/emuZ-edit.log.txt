@@ -1,0 +1,22 @@
+   0.1 make: Entering directory '<scratch>/emuZ'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   2.8   build cache: no entry for emitter-ddac4d4d0138199a49e8eeeabbfe71a716fc85fc3b7618904c9f4993e3d85793--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   2.8 stage A: not taken — <scratch>/emuZ/.medaka/builder/medaka_emitter compiles this tree (one stag
+   2.8   build cache: no entry for medaka-3bea9b71efa4f3ce49725d8fa82810409aeb2fb5861f998ecac55f95eae4fb23-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+   2.8   build cache: no entry for medaka-3bea9b71efa4f3ce49725d8fa82810409aeb2fb5861f998ecac55f95eae4fb23-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+   2.8 stage B: builder -> medaka_cli.ll ...
+  19.3 stage B: package: linking the last build's; the new binary emits this tree's below.
+  19.3 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/emuZ/medaka ...
+  21.7   codegen: 468 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  21.8 stage B: link done (thinlto-mod-auto-hot, 468 partitions, 2s).
+  29.6 stage B: package: hit (20899667 bytes of IR; emit 8s, hit 0s).
+  29.6 stage B: package: the same object as the one linked.
+  29.7 stage B: built <scratch>/emuZ/medaka (thinlto-mod-auto-hot, 27s for emit + link).
+  29.8   build cache: stored medaka-3bea9b71efa4f3ce49725d8fa82810409aeb2fb5861f998ecac55f95eae4fb23-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a80b0ac
+  29.9 stage B: <scratch>/emuZ/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/s
+  32.8 stdlib interface files: written by <scratch>/emuZ/medaka.
+  33.3 
+  33.3 BUILT <scratch>/emuZ/medaka
+  33.3 make: Leaving directory '<scratch>/emuZ'
+  33.3 exit 0

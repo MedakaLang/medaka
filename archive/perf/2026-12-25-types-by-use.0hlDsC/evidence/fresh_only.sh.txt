@@ -1,0 +1,11 @@
+#!/bin/sh
+# fresh_only.sh <sha> <label>: emit a commit's sources into empty stores and keep everything.
+S=<scratch>; W=<tree>
+BIN=${BIN:-$S/cli.decl3}; D=$S/freshonly.$2; T=$D/tree
+mkdir -p $D/units $D/u $D/m $T
+git -C $W archive "$1" compiler stdlib | tar -x -C $T
+( cd $T && env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$D/u MEDAKA_UNIT_COMPILER=replay \
+  MEDAKA_MODULE_STORE=$D/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=3 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+  nice -n 10 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+  $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err )
+echo "rc=$? units=$(wc -l < $D/units/manifest)"

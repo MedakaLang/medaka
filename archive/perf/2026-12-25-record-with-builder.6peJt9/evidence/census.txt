@@ -1,0 +1,14 @@
+emissions: 212   builds with a line: 0
+    24  median  25.0 s  total    740 s  whole: no record, no reason said
+    17  median  26.0 s  total    525 s  whole: <modules> changed in more than function bodies and signatures
+    57  median   6.0 s  total    477 s  record
+     9  median  53.0 s  total    431 s  whole: N modules changed, and a part starts from at most 6
+     7  median  49.0 s  total    345 s  whole: <modules> hands every unit that sees it something else
+    20  median   8.0 s  total    250 s  record, readers joined
+     5  median  47.0 s  total    235 s  whole: its modules are not those of the last emission
+     5  median  15.0 s  total     90 s  whole: the entry driver.medaka_cli changed
+    60  median   1.0 s  total     76 s  nothing changed
+     4  median  18.0 s  total     69 s  whole: <modules> changed in more than function bodies, signatures and constru
+     2  median  33.5 s  total     67 s  whole: its modules are not in the order of the last emission
+     1  median  58.0 s  total     58 s  whole: the entry driver.medaka_cli read what backend.llvm_emit tells otherwis
+     1  median  39.0 s  total     39 s  whole: the entry driver.medaka_cli read what frontend.parser tells otherwise

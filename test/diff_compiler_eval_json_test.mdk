@@ -251,6 +251,12 @@ trapSiteRows = [
   ("mod_zero_divisor_from_callee", "3:16", "[E-MOD-ZERO]: modulo by zero"),
   ("panic_message_from_another_line", "4:6", "[E-PANIC]: boom"),
   ("panic_inside_wrapper", "2:11", "[E-PANIC]: wrapped"),
+  (
+    "specialised_scan_overflow",
+    "6:33",
+    "[E-INT-OVERFLOW]: 4611686018427387903 + 2 overflows Int",
+  ),
+  ("specialised_loop_division", "7:17", "[E-DIV-ZERO]: division by zero"),
   ("bounds_trapping_argument", "1:19", "[E-PANIC]: inside"),
   (
     "bounds_wide_slice",
@@ -270,6 +276,11 @@ trapSiteRows = [
   (
     "do_bind_pattern_refuted",
     "3:12",
+    "[E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+  ),
+  (
+    "do_bind_annotated_constructor_refuted",
+    "3:23",
     "[E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
   ),
   (

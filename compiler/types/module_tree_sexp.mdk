@@ -213,21 +213,30 @@ treeFileCodec facts =
   let digest = F.sha256Hex facts
   ModuleFileCodec {
     mfTag = treeFileTag,
-    mfEncode = treeSectionLine digest,
+    mfBody =
+      mi =>
+        optionOrPanic "tree section without recorded trees" (treePayloadOf mi),
+    mfLine = treeSectionLine digest,
     mfDecode = readTreeSection facts digest,
   }
 
-treeSectionLine : String -> ModuleSection -> String
-treeSectionLine digest s = match s.msInterface.miTrees
-  Some trees =>
-    let header =
-      renderSExp
-        (tagged "marked" [
-          SAtom digest,
-          tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
-        ])
-    "\{header}\n\{encodeTreePayload trees s.msInterface.miEvTable}\n"
-  None => panic "tree section without recorded trees"
+-- The trees [mi] recorded, as a tree section holds them under its header;
+-- none when the drive recorded no trees.  No facts file is in the text, so a
+-- writer has it before the facts file the section is bound to.
+export
+treePayloadOf : ModuleInterface -> Option String
+treePayloadOf mi =
+  map (trees => encodeTreePayload trees mi.miEvTable) mi.miTrees
+
+treeSectionLine : String -> List (List Atom) -> String -> String
+treeSectionLine digest joins payload =
+  let header =
+    renderSExp
+      (tagged "marked" [
+        SAtom digest,
+        tagged "joins" [listSExp (listSExp atomSExp) joins],
+      ])
+  "\{header}\n\{payload}\n"
 
 treeHeader : Reader (String, List (List Atom))
 treeHeader path (SList [SAtom "marked", SAtom digest, js]) =

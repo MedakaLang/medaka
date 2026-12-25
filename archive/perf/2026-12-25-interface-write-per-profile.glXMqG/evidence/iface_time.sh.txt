@@ -1,0 +1,13 @@
+#!/bin/sh
+# Wall, CPU and instructions of `interface write --stdlib`, n runs a binary.
+# usage: iface_time.sh <label> <medaka> <stdlib root> <runs> [env settings...]
+LABEL=$1; BIN=$2; ROOT=$3; RUNS=$4; shift 4
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+i=0
+while [ "$i" -lt "$RUNS" ]; do
+  i=$((i+1))
+  load=$(cut -d' ' -f1 /proc/loadavg)
+  /usr/bin/time -f "%e %U %S" -o "$S/it.time" perf stat -e instructions:u -x, -o "$S/it.stat" env MEDAKA_ROOT="$ROOT" "$@" "$BIN" interface write --stdlib > "$S/it.out" 2>&1
+  rc=$?
+  echo "$LABEL rc=$rc load=$load wall,user,sys=$(cat $S/it.time) instructions=$(grep -v '^#' $S/it.stat | cut -d, -f1 | tr -d '\n')"
+done

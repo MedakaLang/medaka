@@ -128,9 +128,9 @@ statement-form productions only**. Specifically:
   said "`Pat` nodes carry no `Loc` at all"; that is false at HEAD and was
   probably false when written. `PVar String Loc`, `PAs String Loc Pat`, and
   `RecPatField String Loc (Option Pat)` all carry one (`ast.mdk:859-873`).
-  What genuinely carries none: `PCon`, `PTuple`, `PList`, `PLit`, `PCons`,
-  `PWild`, `PRng`. So pattern *binders* are addressable; pattern *structure* is
-  not.
+  The other patterns have theirs in a `PLoc Loc Pat` wrapper, which
+  `lintParseSource` strips. So a rule can address pattern *binders*; pattern
+  *structure* only by parsing without the strip.
 - `file` is left `""` by the parser, filled by the caller (`ast.mdk:23`);
 - every stage strips/recurses `ELoc` transparently, so it is *not* a stable
   unique node id — two nodes with the same span are indistinguishable.

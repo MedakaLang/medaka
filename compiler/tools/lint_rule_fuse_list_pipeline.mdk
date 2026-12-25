@@ -45,7 +45,7 @@ rule =
       hintVisitors
         ruleNameFuseListPipeline
         SevWarning
-        (memoGet hints)
+        (memoGet pipelineHints)
         idx
         path
         facts
@@ -178,5 +178,5 @@ hintRows = [
   },
 ]
 
-hints : Memo (List Hint)
-hints = memoNew (_ => compileHints hintRows)
+pipelineHints : Memo (List Hint)
+pipelineHints = memoNew (_ => compileHints hintRows)

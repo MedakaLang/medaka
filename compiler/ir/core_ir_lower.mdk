@@ -16,14 +16,16 @@ import types.symbol_origins.{
 -- is a clean diff, not a rewrite).
 
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
-import ir.core_walk.{patBinders}
+import ir.core_walk.{patBinders, spineOf}
 import ir.match_decision.{
-  boundedDecision, carmPat, treeFailSite, treeFailSiteOpt, withFailSite
+  boundedDecision, carmPat, eraseByteGuard, eraseBytePat, treeFailSite,
+  treeFailSiteOpt, withFailSite
 }
 import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor, inlineRound}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
+import ir.core_opt_local_functions.{settleLocalFunctions}
 import ir.core_opt_num_sites.{siteGenericInt}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
@@ -566,7 +568,7 @@ patMayFail : Pat -> Bool
 patMayFail PWild = False
 patMayFail (PVar _ _ _) = False
 patMayFail (PLit LUnit) = False
-patMayFail (PAs _ _ _ p) = patMayFail p
+patMayFail (PAs _ _ _ p | PLoc _ p) = patMayFail p
 patMayFail (PTuple ps) = anyList patMayFail ps
 patMayFail (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   True
@@ -611,6 +613,7 @@ treeablePat (PRng _ _ _) = True
 treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
 treeablePat (PAnn _ _) = False
+treeablePat (PLoc _ p) = treeablePat p
 
 -- Whether a leaf that selects this pattern must test it again: the matrix saw a
 -- wildcard where the pattern can still miss.
@@ -622,7 +625,7 @@ patNeedsGuard (PCon _ _ args) = anyList patNeedsGuard args
 patNeedsGuard (PCons h t) = patNeedsGuard h || patNeedsGuard t
 patNeedsGuard (PList ps) = anyList patNeedsGuard ps
 patNeedsGuard (PTuple ps) = anyList patNeedsGuard ps
-patNeedsGuard (PAs _ _ _ p) = patNeedsGuard p
+patNeedsGuard (PAs _ _ _ p | PLoc _ p) = patNeedsGuard p
 patNeedsGuard (POr _) = True
 patNeedsGuard (PVar _ _ _ | PWild | PLit _ | PAnn _ _) = False
 
@@ -793,31 +796,6 @@ nilName = "__nil__"
 unitName : String
 unitName = "__unit__"
 
--- A byte literal pattern is its `U8` word, like the expression `lower` gives the
--- same literal, so no matrix, decision tree or engine sees `LByte`.  A pattern
--- enters Core IR through `lowerOrClause` (clauses, impl methods), `lowerErasedClause`
--- (interface defaults), `orDefaultParams` (lambdas), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
--- each of those erases through here, and a new entry must too.
-eraseBytePat : Pat -> Pat
-eraseBytePat (PLit (LByte n)) = PLit (LInt n)
-eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
-eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
-eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
-eraseBytePat (PList ps) = PList (map eraseBytePat ps)
-eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
-eraseBytePat (POr ps) = POr (map eraseBytePat ps)
-eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
-eraseBytePat (PRec n org fs open) = PRec n org (map eraseBytePatField fs) open
-eraseBytePat (p@(PLit _ | PVar _ _ _ | PWild | PAnn _ _)) = p
-
-eraseBytePatField : RecPatField -> RecPatField
-eraseBytePatField (RecPatField n l bid sub) =
-  RecPatField n l bid (map eraseBytePat sub)
-
-eraseByteLit : Lit -> Lit
-eraseByteLit (LByte n) = LInt n
-eraseByteLit l = l
-
 -- The variable of a guard's miss arm binds nothing the body reads.
 eraseMissPat : Arm -> Arm
 eraseMissPat (arm@(Arm (PVar name _ _) guards body)) =
@@ -827,10 +805,6 @@ eraseMissPat arm = arm
 eraseByteArm : Arm -> Arm
 eraseByteArm (Arm pat guards body) =
   Arm (eraseBytePat pat) (map eraseByteGuard guards) body
-
-eraseByteGuard : Guard -> Guard
-eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
-eraseByteGuard g = g
 
 -- exported for the LLVM backend (slice 7): impl-method clauses are canonicalised
 -- into the matrix form before `compileTree` (same as `cInitialRows` does for match
@@ -856,7 +830,7 @@ canonPat (PRec _ _ _ _) = PWild
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
 canonPat (POr _) = PWild
-canonPat (PAnn p _) = canonPat p
+canonPat (PAnn p _ | PLoc _ p) = canonPat p
 
 -- ── matrix predicates / column analysis ────────────────────────────────────
 allWild : List Pat -> Bool
@@ -1219,7 +1193,7 @@ patCanMiss _ PWild = False
 patCanMiss _ (PVar _ _ _) = False
 patCanMiss _ (PLit LUnit) = False
 patCanMiss _ (PLit _) = True
-patCanMiss sib (PAs _ _ _ p) = patCanMiss sib p
+patCanMiss sib (PAs _ _ _ p | PLoc _ p) = patCanMiss sib p
 patCanMiss sib (PTuple ps) = anyList (patCanMiss sib) ps
 patCanMiss sib (PCon c _ ps) =
   ctorHasSibling sib c || anyList (patCanMiss sib) ps
@@ -1850,10 +1824,19 @@ emitPassesWith specialize =
       namedPass
         "saturate-extern-calls"
         (c p => saturateExternCalls c.pcFacts c.pcDecls p),
+      -- before every optimising pass, which reads how many arguments a call is
+      -- short of or past its callee's own
+      namedPass
+        "take-tail-params"
+        (c p => typedOnly c.pcLowering (takeTailParams c.pcWholeProgram) p),
       -- optimization slot: passes here run before the stamps below, so eta, call
       -- modes, tail marks and binder stamps all see their output
       -- typed lowering only: the rewrite preserves meaning only when elaboration
       -- typed every node.
+      -- a local function that reads its enclosing function's dictionary, and not
+      -- one of its own, is specialized with that function
+      namedPass "settle-local-functions" (c p =>
+        typedOnly c.pcLowering settleLocalFunctions p),
       namedPass "specialize-dictionaries" (c p =>
         typedOnly c.pcLowering (specialize c.pcNoInline) p),
       namedPass "rename-capturing-locals" (c p =>
@@ -1975,7 +1958,7 @@ emitPassNames = map (p => p.passName) emitPasses
 -- first; tail marks and binder stamps read the stamped modes.
 finishPasses : List (CorePass PassCtx)
 finishPasses = [
-  namedPass "eta-saturate" (_ p => etaSaturateProgram p),
+  namedPass "eta-saturate" (c p => etaSaturateProgram c.pcWholeProgram p),
   namedPass "call-modes" (_ p => stampCallModes p),
   namedPass "tail-sites" (_ p => markTailSites p),
   namedPass "binder-stamps" (c p =>
@@ -2105,7 +2088,17 @@ bindGroupScope ((CBind name clauses _ _) :: rest) s =
 
 -- ── the eta pass ──────────────────────────────────────────────────────────────
 -- What the pass reads of the program it is given.
-data EtaEnv = EtaEnv { etaArities : ArityEnv, etaWork : OccurrenceWork }
+-- [etaNamed] says a tail headed by a top-level function counts as one short of
+-- arguments, besides a method's and a constrained function's.  [etaWhole] says
+-- the program is all of the one being compiled (`PassConfig.wholeProgram`), so it
+-- holds every entry of a method; a library's lowering does not see the entries
+-- of the programs that import it.
+data EtaEnv = EtaEnv {
+  etaArities : ArityEnv,
+  etaWork : OccurrenceWork,
+  etaNamed : Bool,
+  etaWhole : Bool,
+}
 
 -- A clause whose tail applies a method or a constrained function to fewer
 -- arguments than that head is defined with takes the missing parameters itself,
@@ -2115,19 +2108,34 @@ data EtaEnv = EtaEnv { etaArities : ArityEnv, etaWork : OccurrenceWork }
 -- clause's work until its last parameter arrives runs nothing early or late.  A
 -- clause with an effect before its result keeps its own arity.  The target is
 -- the head's defined arity, read before the pass lengthens anything; through a
--- runtime dictionary it is the least arity of any entry of the method.  An impl
--- entry never grows past its method's declared arity.  Applies to top-level
--- bindings of one clause and to impl entries.  The entries of one method and
--- route word are the clauses of one define, so they are expanded together: when
--- the pass would leave them taking different arities, each entry of the group
--- whose body is a lambda literal first takes that lambda's parameters
--- (`mergeTailLambda`), and when even that leaves them different, none of them is
--- expanded.
-etaSaturateProgram : CProgram -> CProgram
-etaSaturateProgram (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
+-- runtime dictionary it is the least arity of any entry of the method, known only
+-- in a whole program: an entry that takes fewer parameters does its work before
+-- the last one, once for each partial application.  An impl entry never grows
+-- past its method's declared arity.  Applies to top-level bindings of one clause
+-- and to impl entries.  The entries of one method and route word are the clauses
+-- of one define, so they are expanded together: when the pass would leave them
+-- taking different arities, each entry of the group whose body is a lambda literal
+-- first takes that lambda's parameters (`mergeTailLambda`), and when even that
+-- leaves them different, none of them is expanded.
+etaSaturateProgram : Bool -> CProgram -> CProgram
+etaSaturateProgram = etaSaturateWith False
+
+-- The eta pass ahead of the optimising ones, a tail headed by a top-level
+-- function included.  `total = foldl add 0` then takes its container, so a call
+-- of it is saturated and can be specialized and inlined.  The first sweep
+-- lengthens `foldUntil = foldUntilList` in an impl, which the second reads as
+-- that method's arity.
+takeTailParams : Bool -> CProgram -> CProgram
+takeTailParams whole prog =
+  etaSaturateWith True whole (etaSaturateWith True whole prog)
+
+etaSaturateWith : Bool -> Bool -> CProgram -> CProgram
+etaSaturateWith named whole (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
   let env = EtaEnv {
     etaArities = programArities prog,
     etaWork = occurrenceWork prog,
+    etaNamed = named,
+    etaWhole = whole,
   }
   let expanded = map (ent => (ent, etaEntry env ent)) impls
   let split = splitEntryGroups (map snd expanded) omEmpty omEmpty
@@ -2227,6 +2235,7 @@ splitEntryGroups (ent :: rest) seen split =
   splitEntryGroups rest (omInsert key n seen) split2
 
 etaBind : EtaEnv -> CBind -> CBind
+etaBind _ (b@(CBind "main" _ _ _)) = b
 etaBind env (b@(CBind name [CClause pats body] site bid)) =
   let missing = etaMissing env (bindPatsScope pats omEmpty) body
   if missing > 0 then CBind name [etaClause missing pats body] site bid else b
@@ -2267,26 +2276,24 @@ etaMissing env scope tailE =
   let (hd, args) = spineOf tailE
   if allList
     (isAtomicArg env.etaWork scope)
-    args then match etaTargetArity env.etaArities scope hd
+    args then match etaTargetArity env scope hd
     Some k => k - listLen args
     None => 0
   else
     0
 
 -- the defined arity of a method or constrained-function head; through a runtime
--- dictionary, the least over the method's entries
-etaTargetArity : ArityEnv -> CallScope -> CExpr -> Option Int
-etaTargetArity (ArityEnv _ _ _ least) _ (CMethod name (MethodEvidence _ _ route _ _))
-  | isGivenRooted route = omLookup name least
-etaTargetArity env scope (h@(CMethod _ _)) = definedArityOf env scope h
-etaTargetArity env scope (h@(CDict _ _)) = definedArityOf env scope h
-etaTargetArity _ _ _ = None
+-- dictionary, the least over the method's entries where all of them are known
+etaTargetArity : EtaEnv -> CallScope -> CExpr -> Option Int
+etaTargetArity env _ (CMethod name (MethodEvidence _ _ route _ _))
+  | env.etaWhole && isGivenRooted route = leastArityOf env.etaArities name
+etaTargetArity env scope (CVar x _)
+  | env.etaNamed && not (omHasKey x scope) = topArityOf env.etaArities x
+  | otherwise = None
+etaTargetArity env scope hd = definedArityOf env.etaArities scope hd
 
-spineOf : CExpr -> (CExpr, List CExpr)
-spineOf (CApp f args _) =
-  let (hd, inner) = spineOf f
-  (hd, inner ++ args)
-spineOf e = (e, [])
+leastArityOf : ArityEnv -> String -> Option Int
+leastArityOf (ArityEnv _ _ _ least) name = omLookup name least
 
 isFunctionBind : CBind -> Bool
 isFunctionBind (CBind _ clauses _ _) = allList clauseHasParams clauses
@@ -2625,8 +2632,7 @@ sitedCall (Loc _ 1 0 1 0) _ _ orig = orig
 sitedCall loc fn args _ = applyAll (EApp fn (siteLiteral loc)) args
 
 applyAll : Expr -> List Expr -> Expr
-applyAll f [] = f
-applyAll f (x :: rest) = applyAll (EApp f x) rest
+applyAll f args = fold EApp f args
 
 siteLiteral : Loc -> Expr
 siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
@@ -2769,6 +2775,7 @@ rewritePat fo (PCon c org args) = PCon c org (map (rewritePat fo) args)
 rewritePat fo (PCons h t) = PCons (rewritePat fo h) (rewritePat fo t)
 rewritePat fo (PTuple ps) = PTuple (map (rewritePat fo) ps)
 rewritePat fo (PList ps) = PList (map (rewritePat fo) ps)
+rewritePat fo (PLoc _ p) = rewritePat fo p
 rewritePat fo (PAs x l bid p) = PAs x l bid (rewritePat fo p)
 rewritePat _ (p@(PVar _ _ _ | PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _)) =
   p

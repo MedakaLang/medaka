@@ -18,7 +18,7 @@
 import frontend.ast.{Decl}
 import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
-import eval.eval.{funNamesOf, dropShadowedExp}
+import eval.eval.{funNamesOf, dropShadowed}
 import ir.core_ir_lower.{lowerTypedProgramConfigured}
 import ir.core_ir_eval.{cevalOutputOf}
 import ir.core_pass.{PassConfig, defaultPassConfig}
@@ -34,7 +34,7 @@ emit runtimeDecls preludeDecls userDecls =
 
 runTyped : PassConfig -> List Decl -> List Decl -> List Decl -> <IO> String
 runTyped config runtimeDecls preludeDecls userDecls =
-  let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
+  let livePrelude = dropShadowed (funNamesOf userDecls) preludeDecls
   let (decls, facts) =
     elaborateOneFacts
       defaultDriveInputs

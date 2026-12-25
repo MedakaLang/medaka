@@ -1,0 +1,13 @@
+ 244.5 make: Entering directory '<scratch>/fresh5'
+ 244.5 sh test/build_native_medaka.sh
+ 244.6 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+ 245.7 bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+ 245.9 stage A: emitter restored from build cache (emitter-faf3bbda623b541a8683f40c5ab7622068f762abbfa0c2268dd7cb2f127a797b--O2-thinlto-mod-auto-hot-gcstatic
+ 246.0 builder: taken from the build cache (builder-g5-80adfeb469f1f4d5d5a046512aa47ef87c29060040df38fc207a9fabacea5687--O2-thinlto-mod-auto-hot-gcstatic3349
+ 246.1 stage A: not taken — <scratch>/fresh5/.medaka/builder/medaka_emitter compiles this tree (one st
+ 246.1 stage B: medaka restored from build cache (medaka-07c5e645c75910fdc75b0948c411674b26c8daa6ddc2985921a392bfa18f72d7-d48bdce15289b9e5b3ffb1c52d7d217cbec
+ 246.3 stdlib interface files: restored from the build cache (iface-55acda8743b81a1a7b2e4e0f22c2b85faca7b0658ae327aebec88d49bc162b17).
+ 246.7 
+ 246.7 BUILT <scratch>/fresh5/medaka
+ 246.7 make: Leaving directory '<scratch>/fresh5'
+ 246.7 exit 0

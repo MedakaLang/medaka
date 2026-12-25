@@ -95,7 +95,6 @@ import args.{
   switch,
   value,
 }
-import array as A
 import async.{
   Async, Task, await, awaitAny, liftIO, run, runMain, spawn, spawnTask
 }
@@ -104,7 +103,6 @@ import async.deadline.{Deadline}
 import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir, writeFilePrivate}
-import hex.{decode, encode}
 import io.{isPrivateMode}
 import io_error.{IoError, Kind(..)}
 import lib.blob.{validMimeShape}
@@ -129,6 +127,9 @@ import lib.repo.{
   repoFromBlocks,
   repoInit,
   repoLatestCommit,
+}
+import lib.secret_text.{
+  decodeSecretFile, decodeSecretHex, encodeSecretHex, hasDistinctBytes
 }
 import lib.server_core.{
   Server, accountDid, accountHostname, makeAccount, serverAccount
@@ -470,14 +471,14 @@ requirePrivateMode label path = do
       "refusing to start: \{label} \{path} is mode \{octalMode mode}, readable by accounts other than its owner; restrict it (chmod 0600 \{path}) and restart"
 
 -- Neither key reaches a diagnostic: the mode and read errors name the path,
--- and `hex.decode`'s own messages do not echo what they were given.
+-- and `decodeSecretFile`'s own messages do not echo what they were given.
 readHexBytes : String -> (path : String) -> <FileRead path> Result String Bytes
 readHexBytes label path = do
   () <- requirePrivateMode label path
   text <- match readFile path
     Err message => Err "unreadable \{label} \{path}: \{message}"
     Ok given => Ok given
-  match decode (trim text)
+  match decodeSecretFile text
     Err message => Err "\{label} \{path} is not hex: \{message}"
     Ok bytes => Ok bytes
 
@@ -502,23 +503,6 @@ sessionSecretPath (DataDir root) = "\{root}session-secret"
 minSecretDistinctBytes : Int
 minSecretDistinctBytes = 8
 
-distinctSeen : Bytes -> Array Bool -> Int -> Int -> Int
-distinctSeen bytes seen i0 found0 = go i0 found0
-  where
-    go i found =
-      if i >= B.length bytes then
-        found
-      else
-        let byte = U8.toInt bytes[i]
-        if seen[byte] then
-          go (i + 1) found
-        else
-          let () = A.setInPlace byte True seen
-          go (i + 1) (found + 1)
-
-distinctByteValues : Bytes -> Int
-distinctByteValues bytes = distinctSeen bytes (arrayMake 256 False) 0 0
-
 {- | Refuse a session-token secret that is not a generated one.
 
    Neither the secret nor any measurement of it reaches this diagnostic: a
@@ -527,7 +511,7 @@ distinctByteValues bytes = distinctSeen bytes (arrayMake 256 False) 0 0
    remedy, which is all an operator needs. -}
 admitSessionSecret : String -> Bytes -> Result String SessionKey
 admitSessionSecret path bytes =
-  if distinctByteValues bytes < minSecretDistinctBytes then
+  if not (hasDistinctBytes minSecretDistinctBytes bytes) then
     Err
       "refusing to start: session-token secret \{path} is a constant or near-constant value, not a generated secret; every session token this server issues would be forgeable from it (move it aside and generate one with: pds keygen --token-secret, which writes secrets/token.hex)"
   else
@@ -542,7 +526,7 @@ generateSessionSecret : DataDir d ->
   <FileWrite d, Rand> Result String SessionKey
 generateSessionSecret dir = do
   let bytes = tokenSecretBytes ()
-  let line = "\{encode bytes}\n"
+  let line = "\{encodeSecretHex bytes}\n"
   () <- match writeFilePrivate (sessionSecretPath dir) line
     Err message =>
       Err "unwritable session secret \{sessionSecretPath dir}: \{message}"
@@ -662,8 +646,8 @@ loadCredential dir = do
           Err
             "credential \{credentialPath dir}: first line is not an iteration count"
         Some given => Ok given
-      salt <- decode saltText
-      digest <- decode digestText
+      salt <- decodeSecretHex saltText
+      digest <- decodeSecretHex digestText
       credentialFromParts salt iterations digest
     _ =>
       Err

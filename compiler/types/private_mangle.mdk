@@ -577,7 +577,7 @@ evalMangleCandidate n = not (isReservedCtor n)
 -- `Fail`, which keep their spelling.  `tools/test_runner.mdk` reads a `test "…"`
 -- body's result by bare spelling, as `VCon "Pass" [_, _]` / `VCon "Fail" [_, _, _]`
 -- (stdlib `test.mdk`'s `Expectation`); renamed, every test would go down
--- `runOneTest`'s `other => Errored` arm.  A user `Pass` or `Fail` that collides is
+-- `runOneTestEnv`'s `other => Errored` arm.  A user `Pass` or `Fail` that collides is
 -- still renamed, in its own unit and in every importer: the eval drivers key
 -- constructor tables by bare spelling (`ctorFieldOrdersRef`, `ctorToTypeRef`), so
 -- two units' constructors may never share one.  `test`'s own are positional, so
@@ -1863,6 +1863,7 @@ renamePat rm (PTuple ps) = PTuple (map (renamePat rm) ps)
 renamePat rm (PList ps) = PList (map (renamePat rm) ps)
 renamePat rm (PAs x l bid p) = PAs (renameLocalName rm x) l bid (renamePat rm p)
 renamePat rm (PAnn p t) = PAnn (renamePat rm p) t
+renamePat rm (PLoc l p) = PLoc l (renamePat rm p)
 renamePat rm (POr ps) = POr (map (renamePat rm) ps)
 renamePat rm (PRec n org fields open) =
   PRec (renameHead rm org n) org (map (renameRecPatField rm) fields) open

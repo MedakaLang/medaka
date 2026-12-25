@@ -1,0 +1,67 @@
+-- A pattern of another type than what it matches is reported at the part that
+-- differs, once for each such part.
+data Shape = Circle Int | Square String
+data Point = Point { px : Int, py : Option Int }
+
+literal : Option Int -> Int
+literal o = match o
+  Some "x" => 1
+  _ => 0
+
+nested : (Int, String) -> Int
+nested p = match p
+  ("a", True) => 1
+  (n, _) => n
+
+clause : Int -> Int
+clause True = 1
+clause _ = 2
+
+unsigned () = 1
+unsigned "s" = 2
+
+field : Point -> Int
+field p = match p
+  Point { px, py = Circle _ } => px
+  Point { px, py = Some "c" } => px
+
+arity : Shape -> Int
+arity (Circle a b) = a
+arity (Square) = 1
+
+local : Option Int -> Int
+local o =
+  let (a, b) = o
+  a
+
+guarded : Option Int -> Int
+guarded o
+  | Some "x" <- o = 1
+  | otherwise = 2
+
+bound : Option Int -> Option Int
+bound o = do
+  Some x <- o
+  Some x
+
+boundLiteral : Option (String, Int) -> Option Int
+boundLiteral o = do
+  (7, n) <- o
+  Some n
+
+boundLiteralOfTuple : Option (Int, Int) -> Option Int
+boundLiteralOfTuple o = do
+  7 <- o
+  Some 1
+
+boundAnnotated : Option Shape -> Option Int
+boundAnnotated o = do
+  None : Shape <- o
+  Some 1
+
+repeatedLabel : Option Point -> Option Int
+repeatedLabel o = do
+  Point { px = 1, px = 2 } <- o
+  Some 1
+
+main = println 1

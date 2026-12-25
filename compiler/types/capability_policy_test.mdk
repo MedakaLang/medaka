@@ -185,3 +185,19 @@ test "malformed policy entries retain the invalid-effect-parameter diagnostic" =
       []
       [atom "Net" (PPrefix None) (FrozenConst (PPrefix None))]
       [("Net", EPSet ["a"])])
+
+test "a malformed entry for a module's label under a host label's name says whose it is" =
+  let own = FrozenAtom {
+    label = "Net",
+    origin = OriginModule "dep.l",
+    domainTop = PUnit,
+    authority = FrozenConst PUnit,
+  }
+  expectEqual
+    (
+      ["Net"],
+      [
+        "   policy entry for Net: invalid effect parameter on <Net>: label `Net` is atomic and takes no parameter; this `Net` comes from module `dep.l` and is not the language's own `Net`\n",
+      ],
+    )
+    (judge [] [own] [("Net", EPLit "a.com")])

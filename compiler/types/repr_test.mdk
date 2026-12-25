@@ -1,9 +1,10 @@
 import test.{
-  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectTrue
+  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectTrue,
+  expectAtMost
 }
 import types.repr.{
   Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, ppTy, spineParts,
-  typeNameOf, typeNamesOf
+  typeNameOf, typeNamesOf, tupleTagArity
 }
 import types.effect_rows.{EffRow(..), Effvar(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
@@ -130,3 +131,30 @@ test "the first name given for a variable is the one it keeps" =
   expectEqual
     [Some "a", Some "b", None]
     (map (id => typeNameOf id names) [1, 2, 3])
+
+test "a tuple tag names its arity and nothing else does" =
+  expectEqual
+    [Some 2, Some 9, Some 32, None, None, None, None, None, None]
+    (map tupleTagArity [
+      "__tuple2__",
+      "__tuple9__",
+      "__tuple32__",
+      "__tuple33__",
+      "__tuple1__",
+      "__tuple02__",
+      "__tuple2",
+      "tuple2__",
+      "",
+    ])
+
+countTupleTags : String -> Int -> Int -> Int
+countTupleTags _ 0 count = count
+countTupleTags n k count = match tupleTagArity n
+  Some _ => countTupleTags n (k - 1) (count + 1)
+  None => countTupleTags n (k - 1) count
+
+test "asking a name that is no tuple tag for its arity builds no tag strings" =
+  let before = allocBytes ()
+  let tags = countTupleTags "Map" 4096 0
+  let bytes = allocBytes () - before
+  expectAll [expectEqual 0 tags, expectAtMost 4096.0 bytes]

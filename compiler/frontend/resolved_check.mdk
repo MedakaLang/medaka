@@ -491,6 +491,7 @@ patOrigins loc (PRec c o fs _) acc =
 patOrigins loc (PCons a b) acc = patOrigins loc b (patOrigins loc a acc)
 patOrigins loc (PTuple ps | PList ps | POr ps) acc = patsOrigins loc ps acc
 patOrigins loc (PAs _ _ _ p) acc = patOrigins loc p acc
+patOrigins _ (PLoc loc p) acc = patOrigins (Some loc) p acc
 patOrigins loc (PAnn p t) acc = tyOrigins loc t (patOrigins loc p acc)
 patOrigins _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) acc = acc
 

@@ -1,11 +1,11 @@
 # META
-source_lines=564
+source_lines=667
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
 -- rewrite, a pre-order fold, and the pattern-binder collector.
 --
--- Every `CExpr` constructor is named in `mapChildren` and `foldChildren`, and
+-- Every `CExpr` constructor is named in `mapChildren` and `foldKids`, and
 -- neither ends in a catch-all, so a constructor added to `ir/core_ir.mdk` cannot
 -- be skipped silently.  The walk visits the expressions a node holds: guard
 -- expressions, arm bodies, let-group clause bodies, block statements and record
@@ -70,15 +70,32 @@ export
 rewriteProgramScoped : (OrdMap Unit -> CExpr -> CExpr) -> CProgram -> CProgram
 rewriteProgramScoped f = mapProgram (scopedBind f omEmpty) (scopedImpl f)
 
+-- A program with [f] on every clause body and impl entry body, given the names
+-- the body's parameters bind.
+export
+mapBodies : (OrdMap Unit -> CExpr -> CExpr) -> CProgram -> CProgram
+mapBodies f =
+  mapProgram
+    (mapBindClauses ((CClause pats body) =>
+      CClause pats (f (bindPats pats omEmpty) body)))
+    (mapImplBody (pats body => f (bindPats pats omEmpty) body))
+
 -- Fold [f] over every node, a node before its children, children left to right.
 export
 foldExpr : (a -> CExpr -> a) -> a -> CExpr -> a
-foldExpr f acc e = foldChildren f (f acc e) e
+foldExpr f acc0 e0 = go acc0 e0
+  where
+    go acc e = foldKids go (f acc e) e
 
 -- The number of nodes `foldExpr` visits in [e].
 export
 nodeCount : CExpr -> Int
 nodeCount e = foldExpr (n _ => n + 1) 0 e
+
+export
+isLambda : CExpr -> Bool
+isLambda (CLam _ _) = True
+isLambda _ = False
 
 -- Every name a pattern binds, in source order: `PRec` puns included, an or-pattern
 -- by its first alternative.  Total over `Pat`: `ast.patBindings` names every
@@ -174,66 +191,62 @@ mapStmt g (CSAssign x e) = CSAssign x (g e)
 mapField : (CExpr -> CExpr) -> CField -> CField
 mapField g (CField k o e) = CField k o (g e)
 
--- Fold [f] over the immediate sub-expressions of a node and everything below
--- them, in the order `mapChildren` rebuilds them.  No list of children is
--- built: the optimizer passes count and search bodies with this walk.
-foldChildren : (a -> CExpr -> a) -> a -> CExpr -> a
-foldChildren _ acc (CLit _) = acc
-foldChildren _ acc (CVar _ _) = acc
-foldChildren f acc (CApp h args _) = foldExprs f (foldExpr f acc h) args
-foldChildren f acc (CLam _ body) = foldExpr f acc body
-foldChildren f acc (CLet _ _ rhs body) = foldExpr f (foldExpr f acc rhs) body
-foldChildren f acc (CLetGroup binds body) =
-  foldExpr f (fold (foldBindBodies f) acc binds) body
-foldChildren f acc (CMatch scrut arms) =
-  fold (foldArm f) (foldExpr f acc scrut) arms
-foldChildren f acc (CDecision scrut arms _) =
-  fold (foldArm f) (foldExpr f acc scrut) arms
-foldChildren f acc (CIf c t e) = foldExpr f (foldExpr f (foldExpr f acc c) t) e
-foldChildren f acc (CBinPrim _ l r _ _) = foldExpr f (foldExpr f acc l) r
-foldChildren f acc (CUnOp _ x _ _) = foldExpr f acc x
-foldChildren f acc (CTuple es) = foldExprs f acc es
-foldChildren f acc (CList es) = foldExprs f acc es
-foldChildren f acc (CRecord _ fields) =
-  fold (acc' field => foldExpr f acc' (fieldExpr field)) acc fields
-foldChildren f acc (CFieldAccess x _ _ _) = foldExpr f acc x
-foldChildren f acc (CRecordUpdate _ base fields) =
-  fold
-    (acc' field => foldExpr f acc' (fieldExpr field))
-    (foldExpr f acc base)
-    fields
-foldChildren f acc (CVariantUpdate _ base fields) =
-  fold
-    (acc' field => foldExpr f acc' (fieldExpr field))
-    (foldExpr f acc base)
-    fields
-foldChildren f acc (CArray es) = foldExprs f acc es
-foldChildren f acc (CRangeList lo hi _) = foldExpr f (foldExpr f acc lo) hi
-foldChildren f acc (CRangeArray lo hi _) = foldExpr f (foldExpr f acc lo) hi
-foldChildren f acc (CBlock stmts) =
-  fold (acc' stmt => foldExpr f acc' (stmtExpr stmt)) acc stmts
-foldChildren _ acc (CMethod _ _) = acc
-foldChildren _ acc (CDict _ _) = acc
-foldChildren f acc (CStatic e) = foldExpr f acc e
+-- Fold [g] over the immediate sub-expressions of a node, in the order
+-- `mapChildren` rebuilds them.  No list of children is built: the optimizer
+-- passes count and search bodies with this walk.
+export
+foldKids : (a -> CExpr -> a) -> a -> CExpr -> a
+foldKids _ acc (CLit _) = acc
+foldKids _ acc (CVar _ _) = acc
+foldKids g acc (CApp h args _) = foldEach g (g acc h) args
+foldKids g acc (CLam _ body) = g acc body
+foldKids g acc (CLet _ _ rhs body) = g (g acc rhs) body
+foldKids g acc (CLetGroup binds body) =
+  g (fold (foldBindClauses g) acc binds) body
+foldKids g acc (CMatch scrut arms) = fold (foldArm g) (g acc scrut) arms
+foldKids g acc (CDecision scrut arms _) = fold (foldArm g) (g acc scrut) arms
+foldKids g acc (CIf c t e) = g (g (g acc c) t) e
+foldKids g acc (CBinPrim _ l r _ _) = g (g acc l) r
+foldKids g acc (CUnOp _ x _ _) = g acc x
+foldKids g acc (CTuple es) = foldEach g acc es
+foldKids g acc (CList es) = foldEach g acc es
+foldKids g acc (CRecord _ fields) =
+  fold (acc' field => g acc' (fieldExpr field)) acc fields
+foldKids g acc (CFieldAccess x _ _ _) = g acc x
+foldKids g acc (CRecordUpdate _ base fields) =
+  fold (acc' field => g acc' (fieldExpr field)) (g acc base) fields
+foldKids g acc (CVariantUpdate _ base fields) =
+  fold (acc' field => g acc' (fieldExpr field)) (g acc base) fields
+foldKids g acc (CArray es) = foldEach g acc es
+foldKids g acc (CRangeList lo hi _) = g (g acc lo) hi
+foldKids g acc (CRangeArray lo hi _) = g (g acc lo) hi
+foldKids g acc (CBlock stmts) =
+  fold (acc' stmt => g acc' (stmtExpr stmt)) acc stmts
+foldKids _ acc (CMethod _ _) = acc
+foldKids _ acc (CDict _ _) = acc
+foldKids g acc (CStatic e) = g acc e
 
-foldExprs : (a -> CExpr -> a) -> a -> List CExpr -> a
-foldExprs f acc0 es0 = go acc0 es0
+foldEach : (a -> CExpr -> a) -> a -> List CExpr -> a
+foldEach g acc0 es0 = go acc0 es0
   where
     go acc [] = acc
-    go acc (e :: es) = go (foldExpr f acc e) es
+    go acc (e :: es) = go (g acc e) es
 
+-- `foldExpr` over the body of each clause of a binding.
+export
 foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
-foldBindBodies f acc (CBind _ clauses _ _) =
-  fold (acc' clause => foldExpr f acc' (clauseBody clause)) acc clauses
+foldBindBodies f = foldBindClauses (foldExpr f)
+
+-- Fold [g] over the body of each clause of a binding, the bodies' roots only.
+foldBindClauses : (a -> CExpr -> a) -> a -> CBind -> a
+foldBindClauses g acc (CBind _ clauses _ _) =
+  fold (acc' clause => g acc' (clauseBody clause)) acc clauses
 
 foldArm : (a -> CExpr -> a) -> a -> CArm -> a
-foldArm f acc (CArm _ guards body) =
-  foldExpr
-    f
-    (fold (acc' guard => foldExpr f acc' (guardExpr guard)) acc guards)
-    body
-foldArm f acc (CArmAlt _ guards _) =
-  fold (acc' guard => foldExpr f acc' (guardExpr guard)) acc guards
+foldArm g acc (CArm _ guards body) =
+  g (fold (acc' guard => g acc' (guardExpr guard)) acc guards) body
+foldArm g acc (CArmAlt _ guards _) =
+  fold (acc' guard => g acc' (guardExpr guard)) acc guards
 
 export
 clauseBody : CClause -> CExpr
@@ -284,27 +297,108 @@ bindPat (PVar x _ _) scope = omInsert x () scope
 bindPat PWild scope = scope
 bindPat p scope = omFromNames (patBinders p) scope
 
--- The names [body] reads that no binder of its own binds, [params] excepted.  A
--- method or constrained-function occurrence reads its name too.
+-- The names [body] reads that no binder of its own binds, [params] excepted, the
+-- last read first.  A method or constrained-function occurrence reads its name
+-- too.
 export
 freeNames : List String -> CExpr -> List String
 freeNames params body =
-  let seen = Ref []
-  let _ = rewriteExprScoped (noteFree seen) (omFromNames params omEmpty) body
-  !seen
+  foldExprScoped
+    (scope seen e => match readName e
+      Some x if not (omHasKey x scope) => x :: seen
+      _ => seen)
+    (omFromNames params omEmpty)
+    []
+    body
 
-noteFree : Ref (List String) -> OrdMap Unit -> CExpr -> CExpr
-noteFree seen scope e = match readName e
-  Some x if not (omHasKey x scope) =>
-    seen := x :: !seen
-    e
-  _ => e
-
+-- The name a variable, method or constrained-function occurrence reads.
+export
 readName : CExpr -> Option String
 readName (CVar x _) = Some x
 readName (CMethod x _) = Some x
 readName (CDict x _) = Some x
 readName _ = None
+
+-- `foldExpr` with the names bound by the binders between the root and the node
+-- added to [scope], by the rules of `rewriteExprScoped`.
+export
+foldExprScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  CExpr ->
+  a
+foldExprScoped f s acc e = foldKidsScoped f s (f s acc e) e
+
+foldKidsScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  CExpr ->
+  a
+foldKidsScoped f s acc (CLam pats body) =
+  foldExprScoped f (bindPats pats s) acc body
+foldKidsScoped f s acc (CLet isRec pat rhs body) =
+  let inner = bindPat pat s
+  foldExprScoped
+    f
+    inner
+    (foldExprScoped f (if isRec then inner else s) acc rhs)
+    body
+foldKidsScoped f s acc (CLetGroup binds body) =
+  let inner = omFromNames (bindNames binds) s
+  let clauses = flatMap ((CBind _ cs _ _) => cs) binds
+  foldExprScoped
+    f
+    inner
+    (fold
+      (acc' (CClause pats rhs) =>
+        foldExprScoped f (bindPats pats inner) acc' rhs)
+      acc
+      clauses)
+    body
+foldKidsScoped f s acc (CMatch scrut arms) =
+  fold (foldArmScoped f s) (foldExprScoped f s acc scrut) arms
+foldKidsScoped f s acc (CDecision scrut arms _) =
+  fold (foldArmScoped f s) (foldExprScoped f s acc scrut) arms
+foldKidsScoped f s acc (CBlock stmts) = foldStmtsScoped f s acc stmts
+foldKidsScoped f s acc e = foldKids (foldExprScoped f s) acc e
+
+foldArmScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  CArm ->
+  a
+foldArmScoped f s acc (CArm pat guards body) =
+  let (acc2, inner) = foldGuardsScoped f (bindPat pat s) acc guards
+  foldExprScoped f inner acc2 body
+foldArmScoped f s acc (CArmAlt pat guards _) =
+  fst (foldGuardsScoped f (bindPat pat s) acc guards)
+
+foldGuardsScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  List CGuard ->
+  (a, OrdMap Unit)
+foldGuardsScoped _ s acc [] = (acc, s)
+foldGuardsScoped f s acc ((CGBool e) :: rest) =
+  foldGuardsScoped f s (foldExprScoped f s acc e) rest
+foldGuardsScoped f s acc ((CGBind p e) :: rest) =
+  foldGuardsScoped f (bindPat p s) (foldExprScoped f s acc e) rest
+
+foldStmtsScoped : (OrdMap Unit -> a -> CExpr -> a) ->
+  OrdMap Unit ->
+  a ->
+  List CStmt ->
+  a
+foldStmtsScoped _ _ acc [] = acc
+foldStmtsScoped f s acc ((CSLet isRec pat e) :: rest) =
+  let inner = bindPat pat s
+  foldStmtsScoped
+    f
+    inner
+    (foldExprScoped f (if isRec then inner else s) acc e)
+    rest
+foldStmtsScoped f s acc (stmt :: rest) =
+  foldStmtsScoped f s (foldExprScoped f s acc (stmtExpr stmt)) rest
 
 scopedBind : (OrdMap Unit -> CExpr -> CExpr) -> OrdMap Unit -> CBind -> CBind
 scopedBind f s = mapBindClauses (scopedClause f s)
@@ -445,6 +539,7 @@ renamePat f (PList ps) = PList (map (renamePat f) ps)
 renamePat f (POr ps) = POr (map (renamePat f) ps)
 renamePat f (PRec c org fields open) =
   PRec c org (map (renameRecField f) fields) open
+renamePat f (PLoc _ p) = renamePat f p
 renamePat f (PAnn p t) = PAnn (renamePat f p) t
 renamePat _ PWild = PWild
 renamePat _ (PLit l) = PLit l
@@ -566,6 +661,14 @@ readsFallthrough body = foldExpr (acc e => acc || isFallthrough e) False body
 isFallthrough : CExpr -> Bool
 isFallthrough (CVar x _) = x == fallthroughName
 isFallthrough _ = False
+
+-- The head of nested applications, with the arguments of all of them in order.
+export
+spineOf : CExpr -> (CExpr, List CExpr)
+spineOf (CApp f args _) =
+  let (hd, inner) = spineOf f
+  (hd, inner ++ args)
+spineOf e = (e, [])
 # DESUGAR
 (DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
@@ -584,10 +687,15 @@ isFallthrough _ = False
 (DFunDef false "rewriteExprScoped" ((PVar "f") (PVar "s") (PVar "e")) (EApp (EApp (EVar "f") (EVar "s")) (EApp (EApp (EApp (EVar "mapChildrenScoped") (EVar "f")) (EVar "s")) (EVar "e"))))
 (DTypeSig true "rewriteProgramScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "rewriteProgramScoped" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EApp (EVar "scopedBind") (EVar "f")) (EVar "omEmpty"))) (EApp (EVar "scopedImpl") (EVar "f"))))
+(DTypeSig true "mapBodies" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "mapBodies" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EVar "mapBindClauses") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))) (EApp (EVar "mapImplBody") (ELam ((PVar "pats") (PVar "body")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))))
 (DTypeSig true "foldExpr" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
-(DFunDef false "foldExpr" ((PVar "f") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldChildren") (EVar "f")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e")))
+(DFunDef false "foldExpr" ((PVar "f") (PVar "acc0") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldKids") (EVar "go")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "e0"))))
 (DTypeSig true "nodeCount" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "nodeCount" ((PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "n") PWild) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "e")))
+(DTypeSig true "isLambda" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isLambda" ((PCon "CLam" PWild PWild)) (EVar "True"))
+(DFunDef false "isLambda" (PWild) (EVar "False"))
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
 (DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
@@ -643,38 +751,40 @@ isFallthrough _ = False
 (DFunDef false "mapStmt" ((PVar "g") (PCon "CSAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "CSAssign") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
 (DTypeSig false "mapField" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CField") (TyCon "CField"))))
 (DFunDef false "mapField" ((PVar "g") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EVar "g") (EVar "e"))))
-(DTypeSig false "foldChildren" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CLit" PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CVar" PWild PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "h"))) (EVar "args")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "body")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "rhs"))) (EVar "body")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldBindBodies") (EVar "f"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldArm") (EVar "f"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldArm") (EVar "f"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "c"))) (EVar "t"))) (EVar "e")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "l"))) (EVar "r")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "x")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EVar "acc")) (EVar "es")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EVar "acc")) (EVar "es")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EVar "acc")) (EVar "fields")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CFieldAccess" (PVar "x") PWild PWild PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "x")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "base"))) (EVar "fields")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "base"))) (EVar "fields")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CArray" (PVar "es"))) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EVar "acc")) (EVar "es")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "lo"))) (EVar "hi")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "lo"))) (EVar "hi")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "stmt")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "stmtExpr") (EVar "stmt"))))) (EVar "acc")) (EVar "stmts")))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CMethod" PWild PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CDict" PWild PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "e")))
-(DTypeSig false "foldExprs" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyVar "a")))))
-(DFunDef false "foldExprs" ((PVar "f") (PVar "acc0") (PVar "es0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "e") (PVar "es"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "e"))) (EVar "es"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "es0"))))
-(DTypeSig false "foldBindBodies" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
-(DFunDef false "foldBindBodies" ((PVar "f") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
+(DTypeSig true "foldKids" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CLit" PWild)) (EVar "acc"))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CVar" PWild PWild)) (EVar "acc"))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "h"))) (EVar "args")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "rhs"))) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldBindClauses") (EVar "g"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "c"))) (EVar "t"))) (EVar "e")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "l"))) (EVar "r")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "x")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EVar "acc")) (EVar "es")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EVar "acc")) (EVar "es")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EVar "acc")) (EVar "fields")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CFieldAccess" (PVar "x") PWild PWild PWild)) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "x")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "base"))) (EVar "fields")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "base"))) (EVar "fields")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CArray" (PVar "es"))) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EVar "acc")) (EVar "es")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "lo"))) (EVar "hi")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "lo"))) (EVar "hi")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "stmt")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "stmtExpr") (EVar "stmt"))))) (EVar "acc")) (EVar "stmts")))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CMethod" PWild PWild)) (EVar "acc"))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CDict" PWild PWild)) (EVar "acc"))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "e")))
+(DTypeSig false "foldEach" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyVar "a")))))
+(DFunDef false "foldEach" ((PVar "g") (PVar "acc0") (PVar "es0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "e") (PVar "es"))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "e"))) (EVar "es"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "es0"))))
+(DTypeSig true "foldBindBodies" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
+(DFunDef false "foldBindBodies" ((PVar "f")) (EApp (EVar "foldBindClauses") (EApp (EVar "foldExpr") (EVar "f"))))
+(DTypeSig false "foldBindClauses" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
+(DFunDef false "foldBindClauses" ((PVar "g") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
 (DTypeSig false "foldArm" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CArm") (TyVar "a")))))
-(DFunDef false "foldArm" ((PVar "f") (PVar "acc") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "guardExpr") (EVar "guard"))))) (EVar "acc")) (EVar "guards"))) (EVar "body")))
-(DFunDef false "foldArm" ((PVar "f") (PVar "acc") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "guardExpr") (EVar "guard"))))) (EVar "acc")) (EVar "guards")))
+(DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EVar "guard"))))) (EVar "acc")) (EVar "guards"))) (EVar "body")))
+(DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EVar "guard"))))) (EVar "acc")) (EVar "guards")))
 (DTypeSig true "clauseBody" (TyFun (TyCon "CClause") (TyCon "CExpr")))
 (DFunDef false "clauseBody" ((PCon "CClause" PWild (PVar "body"))) (EVar "body"))
 (DTypeSig true "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
@@ -703,14 +813,33 @@ isFallthrough _ = False
 (DFunDef false "bindPat" ((PCon "PWild") (PVar "scope")) (EVar "scope"))
 (DFunDef false "bindPat" ((PVar "p") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "scope")))
 (DTypeSig true "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "noteFree") (EVar "seen"))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EUnOp "!" (EVar "seen")))))
-(DTypeSig false "noteFree" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "noteFree" ((PVar "seen") (PVar "scope") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "e")))) (arm PWild () (EVar "e"))))
-(DTypeSig false "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (ELam ((PVar "scope") (PVar "seen") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBinOp "::" (EVar "x") (EVar "seen"))) (arm PWild () (EVar "seen"))))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EListLit)) (EVar "body")))
+(DTypeSig true "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "readName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" ((PCon "CMethod" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" ((PCon "CDict" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" (PWild) (EVar "None"))
+(DTypeSig true "foldExprScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))))))
+(DFunDef false "foldExprScoped" ((PVar "f") (PVar "s") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EApp (EVar "foldKidsScoped") (EVar "f")) (EVar "s")) (EApp (EApp (EApp (EVar "f") (EVar "s")) (EVar "acc")) (EVar "e"))) (EVar "e")))
+(DTypeSig false "foldKidsScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))))))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CLam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "s"))) (EVar "acc")) (EVar "body")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CLet" (PVar "isRec") (PVar "pat") (PVar "rhs") (PVar "body"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "inner")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EIf (EVar "isRec") (EVar "inner") (EVar "s"))) (EVar "acc")) (EVar "rhs"))) (EVar "body")))))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EVar "s"))) (DoLet false false (PVar "clauses") (EApp (EApp (EVar "flatMap") (ELam ((PCon "CBind" PWild (PVar "cs") PWild PWild)) (EVar "cs"))) (EVar "binds"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "inner")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc'") (PCon "CClause" (PVar "pats") (PVar "rhs"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "inner"))) (EVar "acc'")) (EVar "rhs")))) (EVar "acc")) (EVar "clauses"))) (EVar "body")))))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "foldArmScoped") (EVar "f")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "foldArmScoped") (EVar "f")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EApp (EVar "foldStmtsScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "stmts")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldKids") (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s"))) (EVar "acc")) (EVar "e")))
+(DTypeSig false "foldArmScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CArm") (TyVar "a"))))))
+(DFunDef false "foldArmScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "acc2") (PVar "inner")) (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (EVar "acc")) (EVar "guards"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "inner")) (EVar "acc2")) (EVar "body")))))
+(DFunDef false "foldArmScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (EVar "acc")) (EVar "guards"))))
+(DTypeSig false "foldGuardsScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyTuple (TyVar "a") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
+(DFunDef false "foldGuardsScoped" (PWild (PVar "s") (PVar "acc") (PList)) (ETuple (EVar "acc") (EVar "s")))
+(DFunDef false "foldGuardsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PCon "CGBool" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DFunDef false "foldGuardsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PCon "CGBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DTypeSig false "foldStmtsScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyVar "a"))))))
+(DFunDef false "foldStmtsScoped" (PWild PWild (PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "foldStmtsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PCon "CSLet" (PVar "isRec") (PVar "pat") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldStmtsScoped") (EVar "f")) (EVar "inner")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EIf (EVar "isRec") (EVar "inner") (EVar "s"))) (EVar "acc")) (EVar "e"))) (EVar "rest")))))
+(DFunDef false "foldStmtsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PVar "stmt") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "foldStmtsScoped") (EVar "f")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EApp (EVar "stmtExpr") (EVar "stmt")))) (EVar "rest")))
 (DTypeSig false "scopedBind" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyCon "CBind")))))
 (DFunDef false "scopedBind" ((PVar "f") (PVar "s")) (EApp (EVar "mapBindClauses") (EApp (EApp (EVar "scopedClause") (EVar "f")) (EVar "s"))))
 (DTypeSig false "scopedClause" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CClause") (TyCon "CClause")))))
@@ -771,6 +900,7 @@ isFallthrough _ = False
 (DFunDef false "renamePat" ((PVar "f") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "renameRecField") (EVar "f"))) (EVar "fields"))) (EVar "open")))
+(DFunDef false "renamePat" ((PVar "f") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p")))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p"))) (EVar "t")))
 (DFunDef false "renamePat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "renamePat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
@@ -826,6 +956,9 @@ isFallthrough _ = False
 (DTypeSig false "isFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isFallthrough" ((PCon "CVar" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fallthroughName")))
 (DFunDef false "isFallthrough" (PWild) (EVar "False"))
+(DTypeSig true "spineOf" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))
+(DFunDef false "spineOf" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "inner")) (EApp (EVar "spineOf") (EVar "f"))) (DoExpr (ETuple (EVar "hd") (EBinOp "++" (EVar "inner") (EVar "args"))))))
+(DFunDef false "spineOf" ((PVar "e")) (ETuple (EVar "e") (EListLit)))
 # MARK
 (DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
@@ -844,10 +977,15 @@ isFallthrough _ = False
 (DFunDef false "rewriteExprScoped" ((PVar "f") (PVar "s") (PVar "e")) (EApp (EApp (EVar "f") (EVar "s")) (EApp (EApp (EApp (EVar "mapChildrenScoped") (EVar "f")) (EVar "s")) (EVar "e"))))
 (DTypeSig true "rewriteProgramScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "rewriteProgramScoped" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EApp (EVar "scopedBind") (EVar "f")) (EVar "omEmpty"))) (EApp (EVar "scopedImpl") (EVar "f"))))
+(DTypeSig true "mapBodies" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "mapBodies" ((PVar "f")) (EApp (EApp (EVar "mapProgram") (EApp (EVar "mapBindClauses") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "CClause") (EVar "pats")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body")))))) (EApp (EVar "mapImplBody") (ELam ((PVar "pats") (PVar "body")) (EApp (EApp (EVar "f") (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))))))
 (DTypeSig true "foldExpr" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
-(DFunDef false "foldExpr" ((PVar "f") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldChildren") (EVar "f")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e")))
+(DFunDef false "foldExpr" ((PVar "f") (PVar "acc0") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldKids") (EVar "go")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "e0"))))
 (DTypeSig true "nodeCount" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "nodeCount" ((PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "n") PWild) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "e")))
+(DTypeSig true "isLambda" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isLambda" ((PCon "CLam" PWild PWild)) (EVar "True"))
+(DFunDef false "isLambda" (PWild) (EVar "False"))
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
 (DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
@@ -903,38 +1041,40 @@ isFallthrough _ = False
 (DFunDef false "mapStmt" ((PVar "g") (PCon "CSAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "CSAssign") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
 (DTypeSig false "mapField" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CField") (TyCon "CField"))))
 (DFunDef false "mapField" ((PVar "g") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EVar "g") (EVar "e"))))
-(DTypeSig false "foldChildren" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CLit" PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CVar" PWild PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "h"))) (EVar "args")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "body")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "rhs"))) (EVar "body")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldBindBodies") (EVar "f"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldArm") (EVar "f"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldArm") (EVar "f"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "c"))) (EVar "t"))) (EVar "e")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "l"))) (EVar "r")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "x")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EVar "acc")) (EVar "es")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EVar "acc")) (EVar "es")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EVar "acc")) (EVar "fields")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CFieldAccess" (PVar "x") PWild PWild PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "x")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "base"))) (EVar "fields")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "base"))) (EVar "fields")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CArray" (PVar "es"))) (EApp (EApp (EApp (EVar "foldExprs") (EVar "f")) (EVar "acc")) (EVar "es")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "lo"))) (EVar "hi")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "lo"))) (EVar "hi")))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "stmt")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "stmtExpr") (EVar "stmt"))))) (EVar "acc")) (EVar "stmts")))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CMethod" PWild PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" (PWild (PVar "acc") (PCon "CDict" PWild PWild)) (EVar "acc"))
-(DFunDef false "foldChildren" ((PVar "f") (PVar "acc") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "e")))
-(DTypeSig false "foldExprs" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyVar "a")))))
-(DFunDef false "foldExprs" ((PVar "f") (PVar "acc0") (PVar "es0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "e") (PVar "es"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc")) (EVar "e"))) (EVar "es"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "es0"))))
-(DTypeSig false "foldBindBodies" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
-(DFunDef false "foldBindBodies" ((PVar "f") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
+(DTypeSig true "foldKids" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CLit" PWild)) (EVar "acc"))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CVar" PWild PWild)) (EVar "acc"))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CApp" (PVar "h") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "h"))) (EVar "args")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLam" PWild (PVar "body"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "rhs"))) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldBindClauses") (EVar "g"))) (EVar "acc")) (EVar "binds"))) (EVar "body")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "foldArm") (EVar "g"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "c"))) (EVar "t"))) (EVar "e")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "l"))) (EVar "r")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "x")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EVar "acc")) (EVar "es")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CList" (PVar "es"))) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EVar "acc")) (EVar "es")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EVar "acc")) (EVar "fields")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CFieldAccess" (PVar "x") PWild PWild PWild)) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "x")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "base"))) (EVar "fields")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "fields"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "field")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "fieldExpr") (EVar "field"))))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "base"))) (EVar "fields")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CArray" (PVar "es"))) (EApp (EApp (EApp (EVar "foldEach") (EVar "g")) (EVar "acc")) (EVar "es")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "lo"))) (EVar "hi")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "g") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "lo"))) (EVar "hi")))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "stmt")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "stmtExpr") (EVar "stmt"))))) (EVar "acc")) (EVar "stmts")))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CMethod" PWild PWild)) (EVar "acc"))
+(DFunDef false "foldKids" (PWild (PVar "acc") (PCon "CDict" PWild PWild)) (EVar "acc"))
+(DFunDef false "foldKids" ((PVar "g") (PVar "acc") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "g") (EVar "acc")) (EVar "e")))
+(DTypeSig false "foldEach" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyVar "a")))))
+(DFunDef false "foldEach" ((PVar "g") (PVar "acc0") (PVar "es0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "e") (PVar "es"))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "g") (EVar "acc")) (EVar "e"))) (EVar "es"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "es0"))))
+(DTypeSig true "foldBindBodies" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
+(DFunDef false "foldBindBodies" ((PVar "f")) (EApp (EVar "foldBindClauses") (EApp (EVar "foldExpr") (EVar "f"))))
+(DTypeSig false "foldBindClauses" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CBind") (TyVar "a")))))
+(DFunDef false "foldBindClauses" ((PVar "g") (PVar "acc") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "clause")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "acc")) (EVar "clauses")))
 (DTypeSig false "foldArm" (TyFun (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyCon "CArm") (TyVar "a")))))
-(DFunDef false "foldArm" ((PVar "f") (PVar "acc") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "guardExpr") (EDictApp "guard"))))) (EVar "acc")) (EVar "guards"))) (EVar "body")))
-(DFunDef false "foldArm" ((PVar "f") (PVar "acc") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EApp (EVar "foldExpr") (EVar "f")) (EVar "acc'")) (EApp (EVar "guardExpr") (EDictApp "guard"))))) (EVar "acc")) (EVar "guards")))
+(DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EApp (EApp (EVar "g") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EDictApp "guard"))))) (EVar "acc")) (EVar "guards"))) (EVar "body")))
+(DFunDef false "foldArm" ((PVar "g") (PVar "acc") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PVar "guard")) (EApp (EApp (EVar "g") (EVar "acc'")) (EApp (EVar "guardExpr") (EDictApp "guard"))))) (EVar "acc")) (EVar "guards")))
 (DTypeSig true "clauseBody" (TyFun (TyCon "CClause") (TyCon "CExpr")))
 (DFunDef false "clauseBody" ((PCon "CClause" PWild (PVar "body"))) (EVar "body"))
 (DTypeSig true "bindName" (TyFun (TyCon "CBind") (TyCon "String")))
@@ -963,14 +1103,33 @@ isFallthrough _ = False
 (DFunDef false "bindPat" ((PCon "PWild") (PVar "scope")) (EVar "scope"))
 (DFunDef false "bindPat" ((PVar "p") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "scope")))
 (DTypeSig true "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "noteFree") (EVar "seen"))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EUnOp "!" (EVar "seen")))))
-(DTypeSig false "noteFree" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "noteFree" ((PVar "seen") (PVar "scope") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "e")))) (arm PWild () (EVar "e"))))
-(DTypeSig false "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (ELam ((PVar "scope") (PVar "seen") (PVar "e")) (EMatch (EApp (EVar "readName") (EVar "e")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope"))))) (EBinOp "::" (EVar "x") (EVar "seen"))) (arm PWild () (EVar "seen"))))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EListLit)) (EVar "body")))
+(DTypeSig true "readName" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "readName" ((PCon "CVar" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" ((PCon "CMethod" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" ((PCon "CDict" (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "readName" (PWild) (EVar "None"))
+(DTypeSig true "foldExprScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))))))
+(DFunDef false "foldExprScoped" ((PVar "f") (PVar "s") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EApp (EVar "foldKidsScoped") (EVar "f")) (EVar "s")) (EApp (EApp (EApp (EVar "f") (EVar "s")) (EVar "acc")) (EVar "e"))) (EVar "e")))
+(DTypeSig false "foldKidsScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a"))))))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CLam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "s"))) (EVar "acc")) (EVar "body")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CLet" (PVar "isRec") (PVar "pat") (PVar "rhs") (PVar "body"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "inner")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EIf (EVar "isRec") (EVar "inner") (EVar "s"))) (EVar "acc")) (EVar "rhs"))) (EVar "body")))))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "omFromNames") (EApp (EVar "bindNames") (EVar "binds"))) (EVar "s"))) (DoLet false false (PVar "clauses") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CBind" PWild (PVar "cs") PWild PWild)) (EVar "cs"))) (EVar "binds"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "inner")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc'") (PCon "CClause" (PVar "pats") (PVar "rhs"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "inner"))) (EVar "acc'")) (EVar "rhs")))) (EVar "acc")) (EVar "clauses"))) (EVar "body")))))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "foldArmScoped") (EVar "f")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CDecision" (PVar "scrut") (PVar "arms") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "foldArmScoped") (EVar "f")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "scrut"))) (EVar "arms")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EApp (EVar "foldStmtsScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "stmts")))
+(DFunDef false "foldKidsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldKids") (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s"))) (EVar "acc")) (EVar "e")))
+(DTypeSig false "foldArmScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CArm") (TyVar "a"))))))
+(DFunDef false "foldArmScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "acc2") (PVar "inner")) (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (EVar "acc")) (EVar "guards"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "inner")) (EVar "acc2")) (EVar "body")))))
+(DFunDef false "foldArmScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCon "CArmAlt" (PVar "pat") (PVar "guards") PWild)) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (EVar "acc")) (EVar "guards"))))
+(DTypeSig false "foldGuardsScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyTuple (TyVar "a") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
+(DFunDef false "foldGuardsScoped" (PWild (PVar "s") (PVar "acc") (PList)) (ETuple (EVar "acc") (EVar "s")))
+(DFunDef false "foldGuardsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PCon "CGBool" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DFunDef false "foldGuardsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PCon "CGBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "foldGuardsScoped") (EVar "f")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "s"))) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DTypeSig false "foldStmtsScoped" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyCon "CExpr") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyVar "a"))))))
+(DFunDef false "foldStmtsScoped" (PWild PWild (PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "foldStmtsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PCon "CSLet" (PVar "isRec") (PVar "pat") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPat") (EVar "pat")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "foldStmtsScoped") (EVar "f")) (EVar "inner")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EIf (EVar "isRec") (EVar "inner") (EVar "s"))) (EVar "acc")) (EVar "e"))) (EVar "rest")))))
+(DFunDef false "foldStmtsScoped" ((PVar "f") (PVar "s") (PVar "acc") (PCons (PVar "stmt") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "foldStmtsScoped") (EVar "f")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "foldExprScoped") (EVar "f")) (EVar "s")) (EVar "acc")) (EApp (EVar "stmtExpr") (EVar "stmt")))) (EVar "rest")))
 (DTypeSig false "scopedBind" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyCon "CBind")))))
 (DFunDef false "scopedBind" ((PVar "f") (PVar "s")) (EApp (EVar "mapBindClauses") (EApp (EApp (EVar "scopedClause") (EVar "f")) (EVar "s"))))
 (DTypeSig false "scopedClause" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CClause") (TyCon "CClause")))))
@@ -1031,6 +1190,7 @@ isFallthrough _ = False
 (DFunDef false "renamePat" ((PVar "f") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "renameRecField") (EVar "f"))) (EVar "fields"))) (EVar "open")))
+(DFunDef false "renamePat" ((PVar "f") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p")))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p"))) (EVar "t")))
 (DFunDef false "renamePat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "renamePat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
@@ -1086,3 +1246,6 @@ isFallthrough _ = False
 (DTypeSig false "isFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isFallthrough" ((PCon "CVar" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fallthroughName")))
 (DFunDef false "isFallthrough" (PWild) (EVar "False"))
+(DTypeSig true "spineOf" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))
+(DFunDef false "spineOf" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "inner")) (EApp (EVar "spineOf") (EVar "f"))) (DoExpr (ETuple (EVar "hd") (EBinOp "++" (EVar "inner") (EVar "args"))))))
+(DFunDef false "spineOf" ((PVar "e")) (ETuple (EVar "e") (EListLit)))

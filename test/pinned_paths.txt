@@ -6,6 +6,7 @@ pds/lib/hmac_sha256.mdk
 pds/lib/jwt.mdk
 pds/lib/scalar.mdk
 pds/lib/secp256k1.mdk
+pds/lib/secret_text.mdk
 pds/lib/sign.mdk
 pds/lib/store.mdk
 pds/test/constant_time_parity_main.mdk

@@ -603,7 +603,10 @@ public export data Probe = Probe { pbEntry : String, pbRoots : List String }
 -- [body] over the probe of [ids] below [root], the scratch directory removed
 -- after it.
 export
-withProbe : String -> List String -> (Probe -> <IO> a) -> <IO> Result String a
+withProbe : String ->
+  List String ->
+  (Probe -> <IO | e> a) ->
+  <IO | e> Result String a
 withProbe root ids body = match runCommandOk "mktemp" ["-d"]
   Err e => Err "cannot make a scratch directory: \{e}"
   Ok (out, _) =>

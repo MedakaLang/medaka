@@ -406,6 +406,22 @@ rowKey method word = "$row\{lenKey word}\{method}"
 -- in a loop: the clause recurses, or a local function applies it.
 staticAt : SelfRef -> Int -> List CClause -> Int -> Bool
 staticAt self arity clauses p =
+  any (readsParam p) clauses && staticByAudit self arity clauses p
+
+-- The body of this clause reads a name its parameter [p] binds.  A parameter no clause
+-- reads is applied by none, so it is never static, and the audit, which builds the
+-- scope of every other parameter, is made for the read ones alone.
+readsParam : Int -> CClause -> Bool
+readsParam p (CClause pats body) = match get p pats
+  Some (PVar v _ _) => foldExpr (acc e => acc || isVarNamed v e) False body
+  _ => False
+
+isVarNamed : String -> CExpr -> Bool
+isVarNamed v (CVar x _) = x == v
+isVarNamed _ _ = False
+
+staticByAudit : SelfRef -> Int -> List CClause -> Int -> Bool
+staticByAudit self arity clauses p =
   let audits = map (clauseAudit self arity p) clauses
   all (a => a.auOk) audits
     && any (a => a.auApplied && (a.auRecursive || a.auLocal)) audits

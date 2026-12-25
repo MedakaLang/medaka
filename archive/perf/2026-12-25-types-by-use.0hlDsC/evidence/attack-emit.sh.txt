@@ -1,0 +1,16 @@
+#!/bin/sh
+# emit.sh <project dir> <store dir> <label>
+# Emits <project dir>/main.mdk in units over the unit store <store dir> (kept between
+# calls: the second call over the same store is an emission "from the record").
+# Prints the exit status, the emitter's "units:" lines (how it came by its units) and
+# its first diagnostics.  Leaves: <store>.<label>/manifest (one unit key per line, in
+# module order), <store>.<label>.ll (the entry's IR), <store>.<label>.err.
+A=<scratch>/attack
+W=<tree>
+mkdir -p "$2" "$2.$3"
+( cd "$1" && env MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR="$2.$3" MEDAKA_UNIT_STORE="$2" MEDAKA_CORE_LINT=0 \
+  systemd-run --user --scope -q -p MemoryMax=3G -p MemorySwapMax=0 timeout 300 \
+  $A/emitter $W/stdlib/runtime.mdk $W/stdlib/core.mdk "$1/main.mdk" "$1" $W/stdlib > "$2.$3.ll" 2> "$2.$3.err" )
+echo "$3 rc=$?"
+grep '^units:' "$2.$3.err" | cut -c1-400
+grep -v '^units:' "$2.$3.err" | head -12 | cut -c1-300

@@ -294,6 +294,7 @@ import support.ordmap.{
 import support.util.{
   joinNl,
   joinWith,
+  lenKey,
   reverseL,
   contains,
   filterList,
@@ -818,8 +819,8 @@ indexValNamesW index = index.fnImpl.valNames
 indexAritiesW : WasmProgramIndex -> ArityEnv
 indexAritiesW index = index.fnImpl.arities
 
-indexImplsByMethodW : WasmProgramIndex -> OrdMap (List CImplEntry)
-indexImplsByMethodW index = index.fnImpl.implBuckets
+indexImplsBySiteW : WasmProgramIndex -> OrdMap (List CImplEntry)
+indexImplsBySiteW index = index.fnImpl.implBuckets
 
 progTrmcW : Prog -> TrmcVerdicts
 progTrmcW prog = (progIndex prog).fnImpl.trmc
@@ -1022,9 +1023,9 @@ progFnMemberW prog n = omHasKey n (indexFnNamesW (progIndex prog))
 progValMemberW : Prog -> String -> Bool
 progValMemberW prog x = omHasKey x (indexValNamesW (progIndex prog))
 
--- ── impl INDEX by method name (perf #382 — the #350/#349 twins) ───────────────
--- Dispatch scans use the per-method index, preserving input order within each
--- bucket. The separate plan partition supplies the emitted physical groups.
+-- ── impl index by method and instance (`implSiteKeyW`) ─────────────────────
+-- A dispatch site reads its bucket of this index, which preserves input order.
+-- The separate plan partition supplies the emitted physical groups.
 -- method name of an impl entry (field 1 — the interface method it implements).
 implEntryMethod : CImplEntry -> String
 implEntryMethod (CImplEntry n _ _ _) = n
@@ -1033,13 +1034,13 @@ orEmptyEntriesW : Option (List CImplEntry) -> List CImplEntry
 orEmptyEntriesW (Some xs) = xs
 orEmptyEntriesW None = []
 
--- one LEFT fold prepending each entry to its method's bucket (O(1) per entry), then
+-- one LEFT fold prepending each entry to its bucket (O(1) per entry), then
 -- `omMapValues reverseL` restores original order in each bucket — total O(entries).
--- (A right-append build would be O(bucket²) on a many-impl method; prepend+reverse is
+-- (A right-append build would be O(bucket²); prepend+reverse is
 -- linear, the same discipline the fn-index / ctor tables use.)
-groupImplsByMethodW : List CImplEntry -> OrdMap (List CImplEntry)
-groupImplsByMethodW entries =
-  omMapValues reverseL (foldImplsByMethodW entries omEmpty)
+groupImplsBySiteW : List CImplEntry -> OrdMap (List CImplEntry)
+groupImplsBySiteW entries =
+  omMapValues reverseL (foldImplsBySiteW entries omEmpty)
 
 makeWasmProgramIndex : EmitPlan ->
   DeclFacts ->
@@ -1115,7 +1116,7 @@ makeWasmProgramIndexOf constructors ctorFields facts groups ctorArs ctorTypes im
       valNames = valIndex,
       arities =
         programArities (CProgram groups ctorArs ctorTypes impls [] noDeclFacts),
-      implBuckets = groupImplsByMethodW impls,
+      implBuckets = groupImplsBySiteW impls,
       superCounts = omFromPairs facts.factSupers omEmpty,
       methodTables = tables,
       trmc = trmc,
@@ -1131,19 +1132,24 @@ makeWasmProgramIndexOf constructors ctorFields facts groups ctorArs ctorTypes im
         (CProgram groups ctorArs ctorTypes impls [] facts),
   }
 
-foldImplsByMethodW : List CImplEntry ->
+foldImplsBySiteW : List CImplEntry ->
   OrdMap (List CImplEntry) ->
   OrdMap (List CImplEntry)
-foldImplsByMethodW [] m = m
-foldImplsByMethodW (e :: rest) m =
-  let k = implEntryMethod e
-  foldImplsByMethodW rest (omInsert k (e :: orEmptyEntriesW (omLookup k m)) m)
+foldImplsBySiteW [] m = m
+foldImplsBySiteW (e :: rest) m =
+  let k = implSiteKeyW (implEntryMethod e) (implEntryKeyW e)
+  foldImplsBySiteW rest (omInsert k (e :: orEmptyEntriesW (omLookup k m)) m)
 
--- [method]'s impl entries from this Prog's immutable bucket, in original order.
--- Dispatch sites read their method bucket through this lookup.
-methodEntriesW : Prog -> String -> List CImplEntry
-methodEntriesW prog method =
-  orEmptyEntriesW (omLookup method (indexImplsByMethodW (progIndex prog)))
+-- What an impl bucket is keyed by: a method and the instance key a site has for
+-- it (`implEntryAnswersW`).
+implSiteKeyW : String -> String -> String
+implSiteKeyW method tag = lenKey method ++ tag
+
+-- The impl entries of [method] in the instance [tag], in original order.
+siteEntriesW : Prog -> String -> String -> List CImplEntry
+siteEntriesW prog method tag =
+  let bucket = implSiteKeyW method tag
+  orEmptyEntriesW (omLookup bucket (indexImplsBySiteW (progIndex prog)))
 
 -- The defined arity of a callee reached outside an application (a value-position
 -- occurrence, a dispatch-group member), read from the program as
@@ -4456,7 +4462,7 @@ implForWSite prog method iface tag siteArity =
   findByKeyArityW
     tag
     siteArity
-    (narrowByIfaceW iface (methodEntriesW prog method))
+    (narrowByIfaceW iface (siteEntriesW prog method tag))
 
 findByKeyArityW : String -> Int -> List CImplEntry -> Option CImplEntry
 findByKeyArityW tag siteArity xs0 = go xs0
@@ -9234,7 +9240,7 @@ emitLetGroupWith prog env d emitBody binds body =
 -- instead of rebuilding the struct on every entry to the enclosing function.
 --
 -- The forward-reference guard is the direct analogue of the LLVM emitter's routing
--- (`emitLetGroup` sends a binding that `refsLater` to `emitLetGroupKnot`, and only the
+-- (`emitLetGroup` sends a binding that reads a later one to `emitLetGroupKnot`, and only the
 -- non-forward-referencing arm reaches the `emitGroupBind` hoist).  Self-recursion is
 -- NOT a forward reference and stays eligible — the capture-free `where go … = … go …`
 -- worker is exactly the shape this is for.  On THIS backend the guard is conservative

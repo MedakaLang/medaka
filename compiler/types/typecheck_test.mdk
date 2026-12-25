@@ -7086,3 +7086,22 @@ test "with no prelude an operator checks, and constrains nothing" =
         "less x y = x < y",
         "join x y = x ++ y",
       ]))
+
+test "a body that merges and fixes several head variables names every one it narrowed" =
+  let msgs =
+    flatMessages
+      (joinNl [
+        "data Four a b c d = Four a b c d",
+        "interface Pick t where",
+        "  pick : t -> Bool",
+        "same : a -> a -> Bool",
+        "same _ _ = True",
+        "impl Pick (Four a b c d) where",
+        "  pick (Four x y z w) = same x w && z == 'q'",
+        "main = 1",
+      ])
+  expectEqual
+    [
+      "impl of `pick` for `Pick` fixes the instance-head type variables `a`, `c`, `d`, but the impl is declared for every type in their place; narrow the head to `impl Pick (Four a b Char a)`, or make the body parametric in `a`, `c`, `d`",
+    ]
+    msgs

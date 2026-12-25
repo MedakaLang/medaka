@@ -156,3 +156,20 @@ test "allCallHeads lists every mention in source order, bound names and guards i
       (allCallHeads toUpper multiClauseGroup),
     expectEqual ["scrut", "guard", "p"] (allCallHeads identity guarded),
   ]
+
+test "freeVars keeps source order and one name per occurrence" =
+  let v x = CVar x AGlobal
+  expectAll [
+    expectEqual
+      ["f", "a", "g", "b", "a"]
+      (freeVars [] (mkApp (v "f") [v "a", mkApp (v "g") [v "b"], v "a"])),
+    expectEqual
+      ["rhs", "x", "c", "t", "e"]
+      (freeVars
+        []
+        (CTuple [
+          CLet False (PVar "x" loc noBinderId) (v "rhs") (v "x"),
+          v "x",
+          CIf (v "c") (v "t") (v "e"),
+        ])),
+  ]

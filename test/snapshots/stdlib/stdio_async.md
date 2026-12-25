@@ -1,5 +1,5 @@
 # META
-source_lines=190
+source_lines=193
 stages=DESUGAR,MARK
 # SOURCE
 {- | The program's own standard input and output as a byte channel, for
@@ -106,7 +106,10 @@ open _ = match stdioOpenRaw ()
   Err e => Err (decodeError e)
 
 {- | Closes the channel and gives the program its standard input and
-   output back. `open` can then be called again. -}
+   output back. `open` can then be called again.
+
+   On `Err (StdioFailed _ _)` the channel is still open, and `release` can
+   be called again. -}
 export
 release : Stdio -> <Stdin, Stdout> Result StdioError Unit
 release (Stdio token _ _) = match stdioReleaseRaw token

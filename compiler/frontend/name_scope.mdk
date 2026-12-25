@@ -1061,6 +1061,7 @@ fillPatNode _ g (PTuple ps) = PTuple (map g ps)
 fillPatNode _ g (PList ps) = PList (map g ps)
 fillPatNode _ g (PAs x l b p) = PAs x l b (g p)
 fillPatNode _ g (PAnn p t) = PAnn (g p) t
+fillPatNode _ g (PLoc l p) = PLoc l (g p)
 fillPatNode _ g (POr ps) = POr (map g ps)
 fillPatNode _ _ (p@(PVar _ _ _ | PWild | PLit _ | PRng _ _ _)) = p
 

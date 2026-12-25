@@ -1,5 +1,5 @@
 # META
-source_lines=616
+source_lines=617
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -495,6 +495,7 @@ patOrigins loc (PRec c o fs _) acc =
 patOrigins loc (PCons a b) acc = patOrigins loc b (patOrigins loc a acc)
 patOrigins loc (PTuple ps | PList ps | POr ps) acc = patsOrigins loc ps acc
 patOrigins loc (PAs _ _ _ p) acc = patOrigins loc p acc
+patOrigins _ (PLoc loc p) acc = patOrigins (Some loc) p acc
 patOrigins loc (PAnn p t) acc = tyOrigins loc t (patOrigins loc p acc)
 patOrigins _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) acc = acc
 
@@ -775,6 +776,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "patOrigins" ((PVar "loc") (PCon "PCons" (PVar "a") (PVar "b")) (PVar "acc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "b")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "a")) (EVar "acc"))))
 (DFunDef false "patOrigins" ((PVar "loc") (POr (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")) (PCon "POr" (PVar "ps"))) (PVar "acc")) (EApp (EApp (EApp (EVar "patsOrigins") (EVar "loc")) (EVar "ps")) (EVar "acc")))
 (DFunDef false "patOrigins" ((PVar "loc") (PCon "PAs" PWild PWild PWild (PVar "p")) (PVar "acc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EVar "acc")))
+(DFunDef false "patOrigins" (PWild (PCon "PLoc" (PVar "loc") (PVar "p")) (PVar "acc")) (EApp (EApp (EApp (EVar "patOrigins") (EApp (EVar "Some") (EVar "loc"))) (EVar "p")) (EVar "acc")))
 (DFunDef false "patOrigins" ((PVar "loc") (PCon "PAnn" (PVar "p") (PVar "t")) (PVar "acc")) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "loc")) (EVar "t")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EVar "acc"))))
 (DFunDef false "patOrigins" (PWild (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild)) (PVar "acc")) (EVar "acc"))
 (DTypeSig false "recFieldsOrigins" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
@@ -974,6 +976,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "patOrigins" ((PVar "loc") (PCon "PCons" (PVar "a") (PVar "b")) (PVar "acc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "b")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "a")) (EVar "acc"))))
 (DFunDef false "patOrigins" ((PVar "loc") (POr (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")) (PCon "POr" (PVar "ps"))) (PVar "acc")) (EApp (EApp (EApp (EVar "patsOrigins") (EVar "loc")) (EVar "ps")) (EVar "acc")))
 (DFunDef false "patOrigins" ((PVar "loc") (PCon "PAs" PWild PWild PWild (PVar "p")) (PVar "acc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EVar "acc")))
+(DFunDef false "patOrigins" (PWild (PCon "PLoc" (PVar "loc") (PVar "p")) (PVar "acc")) (EApp (EApp (EApp (EVar "patOrigins") (EApp (EVar "Some") (EVar "loc"))) (EVar "p")) (EVar "acc")))
 (DFunDef false "patOrigins" ((PVar "loc") (PCon "PAnn" (PVar "p") (PVar "t")) (PVar "acc")) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "loc")) (EVar "t")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EVar "acc"))))
 (DFunDef false "patOrigins" (PWild (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild)) (PVar "acc")) (EVar "acc"))
 (DTypeSig false "recFieldsOrigins" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
