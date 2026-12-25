@@ -48,6 +48,7 @@ derefOp : DynCtx -> Mono -> Mono
 doChainIsDeferred : Expr -> Bool
 doUnitAlready : DynCtx -> Bool
 domainHeadName : Mono -> Option String
+eachNewHead : Map String Unit -> Pat -> Bool
 endsInLambda : Expr -> Bool
 eqCompareOp : DynCtx -> Mono -> Mono -> Mono
 flowFieldAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Option Mono -> Unit
@@ -177,6 +178,7 @@ reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
+someNewHead : Map String Unit -> Pat -> Bool
 sourceBindingArity : Expr -> Int
 standsAtLevel : Int -> Mono -> Bool
 stmtSpanLoc : DoStmt -> Option Loc
