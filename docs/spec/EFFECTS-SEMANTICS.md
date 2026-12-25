@@ -1782,6 +1782,17 @@ judged there, and each use is judged at its own row; a binder that selects an
 instance for a goal over a row it would quantify is held to the head's row
 where it stands.
 
+A goal need not be ground for an instance to be selected for it. `rank xs`
+at `Rank a (Unit -> <> Int)`, `a` the binder's own variable, is answered by
+`impl Rank a (Unit -> <Stdout> Int)` whatever `a` becomes, so the selection
+is made where the binder stands and no use of the binder poses the goal
+again. Such a goal is held as a ground one is: to the head's rows, to the
+head's absence of authority, and through the instance's `requires` and its
+supers'. A goal a given answers selects nothing and is not held, and a goal
+over bare variables alone is the binder's to carry. This holds for a signed
+function, an unsigned one, a method body of an instance, and a goal reached
+through another function's context.
+
 An instance head states no authority. A type it writes is unqualified, which is
 the type at its domain's top (§4.1: an unqualified type forgets authority), and
 a qualifier or an authority literal in a head is refused at the declaration; a

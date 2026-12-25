@@ -234,6 +234,7 @@ import types.tc_solve_check.{
   finalizeNumBoundary,
   gateRefutes,
   goalResiduals,
+  holdReducedGoal,
   withKnownSupers,
   numConstrainedIds,
   oblPredOf,
@@ -3077,7 +3078,14 @@ checkImplHeadPrerequisites mctx subject iface site inst mty addedObls addedCallO
           ++ flatMap callPredOf addedCallObls
       fold
         (_ g =>
-          checkImplHeadGoal (siteFor mctx) subject roots methodIds givens g)
+          checkImplHeadGoal
+            (siteFor mctx)
+            subject
+            roots
+            methodIds
+            givens
+            site.ibScope
+            g)
         ()
         goals
 
@@ -3086,11 +3094,26 @@ checkImplHeadGoal : SiteCtx ->
   List (String, Int) ->
   OrdMap Unit ->
   List PredicateSlot ->
+  ScopeId ->
   (IfaceRef, List Mono, Option Loc) ->
   Unit
-checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
+checkImplHeadGoal sx subject roots methodIds givens scope (iface, ds, loc) =
   let args = map normalize ds
   let rootIds = map snd roots
+  -- The instance that reduces a goal of the body is held to its rows and
+  -- qualifiers here, whichever variable keeps the goal open: a parametric
+  -- impl's undecided goals leave the module's obligations with its bodies
+  -- (`inferUserImplBodies`), so no later reader selects for them.
+  if not
+    (allConcreteHeads args || anyList (givenAnswers iface args) givens) then
+    holdReducedGoal
+      { sx | sxSite = loc }
+      sx.sxModule.mcCells.residualUnivRef.value
+      (reqWalkStart ())
+      iface
+      args
+      loc
+      scope
   if any (i => elem i rootIds) (flatMap monoUnboundIds args) then
     let headIds = omFromNames (map (r => intToString (snd r)) roots) omEmpty
     let leaves =

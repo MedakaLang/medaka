@@ -1534,6 +1534,7 @@ checkUngivenCall mctx deferNonGround univ iface args loc scope =
 
     if not deferNonGround then
       checkUndeterminedObligations mctx iface args loc scope
+    holdReducedGoal (siteFor mctx) univ (reqWalkStart ()) iface args loc scope
   else match oblCallVerdict univ iface args
     -- #1867 (S1): A truncated goal is under-determined, not decidable here.
     -- `recordCallObligations` records one obligation per SHATTERED per-tyvar dict slot,
@@ -2572,14 +2573,37 @@ checkReqOne : SiteCtx ->
   Option Loc ->
   ScopeId ->
   Unit
-checkReqOne sx univ walk iface args loc scope
-  -- An open prerequisite no given answers is judged at its boundary
-  -- (`nestedRequireGoals`), where the impl-head and signature variables it may mention
-  -- are known to be rigid.
-  | not (allConcreteHeads args) = reportGivenAnswer sx iface args loc scope
-  | otherwise = match givenVectorAt sx.sxModule.mcGraph iface args scope
+checkReqOne sx univ walk iface args loc scope =
+  match givenVectorAt sx.sxModule.mcGraph iface args scope
     Some given => reportGivenQualifiers { sx | sxSite = loc } iface given args
+    -- Whether an open prerequisite has an instance at all is judged at its
+    -- boundary (`nestedRequireGoals`), where the impl-head and signature
+    -- variables it may mention are known to be rigid.  An instance that
+    -- already reduces it is held here.
+    None if not (allConcreteHeads args) =>
+      holdReducedGoal sx univ walk iface args loc scope
     None => checkUngivenReq sx univ walk iface args loc scope
+
+-- An open goal an instance matches is reduced by that instance where its binder
+-- closes (`goalResiduals`, `residualPredsOf`), and no use poses it again.  So
+-- the instance is held to the goal's rows and qualifiers here, as a ground
+-- goal's is (EFFECTS-SEMANTICS §6.9), and its context and its supers' are
+-- walked.  A goal over type variables alone is its own residual: no instance
+-- reduces it, a blanket one included.
+export
+holdReducedGoal : SiteCtx ->
+  ImplUniverse ->
+  ReqWalk ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+holdReducedGoal sx univ walk iface args loc scope
+  | allList isBareTyvarMono args = ()
+  | otherwise = match findMatchingImplReqsU ReadsHead sx univ iface args
+    Some _ => checkNestedReqs sx univ walk iface args loc scope
+    None => ()
 
 -- [checkReqOne] for a goal no given answers.
 checkUngivenReq : SiteCtx ->

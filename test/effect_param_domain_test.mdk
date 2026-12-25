@@ -271,6 +271,36 @@ test "A method selected by its result judges its super instances' contexts" = ex
     ),
   ]
 
+test "An instance selected for a goal with a type variable is held to its head" = expectEach
+  [
+    (
+      "an instance at the goal's row, a head row variable, a given, a carried goal",
+      expectCheckAccept (fixture "open_goal_accept.mdk"),
+    ),
+    (
+      "a head at another effect row",
+      expectCheckReject (fixture "open_goal_head_row_reject.mdk") [
+        "open_goal_head_row_reject.mdk:32:11: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank b (Unit -> Int)`, and an instance holds only at the effect rows its head writes",
+        "open_goal_head_row_reject.mdk:35:15: `impl Rank a (Unit -> <Stdout> Bool)` is the instance for `Rank b (Unit -> Bool)`",
+        "open_goal_head_row_reject.mdk:43:15: `impl Rank a (Unit -> <Stdout> String)` is the instance for `Rank b (Unit -> String)`",
+        "open_goal_head_row_reject.mdk:49:19: `impl Rank a (Unit -> <Stdout> Char)` is the instance for `Rank b (Unit -> Char)`",
+        "open_goal_head_row_reject.mdk:52:16: `impl Run (Unit -> Int) a` is the instance for `Run (Unit -> <Stdout> Int) b`",
+      ],
+    ),
+    (
+      "a head that writes no authority",
+      expectCheckReject (fixture "open_goal_head_qualifier_reject.mdk") [
+        "open_goal_head_qualifier_reject.mdk:10:10: `impl Rank a (List String)` is the instance for `Rank b (List (String @FileRead \"a/*\"))`, and an instance holds only at the type its head writes, which carries no authority",
+      ],
+    ),
+    (
+      "a super instance's context at another effect row",
+      expectCheckReject (fixture "open_goal_super_context_reject.mdk") [
+        "open_goal_super_context_reject.mdk:39:17: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank b (Unit -> Int)`, and an instance holds only at the effect rows its head writes",
+      ],
+    ),
+  ]
+
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes
   "recursive_group_shared_relation.mdk"
   [
