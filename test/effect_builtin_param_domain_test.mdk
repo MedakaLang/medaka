@@ -1326,6 +1326,26 @@ test "a text element is held to a path or a program bound wherever the two meet"
     ),
   ]
 
+test "a part under a container field is read against the declared type" = expectEach
+  [
+    (
+      "a list, an option, a result or a tuple field, in either field order",
+      expectCheckAccept (fixture "built_under_container_field_accept.mdk"),
+    ),
+    (
+      "a part outside the bound is refused where it is written",
+      expectCheckReject (fixture "built_under_container_field_reject.mdk") [
+        "built_under_container_field_reject.mdk:15:18: `held` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "built_under_container_field_reject.mdk:18:17: `listed` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "built_under_container_field_reject.mdk:21:9: `second` reaches (\"cfg/*\" | \"etc/b\") where its declared bound admits only \"cfg/*\"",
+        "built_under_container_field_reject.mdk:24:23: `climbing` reaches \"cfg/../etc/a\" where its declared bound admits only \"cfg/*\"",
+        "built_under_container_field_reject.mdk:27:8: `named` reaches (\"cfg/b\" | \"etc/*\") where its declared bound admits only \"cfg/*\"",
+        "built_under_container_field_reject.mdk:30:19: `unseen` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+        "built_under_container_field_reject.mdk:33:18: `tried` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+      ],
+    ),
+  ]
+
 test "process exact authority and policy remain indexed" = expectAll [
   expectCheckAccept (fixture "process_positive.mdk"),
   expectCheckReject (fixture "process_negative.mdk") [

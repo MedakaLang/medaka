@@ -892,9 +892,19 @@ the type it has: `let xs = ["cfg/a"]` followed by `takes xs` passes a
 same holds where the slot is not written at the value: a record literal whose
 field has the record's type parameter (`Rec { x = "cfg/a" }` at
 `Rec (String @"cfg/*")`), a constructor applied to fewer arguments than it
-takes, a part under a type-constructor variable (`Hk ["cfg/a"] "cfg/b"` at
-`Hk List (String @"cfg/*")`), and a value passed by `|>`. Name the bounded
-value first (`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+takes, and a value passed by `|>`. Name the bounded value first
+(`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+
+A constructor's argument is written against its field's type, with each
+parameter of the built type at what the type the value is written against gives
+it: `Listed ["cfg/a"] "cfg/b"` at `Listed (String @"cfg/*")`, for
+`data Listed a = Listed (List a) a`, reads the list at
+`List (String @"cfg/*")`, whichever field comes first. Where nothing written
+names an index, the literal fixes it: with
+`data QO (p : Authority FileRead) = QO (List (String @p))`, an unsigned
+`QO ["cfg/a"]` is a `QO "cfg/a"`. An index is invariant, so that value and
+`QO ["etc/a"]` share no list and no `if`; give each the type that holds both
+(`a : QO *`).
 
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to
