@@ -1468,6 +1468,10 @@ table = [
     "L6: a local spelled like the symbol of an `Index` twin is no `xs[i]`: 1 + 20, 20, 4 * 5 + 100, and 9"
     "21\n20\n120\n9\n",
   accepts
+    "x45_imported_names_shaped_like_symbols/main.mdk"
+    "L2 rung 3: `import right.{Thing(..)}` binds no `x__Thing`, so 1 + 41; `R.m7269676874__go 1` is 2 and `R.go 1` is 101"
+    "42\n2\n101\n",
+  accepts
     "x46_binders_named_panic/main.mdk"
     "L2: a parameter or local `panic` and an own `panicAt` are called as themselves: 4, 8 and 3 + 10"
     "4\n8\n13\n",

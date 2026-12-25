@@ -1,5 +1,5 @@
 # META
-source_lines=4579
+source_lines=4570
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- site it finds (`importLocFor`), the export and definer tables; their construction from
 -- declarations is `tc_decls`), the identity keys (including the built-in classes' spellings and
 -- references, `builtinClassName`, `builtinIfaceRef`), the imported-binding rows
--- (`importedBindings`, `boundNames`), the alias table's two ordinal projections
+-- (`importedBindings`), the alias table's two ordinal projections
 -- (`aliasUniverseAt`, `aliasOwnAt`), and the term environment (`TcEnv` extension and lookup);
 -- which names an import makes visible is `tc_scope`.
 --
@@ -3841,15 +3841,6 @@ importedBindings (UseName ns)
 -- fixed member list — importFormSchemes handles it directly.
 importedBindings (UseAlias _ _) = Some []
 
--- The names an import form binds, as the resolver counts them
--- (`importedNamesMM`): a member list binds its locals, a single dotted name its
--- last component, an alias nothing bare, and a wildcard (`None`) every name it
--- reaches.
-export
-boundNames : UsePath -> Option (OrdMap Unit)
-boundNames path =
-  map (rows => omFromNames (map snd rows) omEmpty) (importedBindings path)
-
 memberBinding : UseMember -> (String, String)
 memberBinding m = (useMemberOrigin m, useMemberLocal m)
 
@@ -5360,8 +5351,6 @@ methodRowSameNameView rows =
 (DFunDef false "importedBindings" ((PCon "UseWild" PWild)) (EVar "None"))
 (DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "Some") (EListLit (EApp (EVar "selfBinding") (EApp (EVar "lastComponent") (EVar "ns"))))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "importedBindings" ((PCon "UseAlias" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DTypeSig true "boundNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "boundNames" ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "rows")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "rows"))) (EVar "omEmpty")))) (EApp (EVar "importedBindings") (EVar "path"))))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
 (DTypeSig true "qualKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -6270,8 +6259,6 @@ methodRowSameNameView rows =
 (DFunDef false "importedBindings" ((PCon "UseWild" PWild)) (EVar "None"))
 (DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "Some") (EListLit (EApp (EVar "selfBinding") (EApp (EVar "lastComponent") (EVar "ns"))))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "importedBindings" ((PCon "UseAlias" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DTypeSig true "boundNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "boundNames" ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "rows")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "rows"))) (EVar "omEmpty")))) (EApp (EVar "importedBindings") (EVar "path"))))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
 (DTypeSig true "qualKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))

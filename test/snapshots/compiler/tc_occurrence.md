@@ -1,5 +1,5 @@
 # META
-source_lines=2201
+source_lines=2188
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
@@ -622,26 +622,13 @@ pushNumlit gctx e =
   g.numlitRefs := e :: g.numlitRefs.value
   g.numlitN := g.numlitN.value + 1
 
--- Spelled like a data constructor: uppercase-initial, or a mangled `<mid>__<Ctor>`
--- whose segment after the FIRST `__` is uppercase-initial (`private_mangle` joins
--- with one `__`, and a module id never contains one).  A spelling pre-filter only;
--- `lookupCtor` decides.
+-- Spelled like a data constructor.  A spelling pre-filter only; `lookupCtor`
+-- decides.
 export
 ctorHeadShaped : String -> Bool
 ctorHeadShaped name =
   let cs = stringToChars name
-  let n = arrayLength cs
-  n > 0 && (isUpper (arrayGetUnsafe 0 cs) || mangledCtorShaped cs n 0)
-
-mangledCtorShaped : Array Char -> Int -> Int -> Bool
-mangledCtorShaped cs n i0 = go i0
-  where
-    go i
-      | i + 2 >= n = False
-      | arrayGetUnsafe i cs == '_'
-        && arrayGetUnsafe (i + 1) cs == '_'
-        && isUpper (arrayGetUnsafe (i + 2) cs) = True
-      | otherwise = go (i + 1)
+  arrayLength cs > 0 && isUpper (arrayGetUnsafe 0 cs)
 
 -- The expressions DICT section 4.1 G2 reads as values by their form, [isCtor] deciding
 -- whether an application's head is a constructor whose application allocates no mutable
@@ -2301,9 +2288,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DTypeSig false "pushNumlit" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route"))) (TyCon "Unit"))))
 (DFunDef false "pushNumlit" ((PVar "gctx") (PVar "e")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "numlitRefs")) (EBinOp "::" (EVar "e") (EFieldAccess (EFieldAccess (EVar "g") "numlitRefs") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "numlitN")) (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "g") "numlitN") "value") (ELit (LInt 1)))))))
 (DTypeSig true "ctorHeadShaped" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "ctorHeadShaped" ((PVar "name")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "name"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (EApp (EApp (EApp (EVar "mangledCtorShaped") (EVar "cs")) (EVar "n")) (ELit (LInt 0))))))))
-(DTypeSig false "mangledCtorShaped" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "mangledCtorShaped" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EVar "n")) (EVar "False") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "_"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "_")))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "ctorHeadShaped" ((PVar "name")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
 (DTypeSig true "isSyntacticValue" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
 (DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
@@ -2594,9 +2579,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DTypeSig false "pushNumlit" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route"))) (TyCon "Unit"))))
 (DFunDef false "pushNumlit" ((PVar "gctx") (PVar "e")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "numlitRefs")) (EBinOp "::" (EVar "e") (EFieldAccess (EFieldAccess (EVar "g") "numlitRefs") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "numlitN")) (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "g") "numlitN") "value") (ELit (LInt 1)))))))
 (DTypeSig true "ctorHeadShaped" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "ctorHeadShaped" ((PVar "name")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "name"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (EApp (EApp (EApp (EVar "mangledCtorShaped") (EVar "cs")) (EVar "n")) (ELit (LInt 0))))))))
-(DTypeSig false "mangledCtorShaped" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "mangledCtorShaped" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EVar "n")) (EVar "False") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "_"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "_")))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "ctorHeadShaped" ((PVar "name")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
 (DTypeSig true "isSyntacticValue" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyCon "Bool"))) (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
 (DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))

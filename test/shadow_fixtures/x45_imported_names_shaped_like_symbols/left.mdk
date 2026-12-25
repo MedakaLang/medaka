@@ -1,0 +1,3 @@
+export
+x__Thing : Int
+x__Thing = 41
