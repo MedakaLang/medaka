@@ -1,5 +1,5 @@
 # META
-source_lines=1721
+source_lines=1701
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -97,7 +97,6 @@ import support.util.{
   reverseL,
   sortUniqS,
 }
-import string.{endsWith}
 import types.registry.{HeadKey(..), Registry, SpellingPop, spInsert}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
@@ -196,24 +195,8 @@ exportsIdentFor n ident xs0 = go xs0
       | en == n && ei == ident = True
       | otherwise = go rest
 
--- resolve one imported bare member name to its actual key in a dependency's public
--- schemes.  The golden path keys schemes by the bare name; the EMIT path runs after
--- universal mangling (types.private_mangle), which rewrites a definition `member`
--- to `<dep>__member` but leaves the importer's `DUse` member name BARE — so the key
--- is the SUFFIX-matching scheme `…__member` (uniquely identified within THIS dep's
--- own schemes; distinct members never share an `__<name>` suffix).  Try the bare
--- key first (golden), then the `__<name>` suffix (mangled emit path).
-memberSuffix : String -> String
-memberSuffix n = "__" ++ n
-
--- Look the member up by its ORIGIN name, bind it under its LOCAL name.  Without an
--- alias the two coincide and this is the historical behaviour.
---
--- On the MANGLED emit path the bare origin is absent (the dep's keys are `<dep>__name`)
--- AND the reference in this module's body has itself been mangled to `<dep>__name` by
--- types/private_mangle — so the suffix-matched entries are passed through under their
--- MANGLED keys, which is exactly the key the mangled reference will look up.  (A member
--- alias is erased by the same mangling, so it needs no rebinding there.)
+-- One imported member's row in a dependency's public rows: looked up by its ORIGIN
+-- name, bound under its LOCAL name.  Without an alias the two coincide.
 -- PAYLOAD-GENERIC on purpose (RUN-XMOD-062).  This is the member-resolution half of the
 -- ONE admission predicate — "which of a dependency's exported rows does this import form
 -- admit, and under which local key" — and it is shared by every consumer of that
@@ -224,7 +207,7 @@ export
 resolveMemberRows : (String, String) -> List (String, a) -> List (String, a)
 resolveMemberRows (origin, local) depRows = match lookupAssoc origin depRows
   Some s => [(local, s)]
-  None => filter (kv => endsWith (memberSuffix origin) (fst kv)) depRows
+  None => []
 
 -- ── THE admission predicate for VALUES, payload-generic (RUN-XMOD-062) ─────────
 -- "What does this import form admit out of a dependency's exported rows?", answered
@@ -565,11 +548,10 @@ declMethodNamesOf (DImpl { methods, ... }) = map implMethodName methods
 declMethodNamesOf _ = []
 
 -- The import seed's rows for [prog], one import at a time, under
--- `explicitOverWild`.  A row with a supplier binds its name; one without (a
--- mangled twin) binds nothing.  An explicit `import core …`
--- binds every local it names, though the seed holds a row only for a rename:
--- the base seed already holds core's names under their own spellings.  Each
--- local enters the rule as a binding row that seeds nothing.
+-- `explicitOverWild`.  An explicit `import core …` binds every local it names,
+-- though the seed holds a row only for a rename: the base seed already holds
+-- core's names under their own spellings.  Each local enters the rule as a row
+-- that seeds nothing.
 export
 seedExplicitOverWild : (List Decl -> env -> List (String, (Option String, a))) ->
   List Decl ->
@@ -580,16 +562,14 @@ seedExplicitOverWild seedOf prog env =
     seededRow
     (explicitOverWild
       fst
-      (row => fst (snd row))
+      (_ => True)
       (d =>
-        map (n => (n, (True, None))) (coreImportLocals d)
-          ++ map
-            (row => (fst row, (isSome (fst (snd row)), Some row)))
-            (seedOf [d] env))
+        map (n => (n, None)) (coreImportLocals d)
+          ++ map (row => (fst row, Some row)) (seedOf [d] env))
       prog)
 
-seededRow : (String, (Bool, Option a)) -> List a
-seededRow (_, (_, Some row)) = [row]
+seededRow : (String, Option a) -> List a
+seededRow (_, Some row) = [row]
 seededRow _ = []
 
 -- The local names an import of `core` binds bare: none for a wildcard or an alias.
@@ -1733,7 +1713,6 @@ nameableIfaceRowsIn idx prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "SiblingPair" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identModule" false) (mem "implMethodName" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "startsWith" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
-(DUse false (UseGroup ("string") ((mem "endsWith" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "SpellingPop" false) (mem "spInsert" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
@@ -1763,10 +1742,8 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "usePathBindsName" ((PVar "path") (PVar "n")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "bs")) () (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "bs"))))))
 (DTypeSig false "exportsIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))
 (DFunDef false "exportsIdentFor" ((PVar "n") (PVar "ident") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "en") (PVar "ei")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "en") (EVar "n")) (EBinOp "==" (EVar "ei") (EVar "ident"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "memberSuffix" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "memberSuffix" ((PVar "n")) (EBinOp "++" (ELit (LString "__")) (EVar "n")))
 (DTypeSig true "resolveMemberRows" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "resolveMemberRows" ((PTuple (PVar "origin") (PVar "local")) (PVar "depRows")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "origin")) (EVar "depRows")) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s")))) (arm (PCon "None") () (EApp (EApp (EVar "filter") (ELam ((PVar "kv")) (EApp (EApp (EVar "endsWith") (EApp (EVar "memberSuffix") (EVar "origin"))) (EApp (EVar "fst") (EVar "kv"))))) (EVar "depRows")))))
+(DFunDef false "resolveMemberRows" ((PTuple (PVar "origin") (PVar "local")) (PVar "depRows")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "origin")) (EVar "depRows")) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "importFormRows" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "importFormRows" ((PVar "path") (PVar "depRows")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "depRows")) (arm (PCon "Some" (PVar "bindings")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "resolveMemberRows") (EVar "b")) (EVar "depRows")))) (EVar "bindings")))))
 (DTypeSig true "seedFromBindings" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "ModuleSeed")))))
@@ -1807,9 +1784,9 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "declMethodNamesOf" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "map") (EVar "implMethodName")) (EVar "methods")))
 (DFunDef false "declMethodNamesOf" (PWild) (EListLit))
 (DTypeSig true "seedExplicitOverWild" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyVar "env") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyVar "env") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a"))))))))
-(DFunDef false "seedExplicitOverWild" ((PVar "seedOf") (PVar "prog") (PVar "env")) (EApp (EApp (EVar "flatMap") (EVar "seededRow")) (EApp (EApp (EApp (EApp (EVar "explicitOverWild") (EVar "fst")) (ELam ((PVar "row")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "row"))))) (ELam ((PVar "d")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "True") (EVar "None"))))) (EApp (EVar "coreImportLocals") (EVar "d"))) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "fst") (EVar "row")) (ETuple (EApp (EVar "isSome") (EApp (EVar "fst") (EApp (EVar "snd") (EVar "row")))) (EApp (EVar "Some") (EVar "row")))))) (EApp (EApp (EVar "seedOf") (EListLit (EVar "d"))) (EVar "env")))))) (EVar "prog"))))
-(DTypeSig false "seededRow" (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "Bool") (TyApp (TyCon "Option") (TyVar "a")))) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "seededRow" ((PTuple PWild (PTuple PWild (PCon "Some" (PVar "row"))))) (EListLit (EVar "row")))
+(DFunDef false "seedExplicitOverWild" ((PVar "seedOf") (PVar "prog") (PVar "env")) (EApp (EApp (EVar "flatMap") (EVar "seededRow")) (EApp (EApp (EApp (EApp (EVar "explicitOverWild") (EVar "fst")) (ELam (PWild) (EVar "True"))) (ELam ((PVar "d")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "None")))) (EApp (EVar "coreImportLocals") (EVar "d"))) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "fst") (EVar "row")) (EApp (EVar "Some") (EVar "row"))))) (EApp (EApp (EVar "seedOf") (EListLit (EVar "d"))) (EVar "env")))))) (EVar "prog"))))
+(DTypeSig false "seededRow" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "seededRow" ((PTuple PWild (PCon "Some" (PVar "row")))) (EListLit (EVar "row")))
 (DFunDef false "seededRow" (PWild) (EListLit))
 (DTypeSig false "coreImportLocals" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "coreImportLocals" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "coreImportLocals") (EVar "d")))
@@ -2015,7 +1992,6 @@ nameableIfaceRowsIn idx prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "SiblingPair" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identModule" false) (mem "implMethodName" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "startsWith" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
-(DUse false (UseGroup ("string") ((mem "endsWith" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "SpellingPop" false) (mem "spInsert" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
@@ -2045,10 +2021,8 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "usePathBindsName" ((PVar "path") (PVar "n")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "bs")) () (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "bs"))))))
 (DTypeSig false "exportsIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))
 (DFunDef false "exportsIdentFor" ((PVar "n") (PVar "ident") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "en") (PVar "ei")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "en") (EVar "n")) (EBinOp "==" (EVar "ei") (EVar "ident"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "memberSuffix" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "memberSuffix" ((PVar "n")) (EBinOp "++" (ELit (LString "__")) (EVar "n")))
 (DTypeSig true "resolveMemberRows" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "resolveMemberRows" ((PTuple (PVar "origin") (PVar "local")) (PVar "depRows")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "origin")) (EVar "depRows")) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "filter") (ELam ((PVar "kv")) (EApp (EApp (EVar "endsWith") (EApp (EVar "memberSuffix") (EVar "origin"))) (EApp (EVar "fst") (EVar "kv"))))) (EVar "depRows")))))
+(DFunDef false "resolveMemberRows" ((PTuple (PVar "origin") (PVar "local")) (PVar "depRows")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "origin")) (EVar "depRows")) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "importFormRows" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "importFormRows" ((PVar "path") (PVar "depRows")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "depRows")) (arm (PCon "Some" (PVar "bindings")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "resolveMemberRows") (EVar "b")) (EVar "depRows")))) (EVar "bindings")))))
 (DTypeSig true "seedFromBindings" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "ModuleSeed")))))
@@ -2089,9 +2063,9 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "declMethodNamesOf" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "implMethodName")) (EVar "methods")))
 (DFunDef false "declMethodNamesOf" (PWild) (EListLit))
 (DTypeSig true "seedExplicitOverWild" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyVar "env") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyVar "env") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyVar "a"))))))))
-(DFunDef false "seedExplicitOverWild" ((PVar "seedOf") (PVar "prog") (PVar "env")) (EApp (EApp (EDictApp "flatMap") (EVar "seededRow")) (EApp (EApp (EApp (EApp (EVar "explicitOverWild") (EVar "fst")) (ELam ((PVar "row")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "row"))))) (ELam ((PVar "d")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "True") (EVar "None"))))) (EApp (EVar "coreImportLocals") (EVar "d"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "fst") (EVar "row")) (ETuple (EApp (EVar "isSome") (EApp (EVar "fst") (EApp (EVar "snd") (EVar "row")))) (EApp (EVar "Some") (EVar "row")))))) (EApp (EApp (EVar "seedOf") (EListLit (EVar "d"))) (EVar "env")))))) (EVar "prog"))))
-(DTypeSig false "seededRow" (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "Bool") (TyApp (TyCon "Option") (TyVar "a")))) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "seededRow" ((PTuple PWild (PTuple PWild (PCon "Some" (PVar "row"))))) (EListLit (EVar "row")))
+(DFunDef false "seedExplicitOverWild" ((PVar "seedOf") (PVar "prog") (PVar "env")) (EApp (EApp (EDictApp "flatMap") (EVar "seededRow")) (EApp (EApp (EApp (EApp (EVar "explicitOverWild") (EVar "fst")) (ELam (PWild) (EVar "True"))) (ELam ((PVar "d")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "None")))) (EApp (EVar "coreImportLocals") (EVar "d"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "fst") (EVar "row")) (EApp (EVar "Some") (EVar "row"))))) (EApp (EApp (EVar "seedOf") (EListLit (EVar "d"))) (EVar "env")))))) (EVar "prog"))))
+(DTypeSig false "seededRow" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "seededRow" ((PTuple PWild (PCon "Some" (PVar "row")))) (EListLit (EVar "row")))
 (DFunDef false "seededRow" (PWild) (EListLit))
 (DTypeSig false "coreImportLocals" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "coreImportLocals" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "coreImportLocals") (EVar "d")))

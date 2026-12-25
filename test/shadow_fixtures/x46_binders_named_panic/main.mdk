@@ -1,0 +1,17 @@
+-- L2: a parameter, a local function and an own top-level function named `panicAt`
+-- or `panic` are each called as themselves.
+app : (String -> Int) -> Int
+app panic = panic "four"
+
+panicAt : Int -> Int
+panicAt x = x * 2
+
+local : Int -> Int
+local n =
+  let panic s = stringLength s + n
+  panic "abc"
+
+main =
+  println (app stringLength)
+  println (panicAt 4)
+  println (local 10)

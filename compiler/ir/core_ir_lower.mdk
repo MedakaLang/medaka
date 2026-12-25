@@ -53,7 +53,6 @@ import frontend.ast.{
   methodLevelConstraints,
   isWildPat,
   variantArity,
-  letBindName,
   noBinderId,
   BinderId(..),
   Lit(..),
@@ -157,7 +156,6 @@ import types.runtime_types.{
   BinderTypeTable,
 }
 import map as BM
-import frontend.marker.{localBoundNames}
 import types.disposition.{
   DispositionTable,
   InstanceShape(..),
@@ -175,6 +173,7 @@ import types.dispatch_keys.{
   headTyconHead,
 }
 import types.expr_loc.{exprStartLoc, isNoLoc}
+import types.extern_source.{runtimeExternSymbol}
 import list.{replicate, take, drop, range, sortBy, isSortedBy}
 import support.ordmap.{
   OrdMap,
@@ -2601,28 +2600,17 @@ siteTrapCalls facts linked prog =
       (omFromNames
         (filter (n => omHasKey n linkedNames) indexTwinNames)
         (topFunNames prog omEmpty))
-  map (siteTrapDecl facts twins) prog
+  mapProg (siteTrapExpr facts twins) prog
 
--- The Core IR cannot tell the `panic` or `panicAt` extern from a local of the
--- same name, so a declaration that binds either anywhere keeps every `panic`
--- call as it was.
-siteTrapDecl : ProgramFacts -> OrdMap String -> Decl -> Decl
-siteTrapDecl facts twins d =
-  let binders = declBinders d
-  let panicFree = not (contains "panic" binders || contains "panicAt" binders)
-  match mapProg (siteTrapExpr facts panicFree twins) [d]
-    [d2] => d2
-    _ => d
-
-siteTrapExpr : ProgramFacts -> Bool -> OrdMap String -> Expr -> Expr
-siteTrapExpr _ panicFree _twins (e@(EApp h m))
-  | panicFree && isPanicHead h =
-    sitedCall (exprStartLoc e) (EVar "panicAt") [m] e
-siteTrapExpr facts _ twins (e@(EApp (EApp h a) i)) =
+siteTrapExpr : ProgramFacts -> OrdMap String -> Expr -> Expr
+siteTrapExpr _ _twins (e@(EApp h m))
+  | isPanicHead h =
+    sitedCall (exprStartLoc e) (EVar (runtimeExternSymbol "panicAt")) [m] e
+siteTrapExpr facts twins (e@(EApp (EApp h a) i)) =
   match indexTwinOf facts twins h
     Some twin => sitedCall (exprStartLoc e) (EVar twin) [a, i] e
     None => e
-siteTrapExpr _ _ _ e = e
+siteTrapExpr _ _ e = e
 
 -- `f <site> args…`, or [orig] when [site] names no file. The second clause is
 -- `noDeclLoc`'s span after the driver stamped a file onto it: still no site.
@@ -2643,6 +2631,8 @@ siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
   ELit (LInt endCol),
 ]
 
+-- The extern, never a local of the name: the mangle spells such a local apart
+-- (`private_mangle.renameLocalName`), and an annotated tree carries its address.
 isPanicHead : Expr -> Bool
 isPanicHead (ELoc _ e) = isPanicHead e
 isPanicHead (EVar "panic") = True
@@ -2650,41 +2640,28 @@ isPanicHead (ERef "panic" _) = True
 isPanicHead (EVarAt "panic" AGlobal) = True
 isPanicHead _ = False
 
--- The prelude's `Index` impls, by route key, and the twin each one's body is.
--- A twin the program does not define (a driver that lowers no prelude) is left
--- out, so its `xs[i]` keeps the plain method call.
+-- The prelude's `Index` impls, by route key, and the symbol of the twin each
+-- one's body is.  A twin the program does not define (a driver that lowers no
+-- prelude) is left out, so its `xs[i]` keeps the plain method call.
 indexTwins : OrdMap Unit -> OrdMap String
-indexTwins names = indexTwinsGo names indexTwinTable omEmpty
+indexTwins names =
+  omFromPairs
+    (filter ((_, symbol) => omHasKey symbol names) indexTwinTable)
+    omEmpty
 
 indexTwinTable : List (String, String)
 indexTwinTable = [
-  ("core::Index|(Array a) Int a|", "arrayIndexAt"),
-  ("core::Index|(List a) Int a|", "listIndexAt"),
-  ("core::Index|String Int Char|", "stringIndexAt"),
+  ("core::Index|(Array a) Int a|", encodePair "core" "arrayIndexAt"),
+  ("core::Index|(List a) Int a|", encodePair "core" "listIndexAt"),
+  ("core::Index|String Int Char|", encodePair "core" "stringIndexAt"),
 ]
 
--- The twins' emitted names in a program whose prelude is mangled. A lowering
--- that hands the twin's `$site` argument to a native callee keeps them out of
--- the inliner, so the sentinel stays a direct argument of the twin.
+-- The twins' symbols.  A lowering that hands the twin's `$site` argument to a
+-- native callee keeps them out of the inliner, so the sentinel stays a direct
+-- argument of the twin.
 export
 indexTwinNames : List String
-indexTwinNames = map (t => encodePair "core" (snd t)) indexTwinTable
-
-indexTwinsGo : OrdMap Unit ->
-  List (String, String) ->
-  OrdMap String ->
-  OrdMap String
-indexTwinsGo _ [] acc = acc
-indexTwinsGo names ((key, twin) :: rest) acc = match preludeFunName names twin
-  Some n => indexTwinsGo names rest (omInsert key n acc)
-  None => indexTwinsGo names rest acc
-
--- [n]'s emitted name: mangled as a prelude function, or bare when unmangled.
-preludeFunName : OrdMap Unit -> String -> Option String
-preludeFunName names n
-  | omHasKey (encodePair "core" n) names = Some (encodePair "core" n)
-  | omHasKey n names = Some n
-  | otherwise = None
+indexTwinNames = map snd indexTwinTable
 
 topFunNames : List Decl -> OrdMap Unit -> OrdMap Unit
 topFunNames [] acc = acc
@@ -2727,40 +2704,6 @@ indexTwinOf facts twins x0 = go x0
         (_, _, RKey key _ _, _, _) => omLookup key twins
         _ => None
     go _ = None
-
--- Every name a pattern or a local function binds in [d], its own parameters
--- and its methods' included.
-declBinders : Decl -> List String
-declBinders (DImpl { methods, ... }) = flatMap implMethodBinders methods
-declBinders (DInterface { methods, ... }) = flatMap ifaceMethodBinders methods
-declBinders (DAttrib _ d) = declBinders d
-declBinders d = localBoundNames [d] ++ localFunNames d
-
-implMethodBinders : ImplMethod -> List String
-implMethodBinders (ImplMethod n ps body) =
-  declBinders (DFunDef False n ps body noDeclLoc noBinderId)
-
-ifaceMethodBinders : IfaceMethod -> List String
-ifaceMethodBinders (IfaceMethod n _ (Some (MethodDefault clauses)) _) =
-  flatMap
-    (c => match c
-      FunClause ps body => implMethodBinders (ImplMethod n ps body))
-    clauses
-ifaceMethodBinders _ = []
-
--- the names of the `let`/`where` functions [d] defines (`localBoundNames`
--- counts their parameters but not the names themselves).
-localFunNames : Decl -> List String
-localFunNames d =
-  let acc = Ref []
-  let _ = mapProg (noteLocalFuns acc) [d]
-  !acc
-
-noteLocalFuns : Ref (List String) -> Expr -> Expr
-noteLocalFuns acc (e@(ELetGroup binds _)) =
-  acc := map letBindName binds ++ !acc
-  e
-noteLocalFuns _ e = e
 
 -- the single pattern rewrite: a record pattern becomes a positional constructor
 -- pattern over the type's declared field order; recurse into EVERY nested form.
@@ -4108,7 +4051,7 @@ ffiCheckExternRowsDistinct seen ((n, (sym, sh)) :: rest) =
     Some (_, prev) if prev == k => ffiCheckExternRowsDistinct seen rest
     Some (prevName, prev) =>
       panic
-        "foreign declaration collision: the C symbol `\{sym}` is declared twice with different signatures.\ncolliding symbol: \{sym}\nMedaka names: \{externNamesApart sym prevName n}\ndeclaration 1: \{prev}\ndeclaration 2: \{k}\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol."
+        "foreign declaration collision: the C symbol `\{sym}` is declared twice with different signatures.\ncolliding symbol: \{sym}\nMedaka names: \{externNamesApart prevName n}\ndeclaration 1: \{prev}\ndeclaration 2: \{k}\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol."
 
 -- The rendered `(argument heads, return head)` row, for the collision message and
 -- the comparison behind it.  Same projection the index itself stores, so the guard

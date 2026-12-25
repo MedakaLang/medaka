@@ -21,6 +21,7 @@ backend.extern_catalog gapKindName "TODO" unspellable	1
 backend.extern_catalog gapKindName "WASM-GAP" unspellable	1
 backend.llvm_emit clauseParamPrefix "$a" unspellable	1
 backend.llvm_emit defaultFnPrefix "mdk.default." unspellable	1
+backend.llvm_emit etaArgName "$eta_arg" unspellable	1
 backend.llvm_emit valueRelName "ge" spellable	1
 backend.llvm_emit valueRelName "gt" spellable	1
 backend.llvm_emit valueRelName "le" spellable	1
@@ -150,7 +151,6 @@ ir.core_ir intNumTestName "$isIntNum" unspellable	1
 ir.core_ir siteSentinelName "$site" unspellable	1
 ir.core_ir_eval PVar "$d0" unspellable	1
 ir.core_ir_eval PVar "$d1" unspellable	1
-ir.core_ir_lower EVar "panicAt" spellable	1
 ir.core_ir_lower consName "__cons__" spellable	1
 ir.core_ir_lower etaParamName "$eta_" unspellable	1
 ir.core_ir_lower nilName "__nil__" spellable	1
@@ -192,8 +192,6 @@ tools.doctest engineName "native" spellable	1
 tools.doctest engineName "vm" spellable	1
 tools.doctest engineName "wasm" spellable	1
 tools.doctest synthBinderName "$dt$" unspellable	1
-tools.doctest synthName "__dt_" spellable	1
-tools.doctest text "__dt_" text-level	1
 tools.gate_cmd binTokenPrefix "test/bin/" unspellable	1
 tools.gate_pack budgetOverridePrefix "Gate-Budget-Override: " unspellable	1
 tools.lint_calls headName "" unspellable	1
@@ -258,7 +256,8 @@ tools.refindex attributeName "deprecated" spellable	1
 tools.refindex attributeName "inline" spellable	1
 tools.refindex attributeName "must_use" spellable	1
 tools.refindex attributeName "noinline" spellable	1
-tools.repl replWrapPrefix "__repl__ () = " unspellable	1
+tools.repl replBinderName "$replExpr" unspellable	1
+tools.repl replWrapPrefix "expr () = " unspellable	1
 tools.repl_session resultName "$replValue" unspellable	1
 tools.repl_vm expressionPrefix "main = " unspellable	1
 tools.snapshot tmpPrefix "/medaka_build_" unspellable	1

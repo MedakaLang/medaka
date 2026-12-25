@@ -1,8 +1,9 @@
 # META
-source_lines=45
+source_lines=55
 stages=DESUGAR,MARK
 # SOURCE
 import hex.{encodeString}
+import string.{startsWith}
 import u64 as U64
 
 export
@@ -12,6 +13,15 @@ encodeComponent = encodeString
 export
 encodePair : String -> String -> String
 encodePair mid name = "m\{encodeComponent mid}__\{name}"
+
+-- Whether [name] can be an `encodePair`.  Some source identifiers answer yes too
+-- (`max__x`), since a symbol is spelled as an identifier.
+--
+-- > map isSymbolSpelling [encodePair "a.b" "f", "m61__f", "map", "a__f"]
+-- [True, True, False, False]
+export
+isSymbolSpelling : String -> Bool
+isSymbolSpelling name = startsWith "m" name && isSome (stringIndexOf "__" name)
 
 -- The djb2 hash of a name (seed 5381).  Both backends take it as the identity
 -- word in a dictionary's header and as the header of the built-in cells, and the
@@ -50,11 +60,14 @@ posMod n m = (n % m + m) % m
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("hex") ((mem "encodeString" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DTypeSig true "encodeComponent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "encodeComponent" () (EVar "encodeString"))
 (DTypeSig true "encodePair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "encodePair" ((PVar "mid") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "m")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "mid")))) (ELit (LString "__"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
+(DTypeSig true "isSymbolSpelling" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isSymbolSpelling" ((PVar "name")) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "m"))) (EVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "__"))) (EVar "name")))))
 (DTypeSig true "hashName" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "hashName" ((PVar "s")) (EApp (EApp (EApp (EVar "hashChars") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 5381))))
 (DTypeSig false "hashChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -64,11 +77,14 @@ posMod n m = (n % m + m) % m
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("hex") ((mem "encodeString" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DTypeSig true "encodeComponent" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "encodeComponent" () (EVar "encodeString"))
 (DTypeSig true "encodePair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "encodePair" ((PVar "mid") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "m")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "mid")))) (ELit (LString "__"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
+(DTypeSig true "isSymbolSpelling" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isSymbolSpelling" ((PVar "name")) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "m"))) (EVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "__"))) (EVar "name")))))
 (DTypeSig true "hashName" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "hashName" ((PVar "s")) (EApp (EApp (EApp (EVar "hashChars") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 5381))))
 (DTypeSig false "hashChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))

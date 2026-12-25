@@ -93,7 +93,6 @@ import support.util.{
   reverseL,
   sortUniqS,
 }
-import string.{endsWith}
 import types.registry.{HeadKey(..), Registry, SpellingPop, spInsert}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
@@ -192,24 +191,8 @@ exportsIdentFor n ident xs0 = go xs0
       | en == n && ei == ident = True
       | otherwise = go rest
 
--- resolve one imported bare member name to its actual key in a dependency's public
--- schemes.  The golden path keys schemes by the bare name; the EMIT path runs after
--- universal mangling (types.private_mangle), which rewrites a definition `member`
--- to `<dep>__member` but leaves the importer's `DUse` member name BARE — so the key
--- is the SUFFIX-matching scheme `…__member` (uniquely identified within THIS dep's
--- own schemes; distinct members never share an `__<name>` suffix).  Try the bare
--- key first (golden), then the `__<name>` suffix (mangled emit path).
-memberSuffix : String -> String
-memberSuffix n = "__" ++ n
-
--- Look the member up by its ORIGIN name, bind it under its LOCAL name.  Without an
--- alias the two coincide and this is the historical behaviour.
---
--- On the MANGLED emit path the bare origin is absent (the dep's keys are `<dep>__name`)
--- AND the reference in this module's body has itself been mangled to `<dep>__name` by
--- types/private_mangle — so the suffix-matched entries are passed through under their
--- MANGLED keys, which is exactly the key the mangled reference will look up.  (A member
--- alias is erased by the same mangling, so it needs no rebinding there.)
+-- One imported member's row in a dependency's public rows: looked up by its ORIGIN
+-- name, bound under its LOCAL name.  Without an alias the two coincide.
 -- PAYLOAD-GENERIC on purpose (RUN-XMOD-062).  This is the member-resolution half of the
 -- ONE admission predicate — "which of a dependency's exported rows does this import form
 -- admit, and under which local key" — and it is shared by every consumer of that
@@ -220,7 +203,7 @@ export
 resolveMemberRows : (String, String) -> List (String, a) -> List (String, a)
 resolveMemberRows (origin, local) depRows = match lookupAssoc origin depRows
   Some s => [(local, s)]
-  None => filter (kv => endsWith (memberSuffix origin) (fst kv)) depRows
+  None => []
 
 -- ── THE admission predicate for VALUES, payload-generic (RUN-XMOD-062) ─────────
 -- "What does this import form admit out of a dependency's exported rows?", answered
@@ -561,11 +544,10 @@ declMethodNamesOf (DImpl { methods, ... }) = map implMethodName methods
 declMethodNamesOf _ = []
 
 -- The import seed's rows for [prog], one import at a time, under
--- `explicitOverWild`.  A row with a supplier binds its name; one without (a
--- mangled twin) binds nothing.  An explicit `import core …`
--- binds every local it names, though the seed holds a row only for a rename:
--- the base seed already holds core's names under their own spellings.  Each
--- local enters the rule as a binding row that seeds nothing.
+-- `explicitOverWild`.  An explicit `import core …` binds every local it names,
+-- though the seed holds a row only for a rename: the base seed already holds
+-- core's names under their own spellings.  Each local enters the rule as a row
+-- that seeds nothing.
 export
 seedExplicitOverWild : (List Decl -> env -> List (String, (Option String, a))) ->
   List Decl ->
@@ -576,16 +558,14 @@ seedExplicitOverWild seedOf prog env =
     seededRow
     (explicitOverWild
       fst
-      (row => fst (snd row))
+      (_ => True)
       (d =>
-        map (n => (n, (True, None))) (coreImportLocals d)
-          ++ map
-            (row => (fst row, (isSome (fst (snd row)), Some row)))
-            (seedOf [d] env))
+        map (n => (n, None)) (coreImportLocals d)
+          ++ map (row => (fst row, Some row)) (seedOf [d] env))
       prog)
 
-seededRow : (String, (Bool, Option a)) -> List a
-seededRow (_, (_, Some row)) = [row]
+seededRow : (String, Option a) -> List a
+seededRow (_, Some row) = [row]
 seededRow _ = []
 
 -- The local names an import of `core` binds bare: none for a wildcard or an alias.

@@ -1,4 +1,5 @@
 import hex.{encodeString}
+import string.{startsWith}
 import u64 as U64
 
 export
@@ -8,6 +9,15 @@ encodeComponent = encodeString
 export
 encodePair : String -> String -> String
 encodePair mid name = "m\{encodeComponent mid}__\{name}"
+
+-- Whether [name] can be an `encodePair`.  Some source identifiers answer yes too
+-- (`max__x`), since a symbol is spelled as an identifier.
+--
+-- > map isSymbolSpelling [encodePair "a.b" "f", "m61__f", "map", "a__f"]
+-- [True, True, False, False]
+export
+isSymbolSpelling : String -> Bool
+isSymbolSpelling name = startsWith "m" name && isSome (stringIndexOf "__" name)
 
 -- The djb2 hash of a name (seed 5381).  Both backends take it as the identity
 -- word in a dictionary's header and as the header of the built-in cells, and the

@@ -1530,7 +1530,7 @@ pinTypeGo acc (t :: ts) = pinTypeGo (TyApp acc t) ts
 -- local can never be captured here.
 --
 -- Exported: a doctest example is parsed and desugared standalone (its own tiny
--- `__dt_i__ = <expr>` program, with no `import … as A` decl of its own), so the
+-- `example = <expr>` program, with no `import … as A` decl of its own), so the
 -- doctest driver (`tools/doctest.mdk`) computes the TARGET module's aliases once
 -- and threads them in via `qualifyAliasRefsWith`, rather than this function ever
 -- seeing them.

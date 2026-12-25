@@ -1,0 +1,13 @@
+-- L2: an import binds the names it lists and no other name that merely ends in one,
+-- and an alias reaches every export, one spelled like a compiled symbol included.
+import right.{Thing(..)}
+import left.{x__Thing}
+import right as R
+
+value : Thing -> Int
+value (Thing n) = n + x__Thing
+
+main =
+  println (value (Thing 1))
+  println (R.m7269676874__go 1)
+  println (R.go 1)

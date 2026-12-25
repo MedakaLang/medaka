@@ -168,12 +168,8 @@ test "resolveMemberRows finds a member by its origin name and binds it under its
     expectEqual [] (resolveMemberRows ("missing", "missing") rows),
   ]
 
-test "resolveMemberRows falls back to the mangled suffix key and keeps the mangled key" =
-  let rows = [("dep__get", 1), ("dep__put", 2)]
-  expectAll [
-    expectEqual [("dep__get", 1)] (resolveMemberRows ("get", "fetch") rows),
-    expectEqual [] (resolveMemberRows ("et", "et") rows),
-  ]
+test "resolveMemberRows admits no row that only ends in the member's name" =
+  expectEqual [] (resolveMemberRows ("get", "fetch") [("dep__get", 1)])
 
 test "importFormRows admits every row for a wildcard, the named rows for a member list, none for an alias" =
   let rows = [("get", 1), ("put", 2), ("size", 3)]

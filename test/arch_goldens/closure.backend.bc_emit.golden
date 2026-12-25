@@ -40,7 +40,6 @@ frontend.ast_walk
 frontend.desugar
 frontend.exhaust
 frontend.import_qualifier
-frontend.marker
 frontend.runtime_constructors
 frontend.visibility
 ir.constructor_facts

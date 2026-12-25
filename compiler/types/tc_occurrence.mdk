@@ -618,26 +618,13 @@ pushNumlit gctx e =
   g.numlitRefs := e :: g.numlitRefs.value
   g.numlitN := g.numlitN.value + 1
 
--- Spelled like a data constructor: uppercase-initial, or a mangled `<mid>__<Ctor>`
--- whose segment after the FIRST `__` is uppercase-initial (`private_mangle` joins
--- with one `__`, and a module id never contains one).  A spelling pre-filter only;
--- `lookupCtor` decides.
+-- Spelled like a data constructor.  A spelling pre-filter only; `lookupCtor`
+-- decides.
 export
 ctorHeadShaped : String -> Bool
 ctorHeadShaped name =
   let cs = stringToChars name
-  let n = arrayLength cs
-  n > 0 && (isUpper (arrayGetUnsafe 0 cs) || mangledCtorShaped cs n 0)
-
-mangledCtorShaped : Array Char -> Int -> Int -> Bool
-mangledCtorShaped cs n i0 = go i0
-  where
-    go i
-      | i + 2 >= n = False
-      | arrayGetUnsafe i cs == '_'
-        && arrayGetUnsafe (i + 1) cs == '_'
-        && isUpper (arrayGetUnsafe (i + 2) cs) = True
-      | otherwise = go (i + 1)
+  arrayLength cs > 0 && isUpper (arrayGetUnsafe 0 cs)
 
 -- The expressions DICT section 4.1 G2 reads as values by their form, [isCtor] deciding
 -- whether an application's head is a constructor whose application allocates no mutable

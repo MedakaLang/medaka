@@ -40,7 +40,6 @@ instantiatedMethodPredicateArgs : GraphCtx -> PredicateSlotArgs -> List (Int, Mo
 isCtorAppSpine : (Option Ident -> String -> Bool) -> Expr -> Bool
 isGrantOnlyEv : GraphCtx -> EvId -> Bool
 isSyntacticValue : (Option Ident -> String -> Bool) -> Expr -> Bool
-mangledCtorShaped : Array Char -> Int -> Int -> Bool
 markNumlitOpTaint : ModuleCtx -> Mono -> Unit
 maybeStandaloneValueMono : TcEnv -> String -> Option Mono
 methodConstraintNameOf : IfaceMethod -> List String

@@ -1156,8 +1156,10 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    `ERecordUpdate` carry — DISCHARGED by #2839, item 19, which is why (8) does NOT retire
    with it: (8) answers which `RecordInfo` a receiver SELECTS, a different question; and
    (14) the prelude's constrained names colliding bare with a module's privates, whose only
-   measured observable is the TMC group edge above. Each item owes its own measurement, so
-   none is deleted here; the comment at each site now says which census row it is. What is
+   measured observable is the TMC group edge above. Each item owed its own measurement. Items (1)-(11) are
+   deleted: the last of them, (1), (2), (7) and (10), were reached by no program of the test
+   corpus and by a program that spells a declaration like a mangled name, which they broke.
+   Item (12) is still reached. What is
    deliberately left: the #2089 gate stays warn-first (hard only under `MEDAKA_STRICT=1`),
    `build`'s parent keeps its typecheck, and #2810 (`medaka test --native` under the hard
    gate) is untouched. With this landed, ruling 3 shape (a) — item 16's refutation — has its

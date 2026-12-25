@@ -20,6 +20,7 @@ import tools.repl.{
   initFailure,
   probeSession,
   nothingImported,
+  sessionModuleId,
   sessionWalk,
 }
 
@@ -81,6 +82,17 @@ let x = 1 in x + 1
     "medaka repl (:quit to exit, :reset to clear session)\n> val left : ((a, b), c) -> a\n> 7 : Int\n> val ident : a -> a\n> 5 : Int\n> val guarded : a -> a\n> 7 : Int\n> val foo : Int\n> 3 : Int\n> 2 : Int\n> "
   expectEqual (Ok (0, expected, "")) (prompt source)
 
+-- `expr` and `__repl__` are ordinary names of a session, on either engine.
+test "a session's own names never meet the binding an expression is evaluated under" =
+  let source =
+    "expr () = 5\n__repl__ () = 6\n1 + 1\nexpr () + __repl__ ()\n:type 2\n:q\n"
+  let expected =
+    "medaka repl (:quit to exit, :reset to clear session)\n> val expr : Unit -> Int\n> val __repl__ : Unit -> Int\n> 2 : Int\n> 11 : Int\n> Int\n> "
+  expectAll [
+    expectEqual (Ok (0, expected, "")) (prompt source),
+    expectEqual (Ok (0, expected, "")) (promptOnTreeEvaluator source),
+  ]
+
 test "invalid interface and let inputs report prompt positions and the next expression runs" =
   let source =
     """
@@ -104,16 +116,16 @@ test "a trailing vertical tab or form feed does not hide a block-opening keyword
 -- The scheme the REPL prints for an expression, from the unit function it is wrapped in.
 exprSchemeText : List Decl -> List Decl -> String -> String
 exprSchemeText rd cd src =
-  let user = desugar (parse "__repl__ () = \{src}\n")
+  let user = desugar (parse "expr () = \{src}\n")
   let schemes =
     checkOneScheme
       defaultDriveInputs
       (resolveFile (openWalk rd cd) "__repl__" user)
-  match find (p => fst p == "__repl__") schemes
+  match find (p => fst p == "expr") schemes
     Some (_, sc) => match replResultScheme (PubScheme sc [])
       Some rs => ppPubScheme rs
       None => "not a function"
-    None => "no __repl__"
+    None => "no expr"
 
 test "an effectful REPL expression is a unit function whose value scheme keeps its row" =
   match (
@@ -353,14 +365,13 @@ test "the tree evaluator's prompt judges an impl of two library declarations as 
 -- under the walk a session of trust [trust] resolves with.
 internalLineErrors : EntryTrust -> List Decl -> List Decl -> List String
 internalLineErrors trust rd cd =
-  let user =
-    desugar (parse "__repl__ () = arrayGetUnsafe 0 (arrayFromList [1])\n")
+  let user = desugar (parse "expr () = arrayGetUnsafe 0 (arrayFromList [1])\n")
   map
     ppResError
     (resolvedErrors
       (resolveFile
         (sessionWalk trust (nothingImported trust) rd cd)
-        "__repl__"
+        sessionModuleId
         user))
 
 trustedSession : EntryTrust
