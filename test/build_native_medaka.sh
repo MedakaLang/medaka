@@ -128,6 +128,11 @@ MEDAKA_TWO_STAGE="${MEDAKA_TWO_STAGE:-}"
 [ -z "$MEDAKA_TWO_STAGE" ] && [ -n "${CI:-}" ] && MEDAKA_TWO_STAGE=1
 BUILDER_DIR="$ROOT/.medaka/builder"
 BUILDER="$BUILDER_DIR/medaka_emitter"
+# Where the record a tree was handed is kept (see THE RECORD THAT GOES WITH A BINARY),
+# and where its emissions look for one: MEDAKA_UNIT_BASE, when set, names another
+# directory, and empty names none.
+BASE_RECORD_DIR="$ROOT/.medaka/base-record"
+UNIT_BASE="${MEDAKA_UNIT_BASE-$BASE_RECORD_DIR}"
 BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
 BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # THE BUILDER'S GENERATION. A one-stage build is as fast as its builder is: the unit
@@ -834,14 +839,26 @@ BUILDER_KEY="builder-g$BUILDER_GENERATION-$(cache_tag "$FP_CODEGEN")-$BUILDER_TA
 
 # builder_put: store $OUT, the kept package and its key as the entry $BUILDER_KEY,
 # unless there is one. One archive, so that a tree takes all of it or none.
+#
+# The record of the emission that made $OUT goes in as well (see THE RECORD THAT GOES
+# WITH A BINARY): a tree that takes the builder has no record under the builder's
+# name, and its next emission would be of the whole program. The pair is this
+# build's when it emitted, and the one that came with the binary when the cache gave
+# it. A build with neither stores the builder without one.
 builder_put() {
   [ -n "$CACHE_DIR" ] && [ ! -f "$CACHE_DIR/$BUILDER_KEY.bin" ] && [ -s "$PKG_KEEP_DIR/package.o" ] || return 0
   _bp="$BUILDER_DIR/put.$$"
   rm -rf "$_bp" "$_bp.tar"
   mkdir -p "$_bp" || return 0
+  for _bp_from in "$UNIT_DIR" "$BASE_RECORD_DIR"; do
+    if ls "$_bp_from"/base-*.rec >/dev/null 2>&1; then
+      cp "$_bp_from"/base-*.rec "$_bp_from"/base-*.ll "$_bp/" 2>/dev/null || rm -f "$_bp"/base-*
+      break
+    fi
+  done
   if cp "$OUT" "$_bp/medaka_emitter" && cp "$PKG_KEEP_DIR/package.o" "$_bp/package.o" \
      && { cp "$PKG_KEEP_DIR/key" "$_bp/key" 2>/dev/null || : > "$_bp/key"; } \
-     && tar -cf "$_bp.tar" -C "$_bp" medaka_emitter package.o key 2>/dev/null; then
+     && ( cd "$_bp" && tar -cf "$_bp.tar" medaka_emitter package.o key $(ls base-*.rec base-*.ll 2>/dev/null) ) 2>/dev/null; then
     cache_put "$BUILDER_KEY" "$_bp.tar"
   fi
   rm -rf "$_bp" "$_bp.tar"
@@ -891,6 +908,13 @@ builder_take() {
       && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
       && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
       && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _bt_ok=1
+    # The record that came with it, for this tree's first emission by it.
+    _bt_pair="$(tar -tf "$_bt/entry.tar" 2>/dev/null | grep '^base-[0-9a-f]*\.rec$\|^base-[0-9a-f]*\.ll$' | tr '\n' ' ')"
+    if [ "$_bt_ok" = 1 ] && [ -n "$_bt_pair" ] && mkdir -p "$_bt/pair" \
+       && tar -xf "$_bt/entry.tar" -C "$_bt/pair" $_bt_pair 2>/dev/null; then
+      rm -rf "$BASE_RECORD_DIR"
+      mv "$_bt/pair" "$BASE_RECORD_DIR" 2>/dev/null || true
+    fi
   fi
   rm -rf "$_bt"
   [ "$_bt_ok" = 1 ]
@@ -2179,8 +2203,6 @@ note_line() {
 # emissions look when the store holds no record of their own (MEDAKA_UNIT_BASE).
 # The pair is a shortcut the emitter checks before it plans from it: nothing here
 # fails a build, and a pair that is lost costs one emission of the whole program.
-BASE_RECORD_DIR="$ROOT/.medaka/base-record"
-
 # record_store KEY: keep the pair the last emission left, under the binary's key.
 record_store() {
   [ -n "$CACHE_DIR" ] && [ -n "$1" ] || return 0
@@ -2218,7 +2240,7 @@ builder_emit() {
   _be_t0="$(date +%s)"
   MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" MEDAKA_STORE_CUTOFF="$STORE_CUTOFF" \
     MEDAKA_EMIT_UNITS="$_be_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER= \
-    MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$BASE_RECORD_DIR" \
+    MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$UNIT_BASE" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   _be_rc="$?"
@@ -2255,7 +2277,7 @@ emit_graph() {
   fi
   _eg_t0="$(date +%s)"
   if MEDAKA_EMIT_UNITS="$_eg_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER="$FP_FULL" \
-     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$BASE_RECORD_DIR" MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" \
+     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$UNIT_BASE" MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" \
      "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     if [ "$_eg_units" = 1 ]; then
       build_note "$err_file" "$(( $(date +%s) - _eg_t0 ))"
