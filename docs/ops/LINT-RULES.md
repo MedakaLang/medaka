@@ -45,6 +45,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-directive-reason`](#rule-directive-reason) | internal | style | gated | not-fixable | file |
 | [`rule-regex-literal`](#rule-regex-literal) | universal | correctness | gated | not-fixable | file |
 | [`rule-shell-interpolation`](#rule-shell-interpolation) | universal | suspicious | gated | fixable-unsafe | file |
+| [`rule-hashed-raw-block`](#rule-hashed-raw-block) | universal | suspicious | gated | not-fixable | file |
 | [`rule-test-bool-literal-equal`](#rule-test-bool-literal-equal) | internal | style | gated | fixable | file |
 | [`rule-test-bool-helper`](#rule-test-bool-helper) | internal | style | gated | not-fixable | file |
 | [`rule-test-equal-in-true`](#rule-test-equal-in-true) | internal | style | gated | fixable-unsafe | file |
@@ -634,6 +635,19 @@ Before:
   "exit ${code}"
 After:
   "exit \{code}"
+```
+
+## rule-hashed-raw-block
+
+a `r#"…"#` literal whose text begins and ends with `""`, the quotes of a block written as text
+
+In `r#"…"#` everything between `r#"` and `"#` is text, and it may run over any number of lines. So the three quotes of a block are not delimiters there: `r#"""x"""#` is the text `""x""`, not `x`. The form is one quote on each side. A text that does begin and end with two double quotes keeps the literal, and silences the rule with `-- lint-disable-next-line rule-hashed-raw-block` and a reason.
+
+```
+Before:
+  r#"""x"""#
+After:
+  r#"x"#
 ```
 
 ## rule-test-bool-literal-equal

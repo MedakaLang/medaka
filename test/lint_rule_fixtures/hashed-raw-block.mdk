@@ -1,0 +1,77 @@
+-- expect-next-line rule-hashed-raw-block
+top = r#"""x"""#
+
+-- expect-next-line rule-hashed-raw-block
+moreHashes = r##"""x"""##
+
+-- expect-next-line rule-hashed-raw-block
+overLines = r#"""
+  x
+"""#
+
+-- expect-next-line rule-hashed-raw-block
+onlyQuotes = r#""""""#
+
+inPattern s = match s
+  -- expect-next-line rule-hashed-raw-block
+  r#"""x"""# => 1
+  _ => 0
+
+inHole n =
+  -- expect-next-line rule-hashed-raw-block
+  "n=\{n} \{r#"""x"""#}"
+
+withWhere = w
+  where
+    -- expect-next-line rule-hashed-raw-block
+    w = r#"""x"""#
+
+test "a test body" =
+  -- expect-next-line rule-hashed-raw-block
+  expectTrue (r#"""x"""# == "\"\"x\"\"")
+
+prop "a prop body" (n : Int) =
+  -- expect-next-line rule-hashed-raw-block
+  r#"""x"""# /= intToString n
+
+letGroup n =
+  let go 0 = ""
+  let go k =
+    -- expect-next-line rule-hashed-raw-block
+    r#"""x"""# ++ go (k - 1)
+  go n
+
+interface Shown a where
+  shown : a -> String
+  shown _ =
+    -- expect-next-line rule-hashed-raw-block
+    r#"""x"""#
+
+oneQuoteEach = r#"x"#
+
+endsOnly = r#"say "hi""#
+
+beginsOnly = r#"""x"#
+
+threeQuotes = r#"""""#
+
+twoQuotes = r#""""#
+
+block = """x"""
+
+rawBlock = r"""x"""
+
+escapedValue = "\"\"x\"\""
+
+-- A comment may spell r#"""x"""# with no literal in it.
+inComment = 1
+
+-- | A doc comment may spell r#"""x"""# as well.
+inDocComment = 2
+
+inString = "r#\"\"\"x\"\"\"#"
+
+meant =
+  -- the two quotes at each end are the text under test
+  -- lint-disable-next-line rule-hashed-raw-block
+  r#"""x"""#
