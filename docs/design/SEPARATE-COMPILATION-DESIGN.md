@@ -403,7 +403,7 @@ differs and the importer is checked again.
 | `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
 | `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
 | `MEDAKA_UNIT_PART=0` | The emitter never emits from the program record (§7): every emission runs the front end over the whole program. |
-| `MEDAKA_UNIT_BASE=<dir>` | Where an emission with no record of its own looks for the pair another tree's emission left (§7.1). `make medaka` names `.medaka/base-record`. |
+| `MEDAKA_UNIT_BASE=<dir>` | Where an emission with no record of its own looks for the pair another tree's emission left (§7.1). `make medaka` names `.medaka/base-record` unless it is set; empty names none. |
 | `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
 | `MEDAKA_UNIT_READ_CHECK=1` | Every unit lowered is lowered again against only what it read by name, and must come out the same (§2.6). Twice the lowering. |
 
@@ -557,6 +557,16 @@ own record, and the pair is not read again.
 A pair is of one compiler: the tree's builder must be the binary, or one of the same
 emitter sources, that made the cached binary's units. A tree whose builder is another
 finds no pair under its name and emits the whole program as before.
+
+A record is also lost when a tree's builder is replaced by the box's (`builder_take`),
+because it is filed under the compiler that emitted: the tree has its sources' record
+under the old builder's name and none under the new one's. So the builder's archive in
+the build cache holds the pair of the emission that made the builder (`builder_put`),
+and a tree that takes the builder takes the pair. The pair is of the main commit the
+builder was built from, and the tree's sources are compared with it module by module as
+with any record: a branch a few modules away from that commit emits those modules, 2 s
+where the whole program took 35
+(`archive/perf/2026-12-25-record-with-builder.6peJt9/REPORT.md`).
 
 
 ## 8. What a unit may not decide for its program
