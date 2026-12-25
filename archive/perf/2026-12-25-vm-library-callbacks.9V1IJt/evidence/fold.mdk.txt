@@ -1,0 +1,1 @@
+main = println (fold (acc x => acc + x) 0 [1..=1000000])

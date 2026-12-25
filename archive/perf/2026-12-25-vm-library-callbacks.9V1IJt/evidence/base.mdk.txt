@@ -1,0 +1,8 @@
+main = println (listLength [1..=1000000])
+
+listLength : List a -> Int
+listLength xs = go 0 xs
+
+go : Int -> List a -> Int
+go n [] = n
+go n (_::rest) = go (n + 1) rest

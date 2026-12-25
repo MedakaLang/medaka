@@ -466,7 +466,7 @@ arguments. The private bridge currently requires the same program owner.
 
 Nested synchronous VM entries share the outer instruction deadline and account
 for suspended ancestor stacks when enforcing word/frame limits. A synchronous callback with work remaining in its native caller retains a C
-frame. The package export table links functions by module, name and physical
+frame, unless it is a leaf (`runtime/vm/leaf.h`), which runs without an execution. The package export table links functions by module, name and physical
 arity. A function can supply its ordinary closure and a raw entry for VM calls.
 The compiler emits both for functions whose clauses return a supported value or
 tail-call a pattern-bound function, including after evaluating another

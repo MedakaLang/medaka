@@ -465,6 +465,7 @@ vmRuntimeSources root =
     (file => "\{root}/runtime/vm/\{file}.c")
     [
       "interp",
+      "leaf",
       "link",
       "stack",
       "value",

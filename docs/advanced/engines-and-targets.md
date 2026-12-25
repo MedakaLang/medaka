@@ -72,6 +72,21 @@ tree evaluator's limit. In the native build, `count 1000000` returns, and
 (recursion too deep)`. For a loop over a large input, write it tail-recursively
 or use a fold, and build it.
 
+The VM allows 4 million calls to be waiting at once, and then stops with the same
+error code. Fewer fit when each level of a recursion passes through a library
+function that calls you back, as in this one:
+
+```medaka
+nested : Int -> Int
+nested 0 = 0
+nested n = fold (total m => total + nested m) 1 [n - 1]
+
+main = println (nested 250000)
+```
+
+Under `medaka run`, about 300,000 such levels fit. A native build of `nested` goes
+past 4 million.
+
 This is also why some standard library functions that are fine when compiled
 overflow under `--engine=eval` on a large input. The guide's
 [scripts chapter](../guide/11-writing-scripts.md#limits-of-medaka-run) has

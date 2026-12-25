@@ -4,6 +4,7 @@
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
+#include "leaf.h"
 #include "closure.h"
 #include <gc.h>
 #include <stdlib.h>
@@ -831,6 +832,19 @@ static void specialize_slot_sequences(mdk_vm_program *p, const mdk_vm_function *
       code[at] = MDK_VM_SLOT_PAIR;
 }
 
+/* Whether the checked jump, branch or switch at `at`, if it is one, goes only
+   to later instructions. */
+static int leaves_forward(const mdk_vm_program *p, const mdk_vm_function *f, uint32_t at) {
+  const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
+  uint32_t operand = shape->operands ? mdk_vm_u32(f->code + at + 1) : 0;
+  if (shape->flow == MDK_BC_FLOW_JUMP || shape->flow == MDK_BC_FLOW_BRANCH) return operand > at;
+  if (shape->flow != MDK_BC_FLOW_DISPATCH) return 1;
+  const mdk_vm_switch *table = p->constants[operand].table;
+  for (size_t j = 0; j < table->target_count; ++j)
+    if (table->targets[j] <= at) return 0;
+  return 1;
+}
+
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
   mdk_vm_word previous = 0;
@@ -890,7 +904,8 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
   memset(heights, 0xff, (size_t)f->code_size * sizeof(*heights));
   size_t head = 0, tail = 1;
   heights[0] = 0; queue[0] = 0;
-  int ok = 1;
+  int ok = 1, leaf = owner != p->initializer;
+  uint32_t deepest = 0;
   while (head < tail && ok) {
     uint32_t at = queue[head++], height = heights[at];
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
@@ -903,6 +918,8 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     if (after >= UINT32_MAX) {
       ok = mdk_vm_error(fault, owner, at, "operand stack height overflow"); break;
     }
+    if (after > deepest) deepest = (uint32_t)after;
+    leaf = leaf && mdk_vm_leaf_instruction(p, f->code + at) && leaves_forward(p, f, at);
     switch (shape->flow) {
       case MDK_BC_FLOW_RETURN: case MDK_BC_FLOW_TAIL:
         if (height != pops) ok = mdk_vm_error(fault, owner, at, "terminal instruction leaves operands");
@@ -930,6 +947,11 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
         break;
       default: ok = mdk_vm_error(fault, owner, at, "unsupported instruction flow"); break;
     }
+  }
+  /* No loop and a step for the application: `tail` instructions at most. */
+  if (ok && leaf && (uint64_t)f->slots + 1 + deepest <= MDK_VM_LEAF_WORDS && tail < UINT16_MAX) {
+    f->leaf_words = (uint16_t)(f->slots + 1 + deepest);
+    f->leaf_steps = (uint16_t)(tail + 1);
   }
   free(heights); free(queue);
   return ok;

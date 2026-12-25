@@ -1,0 +1,3 @@
+import list.{sortBy}
+
+main = println (length (sortBy (a b => compare b a) [1..=100000]))

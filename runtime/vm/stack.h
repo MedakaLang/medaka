@@ -33,10 +33,48 @@ typedef struct {
   size_t peak_words;
   size_t peak_frames;
   int limit_hit;
+  /* The block is a lender's, from its first free entry on. */
+  int words_lent, frames_lent;
 } mdk_vm_stack;
 
-int mdk_vm_stack_init(mdk_vm_stack *, size_t word_limit, size_t frame_limit);
-void mdk_vm_stack_destroy(mdk_vm_stack *);
+static inline int mdk_vm_stack_init(mdk_vm_stack *stack, size_t words, size_t frames) {
+  *stack = (mdk_vm_stack){.word_limit = words, .frame_limit = frames};
+  return words && words <= SIZE_MAX / sizeof(mdk_vm_word) &&
+         frames && frames <= SIZE_MAX / sizeof(mdk_vm_frame);
+}
+
+/* An empty stack starts in the free entries of `lender`, which neither runs
+   nor moves its blocks until `stack` is destroyed. Past them, or when there
+   are none, `stack` takes blocks of its own. */
+static inline void mdk_vm_stack_borrow(mdk_vm_stack *stack, const mdk_vm_stack *lender) {
+  size_t words = lender->word_capacity - lender->word_count;
+  size_t frames = lender->frame_capacity - lender->frame_count;
+  if (words) {
+    stack->words = lender->words + lender->word_count;
+    stack->word_capacity = words < stack->word_limit ? words : stack->word_limit;
+    stack->words_lent = 1;
+  }
+  if (frames) {
+    stack->frames = lender->frames + lender->frame_count;
+    stack->frame_capacity = frames < stack->frame_limit ? frames : stack->frame_limit;
+    stack->frames_lent = 1;
+  }
+}
+
+void mdk_vm_stack_release(mdk_vm_stack *);
+static inline void mdk_vm_stack_destroy(mdk_vm_stack *stack) {
+  /* The words past the count are zero already. */
+  if (stack->words_lent)
+    for (size_t i = 0; i < stack->word_count; ++i) stack->words[i] = 0;
+  if (!stack->words_lent || !stack->frames_lent) mdk_vm_stack_release(stack);
+  *stack = (mdk_vm_stack){0};
+}
+
+static inline void mdk_vm_stack_peak(mdk_vm_stack *stack, size_t words, size_t frames) {
+  if (words > stack->peak_words) stack->peak_words = words;
+  if (frames > stack->peak_frames) stack->peak_frames = frames;
+}
+
 int mdk_vm_stack_resize(mdk_vm_stack *, size_t words);
 int mdk_vm_stack_reserve(mdk_vm_stack *, size_t words);
 /* A frame leaving the stack releases the scanned roots in its vacated words. */

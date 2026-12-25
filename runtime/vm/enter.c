@@ -32,7 +32,7 @@ typedef struct {
   mdk_vm_word value;
 } value_handle;
 
-static const mdk_vm_limits limits = {64000000, 4000000, 0};
+static const mdk_vm_limits limits = {MDK_VM_LANGUAGE_WORDS, MDK_VM_LANGUAGE_FRAMES, 0};
 
 /* The package this binary was linked with: the record `make medaka` links in, or
    the weak default with no digest (`package.c`). */
@@ -59,6 +59,13 @@ long long mdk_vm_package_interface(long long unit) {
   return mdk_some(value);
 }
 
+/* A jump to `recover` abandons the executions entered under it. */
+static void recover_enter(struct mdk_recover_scope *recover) {
+  mdk_recover_enter(recover);
+  recover->unwind_to = mdk_vm_budget_checkpoint();
+  recover->unwind = mdk_vm_budget_abandon;
+}
+
 static long long error(const char *reason) {
   return mdk_err(mdk_runtime_string(reason));
 }
@@ -69,32 +76,6 @@ static long long fault_result(const char *phase, const mdk_vm_fault *fault) {
   snprintf(message, sizeof(message), "%s: %s at %u:%zu", phase,
            fault->reason ? fault->reason : "VM failure", fault->function, fault->offset);
   return error(message);
-}
-
-mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *arguments) {
-  const mdk_vm_program *program;
-  uint32_t target;
-  if (!mdk_vm_closure_target(closure, NULL, &program, &target))
-    mdk_panic_source(mdk_runtime_string("invalid VM callback closure"), NULL);
-  mdk_vm_result result = {0};
-  mdk_vm_fault fault;
-  struct mdk_args_scope scope;
-  if (program->arguments) mdk_args_scope_enter(&scope, program->arguments);
-  int ok = mdk_vm_apply_resolved(program, target, closure, arguments, program->functions[target].arguments,
-                                 limits, &result, &fault);
-  if (program->arguments) mdk_args_scope_leave(&scope);
-  if (!ok) {
-    if (fault.stack_limit) mdk_vm_stack_overflow();
-    char message[512];
-    snprintf(message, sizeof(message), "VM callback: %s at %u:%zu",
-             fault.reason ? fault.reason : "execution failed", fault.function, fault.offset);
-    mdk_panic_source(mdk_runtime_string(message), NULL);
-  }
-  mdk_vm_word value = result.value;
-  mdk_vm_result_destroy(&result);
-  GC_reachable_here((void *)(uintptr_t)closure);
-  GC_reachable_here((void *)(uintptr_t)value);
-  return value;
 }
 
 static long long initialized_handle(mdk_vm_program *program, mdk_vm_word arguments) {
@@ -173,13 +154,11 @@ long long mdk_vm_load_input(long long which, long long bytes, long long bindings
   /* A runtime error in an initializer of the input, or under it, is the
      input's failure: the session and its earlier inputs stand. */
   struct mdk_recover_scope recover;
-  mdk_vm_budget *executing = mdk_vm_budget_checkpoint();
   mdk_vm_program *volatile program = NULL;
-  mdk_recover_enter(&recover);
+  recover_enter(&recover);
   if (setjmp(recover.resume)) {
     mdk_vm_interrupt_disarm();
     mdk_session_input_leave();
-    mdk_vm_budget_abandon(executing);
     mdk_recover_leave(&recover);
     mdk_vm_program_destroy(program);
     return error(recover.text);
@@ -238,12 +217,10 @@ long long mdk_vm_run_value(long long word, long long entry) {
   mdk_vm_result result = {0};
   /* A runtime error under a session's expression is the expression's result. */
   struct mdk_recover_scope recover;
-  mdk_vm_budget *executing = mdk_vm_budget_checkpoint();
-  mdk_recover_enter(&recover);
+  recover_enter(&recover);
   if (setjmp(recover.resume)) {
     mdk_vm_interrupt_disarm();
     mdk_session_input_leave();
-    mdk_vm_budget_abandon(executing);
     mdk_recover_leave(&recover);
     return error(recover.text);
   }
@@ -275,7 +252,7 @@ long long mdk_vm_read_binding(long long word, long long index) {
   if (ref->kind == 0) {
     const mdk_vm_function *function = &program->functions[ref->function];
     if (function->arguments && !function->captures) {
-      mdk_vm_word closure = mdk_vm_closure_new(program, ref->function, NULL);
+      mdk_vm_word closure = mdk_vm_closure_of(program, &program->references[index / 2], NULL);
       if (!closure) return error("could not allocate VM binding closure");
       return save_value(program, closure);
     }

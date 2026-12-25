@@ -147,7 +147,7 @@ static int site_growth(void) {
   for (uint32_t depth = 1; ok && depth <= DEPTH; ++depth)
     ok = mdk_vm_stack_frame(&stack, (mdk_vm_frame){depth, 0, 0, 0}) &&
          mdk_vm_budget_locate(&scope, depth, table, 0);
-  ok = ok && scope.site_count == DEPTH && scope.sites != scope.first_sites;
+  ok = ok && scope.site_count == DEPTH && scope.site_capacity > MDK_VM_FIRST_SITES;
   for (uint32_t depth = 1; ok && depth < DEPTH; ++depth)
     ok = stack.frames[depth - 1].function == MDK_VM_CALL_SITE_FRAME;
   for (uint32_t depth = DEPTH; ok && depth > 1; --depth) {

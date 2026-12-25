@@ -152,6 +152,41 @@ MDK
     exit 1
   fi
   echo "PASS: linked VM four imports $(cat "$work/bytes") bytes; fib 0/25 $small/$large Ir"
+  # A library loop crosses into bytecode once per element: `leaf` runs on the C
+  # stack of the loop, `call` as an execution of its own.
+  cat > "$work/leaf.mdk" <<'MDK'
+main = match args ()
+  [n] => println (fold (a x => a + x) 0 [1..=optionOr 0 (stringToInt n)])
+  _ => println 0
+MDK
+  cat > "$work/call.mdk" <<'MDK'
+add : Int -> Int -> Int
+@noinline
+add a x = a + x
+
+main = match args ()
+  [n] => println (fold (a x => 0 + add a x) 0 [1..=optionOr 0 (stringToInt n)])
+  _ => println 0
+MDK
+  for row in "leaf 0 0 0" "leaf 20000 200010000 1000" "call 0 0 0" "call 20000 200010000 1900"; do
+    set -- $row
+    valgrind --tool=callgrind --collect-atstart=no --toggle-collect=mdk_vm_run \
+      --log-file="$work/$1-$2.log" --callgrind-out-file="$work/$1-$2.cg" \
+      "$cli" run --engine vm "$work/$1.mdk" "$2" > "$work/$1-$2.out" || {
+        cat "$work/$1-$2.log" >&2; exit 1
+      }
+    [ "$(cat "$work/$1-$2.out")" = "$3" ] || {
+      echo "FAIL: linked VM $1 callback printed $(cat "$work/$1-$2.out"), not $3"; exit 1
+    }
+    ir=$(awk '$1 == "totals:" && NF == 2 {print $2}' "$work/$1-$2.cg")
+    [ "${ir:-0}" -gt 0 ] || { echo "FAIL: missing linked VM Ir for $1 callback $2"; exit 1; }
+    if [ "$2" -eq 0 ]; then base_ir=$ir; continue; fi
+    each=$(( (ir - base_ir) / $2 ))
+    if [ "$each" -le 0 ] || [ "$each" -gt "$4" ]; then
+      echo "FAIL: linked VM $1 callback budget is $4 Ir an element, observed $each"; exit 1
+    fi
+    echo "PASS: linked VM $1 callback $each Ir an element"
+  done
 )
 
 # Profile only execution of an already checked, encoded and initialized object.
