@@ -643,6 +643,8 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # pattern and record fixtures add one line here rather than one per fixture.
 # `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
 # module name an explanation shows; without a module the name is left out.
+# `qualifierTermProblems` (`tc_decls_types.mdk`) words a fault in a qualifier, which writes
+# no label, through a label no module declares; the label reaches the message only.
 tc_originun_allowed="(\"no origin\", OriginUnresolved, 1),
 OriginBuiltin | OriginUnresolved => None,
 OriginUnresolved => \"<unresolved>\"
@@ -657,8 +659,8 @@ ifaceRefNone = IfaceRef { irName = \"\", irOrigin = OriginUnresolved }
 implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 implOrigin = OriginUnresolved,
 noCtorOrigin = OriginUnresolved
-originPhrase OriginUnresolved = \"an unknown module\"
-tconUnresolved n = TCon n OriginUnresolved"
+tconUnresolved n = TCon n OriginUnresolved
+writtenTermProblems (EffLabel \"qualifier\" OriginUnresolved) top lits"
 tc_originun_actual=$(grep -hw 'OriginUnresolved' "$ROOT/compiler/types/typecheck.mdk" "$ROOT"/compiler/types/tc_*.mdk \
   | sed 's/^[[:space:]]*//' \
   | grep -vE '^--' \
