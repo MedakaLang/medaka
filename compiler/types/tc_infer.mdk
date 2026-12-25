@@ -70,6 +70,7 @@ import types.tc_mono.{
   peelArrows,
   peelQual,
   resultAfterArrows,
+  atSlots,
   slotFor,
   schemeIds,
   schemeMono,
@@ -1937,10 +1938,14 @@ appHead e = e
 -- An argument that builds a new value meets the qualifier its parameter
 -- declares as a declared binding's right-hand side meets its own.
 inferArgument : TcEnv -> Expr -> Mono -> Mono
-inferArgument env x ft
-  | endsIn buildsValue x = match normalize ft
-    TFun domain _ _ if monoHasQualifier domain => inferExpected env x domain
-    _ => infer env x
+inferArgument env x ft = match normalize ft
+  TFun domain _ _ => inferArgumentAt env x domain
+  _ => infer env x
+
+-- The same, for the parameter type [domain].
+inferArgumentAt : TcEnv -> Expr -> Mono -> Mono
+inferArgumentAt env x domain
+  | endsIn buildsValue x && monoHasQualifier domain = inferExpected env x domain
   | otherwise = infer env x
 
 -- Whether [e] is a data constructor, by the namespace resolve stamped on it.
@@ -1954,7 +1959,10 @@ constructorHead _ = False
 -- A constructor applied to [args], read against [expected].  An argument the
 -- constructor stores at one of its type's parameters is read against the type
 -- [expected] gives that parameter (`slotFor`) and judged as a part is; any
--- other argument is read against the type the constructor declares for it.
+-- other argument is read against the type the constructor declares for it,
+-- with each parameter in that type at what [expected] gives it (`atSlots`): a
+-- field `List a` is read as the list [expected] says it is, whichever
+-- argument would have fixed `a` first.
 inferBuiltAt : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferBuiltAt env hd args expected =
   let ft = infer env hd
@@ -1982,7 +1990,11 @@ builtArgument env built expected (appSoFar, ft) x =
       let xt = inferLamChecked (envAtIfSome loc env) (Some dom) pats body
       inferApp env (EApp appSoFar x) ft xt
     (None, Some slot) => inferCall env appSoFar x ft (inferPart env x slot)
-    (None, None) => inferCall env appSoFar x ft (inferArgument env x ft)
+    (None, None) =>
+      let declared = match built
+        Some res => atSlots res expected dom
+        None => dom
+      inferCall env appSoFar x ft (inferArgumentAt env x declared)
   settleFieldReads env.teDyn.dcModule False
   (EApp appSoFar x, res)
 

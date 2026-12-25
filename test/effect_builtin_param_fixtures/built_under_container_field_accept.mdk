@@ -1,0 +1,38 @@
+type C = String @FileRead "cfg/*"
+
+data Held a = Held (Option a)
+
+data Listed a = Listed (List a) a
+
+data Nested a = Nested (List a) (List (List a))
+
+data Keyed a b = Keyed (List (a, b)) b
+
+data Tried a = Tried (Result String a)
+
+held : Held C
+held = Held (Some "cfg/a")
+
+listed : Listed C
+listed = Listed ["cfg/a"] "cfg/b"
+
+emptyFirst : Nested C
+emptyFirst = Nested [] [["cfg/a"]]
+
+keyed : Keyed C Int
+keyed = Keyed [("cfg/a", 1)] 2
+
+tried : Tried C
+tried = Tried (Ok "cfg/a")
+
+several : List (Held C)
+several = [Held (Some "cfg/a"), Held None]
+
+branches : Bool -> Listed C
+branches b = if b then Listed ["cfg/a"] "cfg/b" else Listed [] "cfg/c"
+
+shown : Listed C -> List C
+shown (Listed xs x) = x :: xs
+
+main : <Stdout> Unit
+main = println (debug (shown listed, shown (branches False)))

@@ -80,6 +80,7 @@ inferAppExpr : TcEnv -> Expr -> Expr -> Mono
 inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono
 inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferArgument : TcEnv -> Expr -> Mono -> Mono
+inferArgumentAt : TcEnv -> Expr -> Mono -> Mono
 inferArm : TcEnv -> Option Mono -> Expr -> Mono -> Pat -> List Guard -> Expr -> Mono
 inferArmGuards : TcEnv -> List Guard -> TcEnv
 inferArmOpening : TcEnv -> Option Mono -> Mono -> Pat -> List Guard -> Expr -> Mono

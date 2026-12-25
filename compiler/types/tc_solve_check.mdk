@@ -2696,7 +2696,10 @@ holdOpenGoal below sx univ walk iface args loc scope =
       Some _ => match below
         AndSupers => checkNestedReqs sx univ walk iface args loc scope
         ContextOnly => checkEnteredReqs sx univ walk iface args loc scope
-      None => ()
+      -- The instance that unifies with it is held all the same.  A variable can
+      -- be quantified by the scheme of another member of a recursive group,
+      -- whose use here no binder's caller answers.
+      None => holdDeterminedGoal below sx univ walk iface args loc scope
     None if allList isBareTyvarMono args && goalsClosed sx.sxModule args => ()
     None => holdDeterminedGoal below sx univ walk iface args loc scope
 

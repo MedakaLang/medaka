@@ -892,9 +892,19 @@ the type it has: `let xs = ["cfg/a"]` followed by `takes xs` passes a
 same holds where the slot is not written at the value: a record literal whose
 field has the record's type parameter (`Rec { x = "cfg/a" }` at
 `Rec (String @"cfg/*")`), a constructor applied to fewer arguments than it
-takes, a part under a type-constructor variable (`Hk ["cfg/a"] "cfg/b"` at
-`Hk List (String @"cfg/*")`), and a value passed by `|>`. Name the bounded
-value first (`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+takes, and a value passed by `|>`. Name the bounded value first
+(`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+
+A constructor's argument is written against its field's type, with each
+parameter of the built type at what the type the value is written against gives
+it: `Listed ["cfg/a"] "cfg/b"` at `Listed (String @"cfg/*")`, for
+`data Listed a = Listed (List a) a`, reads the list at
+`List (String @"cfg/*")`, whichever field comes first. Where nothing written
+names an index, the literal fixes it: with
+`data QO (p : Authority FileRead) = QO (List (String @p))`, an unsigned
+`QO ["cfg/a"]` is a `QO "cfg/a"`. An index is invariant, so that value and
+`QO ["etc/a"]` share no list and no `if`; give each the type that holds both
+(`a : QO *`).
 
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to
@@ -1876,7 +1886,9 @@ reached through another function's context. It holds also where no call
 poses the goal: a member of an unsigned recursive group that calls its
 partner owes the partner's goals, and one on a variable its own type does not
 mention (`od n = ev n []`, where `ev`'s goal is on the element type of its
-list) is the member's to answer from the instance that reaches it.
+list) is the member's to answer from the instance that reaches it. A use of
+that member from outside the group owes the same goal, and is held in the same
+way (`test/effect_param_fixtures/group_partner_goal_reject.mdk`).
 
 An instance head states no authority. A type it writes is unqualified, which is
 the type at its domain's top (§4.1: an unqualified type forgets authority), and

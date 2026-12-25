@@ -1,0 +1,36 @@
+type C = String @FileRead "cfg/*"
+
+data Held a = Held (Option a)
+
+data Listed a = Listed (List a) a
+
+data Nested a = Nested (List a) (List (List a))
+
+data Tried a = Tried (Result String a)
+
+other : String @FileRead "etc/*"
+other = "etc/x"
+
+held : Held C
+held = Held (Some "etc/a")
+
+listed : Listed C
+listed = Listed ["etc/a"] "cfg/b"
+
+second : Listed C
+second = Listed ["cfg/a"] "etc/b"
+
+climbing : Nested C
+climbing = Nested [] [["cfg/../etc/a"]]
+
+named : Listed C
+named = Listed [other] "cfg/b"
+
+unseen : String -> Listed C
+unseen s = Listed [s] "cfg/b"
+
+tried : Tried C
+tried = Tried (Ok "etc/a")
+
+main : <Stdout> Unit
+main = println "unreached"
