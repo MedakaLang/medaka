@@ -812,10 +812,18 @@ patterns of `L`'s domain only (§2.3), so whatever it stands for admits every
 right extension of a value within it: `α(p ++ x) = κ` for `p : String @κ`
 with `κ` pattern-ranging. A left extension, `x ++ p`, is still the left operand's extension. The
 enforcement that makes this sound is that no instantiation of `κ` is ever
-an exact element (§4.1). A suffix written in the program that no pattern
-admits takes a pattern, written or a variable's, to the whole domain: one with
-a `..` component (`dir ++ "/../x"`), which climbs out of any directory, and at
-a program label one with a `/`, since the pattern may be a name's.
+an exact element (§4.1). A suffix written at the append that no pattern
+admits takes a pattern, written or a variable's, to the whole domain: one that
+can close a `..` component, which climbs out of any directory, and at a program
+label one with a `/`, since the pattern may be a name's. A suffix closes a `..`
+when it holds one (`dir ++ "/../x"`, and `dir ++ ".."` since the value may end
+in a `/`) or begins with a `.` component (`dir ++ "./x"`, since the value may
+end in `/.`); `dir ++ ".bak"` does neither. The rule is the same in the text
+order, where it costs a row precision it did not need: `put (key ++ "/../x")`
+is charged `<Store>` whole though a row of `Store` compares text, because the
+appended value has one authority and may be read where a path is taken. A
+suffix that is not a literal at the append (a name bound to one, a parameter)
+is a part the checker does not see.
 
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to
@@ -880,9 +888,11 @@ so a value lies within it only when it does in both orders:
 `"/usr/bin/../sbin/x"` is not within `"/usr/bin/*"`. The same holds of every
 value in a text bound, whoever wrote the bound: an inferred one (a join keeps
 `"a/../x"` beside the `"a/*"` that begins it and does not hold it as a path),
-one a variable was solved to, and the index of a text label's type
-(`Db "a/*"` for `data Db (p : Authority Store) = Db (String @p)` does not hold
-`Db "a/../x"`). A row of a text label is not a value and compares text alone
+one a variable was solved to, one that holds a variable beside its text
+(`String @(p | "a/*")` holds `"a/../x"` only where `p` does), and the index of
+a text label's type (`Db "a/*"` for
+`data Db (p : Authority Store) = Db (String @p)` does not hold `Db "a/../x"`,
+and is not the index `Db ("a/*" | "a/../x")`). A row of a text label is not a value and compares text alone
 (§2.3). A label before the literal
 reads it in that label's domain, as the label's own atom would:
 `String @FileRead "cfg/*"` is bounded by the path authority `<FileRead "cfg/*">`

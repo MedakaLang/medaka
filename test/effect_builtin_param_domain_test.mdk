@@ -1204,11 +1204,33 @@ test "a text element is held to a path or a program bound wherever the two meet"
       ],
     ),
     (
-      "a text abstraction folded past the cap holds each element as a path",
+      "an index that joined a `..` element is not the pattern's index",
+      expectCheckReject (fixture "order_text_index_join_reject.mdk") [
+        "order_text_index_join_reject.mdk:16:9: authority index mismatch: \"a/*\" vs (\"a/*\" | \"a/../x\")",
+        "order_text_index_join_reject.mdk:19:12: authority index mismatch: \"a/*\" vs (\"a/*\" | \"a/../x\")",
+      ],
+    ),
+    (
+      "a bound that holds a variable beside a text pattern is read as a path too",
+      expectCheckReject (fixture "order_text_mixed_bound_reject.mdk") [
+        "order_text_mixed_bound_reject.mdk:11:9: `pick` reaches \"a/../x\" where only (\"a/*\" | p) is admitted",
+        "order_text_mixed_bound_reject.mdk:14:15: `inIndex` reaches \"a/../x\" where only (\"a/*\" | p) is admitted",
+      ],
+    ),
+    (
+      "a suffix that begins with a `.` component can close a `..`",
+      expectCheckReject (fixture "order_append_split_dotdot_reject.mdk") [
+        "order_append_split_dotdot_reject.mdk:10:8: `split` reaches the whole domain where its declared bound admits only \"a/*\"",
+        "order_append_split_dotdot_reject.mdk:16:9: `closed` reaches the whole domain where its declared bound admits only \"a/*\"",
+        "order_append_split_dotdot_reject.mdk:19:13: `under` reaches the whole domain where only d is admitted",
+      ],
+    ),
+    (
+      "a text abstraction folded past the cap keeps an element it does not hold as a path",
       expectCheckRejectLine (fixture
         "order_text_widen_keeps_popped_reject.mdk") [
-        "order_text_widen_keeps_popped_reject.mdk:25:9:",
-        "`atPath` reaches the whole domain where its declared bound admits only \"a/*\"",
+        "order_text_widen_keeps_popped_reject.mdk:5:2:",
+        "`pick` reaches (\"a/*\" | \"a/../x\") where its declared bound admits only \"a/*\"",
       ],
     ),
   ]

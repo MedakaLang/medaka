@@ -1,0 +1,24 @@
+-- A pattern keeps no record of how its value ends, so a suffix that begins
+-- with a `.` component can close a `..` with it.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+dir : String @FileRead "a/*"
+dir = "a/x"
+
+split : String @FileRead "a/*"
+split = ((dir ++ "/.") ++ "./.") ++ "./b"
+
+dot : String @FileRead "a/*"
+dot = "a/."
+
+closed : String @FileRead "a/*"
+closed = dot ++ "./b"
+
+under : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+under d = rf (d ++ "./b")
+
+main : <FileRead "a/*", Stdout> Unit
+main =
+  rf split
+  rf closed

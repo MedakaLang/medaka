@@ -471,15 +471,26 @@ authSub lo hi = authSubN (authNorm lo) (authNorm hi)
 -- The bound [hi] as a path label reads it, when [lo] is within it as text and
 -- not as a path (both in canonical form): a value in a text bound may be read
 -- where a path is taken, so it lies within the bound only when it does in both
--- orders (EFFECTS-SEMANTICS §4.1).  None for a bound that is not text, and for
--- one that holds [lo] either way.
+-- orders (EFFECTS-SEMANTICS §4.1).  A variable of the bound covers what it
+-- covers in the text order, itself, so a bound that also holds one is read
+-- the same way.  None for a bound with no text element, and for one that
+-- holds [lo] either way.
 export
 pathReadingUnmet : Authority -> Authority -> Option Authority
-pathReadingUnmet lo hi = match authConsts hi
-  Some ((PPrefix (Some _)) :: _) =>
+pathReadingUnmet lo hi =
+  if anyList isTextElement (constantsOf (operandsOf hi)) then
     let asPath = authRetag (PPath None) hi
     if authSubN lo hi && not (authSubN lo asPath) then Some asPath else None
-  _ => None
+  else
+    None
+
+operandsOf : Authority -> List Authority
+operandsOf (AJoin ms) = ms
+operandsOf m = [m]
+
+isTextElement : Param -> Bool
+isTextElement (PPrefix (Some _)) = True
+isTextElement _ = False
 
 -- `authSub` of two terms already in canonical form.
 export

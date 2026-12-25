@@ -1,6 +1,6 @@
--- Past the cap a value's abstraction is folded into one pattern, and a text
--- pattern that does not hold every folded element as a path is the whole
--- domain.
+-- Past the cap a value's abstraction is folded into one pattern, which does
+-- not take in a text element it does not hold as a path.
+pick : Int -> String @"a/*"
 pick n =
   if n == 0 then "a/../x"
   else if n == 1 then "a/1"
@@ -21,7 +21,4 @@ pick n =
   else if n == 16 then "a/g"
   else "a/h"
 
-atPath : String @FileRead "a/*"
-atPath = pick 0
-
-main = println atPath
+main = println (pick 0)

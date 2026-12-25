@@ -61,4 +61,24 @@ inside = dir ++ "/b/c"
 named : String -> String @Exec "git-*"
 named s = "git-" ++ s
 
+-- An index of a text label is itself, a `..` element and a set included, and
+-- a bound that holds a variable admits what the variable and its text do.
+data Db (p : Authority Store) = Db (String @p)
+
+popped : Db "cfg/../x"
+popped = Db "cfg/../x"
+
+same : Db "cfg/../x" -> Db "cfg/../x"
+same d = d
+
+both : Db ("cfg/*" | "cfg/../x") -> Db ("cfg/../x" | "cfg/*")
+both d = d
+
+orElse : (p : String @Store) -> String @(p | "a/*")
+orElse p = if p == "" then "a/y" else p
+
+-- A suffix that begins with a dot and is no `.` component of its own.
+hidden : String @FileRead "a/*"
+hidden = dir ++ ".bak"
+
 main = println atPath

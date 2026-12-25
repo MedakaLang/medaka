@@ -148,10 +148,13 @@ patternKeepsSuffix : Param -> String -> Bool
 patternKeepsSuffix top suffix =
   not (climbsBack suffix) && not (orderKey top == "program" && hasSlash suffix)
 
--- Whether a suffix holds a `..` component, at either end included: the text it
--- is appended to may end in a `/`.
+-- Whether a suffix can close a `..` component in some value it is appended
+-- to: it holds one, at either end included (the value may end in a `/`), or
+-- it begins with a `.` component (the value may end in `/.`).
 climbsBack : String -> Bool
-climbsBack suffix = contains ".." (splitOnChar '/' suffix)
+climbsBack suffix = match splitOnChar '/' suffix
+  first :: rest => first == "." || first == ".." || contains ".." rest
+  [] => False
 
 hasSlash : String -> Bool
 hasSlash s = listLen (splitOnChar '/' s) > 1
@@ -371,7 +374,8 @@ prefixSweep : List PrefixEntry ->
 prefixSweep [] _ _ kept = kept
 prefixSweep ((PrefixEntry c pat p) :: rest) open lastExact kept =
   let still = dropWhileNotPrefix c open
-  if anyList (o => absorbs (snd o) p) still || not pat && lastExact == Some c then
+  if anyList (o => absorbs (snd o) p) still
+    || not pat && lastExact == Some c then
     prefixSweep rest still lastExact kept
   else if pat then
     prefixSweep rest ((c, p) :: still) lastExact (p :: kept)

@@ -1707,14 +1707,18 @@ closeRootAuthorities solver rigid exported widen =
 -- An obligation the text order admits, refused when it bounds a value that the
 -- bound does not hold as a path (`pathReadingUnmet`).  The bound may have been
 -- a variable when the obligation was recorded, and is decided here as it
--- stands solved.  A row's atom is compared in its label's order alone, and the
--- two halves of an index equality are each other's bound.
-valueOrderFailure : AuthWanted c -> Authority -> Authority -> List (SummaryFailure c)
-valueOrderFailure w lo hi = match (w.awLabel, w.awExact)
-  (None, False) => match pathReadingUnmet lo hi
-    Some asPath => [authorityFailure w lo asPath]
+-- stands solved.  Each half of an index equality is held the same way: two
+-- text sets can cover each other and differ in what they hold as paths.  A
+-- row's atom is compared in its label's order alone.
+valueOrderFailure : AuthWanted c ->
+  Authority ->
+  Authority ->
+  List (SummaryFailure c)
+valueOrderFailure w lo hi = match w.awLabel
+  None => match pathReadingUnmet lo hi
+    Some asPath => [authorityFailure w lo (if w.awExact then hi else asPath)]
     None => []
-  _ => []
+  Some _ => []
 
 -- [relations] less those the outermost scope leaves to the module root: each
 -- names a flexible row made before the scope opened, or lowered below it, which
