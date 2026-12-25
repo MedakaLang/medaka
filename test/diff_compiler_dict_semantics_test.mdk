@@ -6698,6 +6698,17 @@ table = [
     codes = [Present "T-REQUIRES-DEPTH"],
   },
   Row {
+    entry = "s2-shared-evidence-deep.mdk",
+    label =
+      "§2: equal evidence exists once, 24 levels of an instance with two prerequisites, closed, under a binder and grown at run time",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "29\n-1356\n-1327\n-1395\n355\nLt\n",
+    codes = [],
+  },
+  Row {
     entry = "requires-two-shared-branches-no-impl.mdk",
     label =
       "§3 W2: 24 steps whose two branches reach the same smaller goal, judged once each; the one goal with no instance is the refusal (#5827)",
@@ -7112,7 +7123,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 633
+tableRows = 634
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

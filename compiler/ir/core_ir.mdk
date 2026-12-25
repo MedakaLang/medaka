@@ -1,4 +1,5 @@
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
+import frontend.route.{instanceRoute, foldRoutes}
 import types.capability_manifest.{CapabilityManifest}
 -- Core IR — STAGE2-DESIGN §2.1.  A serializable, backend-neutral intermediate
 -- representation lowered from the elaborated (desugared + typed + dict-routed)
@@ -162,17 +163,19 @@ public export data MethodEvidence = MethodEvidence {
   meContext : List Route,
 }
 
--- Every given dictionary name [r] reads, in order: a given's own name, the givens
+-- Every given dictionary name [routes] read, in order: a given's own name, the givens
 -- a dictionary built at the site nests in its requires and supers, the given a
--- projection reads.
+-- projection reads.  A dictionary the site holds twice is read once.
 export
-givenNames : Route -> List String
-givenNames (RDict d) = [d]
-givenNames (RDictFwd d) = [d]
-givenNames (RKey _ reqs sups) = flatMap givenNames (reqs ++ sups)
-givenNames (RProj r _) = givenNames r
-givenNames RNone = []
-givenNames (RScalar _) = []
+givenNames : List Route -> List String
+givenNames routes = reverseL (foldRoutes noteGiven [] routes)
+  where
+    noteGiven names (RDict d) = d :: names
+    noteGiven names (RDictFwd d) = d :: names
+    noteGiven names (RKey _ _ _ _) = names
+    noteGiven names (RProj _ _) = names
+    noteGiven names RNone = names
+    noteGiven names (RScalar _) = names
 
 -- [r] is answered by a dictionary that is only known at run time: a given, or a
 -- projection out of one.  Accepts any projection without checking its root;
@@ -182,14 +185,14 @@ isGivenRooted : Route -> Bool
 isGivenRooted (RDict _) = True
 isGivenRooted (RDictFwd _) = True
 isGivenRooted (RProj _ _) = True
-isGivenRooted (RKey _ _ _) = False
+isGivenRooted (RKey _ _ _ _) = False
 isGivenRooted RNone = False
 isGivenRooted (RScalar _) = False
 
 -- The canonical key of the instance [r] selects statically, if it selects one.
 export
 instanceWord : Route -> Option String
-instanceWord (RKey word _ _) = Some word
+instanceWord (RKey _ word _ _) = Some word
 instanceWord _ = None
 
 -- The dictionary of the instance an occurrence selects statically: its word, the
@@ -198,8 +201,8 @@ instanceWord _ = None
 -- instance statically is its own dispatch answer.
 export
 receiverEvidence : MethodEvidence -> Route
-receiverEvidence (MethodEvidence _ _ (RKey word _ sups) prereqs _) =
-  RKey word prereqs sups
+receiverEvidence (MethodEvidence _ _ (RKey _ word _ sups) prereqs _) =
+  instanceRoute word prereqs sups
 receiverEvidence ev = ev.meDispatch
 
 -- How an application is made, from its head's defined arity k and its n

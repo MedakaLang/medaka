@@ -316,15 +316,13 @@ planNode state scope (source@(CVar name _)) =
 planNode state scope (source@(CDict name routes)) =
   node
     source
-    (map (resolveRead state scope) (name :: flatMap givenNames routes))
+    (map (resolveRead state scope) (name :: givenNames routes))
     []
     []
     []
 planNode state scope (source@(CMethod _ evidence)) =
   let names =
-    flatMap
-      givenNames
-      (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
+    givenNames (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
   node source (map (resolveRead state scope) names) [] [] []
 planNode state scope (source@(CApp head arguments _)) =
   let hd = planNode state scope head

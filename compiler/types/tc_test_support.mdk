@@ -126,7 +126,7 @@ routeTag : Route -> String
 routeTag (RScalar tag) = "scalar:\{tag}"
 routeTag RNone = "none"
 routeTag (RDict d) = "dict:\{d}"
-routeTag (RKey word _ _) = "key:\{word}"
+routeTag (RKey _ word _ _) = "key:\{word}"
 routeTag _ = "other"
 
 -- A source position and a variable pattern at it, for tests that build syntax by hand.

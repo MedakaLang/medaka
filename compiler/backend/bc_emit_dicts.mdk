@@ -1,23 +1,36 @@
 import backend.bc_emit_state.*
+import frontend.route.{
+  instanceRoute, routeMemo, RouteMemo, routeAnswer, noteRoute, sharedRoutes
+}
 import backend.bc_frames.{FrameAccess(..), FrameRead, FramedNode}
 import frontend.ast.{Route(..)}
 import ir.core_ir.{MethodEvidence, receiverEvidence}
 import map as M
 import list.{take}
 
+-- What a site's dictionaries are built from: the frame reads of its givens, the
+-- dictionaries it holds more than once, and the slot of each of those it has built.
 data Witnesses = Witnesses {
   reads : M.Map String FrameRead,
   emitRead : FrameRead -> Result EmitFault Unit,
+  shared : RouteMemo Unit,
+  slots : RouteMemo Int,
 }
 
-witnesses : (FrameRead -> Result EmitFault Unit) -> List FrameRead -> Witnesses
-witnesses read reads =
+-- The witnesses of the site that builds [routes].
+witnesses : (FrameRead -> Result EmitFault Unit) ->
+  List FrameRead ->
+  List Route ->
+  Witnesses
+witnesses read reads routes =
   Witnesses
     (fold
       (table entry => M.insert (entry : FrameRead).name entry table)
       empty
       reads)
     read
+    (sharedRoutes routes)
+    (routeMemo ())
 
 given : FunctionEmit -> Witnesses -> String -> Result EmitFault Unit
 given output inputs name = match M.get name inputs.reads
@@ -47,16 +60,36 @@ emitRoute : EmitState ->
   Witnesses ->
   Route ->
   Result EmitFault Unit
-emitRoute state output inputs route = go route
+emitRoute state output inputs route = match routeAnswer inputs.slots route
+  Some slot => Ok (instruction output 1 [slot])
+  None => do
+    buildRoute state output inputs route
+    Ok (keepShared output inputs route)
+
+-- Keep the dictionary on the stack for [route]'s later occurrences, if any.
+keepShared : FunctionEmit -> Witnesses -> Route -> Unit
+keepShared output inputs route =
+  if isSome (routeAnswer inputs.shared route) then
+    let slot = freshSlot output
+    instruction output 2 [slot]
+    instruction output 1 [slot]
+    noteRoute inputs.slots route slot
+
+buildRoute : EmitState ->
+  FunctionEmit ->
+  Witnesses ->
+  Route ->
+  Result EmitFault Unit
+buildRoute state output inputs route = go route
   where
     go RNone = Ok (instruction output 98 [])
     go (RScalar _) =
       failure output "scalar representation is not a dictionary witness"
     go (RDict name | RDictFwd name) = given output inputs name
     go (RProj parent path) = do
-      go parent
+      emitRoute state output inputs parent
       project output (receiverPath state output parent path)
-    go (RKey key requirements supers) = match M.get key !state.dictionaries
+    go (RKey _ key requirements supers) = match M.get key !state.dictionaries
       None => failure output ("dictionary template is missing: " ++ key)
       Some layout =>
         if length requirements /= layout.requirements
@@ -130,12 +163,12 @@ emitConstrained read state output node routes arguments apply = match node.reads
     let count = length routes + length arguments
     match (apply.exact, exactTarget state callee count)
       (Some call, Some reference) => do
-        emitRoutes state output (witnesses read rest) routes
+        emitRoutes state output (witnesses read rest routes) routes
         let _ = pushSlots output arguments
         Ok (call reference count)
       _ => do
         read callee
-        emitRoutes state output (witnesses read rest) routes
+        emitRoutes state output (witnesses read rest routes) routes
         let _ = pushSlots output arguments
         Ok (apply.dynamic count)
 
@@ -151,7 +184,7 @@ emitMethod : (FrameRead -> Result EmitFault Unit) ->
   Result EmitFault Unit
 emitMethod read state output node name evidence arguments apply =
   match evidence.meDispatch
-    RKey key _ _ => match M.get (key, name) !state.staticMethods
+    RKey _ key _ _ => match M.get (key, name) !state.staticMethods
       Some target =>
         emitStaticMethod read state output node target evidence arguments apply
       None =>
@@ -183,9 +216,9 @@ emitStaticMethod read state output node target evidence arguments apply =
     || target.requirements > length evidence.mePrereqs then
     failure output "static method evidence disagrees with implementation"
   else do
-    let inputs = witnesses read node.reads
     let routes =
       evidence.meContext ++ take target.requirements evidence.mePrereqs
+    let inputs = witnesses read node.reads routes
     let count = length routes + length arguments
     match apply.exact
       Some call if count == target.parameters && count > 0 => do
@@ -203,11 +236,11 @@ emitStaticMethod read state output node target evidence arguments apply =
 -- reads its slot from a dictionary built here, whose super fields no slot of a
 -- statically selected method reads: they are null.
 withOmittedSupers : EmitState -> Route -> Route
-withOmittedSupers state (RKey key requirements []) =
+withOmittedSupers state (RKey _ key requirements []) =
   match M.get key !state.dictionaries
     Some layout if layout.imported =>
-      RKey key requirements (map (_ => RNone) [0..layout.supers])
-    _ => RKey key requirements []
+      instanceRoute key requirements (map (_ => RNone) [0..layout.supers])
+    _ => instanceRoute key requirements []
 withOmittedSupers _ route = route
 
 emitDictionaryMethod : (FrameRead -> Result EmitFault Unit) ->
@@ -231,12 +264,10 @@ emitDictionaryMethod read state output node name evidence arguments apply =
         if length evidence.meContext /= layout.contexts then
           failure output "method context count disagrees with its slot"
         else do
-          let inputs = witnesses read node.reads
-          emitRoute
-            state
-            output
-            inputs
-            (withOmittedSupers state (receiverEvidence evidence))
+          let receiver = withOmittedSupers state (receiverEvidence evidence)
+          let inputs =
+            witnesses read node.reads (receiver :: evidence.meContext)
+          emitRoute state output inputs receiver
           let slot = freshSlot output
           let _ = instruction output 2 [slot]
           let _ = instruction output 1 [slot]

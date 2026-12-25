@@ -1,0 +1,151 @@
+-- Sibling test for `compiler/frontend/route.mdk` ([P-TEST-SIBLING]): equal evidence is
+-- one node, and a reader answers a node with children once.
+
+import frontend.ast.{Route(..), RouteId(..)}
+import frontend.route.{
+  anyRoute,
+  foldRoutes,
+  instanceRoute,
+  mapRoute,
+  noteRead,
+  noteWritten,
+  readBack,
+  rewriteRoute,
+  routeCount,
+  routeMemo,
+  routeOnce,
+  routesRead,
+  routesWritten,
+  routeWords,
+  sharedRoutes,
+  writtenNumber,
+}
+import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
+
+idOf : Route -> Int
+idOf (RKey (RouteId n) _ _ _) = n
+idOf _ = -1
+
+-- The evidence of `T (T (… a))`, [depth] deep over [leaf], where the instances of two
+-- interfaces each require both: 2^depth paths, two nodes a level.
+ladder : Route -> Int -> Route
+ladder leaf depth = fst (rungs leaf depth)
+
+rungs : Route -> Int -> (Route, Route)
+rungs leaf 0 = (leaf, leaf)
+rungs leaf depth =
+  let (a, b) = rungs leaf (depth - 1)
+  (instanceRoute "A|T" [a, b] [], instanceRoute "B|T" [a, b] [])
+
+test "equal evidence is one node" =
+  let base = instanceRoute "Eq|Int" [] []
+  let box = instanceRoute "Eq|Box" [base] []
+  let again = instanceRoute "Eq|Box" [instanceRoute "Eq|Int" [] []] []
+  expectAll [
+    expectEqual (idOf box) (idOf again),
+    expectEqual 0 (idOf base),
+    expectNotEqual 0 (idOf box),
+  ]
+
+test "evidence that differs in one part is another node" =
+  let int = instanceRoute "Eq|Int" [] []
+  let ids = map idOf [
+    instanceRoute "k" [int] [],
+    instanceRoute "k" [] [int],
+    instanceRoute "k2" [int] [],
+    instanceRoute "k" [int, int] [],
+    instanceRoute "k" [RDict "Eq|Int"] [],
+    instanceRoute "k" [RDictFwd "Eq|Int"] [],
+    instanceRoute "k" [RScalar "Eq|Int"] [],
+    instanceRoute "k" [RNone] [],
+    instanceRoute "k" [RProj (RDict "d") [1]] [],
+    instanceRoute "k" [RProj (RDict "d") [1, 0]] [],
+    instanceRoute "k" [RProj (RDict "d") [10]] [],
+    instanceRoute "k" [RDict "a", RDict "b"] [],
+    instanceRoute "k" [RDict "a"] [RDict "b"],
+    instanceRoute "k" [RDict "a1:b"] [],
+  ]
+  let distinct = fold (seen n => if elem n seen then seen else n :: seen) [] ids
+  expectEqual (length ids) (length distinct)
+
+-- Two nodes a level, and the leaf at each of the two routes of the lowest level.
+test "a traversal visits each node with children once" =
+  let route = ladder (RDict "d") 60
+  let visits = foldRoutes (n _ => n + 1) 0 [route]
+  expectAll [
+    expectEqual 123 visits,
+    expectEqual 119 (length (routeWords [route])),
+    expectTrue
+      (anyRoute
+        (r => match r
+          RDict _ => True
+          _ => False)
+        [route]),
+    expectFalse
+      (anyRoute
+        (r => match r
+          RNone => True
+          _ => False)
+        [route]),
+  ]
+
+test "an answer is computed once a node" =
+  let runs = Ref 0
+  let memo = routeMemo ()
+  let answer r =
+    runs := !runs + 1
+    idOf r
+  let route = instanceRoute "once" [RNone] []
+  let first = routeOnce memo answer route
+  let second = routeOnce memo answer route
+  expectAll [expectEqual first second, expectEqual 1 !runs]
+
+test "a rewrite reaches the leaves and keeps the sharing" =
+  let rename route = match route
+    RDict _ => RDict "e"
+    _ => route
+  let renamed = mapRoute rename (ladder (RDict "d") 60)
+  expectAll [
+    expectEqual (idOf (ladder (RDict "e") 60)) (idOf renamed),
+    expectEqual
+      None
+      (map idOf (rewriteRoute (const None) (ladder (RDict "d") 60))),
+    expectEqual
+      (Some 0)
+      (map idOf (rewriteRoute (const None) (instanceRoute "leaf" [] []))),
+  ]
+
+-- The top occurs once and holds the two nodes below it once each; every node below
+-- those occurs under both nodes of the level above.
+test "the shared nodes are the ones with a second occurrence" = expectAll [
+  expectEqual 116 (routeCount (sharedRoutes [ladder (RDict "d") 60])),
+  expectEqual
+    0
+    (routeCount (sharedRoutes [instanceRoute "one" [RDict "d"] []])),
+  expectEqual
+    1
+    (routeCount
+      (sharedRoutes [
+        instanceRoute "one" [RDict "d"] [],
+        instanceRoute "one" [RDict "d"] [],
+      ])),
+]
+
+test "a writer and a reader number the nodes alike" =
+  let first = instanceRoute "w1" [RDict "d"] []
+  let second = instanceRoute "w2" [first] []
+  let written = routesWritten ()
+  let read = routesRead ()
+  let before = writtenNumber written first
+  noteWritten written first
+  noteWritten written second
+  let _ = noteRead read first
+  let _ = noteRead read second
+  expectAll [
+    expectEqual None before,
+    expectEqual [Some 0, Some 1] (map (writtenNumber written) [first, second]),
+    expectEqual
+      [Some (idOf first), Some (idOf second), None]
+      (map (n => map idOf (readBack read n)) [0, 1, 2]),
+    expectEqual None (writtenNumber written (instanceRoute "leaf" [] [])),
+  ]

@@ -116,7 +116,7 @@ evidenceWords (EvEntry _ val) = match val
 
 routeWords : Route -> List String
 routeWords RNone = []
-routeWords (RKey word a b) = word :: flatMap routeWords (a ++ b)
+routeWords (RKey _ word a b) = word :: flatMap routeWords (a ++ b)
 routeWords (RDict name) = ["dict:\{name}"]
 routeWords (RDictFwd name) = ["dictfwd:\{name}"]
 routeWords (RScalar name) = ["scalar:\{name}"]
@@ -232,7 +232,7 @@ dispositionText d =
 export
 routeText : Route -> String
 routeText RNone = "none"
-routeText (RKey w ds sups) = "key(\{w};\{routesText ds};\{routesText sups})"
+routeText (RKey _ w ds sups) = "key(\{w};\{routesText ds};\{routesText sups})"
 routeText (RDict d) = "dict(\{d})"
 routeText (RDictFwd d) = "fwd(\{d})"
 routeText (RScalar s) = "scalar(\{s})"

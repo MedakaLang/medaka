@@ -1,4 +1,5 @@
 import frontend.ast.{Addr(..), Pat(..), Route(..)}
+import frontend.route.{rewriteRoute, routesWritten, writtenNumber, noteWritten}
 import ir.core_ir.{
   CBind(..),
   CClause(..),
@@ -303,7 +304,7 @@ pinSite counts pins own failed scope e = match e
     -- have taken the name of the dictionary that would.
     visible d = match omLookup d own
       Some out if not (omHasKey d scope) =>
-        if any (n => omHasKey n scope) (givenNames out) then failed := True
+        if any (n => omHasKey n scope) (givenNames [out]) then failed := True
         Some out
       _ => None
 
@@ -311,38 +312,40 @@ pinSite counts pins own failed scope e = match e
 -- when a projection of one names a dictionary its instance does not list.
 export
 substituteRoute : (String -> Option Route) -> Route -> Option Route
-substituteRoute stands route = go route
+substituteRoute stands = rewriteRoute standing
   where
-    go (RDict d) = Some (optionOr (RDict d) (stands d))
-    go (RDictFwd d) = match stands d
+    standing (RDict d) = Some (optionOr (RDict d) (stands d))
+    standing (RDictFwd d) = match stands d
       Some (RDict outer) => Some (RDictFwd outer)
       Some out => Some out
       None => Some (RDictFwd d)
-    go (RKey word reqs supers) = do
-      reqs2 <- traverse go reqs
-      supers2 <- traverse go supers
-      Some (RKey word reqs2 supers2)
-    go (RProj root path) = do
-      root2 <- go root
-      projected root2 path
-    go r = Some r
+    standing (RProj root path) = projected root path
+    standing r = Some r
 
 -- The dictionary [path] leads to from [route]: a constant instance lists its
 -- supers and then its prerequisites.
 projected : Route -> List Int -> Option Route
 projected route [] = Some route
-projected (RKey _ reqs supers) (i :: path) = do
+projected (RKey _ _ reqs supers) (i :: path) = do
   next <- get i (supers ++ reqs)
   projected next path
 projected route path = Some (RProj route path)
 
--- A constant instance that takes no prerequisites, nor do its supers, as a key.
+-- A constant instance that takes no prerequisites, nor do its supers, as a key.  A
+-- super with supers of its own that the key already spells is written as its number
+-- (`route.RoutesWritten`).
 export
 closedKey : Route -> Option String
-closedKey (RKey word [] supers) = do
-  keys <- traverse closedKey supers
-  Some (lenKey word ++ joinWith "" (map lenKey keys))
-closedKey _ = None
+closedKey route0 = go route0
+  where
+    written = routesWritten ()
+    go (route@(RKey _ word [] supers)) = match writtenNumber written route
+      Some number => Some "^\{intToString number}"
+      None => do
+        keys <- traverse go supers
+        let _ = noteWritten written route
+        Some (lenKey word ++ joinWith "" (map lenKey keys))
+    go _ = None
 
 -- ── a function read once ──────────────────────────────────────────────────
 

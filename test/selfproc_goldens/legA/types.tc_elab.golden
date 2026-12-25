@@ -117,7 +117,6 @@ rewriteBinopExpr : ModuleCtx -> PassEvidence -> Expr -> Expr
 rewriteLocalDictExpr : GraphCtx -> Expr -> Expr
 rewriteLocalDoStmt : GraphCtx -> DoStmt -> DoStmt
 rewriteLocalLetBind : GraphCtx -> LetBind -> LetBind
-routeRDictName : Route -> List String
 saturateGrants : GrantState -> Expr -> Int -> List Expr -> List Expr -> Expr
 scopeMethodPredicateSlots : List ((String, String), List MethodPredicateSlot) -> Map String Unit -> List (String, List MethodPredicateSlot)
 scopeNameFacts : List String -> (String -> (Bool, Bool)) -> Map String (Bool, Bool) -> Map String (Bool, Bool)

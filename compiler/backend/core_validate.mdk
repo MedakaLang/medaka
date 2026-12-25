@@ -1,4 +1,5 @@
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
+import frontend.route.{foldRoutes}
 import backend.impl_groups.{validateImplGroups}
 import ir.constructor_facts.{validateConstructorFacts}
 import backend.llvm_symbol_names as LN
@@ -965,17 +966,23 @@ receiverBound (Ctx _ _ _ _ _ facts _ (ProjBound _ _ cap)) iface key pats =
 -- super count of any interface for every other root.
 projectionFaults : ProjBound -> CExpr -> List String
 projectionFaults bound (CMethod _ (MethodEvidence _ _ route prereqs meths)) =
-  flatMap (routeProjectionFaults bound) (route :: prereqs ++ meths)
+  faultsBelow (routeProjectionFaults bound) (route :: prereqs ++ meths)
 projectionFaults bound (CDict _ routes) =
-  flatMap (routeProjectionFaults bound) routes
+  faultsBelow (routeProjectionFaults bound) routes
 projectionFaults _ _ = []
 
+-- What [faults] says of each route in [routes] and below them.
+faultsBelow : (Route -> List String) -> List Route -> List String
+faultsBelow faults routes =
+  let noteFaults found route =
+    fold (acc fault => fault :: acc) found (faults route)
+  reverseL (foldRoutes noteFaults [] routes)
+
+-- The faults of [route] itself.
 routeProjectionFaults : ProjBound -> Route -> List String
-routeProjectionFaults bound (RProj r path) =
-  rootProjectionFaults bound r path ++ routeProjectionFaults bound r
-routeProjectionFaults bound (RKey _ reqs sups) =
-  flatMap (routeProjectionFaults bound) (reqs ++ sups)
-routeProjectionFaults _ (RNone | RDict _ | RDictFwd _ | RScalar _) = []
+routeProjectionFaults bound (RProj r path) = rootProjectionFaults bound r path
+routeProjectionFaults _ (RKey _ _ _ _ | RNone | RDict _ | RDictFwd _ | RScalar _) =
+  []
 
 rootProjectionFaults : ProjBound -> Route -> List Int -> List String
 rootProjectionFaults (ProjBound recv limit cap) (RDict d) (i :: rest) =
@@ -1171,19 +1178,19 @@ evidenceFaults : ArityEnv ->
 evidenceFaults env _ facts scope (node@(CMethod name (MethodEvidence iface _ route prereqs meths))) =
   let routes = route :: prereqs ++ meths
   unboundFaults scope routes
-    ++ flatMap routeShapeFaults routes
+    ++ faultsBelow routeShapeFaults routes
     ++ (match route
-      RKey key _ _ => match definedArityOf env scope node
+      RKey _ key _ _ => match definedArityOf env scope node
         Some _ => []
         None => ["names instance `\{key}` that has no entry for `\{name}`"]
       _ => [])
-    ++ flatMap (builtDictFaults facts) (headParts route ++ prereqs ++ meths)
+    ++ faultsBelow (builtDictFaults facts) (headParts route ++ prereqs ++ meths)
     ++ ifaceWordFaults iface route
     ++ methodNoRouteFault iface route
 evidenceFaults _ dcounts facts scope (CDict f routes) =
   unboundFaults scope routes
-    ++ flatMap routeShapeFaults routes
-    ++ flatMap (builtDictFaults facts) routes
+    ++ faultsBelow routeShapeFaults routes
+    ++ faultsBelow (builtDictFaults facts) routes
     ++ flatMap noRouteFault routes
     ++ (if omHasKey f scope then
       []
@@ -1202,7 +1209,7 @@ evidenceFaults _ _ _ _ _ = []
 -- ride along only when its entry needs a receiver, so the head is not held to its
 -- interface's super count; what it is built from is.
 headParts : Route -> List Route
-headParts (RKey _ reqs sups) = reqs ++ sups
+headParts (RKey _ _ reqs sups) = reqs ++ sups
 headParts (RProj r _) = [r]
 headParts _ = []
 
@@ -1211,7 +1218,7 @@ headParts _ = []
 -- instance or interface the program does not declare (a built-in dictionary of a
 -- prelude-free program) stores none, as the emitters lay it out.
 builtDictFaults : EvFacts -> Route -> List String
-builtDictFaults facts (RKey key reqs sups) =
+builtDictFaults facts (RKey _ key reqs sups) =
   let n = optionOr 0 (omLookup key facts.efRequires)
   let word = ifaceWordOfKey key
   let k = optionOr 0 (omLookup word facts.efSupers)
@@ -1227,13 +1234,11 @@ builtDictFaults facts (RKey key reqs sups) =
       [
         "builds instance `\{key}` with \{intToString (listLen sups)} super dictionaries, `\{word}` has \{intToString k}",
       ])
-    ++ flatMap (builtDictFaults facts) (reqs ++ sups)
-builtDictFaults facts (RProj r _) = builtDictFaults facts r
-builtDictFaults _ (RNone | RDict _ | RDictFwd _ | RScalar _) = []
+builtDictFaults _ (RProj _ _ | RNone | RDict _ | RDictFwd _ | RScalar _) = []
 
 -- An occurrence answered by a dictionary names the interface whose method it is.
 ifaceWordFaults : String -> Route -> List String
-ifaceWordFaults "" (RKey _ _ _) = ["dispatches with no interface word"]
+ifaceWordFaults "" (RKey _ _ _ _) = ["dispatches with no interface word"]
 ifaceWordFaults "" (RDict _) = ["dispatches with no interface word"]
 ifaceWordFaults "" (RDictFwd _) = ["dispatches with no interface word"]
 ifaceWordFaults "" (RProj _ _) = ["dispatches with no interface word"]
@@ -1261,18 +1266,17 @@ unboundFaults scope routes =
         []
       else
         ["reads dictionary `\{d}`, which is not bound here"])
-    (flatMap givenNames routes)
+    (givenNames routes)
 
+-- The faults of [route] itself.
 routeShapeFaults : Route -> List String
 routeShapeFaults (RScalar tag) = ["carries scalar route `\{tag}`"]
 routeShapeFaults (RProj r _) =
-  (if givenRooted r then
-      []
-    else
-      ["projects from a route that is not a given dictionary"])
-    ++ routeShapeFaults r
-routeShapeFaults (RKey _ reqs sups) = flatMap routeShapeFaults (reqs ++ sups)
-routeShapeFaults (RNone | RDict _ | RDictFwd _) = []
+  if givenRooted r then
+    []
+  else
+    ["projects from a route that is not a given dictionary"]
+routeShapeFaults (RKey _ _ _ _ | RNone | RDict _ | RDictFwd _) = []
 
 -- Stricter than core_ir.isGivenRooted, which accepts any projection: a projection
 -- is rooted only when the route it projects from is.

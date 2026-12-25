@@ -14,7 +14,9 @@
 -- type with several is its position in the declaration, counted from 0; a type
 -- with one constructor is just its fields.  A list is its length and then its
 -- elements, an `Option` is `0` or `1 <value>`, a `Bool` is `0` or `1`, and a
--- `Float` is the two 32-bit halves of its IEEE 754 bits.
+-- `Float` is the two 32-bit halves of its IEEE 754 bits.  A `Route` is a graph
+-- (`frontend/route.mdk`): an `RKey` with parts that the stream has already spelled is
+-- the constructor number after the last and that node's number.
 --
 -- Every writer match is exhaustive with no wildcard arm and binds every field
 -- by position, so a new field stops this module compiling and a new constructor
@@ -22,6 +24,10 @@
 -- later read is refused too; `decodeBodies` answers `Err` and discards the
 -- placeholder values.
 
+import frontend.route.{
+  instanceRoute, RoutesWritten, routesWritten, writtenNumber, noteWritten,
+  RoutesRead, routesRead, readBack, noteRead
+}
 import byte_builder as BB
 import bytes.{encodeUtf8, decodeUtf8Lossy}
 import hash_map.{HashMap, new, get, insertInPlace}
@@ -92,7 +98,7 @@ readBodies r =
 export
 encodeStream : String -> (Writer -> Unit) -> String
 encodeStream tag body =
-  let w = Writer (BB.new ()) (new ()) (Ref []) (Ref 0)
+  let w = Writer (BB.new ()) (new ()) (Ref []) (Ref 0) (routesWritten ())
   body w
   wInt w 0
   withTable tag w
@@ -103,19 +109,28 @@ decodeStream : String -> (Reader -> a) -> String -> Result String a
 decodeStream tag body text =
   let bytes = byteBlockFromString text
   let len = byteBlockLength bytes
-  let r = Reader bytes text len (Ref 0) (Ref 0) (Ref "") (Ref (arrayMake 0 ""))
+  let r =
+    Reader
+      bytes
+      text
+      len
+      (Ref 0)
+      (Ref 0)
+      (Ref "")
+      (Ref (arrayMake 0 ""))
+      (routesRead ())
   readHeader tag r
   let value = body r
   readEnd r
   match r
-    Reader _ _ _ _ _ err _ => if !err == "" then Ok value else Err !err
+    Reader _ _ _ _ _ err _ _ => if !err == "" then Ok value else Err !err
 
 -- ── the writer ──────────────────────────────────────────────────────────────
 
 -- The body bytes, the string table's index, its strings (last first) and its
--- size.
+-- size, and the routes written so far.
 export data Writer =
-  Writer BB.Builder (HashMap String Int) (Ref (List String)) (Ref Int)
+  Writer BB.Builder (HashMap String Int) (Ref (List String)) (Ref Int) RoutesWritten
 
 emitByte : BB.Builder -> Int -> Unit
 emitByte b c = BB.emitU8 (U8.truncate c) b
@@ -144,7 +159,7 @@ emitToken b n =
   emitDecimal b n
 
 withTable : String -> Writer -> String
-withTable tag (Writer body _ strings count) =
+withTable tag (Writer body _ strings count _) =
   let head = BB.new ()
   emitText head tag
   emitToken head !count
@@ -164,14 +179,14 @@ emitEntries b (s :: rest) =
 
 export
 wInt : Writer -> Int -> Unit
-wInt (Writer body _ _ _) n = emitToken body n
+wInt (Writer body _ _ _ _) n = emitToken body n
 
 export
 wStr : Writer -> String -> Unit
 wStr w s = wInt w (intern w s)
 
 intern : Writer -> String -> Int
-intern (Writer _ index strings count) s = match get s index
+intern (Writer _ index strings count _) s = match get s index
   Some i => i
   None =>
     let i = !count
@@ -283,11 +298,17 @@ wOrigin w (OriginModule mid) =
 export
 wRoute : Writer -> Route -> Unit
 wRoute w RNone = wInt w 0
-wRoute w (RKey key reqs sups) =
-  wInt w 1
-  wStr w key
-  wList wRoute w reqs
-  wList wRoute w sups
+wRoute (w@(Writer _ _ _ _ routes)) (route@(RKey _ key reqs sups)) =
+  match writtenNumber routes route
+    Some number =>
+      wInt w 6
+      wInt w number
+    None =>
+      wInt w 1
+      wStr w key
+      wList wRoute w reqs
+      wList wRoute w sups
+      noteWritten routes route
 wRoute w (RDict name) =
   wInt w 2
   wStr w name
@@ -729,11 +750,11 @@ wImplSym w (ImplSym tag iface key) =
 -- token's separator, the number of tokens read, the first refusal (`""` when
 -- there is none) and the string table.
 export data Reader =
-  Reader ByteBlock String Int (Ref Int) (Ref Int) (Ref String) (Ref (Array String))
+  Reader ByteBlock String Int (Ref Int) (Ref Int) (Ref String) (Ref (Array String)) RoutesRead
 
 export
 refuse : Reader -> String -> a -> a
-refuse (Reader _ _ len pos tokens err _) what placeholder =
+refuse (Reader _ _ len pos tokens err _ _) what placeholder =
   if !err == "" then
     err := "\{what} at token \{!tokens} (byte \{!pos})"
     pos := len
@@ -741,7 +762,7 @@ refuse (Reader _ _ len pos tokens err _) what placeholder =
 
 -- The byte at [p], or -1 past the end.
 byteAt : Reader -> Int -> Int
-byteAt (Reader bytes _ len _ _ _ _) p =
+byteAt (Reader bytes _ len _ _ _ _ _) p =
   if p < len then byteBlockGetUnsafe p bytes else -1
 
 isTokenEnd : Int -> Bool
@@ -752,7 +773,7 @@ isDigit c = c >= 48 && c <= 57
 
 export
 rInt : Reader -> Int
-rInt (r@(Reader _ _ _ pos _ _ _)) =
+rInt (r@(Reader _ _ _ pos _ _ _ _)) =
   let start = !pos
   if byteAt r start /= 32 then
     refuse r "truncated text or a missing separator" 0
@@ -768,7 +789,7 @@ rInt (r@(Reader _ _ _ pos _ _ _)) =
 -- Bound: a where-local go would close over the reader on the decode hot path.
 -- lint-disable-next-line rule-threaded-invariant
 rDigits : Reader -> Int -> Int -> Bool -> Int
-rDigits (r@(Reader _ _ _ pos tokens _ _)) p acc neg =
+rDigits (r@(Reader _ _ _ pos tokens _ _ _)) p acc neg =
   let c = byteAt r p
   if isDigit c then
     let d = c - 48
@@ -786,7 +807,7 @@ rDigits (r@(Reader _ _ _ pos tokens _ _)) p acc neg =
 
 -- The version, then the string table.
 readHeader : String -> Reader -> Unit
-readHeader tag (r@(Reader _ _ _ pos tokens _ strings)) =
+readHeader tag (r@(Reader _ _ _ pos tokens _ strings _)) =
   let magic = byteBlockFromString tag
   let after = byteBlockLength magic
   if not (matchesAt r magic 0) || not (isTokenEnd (byteAt r after)) then
@@ -807,7 +828,7 @@ matchesAt r magic start = go start
 -- A count of following items.  Each takes at least two bytes, which bounds the
 -- work a corrupt count can ask for.
 rLength : Reader -> Int
-rLength (r@(Reader _ _ len pos _ _ _)) =
+rLength (r@(Reader _ _ len pos _ _ _ _)) =
   let n = rInt r
   if n < 0 || n > (len - !pos) / 2 then refuse r "impossible length" 0 else n
 
@@ -820,7 +841,7 @@ rStrings r n acc =
     rStrings r (n - 1) (s :: acc)
 
 rTableEntry : Reader -> String
-rTableEntry (r@(Reader _ text len pos _ _ _)) =
+rTableEntry (r@(Reader _ text len pos _ _ _ _)) =
   let n = rInt r
   let colon = !pos
   if byteAt r colon /= 58 then
@@ -836,7 +857,7 @@ rTableEntry (r@(Reader _ text len pos _ _ _)) =
       stringSliceBytes start (start + n) text
 
 readEnd : Reader -> Unit
-readEnd (r@(Reader _ _ len pos _ _ _)) =
+readEnd (r@(Reader _ _ len pos _ _ _ _)) =
   if rInt r /= 0 then
     refuse r "missing end marker" ()
   else if !pos /= len then
@@ -844,7 +865,7 @@ readEnd (r@(Reader _ _ len pos _ _ _)) =
 
 export
 rStr : Reader -> String
-rStr (r@(Reader _ _ _ _ _ _ strings)) =
+rStr (r@(Reader _ _ _ _ _ _ strings _)) =
   let i = rInt r
   let table = !strings
   if i < 0 || i >= arrayLength table then
@@ -886,7 +907,7 @@ rList f r =
   rItems f r n []
 
 rItems : (Reader -> a) -> Reader -> Int -> List a -> List a
-rItems f (r@(Reader _ _ _ _ _ err _)) count items = go count items
+rItems f (r@(Reader _ _ _ _ _ err _ _)) count items = go count items
   where
     go n acc =
       if n <= 0 || !err /= "" then
@@ -966,7 +987,7 @@ rRoute r = match rInt r
     let key = rStr r
     let reqs = rList rRoute r
     let sups = rList rRoute r
-    RKey key reqs sups
+    noteRead (rRoutes r) (instanceRoute key reqs sups)
   2 => RDict (rStr r)
   3 => RDictFwd (rStr r)
   4 => RScalar (rStr r)
@@ -974,7 +995,13 @@ rRoute r = match rInt r
     let inner = rRoute r
     let path = rList rInt r
     RProj inner path
+  6 => match readBack (rRoutes r) (rInt r)
+    Some route => route
+    None => refuse r "bad Route number" RNone
   _ => refuse r "bad Route tag" RNone
+
+rRoutes : Reader -> RoutesRead
+rRoutes (Reader _ _ _ _ _ _ _ routes) = routes
 
 rPat : Reader -> Pat
 rPat r = match rInt r

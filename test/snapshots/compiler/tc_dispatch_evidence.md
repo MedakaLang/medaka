@@ -1,5 +1,5 @@
 # META
-source_lines=746
+source_lines=748
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatch`): it
@@ -13,6 +13,7 @@ stages=DESUGAR,MARK
 -- Closure rule: no module of the typechecker imports this one; a drive reaches it only
 -- through the sink its caller built.
 
+import frontend.route.{instanceRoute}
 import frontend.ast.{
   EvId(..), ImplSource(..), Loc, Require(..), Route(..), Ty, TyConOrigin(..),
   preludeQualified
@@ -390,7 +391,8 @@ methodUse mctx o goal =
     suPlace = placeOfName cell.ecName.value cell.ecLoc.value,
     suGoal = goal,
     suRoute = match cell.ecTag.value
-      RKey word reqs sups => RKey word (reqs ++ cell.ecImpl.value) sups
+      RKey _ word reqs sups =>
+        instanceRoute word (reqs ++ cell.ecImpl.value) sups
       route => route,
     suBuiltin = None,
     suMethod = Some cell.ecName.value,
@@ -522,7 +524,7 @@ routeEvidence rd goal RNone = NoEvidence (missingReason rd goal)
 routeEvidence _ _ (RScalar head) = BuiltIn head
 routeEvidence rd _ (route@(RDict _ | RDictFwd _ | RProj _ _)) =
   givenEvidence rd route
-routeEvidence rd goal (RKey word reqs sups) = match (
+routeEvidence rd goal (RKey _ word reqs sups) = match (
   omLookup word rd.rdRecorder.rcRows,
   ambiguity rd goal,
 )
@@ -591,7 +593,7 @@ givenPath (RDict name | RDictFwd name) = Some (name, [])
 givenPath (RProj base path) = do
   (name, inner) <- givenPath base
   Some (name, inner ++ path)
-givenPath (RKey _ _ _ | RScalar _ | RNone) = None
+givenPath (RKey _ _ _ _ | RScalar _ | RNone) = None
 
 -- The given the parameter [name] holds at the site: the one of the innermost scope that
 -- encloses it.
@@ -750,6 +752,7 @@ implHeadAt rc scope iface =
   }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "ImplSource" true) (mem "Loc" false) (mem "Require" true) (mem "Route" true) (mem "Ty" false) (mem "TyConOrigin" true) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "unique" false) (mem "uniqueBy" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "IntMap"))
@@ -822,7 +825,7 @@ implHeadAt rc scope iface =
 (DFunDef false "isBinopGoal" ((PCon "GKBinopSite")) (EVar "True"))
 (DFunDef false "isBinopGoal" (PWild) (EVar "False"))
 (DTypeSig false "methodUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Obligation") (TyFun (TyApp (TyCon "Option") (TyCon "PosedGoal")) (TyCon "SolvedUse")))))
-(DFunDef false "methodUse" ((PVar "mctx") (PVar "o") (PVar "goal")) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EVar "methodCellOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "o") "oNode"))) (DoExpr (ERecordCreate "SolvedUse" ((fa "suUse" (EApp (EVar "MethodUse") (EApp (EVar "writtenName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")))) (fa "suPlace" (EApp (EApp (EVar "placeOfName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")) (EFieldAccess (EFieldAccess (EVar "cell") "ecLoc") "value"))) (fa "suGoal" (EVar "goal")) (fa "suRoute" (EMatch (EFieldAccess (EFieldAccess (EVar "cell") "ecTag") "value") (arm (PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EBinOp "++" (EVar "reqs") (EFieldAccess (EFieldAccess (EVar "cell") "ecImpl") "value"))) (EVar "sups"))) (arm (PVar "route") () (EVar "route")))) (fa "suBuiltin" (EVar "None")) (fa "suMethod" (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value"))))))))
+(DFunDef false "methodUse" ((PVar "mctx") (PVar "o") (PVar "goal")) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EVar "methodCellOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "o") "oNode"))) (DoExpr (ERecordCreate "SolvedUse" ((fa "suUse" (EApp (EVar "MethodUse") (EApp (EVar "writtenName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")))) (fa "suPlace" (EApp (EApp (EVar "placeOfName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")) (EFieldAccess (EFieldAccess (EVar "cell") "ecLoc") "value"))) (fa "suGoal" (EVar "goal")) (fa "suRoute" (EMatch (EFieldAccess (EFieldAccess (EVar "cell") "ecTag") "value") (arm (PCon "RKey" PWild (PVar "word") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "instanceRoute") (EVar "word")) (EBinOp "++" (EVar "reqs") (EFieldAccess (EFieldAccess (EVar "cell") "ecImpl") "value"))) (EVar "sups"))) (arm (PVar "route") () (EVar "route")))) (fa "suBuiltin" (EVar "None")) (fa "suMethod" (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value"))))))))
 (DTypeSig false "writtenName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "writtenName" ((PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripPrefix") (EApp (EVar "preludeQualified") (ELit (LString "")))) (EVar "name"))))
 (DTypeSig false "placeOfName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "SitePlace"))))
@@ -856,7 +859,7 @@ implHeadAt rc scope iface =
 (DFunDef false "routeEvidence" ((PVar "rd") (PVar "goal") (PCon "RNone")) (EApp (EVar "NoEvidence") (EApp (EApp (EVar "missingReason") (EVar "rd")) (EVar "goal"))))
 (DFunDef false "routeEvidence" (PWild PWild (PCon "RScalar" (PVar "head"))) (EApp (EVar "BuiltIn") (EVar "head")))
 (DFunDef false "routeEvidence" ((PVar "rd") PWild (PAs "route" (POr (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RProj" PWild PWild)))) (EApp (EApp (EVar "givenEvidence") (EVar "rd")) (EVar "route")))
-(DFunDef false "routeEvidence" ((PVar "rd") (PVar "goal") (PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcRows")) (EApp (EApp (EVar "ambiguity") (EVar "rd")) (EVar "goal"))) (arm (PTuple PWild (PCon "Some" (PVar "candidates"))) () (EApp (EVar "NoEvidence") (EApp (EVar "AmbiguousInstances") (EVar "candidates")))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "NoEvidence") (EVar "Unexplained"))) (arm (PTuple (PCon "Some" (PVar "row")) (PCon "None")) () (EApp (EVar "FromInstance") (EApp (EApp (EApp (EApp (EApp (EVar "instanceFacts") (EVar "rd")) (EVar "goal")) (EVar "row")) (EVar "reqs")) (EVar "sups"))))))
+(DFunDef false "routeEvidence" ((PVar "rd") (PVar "goal") (PCon "RKey" PWild (PVar "word") (PVar "reqs") (PVar "sups"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcRows")) (EApp (EApp (EVar "ambiguity") (EVar "rd")) (EVar "goal"))) (arm (PTuple PWild (PCon "Some" (PVar "candidates"))) () (EApp (EVar "NoEvidence") (EApp (EVar "AmbiguousInstances") (EVar "candidates")))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "NoEvidence") (EVar "Unexplained"))) (arm (PTuple (PCon "Some" (PVar "row")) (PCon "None")) () (EApp (EVar "FromInstance") (EApp (EApp (EApp (EApp (EApp (EVar "instanceFacts") (EVar "rd")) (EVar "goal")) (EVar "row")) (EVar "reqs")) (EVar "sups"))))))
 (DTypeSig false "missingReason" (TyFun (TyCon "Reader") (TyFun (TyCon "PosedGoal") (TyCon "NoEvidenceReason"))))
 (DFunDef false "missingReason" ((PVar "rd") (PVar "goal")) (EMatch (EApp (EApp (EVar "ambiguity") (EVar "rd")) (EVar "goal")) (arm (PCon "Some" (PVar "candidates")) () (EApp (EVar "AmbiguousInstances") (EVar "candidates"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "map") (ELam ((PVar "note")) (EFieldAccess (EVar "note") "snCandidates"))) (EApp (EApp (EVar "selectionFor") (EFieldAccess (EVar "rd") "rdRecorder")) (EVar "goal"))) (arm (PCon "Some" (PList)) () (EVar "NoInstance")) (arm (POr (PCon "Some" PWild) (PCon "None")) () (EVar "NoRoute"))))))
 (DTypeSig false "ambiguity" (TyFun (TyCon "Reader") (TyFun (TyCon "PosedGoal") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ImplFacts"))))))
@@ -870,7 +873,7 @@ implHeadAt rc scope iface =
 (DTypeSig false "givenPath" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "givenPath" ((POr (PCon "RDict" (PVar "name")) (PCon "RDictFwd" (PVar "name")))) (EApp (EVar "Some") (ETuple (EVar "name") (EListLit))))
 (DFunDef false "givenPath" ((PCon "RProj" (PVar "base") (PVar "path"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "givenPath") (EVar "base"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "name") (PVar "inner")) () (EApp (EVar "Some") (ETuple (EVar "name") (EBinOp "++" (EVar "inner") (EVar "path")))))))))
-(DFunDef false "givenPath" ((POr (PCon "RKey" PWild PWild PWild) (PCon "RScalar" PWild) (PCon "RNone"))) (EVar "None"))
+(DFunDef false "givenPath" ((POr (PCon "RKey" PWild PWild PWild PWild) (PCon "RScalar" PWild) (PCon "RNone"))) (EVar "None"))
 (DTypeSig false "givenAt" (TyFun (TyCon "Reader") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GivenEntry")))))
 (DFunDef false "givenAt" ((PVar "rd") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcGivens"))) (ELam ((PVar "entries")) (ELet false (PVar "store") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcModule") "mcGraph")) (ELit LUnit)) (EApp (EApp (EVar "findMap") (ELam ((PVar "scope")) (EApp (EApp (EVar "find") (ELam ((PVar "entry")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EListLit (EVar "scope"))) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "entry") "geBinder"))))) (EVar "entries")))) (EApp (EApp (EVar "Scopes.visibleChain") (EVar "store")) (EFieldAccess (EVar "rd") "rdScope")))))))
 (DTypeSig false "givenGoal" (TyFun (TyCon "PredicateSlot") (TyCon "PosedGoal")))
@@ -910,6 +913,7 @@ implHeadAt rc scope iface =
 (DFunDef false "implHeadAt" ((PVar "rc") (PVar "scope") (PVar "iface")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "IntMap.get") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (EFieldAccess (EVar "rc") "rcDeclarations"))) (ELam ((PVar "note")) (EFieldAccess (EVar "note") "dnImpl")))) (DoLet false false (PTuple (PVar "text") (PVar "source")) (EMatch (EVar "written") (arm (PCon "Some" (PTuple (PVar "heads") (PVar "source"))) () (ETuple (EApp (EApp (EVar "headOf") (EVar "iface")) (EVar "heads")) (EVar "source"))) (arm (PCon "None") () (ETuple (EFieldAccess (EVar "iface") "irName") (EApp (EVar "WrittenImpl") (EVar "None")))))) (DoExpr (ERecordCreate "ImplHead" ((fa "headInterface" (EApp (EVar "interfaceId") (EVar "iface"))) (fa "headText" (EVar "text")) (fa "headSource" (EVar "source")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "ImplSource" true) (mem "Loc" false) (mem "Require" true) (mem "Route" true) (mem "Ty" false) (mem "TyConOrigin" true) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "unique" false) (mem "uniqueBy" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "IntMap"))
@@ -982,7 +986,7 @@ implHeadAt rc scope iface =
 (DFunDef false "isBinopGoal" ((PCon "GKBinopSite")) (EVar "True"))
 (DFunDef false "isBinopGoal" (PWild) (EVar "False"))
 (DTypeSig false "methodUse" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Obligation") (TyFun (TyApp (TyCon "Option") (TyCon "PosedGoal")) (TyCon "SolvedUse")))))
-(DFunDef false "methodUse" ((PVar "mctx") (PVar "o") (PVar "goal")) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EVar "methodCellOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "o") "oNode"))) (DoExpr (ERecordCreate "SolvedUse" ((fa "suUse" (EApp (EVar "MethodUse") (EApp (EVar "writtenName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")))) (fa "suPlace" (EApp (EApp (EVar "placeOfName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")) (EFieldAccess (EFieldAccess (EVar "cell") "ecLoc") "value"))) (fa "suGoal" (EVar "goal")) (fa "suRoute" (EMatch (EFieldAccess (EFieldAccess (EVar "cell") "ecTag") "value") (arm (PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EBinOp "++" (EVar "reqs") (EFieldAccess (EFieldAccess (EVar "cell") "ecImpl") "value"))) (EVar "sups"))) (arm (PVar "route") () (EVar "route")))) (fa "suBuiltin" (EVar "None")) (fa "suMethod" (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value"))))))))
+(DFunDef false "methodUse" ((PVar "mctx") (PVar "o") (PVar "goal")) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EVar "methodCellOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EVar "o") "oNode"))) (DoExpr (ERecordCreate "SolvedUse" ((fa "suUse" (EApp (EVar "MethodUse") (EApp (EVar "writtenName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")))) (fa "suPlace" (EApp (EApp (EVar "placeOfName") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value")) (EFieldAccess (EFieldAccess (EVar "cell") "ecLoc") "value"))) (fa "suGoal" (EVar "goal")) (fa "suRoute" (EMatch (EFieldAccess (EFieldAccess (EVar "cell") "ecTag") "value") (arm (PCon "RKey" PWild (PVar "word") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "instanceRoute") (EVar "word")) (EBinOp "++" (EVar "reqs") (EFieldAccess (EFieldAccess (EVar "cell") "ecImpl") "value"))) (EVar "sups"))) (arm (PVar "route") () (EVar "route")))) (fa "suBuiltin" (EVar "None")) (fa "suMethod" (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "cell") "ecName") "value"))))))))
 (DTypeSig false "writtenName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "writtenName" ((PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "stripPrefix") (EApp (EVar "preludeQualified") (ELit (LString "")))) (EVar "name"))))
 (DTypeSig false "placeOfName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "SitePlace"))))
@@ -1016,7 +1020,7 @@ implHeadAt rc scope iface =
 (DFunDef false "routeEvidence" ((PVar "rd") (PVar "goal") (PCon "RNone")) (EApp (EVar "NoEvidence") (EApp (EApp (EVar "missingReason") (EVar "rd")) (EVar "goal"))))
 (DFunDef false "routeEvidence" (PWild PWild (PCon "RScalar" (PVar "head"))) (EApp (EVar "BuiltIn") (EVar "head")))
 (DFunDef false "routeEvidence" ((PVar "rd") PWild (PAs "route" (POr (PCon "RDict" PWild) (PCon "RDictFwd" PWild) (PCon "RProj" PWild PWild)))) (EApp (EApp (EVar "givenEvidence") (EVar "rd")) (EVar "route")))
-(DFunDef false "routeEvidence" ((PVar "rd") (PVar "goal") (PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcRows")) (EApp (EApp (EVar "ambiguity") (EVar "rd")) (EVar "goal"))) (arm (PTuple PWild (PCon "Some" (PVar "candidates"))) () (EApp (EVar "NoEvidence") (EApp (EVar "AmbiguousInstances") (EVar "candidates")))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "NoEvidence") (EVar "Unexplained"))) (arm (PTuple (PCon "Some" (PVar "row")) (PCon "None")) () (EApp (EVar "FromInstance") (EApp (EApp (EApp (EApp (EApp (EVar "instanceFacts") (EVar "rd")) (EVar "goal")) (EVar "row")) (EVar "reqs")) (EVar "sups"))))))
+(DFunDef false "routeEvidence" ((PVar "rd") (PVar "goal") (PCon "RKey" PWild (PVar "word") (PVar "reqs") (PVar "sups"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcRows")) (EApp (EApp (EVar "ambiguity") (EVar "rd")) (EVar "goal"))) (arm (PTuple PWild (PCon "Some" (PVar "candidates"))) () (EApp (EVar "NoEvidence") (EApp (EVar "AmbiguousInstances") (EVar "candidates")))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "NoEvidence") (EVar "Unexplained"))) (arm (PTuple (PCon "Some" (PVar "row")) (PCon "None")) () (EApp (EVar "FromInstance") (EApp (EApp (EApp (EApp (EApp (EVar "instanceFacts") (EVar "rd")) (EVar "goal")) (EVar "row")) (EVar "reqs")) (EVar "sups"))))))
 (DTypeSig false "missingReason" (TyFun (TyCon "Reader") (TyFun (TyCon "PosedGoal") (TyCon "NoEvidenceReason"))))
 (DFunDef false "missingReason" ((PVar "rd") (PVar "goal")) (EMatch (EApp (EApp (EVar "ambiguity") (EVar "rd")) (EVar "goal")) (arm (PCon "Some" (PVar "candidates")) () (EApp (EVar "AmbiguousInstances") (EVar "candidates"))) (arm (PCon "None") () (EMatch (EApp (EApp (EMethodRef "map") (ELam ((PVar "note")) (EFieldAccess (EVar "note") "snCandidates"))) (EApp (EApp (EVar "selectionFor") (EFieldAccess (EVar "rd") "rdRecorder")) (EVar "goal"))) (arm (PCon "Some" (PList)) () (EVar "NoInstance")) (arm (POr (PCon "Some" PWild) (PCon "None")) () (EVar "NoRoute"))))))
 (DTypeSig false "ambiguity" (TyFun (TyCon "Reader") (TyFun (TyCon "PosedGoal") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ImplFacts"))))))
@@ -1030,7 +1034,7 @@ implHeadAt rc scope iface =
 (DTypeSig false "givenPath" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "givenPath" ((POr (PCon "RDict" (PVar "name")) (PCon "RDictFwd" (PVar "name")))) (EApp (EVar "Some") (ETuple (EVar "name") (EListLit))))
 (DFunDef false "givenPath" ((PCon "RProj" (PVar "base") (PVar "path"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "givenPath") (EVar "base"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "name") (PVar "inner")) () (EApp (EVar "Some") (ETuple (EVar "name") (EBinOp "++" (EVar "inner") (EVar "path")))))))))
-(DFunDef false "givenPath" ((POr (PCon "RKey" PWild PWild PWild) (PCon "RScalar" PWild) (PCon "RNone"))) (EVar "None"))
+(DFunDef false "givenPath" ((POr (PCon "RKey" PWild PWild PWild PWild) (PCon "RScalar" PWild) (PCon "RNone"))) (EVar "None"))
 (DTypeSig false "givenAt" (TyFun (TyCon "Reader") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "GivenEntry")))))
 (DFunDef false "givenAt" ((PVar "rd") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcGivens"))) (ELam ((PVar "entries")) (ELet false (PVar "store") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "rd") "rdRecorder") "rcModule") "mcGraph")) (ELit LUnit)) (EApp (EApp (EVar "findMap") (ELam ((PVar "scope")) (EApp (EApp (EDictApp "find") (ELam ((PVar "entry")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EListLit (EVar "scope"))) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "entry") "geBinder"))))) (EVar "entries")))) (EApp (EApp (EVar "Scopes.visibleChain") (EVar "store")) (EFieldAccess (EVar "rd") "rdScope")))))))
 (DTypeSig false "givenGoal" (TyFun (TyCon "PredicateSlot") (TyCon "PosedGoal")))

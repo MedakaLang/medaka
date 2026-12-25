@@ -1,14 +1,16 @@
 # META
-source_lines=533
+source_lines=530
 stages=DESUGAR,MARK
 # SOURCE
 import list.{elemIndex, get}
+import frontend.route.{anyRoute}
 import frontend.ast.{Addr(..), Lit(..), Pat(..), Route(..), Loc(..)}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
 }
 import support.util.{lenKey}
 import ir.core_ir.{
+  isGivenRooted,
   CBind(..),
   CClause(..),
   CExpr(..),
@@ -188,7 +190,7 @@ unfoldSite _ _ e = e
 siteTarget : OrdMap Unit -> CExpr -> Option UnfoldTarget
 siteTarget scope (CVar name _) =
   if omHasKey name scope then None else Some (TopLevel name)
-siteTarget _ (CMethod method (MethodEvidence _ _ (RKey word [] _) [] [])) =
+siteTarget _ (CMethod method (MethodEvidence _ _ (RKey _ word [] _) [] [])) =
   Some (ImplEntry method word)
 siteTarget _ _ = None
 
@@ -437,21 +439,16 @@ afterParameters _ _ = None
 plainHead : CExpr -> Option UnfoldHead
 plainHead (CVar name addr) = Some (HeadVar name addr)
 plainHead (CMethod name ev) =
-  if all staticRoute (ev.meDispatch :: ev.mePrereqs ++ ev.meContext) then
+  if staticRoutes (ev.meDispatch :: ev.mePrereqs ++ ev.meContext) then
     Some (HeadMethod name ev)
   else
     None
 plainHead (CDict name routes) =
-  if all staticRoute routes then Some (HeadDict name routes) else None
+  if staticRoutes routes then Some (HeadDict name routes) else None
 plainHead _ = None
 
-staticRoute : Route -> Bool
-staticRoute (RKey _ reqs sups) = all staticRoute (reqs ++ sups)
-staticRoute (RScalar _) = True
-staticRoute RNone = True
-staticRoute (RDict _) = False
-staticRoute (RDictFwd _) = False
-staticRoute (RProj _ _) = False
+staticRoutes : List Route -> Bool
+staticRoutes routes = not (anyRoute isGivenRooted routes)
 
 -- The name a head reads from its scope.
 headName : UnfoldHead -> String
@@ -538,10 +535,11 @@ keepHead _ key head u acc =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "get" false))))
+(DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "Route" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "instanceWord" false) (mem "intNumKey" false) (mem "leadingDictParams" false) (mem "originOf" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "isGivenRooted" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "instanceWord" false) (mem "intNumKey" false) (mem "leadingDictParams" false) (mem "originOf" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "implName" false) (mem "renameProgramBinders" false) (mem "rewriteProgramScoped" false))))
@@ -583,7 +581,7 @@ keepHead _ key head u acc =
 (DFunDef false "unfoldSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "siteTarget" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "UnfoldTarget")))))
 (DFunDef false "siteTarget" ((PVar "scope") (PCon "CVar" (PVar "name") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TopLevel") (EVar "name")))))
-(DFunDef false "siteTarget" (PWild (PCon "CMethod" (PVar "method") (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") (PList) PWild) (PList) (PList)))) (EApp (EVar "Some") (EApp (EApp (EVar "ImplEntry") (EVar "method")) (EVar "word"))))
+(DFunDef false "siteTarget" (PWild (PCon "CMethod" (PVar "method") (PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild (PVar "word") (PList) PWild) (PList) (PList)))) (EApp (EVar "Some") (EApp (EApp (EVar "ImplEntry") (EVar "method")) (EVar "word"))))
 (DFunDef false "siteTarget" (PWild PWild) (EVar "None"))
 (DTypeSig false "unfoldAt" (TyFun (TyCon "Unfolding") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CallSite") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
 (DFunDef false "unfoldAt" ((PCon "Identity") (PList (PVar "arg")) PWild) (EApp (EVar "Some") (EVar "arg")))
@@ -663,16 +661,11 @@ keepHead _ key head u acc =
 (DFunDef false "afterParameters" (PWild PWild) (EVar "None"))
 (DTypeSig false "plainHead" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "UnfoldHead"))))
 (DFunDef false "plainHead" ((PCon "CVar" (PVar "name") (PVar "addr"))) (EApp (EVar "Some") (EApp (EApp (EVar "HeadVar") (EVar "name")) (EVar "addr"))))
-(DFunDef false "plainHead" ((PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EApp (EApp (EVar "all") (EVar "staticRoute")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))) (EApp (EVar "Some") (EApp (EApp (EVar "HeadMethod") (EVar "name")) (EVar "ev"))) (EVar "None")))
-(DFunDef false "plainHead" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EIf (EApp (EApp (EVar "all") (EVar "staticRoute")) (EVar "routes")) (EApp (EVar "Some") (EApp (EApp (EVar "HeadDict") (EVar "name")) (EVar "routes"))) (EVar "None")))
+(DFunDef false "plainHead" ((PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EApp (EVar "staticRoutes") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))) (EApp (EVar "Some") (EApp (EApp (EVar "HeadMethod") (EVar "name")) (EVar "ev"))) (EVar "None")))
+(DFunDef false "plainHead" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EIf (EApp (EVar "staticRoutes") (EVar "routes")) (EApp (EVar "Some") (EApp (EApp (EVar "HeadDict") (EVar "name")) (EVar "routes"))) (EVar "None")))
 (DFunDef false "plainHead" (PWild) (EVar "None"))
-(DTypeSig false "staticRoute" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "staticRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EVar "all") (EVar "staticRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "staticRoute" ((PCon "RScalar" PWild)) (EVar "True"))
-(DFunDef false "staticRoute" ((PCon "RNone")) (EVar "True"))
-(DFunDef false "staticRoute" ((PCon "RDict" PWild)) (EVar "False"))
-(DFunDef false "staticRoute" ((PCon "RDictFwd" PWild)) (EVar "False"))
-(DFunDef false "staticRoute" ((PCon "RProj" PWild PWild)) (EVar "False"))
+(DTypeSig false "staticRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "Bool")))
+(DFunDef false "staticRoutes" ((PVar "routes")) (EApp (EVar "not") (EApp (EApp (EVar "anyRoute") (EVar "isGivenRooted")) (EVar "routes"))))
 (DTypeSig false "headName" (TyFun (TyCon "UnfoldHead") (TyCon "String")))
 (DFunDef false "headName" ((PCon "HeadVar" (PVar "name") PWild)) (EVar "name"))
 (DFunDef false "headName" ((PCon "HeadMethod" (PVar "name") PWild)) (EVar "name"))
@@ -696,10 +689,11 @@ keepHead _ key head u acc =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "get" false))))
+(DUse false (UseGroup ("frontend" "route") ((mem "anyRoute" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "Route" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "instanceWord" false) (mem "intNumKey" false) (mem "leadingDictParams" false) (mem "originOf" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "isGivenRooted" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "instanceWord" false) (mem "intNumKey" false) (mem "leadingDictParams" false) (mem "originOf" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "implName" false) (mem "renameProgramBinders" false) (mem "rewriteProgramScoped" false))))
@@ -741,7 +735,7 @@ keepHead _ key head u acc =
 (DFunDef false "unfoldSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "siteTarget" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "UnfoldTarget")))))
 (DFunDef false "siteTarget" ((PVar "scope") (PCon "CVar" (PVar "name") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TopLevel") (EVar "name")))))
-(DFunDef false "siteTarget" (PWild (PCon "CMethod" (PVar "method") (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") (PList) PWild) (PList) (PList)))) (EApp (EVar "Some") (EApp (EApp (EVar "ImplEntry") (EVar "method")) (EVar "word"))))
+(DFunDef false "siteTarget" (PWild (PCon "CMethod" (PVar "method") (PCon "MethodEvidence" PWild PWild (PCon "RKey" PWild (PVar "word") (PList) PWild) (PList) (PList)))) (EApp (EVar "Some") (EApp (EApp (EVar "ImplEntry") (EVar "method")) (EVar "word"))))
 (DFunDef false "siteTarget" (PWild PWild) (EVar "None"))
 (DTypeSig false "unfoldAt" (TyFun (TyCon "Unfolding") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CallSite") (TyApp (TyCon "Option") (TyCon "CExpr"))))))
 (DFunDef false "unfoldAt" ((PCon "Identity") (PList (PVar "arg")) PWild) (EApp (EVar "Some") (EVar "arg")))
@@ -821,16 +815,11 @@ keepHead _ key head u acc =
 (DFunDef false "afterParameters" (PWild PWild) (EVar "None"))
 (DTypeSig false "plainHead" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "UnfoldHead"))))
 (DFunDef false "plainHead" ((PCon "CVar" (PVar "name") (PVar "addr"))) (EApp (EVar "Some") (EApp (EApp (EVar "HeadVar") (EVar "name")) (EVar "addr"))))
-(DFunDef false "plainHead" ((PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EApp (EApp (EDictApp "all") (EVar "staticRoute")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))) (EApp (EVar "Some") (EApp (EApp (EVar "HeadMethod") (EVar "name")) (EVar "ev"))) (EVar "None")))
-(DFunDef false "plainHead" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EIf (EApp (EApp (EDictApp "all") (EVar "staticRoute")) (EVar "routes")) (EApp (EVar "Some") (EApp (EApp (EVar "HeadDict") (EVar "name")) (EVar "routes"))) (EVar "None")))
+(DFunDef false "plainHead" ((PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EApp (EVar "staticRoutes") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))) (EApp (EVar "Some") (EApp (EApp (EVar "HeadMethod") (EVar "name")) (EVar "ev"))) (EVar "None")))
+(DFunDef false "plainHead" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EIf (EApp (EVar "staticRoutes") (EVar "routes")) (EApp (EVar "Some") (EApp (EApp (EVar "HeadDict") (EVar "name")) (EVar "routes"))) (EVar "None")))
 (DFunDef false "plainHead" (PWild) (EVar "None"))
-(DTypeSig false "staticRoute" (TyFun (TyCon "Route") (TyCon "Bool")))
-(DFunDef false "staticRoute" ((PCon "RKey" PWild (PVar "reqs") (PVar "sups"))) (EApp (EApp (EDictApp "all") (EVar "staticRoute")) (EBinOp "++" (EVar "reqs") (EVar "sups"))))
-(DFunDef false "staticRoute" ((PCon "RScalar" PWild)) (EVar "True"))
-(DFunDef false "staticRoute" ((PCon "RNone")) (EVar "True"))
-(DFunDef false "staticRoute" ((PCon "RDict" PWild)) (EVar "False"))
-(DFunDef false "staticRoute" ((PCon "RDictFwd" PWild)) (EVar "False"))
-(DFunDef false "staticRoute" ((PCon "RProj" PWild PWild)) (EVar "False"))
+(DTypeSig false "staticRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "Bool")))
+(DFunDef false "staticRoutes" ((PVar "routes")) (EApp (EVar "not") (EApp (EApp (EVar "anyRoute") (EVar "isGivenRooted")) (EVar "routes"))))
 (DTypeSig false "headName" (TyFun (TyCon "UnfoldHead") (TyCon "String")))
 (DFunDef false "headName" ((PCon "HeadVar" (PVar "name") PWild)) (EVar "name"))
 (DFunDef false "headName" ((PCon "HeadMethod" (PVar "name") PWild)) (EVar "name"))

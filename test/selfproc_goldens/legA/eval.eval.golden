@@ -35,6 +35,7 @@ buildMethodReqCounts : Option DispositionTable -> List Decl -> List ((String, St
 buildModInfos : ProgramFacts -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> EnvFrame (Value e) -> ModExports (Value e) -> List SiblingPair -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e)) -> List (String, List Decl) -> List (ModInfo (Value e))
 buildRootModuleStateWith : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> (List (ModInfo (Value e)), List (String, Ref (Value e)))
 buildStampExterns : Unit -> List (String, Value e)
+builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
 bytesBEGo : Array Int -> Int -> U64 -> U64
 bytesBEToU64 : Array Int -> U64
 cPathText : String -> String

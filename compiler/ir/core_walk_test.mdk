@@ -1,4 +1,5 @@
 import test.{expectAll, expectEqual}
+import frontend.route.{instanceRoute}
 import string.{split}
 import list.{sort}
 import support.util.{reverseL}
@@ -565,7 +566,7 @@ test "a constrained let-group function's dictionary call heads are renamed" =
             noDeclLoc
             noBinderId,
         ]
-        (CDict "k2" [RKey "Num|Int|" [] []])))
+        (CDict "k2" [instanceRoute "Num|Int|" [] []])))
     (renamedK
       (CLetGroup
         [
@@ -575,12 +576,12 @@ test "a constrained let-group function's dictionary call heads are renamed" =
             noDeclLoc
             noBinderId,
         ]
-        (CDict "k" [RKey "Num|Int|" [] []])))
+        (CDict "k" [instanceRoute "Num|Int|" [] []])))
 
 test "a free dictionary call head of the renamed spelling stays" =
   expectEqual
-    (printed (CDict "k" [RKey "Num|Int|" [] []]))
-    (renamedK (CDict "k" [RKey "Num|Int|" [] []]))
+    (printed (CDict "k" [instanceRoute "Num|Int|" [] []]))
+    (renamedK (CDict "k" [instanceRoute "Num|Int|" [] []]))
 
 test "an inner binder shadowing a renamed outer one keeps its meaning" =
   expectEqual

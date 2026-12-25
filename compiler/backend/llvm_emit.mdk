@@ -1,6 +1,7 @@
 import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), emitterCall
 }
+import frontend.route.{routeMemo, RouteMemo, routeOnce}
 import backend.package_identity.{
   PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
   IdentityDefect, packSite
@@ -6008,7 +6009,7 @@ emitMethod : Emit ->
   List String ->
   CallMode ->
   (String, LTy)
-emitMethod e env name iface siteArity (route@(RKey tag _ _)) implRoutes methRoutes argOps mode =
+emitMethod e env name iface siteArity (route@(RKey _ tag _ _)) implRoutes methRoutes argOps mode =
   match implForSite e name iface tag siteArity
     Some entry =>
       let dictWords =
@@ -6103,8 +6104,7 @@ emitMethodValue e env name iface siteArity route implRoutes methRoutes =
   else
     -- the lifted body re-dispatches the occurrence and builds its dictionaries,
     -- so it reads every given dictionary the evidence names
-    let capNames =
-      dedupS (flatMap givenNames (route :: implRoutes ++ methRoutes))
+    let capNames = dedupS (givenNames (route :: implRoutes ++ methRoutes))
     let capWords = capDictWords e env capNames
     let lamName = generatedName e LN.GenMethodValue name
     emitMethodValDefine
@@ -8261,7 +8261,17 @@ emitDictAppDirect e name allWords =
 
 -- the dict witness words for a constrained-function call's routes (note (j)).
 dictWordsOf : Emit -> OrdMap (String, LTy) -> List Route -> List String
-dictWordsOf e env rs = map (dictWordOfRoute e env) rs
+dictWordsOf e env rs = dictWordsIn e env (routeMemo ()) rs
+
+-- One site builds each dictionary once: [built] holds the words of those it has.
+-- Every word is computed where the site is, so a word built for one part is
+-- available to the next.
+dictWordsIn : Emit ->
+  OrdMap (String, LTy) ->
+  RouteMemo String ->
+  List Route ->
+  List String
+dictWordsIn e env built rs = map (dictWordIn e env built) rs
 
 -- one route -> its dict witness word (GAP 1, Option A — BOXED dict witness).
 -- A dict witness is a POINTER to a heap cell
@@ -8279,12 +8289,15 @@ dictWordsOf e env rs = map (dictWordOfRoute e env) rs
 -- the cell's supers and slots.  RDict/RDictFwd forward the enclosing dict parameter's word
 -- (already a boxed-cell pointer); RNone is the 0 dict (no cell).
 dictWordOfRoute : Emit -> OrdMap (String, LTy) -> Route -> String
-dictWordOfRoute e env x0 = go x0
+dictWordOfRoute e env route = dictWordIn e env (routeMemo ()) route
+
+dictWordIn : Emit -> OrdMap (String, LTy) -> RouteMemo String -> Route -> String
+dictWordIn e env built = routeOnce built go
   where
-    go (RKey key reqs sups) =
-      let supWords = dictWordsOf e env sups
+    go (RKey _ key reqs sups) =
+      let supWords = dictWordsIn e env built sups
       let slots = slotWords e key
-      let fieldWords = supWords ++ slots ++ dictWordsOf e env reqs
+      let fieldWords = supWords ++ slots ++ dictWordsIn e env built reqs
       if allConstWords fieldWords then
         emitConstDictCell e (hashName key) fieldWords
       else
@@ -13211,7 +13224,7 @@ knownCallOperands e env ex =
         )
       else
         None
-    CMethod name (MethodEvidence iface siteArity (route@(RKey tag _ _)) implRoutes methRoutes) =>
+    CMethod name (MethodEvidence iface siteArity (route@(RKey _ tag _ _)) implRoutes methRoutes) =>
       if hasArgs args then do
         ent <- implForSite e name iface tag siteArity
         let argOps = emitArgs e env args

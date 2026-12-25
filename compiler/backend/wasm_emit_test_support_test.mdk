@@ -12,7 +12,9 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
 import types.tc_elab.{grantWholeDomain}
-import types.program_facts.{emptyFacts}
+import types.program_facts.{ProgramFacts, emptyFacts}
+import ir.core_opt_unfold_test.{elaboratedWith}
+import frontend.ast.{Decl}
 import ir.core_ir_lower.{ctorFieldTypeNames, lowerProgramEmitWith}
 import backend.wasm_emit.{emitProgramRecord, makeWasmEmitInput}
 import backend.wasm_symbols.{defectMessage}
@@ -22,9 +24,21 @@ export
 watOf : String -> String
 watOf src =
   let decls = grantWholeDomain (desugar (parse src))
+  watFrom emptyFacts decls (annotateProgram decls)
+
+-- the emitted WAT of `src` with its dictionaries, over an empty prelude
+export
+watWithEvidence : String -> String
+watWithEvidence src =
+  let (decls, facts) = elaboratedWith "" "sample" src
+  watFrom facts decls decls
+
+-- [decls] declare the constructors, [typed] is the program to lower
+watFrom : ProgramFacts -> List Decl -> List Decl -> String
+watFrom facts decls typed =
   let input =
     makeWasmEmitInput RawUnchecked PreludeFreeRuntime (ctorFieldTypeNames decls)
-  let cp = lowerProgramEmitWith emptyFacts (annotateProgram decls)
+  let cp = lowerProgramEmitWith facts typed
   let (plan, prepared) =
     prepareWasmPlan PreludeFreeRuntime (inputCtorFloatFieldsW input) cp
   match emitProgramRecord input plan prepared

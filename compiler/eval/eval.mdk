@@ -11,6 +11,7 @@
 -- Validated by rendering pp_value of a program's `main` binding and diffing
 -- against dev/eval_probe.exe (Eval.eval_program ~prelude:false → Eval.pp_value).
 
+import frontend.route.{routeMemo, RouteMemo, routeOnce}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   declaredRecordFieldOrders,
@@ -1347,7 +1348,7 @@ awaitsArgs _ = False
 export
 routeTag : EvalEnv (Value e) -> Route -> <e> String
 routeTag _ RNone = ""
-routeTag _ (RKey key _ _) = key
+routeTag _ (RKey _ key _ _) = key
 routeTag env (RDict d) = match lookupEnv env d
   VDict key _ _ => key
   _ => ""
@@ -1389,8 +1390,7 @@ applyValues v (x :: rest) = applyValues (apply v x) rest
 -- reach here, and the slot stops evaluation rather than standing in.
 export
 dictOfRoute : EvalEnv (Value e) -> Route -> <e> Value e
-dictOfRoute env (RKey key reqs sups) =
-  VDict key (map (dictOfRoute env) reqs) (map (dictOfRoute env) sups)
+dictOfRoute env (route@(RKey _ _ _ _)) = builtDict env (routeMemo ()) route
 dictOfRoute env (RDict d) = match lookupEnv env d
   VDict key reqs sups => VDict key reqs sups
   _ => VDict "" [] []
@@ -1405,6 +1405,18 @@ dictOfRoute _ RNone =
 -- never a dict route.
 dictOfRoute _ (RScalar _) =
   panic "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"
+
+-- The dictionary [route] builds, one value for each node of the route.
+builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
+builtDict env built (route@(RKey _ _ _ _)) = routeOnce built build route
+  where
+    build (RKey _ key reqs sups) =
+      VDict
+        key
+        (map (builtDict env built) reqs)
+        (map (builtDict env built) sups)
+    build other = dictOfRoute env other
+builtDict env _ route = dictOfRoute env route
 
 -- the super dictionary at [path] (direct-super indices, outermost first)
 projectDict : Value e -> List Int -> Value e
@@ -1428,7 +1440,8 @@ methodAtNarrow : EvalEnv (Value e) ->
 -- accepts carries its selecting declaration's word.  An occurrence that names its
 -- interface stops at `requireMethodRoute`.
 methodAtNarrow _ _ v RNone = (v, [])
-methodAtNarrow env method v (RKey key _ _) = (narrowMethod env method v key, [])
+methodAtNarrow env method v (RKey _ key _ _) =
+  (narrowMethod env method v key, [])
 -- ARGSTAMP-UNIFY Phase 2+3 / genuine #21: under eval dict-threading an arg-position
 -- RDict site's narrowed impl method ALSO carries leading element-dict params
 -- (resolveArgStamps ran on eval too), so forward the dict's nested `reqs` exactly as
@@ -1867,7 +1880,7 @@ applyMethodDicts env name route narrowed fwdReqs0 implRoutes methodRoutes =
 -- instance's is built from its word, its `requires` (the site's impl routes) and
 -- its supers.
 receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
-receiverOf env (RKey key _ sups) implRoutes =
+receiverOf env (RKey _ key _ sups) implRoutes =
   VDict key (map (dictOfRoute env) implRoutes) (map (dictOfRoute env) sups)
 receiverOf env route _ = dictOfRoute env route
 

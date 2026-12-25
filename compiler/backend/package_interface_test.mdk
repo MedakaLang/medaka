@@ -3,6 +3,7 @@ import backend.package_interface.{
   decodeInterfaceWithDigest, interfaceDigest, missingExports,
   linkedRowsOfPackage, unfoldingRow
 }
+import frontend.route.{instanceRoute}
 import ir.core_ir.{
   LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
   LinkedUnfolding(..), MethodEvidence(..), UnfoldHead(..), UnfoldTarget(..),
@@ -79,8 +80,8 @@ fixtureUnfoldings = [
       (HeadMethod "n" MethodEvidence {
         meIface = "I",
         meArity = 1,
-        meDispatch = RKey "I@U" [RDict "d"] [RScalar "Int"],
-        mePrereqs = [RProj (RDictFwd "e") [0, 1]],
+        meDispatch = instanceRoute "I@U" [RDict "d"] [RScalar "Int"],
+        mePrereqs = [RProj (RDictFwd "e") [0, 1], sharedRoute],
         meContext = [RNone],
       })
       noDeclLoc),
@@ -88,9 +89,16 @@ fixtureUnfoldings = [
     (ImplEntry "n" "I@U")
     (Forward
       1
-      (HeadDict "b_answer" [RKey "I@W" [] []])
+      (HeadDict "b_answer" [instanceRoute "I@W" [] []])
       (Loc "forward.mdk" 9 2 9 5)),
 ]
+
+-- A dictionary with parts that two others hold.
+sharedRoute : Route
+sharedRoute =
+  let part = instanceRoute "I@P" [RDict "d"] []
+  let left = instanceRoute "I@L" [part] []
+  instanceRoute "I@T" [left, part] [instanceRoute "I@R" [] [part, left]]
 
 fixture : PackageInterface
 fixture =

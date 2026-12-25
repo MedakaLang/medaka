@@ -2,6 +2,7 @@
 -- in the shape the graph-end drain hands over, so a case states the final
 -- evidence it judges.
 
+import frontend.route.{instanceRoute}
 import test.{expectEqual}
 import frontend.ast.{Route(..)}
 import types.evidence_complete.{
@@ -41,7 +42,7 @@ innerBelow routes =
     (anyList (k => anyList namesHead (routeChildren k)) kids)
 
 instanceKey : Route
-instanceKey = RKey "m::K|m.Box|" [] []
+instanceKey = instanceRoute "m::K|m.Box|" [] []
 
 test "a method occurrence routed RNone is an unrouted method" =
   expectEqual
@@ -52,11 +53,17 @@ test "a route naming a type head, at any depth, is a head-tag route" =
   expectEqual
     [[HeadTagRoute], [HeadTagRoute], [HeadTagRoute], [HeadTagRoute]]
     [
-      holeKindsOf (OccurrenceRow "jmap" "m::JMap" (RKey "m.Later" [] []) [] []),
-      holeKindsOf (OccurrenceRow "mth" "" (RKey "Int" [] []) [] []),
-      holeKindsOf (DictAppRow "f" ["K"] [RKey "m.Box" [] []]),
       holeKindsOf
-        (OccurrenceRow "k" "m::K" instanceKey [RProj (RKey "m.T" [] []) [0]] []),
+        (OccurrenceRow "jmap" "m::JMap" (instanceRoute "m.Later" [] []) [] []),
+      holeKindsOf (OccurrenceRow "mth" "" (instanceRoute "Int" [] []) [] []),
+      holeKindsOf (DictAppRow "f" ["K"] [instanceRoute "m.Box" [] []]),
+      holeKindsOf
+        (OccurrenceRow
+          "k"
+          "m::K"
+          instanceKey
+          [RProj (instanceRoute "m.T" [] []) [0]]
+          []),
     ]
 
 test "an RNone among an occurrence's dictionaries is an unrouted prerequisite" =
@@ -65,8 +72,13 @@ test "an RNone among an occurrence's dictionaries is an unrouted prerequisite" =
     [
       holeKindsOf (OccurrenceRow "k" "m::K" instanceKey [RNone] []),
       holeKindsOf
-        (OccurrenceRow "k" "m::K" (RKey "m::K|m.Box|" [RNone] []) [] []),
-      holeKindsOf (SiteRow (RKey "m::Eq|m.Box|" [RNone] [])),
+        (OccurrenceRow
+          "k"
+          "m::K"
+          (instanceRoute "m::K|m.Box|" [RNone] [])
+          []
+          []),
+      holeKindsOf (SiteRow (instanceRoute "m::Eq|m.Box|" [RNone] [])),
     ]
 
 test "a dictionary application with an RNone slot is an unrouted dict slot" =
@@ -88,7 +100,7 @@ test "complete evidence and the legitimate RNone shapes are not holes" =
       OccurrenceRow
         "k"
         "m::K"
-        (RKey "m::K|(m.Box a)|" [RDict "$dict_f_0"] [])
+        (instanceRoute "m::K|(m.Box a)|" [RDict "$dict_f_0"] [])
         []
         [],
       DictAppRow "useSub" ["Sub"] [instanceKey],
@@ -113,7 +125,8 @@ test "one diagnostic per row, naming the interface, the use and the type head" =
     ]
     [
       rowHole (OccurrenceRow "k" "m::K" RNone [] []),
-      rowHole (OccurrenceRow "jmap" "m::JMap" (RKey "m.Later" [] []) [] []),
+      rowHole
+        (OccurrenceRow "jmap" "m::JMap" (instanceRoute "m.Later" [] []) [] []),
       rowHole (DictAppRow "" ["Sub"] [RNone]),
       rowHole (OccurrenceRow "k" "m::K" instanceKey [] []),
     ]
@@ -156,17 +169,18 @@ test "every row shape names its hole in its own words" =
     ]
     [
       rowHole (OccurrenceRow "k" "m::K" RNone [] []),
-      rowHole (OccurrenceRow "jmap" "m::JMap" (RKey "m.Later" [] []) [] []),
+      rowHole
+        (OccurrenceRow "jmap" "m::JMap" (instanceRoute "m.Later" [] []) [] []),
       rowHole (OccurrenceRow "k" "m::K" instanceKey [RNone] []),
-      rowHole (DictAppRow "f" ["K"] [RKey "m.Box" [] []]),
+      rowHole (DictAppRow "f" ["K"] [instanceRoute "m.Box" [] []]),
       rowHole (DictAppRow "useSub" ["Sub"] [RDict "$dict_g_0", RNone]),
       rowHole
         (DictAppRow
           "f"
           ["Ord", "Show"]
-          [instanceKey, RKey "m::Show|m.Box|" [RNone] []]),
-      rowHole (SiteRow (RKey "m.Box" [] [])),
-      rowHole (SiteRow (RKey "m::Eq|m.Box|" [RNone] [])),
+          [instanceKey, instanceRoute "m::Show|m.Box|" [RNone] []]),
+      rowHole (SiteRow (instanceRoute "m.Box" [] [])),
+      rowHole (SiteRow (instanceRoute "m::Eq|m.Box|" [RNone] [])),
     ]
 
 -- A solver row with nothing noted below: the judgment still reads every child's own
@@ -186,7 +200,7 @@ test "every child's own word is judged without a summary" =
         (OccurrenceRow
           "fromInt"
           "m::Num"
-          (RKey "m::Num|m.Box|" [RKey "m.Elem" [] []] [])
+          (instanceRoute "m::Num|m.Box|" [instanceRoute "m.Elem" [] []] [])
           []
           []),
       holeKindsWith
@@ -194,13 +208,18 @@ test "every child's own word is judged without a summary" =
         (OccurrenceRow
           "fromInt"
           "m::Num"
-          (RKey "m::Num|m.Box|" [RNone] [])
+          (instanceRoute "m::Num|m.Box|" [RNone] [])
           []
           []),
       holeKindsWith
         innerNone
-        (DictAppRow "f" ["K"] [RKey "m::K|m.Box|" [] [RKey "Int" [] []]]),
-      holeKindsWith innerNone (SiteRow (RKey "m::Eq|m.Box|" [RNone] [])),
+        (DictAppRow
+          "f"
+          ["K"]
+          [instanceRoute "m::K|m.Box|" [] [instanceRoute "Int" [] []]]),
+      holeKindsWith
+        innerNone
+        (SiteRow (instanceRoute "m::Eq|m.Box|" [RNone] [])),
     ]
 
 test "what lies below the children comes from the summary" =
@@ -217,7 +236,10 @@ test "what lies below the children comes from the summary" =
         (OccurrenceRow
           "k"
           "m::K"
-          (RKey "m::K|m.Box|" [RKey "m::K|m.Box|" [RNone] []] [])
+          (instanceRoute
+            "m::K|m.Box|"
+            [instanceRoute "m::K|m.Box|" [RNone] []]
+            [])
           []
           []),
     ]
@@ -230,9 +252,14 @@ test "the walk finds an RNone at any depth" =
         (OccurrenceRow
           "k"
           "m::K"
-          (RKey
+          (instanceRoute
             "m::K|m.Box|"
-            [RKey "m::K|m.Box|" [RKey "m::K|m.Box|" [RNone] []] []]
+            [
+              instanceRoute
+                "m::K|m.Box|"
+                [instanceRoute "m::K|m.Box|" [RNone] []]
+                [],
+            ]
             [])
           []
           []),
@@ -240,5 +267,10 @@ test "the walk finds an RNone at any depth" =
         (DictAppRow
           "f"
           ["K"]
-          [RKey "m::K|m.Box|" [RKey "m::K|m.Box|" [] [RKey "m.T" [] []]] []]),
+          [
+            instanceRoute
+              "m::K|m.Box|"
+              [instanceRoute "m::K|m.Box|" [] [instanceRoute "m.T" [] []]]
+              [],
+          ]),
     ]

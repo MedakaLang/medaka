@@ -1,8 +1,9 @@
 # META
-source_lines=900
+source_lines=901
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
+import frontend.route.{instanceRoute}
 import types.capability_manifest.{
   EntryKey(..),
   ManifestRequest(..),
@@ -326,7 +327,7 @@ toAddr other = panic ("core_ir_sexp_parse: bad Addr: " ++ sexprToStr other)
 
 toRoute : SExp -> Route
 toRoute (SAtom "RNone") = RNone
-toRoute (SList ((SAtom "RKey") :: [k])) = RKey (toStr k) [] []
+toRoute (SList ((SAtom "RKey") :: [k])) = instanceRoute (toStr k) [] []
 toRoute (SList ((SAtom "RDict") :: [d])) = RDict (toStr d)
 toRoute (SList ((SAtom "RDictFwd") :: [d])) = RDictFwd (toStr d)
 toRoute (SList ((SAtom "RScalar") :: [s])) = RScalar (toStr s)
@@ -905,6 +906,7 @@ toManifestString other =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
@@ -1021,7 +1023,7 @@ toManifestString other =
 (DFunDef false "toAddr" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad Addr: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toRoute" (TyFun (TyCon "SExp") (TyCon "Route")))
 (DFunDef false "toRoute" ((PCon "SAtom" (PLit (LString "RNone")))) (EVar "RNone"))
-(DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RKey"))) (PList (PVar "k"))))) (EApp (EApp (EApp (EVar "RKey") (EApp (EVar "toStr") (EVar "k"))) (EListLit)) (EListLit)))
+(DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RKey"))) (PList (PVar "k"))))) (EApp (EApp (EApp (EVar "instanceRoute") (EApp (EVar "toStr") (EVar "k"))) (EListLit)) (EListLit)))
 (DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RDict"))) (PList (PVar "d"))))) (EApp (EVar "RDict") (EApp (EVar "toStr") (EVar "d"))))
 (DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RDictFwd"))) (PList (PVar "d"))))) (EApp (EVar "RDictFwd") (EApp (EVar "toStr") (EVar "d"))))
 (DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RScalar"))) (PList (PVar "s"))))) (EApp (EVar "RScalar") (EApp (EVar "toStr") (EVar "s"))))
@@ -1230,6 +1232,7 @@ toManifestString other =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
@@ -1346,7 +1349,7 @@ toManifestString other =
 (DFunDef false "toAddr" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad Addr: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toRoute" (TyFun (TyCon "SExp") (TyCon "Route")))
 (DFunDef false "toRoute" ((PCon "SAtom" (PLit (LString "RNone")))) (EVar "RNone"))
-(DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RKey"))) (PList (PVar "k"))))) (EApp (EApp (EApp (EVar "RKey") (EApp (EVar "toStr") (EVar "k"))) (EListLit)) (EListLit)))
+(DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RKey"))) (PList (PVar "k"))))) (EApp (EApp (EApp (EVar "instanceRoute") (EApp (EVar "toStr") (EVar "k"))) (EListLit)) (EListLit)))
 (DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RDict"))) (PList (PVar "d"))))) (EApp (EVar "RDict") (EApp (EVar "toStr") (EVar "d"))))
 (DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RDictFwd"))) (PList (PVar "d"))))) (EApp (EVar "RDictFwd") (EApp (EVar "toStr") (EVar "d"))))
 (DFunDef false "toRoute" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "RScalar"))) (PList (PVar "s"))))) (EApp (EVar "RScalar") (EApp (EVar "toStr") (EVar "s"))))

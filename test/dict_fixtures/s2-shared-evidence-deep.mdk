@@ -1,0 +1,53 @@
+-- §2: an instance that requires two others on the type below it names each of them
+-- along 2^24 paths at this depth, and each is one dictionary: closed, over the given
+-- dictionaries of a binder, and grown at run time by a polymorphic recursion.
+data T a = T a
+
+data W a = W a deriving (Eq, Ord)
+
+interface A a where
+  aa : a -> Int
+
+interface B a where
+  bb : a -> Int
+
+interface C a where
+  cc : a -> Int
+
+impl A Int where
+  aa x = x
+
+impl B Int where
+  bb x = x * 10
+
+impl C Int where
+  cc _ = 0
+
+impl A (T a) requires A a, B a where
+  aa (T x) = aa x + 1
+
+impl B (T a) requires A a, B a where
+  bb (T x) = bb x + 2
+
+impl C (T a) requires A a, B a, C a where
+  cc (T x) = cc x + aa x - bb x
+
+f : A a => a -> Int
+f x = aa x
+
+up : (A a, B a, C a) => a -> Int
+up x = f (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T x)))))))))))))))))))))))) + cc (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T x))))))))))))))))))))))))
+
+both : (A a, B a) => a -> Int
+both x = aa x + bb x
+
+grow : (A a, B a) => Int -> a -> Int
+grow n x = if n == 0 then both x else grow (n - 1) (T x)
+
+main =
+  println (f (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T 5)))))))))))))))))))))))))
+  println (cc (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T (T 5)))))))))))))))))))))))))
+  println (up 5)
+  println (up (T 5))
+  println (grow 100 5)
+  println (compare (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W 1)))))))))))))))))))))))) (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W (W 2)))))))))))))))))))))))))

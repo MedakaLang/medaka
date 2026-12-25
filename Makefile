@@ -648,8 +648,12 @@ inlang-frontend-parser-test:
 ##
 ## compiler/frontend/let_order_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the order a `where` group runs in.
+##
+## compiler/frontend/route_test.mdk is a `*_test.mdk` sibling, outside every entry's
+## import closure ([W-MODULE-BLIND]): it pins that equal evidence is one node and that
+## a reader answers each node once.
 inlang-frontend-ast-tests:
-	./medaka test compiler/frontend/ast_test.mdk compiler/frontend/ast_codec_test.mdk compiler/frontend/decl_heads_test.mdk compiler/frontend/import_qualifier_test.mdk compiler/frontend/observed_decls_test.mdk compiler/frontend/let_order_test.mdk
+	./medaka test compiler/frontend/ast_test.mdk compiler/frontend/ast_codec_test.mdk compiler/frontend/decl_heads_test.mdk compiler/frontend/import_qualifier_test.mdk compiler/frontend/observed_decls_test.mdk compiler/frontend/let_order_test.mdk compiler/frontend/route_test.mdk
 
 ## compiler/frontend/ast_walk_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it is what turns a constructor

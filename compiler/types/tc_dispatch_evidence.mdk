@@ -9,6 +9,7 @@
 -- Closure rule: no module of the typechecker imports this one; a drive reaches it only
 -- through the sink its caller built.
 
+import frontend.route.{instanceRoute}
 import frontend.ast.{
   EvId(..), ImplSource(..), Loc, Require(..), Route(..), Ty, TyConOrigin(..),
   preludeQualified
@@ -386,7 +387,8 @@ methodUse mctx o goal =
     suPlace = placeOfName cell.ecName.value cell.ecLoc.value,
     suGoal = goal,
     suRoute = match cell.ecTag.value
-      RKey word reqs sups => RKey word (reqs ++ cell.ecImpl.value) sups
+      RKey _ word reqs sups =>
+        instanceRoute word (reqs ++ cell.ecImpl.value) sups
       route => route,
     suBuiltin = None,
     suMethod = Some cell.ecName.value,
@@ -518,7 +520,7 @@ routeEvidence rd goal RNone = NoEvidence (missingReason rd goal)
 routeEvidence _ _ (RScalar head) = BuiltIn head
 routeEvidence rd _ (route@(RDict _ | RDictFwd _ | RProj _ _)) =
   givenEvidence rd route
-routeEvidence rd goal (RKey word reqs sups) = match (
+routeEvidence rd goal (RKey _ word reqs sups) = match (
   omLookup word rd.rdRecorder.rcRows,
   ambiguity rd goal,
 )
@@ -587,7 +589,7 @@ givenPath (RDict name | RDictFwd name) = Some (name, [])
 givenPath (RProj base path) = do
   (name, inner) <- givenPath base
   Some (name, inner ++ path)
-givenPath (RKey _ _ _ | RScalar _ | RNone) = None
+givenPath (RKey _ _ _ _ | RScalar _ | RNone) = None
 
 -- The given the parameter [name] holds at the site: the one of the innermost scope that
 -- encloses it.

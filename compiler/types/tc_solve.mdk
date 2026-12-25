@@ -19,6 +19,7 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import frontend.route.{instanceRoute}
 import types.tc_types.{
   methodPredicateSlotsFor,
   Provenance(..),
@@ -883,7 +884,7 @@ exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
     [],
   )
   (Solved (InstanceEvidence _ args prerequisites _), Some row) => (
-    RKey
+    instanceRoute
       (rowRouteKey row)
       []
       (selectedCallSupers sx name (Some row) encl scope args),
@@ -924,7 +925,7 @@ methodReturnEvidenceRoute sx encl scope prerequisite =
 
 export
 numericReturnRoute : Route -> List Route -> Route
-numericReturnRoute (RKey key _ sups) routes = RKey key routes sups
+numericReturnRoute (RKey _ key _ sups) routes = instanceRoute key routes sups
 numericReturnRoute route _ = route
 
 methodPredicateTemplateArgs : List (Option Mono) -> Option (List Mono)
@@ -2314,7 +2315,7 @@ methodReturnProbeSpelling mctx row =
 
 export
 methodReturnProbeRouteKey : Route -> String
-methodReturnProbeRouteKey (RKey key _ _) = key
+methodReturnProbeRouteKey (RKey _ key _ _) = key
 methodReturnProbeRouteKey _ = ""
 
 export

@@ -7,6 +7,7 @@ backend.bc_isa
 backend.bc_object
 backend.runtime_layout
 frontend.ast
+frontend.route
 frontend.runtime_constructors
 ir.constructor_facts
 ir.core_ir

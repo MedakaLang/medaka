@@ -1,5 +1,6 @@
 frontend.ast
 frontend.exhaust
+frontend.route
 frontend.visibility
 support.diag_codes
 support.opcount

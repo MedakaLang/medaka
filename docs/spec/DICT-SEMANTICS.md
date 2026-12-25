@@ -280,6 +280,19 @@ than top-level goals use. A construction path with its own weaker lookup
 agrees with top-level resolution on non-overlapping instance sets and
 diverges precisely under overlap; that is the defect class of #203 (§10).
 
+**Equal evidence exists once.** The tree is the meaning of evidence, not its size.
+An instance with two prerequisites on related types (`C (Box a) requires C a, D a`,
+with `D (Box a)` alike) names the same sub-dictionary along two paths at every level
+of the type, so the tree is exponential in the type's depth while the number of
+distinct predicates in it is linear. An implementation MUST take time and space in
+the number of distinct dictionaries, never in the size of the tree, from the solver
+to the running program. The implementation keeps evidence as a graph: two
+occurrences of one dictionary are one node (`instanceRoute`,
+`compiler/frontend/route.mdk`), whether the goal is closed or stands under a binder
+whose given dictionaries it names, and each stage reads a node with children once.
+Sharing changes no result: a dictionary is immutable, building one runs no code of
+the program, and no program can compare two.
+
 Method values `v_i` are closed over their needed evidence — both the instance
 context `Q` (captured at construction, §3 `inst`) and any constraints internal
 to the method body — so projecting `methods.m_i` yields a directly-applicable

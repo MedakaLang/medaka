@@ -284,9 +284,9 @@ noteFree c acc (CMethod _ ev) =
   fold
     (noteName c False)
     acc
-    (flatMap givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
+    (givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
 noteFree c acc (CDict x routes) =
-  fold (noteName c False) (noteName c True acc x) (flatMap givenNames routes)
+  fold (noteName c False) (noteName c True acc x) (givenNames routes)
 noteFree _ acc _ = acc
 
 noteName : Ctx -> Bool -> OrdMap Bool -> String -> OrdMap Bool

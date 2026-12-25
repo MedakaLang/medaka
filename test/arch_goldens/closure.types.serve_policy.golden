@@ -2,6 +2,7 @@ frontend.ast
 frontend.ast_codec
 frontend.decl_heads
 frontend.exhaust
+frontend.route
 frontend.visibility
 support.content_digest
 support.diag_codes

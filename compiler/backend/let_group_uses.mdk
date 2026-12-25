@@ -86,11 +86,8 @@ inExpr i fns found ex = if omSize fns == 0 then found else go found ex
     -- a dictionary an occurrence passes is no function of the group, but a name
     -- that is one counts as used
     go acc (CMethod _ (MethodEvidence _ _ route implRoutes methRoutes)) =
-      fold
-        (note i fns)
-        acc
-        (flatMap givenNames (route :: implRoutes ++ methRoutes))
-    go acc (CDict _ routes) = fold (note i fns) acc (flatMap givenNames routes)
+      fold (note i fns) acc (givenNames (route :: implRoutes ++ methRoutes))
+    go acc (CDict _ routes) = fold (note i fns) acc (givenNames routes)
     go acc (CStatic e) = go acc e
     inFields acc fields = fold (acc2 (CField _ _ e) => go acc2 e) acc fields
 

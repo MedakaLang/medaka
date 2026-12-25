@@ -130,7 +130,7 @@ routeTag : Route -> String
 routeTag (RScalar tag) = "scalar:\{tag}"
 routeTag RNone = "none"
 routeTag (RDict d) = "dict:\{d}"
-routeTag (RKey word _ _) = "key:\{word}"
+routeTag (RKey _ word _ _) = "key:\{word}"
 routeTag _ = "other"
 
 -- A source position and a variable pattern at it, for tests that build syntax by hand.
@@ -534,7 +534,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
 (DFunDef false "routeTag" ((PCon "RDict" (PVar "d"))) (EBinOp "++" (EBinOp "++" (ELit (LString "dict:")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))
-(DFunDef false "routeTag" ((PCon "RKey" (PVar "word") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "key:")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
+(DFunDef false "routeTag" ((PCon "RKey" PWild (PVar "word") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "key:")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DFunDef false "routeTag" (PWild) (ELit (LString "other")))
 (DTypeSig true "at" (TyCon "Loc"))
 (DFunDef false "at" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "t.mdk"))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))))
@@ -681,7 +681,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
 (DFunDef false "routeTag" ((PCon "RDict" (PVar "d"))) (EBinOp "++" (EBinOp "++" (ELit (LString "dict:")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))
-(DFunDef false "routeTag" ((PCon "RKey" (PVar "word") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "key:")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
+(DFunDef false "routeTag" ((PCon "RKey" PWild (PVar "word") PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "key:")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DFunDef false "routeTag" (PWild) (ELit (LString "other")))
 (DTypeSig true "at" (TyCon "Loc"))
 (DFunDef false "at" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "t.mdk"))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))))
