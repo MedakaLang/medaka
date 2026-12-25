@@ -2,8 +2,10 @@
 -- (`mdk_program_profile`, runtime/medaka_rt.c): what `main` is checked to
 -- perform, in the lines `medakaConfineRun` reads.  `medaka build` bakes it
 -- into the binary, so the kernel holds the program, the programs it starts
--- and its foreign code to the manifest `medaka manifest` prints
--- (docs/design/HOST-AUTHORITY-DESIGN.md, rule 2).
+-- and its foreign code to the row `main` was checked at
+-- (docs/design/HOST-AUTHORITY-DESIGN.md, rule 2).  `medaka manifest` prints
+-- that row for a policy to grant, and prints a path that climbs (`../x/*`) as
+-- the whole label; the profile keeps the element.
 import frontend.ast.{TyConOrigin(..)}
 import types.capability_manifest.{
   CapabilityManifest(..),
@@ -45,8 +47,8 @@ programProfile (CheckedEntry entry protocol) outputs =
 -- `N` for `Net`, `L` for `FileLink`, `F` for `FFI`.  An authority with no
 -- element spelling counts as the whole label, and so does one with an
 -- element the runtime would not read back as one line: the profile may be
--- wider than the manifest and never narrower.  A label of the program's own is no host label, whatever it is
--- called.
+-- wider than the checked row and never narrower.  A label of the program's
+-- own is no host label, whatever it is called.
 export
 manifestProfile : CapabilityManifest -> String
 manifestProfile manifest =
