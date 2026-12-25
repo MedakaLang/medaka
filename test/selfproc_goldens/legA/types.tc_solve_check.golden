@@ -19,6 +19,7 @@ checkUngivenCall : ModuleCtx -> Bool -> ImplUniverse -> IfaceRef -> List Mono ->
 checkUngivenReq : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 checkWrittenContext : ModuleCtx -> WrittenContext -> List UObligation -> Unit
 checkWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
+chosenByLocalUses : ModuleCtx -> NumBoundaryDisposition -> List Mono -> NumGuard -> List UObligation -> Map String Unit
 connectClosure : Map Int Unit -> List (List Int) -> Map Int Unit
 connectedIds : GraphCtx -> Map Int Unit -> List UObligation -> Map Int Unit
 connectedTiedIds : GraphCtx -> List Int -> List Mono -> List UObligation -> List Int
