@@ -8,7 +8,7 @@ import types.effect_authority.{
   renderAuthority, renderAuthorityWith, Authority(..), Authvar(..), authvarId,
   authvarLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars,
   authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
-  markAuthvarPattern, authOrder, authTop, authvarDomain
+  markAuthvarPattern, authOrder, authTop, authvarDomain, pathReadingUnmet
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -1577,7 +1577,7 @@ decideAuthorities solver scope rigid outward binder wanteds =
         let (lo, lowerVars) = authNormVars w.awLower
         let (hi, upperVars) = authNormVars w.awUpper
         if authSubN lo hi then
-          []
+          valueOrderFailure w lo hi
         else
           let cells = lowerVars ++ upperVars
           -- an obligation moves out over an outward authority (the
@@ -1682,8 +1682,23 @@ closeRootAuthorities solver rigid exported widen =
       (w =>
         let lo = authNorm w.awLower
         let hi = authNorm w.awUpper
-        if authSubN lo hi then [] else [authorityFailure w lo hi])
+        if authSubN lo hi then
+          valueOrderFailure w lo hi
+        else
+          [authorityFailure w lo hi])
       wanteds)
+
+-- An obligation the text order admits, refused when it bounds a value that the
+-- bound does not hold as a path (`pathReadingUnmet`).  The bound may have been
+-- a variable when the obligation was recorded, and is decided here as it
+-- stands solved.  A row's atom is compared in its label's order alone, and the
+-- two halves of an index equality are each other's bound.
+valueOrderFailure : AuthWanted c -> Authority -> Authority -> List (SummaryFailure c)
+valueOrderFailure w lo hi = match (w.awLabel, w.awExact)
+  (None, False) => match pathReadingUnmet lo hi
+    Some asPath => [authorityFailure w lo asPath]
+    None => []
+  _ => []
 
 authorityFailure : AuthWanted c -> Authority -> Authority -> SummaryFailure c
 authorityFailure w lo hi = SummaryFailure {

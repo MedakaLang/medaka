@@ -1,0 +1,15 @@
+-- A value under a text label's index is in a text bound, and is held to it in
+-- both orders: the string may be read where a path is taken.
+effect Store Prefix
+
+data Db (p : Authority Store) = Db (String @p)
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+d : Db "a/*"
+d = Db "a/../x"
+
+main : <FileRead "a/*", Stdout> Unit
+main = match d
+  Db s => rf s

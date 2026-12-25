@@ -107,28 +107,54 @@ extendParam p = match canonParam p
 
 -- The element a value denotes once a known suffix is appended: an exact
 -- element grows by the suffix, a pattern already admits it, and a Set member
--- becomes an unknown member.
+-- becomes an unknown member.  A pattern admits a suffix it can be extended by
+-- and stay a path under it, or a name: one with a `..` component can climb out
+-- of any pattern, and one with a `/` makes a path of a program name, so
+-- neither is within the pattern and the result is the whole domain.
 export
 appendParam : String -> Param -> Param
 appendParam suffix p = match canonParam p
   PPrefix (Some s) =>
-    if isPrefixPattern s then
-      PPrefix (Some s)
-    else
+    if not (isPrefixPattern s) then
       canonParam (PPrefix (Some (s ++ suffix)))
+    else if climbsBack suffix then
+      PPrefix None
+    else
+      PPrefix (Some s)
   PPath (Some s) =>
-    if isPrefixPattern s then
-      PPath (Some s)
-    else
+    if not (isPrefixPattern s) then
       canonParam (PPath (Some (s ++ suffix)))
-  PProgram (Some s) =>
-    if isPrefixPattern s then
-      PProgram (Some s)
+    else if climbsBack suffix then
+      PPath None
     else
+      PPath (Some s)
+  PProgram (Some s) =>
+    if not (isPrefixPattern s) then
       canonParam (PProgram (Some (s ++ suffix)))
+    else if climbsBack suffix || isProgramName s && hasSlash suffix then
+      PProgram None
+    else
+      PProgram (Some s)
   PProduct ((name, v) :: rest) =>
     productNorm ((name, appendParam suffix v) :: rest)
   q => subTopOf q
+
+-- Whether a value within a pattern of [top]'s domain is still within it once
+-- [suffix] is appended, whatever the pattern is: the test `appendParam` makes
+-- of a written pattern, for one that is not known.  A program pattern may be
+-- a name's.
+export
+patternKeepsSuffix : Param -> String -> Bool
+patternKeepsSuffix top suffix =
+  not (climbsBack suffix) && not (orderKey top == "program" && hasSlash suffix)
+
+-- Whether a suffix holds a `..` component, at either end included: the text it
+-- is appended to may end in a `/`.
+climbsBack : String -> Bool
+climbsBack suffix = contains ".." (splitOnChar '/' suffix)
+
+hasSlash : String -> Bool
+hasSlash s = listLen (splitOnChar '/' s) > 1
 
 export
 lookupAxis : String -> List (String, Param) -> Option Param
@@ -159,7 +185,13 @@ djoinN (PPrefix (Some a)) (PPrefix (Some b)) =
     let ca = prefixConcrete a
     let cb = prefixConcrete b
     let k = commonPrefixLen ca cb 0
-    if k == 0 then PPrefix None else PPrefix (Some (stringSlice 0 k ca ++ "*"))
+    let joined = stringSlice 0 k ca ++ "*"
+    -- The common text begins both, and covers neither that it does not hold as
+    -- a path too (`textSub`).
+    if k > 0 && textSub a joined && textSub b joined then
+      PPrefix (Some joined)
+    else
+      PPrefix None
 djoinN (PPath None) _ = PPath None
 djoinN _ (PPath None) = PPath None
 djoinN (PPath (Some a)) (PPath (Some b)) = pathJoin a b
@@ -168,8 +200,10 @@ djoinN (PPrefix (Some a)) (PPath (Some b)) = pathJoin a b
 djoinN (PProgram None) _ = PProgram None
 djoinN _ (PProgram None) = PProgram None
 djoinN (PProgram (Some a)) (PProgram (Some b)) = programJoin a b
-djoinN (PProgram (Some a)) (PPrefix (Some b)) = programJoin a b
-djoinN (PPrefix (Some a)) (PProgram (Some b)) = programJoin a b
+djoinN (p@(PProgram (Some _))) (q@(PPrefix (Some _))) =
+  djoinN p (retagParam p q)
+djoinN (p@(PPrefix (Some _))) (q@(PProgram (Some _))) =
+  djoinN (retagParam q p) q
 djoinN (PSet None) _ = PSet None
 djoinN _ (PSet None) = PSet None
 djoinN (PSet (Some a)) (PSet (Some b)) =
@@ -306,7 +340,9 @@ keepMaximal p acc =
 -- element that covers another has a concrete part that is a prefix of the
 -- other's, so it comes first in that order (a pattern before an exact
 -- element of the same part), and stays on the stack of open patterns until
--- an element outside it is reached.
+-- an element outside it is reached.  An open pattern makes redundant the
+-- elements it holds as paths too (`absorbs`); one it begins and does not hold
+-- so is kept.
 maximalPrefixes : List Param -> List Param
 maximalPrefixes ps =
   prefixSweep (sortByKey prefixOrder (map prefixEntry ps)) [] None []
@@ -328,28 +364,24 @@ prefixOrder (PrefixEntry a pa _) (PrefixEntry b pb _) = match stringCompare a b
   Eq => pa || not pb
 
 prefixSweep : List PrefixEntry ->
-  List String ->
+  List (String, Param) ->
   Option String ->
   List Param ->
   List Param
 prefixSweep [] _ _ kept = kept
 prefixSweep ((PrefixEntry c pat p) :: rest) open lastExact kept =
   let still = dropWhileNotPrefix c open
-  if isNonEmpty still || not pat && lastExact == Some c then
+  if anyList (o => absorbs (snd o) p) still || not pat && lastExact == Some c then
     prefixSweep rest still lastExact kept
   else if pat then
-    prefixSweep rest (c :: still) lastExact (p :: kept)
+    prefixSweep rest ((c, p) :: still) lastExact (p :: kept)
   else
     prefixSweep rest still (Some c) (p :: kept)
 
-dropWhileNotPrefix : String -> List String -> List String
+dropWhileNotPrefix : String -> List (String, Param) -> List (String, Param)
 dropWhileNotPrefix _ [] = []
 dropWhileNotPrefix c (o :: os) =
-  if startsWith o c then o :: os else dropWhileNotPrefix c os
-
-isNonEmpty : List a -> Bool
-isNonEmpty [] = False
-isNonEmpty _ = True
+  if startsWith (fst o) c then o :: os else dropWhileNotPrefix c os
 
 -- A Product's singletons: one tuple per choice of a member on each Set axis.
 singletonsOf : Param -> List Param
@@ -661,8 +693,11 @@ dsubN (PPath (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PProgram None) = True
 dsubN (PProgram (Some a)) (PProgram (Some b)) =
   pathSub (programKey a) (programKey b)
-dsubN (PPrefix (Some a)) (PProgram (Some b)) =
-  pathSub (programKey a) (programKey b)
+-- A text element at a program label is read as that label reads it
+-- (`retagParam`): a pattern with no `/` is the whole label there.
+dsubN (p@(PPrefix (Some _))) (q@(PProgram (Some b))) = match retagParam q p
+  PProgram (Some a) => pathSub (programKey a) (programKey b)
+  _ => False
 dsubN (PProgram (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PSet None) = True
 dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
@@ -671,6 +706,31 @@ dsubN _ (PProduct []) = True
 dsubN (p@(PProduct ax)) (q@(PProduct bx)) =
   domainKey p == domainKey q && allList (axisSub ax) bx
 dsubN _ _ = False
+
+-- Whether the text element [b] holds [a] in the text order and as a path
+-- too.  A row of a text label compares text alone (`dsubN`), where `..` is two
+-- characters; a value in a text bound may be read where a path is taken, and
+-- there `..` climbs (EFFECTS-SEMANTICS §4.1).  So a join keeps `"a/../x"`
+-- beside `"a/*"`, which begins it and does not hold it as a path: the text
+-- order still finds the two within `"a/*"`, and the path order still finds the
+-- first outside it.  Only a component that begins with `.` reads differently
+-- as a path, so text with none is not parsed as one.
+textSub : String -> String -> Bool
+textSub a b
+  | a == b = True
+  | not (isPrefixPattern b) = False
+  | not (startsWith (prefixConcrete b) (prefixConcrete a)) = False
+  | not (hasDotted a) && not (hasDotted b) = True
+  | otherwise = pathSub (pathKey a) (pathKey b)
+
+-- Whether [q] makes [p] redundant in a join: it holds it, and for two text
+-- elements holds it as a path too (`textSub`).
+absorbs : Param -> Param -> Bool
+absorbs (PPrefix (Some b)) (PPrefix (Some a)) = textSub a b
+absorbs q p = dsubN p q
+
+hasDotted : String -> Bool
+hasDotted s = anyList (startsWith ".") (splitOnChar '/' s)
 
 -- A pattern ends in `*` and admits every element it is a prefix of; any
 -- other element is exact and admits only itself: `"/etc/host"` does not
@@ -829,6 +889,8 @@ public export data PathRefusal =
 -- The reason [lo] is not within [hi], when it is one of those.
 export
 pathRefusal : Param -> Param -> Option PathRefusal
+-- Two text elements compare as text, where `..` is two characters.
+pathRefusal (PPrefix _) (PPrefix _) = None
 pathRefusal lo hi = match (pathText lo, pathText hi)
   _ if dsub lo hi => None
   (Some (KPopped _, _), Some _) => Some ClimbsOut
@@ -844,9 +906,11 @@ pathRefusal lo hi = match (pathText lo, pathText hi)
   _ => None
 
 -- A path element's normalized form and its text; a program looked up in `PATH`
--- is not a path.
+-- is not a path.  A text element has the form it is read with where a path is
+-- taken (`textSub`).
 pathText : Param -> Option (PathKey, String)
 pathText (PPath (Some s)) = Some (pathKey s, pathSpelling s)
+pathText (PPrefix (Some s)) = Some (pathKey s, s)
 pathText (PProgram (Some s))
   | isProgramName s = None
   | otherwise = Some (programKey s, programSpelling s)
@@ -942,7 +1006,7 @@ keepMaximalPath p acc =
 
 pathCovers : Param -> Param -> Bool
 pathCovers q p =
-  dsubN p q && (paramSpelling p == paramSpelling q || not (dsubN q p))
+  absorbs q p && (paramSpelling p == paramSpelling q || not (absorbs p q))
 
 -- Whether the antichain of [ps] is one list of elements however they are
 -- grouped before it is taken: one domain, and no two elements that stand for

@@ -1,0 +1,27 @@
+-- The text `"usr*"` holds the path `usr/x`, which the program-name pattern
+-- `usr*` does not admit, under a type constructor as at the top of a type.
+mem : String @"usr*"
+mem = "usr/x"
+
+inList : List (String @Exec "usr*")
+inList = [mem]
+
+inTuple : (String @Exec "usr*", Int)
+inTuple = (mem, 1)
+
+inOption : Option (String @Exec "usr*")
+inOption = Some mem
+
+give : Unit -> String @"usr*"
+give _ = mem
+
+asResult : Unit -> String @Exec "usr*"
+asResult = give
+
+store : Ref (List (String @Exec "usr*")) -> Unit
+store cell = cell := [mem]
+
+wider : List (String @Exec "u*")
+wider = [mem]
+
+main = println (length inList)

@@ -11,7 +11,8 @@
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
-  lookupAxis, domainKey, orderKey, orderLabel, retagParam, joinsInAnyGrouping
+  lookupAxis, domainKey, orderKey, orderLabel, retagParam, joinsInAnyGrouping,
+  patternKeepsSuffix
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -175,7 +176,7 @@ authOrder a =
 -- element.
 export
 authPatternClose : Authority -> Authority
-authPatternClose a = mapConstants extendParam a
+authPatternClose a = mapConstants extendParam (_ => True) a
 
 -- Whether [a] lies in the pattern range: every constant a pattern (a fixed
 -- point of `extendParam`, on a Product's primary axis) and every variable
@@ -204,26 +205,39 @@ authTop top = AConst (subTopOf top)
 -- element has no extension inside itself, so no narrower bound is sound. A
 -- pattern-ranging variable is the exception: whatever it stands for is a
 -- pattern, which admits every extension of a value within it, so it extends
--- to itself.
+-- to itself.  A known suffix that no pattern admits (`patternKeepsSuffix`)
+-- takes it to the top as well.
 export
 authExtend : Authority -> Authority
-authExtend a = mapConstants extendParam a
+authExtend a = mapConstants extendParam (_ => True) a
 
 export
 authAppend : String -> Authority -> Authority
-authAppend suffix a = mapConstants (appendParam suffix) a
+authAppend suffix a =
+  mapConstants
+    (appendParam suffix)
+    (cell => patternKeepsSuffix (authvarDomain cell) suffix)
+    a
 
 -- A Product tuple extends on its primary axis only, as a constant does
--- (`extendParam`).
-mapConstants : (Param -> Param) -> Authority -> Authority
-mapConstants f a = match authNorm a
-  AConst p => AConst (f p)
-  AJoin ms => authJoinAll (map (mapConstants f) ms)
-  AProduct ((name, t) :: rest) =>
-    authNorm (AProduct ((name, mapConstants f t) :: rest))
-  AVar cell =>
-    if authvarIsPattern cell then AVar cell else authTop (authvarDomain cell)
-  v => v
+-- (`extendParam`).  [keeps] is whether a pattern-ranging variable still holds
+-- the extended value.
+mapConstants : (Param -> Param) ->
+  (Ref Authvar -> Bool) ->
+  Authority ->
+  Authority
+mapConstants f keeps a = go a
+  where
+    go term = match authNorm term
+      AConst p => AConst (f p)
+      AJoin ms => authJoinAll (map go ms)
+      AProduct ((name, t) :: rest) => authNorm (AProduct ((name, go t) :: rest))
+      AVar cell =>
+        if authvarIsPattern cell && keeps cell then
+          AVar cell
+        else
+          authTop (authvarDomain cell)
+      v => v
 
 -- The domain's top for a term: from a constant's shape, or a variable's
 -- declared domain. An empty join (the empty authority, a variable's least
@@ -453,6 +467,19 @@ authHasVars a = match authVars a
 export
 authSub : Authority -> Authority -> Bool
 authSub lo hi = authSubN (authNorm lo) (authNorm hi)
+
+-- The bound [hi] as a path label reads it, when [lo] is within it as text and
+-- not as a path (both in canonical form): a value in a text bound may be read
+-- where a path is taken, so it lies within the bound only when it does in both
+-- orders (EFFECTS-SEMANTICS §4.1).  None for a bound that is not text, and for
+-- one that holds [lo] either way.
+export
+pathReadingUnmet : Authority -> Authority -> Option Authority
+pathReadingUnmet lo hi = match authConsts hi
+  Some ((PPrefix (Some _)) :: _) =>
+    let asPath = authRetag (PPath None) hi
+    if authSubN lo hi && not (authSubN lo asPath) then Some asPath else None
+  _ => None
 
 -- `authSub` of two terms already in canonical form.
 export

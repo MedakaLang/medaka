@@ -1123,6 +1123,66 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     ),
   ]
 
+test "a text element is held to a path or a program bound wherever the two meet" = expectEach
+  [
+    (
+      "what still holds where text meets a path or a program label",
+      expectCheckAccept (fixture "order_text_meets_path_accept.mdk"),
+    ),
+    (
+      "a text pattern with no slash under a constructor at a program bound",
+      expectCheckReject (fixture
+        "order_text_under_constructor_at_exec_reject.mdk") [
+        "order_text_under_constructor_at_exec_reject.mdk:7:9: `inList` reaches the text \"usr*\", which holds paths as well as program names, where its declared bound \"usr*\" holds program names alone",
+        "order_text_under_constructor_at_exec_reject.mdk:10:10: `inTuple` reaches the text \"usr*\"",
+        "order_text_under_constructor_at_exec_reject.mdk:13:11: `inOption` reaches the text \"usr*\"",
+        "order_text_under_constructor_at_exec_reject.mdk:19:11: `asResult` reaches the text \"usr*\"",
+        "order_text_under_constructor_at_exec_reject.mdk:22:21: `store` reaches the text \"usr*\"",
+        "order_text_under_constructor_at_exec_reject.mdk:25:8: `wider` reaches the text \"usr*\", which holds paths as well as program names, where its declared bound \"u*\" holds program names alone",
+      ],
+    ),
+    (
+      "a text pattern joined with a program-name pattern, in either order",
+      expectCheckReject (fixture "order_text_join_at_exec_reject.mdk") [
+        "order_text_join_at_exec_reject.mdk:13:17: performs <Exec> where only <Exec \"usr*\", Stdout> is allowed",
+        "order_text_join_at_exec_reject.mdk:16:14: performs <Exec> where only <Exec \"usr*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "a join keeps a text element its pattern does not hold as a path",
+      expectCheckReject (fixture "order_text_join_keeps_popped_reject.mdk") [
+        "order_text_join_keeps_popped_reject.mdk:16:9: `atPath` reaches (\"a/*\" | \"a/../x\") where its declared bound admits only \"a/*\"",
+        "order_text_join_keeps_popped_reject.mdk:19:9: `atText` reaches (\"a/*\" | \"a/../x\") where its declared bound admits only \"a/*\"",
+        "order_text_join_keeps_popped_reject.mdk:24:13: performs <FileRead \"a/*\", FileRead \"a/../x\"> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_text_join_keeps_popped_reject.mdk:30:5: performs <FileRead \"a/*\", FileRead \"a/../x\"> where only <FileRead \"a/*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "a value under a text label's index is held in both orders",
+      expectCheckRejectLine (fixture "order_text_index_popped_reject.mdk") [
+        "order_text_index_popped_reject.mdk:11:7:",
+        "`d` reaches \"a/../x\" where its declared bound admits only \"a/*\"",
+        "a `..` after a named directory is not resolved",
+      ],
+    ),
+    (
+      "a visible suffix that makes a path of a name, or holds a `..`",
+      expectCheckReject (fixture "order_append_visible_suffix_reject.mdk") [
+        "order_append_visible_suffix_reject.mdk:7:10: `slashed` reaches the whole domain where its declared bound admits only \"usr*\"",
+        "order_append_visible_suffix_reject.mdk:10:10: `under` reaches the whole domain where only d is admitted",
+        "order_append_visible_suffix_reject.mdk:16:10: `climbed` reaches the whole domain where its declared bound admits only \"a/*\"",
+      ],
+    ),
+    (
+      "a text abstraction folded past the cap holds each element as a path",
+      expectCheckRejectLine (fixture
+        "order_text_widen_keeps_popped_reject.mdk") [
+        "order_text_widen_keeps_popped_reject.mdk:25:9:",
+        "`atPath` reaches the whole domain where its declared bound admits only \"a/*\"",
+      ],
+    ),
+  ]
+
 test "process exact authority and policy remain indexed" = expectAll [
   expectCheckAccept (fixture "process_positive.mdk"),
   expectCheckReject (fixture "process_negative.mdk") [

@@ -1,0 +1,27 @@
+-- Past the cap a value's abstraction is folded into one pattern, and a text
+-- pattern that does not hold every folded element as a path is the whole
+-- domain.
+pick n =
+  if n == 0 then "a/../x"
+  else if n == 1 then "a/1"
+  else if n == 2 then "a/2"
+  else if n == 3 then "a/3"
+  else if n == 4 then "a/4"
+  else if n == 5 then "a/5"
+  else if n == 6 then "a/6"
+  else if n == 7 then "a/7"
+  else if n == 8 then "a/8"
+  else if n == 9 then "a/9"
+  else if n == 10 then "a/a"
+  else if n == 11 then "a/b"
+  else if n == 12 then "a/c"
+  else if n == 13 then "a/d"
+  else if n == 14 then "a/e"
+  else if n == 15 then "a/f"
+  else if n == 16 then "a/g"
+  else "a/h"
+
+atPath : String @FileRead "a/*"
+atPath = pick 0
+
+main = println atPath

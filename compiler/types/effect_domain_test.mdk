@@ -1,5 +1,5 @@
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
-import support.util.{allList}
+import support.util.{allList, listLen}
 import list.{drop as listDrop}
 import types.effect_domain.{
   Param(..), djoin, drender, dsub, extendParam, appendParam, dantichain,
@@ -132,6 +132,64 @@ test "a path join covers both paths canonically, else is the whole domain" = exp
 test "a user Prefix label's order compares text" = expectAll [
   expectTrue (dsub (PPrefix (Some "cfg/../x")) (PPrefix (Some "cfg/*"))),
   expectEqual " \"cfg/../x\"" (drender (PPrefix (Some "cfg/../x"))),
+]
+
+test "a join keeps a text element its pattern does not hold as a path" = expectAll
+  [
+    expectEqual
+      [" \"cfg/*\"", " \"cfg/../x\""]
+      (map
+        drender
+        (dantichain [PPrefix (Some "cfg/../x"), PPrefix (Some "cfg/*")])),
+    expectEqual
+      [" \"cfg/*\""]
+      (map
+        drender
+        (dantichain [PPrefix (Some "cfg/./x"), PPrefix (Some "cfg/*")])),
+    expectEqual
+      [" \"cfg/*\""]
+      (map
+        drender
+        (dantichain [PPrefix (Some "cfg/.hidden"), PPrefix (Some "cfg/*")])),
+    expectEqual
+      ""
+      (drender (djoin (PPrefix (Some "cfg/../x")) (PPrefix (Some "cfg/y")))),
+    expectEqual
+      " \"cfg/*\""
+      (drender (djoin (PPrefix (Some "cfg/x")) (PPrefix (Some "cfg/y")))),
+  ]
+
+test "a text pattern with no slash is within no program element but the top" = expectAll
+  [
+    expectFalse (dsub (PPrefix (Some "usr*")) (PProgram (Some "usr*"))),
+    expectFalse (dsub (PPrefix (Some "usr*")) (PProgram (Some "u*"))),
+    expectTrue (dsub (PPrefix (Some "usr*")) (PProgram None)),
+    expectTrue (dsub (PPrefix (Some "usrz")) (PProgram (Some "usr*"))),
+    expectTrue (dsub (PPrefix (Some "bin/t*")) (PProgram (Some "bin/*"))),
+    expectEqual
+      ""
+      (drender (djoin (PProgram (Some "usr*")) (PPrefix (Some "usr*")))),
+    expectEqual
+      ""
+      (drender (djoin (PPrefix (Some "usr*")) (PProgram (Some "usr*")))),
+    -- Neither stands for the other, so a join keeps both, and a program cell
+    -- then reads the text one as its whole domain.
+    expectEqual
+      2
+      (listLen (dantichain [PProgram (Some "usr*"), PPrefix (Some "usr*")])),
+  ]
+
+test "a known suffix a pattern does not admit is the whole domain" = expectAll [
+  expectEqual "" (drender (appendParam "/x" (PProgram (Some "usr*")))),
+  expectEqual " \"usr*\"" (drender (appendParam "-x" (PProgram (Some "usr*")))),
+  expectEqual
+    " \"bin/*\""
+    (drender (appendParam "/x" (PProgram (Some "bin/*")))),
+  expectEqual "" (drender (appendParam "/../b" (PPath (Some "a/*")))),
+  expectEqual "" (drender (appendParam ".." (PPath (Some "a/*")))),
+  expectEqual " \"a/*\"" (drender (appendParam "/b..c/d" (PPath (Some "a/*")))),
+  expectEqual "" (drender (appendParam "/../b" (PPrefix (Some "a/*")))),
+  expectEqual " \"usr/x\"" (drender (appendParam "/x" (PProgram (Some "usr")))),
 ]
 
 test "the empty prefix is the domain top under join, coverage and rendering" = expectAll

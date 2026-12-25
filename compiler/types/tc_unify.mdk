@@ -97,13 +97,14 @@ import types.tc_diag.{
 }
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
-  orderRefusal, orderRefusalMsg, authorityTermTextIn, closedJoinMismatchMsg,
-  closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
-  deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp, appendsNumber,
-  interpolateHelp, indexRowMismatchMsg, joinMismatchMsg,
-  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
-  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
-  sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
+  orderRefusal, orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg,
+  authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
+  constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
+  doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
+  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
+  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
+  residualFailureMsg, mismatchSides, sameSpellingHint, sharedLabelClause,
+  shapeMismatchHint, typeMismatchMsg, starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -1574,8 +1575,13 @@ boundFailureMsg mctx name label lower lo hi upper written =
       "`\{name}` reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
     None =>
       "`\{name}` reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
-  else match (orderRefusal lower upper, authConsts upper)
-    (Some p, Some (bound :: _)) => orderRefusalMsg name hi bound p
+  else match (
+    orderRefusal lower upper,
+    authConsts upper,
+    namePatternRefusal lower upper,
+  )
+    (Some p, Some (bound :: _), _) => orderRefusalMsg name hi bound p
+    (_, _, Some p) => namePatternRefusalMsg name hi p
     _ =>
       let why = match authorityPathRefusal lower upper
         Some refusal => "; \{pathRefusalText refusal}"
