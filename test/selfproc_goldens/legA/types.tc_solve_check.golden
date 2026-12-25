@@ -57,9 +57,9 @@ guardsDefaulting : GraphCtx -> UObligation -> Bool
 handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
 hasVectorArgs : GraphCtx -> UObligation -> Bool
-holdAnsweredGoal : SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdAnsweredGoal : GoalWindow -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdDeferredGoals : ModuleCtx -> ImplUniverse -> List UObligation -> Unit
-holdDeterminedGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdDeterminedGoal : GoalWindow -> Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdOpenGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdReachedRow : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> ImplRow -> Unit
 holdReducedGoal : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
@@ -80,8 +80,7 @@ localAbsSlots : ModuleCtx -> Int -> Int -> List Int -> List PredicateSlot
 maybeInferConstraint : ModuleCtx -> (List Int -> List PredicateSlot) -> String -> ScopeId -> Scheme -> Unit
 mentionsDeclared : WrittenContext -> List Mono -> Bool
 methodDictArityInClassEnv : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> String -> Int
-nameHeadVar : List (Int, Mono) -> List (Int, Mono) -> Ref Tyvar -> List (Int, Mono)
-namedByGoal : ModuleCtx -> List Mono -> List (Int, Mono) -> List (Int, Mono)
+nameHeadVar : Ref (List (Int, Mono)) -> List (Int, Mono) -> Ref Tyvar -> List (Int, Mono)
 noVarKey : Int
 noteNumericObligationChecked : GraphCtx -> UObligation -> List Mono -> Unit
 numConstrainedIds : List UObligation -> List Int

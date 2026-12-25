@@ -1,0 +1,37 @@
+-- `od` calls its partner on an empty list whose element nothing fixes, so it owes the
+-- partner's goals on that element.  Two instances unify with `Conv`'s, and one of them
+-- alone holds beside the group's other goals: at `Int` the goal would be closed, and no
+-- instance has its two types.  The one that is left is held to them, and its head writes
+-- one type where they differ in a row or an authority.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a a where
+  conv _ x = x
+
+impl Conv Int a a where
+  conv _ x = x
+
+run : (Unit -> <> Int) -> Int
+run f = f ()
+
+ev n ks = if n == 0 then run (conv ks loud) else od (n - 1)
+od n = ev n []
+
+narrow : List (String @FileRead "a/*") -> Int
+narrow names = length names
+
+wide : List String
+wide = ["/etc/passwd"]
+
+evA n ks = if n == 0 then narrow (conv ks wide) else odA (n - 1)
+odA n = evA n []
+
+main =
+  println (od 3)
+  println (odA 3)

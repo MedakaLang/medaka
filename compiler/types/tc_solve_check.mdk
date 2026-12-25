@@ -1967,6 +1967,7 @@ rejectUnsuppliedCalls mctx declaredIds goals =
           o.uoScope
           o.loc
         holdAnsweredGoal
+          window
           (siteFor mctx)
           mctx.mcCells.residualUnivRef.value
           o.pred.iface
@@ -1978,16 +1979,28 @@ rejectUnsuppliedCalls mctx declaredIds goals =
 -- The hold on a goal a member answers itself, with no call that selected an
 -- instance for it: the instance its verdict reached (`reportUndeterminedGoal`)
 -- is held to the goal, head, context and supers.  Unification, which reached
--- it, compares neither rows nor authority.
-holdAnsweredGoal : SiteCtx ->
+-- it, compares neither rows nor authority.  The reach is read in the verdict's
+-- own [window]: the goals beside this one can rule an instance out, and a goal
+-- the verdict found determined must not be found ambiguous here and left.
+holdAnsweredGoal : GoalWindow ->
+  SiteCtx ->
   ImplUniverse ->
   IfaceRef ->
   List Mono ->
   Option Loc ->
   ScopeId ->
   Unit
-holdAnsweredGoal sx univ iface args loc scope =
-  holdDeterminedGoal AndSupers sx univ (reqWalkStart ()) iface args loc scope
+holdAnsweredGoal window sx univ iface args loc scope =
+  holdDeterminedGoal
+    window
+    AndSupers
+    sx
+    univ
+    (reqWalkStart ())
+    iface
+    args
+    loc
+    scope
 
 -- [window] is the boundary's goal window.  A goal on a live variable waits for
 -- quiescence (`judgeQuiescentGoals`) with the boundary's [rigidIds] and [window].
@@ -2691,6 +2704,7 @@ holdOpenGoal : Below ->
   ScopeId ->
   Unit
 holdOpenGoal below sx univ walk iface args loc scope =
+  let alone = goalWindowOf sx.sxModule.mcGraph []
   match selectableHead sx.sxModule args
     Some _ => match findMatchingImplReqsU ReadsHead sx univ iface args
       Some _ => match below
@@ -2699,9 +2713,9 @@ holdOpenGoal below sx univ walk iface args loc scope =
       -- The instance that unifies with it is held all the same.  A variable can
       -- be quantified by the scheme of another member of a recursive group,
       -- whose use here no binder's caller answers.
-      None => holdDeterminedGoal below sx univ walk iface args loc scope
+      None => holdDeterminedGoal alone below sx univ walk iface args loc scope
     None if allList isBareTyvarMono args && goalsClosed sx.sxModule args => ()
-    None => holdDeterminedGoal below sx univ walk iface args loc scope
+    None => holdDeterminedGoal alone below sx univ walk iface args loc scope
 
 -- A goal with a variable no binder has quantified selects nothing
 -- (`selectableHead`), and the first instance that matches it would be an
@@ -2711,7 +2725,8 @@ holdOpenGoal below sx univ walk iface args loc scope =
 -- (`routeUndeterminedTop`): so that one is held, at the types the unification
 -- gave the goal's variables.  The projection of a wider goal onto its first
 -- positions is not held: the wider goal is judged in its own right.
-holdDeterminedGoal : Below ->
+holdDeterminedGoal : GoalWindow ->
+  Below ->
   SiteCtx ->
   ImplUniverse ->
   ReqWalk ->
@@ -2720,7 +2735,7 @@ holdDeterminedGoal : Below ->
   Option Loc ->
   ScopeId ->
   Unit
-holdDeterminedGoal below sx univ walk iface args loc scope =
+holdDeterminedGoal window below sx univ walk iface args loc scope =
   let mctx = sx.sxModule
   let rigidIds = mctx.mcCells.declaredSigVarIds.value
   let rows = goalRows mctx iface args
@@ -2729,14 +2744,7 @@ holdDeterminedGoal below sx univ walk iface args loc scope =
   else match goalCandidates mctx rigidIds args rows
     [] => ()
     unifying =>
-      match (verdictReach
-        mctx
-        rigidIds
-        (goalWindowOf mctx.mcGraph [])
-        iface
-        args
-        scope
-        unifying)
+      match verdictReach mctx rigidIds window iface args scope unifying
         ReachOne row =>
           holdReachedRow
             below
@@ -2751,6 +2759,8 @@ holdDeterminedGoal below sx univ walk iface args loc scope =
         ReachNone | ReachMany => ()
 
 -- [args] at the types the unification that reached [row] gave their variables.
+-- The unification held the declared variables rigid and answers with their
+-- stand-ins, which are the variables again here.
 argsReaching : ModuleCtx ->
   ImplRow ->
   List (ImplRow, List (Int, Mono)) ->
@@ -2759,29 +2769,27 @@ argsReaching : ModuleCtx ->
 argsReaching mctx (ImplRow id _ _ _ _ _ _) unifying args =
   match filterList (cand => implRowId (fst cand) == id) unifying
     (_, subst) :: _ =>
-      map (substMono mctx.mcGraph (namedByGoal mctx args subst) [] []) args
+      let scratch = Ref subst
+      let cells = flatMap monoVarCells args
+      let declared = sigCellsOf mctx.mcCells.declaredSigVarIds.value cells
+      let reached = map (cohApply scratch >> unrigidSig declared) args
+      let named = fold (nameHeadVar scratch) [] cells
+      map (substMono mctx.mcGraph named [] []) reached
     [] => args
 
--- [subst] with each variable of the freshened head named by the first
--- variable of [args] that reaches it.  A variable the unification only
--- renamed is still the goal's own: a goal met again on another path of a walk
--- is then the goal already judged there, where a head freshened at each visit
--- would make it a new one each time.
-namedByGoal : ModuleCtx -> List Mono -> List (Int, Mono) -> List (Int, Mono)
-namedByGoal mctx args subst =
-  let named = fold (nameHeadVar subst) [] (flatMap monoVarCells args)
-  map ((id, m) => (id, substMono mctx.mcGraph named [] [] m)) subst
-
-nameHeadVar : List (Int, Mono) ->
+-- [named] with the variable [cell] reaches named by [cell], when no earlier
+-- variable of the goal names it.  A variable the unification only renamed is
+-- still the goal's own: a goal met again on another path of a walk is then the
+-- goal already judged there, where a head freshened at each visit would make it
+-- a new one each time.
+nameHeadVar : Ref (List (Int, Mono)) ->
   List (Int, Mono) ->
   Ref Tyvar ->
   List (Int, Mono)
-nameHeadVar subst named cell = match lookupAssocI (tyvarId cell) subst
-  Some reached => match normalize reached
-    TVar head if isNone (lookupAssocI (tyvarId head) named) =>
-      (tyvarId head, TVar cell) :: named
-    _ => named
-  None => named
+nameHeadVar scratch named cell = match cohApply scratch (TVar cell)
+  TVar head if isNone (lookupAssocI (tyvarId head) named) =>
+    (tyvarId head, TVar cell) :: named
+  _ => named
 
 implRowId : ImplRow -> Int
 implRowId (ImplRow id _ _ _ _ _ _) = id
