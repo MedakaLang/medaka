@@ -1,0 +1,33 @@
+#!/bin/sh
+# ab.sh [RUNS]: the cell `Option` (wt-cobase) and the cell-less one (wt-co), each compiled by its own
+# code generator, check and emit the same sources (those of wt-cobase). Bytes once an arm under gdb,
+# then perf stat, arms interleaved.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+N="${1:-3}"
+O="$S/co/ab"; mkdir -p "$O"
+cd "$S/wt-cobase" || exit 2
+A="stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib"
+export MEDAKA_NO_CHECK_STORE=1 GC_MARKERS=1
+for arm in cobase co; do
+  systemd-run --quiet --scope -p MemoryMax=8G -p MemorySwapMax=0 timeout 900 gdb -q -batch -x "$S/alc/bytes.gdb" --args "$S/wt-$arm/medaka" check compiler/driver/medaka_cli.mdk 2>&1 | grep -a "TOTAL_BYTES" | sed "s/^/check $arm /"
+  MEDAKA_CORE_LINT=0 systemd-run --quiet --scope -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 gdb -q -batch -x "$S/alc/bytes.gdb" --args "$S/wt-$arm/medaka_emitter" $A 2>&1 | grep -a "TOTAL_BYTES" | sed "s/^/emit $arm /"
+done
+i=1
+while [ "$i" -le "$N" ]; do
+  for arm in cobase co; do
+    GC_PRINT_STATS=1 systemd-run --quiet --scope -p MemoryMax=8G -p MemorySwapMax=0 timeout 600 perf stat -x, -e cycles:u,instructions:u,task-clock -o "$O/check_${arm}_$i.txt" /usr/bin/time -f "maxrss_kb %M" -o "$O/check_${arm}_$i.rss" "$S/wt-$arm/medaka" check compiler/driver/medaka_cli.mdk > "$O/check_${arm}_$i.out" 2> "$O/check_${arm}_$i.err"
+    printf "check %s run %s exit=%s out=%s collections=%s %s " "$arm" "$i" "$?" "$(sha256sum < "$O/check_${arm}_$i.out" | cut -c1-10)" "$(grep -a -c 'Finished collection\|GC #' "$O/check_${arm}_$i.err")" "$(cat "$O/check_${arm}_$i.rss")"
+    awk -F, '/cycles/ {printf "cycles %.2f G  ", $1/1e9} /instructions/ {printf "instructions %.2f G  ", $1/1e9} /task-clock/ {printf "cpu %.2f s\n", $1/1000}' "$O/check_${arm}_$i.txt"
+  done
+  i=$((i + 1))
+done
+i=1
+while [ "$i" -le 2 ]; do
+  for arm in cobase co; do
+    MEDAKA_CORE_LINT=0 GC_PRINT_STATS=1 systemd-run --quiet --scope -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 perf stat -x, -e cycles:u,instructions:u,task-clock -o "$O/emit_${arm}_$i.txt" /usr/bin/time -f "maxrss_kb %M" -o "$O/emit_${arm}_$i.rss" "$S/wt-$arm/medaka_emitter" $A > "$O/emit_${arm}_$i.out" 2> "$O/emit_${arm}_$i.err"
+    printf "emit %s run %s exit=%s bytes_out=%s collections=%s %s " "$arm" "$i" "$?" "$(wc -c < "$O/emit_${arm}_$i.out")" "$(grep -a -c 'Finished collection\|GC #' "$O/emit_${arm}_$i.err")" "$(cat "$O/emit_${arm}_$i.rss")"
+    awk -F, '/cycles/ {printf "cycles %.2f G  ", $1/1e9} /instructions/ {printf "instructions %.2f G  ", $1/1e9} /task-clock/ {printf "cpu %.2f s\n", $1/1000}' "$O/emit_${arm}_$i.txt"
+    rm -f "$O/emit_${arm}_$i.out"
+  done
+  i=$((i + 1))
+done

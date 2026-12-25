@@ -1,0 +1,16 @@
+#!/bin/sh
+# vm_ab.sh : the Option loop on the bytecode VM and as a built binary, both arms, instructions and bytes
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+O="$S/co/bench/out"; mkdir -p "$O"; export MEDAKA_NO_RUN_CACHE=1 GC_MARKERS=1
+for i in 1 2; do for arm in cobase co; do
+  systemd-run --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 timeout 300 perf stat -x, -e instructions:u,task-clock -o "$O/vm_${arm}_$i.txt" "$S/wt-$arm/medaka" run "$S/co/bench/opt_loop.mdk" > "$O/vm_${arm}_$i.out" 2>/dev/null
+  printf "vm %s run %s exit=%s out=%s " "$arm" "$i" "$?" "$(cat "$O/vm_${arm}_$i.out")"
+  awk -F, '/instructions/ {printf "instructions %.3f G  ", $1/1e9} /task-clock/ {printf "cpu %.2f s\n", $1/1000}' "$O/vm_${arm}_$i.txt"
+done; done
+for arm in cobase co; do
+  "$S/wt-$arm/medaka" build "$S/co/bench/opt_loop.mdk" -o "$O/native_$arm.bin" > "$O/build_$arm.log" 2>&1; echo "build $arm exit=$?"
+  systemd-run --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 timeout 300 perf stat -x, -e instructions:u,task-clock -o "$O/native_$arm.txt" "$O/native_$arm.bin" > "$O/native_$arm.out" 2>/dev/null
+  printf "native %s exit=%s out=%s " "$arm" "$?" "$(cat "$O/native_$arm.out")"
+  awk -F, '/instructions/ {printf "instructions %.3f G  ", $1/1e9} /task-clock/ {printf "cpu %.2f s\n", $1/1000}' "$O/native_$arm.txt"
+  systemd-run --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 timeout 300 gdb -q -batch -x "$S/alc/bytes.gdb" --args "$O/native_$arm.bin" 2>&1 | grep -a "TOTAL_BYTES" | sed "s/^/native $arm /"
+done

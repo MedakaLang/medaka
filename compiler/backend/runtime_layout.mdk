@@ -2,7 +2,7 @@
 
 export
 abiVersion : Int
-abiVersion = 4
+abiVersion = 5
 
 export
 wordBytes : Int
@@ -56,6 +56,18 @@ export
 siteColumnBits : Int
 siteColumnBits = 20
 
+-- An `Option` has no cell.  `None` is `optionNoneWord` and `Some^k None` is `k`
+-- steps of `optionWordStep` above it: even, so not an immediate, and not a
+-- multiple of `wordBytes`, so not a cell.  `Some x` is `x` itself unless `x` is
+-- one of those words, when it is one step above `x`.
+export
+optionNoneWord : Int
+optionNoneWord = 2
+
+export
+optionWordStep : Int
+optionWordStep = 8
+
 export
 reservedCellTag : Int -> Int -> Int
 reservedCellTag tid ordinal = (reservedTypeBase + tid) * ctorTagShift + ordinal
@@ -88,6 +100,10 @@ renderAbiHeader _ = stringConcat [
   "#define MDK_TAG_NIL MDK_TAG(0, 1)\n",
   "#define MDK_TAG_SOME MDK_TAG(1, 0)\n",
   "#define MDK_TAG_NONE MDK_TAG(1, 1)\n",
+  "#define MDK_NONE_WORD \{intToString optionNoneWord}\n",
+  "#define MDK_OPTION_WORD_STEP \{intToString optionWordStep}\n",
+  "#define MDK_IS_OPTION_WORD(w) (((w) & (MDK_OPTION_WORD_STEP - 1)) == MDK_NONE_WORD)\n",
+  "#define MDK_IS_CELL_WORD(w) (((w) & (MDK_WORD_BYTES - 1)) == 0)\n",
   "#define MDK_TAG_OK MDK_TAG(2, 0)\n",
   "#define MDK_TAG_ERR MDK_TAG(2, 1)\n",
   "#define MDK_TAG_LT MDK_TAG(3, 0)\n",

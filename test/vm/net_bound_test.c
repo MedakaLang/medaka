@@ -41,7 +41,7 @@ static int reached(int expected) {
   for (int waits = 0;;) {
     long long got = mdk_net_try_accept(listener);
     if (is_ok(got) && field(got) != mdk_none()) {
-      mdk_net_close(field(field(got)));
+      mdk_net_close(field(got));
       count++;
     } else if (count >= expected || waits++ == 200) {
       return count;

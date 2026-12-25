@@ -30,7 +30,7 @@ static long long fail(int kind, int err, const char *message) {
 static long long stale(void) { return fail(MDK_STDIO_CLOSED, 0, "stdio channel closed"); }
 static long long invalid(const char *message) { return fail(MDK_STDIO_INVALID, 0, message); }
 static int is_byteblock(long long w) {
-  return (w & 1) == 0 && ((const long long *)w)[0] == MDK_BYTEBLOCK_TAG;
+  return MDK_IS_CELL_WORD(w) && ((const long long *)w)[0] == MDK_BYTEBLOCK_TAG;
 }
 static void drop_pins(void) {
   for (int i = 0; i < 2; ++i) if (pins[i] >= 0) { close(pins[i]); pins[i] = -1; }

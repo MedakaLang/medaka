@@ -2,9 +2,9 @@
 #ifndef MEDAKA_ABI_H
 #define MEDAKA_ABI_H
 
-#define MDK_ABI_VERSION 4
-#define MDK_ABI_SYMBOL mdk_runtime_abi_4
-#define MDK_PROGRAM_ABI_SYMBOL mdk_program_abi_4
+#define MDK_ABI_VERSION 5
+#define MDK_ABI_SYMBOL mdk_runtime_abi_5
+#define MDK_PROGRAM_ABI_SYMBOL mdk_program_abi_5
 #define MDK_WORD_BYTES 8
 #define MDK_TAG_SHIFT 4294967296LL
 #define MDK_RESERVED_BASE 65536LL
@@ -23,6 +23,10 @@
 #define MDK_TAG_NIL MDK_TAG(0, 1)
 #define MDK_TAG_SOME MDK_TAG(1, 0)
 #define MDK_TAG_NONE MDK_TAG(1, 1)
+#define MDK_NONE_WORD 2
+#define MDK_OPTION_WORD_STEP 8
+#define MDK_IS_OPTION_WORD(w) (((w) & (MDK_OPTION_WORD_STEP - 1)) == MDK_NONE_WORD)
+#define MDK_IS_CELL_WORD(w) (((w) & (MDK_WORD_BYTES - 1)) == 0)
 #define MDK_TAG_OK MDK_TAG(2, 0)
 #define MDK_TAG_ERR MDK_TAG(2, 1)
 #define MDK_TAG_LT MDK_TAG(3, 0)

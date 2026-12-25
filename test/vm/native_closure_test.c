@@ -120,7 +120,7 @@ int mdk_program_main(int argc, char **argv) {
   mdk_vm_word words[4];
   CHECK(refused(tag(5)), "small int refused");
   CHECK(refused(digits_closure + 4), "misaligned word refused");
-  words[0] = MDK_TAG_SOME; words[1] = 0;
+  words[0] = MDK_TAG_OK; words[1] = 0;
   words[2] = (mdk_vm_word)(uintptr_t)refused_vector; words[3] = 0;
   mdk_vm_word data = mdk_vm_make_cell(words[0], 3, words + 1);
   CHECK(data && refused(data), "constructor header refused");

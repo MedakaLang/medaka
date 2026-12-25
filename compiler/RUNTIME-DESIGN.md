@@ -488,8 +488,9 @@ every value (see the Bool-vs-Int note in 8.4).
 A value is one 64-bit machine word. The low bit discriminates:
 
 - **low bit 1 → immediate.** The other 63 bits are a signed integer. `Int`, `Char`
-  (codepoint), `Bool` (0/1), `Unit` (0), and **nullary data constructors** (`None`,
-  `Nil`, `True`, an enum's tag index) are all immediates — *no allocation*.
+  (codepoint), `Bool` (0/1), `Unit` (0), and **nullary data constructors**
+  (`Nil`, `True`, an enum's tag index) are all immediates — *no allocation*.
+  (`None` was one until §8.8 gave `Option` words of its own.)
   Untag = `ashr 1`; tag = `(x << 1) | 1`. This is exactly OCaml's own scheme.
 - **low bit 0 → pointer.** An 8-byte-aligned pointer to a heap cell (whose low 3
   bits are therefore 0). `Float`, `String`, `Tuple`, `List` cons, `Array`,
@@ -509,8 +510,8 @@ this: `{ i64 header, double }`.
   is the property NaN-box cannot offer under Boehm. **The spike now runs on Boehm**
   (2026-06-07): `mdk_alloc` → `GC_malloc`; this odd-immediate invariant is exactly
   what makes the conservative scan sound, now that nullary ctors are immediates too.
-- **Nullary constructors are free** — `None`/`Nil`/enum tags never allocate, a real
-  win for the `Option`/`List`/`Result`-heavy stdlib.
+- **Nullary constructors are free** — `Nil`/enum tags never allocate, a real
+  win for the `List`/`Result`-heavy stdlib.
 - **Proven** — it is what the spike runs, and it is OCaml's battle-tested scheme,
   so the reference interpreter and the native backend share an integer model.
 
@@ -779,6 +780,66 @@ function's comment). Both backends read the same table.
   index. This is the order GHC uses for class dictionaries (superclass fields before
   methods).
 
+### 8.8 `Option` has no cell (2026-12-25, ABI version 5)
+
+An amendment to the native encoding of §8.1, approved by Val on 2026-12-25. It
+leaves the shared contract of §8.6 as it was: boxing is not observable, and the
+WasmGC encoding is unchanged.
+
+§8.1 uses two of the eight values the low three bits of a word can take: odd words
+are immediates and multiples of 8 are cells. `Option` takes one more.
+
+- `None` is the word 2.
+- `Some^k None` is the word `8k + 2`: even, so not an immediate, and not a multiple
+  of 8, so not a cell.
+- `Some x` is `x` itself, unless `x` is one of the words above, when it is `x + 8`.
+
+So a `Some` allocates nothing, the payload of a `Some` word `w` is `w - 8` when
+`(w & 7) == 2` and `w` otherwise, and the test for `None` is one compare with 2.
+Nesting needs no type information: `Some None` (10) and `None` (2) are different
+words, and so are `Some (Some None)` (18) and `Some None`.
+
+**What it rests on.** A word does not say whether it is an `Option`: `Some 3` and
+`3` are the same word. Every test and read of one is therefore licensed by the
+static type of the value, which is the rule §2c already sets for `hash`, `Debug`,
+`Eq` and `Ord`. `Some` and `None` are prelude constructors that a program cannot
+redeclare, so the names identify the type.
+
+**Who knows the words.** `optionNoneWord` and `optionWordStep` in
+`compiler/backend/runtime_layout.mdk` are the constants; `runtime/medaka_abi.h`
+carries them to C as `MDK_NONE_WORD`, `MDK_OPTION_WORD_STEP`, `MDK_IS_OPTION_WORD`
+and `MDK_IS_CELL_WORD`.
+
+| Place | What it does |
+|---|---|
+| `emitCtorAlloc`, `emitSomePayload`, `discReg` (`compiler/backend/llvm_emit.mdk`) | generated code builds, reads and tests the words inline |
+| `mdk_some`, `mdk_none` (`runtime/medaka_rt.c`) | the only places C builds one; no extern takes an `Option` argument |
+| `mdk_vm_construct`, `mdk_vm_constructor_test`, `mdk_vm_some_payload` (`runtime/vm/constructor.c`) | the VM; bytecode reads a payload with `SOME_PAYLOAD`, never `FIELD_GET` |
+
+**What follows from it.**
+
+- A test of the low bit no longer separates cells from everything else. The runtime's
+  type-lost fallbacks (`mdk_value_eq` and its relatives) and the write barrier ask
+  `MDK_IS_CELL_WORD` before they read a header.
+- Run-time dispatch on a receiver's tag (`emitArgTagDispatch`) has no arm for an impl
+  of `Option`; such a site is an emitter gap, reported when the program is compiled.
+- A `Some` is never the constructor of a tail call modulo cons
+  (`compiler/backend/trmc_analysis.mdk`): there is no cell for the next iteration
+  to fill.
+- `MDK_TAG_SOME` and `MDK_TAG_NONE` remain as identities of the two constructors in
+  the VM's tables. No cell carries either as a header.
+- A payload read that no test licensed is quiet in generated code: on the `None`
+  word it gives -6, where a field load of an immediate faulted. Every such read
+  follows its test by construction of the decision tree and of `emitRefutMatch`;
+  the VM's `SOME_PAYLOAD` checks and refuses.
+- Both emitters refuse a program in which a type other than `Option` declares
+  `Some` or `None` (`requireOptionNames`; `reserveCtorSet` in
+  `compiler/backend/bc_emit_data.mdk`). Resolve already rejects it wherever the
+  prelude is loaded; an emission without the prelude is the case left.
+
+Measured on the compiler itself (`archive/perf/2026-12-25-cell-less-option.Din09b/REPORT.md`):
+`check` allocates 6.0% fewer bytes and runs 2.6% fewer instructions.
+
 ---
 
 ## 9. GC strategy — keep Boehm (decided 2026-07-16); the revisit trigger
@@ -845,8 +906,9 @@ adds is a write barrier. The contract is in one place, the comment on
   allocation. Generated code has two such stores, `setRef` and
   `arraySetUnsafe`, and writes one call after each (`emitStoreBarrier`,
   `compiler/backend/llvm_emit.mdk`). The call is `mdk_gc_wb_val`, which is
-  inlined at the link and tests the stored word's tag bit first, so a store of
-  an immediate reads no memory. The emitter writes no test of its own: that
+  inlined at the link and tests the stored word's low three bits first, so a
+  store of a word that is not a cell (an immediate, an `Option` word of §8.8)
+  reads no memory. The emitter writes no test of its own: that
   would be a branch on a stored word in the IR of functions whose source has
   none, which `pds/test/constant_time_signing.sh` counts in the signing
   closure. The runtime's C helpers call `mdk_gc_wb` at their own stores;

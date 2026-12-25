@@ -27,9 +27,9 @@ static int invoke(const mdk_vm_extern *call, mdk_vm_word arg, mdk_vm_word *resul
   return call && call->invoke(&arg, result, NULL);
 }
 static int some_string(mdk_vm_word value, const char *expected, size_t size) {
-  mdk_vm_word *cell = mdk_vm_cell(value, 2);
-  if (!cell || cell[0] != MDK_TAG_SOME || !mdk_vm_string(cell[1])) return 0;
-  mdk_vm_word *string = (mdk_vm_word *)(uintptr_t)cell[1];
+  /* A `Some` has no cell: the word is its payload's. */
+  if (!mdk_vm_string(value)) return 0;
+  mdk_vm_word *string = (mdk_vm_word *)(uintptr_t)value;
   return string[1] == (mdk_vm_word)size &&
     !memcmp((const char *)string + MDK_STRING_BYTES_OFFSET, expected, size);
 }
@@ -88,7 +88,7 @@ static int run_cases(void) {
   if (invoke(sleep, 0, &result) || invoke(sleep, 2, &result)) return 0;
   const char *name = "MEDAKA_VM_HOST_QUERY_C_TEST";
   mdk_vm_word key = mdk_str_lit(name, (long long)strlen(name));
-  if (unsetenv(name) || !invoke(env, key, &result) || result != MDK_TAG_NONE * 2 + 1) return 0;
+  if (unsetenv(name) || !invoke(env, key, &result) || result != MDK_NONE_WORD) return 0;
   if (setenv(name, "", 1) || !invoke(env, key, &result) || !some_string(result, "", 0)) return 0;
   if (setenv(name, "hé🐟", 1) || !invoke(env, key, &result) || !some_string(result, "hé🐟", 7)) return 0;
   const char invalid_utf8[] = {'a', (char)0xff, 'b', 0};
