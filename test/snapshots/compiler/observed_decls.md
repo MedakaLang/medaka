@@ -1,5 +1,5 @@
 # META
-source_lines=623
+source_lines=621
 stages=DESUGAR,MARK
 # SOURCE
 -- What another module reads of a module's declarations, as text: the part of a
@@ -7,15 +7,17 @@ stages=DESUGAR,MARK
 -- again.
 
 import frontend.ast.{
-  ConPayload(..), DataVis(..), Decl(..), Field(..), FunClause(..),
-  IfaceMethod(..), ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..),
-  Ty(..), UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs,
-  noBinderId, noDeclLoc
+  ConPayload(..), Decl(..), Field(..), FunClause(..), IfaceMethod(..),
+  ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..), Ty(..),
+  UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs, noBinderId,
+  noDeclLoc
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
-import frontend.visibility.{declExportsCtors, directIn, nsValues}
+import frontend.visibility.{
+  declExportsCtors, declExportsIn, directIn, nsTypes, nsValues
+}
 import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
 import list.{reverse}
 import string.{join}
@@ -230,11 +232,7 @@ ctorsShown decl = declExportsCtors (bareDecl decl)
 
 -- Whether another module can write the name of the type [decl] declares.
 typeExported : Decl -> Bool
-typeExported decl = match bareDecl decl
-  DData { dataVis = VisPrivate, ... } => False
-  DData { ... } => True
-  DNewtype { newtypePub, ... } => newtypePub
-  _ => False
+typeExported decl = declExportsIn nsTypes (bareDecl decl)
 
 -- Whether the type declaration [decl] derives no impl.  The impls a `deriving`
 -- clause becomes are read by every module that sees the type, whatever name
@@ -627,11 +625,11 @@ isNumber : String -> Bool
 isNumber text = isSome (stringToInt text)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "DataVis" true) (mem "Decl" true) (mem "Field" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "declAttrs" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Field" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "declAttrs" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsCtors" false) (mem "directIn" false) (mem "nsValues" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsCtors" false) (mem "declExportsIn" false) (mem "directIn" false) (mem "nsTypes" false) (mem "nsValues" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -672,7 +670,7 @@ isNumber text = isSome (stringToInt text)
 (DTypeSig false "ctorsShown" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "ctorsShown" ((PVar "decl")) (EApp (EVar "declExportsCtors") (EApp (EVar "bareDecl") (EVar "decl"))))
 (DTypeSig false "typeExported" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "typeExported" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPrivate"))) true) () (EVar "False")) (arm (PRec "DData" () true) () (EVar "True")) (arm (PRec "DNewtype" ((rf "newtypePub" None)) true) () (EVar "newtypePub")) (arm PWild () (EVar "False"))))
+(DFunDef false "typeExported" ((PVar "decl")) (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EApp (EVar "bareDecl") (EVar "decl"))))
 (DTypeSig false "derivesNone" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "derivesNone" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataDerives" None)) true) () (EApp (EVar "isEmpty") (EVar "dataDerives"))) (arm (PRec "DNewtype" ((rf "newtypeDerives" None)) true) () (EApp (EVar "isEmpty") (EVar "newtypeDerives"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "typeHead" (TyFun (TyCon "Decl") (TyCon "Decl")))
@@ -745,11 +743,11 @@ isNumber text = isSome (stringToInt text)
 (DFunDef false "isNumber" ((PVar "text")) (EApp (EVar "isSome") (EApp (EVar "stringToInt") (EVar "text"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "DataVis" true) (mem "Decl" true) (mem "Field" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "declAttrs" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Field" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Ty" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "declAttrs" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsCtors" false) (mem "directIn" false) (mem "nsValues" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsCtors" false) (mem "declExportsIn" false) (mem "directIn" false) (mem "nsTypes" false) (mem "nsValues" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -790,7 +788,7 @@ isNumber text = isSome (stringToInt text)
 (DTypeSig false "ctorsShown" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "ctorsShown" ((PVar "decl")) (EApp (EVar "declExportsCtors") (EApp (EVar "bareDecl") (EVar "decl"))))
 (DTypeSig false "typeExported" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "typeExported" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPrivate"))) true) () (EVar "False")) (arm (PRec "DData" () true) () (EVar "True")) (arm (PRec "DNewtype" ((rf "newtypePub" None)) true) () (EVar "newtypePub")) (arm PWild () (EVar "False"))))
+(DFunDef false "typeExported" ((PVar "decl")) (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EApp (EVar "bareDecl") (EVar "decl"))))
 (DTypeSig false "derivesNone" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "derivesNone" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PRec "DData" ((rf "dataDerives" None)) true) () (EApp (EMethodRef "isEmpty") (EVar "dataDerives"))) (arm (PRec "DNewtype" ((rf "newtypeDerives" None)) true) () (EApp (EMethodRef "isEmpty") (EVar "newtypeDerives"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "typeHead" (TyFun (TyCon "Decl") (TyCon "Decl")))

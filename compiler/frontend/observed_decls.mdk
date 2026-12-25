@@ -3,15 +3,17 @@
 -- again.
 
 import frontend.ast.{
-  ConPayload(..), DataVis(..), Decl(..), Field(..), FunClause(..),
-  IfaceMethod(..), ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..),
-  Ty(..), UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs,
-  noBinderId, noDeclLoc
+  ConPayload(..), Decl(..), Field(..), FunClause(..), IfaceMethod(..),
+  ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..), Ty(..),
+  UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs, noBinderId,
+  noDeclLoc
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
-import frontend.visibility.{declExportsCtors, directIn, nsValues}
+import frontend.visibility.{
+  declExportsCtors, declExportsIn, directIn, nsTypes, nsValues
+}
 import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
 import list.{reverse}
 import string.{join}
@@ -226,11 +228,7 @@ ctorsShown decl = declExportsCtors (bareDecl decl)
 
 -- Whether another module can write the name of the type [decl] declares.
 typeExported : Decl -> Bool
-typeExported decl = match bareDecl decl
-  DData { dataVis = VisPrivate, ... } => False
-  DData { ... } => True
-  DNewtype { newtypePub, ... } => newtypePub
-  _ => False
+typeExported decl = declExportsIn nsTypes (bareDecl decl)
 
 -- Whether the type declaration [decl] derives no impl.  The impls a `deriving`
 -- clause becomes are read by every module that sees the type, whatever name
