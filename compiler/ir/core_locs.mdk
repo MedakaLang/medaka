@@ -104,6 +104,7 @@ mapPat m (POr ps) = POr (map (mapPat m) ps)
 mapPat _ (PRng lo hi inclusive) = PRng lo hi inclusive
 mapPat m (PRec name origin fields rest) =
   PRec name origin (map (mapRecField m) fields) rest
+mapPat m (PLoc _ inner) = mapPat m inner
 mapPat m (PAnn inner ty) =
   let inner2 = mapPat m inner
   PAnn inner2 (mapTy m.onLoc ty)

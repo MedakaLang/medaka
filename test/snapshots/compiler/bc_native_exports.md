@@ -588,7 +588,7 @@ patRefs (PList ps) = flatMap patRefs ps
 patRefs (PAs _ _ _ p) = patRefs p
 patRefs (POr ps) = flatMap patRefs ps
 patRefs (PRec name _ fields _) = name :: flatMap fieldRefs fields
-patRefs (PAnn p _) = patRefs p
+patRefs (PAnn p _ | PLoc _ p) = patRefs p
 patRefs (PVar _ _ _) = []
 patRefs PWild = []
 patRefs (PLit _) = []
@@ -750,7 +750,7 @@ stmtRefs _ = []
 (DFunDef false "patRefs" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "ps")))
 (DFunDef false "patRefs" ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "fieldRefs")) (EVar "fields"))))
-(DFunDef false "patRefs" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patRefs") (EVar "p")))
+(DFunDef false "patRefs" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "PVar" PWild PWild PWild)) (EListLit))
 (DFunDef false "patRefs" ((PCon "PWild")) (EListLit))
 (DFunDef false "patRefs" ((PCon "PLit" PWild)) (EListLit))
@@ -900,7 +900,7 @@ stmtRefs _ = []
 (DFunDef false "patRefs" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "ps")))
 (DFunDef false "patRefs" ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "fieldRefs")) (EVar "fields"))))
-(DFunDef false "patRefs" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patRefs") (EVar "p")))
+(DFunDef false "patRefs" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "PVar" PWild PWild PWild)) (EListLit))
 (DFunDef false "patRefs" ((PCon "PWild")) (EListLit))
 (DFunDef false "patRefs" ((PCon "PLit" PWild)) (EListLit))

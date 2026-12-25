@@ -1240,7 +1240,7 @@ test "a type that holds the variable twice is one infinite type" = checks (only
 
 test "a range has two bounds and one type to disagree with" = checks (only
   "k = match \"abc\"\n  1..=9 => 1\n  _ => 3\n\nmain = println k\n") [
-  "error: main.mdk:1:4: type mismatch: Int vs String",
+  "error: main.mdk:2:2: type mismatch: Int vs String",
 ]
 
 -- ── ambiguity ─────────────────────────────────────────────────────────────
@@ -1633,7 +1633,7 @@ test "a match and a clause name a constructor imported under an alias as the mod
     (
       "a repeated clause",
       warns "f : M.Col -> Int\nf M.Red = 1\nf M.Red = 2\nf _ = 3" [
-        "warning: main.mdk:6:10: unreachable clause of `f`; earlier clauses already cover it",
+        "warning: main.mdk:6:2: unreachable clause of `f`; earlier clauses already cover it",
       ],
     ),
     (

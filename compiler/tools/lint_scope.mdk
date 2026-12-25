@@ -302,7 +302,7 @@ patNames (PCon n _ ps) = n :: flatMap patNames ps
 patNames (PCons a b) = patNames a ++ patNames b
 patNames (PTuple ps) = flatMap patNames ps
 patNames (PList ps) = flatMap patNames ps
-patNames (PAs _ _ _ p) = patNames p
+patNames (PAs _ _ _ p | PLoc _ p) = patNames p
 patNames (POr ps) = flatMap patNames ps
 patNames (PRec n _ fields _) = n :: flatMap recFieldNames fields
 patNames (PAnn p ty) = patNames p ++ tyNames ty
@@ -425,7 +425,7 @@ patNameSites (PAs x l _ p) = NameSite x l SiteAs :: patNameSites p
 patNameSites (POr ps) = flatMap patNameSites ps
 patNameSites (PRng _ _ _) = []
 patNameSites (PRec _ _ fields _) = flatMap recFieldNameSites fields
-patNameSites (PAnn p _) = patNameSites p
+patNameSites (PAnn p _ | PLoc _ p) = patNameSites p
 
 recFieldNameSites : RecPatField -> List NameSite
 recFieldNameSites (RecPatField name l _ None) = [NameSite name l SitePun]

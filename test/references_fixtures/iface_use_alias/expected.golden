@@ -1,4 +1,4 @@
-main|ctor|Box  DEF main.mdk:3:11  USES 0  
+main|ctor|Box  DEF main.mdk:3:11  USES 1  main.mdk:6:7
 main|ty|Box  DEF main.mdk:3:5  USES 1  main.mdk:5:13
 main|val|main  DEF main.mdk:9:0 main.mdk:8:0  USES 0  
 shape|method|area  DEF shape.mdk:2:2 main.mdk:6:2  USES 0  

@@ -531,6 +531,7 @@ renamePat f (PList ps) = PList (map (renamePat f) ps)
 renamePat f (POr ps) = POr (map (renamePat f) ps)
 renamePat f (PRec c org fields open) =
   PRec c org (map (renameRecField f) fields) open
+renamePat f (PLoc _ p) = renamePat f p
 renamePat f (PAnn p t) = PAnn (renamePat f p) t
 renamePat _ PWild = PWild
 renamePat _ (PLit l) = PLit l

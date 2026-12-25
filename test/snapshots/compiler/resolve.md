@@ -1,5 +1,5 @@
 # META
-source_lines=6756
+source_lines=6802
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -47,6 +47,8 @@ import frontend.ast.{
   Loc(..),
   declNameLoc,
   orElseLoc,
+  patLoc,
+  writtenLoc,
   Lit(..),
   Ty(..),
   TyConOrigin(..),
@@ -204,9 +206,9 @@ public export data AmbigDecl = AmbigDecl {
   adAlone : Bool,
 }
 
--- What the location of an unknown-constructor error starts at.  A pattern
--- carries no location, so an error for one is placed on the construct around
--- it (a clause's body, a `match`'s scrutinee): text other than the constructor.
+-- What the location of an unknown-constructor error starts at.  A pattern with
+-- no place of its own (`PLoc`) has its error on the construct around it (a
+-- clause's body, a `match`'s scrutinee): text other than the constructor.
 public export data CtorPlace = AtConstructor | AroundPattern
 
 -- Stage B (WS-4 / F6): every ctor carries a trailing `Option Loc` — the source
@@ -829,12 +831,39 @@ patsBindings ps = flatMap patBindings ps
 -- `x x => …`).  The language binds each variable exactly once; a repeat is not
 -- shadowing (these binders share one scope) but a silent drop — `(x, x)` binds
 -- only the FIRST component → runtime garbage.  `findDups` yields each repeated
--- name once (keyed on the 2nd occurrence).  Patterns carry no own Loc, so the
--- error is positioned at the enclosing clause/expr span `loc`.  `kind` is the
+-- name once per repeat, and the error is at that repeat's name, or at the
+-- enclosing clause/expr span `loc` where the binder has no place.  `kind` is the
 -- group's noun phrase ("pattern" / "parameter list").
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
-patGroupDupErrors loc kind ps =
-  map (n => DuplicateBinder kind n loc) (findDups [] (patsBindings ps))
+patGroupDupErrors loc kind ps = match findDups [] (patsBindings ps)
+  [] => []
+  _ =>
+    map
+      ((n, at) => DuplicateBinder kind n (orElseLoc at loc))
+      (repeatedBinders omEmpty (flatMap binderPlaces ps))
+
+-- The binders of a group whose name an earlier one binds, in order.
+repeatedBinders : OrdMap Unit ->
+  List (String, Option Loc) ->
+  List (String, Option Loc)
+repeatedBinders _ [] = []
+repeatedBinders seen ((n, at) :: rest)
+  | omHasKey n seen = (n, at) :: repeatedBinders seen rest
+  | otherwise = repeatedBinders (omInsert n () seen) rest
+
+-- The names a pattern binds, in `patBindings` order, each where it is written.
+binderPlaces : Pat -> List (String, Option Loc)
+binderPlaces (PVar x loc _) = [(x, writtenLoc loc)]
+binderPlaces (PAs x loc _ p) = (x, writtenLoc loc) :: binderPlaces p
+binderPlaces (PCon _ _ ps | PTuple ps | PList ps) = flatMap binderPlaces ps
+binderPlaces (PCons h t) = binderPlaces h ++ binderPlaces t
+binderPlaces (POr (p :: _) | PAnn p _ | PLoc _ p) = binderPlaces p
+binderPlaces (PRec _ _ fields _) = flatMap fieldBinderPlaces fields
+binderPlaces (PWild | PLit _ | PRng _ _ _ | POr []) = []
+
+fieldBinderPlaces : RecPatField -> List (String, Option Loc)
+fieldBinderPlaces (RecPatField n l _ None) = [(n, writtenLoc l)]
+fieldBinderPlaces (RecPatField _ _ _ (Some p)) = binderPlaces p
 
 -- ── check_type ────────────────────────────────────────────────────────────
 -- Where a context was written that no declaration reads.
@@ -1130,30 +1159,36 @@ checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = a
     ++ flatMap (checkTypeLost InsideType [] cur env) args
 
 -- ── check_pat ─────────────────────────────────────────────────────────────
+-- [cur] is the construct around the pattern, which locates what the pattern has no
+-- place for.
 checkPat : Option Loc -> Env -> Pat -> List ResError
-checkPat cur env x0 = go x0
+checkPat cur env p = checkPatAt AroundPattern cur env p
+
+-- [cur] is the span of what [place] says.
+checkPatAt : CtorPlace -> Option Loc -> Env -> Pat -> List ResError
+checkPatAt place cur env x0 = go x0
   where
     go (PCon c _ ps) =
-      map aroundPattern (ctorOccurrenceErrs env c cur)
+      map (withCtorPlace place) (ctorOccurrenceErrs env c cur)
         ++ flatMap (checkPat cur env) ps
-    go (PCons a b) = go a ++ go b
+    go (PCons a b) = checkPat cur env a ++ checkPat cur env b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
     go (PAs _ _ _ p) = go p
     go (POr ps) = flatMap (checkPat cur env) ps ++ orBinderErrors cur ps
-    go (PRec name _ fields _) = checkRecPat cur env name fields
+    go (PRec name _ fields _) = checkRecPat place cur env name fields
+    go (PLoc loc p) = checkPatAt AtConstructor (Some loc) env p
     go (PAnn p _) = go p
     go (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
--- An error for a constructor a pattern writes: [cur] is the construct around
--- the pattern, which the error says of its location.
-aroundPattern : ResError -> ResError
-aroundPattern (UnknownConstructor n loc sug _) =
-  UnknownConstructor n loc sug AroundPattern
-aroundPattern e = e
+-- An unknown-constructor error that says its location is [place].
+withCtorPlace : CtorPlace -> ResError -> ResError
+withCtorPlace place (UnknownConstructor n loc sug _) =
+  UnknownConstructor n loc sug place
+withCtorPlace _ e = e
 
 -- Every alternative of an or-pattern binds the same names (order and
--- repetition aside).  One error per or-pattern: the first alternative that
+-- repetition aside).  One error per or-pattern, at the first alternative that
 -- differs from alternative 1.
 orBinderErrors : Option Loc -> List Pat -> List ResError
 orBinderErrors _ [] = []
@@ -1162,7 +1197,11 @@ orBinderErrors cur (p :: rest) =
   match filter (q => not (sameBinders names (patBindings q))) rest
     [] => []
     q :: _ => [
-      OrPatternBinders names (patBindings q) (any isBareVarPat (p :: rest)) cur,
+      OrPatternBinders
+        names
+        (patBindings q)
+        (any isBareVarPat (p :: rest))
+        (orElseLoc (patLoc q) cur),
     ]
 
 sameBinders : List String -> List String -> Bool
@@ -1176,9 +1215,14 @@ renderBinderSet : List String -> String
 renderBinderSet [] = "no names"
 renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
 
-checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecPat cur env name fields =
-  match map aroundPattern (ctorOccurrenceErrs env name cur)
+checkRecPat : CtorPlace ->
+  Option Loc ->
+  Env ->
+  String ->
+  List RecPatField ->
+  List ResError
+checkRecPat place cur env name fields =
+  match map (withCtorPlace place) (ctorOccurrenceErrs env name cur)
     [] => flatMap (checkRecField cur env name (headOwner env name)) fields
     -- The fields of a head that names no constructor are not judged against it.
     errs => errs ++ flatMap (recFieldSub cur env) fields
@@ -1189,8 +1233,9 @@ checkRecField : Option Loc ->
   (String, String) ->
   RecPatField ->
   List ResError
-checkRecField cur env name owner (f@(RecPatField fname _ _ _)) =
-  fieldVerdict cur env name owner fname ++ recFieldSub cur env f
+checkRecField cur env name owner (f@(RecPatField fname loc _ _)) =
+  fieldVerdict (orElseLoc (writtenLoc loc) cur) env name owner fname
+    ++ recFieldSub cur env f
 
 -- The constructor a bound record head [n] names, as a field owner.  The head is
 -- bound (`ctorOccurrenceErrs` reported nothing), so the scope binds one.
@@ -2805,6 +2850,7 @@ checkDefaultClause env (FunClause pats body) = checkClauseBody env pats body
 checkClauseBody : Env -> List Pat -> Expr -> List ResError
 checkClauseBody env pats body =
   flatMap (checkPat (firstExprLoc body) env) pats
+    ++ patGroupDupErrors (firstExprLoc body) "parameter list" pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
 -- [loc] is the span of the interface name in the head.
@@ -6765,7 +6811,7 @@ stampOneModule mid answer prog =
 (DUse false (UseAlias ("char") "Char"))
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "interfaceAliases" false) (mem "libraryRenames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "qualTermLabels" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "qualTermLabels" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "replicate" false) (mem "take" false) (mem "zip" false))))
@@ -6916,7 +6962,21 @@ stampOneModule mid answer prog =
 (DTypeSig false "patsBindings" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patsBindings" ((PVar "ps")) (EApp (EApp (EVar "flatMap") (EVar "patBindings")) (EVar "ps")))
 (DTypeSig false "patGroupDupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "patGroupDupErrors" ((PVar "loc") (PVar "kind") (PVar "ps")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "DuplicateBinder") (EVar "kind")) (EVar "n")) (EVar "loc")))) (EApp (EApp (EVar "findDups") (EListLit)) (EApp (EVar "patsBindings") (EVar "ps")))))
+(DFunDef false "patGroupDupErrors" ((PVar "loc") (PVar "kind") (PVar "ps")) (EMatch (EApp (EApp (EVar "findDups") (EListLit)) (EApp (EVar "patsBindings") (EVar "ps"))) (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "at"))) (EApp (EApp (EApp (EVar "DuplicateBinder") (EVar "kind")) (EVar "n")) (EApp (EApp (EVar "orElseLoc") (EVar "at")) (EVar "loc"))))) (EApp (EApp (EVar "repeatedBinders") (EVar "omEmpty")) (EApp (EApp (EVar "flatMap") (EVar "binderPlaces")) (EVar "ps")))))))
+(DTypeSig false "repeatedBinders" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "repeatedBinders" (PWild (PList)) (EListLit))
+(DFunDef false "repeatedBinders" ((PVar "seen") (PCons (PTuple (PVar "n") (PVar "at")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "n") (EVar "at")) (EApp (EApp (EVar "repeatedBinders") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "repeatedBinders") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "binderPlaces" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "binderPlaces" ((PCon "PVar" (PVar "x") (PVar "loc") PWild)) (EListLit (ETuple (EVar "x") (EApp (EVar "writtenLoc") (EVar "loc")))))
+(DFunDef false "binderPlaces" ((PCon "PAs" (PVar "x") (PVar "loc") PWild (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EVar "writtenLoc") (EVar "loc"))) (EApp (EVar "binderPlaces") (EVar "p"))))
+(DFunDef false "binderPlaces" ((POr (PCon "PCon" PWild PWild (PVar "ps")) (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")))) (EApp (EApp (EVar "flatMap") (EVar "binderPlaces")) (EVar "ps")))
+(DFunDef false "binderPlaces" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "binderPlaces") (EVar "h")) (EApp (EVar "binderPlaces") (EVar "t"))))
+(DFunDef false "binderPlaces" ((POr (PCon "POr" (PCons (PVar "p") PWild)) (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "binderPlaces") (EVar "p")))
+(DFunDef false "binderPlaces" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "fieldBinderPlaces")) (EVar "fields")))
+(DFunDef false "binderPlaces" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DTypeSig false "fieldBinderPlaces" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "fieldBinderPlaces" ((PCon "RecPatField" (PVar "n") (PVar "l") PWild (PCon "None"))) (EListLit (ETuple (EVar "n") (EApp (EVar "writtenLoc") (EVar "l")))))
+(DFunDef false "fieldBinderPlaces" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "binderPlaces") (EVar "p")))
 (DData Public "ContextPlace" () ((variant "InsideType" (ConPos)) (variant "OnAlias" (ConPos)) (variant "OnField" (ConPos))) ())
 (DTypeSig false "contextPlaceWord" (TyFun (TyCon "ContextPlace") (TyCon "String")))
 (DFunDef false "contextPlaceWord" ((PCon "InsideType")) (ELit (LString "InsideType")))
@@ -6979,13 +7039,15 @@ stampOneModule mid answer prog =
 (DTypeSig false "checkConstraint" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkConstraint" ((PVar "cur") (PVar "env") (PRec "Constraint" ((rf "constraintHead" (PVar "iface")) (rf "constraintArgs" (PVar "args")) (rf "constraintLoc" (PVar "loc"))) false)) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EVar "loc")) (EIf (EBinOp "||" (EApp (EApp (EVar "hasType") (EVar "env")) (EVar "iface")) (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EFieldAccess (EVar "env") "imported"))) (EListLit (EApp (EApp (EVar "TypeAsInterface") (EVar "iface")) (EVar "loc"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "loc"))))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "checkTypeLost") (EVar "InsideType")) (EListLit)) (EVar "cur")) (EVar "env"))) (EVar "args"))))
 (DTypeSig false "checkPat" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "aroundPattern")) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "c")) (EVar "cur"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "go") (EVar "a")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
-(DTypeSig false "aroundPattern" (TyFun (TyCon "ResError") (TyCon "ResError")))
-(DFunDef false "aroundPattern" ((PCon "UnknownConstructor" (PVar "n") (PVar "loc") (PVar "sug") PWild)) (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "loc")) (EVar "sug")) (EVar "AroundPattern")))
-(DFunDef false "aroundPattern" ((PVar "e")) (EVar "e"))
+(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "p")) (EApp (EApp (EApp (EApp (EVar "checkPatAt") (EVar "AroundPattern")) (EVar "cur")) (EVar "env")) (EVar "p")))
+(DTypeSig false "checkPatAt" (TyFun (TyCon "CtorPlace") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "ResError")))))))
+(DFunDef false "checkPatAt" ((PVar "place") (PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "withCtorPlace") (EVar "place"))) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "c")) (EVar "cur"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env")) (EVar "a")) (EApp (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env")) (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "place")) (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PLoc" (PVar "loc") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "checkPatAt") (EVar "AtConstructor")) (EApp (EVar "Some") (EVar "loc"))) (EVar "env")) (EVar "p"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
+(DTypeSig false "withCtorPlace" (TyFun (TyCon "CtorPlace") (TyFun (TyCon "ResError") (TyCon "ResError"))))
+(DFunDef false "withCtorPlace" ((PVar "place") (PCon "UnknownConstructor" (PVar "n") (PVar "loc") (PVar "sug") PWild)) (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "loc")) (EVar "sug")) (EVar "place")))
+(DFunDef false "withCtorPlace" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "orBinderErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "orBinderErrors" (PWild (PList)) (EListLit))
-(DFunDef false "orBinderErrors" ((PVar "cur") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "patBindings") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "sameBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q")))))) (EVar "rest")) (arm (PList) () (EListLit)) (arm (PCons (PVar "q") PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "OrPatternBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q"))) (EApp (EApp (EVar "any") (EVar "isBareVarPat")) (EBinOp "::" (EVar "p") (EVar "rest")))) (EVar "cur"))))))))
+(DFunDef false "orBinderErrors" ((PVar "cur") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "patBindings") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "sameBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q")))))) (EVar "rest")) (arm (PList) () (EListLit)) (arm (PCons (PVar "q") PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "OrPatternBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q"))) (EApp (EApp (EVar "any") (EVar "isBareVarPat")) (EBinOp "::" (EVar "p") (EVar "rest")))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "patLoc") (EVar "q"))) (EVar "cur")))))))))
 (DTypeSig false "sameBinders" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "sameBinders" ((PVar "xs") (PVar "ys")) (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "ys")))) (EVar "xs")) (EApp (EApp (EVar "all") (ELam ((PVar "y")) (EApp (EApp (EVar "contains") (EVar "y")) (EVar "xs")))) (EVar "ys"))))
 (DTypeSig false "isBareVarPat" (TyFun (TyCon "Pat") (TyCon "Bool")))
@@ -6994,10 +7056,10 @@ stampOneModule mid answer prog =
 (DTypeSig false "renderBinderSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderBinderSet" ((PList)) (ELit (LString "no names")))
 (DFunDef false "renderBinderSet" ((PVar "xs")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "`"))))) (EVar "xs"))))
-(DTypeSig false "checkRecPat" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "checkRecPat" ((PVar "cur") (PVar "env") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EVar "map") (EVar "aroundPattern")) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur"))) (arm (PList) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "checkRecField") (EVar "cur")) (EVar "env")) (EVar "name")) (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name")))) (EVar "fields"))) (arm (PVar "errs") () (EBinOp "++" (EVar "errs") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env"))) (EVar "fields"))))))
+(DTypeSig false "checkRecPat" (TyFun (TyCon "CtorPlace") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
+(DFunDef false "checkRecPat" ((PVar "place") (PVar "cur") (PVar "env") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EVar "map") (EApp (EVar "withCtorPlace") (EVar "place"))) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur"))) (arm (PList) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "checkRecField") (EVar "cur")) (EVar "env")) (EVar "name")) (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name")))) (EVar "fields"))) (arm (PVar "errs") () (EBinOp "++" (EVar "errs") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env"))) (EVar "fields"))))))
 (DTypeSig false "checkRecField" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "checkRecField" ((PVar "cur") (PVar "env") (PVar "name") (PVar "owner") (PAs "f" (PCon "RecPatField" (PVar "fname") PWild PWild PWild))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "fieldVerdict") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "owner")) (EVar "fname")) (EApp (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env")) (EVar "f"))))
+(DFunDef false "checkRecField" ((PVar "cur") (PVar "env") (PVar "name") (PVar "owner") (PAs "f" (PCon "RecPatField" (PVar "fname") (PVar "loc") PWild PWild))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "fieldVerdict") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EVar "cur"))) (EVar "env")) (EVar "name")) (EVar "owner")) (EVar "fname")) (EApp (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env")) (EVar "f"))))
 (DTypeSig false "headOwner" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "headOwner" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" (PCon "RungOwn") (PCon "Ident" PWild PWild (PVar "c")))) () (ETuple (EVar "c") (ELit (LString "")))) (arm (PCon "Some" (PCon "Bound" PWild (PAs "i" (PCon "Ident" PWild PWild (PVar "c"))))) () (ETuple (EVar "c") (EApp (EVar "identModule") (EVar "i")))) (arm PWild () (ETuple (EVar "n") (ELit (LString ""))))))
 (DTypeSig false "fieldVerdict" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
@@ -7394,7 +7456,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "checkDefaultClause" (TyFun (TyCon "Env") (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "checkDefaultClause" ((PVar "env") (PCon "FunClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "checkClauseBody") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DTypeSig false "checkClauseBody" (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "checkClauseBody" ((PVar "env") (PVar "pats") (PVar "body")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
+(DFunDef false "checkClauseBody" ((PVar "env") (PVar "pats") (PVar "body")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EApp (EVar "firstExprLoc") (EVar "body"))) (ELit (LString "parameter list"))) (EVar "pats"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
 (DTypeSig false "checkImplDecl" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError")))))))))
 (DFunDef false "checkImplDecl" ((PVar "env") (PVar "iface") (PVar "loc") (PVar "tyargs") (PVar "reqs") (PVar "methods")) (EBlock (DoLet false false (PVar "ambiguous") (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EVar "loc"))) (DoLet false false (PVar "membership") (EMatch (EVar "ambiguous") (arm (PList) () (EApp (EApp (EApp (EApp (EVar "checkImplIface") (EVar "env")) (EVar "iface")) (EVar "loc")) (EVar "methods"))) (arm PWild () (EListLit)))) (DoLet false false (PVar "headVars") (EApp (EApp (EVar "flatMap") (EVar "tyNames")) (EVar "tyargs"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkTypeIn") (EListLit)) (EVar "None")) (EVar "env"))) (EVar "tyargs")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkRequire") (EVar "env")) (EVar "iface")) (EVar "headVars"))) (EVar "reqs"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkImplMethod") (EVar "env"))) (EVar "methods"))) (EVar "membership")) (EVar "ambiguous")))))
 (DTypeSig false "tyNames" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
@@ -8461,7 +8523,7 @@ stampOneModule mid answer prog =
 (DUse false (UseAlias ("char") "Char"))
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "interfaceAliases" false) (mem "libraryRenames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "qualTermLabels" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "qualTermLabels" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "replicate" false) (mem "take" false) (mem "zip" false))))
@@ -8612,7 +8674,21 @@ stampOneModule mid answer prog =
 (DTypeSig false "patsBindings" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patsBindings" ((PVar "ps")) (EApp (EApp (EDictApp "flatMap") (EVar "patBindings")) (EVar "ps")))
 (DTypeSig false "patGroupDupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "patGroupDupErrors" ((PVar "loc") (PVar "kind") (PVar "ps")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "DuplicateBinder") (EVar "kind")) (EVar "n")) (EVar "loc")))) (EApp (EApp (EVar "findDups") (EListLit)) (EApp (EVar "patsBindings") (EVar "ps")))))
+(DFunDef false "patGroupDupErrors" ((PVar "loc") (PVar "kind") (PVar "ps")) (EMatch (EApp (EApp (EVar "findDups") (EListLit)) (EApp (EVar "patsBindings") (EVar "ps"))) (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "at"))) (EApp (EApp (EApp (EVar "DuplicateBinder") (EVar "kind")) (EVar "n")) (EApp (EApp (EVar "orElseLoc") (EVar "at")) (EVar "loc"))))) (EApp (EApp (EVar "repeatedBinders") (EVar "omEmpty")) (EApp (EApp (EDictApp "flatMap") (EVar "binderPlaces")) (EVar "ps")))))))
+(DTypeSig false "repeatedBinders" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "repeatedBinders" (PWild (PList)) (EListLit))
+(DFunDef false "repeatedBinders" ((PVar "seen") (PCons (PTuple (PVar "n") (PVar "at")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "n") (EVar "at")) (EApp (EApp (EVar "repeatedBinders") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "repeatedBinders") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "binderPlaces" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "binderPlaces" ((PCon "PVar" (PVar "x") (PVar "loc") PWild)) (EListLit (ETuple (EVar "x") (EApp (EVar "writtenLoc") (EVar "loc")))))
+(DFunDef false "binderPlaces" ((PCon "PAs" (PVar "x") (PVar "loc") PWild (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EVar "writtenLoc") (EVar "loc"))) (EApp (EVar "binderPlaces") (EVar "p"))))
+(DFunDef false "binderPlaces" ((POr (PCon "PCon" PWild PWild (PVar "ps")) (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")))) (EApp (EApp (EDictApp "flatMap") (EVar "binderPlaces")) (EVar "ps")))
+(DFunDef false "binderPlaces" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "binderPlaces") (EVar "h")) (EApp (EVar "binderPlaces") (EVar "t"))))
+(DFunDef false "binderPlaces" ((POr (PCon "POr" (PCons (PVar "p") PWild)) (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "binderPlaces") (EVar "p")))
+(DFunDef false "binderPlaces" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "fieldBinderPlaces")) (EVar "fields")))
+(DFunDef false "binderPlaces" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
+(DTypeSig false "fieldBinderPlaces" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "fieldBinderPlaces" ((PCon "RecPatField" (PVar "n") (PVar "l") PWild (PCon "None"))) (EListLit (ETuple (EVar "n") (EApp (EVar "writtenLoc") (EVar "l")))))
+(DFunDef false "fieldBinderPlaces" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "binderPlaces") (EVar "p")))
 (DData Public "ContextPlace" () ((variant "InsideType" (ConPos)) (variant "OnAlias" (ConPos)) (variant "OnField" (ConPos))) ())
 (DTypeSig false "contextPlaceWord" (TyFun (TyCon "ContextPlace") (TyCon "String")))
 (DFunDef false "contextPlaceWord" ((PCon "InsideType")) (ELit (LString "InsideType")))
@@ -8675,13 +8751,15 @@ stampOneModule mid answer prog =
 (DTypeSig false "checkConstraint" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkConstraint" ((PVar "cur") (PVar "env") (PRec "Constraint" ((rf "constraintHead" (PVar "iface")) (rf "constraintArgs" (PVar "args")) (rf "constraintLoc" (PVar "loc"))) false)) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EVar "loc")) (EIf (EBinOp "||" (EApp (EApp (EVar "hasType") (EVar "env")) (EVar "iface")) (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EFieldAccess (EVar "env") "imported"))) (EListLit (EApp (EApp (EVar "TypeAsInterface") (EVar "iface")) (EVar "loc"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "loc"))))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "checkTypeLost") (EVar "InsideType")) (EListLit)) (EVar "cur")) (EVar "env"))) (EVar "args"))))
 (DTypeSig false "checkPat" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "aroundPattern")) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "c")) (EVar "cur"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "go") (EVar "a")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
-(DTypeSig false "aroundPattern" (TyFun (TyCon "ResError") (TyCon "ResError")))
-(DFunDef false "aroundPattern" ((PCon "UnknownConstructor" (PVar "n") (PVar "loc") (PVar "sug") PWild)) (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "loc")) (EVar "sug")) (EVar "AroundPattern")))
-(DFunDef false "aroundPattern" ((PVar "e")) (EVar "e"))
+(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "p")) (EApp (EApp (EApp (EApp (EVar "checkPatAt") (EVar "AroundPattern")) (EVar "cur")) (EVar "env")) (EVar "p")))
+(DTypeSig false "checkPatAt" (TyFun (TyCon "CtorPlace") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "ResError")))))))
+(DFunDef false "checkPatAt" ((PVar "place") (PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "withCtorPlace") (EVar "place"))) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "c")) (EVar "cur"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env")) (EVar "a")) (EApp (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env")) (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "place")) (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PLoc" (PVar "loc") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "checkPatAt") (EVar "AtConstructor")) (EApp (EVar "Some") (EVar "loc"))) (EVar "env")) (EVar "p"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
+(DTypeSig false "withCtorPlace" (TyFun (TyCon "CtorPlace") (TyFun (TyCon "ResError") (TyCon "ResError"))))
+(DFunDef false "withCtorPlace" ((PVar "place") (PCon "UnknownConstructor" (PVar "n") (PVar "loc") (PVar "sug") PWild)) (EApp (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "n")) (EVar "loc")) (EVar "sug")) (EVar "place")))
+(DFunDef false "withCtorPlace" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "orBinderErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "orBinderErrors" (PWild (PList)) (EListLit))
-(DFunDef false "orBinderErrors" ((PVar "cur") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "patBindings") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "sameBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q")))))) (EVar "rest")) (arm (PList) () (EListLit)) (arm (PCons (PVar "q") PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "OrPatternBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q"))) (EApp (EApp (EDictApp "any") (EVar "isBareVarPat")) (EBinOp "::" (EVar "p") (EVar "rest")))) (EVar "cur"))))))))
+(DFunDef false "orBinderErrors" ((PVar "cur") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "patBindings") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "sameBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q")))))) (EVar "rest")) (arm (PList) () (EListLit)) (arm (PCons (PVar "q") PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "OrPatternBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q"))) (EApp (EApp (EDictApp "any") (EVar "isBareVarPat")) (EBinOp "::" (EVar "p") (EVar "rest")))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "patLoc") (EVar "q"))) (EVar "cur")))))))))
 (DTypeSig false "sameBinders" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "sameBinders" ((PVar "xs") (PVar "ys")) (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "ys")))) (EVar "xs")) (EApp (EApp (EDictApp "all") (ELam ((PVar "y")) (EApp (EApp (EVar "contains") (EVar "y")) (EVar "xs")))) (EVar "ys"))))
 (DTypeSig false "isBareVarPat" (TyFun (TyCon "Pat") (TyCon "Bool")))
@@ -8690,10 +8768,10 @@ stampOneModule mid answer prog =
 (DTypeSig false "renderBinderSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderBinderSet" ((PList)) (ELit (LString "no names")))
 (DFunDef false "renderBinderSet" ((PVar "xs")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "`"))))) (EVar "xs"))))
-(DTypeSig false "checkRecPat" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "checkRecPat" ((PVar "cur") (PVar "env") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EMethodRef "map") (EVar "aroundPattern")) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur"))) (arm (PList) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "checkRecField") (EVar "cur")) (EVar "env")) (EVar "name")) (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name")))) (EVar "fields"))) (arm (PVar "errs") () (EBinOp "++" (EVar "errs") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env"))) (EVar "fields"))))))
+(DTypeSig false "checkRecPat" (TyFun (TyCon "CtorPlace") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyCon "ResError"))))))))
+(DFunDef false "checkRecPat" ((PVar "place") (PVar "cur") (PVar "env") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EMethodRef "map") (EApp (EVar "withCtorPlace") (EVar "place"))) (EApp (EApp (EApp (EVar "ctorOccurrenceErrs") (EVar "env")) (EVar "name")) (EVar "cur"))) (arm (PList) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "checkRecField") (EVar "cur")) (EVar "env")) (EVar "name")) (EApp (EApp (EVar "headOwner") (EVar "env")) (EVar "name")))) (EVar "fields"))) (arm (PVar "errs") () (EBinOp "++" (EVar "errs") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env"))) (EVar "fields"))))))
 (DTypeSig false "checkRecField" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "checkRecField" ((PVar "cur") (PVar "env") (PVar "name") (PVar "owner") (PAs "f" (PCon "RecPatField" (PVar "fname") PWild PWild PWild))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "fieldVerdict") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "owner")) (EVar "fname")) (EApp (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env")) (EVar "f"))))
+(DFunDef false "checkRecField" ((PVar "cur") (PVar "env") (PVar "name") (PVar "owner") (PAs "f" (PCon "RecPatField" (PVar "fname") (PVar "loc") PWild PWild))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "fieldVerdict") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EVar "cur"))) (EVar "env")) (EVar "name")) (EVar "owner")) (EVar "fname")) (EApp (EApp (EApp (EVar "recFieldSub") (EVar "cur")) (EVar "env")) (EVar "f"))))
 (DTypeSig false "headOwner" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "headOwner" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EApp (EVar "namespaceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsCtor")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" (PCon "RungOwn") (PCon "Ident" PWild PWild (PVar "c")))) () (ETuple (EVar "c") (ELit (LString "")))) (arm (PCon "Some" (PCon "Bound" PWild (PAs "i" (PCon "Ident" PWild PWild (PVar "c"))))) () (ETuple (EVar "c") (EApp (EVar "identModule") (EVar "i")))) (arm PWild () (ETuple (EVar "n") (ELit (LString ""))))))
 (DTypeSig false "fieldVerdict" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
@@ -9090,7 +9168,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "checkDefaultClause" (TyFun (TyCon "Env") (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "checkDefaultClause" ((PVar "env") (PCon "FunClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "checkClauseBody") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DTypeSig false "checkClauseBody" (TyFun (TyCon "Env") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "checkClauseBody" ((PVar "env") (PVar "pats") (PVar "body")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
+(DFunDef false "checkClauseBody" ((PVar "env") (PVar "pats") (PVar "body")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EApp (EVar "firstExprLoc") (EVar "body"))) (ELit (LString "parameter list"))) (EVar "pats"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
 (DTypeSig false "checkImplDecl" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError")))))))))
 (DFunDef false "checkImplDecl" ((PVar "env") (PVar "iface") (PVar "loc") (PVar "tyargs") (PVar "reqs") (PVar "methods")) (EBlock (DoLet false false (PVar "ambiguous") (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EVar "loc"))) (DoLet false false (PVar "membership") (EMatch (EVar "ambiguous") (arm (PList) () (EApp (EApp (EApp (EApp (EVar "checkImplIface") (EVar "env")) (EVar "iface")) (EVar "loc")) (EVar "methods"))) (arm PWild () (EListLit)))) (DoLet false false (PVar "headVars") (EApp (EApp (EDictApp "flatMap") (EVar "tyNames")) (EVar "tyargs"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkTypeIn") (EListLit)) (EVar "None")) (EVar "env"))) (EVar "tyargs")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkRequire") (EVar "env")) (EVar "iface")) (EVar "headVars"))) (EVar "reqs"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkImplMethod") (EVar "env"))) (EVar "methods"))) (EVar "membership")) (EVar "ambiguous")))))
 (DTypeSig false "tyNames" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))

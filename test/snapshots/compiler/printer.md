@@ -1,5 +1,5 @@
 # META
-source_lines=3179
+source_lines=3186
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -653,6 +653,7 @@ patSpan (PTuple ps) = spansOf patSpan ps
 patSpan (PList ps) = spansOf patSpan ps
 patSpan (PRec _ _ fs _) = spansOf recPatFieldSpan fs
 patSpan (POr ps) = spansOf patSpan ps
+patSpan (PLoc _ p) = patSpan p
 patSpan (PAnn p t) = match firstTyLoc t
   Some l => mergeSpan (patSpan p) (locSpan l)
   None => patSpan p
@@ -1129,6 +1130,7 @@ printTypeAppLhs t = printTypeAtom t
 printPat : Pat -> Doc
 printPat (PVar x _ _) = text (if x == guardMissName then "_" else x)
 printPat PWild = text "_"
+printPat (PLoc _ p) = printPat p
 printPat (PLit l) = printLit l
 printPat (PCon c _ []) = text c
 printPat (PCon c _ pats) =
@@ -1172,6 +1174,7 @@ recPatFieldDoc (RecPatField k _ _ (Some q)) =
 printPatAtom : Pat -> Doc
 printPatAtom (PVar x l bid) = printPat (PVar x l bid)
 printPatAtom PWild = printPat PWild
+printPatAtom (PLoc _ p) = printPatAtom p
 printPatAtom (PLit l) = printPat (PLit l)
 printPatAtom (PCon c org ps) = printPat (PCon c org ps)
 printPatAtom (PTuple ps) = printPat (PTuple ps)
@@ -1187,10 +1190,12 @@ printPatAtom p = Cat (text "(") (Cat (printPat p) (text ")"))
 -- do-bind or guard-bind pattern) is parenthesized.
 printPatNoBareOr : Pat -> Doc
 printPatNoBareOr (POr ps) = Cat (text "(") (Cat (printPat (POr ps)) (text ")"))
+printPatNoBareOr (PLoc _ p) = printPatNoBareOr p
 printPatNoBareOr p = printPat p
 
 printPatListElem : Pat -> Doc
 printPatListElem (POr ps) = printPatNoBareOr (POr ps)
+printPatListElem (PLoc _ p) = printPatListElem p
 printPatListElem p = printPatArm p
 
 -- Top-of-a-match-arm pattern: an outer constructor application stands alone, so
@@ -1198,6 +1203,7 @@ printPatListElem p = printPatArm p
 printPatArm : Pat -> Doc
 printPatArm (PCon c _ (p :: ps)) =
   Cat (text c) (concatD (map (q => Cat (text " ") (printPatAtom q)) (p :: ps)))
+printPatArm (PLoc _ p) = printPatArm p
 printPatArm p = printPat p
 
 -- ── Expression precedence ─────────────────────────
@@ -1762,6 +1768,7 @@ letBinderNeedsParens : Pat -> Bool
 letBinderNeedsParens (PAs _ _ _ _) = True
 letBinderNeedsParens (PCons _ _) = True
 letBinderNeedsParens (POr _) = True
+letBinderNeedsParens (PLoc _ p) = letBinderNeedsParens p
 letBinderNeedsParens _ = False
 
 -- A recursive block `let`: either a curried function form (`let f a b = …`,
@@ -3428,6 +3435,7 @@ effAxesDoc axes =
 (DFunDef false "patSpan" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "ps")))
 (DFunDef false "patSpan" ((PCon "PRec" PWild PWild (PVar "fs") PWild)) (EApp (EApp (EVar "spansOf") (EVar "recPatFieldSpan")) (EVar "fs")))
 (DFunDef false "patSpan" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "ps")))
+(DFunDef false "patSpan" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "patSpan") (EVar "p")))
 (DFunDef false "patSpan" ((PCon "PAnn" (PVar "p") (PVar "t"))) (EMatch (EApp (EVar "firstTyLoc") (EVar "t")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EVar "locSpan") (EVar "l")))) (arm (PCon "None") () (EApp (EVar "patSpan") (EVar "p")))))
 (DFunDef false "patSpan" (PWild) (EVar "noSpan"))
 (DTypeSig false "recPatFieldSpan" (TyFun (TyCon "RecPatField") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
@@ -3601,6 +3609,7 @@ effAxesDoc axes =
 (DTypeSig false "printPat" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPat" ((PCon "PVar" (PVar "x") PWild PWild)) (EApp (EVar "text") (EIf (EBinOp "==" (EVar "x") (EVar "guardMissName")) (ELit (LString "_")) (EVar "x"))))
 (DFunDef false "printPat" ((PCon "PWild")) (EApp (EVar "text") (ELit (LString "_"))))
+(DFunDef false "printPat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPat") (EVar "p")))
 (DFunDef false "printPat" ((PCon "PLit" (PVar "l"))) (EApp (EVar "printLit") (EVar "l")))
 (DFunDef false "printPat" ((PCon "PCon" (PVar "c") PWild (PList))) (EApp (EVar "text") (EVar "c")))
 (DFunDef false "printPat" ((PCon "PCon" (PVar "c") PWild (PVar "pats"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "c"))) (EApp (EApp (EVar "Cat") (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printPatAtom") (EVar "p"))))) (EVar "pats")))) (EApp (EVar "text") (ELit (LString ")")))))))
@@ -3619,6 +3628,7 @@ effAxesDoc axes =
 (DTypeSig false "printPatAtom" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatAtom" ((PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EVar "printPat") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "l")) (EVar "bid"))))
 (DFunDef false "printPatAtom" ((PCon "PWild")) (EApp (EVar "printPat") (EVar "PWild")))
+(DFunDef false "printPatAtom" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatAtom") (EVar "p")))
 (DFunDef false "printPatAtom" ((PCon "PLit" (PVar "l"))) (EApp (EVar "printPat") (EApp (EVar "PLit") (EVar "l"))))
 (DFunDef false "printPatAtom" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EVar "printPat") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps"))))
 (DFunDef false "printPatAtom" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "printPat") (EApp (EVar "PTuple") (EVar "ps"))))
@@ -3629,12 +3639,15 @@ effAxesDoc axes =
 (DFunDef false "printPatAtom" ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPat") (EVar "p"))) (EApp (EVar "text") (ELit (LString ")"))))))
 (DTypeSig false "printPatNoBareOr" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatNoBareOr" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPat") (EApp (EVar "POr") (EVar "ps")))) (EApp (EVar "text") (ELit (LString ")"))))))
+(DFunDef false "printPatNoBareOr" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatNoBareOr") (EVar "p")))
 (DFunDef false "printPatNoBareOr" ((PVar "p")) (EApp (EVar "printPat") (EVar "p")))
 (DTypeSig false "printPatListElem" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatListElem" ((PCon "POr" (PVar "ps"))) (EApp (EVar "printPatNoBareOr") (EApp (EVar "POr") (EVar "ps"))))
+(DFunDef false "printPatListElem" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatListElem") (EVar "p")))
 (DFunDef false "printPatListElem" ((PVar "p")) (EApp (EVar "printPatArm") (EVar "p")))
 (DTypeSig false "printPatArm" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatArm" ((PCon "PCon" (PVar "c") PWild (PCons (PVar "p") (PVar "ps")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "c"))) (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "q")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printPatAtom") (EVar "q"))))) (EBinOp "::" (EVar "p") (EVar "ps"))))))
+(DFunDef false "printPatArm" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatArm") (EVar "p")))
 (DFunDef false "printPatArm" ((PVar "p")) (EApp (EVar "printPat") (EVar "p")))
 (DTypeSig false "precTop" (TyCon "Int"))
 (DFunDef false "precTop" () (ELit (LInt 0)))
@@ -3850,6 +3863,7 @@ effAxesDoc axes =
 (DFunDef false "letBinderNeedsParens" ((PCon "PAs" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "letBinderNeedsParens" ((PCon "PCons" PWild PWild)) (EVar "True"))
 (DFunDef false "letBinderNeedsParens" ((PCon "POr" PWild)) (EVar "True"))
+(DFunDef false "letBinderNeedsParens" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "letBinderNeedsParens") (EVar "p")))
 (DFunDef false "letBinderNeedsParens" (PWild) (EVar "False"))
 (DTypeSig false "printDoLetRec" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Doc")))))
 (DFunDef false "printDoLetRec" ((PVar "isMut") (PCon "PVar" (PVar "f") PWild PWild) (PVar "rhs")) (EMatch (EApp (EApp (EVar "unwrapLams") (EListLit)) (EVar "rhs")) (arm (PTuple (PList) (PVar "body")) () (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "let rec ")))) (EApp (EApp (EVar "Cat") (EIf (EVar "isMut") (EApp (EVar "text") (ELit (LString "mut "))) (EVar "Nil"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "f"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "body")))))) (arm (PTuple (PVar "args") (PVar "body")) () (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "let ")))) (EApp (EApp (EVar "Cat") (EIf (EVar "isMut") (EApp (EVar "text") (ELit (LString "mut "))) (EVar "Nil"))) (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "f"))) (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printPatAtom") (EVar "p"))))) (EVar "args"))))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "body"))))))))
@@ -4455,6 +4469,7 @@ effAxesDoc axes =
 (DFunDef false "patSpan" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "ps")))
 (DFunDef false "patSpan" ((PCon "PRec" PWild PWild (PVar "fs") PWild)) (EApp (EApp (EVar "spansOf") (EVar "recPatFieldSpan")) (EVar "fs")))
 (DFunDef false "patSpan" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "ps")))
+(DFunDef false "patSpan" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "patSpan") (EVar "p")))
 (DFunDef false "patSpan" ((PCon "PAnn" (PVar "p") (PVar "t"))) (EMatch (EApp (EVar "firstTyLoc") (EVar "t")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EVar "locSpan") (EVar "l")))) (arm (PCon "None") () (EApp (EVar "patSpan") (EVar "p")))))
 (DFunDef false "patSpan" (PWild) (EVar "noSpan"))
 (DTypeSig false "recPatFieldSpan" (TyFun (TyCon "RecPatField") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
@@ -4628,6 +4643,7 @@ effAxesDoc axes =
 (DTypeSig false "printPat" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPat" ((PCon "PVar" (PVar "x") PWild PWild)) (EApp (EVar "text") (EIf (EBinOp "==" (EVar "x") (EVar "guardMissName")) (ELit (LString "_")) (EVar "x"))))
 (DFunDef false "printPat" ((PCon "PWild")) (EApp (EVar "text") (ELit (LString "_"))))
+(DFunDef false "printPat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPat") (EVar "p")))
 (DFunDef false "printPat" ((PCon "PLit" (PVar "l"))) (EApp (EVar "printLit") (EVar "l")))
 (DFunDef false "printPat" ((PCon "PCon" (PVar "c") PWild (PList))) (EApp (EVar "text") (EVar "c")))
 (DFunDef false "printPat" ((PCon "PCon" (PVar "c") PWild (PVar "pats"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "c"))) (EApp (EApp (EVar "Cat") (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printPatAtom") (EVar "p"))))) (EVar "pats")))) (EApp (EVar "text") (ELit (LString ")")))))))
@@ -4646,6 +4662,7 @@ effAxesDoc axes =
 (DTypeSig false "printPatAtom" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatAtom" ((PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EVar "printPat") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "l")) (EVar "bid"))))
 (DFunDef false "printPatAtom" ((PCon "PWild")) (EApp (EVar "printPat") (EVar "PWild")))
+(DFunDef false "printPatAtom" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatAtom") (EVar "p")))
 (DFunDef false "printPatAtom" ((PCon "PLit" (PVar "l"))) (EApp (EVar "printPat") (EApp (EVar "PLit") (EVar "l"))))
 (DFunDef false "printPatAtom" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EVar "printPat") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps"))))
 (DFunDef false "printPatAtom" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "printPat") (EApp (EVar "PTuple") (EVar "ps"))))
@@ -4656,12 +4673,15 @@ effAxesDoc axes =
 (DFunDef false "printPatAtom" ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPat") (EVar "p"))) (EApp (EVar "text") (ELit (LString ")"))))))
 (DTypeSig false "printPatNoBareOr" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatNoBareOr" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPat") (EApp (EVar "POr") (EVar "ps")))) (EApp (EVar "text") (ELit (LString ")"))))))
+(DFunDef false "printPatNoBareOr" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatNoBareOr") (EVar "p")))
 (DFunDef false "printPatNoBareOr" ((PVar "p")) (EApp (EVar "printPat") (EVar "p")))
 (DTypeSig false "printPatListElem" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatListElem" ((PCon "POr" (PVar "ps"))) (EApp (EVar "printPatNoBareOr") (EApp (EVar "POr") (EVar "ps"))))
+(DFunDef false "printPatListElem" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatListElem") (EVar "p")))
 (DFunDef false "printPatListElem" ((PVar "p")) (EApp (EVar "printPatArm") (EVar "p")))
 (DTypeSig false "printPatArm" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printPatArm" ((PCon "PCon" (PVar "c") PWild (PCons (PVar "p") (PVar "ps")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "c"))) (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printPatAtom") (EVar "q"))))) (EBinOp "::" (EVar "p") (EVar "ps"))))))
+(DFunDef false "printPatArm" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "printPatArm") (EVar "p")))
 (DFunDef false "printPatArm" ((PVar "p")) (EApp (EVar "printPat") (EVar "p")))
 (DTypeSig false "precTop" (TyCon "Int"))
 (DFunDef false "precTop" () (ELit (LInt 0)))
@@ -4877,6 +4897,7 @@ effAxesDoc axes =
 (DFunDef false "letBinderNeedsParens" ((PCon "PAs" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "letBinderNeedsParens" ((PCon "PCons" PWild PWild)) (EVar "True"))
 (DFunDef false "letBinderNeedsParens" ((PCon "POr" PWild)) (EVar "True"))
+(DFunDef false "letBinderNeedsParens" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "letBinderNeedsParens") (EVar "p")))
 (DFunDef false "letBinderNeedsParens" (PWild) (EVar "False"))
 (DTypeSig false "printDoLetRec" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Doc")))))
 (DFunDef false "printDoLetRec" ((PVar "isMut") (PCon "PVar" (PVar "f") PWild PWild) (PVar "rhs")) (EMatch (EApp (EApp (EVar "unwrapLams") (EListLit)) (EVar "rhs")) (arm (PTuple (PList) (PVar "body")) () (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "let rec ")))) (EApp (EApp (EVar "Cat") (EIf (EVar "isMut") (EApp (EVar "text") (ELit (LString "mut "))) (EVar "Nil"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "f"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "body")))))) (arm (PTuple (PVar "args") (PVar "body")) () (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "let ")))) (EApp (EApp (EVar "Cat") (EIf (EVar "isMut") (EApp (EVar "text") (ELit (LString "mut "))) (EVar "Nil"))) (EApp (EApp (EVar "Cat") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "f"))) (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printPatAtom") (EVar "p"))))) (EVar "args"))))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "body"))))))))

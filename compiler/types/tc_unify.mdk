@@ -1864,7 +1864,14 @@ poisonMismatchVars mctx a b =
 typeMismatch : DynCtx -> Mono -> Mono -> Unit
 typeMismatch dyn a b =
   poisonMismatchVars dyn.dcModule a b
-  typeMismatchReport dyn a b
+  typeMismatchReport (blamedDyn dyn a b) a b
+
+-- The context a mismatch of [a] and [b] is reported in.  One of a pattern with the
+-- type it meets is at that part of the pattern, and is no do-chain's monad.
+blamedDyn : DynCtx -> Mono -> Mono -> DynCtx
+blamedDyn dyn a b = match dyn.dcBlame
+  None => dyn
+  Some place => dynAtIfSome (place a b) { dyn | dcDo = None }
 
 -- The do-chain a mismatch is blamed on: none once a report has been made for it.
 activeDo : DynCtx -> Option DoCtx
@@ -3310,14 +3317,6 @@ builtinPolarities key =
     else
       None
 
--- unify each param type with its expected type, for the prefix both lists cover.
-export
-unifyParamsExpected : DynCtx -> List Mono -> List Mono -> Unit
-unifyParamsExpected dyn (p :: ps) (e :: es) =
-  bindFrom dyn p e
-  unifyParamsExpected dyn ps es
-unifyParamsExpected _dyn _ _ = ()
-
 -- The same judgment where only the argument's type is at hand (a pipe, a
 -- composition, a dispatch spine): the type's own qualifier or the top.
 export
@@ -3626,22 +3625,24 @@ recordFileValueFlow mctx loc upper lower =
 
 -- Each domain a binding is called at flows into the parameter a clause takes
 -- there, so a parameter the clause's body holds to a qualifier gives it to the
--- binding's callers.
+-- binding's callers.  [meeting] gives, parameter by parameter, the context in which
+-- it meets a domain; a parameter it has none for meets it in [dyn].
 export
-unifySourceDomains : DynCtx -> Int -> Mono -> Mono -> Unit
-unifySourceDomains dyn arity owned actual =
+unifySourceDomains : DynCtx ->
+  List (Mono -> DynCtx) ->
+  Int ->
+  Mono ->
+  Mono ->
+  Unit
+unifySourceDomains dyn meeting arity owned actual =
   if arity <= 0 then
     ()
   else match (normalize owned, normalize actual)
     (TFun domain _ result, TFun param _ body) =>
-      let (taken, given) = flowSides dyn param domain
-      unifyIn dyn given taken
-      unifySourceDomains dyn (arity - 1) result body
+      let (here, later) = match meeting
+        at :: rest => (at domain, rest)
+        [] => (dyn, [])
+      let (taken, given) = flowSides here param domain
+      unifyIn here given taken
+      unifySourceDomains dyn later (arity - 1) result body
     _ => unifyIn dyn owned actual
-
-export
-zipBindFrom : DynCtx -> List Mono -> List Mono -> Unit
-zipBindFrom dyn (p :: ps) (q :: qs) =
-  bindFrom dyn p q
-  zipBindFrom dyn ps qs
-zipBindFrom _dyn _ _ = ()

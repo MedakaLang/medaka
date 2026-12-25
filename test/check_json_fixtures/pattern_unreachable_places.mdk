@@ -1,0 +1,22 @@
+-- An unreachable arm, alternative or clause is at its own pattern, and a binding
+-- pattern that can miss is at the pattern.
+data Shape = Circle Int | Square Int
+
+arms : Shape -> Int
+arms s = match s
+  Circle _ => 1
+  Circle 3 => 2
+  Square (1 | 2 | 1) => 3
+  Square _ => 4
+  _ => 5
+
+clauses : Int -> Int
+clauses _ = 1
+clauses 3 = 2
+
+binding : Shape -> Int
+binding s =
+  let Circle r = s
+  r
+
+main = println (arms (Circle 1) + clauses 1 + binding (Circle 2))

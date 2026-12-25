@@ -24,6 +24,8 @@ import frontend.ast.{
   bareDecl,
   declAttrs,
   stripLocE,
+  stripLocP,
+  placedPat,
   isPathThrough,
   noBinderId,
   unminted,
@@ -430,6 +432,9 @@ annotsOut (PAnn q t) n =
         checks ++ [annotCheck v noDeclLoc t],
         n2 + 1,
       )
+annotsOut (PLoc l q) n =
+  let (q2, checks, n2) = annotsOut q n
+  (placedPat l q2, checks, n2)
 annotsOut (PCon c org ps) n =
   let (ps2, checks, n2) = annotsOutOf ps n
   (PCon c org ps2, checks, n2)
@@ -499,7 +504,7 @@ orCheckArms (p :: ps) n =
 -- An alternative without its annotations, as the alternatives it stands for:
 -- an annotated or-pattern alternative splices in its own.
 orAlternatives : Pat -> List Pat
-orAlternatives p = match dropAnnots p
+orAlternatives p = match stripLocP (dropAnnots p)
   POr qs => qs
   q => [q]
 
@@ -509,6 +514,7 @@ dropAnnots (PCon c org ps) = PCon c org (map dropAnnots ps)
 dropAnnots (PCons h tl) = PCons (dropAnnots h) (dropAnnots tl)
 dropAnnots (PTuple ps) = PTuple (map dropAnnots ps)
 dropAnnots (PList ps) = PList (map dropAnnots ps)
+dropAnnots (PLoc l q) = PLoc l (dropAnnots q)
 dropAnnots (PAs x l bid q) = PAs x l bid (dropAnnots q)
 dropAnnots (POr ps) = POr (flatMap orAlternatives ps)
 dropAnnots (PRec c org fields open) =
@@ -524,6 +530,7 @@ dropFieldAnnots f = f
 dropBinders : Pat -> Pat
 dropBinders (PVar _ _ _) = PWild
 dropBinders (PAs _ _ _ q) = dropBinders q
+dropBinders (PLoc l q) = PLoc l (dropBinders q)
 dropBinders (PAnn q t) = PAnn (dropBinders q) t
 dropBinders (PCon c org ps) = PCon c org (map dropBinders ps)
 dropBinders (PCons h tl) = PCons (dropBinders h) (dropBinders tl)
@@ -782,7 +789,7 @@ callAndThen d e pat body =
 -- expression even when the monad invokes the callback from a different site.
 doCont : Option Loc -> Pat -> Expr -> Expr
 doCont _ (pat@(PVar _ _ _)) body = ELam [pat] body
-doCont _ PWild body = ELam [PWild] body
+doCont _ (PWild | PLoc _ PWild) body = ELam [PWild] body
 doCont site pat body =
   ELam [genPVar doX] (locatedAt site (EMatch (EVar doX) [Arm pat [] body]))
 
@@ -1791,6 +1798,7 @@ stampPatBy mint (POr (p :: ps)) =
   let first = stampPatBy mint p
   let shared = patBinderIds first
   POr (first :: map (stampPatBy (x => sharedBinderId mint shared x)) ps)
+stampPatBy mint (PLoc l p) = PLoc l (stampPatBy mint p)
 stampPatBy mint (PAnn p t) = PAnn (stampPatBy mint p) t
 stampPatBy _ (p@(PWild | PLit _ | PRng _ _ _ | POr [])) = p
 
@@ -1813,7 +1821,7 @@ patBinderIds (PTuple ps) = flatMap patBinderIds ps
 patBinderIds (PList ps) = flatMap patBinderIds ps
 patBinderIds (PRec _ _ fields _) = flatMap recFieldBinderIds fields
 patBinderIds (POr (p :: _)) = patBinderIds p
-patBinderIds (PAnn p _) = patBinderIds p
+patBinderIds (PAnn p _ | PLoc _ p) = patBinderIds p
 patBinderIds (PWild | PLit _ | PRng _ _ _ | POr []) = []
 
 recFieldBinderIds : RecPatField -> List (String, BinderId)

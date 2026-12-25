@@ -578,7 +578,8 @@ test "an alternative covered by one before it is dead only in an unguarded arm" 
   let arm =
     desugarPat colourOracle (full (POr [con "Red", con "Green", con "Red"]))
   let top = desugarPat colourOracle (POr [con "Red", con "Green"])
-  let deadIn = unreachableAlts colourOracle None
+  let deadIn rows unguarded pat =
+    map fst (unreachableAlts colourOracle None rows unguarded pat)
   expectEqual
     ([DeadAlt True 3], [], [DeadAlt False 1], [DeadAlt False 1])
     (

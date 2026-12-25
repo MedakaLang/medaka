@@ -1,5 +1,5 @@
 # META
-source_lines=3375
+source_lines=3387
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
@@ -252,8 +252,8 @@ public export data RefIndex = RefIndex {
   ops : Int,
 }
 
--- A use whose name token the parse does not locate: a constructor in a pattern, a
--- constraint head, a field label.  [luName] is the name as written, without a
+-- A use whose name token the parse does not locate: a constraint head, a field
+-- label.  [luName] is the name as written, without a
 -- qualifier; [luFirst] and [luLast] are the 1-based lines of its declaration.  [luAt]
 -- is set for a field label beside a variable of its name: the variable's token, which is
 -- the label's too in the pun `{ x }` and not in `{ x = x }`.  [luBinder]
@@ -551,7 +551,7 @@ patBinders fb (PAs x l _ p) = (x, l) :: patBinders fb p
 patBinders fb (POr ps) = flatMap (patBinders fb) ps
 patBinders _ (PRng _ _ _) = []
 patBinders fb (PRec _ _ fields _) = flatMap (recFieldBinders fb) fields
-patBinders fb (PAnn p _) = patBinders fb p
+patBinders fb (PAnn p _ | PLoc _ p) = patBinders fb p
 
 recFieldBinders : Loc -> RecPatField -> List (String, Loc)
 recFieldBinders _ (RecPatField name l _ None) = [(name, l)]
@@ -1163,9 +1163,21 @@ walkPatNames w (PList ps) = each (walkPatNames w) ps
 walkPatNames w (POr ps) = each (walkPatNames w) ps
 walkPatNames w (PAs _ _ _ p) = walkPatNames w p
 walkPatNames w (PAnn p _) = walkPatNames w p
+walkPatNames w (PLoc l (PCon c _ ps)) =
+  recordPatHead w l c
+  each (walkPatNames w) ps
+walkPatNames w (PLoc l (PRec c _ fields _)) =
+  recordPatHead w l c
+  each (walkFieldPat w) fields
+walkPatNames w (PLoc _ p) = walkPatNames w p
 walkPatNames w (PRec c _ fields _) =
   recordLoose w (resolveIn w nsCtor c) c
   each (walkFieldPat w) fields
+
+-- A constructor at the head of a pattern, whose place is that of its name.
+recordPatHead : W -> Loc -> String -> Unit
+recordPatHead w loc c =
+  recordUse w nsCtor c (endToken (lastSegment c) (locWithUriOf w loc))
 
 -- A punned field `{ x }` is one token for the field and the local it binds.  The
 -- position answers for the local, so the field's use is a loose one that says where.
@@ -3497,7 +3509,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "patBinders" ((PVar "fb") (PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "patBinders") (EVar "fb"))) (EVar "ps")))
 (DFunDef false "patBinders" (PWild (PCon "PRng" PWild PWild PWild)) (EListLit))
 (DFunDef false "patBinders" ((PVar "fb") (PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EApp (EVar "recFieldBinders") (EVar "fb"))) (EVar "fields")))
-(DFunDef false "patBinders" ((PVar "fb") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "patBinders") (EVar "fb")) (EVar "p")))
+(DFunDef false "patBinders" ((PVar "fb") (POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EVar "patBinders") (EVar "fb")) (EVar "p")))
 (DTypeSig false "recFieldBinders" (TyFun (TyCon "Loc") (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
 (DFunDef false "recFieldBinders" (PWild (PCon "RecPatField" (PVar "name") (PVar "l") PWild (PCon "None"))) (EListLit (ETuple (EVar "name") (EVar "l"))))
 (DFunDef false "recFieldBinders" ((PVar "fb") (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "patBinders") (EVar "fb")) (EVar "p")))
@@ -3657,7 +3669,12 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "each") (EApp (EVar "walkPatNames") (EVar "w"))) (EVar "ps")))
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))
+(DFunDef false "walkPatNames" ((PVar "w") (PCon "PLoc" (PVar "l") (PCon "PCon" (PVar "c") PWild (PVar "ps")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordPatHead") (EVar "w")) (EVar "l")) (EVar "c"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "walkPatNames") (EVar "w"))) (EVar "ps")))))
+(DFunDef false "walkPatNames" ((PVar "w") (PCon "PLoc" (PVar "l") (PCon "PRec" (PVar "c") PWild (PVar "fields") PWild))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordPatHead") (EVar "w")) (EVar "l")) (EVar "c"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "walkFieldPat") (EVar "w"))) (EVar "fields")))))
+(DFunDef false "walkPatNames" ((PVar "w") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "PRec" (PVar "c") PWild (PVar "fields") PWild)) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsCtor")) (EVar "c"))) (EVar "c"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "walkFieldPat") (EVar "w"))) (EVar "fields")))))
+(DTypeSig false "recordPatHead" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "recordPatHead" ((PVar "w") (PVar "loc") (PVar "c")) (EApp (EApp (EApp (EApp (EVar "recordUse") (EVar "w")) (EVar "nsCtor")) (EVar "c")) (EApp (EApp (EVar "endToken") (EApp (EVar "lastSegment") (EVar "c"))) (EApp (EApp (EVar "locWithUriOf") (EVar "w")) (EVar "loc")))))
 (DTypeSig false "walkFieldPat" (TyFun (TyCon "W") (TyFun (TyCon "RecPatField") (TyCon "Unit"))))
 (DFunDef false "walkFieldPat" ((PVar "w") (PCon "RecPatField" (PVar "f") (PVar "loc") PWild (PVar "pat"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsField")) (EVar "f"))) (DoLet false false (PVar "token") (EApp (EApp (EVar "locWithUriOf") (EVar "w")) (EApp (EApp (EVar "headToken") (EVar "f")) (EVar "loc")))) (DoLet false false (PVar "known") (EBinOp ">" (EApp (EVar "startLineOf") (EVar "loc")) (ELit (LInt 0)))) (DoExpr (EMatch (EVar "pat") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "pushLoose") (EVar "w")) (EVar "key")) (EVar "f")) (EIf (EVar "known") (EApp (EVar "Some") (EVar "token")) (EVar "None"))) (EVar "False"))) (arm (PCon "Some" (PVar "p")) () (EBlock (DoExpr (EIf (EVar "known") (EApp (EApp (EApp (EApp (EVar "recordRef") (EApp (EVar "ctxOf") (EVar "w"))) (EVar "key")) (EApp (EVar "uriOf") (EVar "w"))) (EVar "token")) (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EVar "key")) (EVar "f")))) (DoExpr (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))))))))
 (DTypeSig false "startLineOf" (TyFun (TyCon "Loc") (TyCon "Int")))
@@ -4229,7 +4246,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "patBinders" ((PVar "fb") (PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "patBinders") (EVar "fb"))) (EVar "ps")))
 (DFunDef false "patBinders" (PWild (PCon "PRng" PWild PWild PWild)) (EListLit))
 (DFunDef false "patBinders" ((PVar "fb") (PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "recFieldBinders") (EVar "fb"))) (EVar "fields")))
-(DFunDef false "patBinders" ((PVar "fb") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "patBinders") (EVar "fb")) (EVar "p")))
+(DFunDef false "patBinders" ((PVar "fb") (POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EVar "patBinders") (EVar "fb")) (EVar "p")))
 (DTypeSig false "recFieldBinders" (TyFun (TyCon "Loc") (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
 (DFunDef false "recFieldBinders" (PWild (PCon "RecPatField" (PVar "name") (PVar "l") PWild (PCon "None"))) (EListLit (ETuple (EVar "name") (EVar "l"))))
 (DFunDef false "recFieldBinders" ((PVar "fb") (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "patBinders") (EVar "fb")) (EVar "p")))
@@ -4389,7 +4406,12 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "each") (EApp (EVar "walkPatNames") (EVar "w"))) (EVar "ps")))
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "PAnn" (PVar "p") PWild)) (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))
+(DFunDef false "walkPatNames" ((PVar "w") (PCon "PLoc" (PVar "l") (PCon "PCon" (PVar "c") PWild (PVar "ps")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordPatHead") (EVar "w")) (EVar "l")) (EVar "c"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "walkPatNames") (EVar "w"))) (EVar "ps")))))
+(DFunDef false "walkPatNames" ((PVar "w") (PCon "PLoc" (PVar "l") (PCon "PRec" (PVar "c") PWild (PVar "fields") PWild))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordPatHead") (EVar "w")) (EVar "l")) (EVar "c"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "walkFieldPat") (EVar "w"))) (EVar "fields")))))
+(DFunDef false "walkPatNames" ((PVar "w") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))
 (DFunDef false "walkPatNames" ((PVar "w") (PCon "PRec" (PVar "c") PWild (PVar "fields") PWild)) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsCtor")) (EVar "c"))) (EVar "c"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "walkFieldPat") (EVar "w"))) (EVar "fields")))))
+(DTypeSig false "recordPatHead" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "recordPatHead" ((PVar "w") (PVar "loc") (PVar "c")) (EApp (EApp (EApp (EApp (EVar "recordUse") (EVar "w")) (EVar "nsCtor")) (EVar "c")) (EApp (EApp (EVar "endToken") (EApp (EVar "lastSegment") (EVar "c"))) (EApp (EApp (EVar "locWithUriOf") (EVar "w")) (EVar "loc")))))
 (DTypeSig false "walkFieldPat" (TyFun (TyCon "W") (TyFun (TyCon "RecPatField") (TyCon "Unit"))))
 (DFunDef false "walkFieldPat" ((PVar "w") (PCon "RecPatField" (PVar "f") (PVar "loc") PWild (PVar "pat"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsField")) (EVar "f"))) (DoLet false false (PVar "token") (EApp (EApp (EVar "locWithUriOf") (EVar "w")) (EApp (EApp (EVar "headToken") (EVar "f")) (EVar "loc")))) (DoLet false false (PVar "known") (EBinOp ">" (EApp (EVar "startLineOf") (EVar "loc")) (ELit (LInt 0)))) (DoExpr (EMatch (EVar "pat") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "pushLoose") (EVar "w")) (EVar "key")) (EVar "f")) (EIf (EVar "known") (EApp (EVar "Some") (EVar "token")) (EVar "None"))) (EVar "False"))) (arm (PCon "Some" (PVar "p")) () (EBlock (DoExpr (EIf (EVar "known") (EApp (EApp (EApp (EApp (EVar "recordRef") (EApp (EVar "ctxOf") (EVar "w"))) (EVar "key")) (EApp (EVar "uriOf") (EVar "w"))) (EVar "token")) (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EVar "key")) (EVar "f")))) (DoExpr (EApp (EApp (EVar "walkPatNames") (EVar "w")) (EVar "p")))))))))
 (DTypeSig false "startLineOf" (TyFun (TyCon "Loc") (TyCon "Int")))
