@@ -1830,6 +1830,15 @@ test "unit emit: a tree with no record plans from the pair another tree's emissi
           labelFail "from its own record" (expectEqual FromPart (cameBy ownErr)),
         ])
 
+-- Run [script] with `sh`: an error unless it exits 0 and says nothing.
+shDone : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+shDone script = do
+  (code, _, err) <- boundedInTree 60 "sh" ["-c", script]
+  if code == 0 && err == "" then
+    Ok ()
+  else
+    Err "sh exited \{intToString code}: \{err}"
+
 -- An emission that finds nothing changed leaves the pair as well: the binary
 -- its build links may be the first of its name.  And a pair is two files
 -- copied one at a time, so an entry IR that is not the text the record names
@@ -1848,7 +1857,7 @@ test "unit emit: an unchanged emission leaves the pair, and a pair with another 
       handed <- emitOver "\{work}/two" store "two" [
         "MEDAKA_UNIT_BASE=\{store}.again",
       ]
-      _ <- Ok (boundedInTree 60 "sh" ["-c", spoil])
+      _ <- shDone spoil
       _ <- writeTree "\{work}/three" edited
       spoiled <- emitOver "\{work}/three" store "three" [
         "MEDAKA_UNIT_BASE=\{store}.again",
