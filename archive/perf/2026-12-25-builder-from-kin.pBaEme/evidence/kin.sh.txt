@@ -1,0 +1,13 @@
+#!/bin/sh
+# kin.sh: a parent tree on a branch with its own code generator builds; new worktrees of
+# the same commit then build, with the parent's builder (default) and without (KIN=0).
+S=<scratch>
+K3=82f7fc0937dea3b7fbab75c5a9fd2cfa07c3dc94
+B=<scratch>/basetree
+wt() { git -C $B worktree add -q --detach $S/kin-$1 $K3; }
+wt P; sh $S/edit_time.sh $S/kin-P kin-P-first | head -1
+wt A; MEDAKA_BUILDER_KIN=0 sh $S/edit_time.sh $S/kin-A kin-A-noedit-nokin | head -1
+wt Bk; sh $S/edit_time.sh $S/kin-Bk kin-B-noedit-kin | head -1
+wt C; python3 -I $S/exhaust_edit2.py $S/kin-C kc; MEDAKA_BUILDER_KIN=0 sh $S/edit_time.sh $S/kin-C kin-C-edit-nokin | head -1
+wt D; python3 -I $S/exhaust_edit2.py $S/kin-D kd; sh $S/edit_time.sh $S/kin-D kin-D-edit-kin | head -1
+tail -12 /var/tmp/medaka-scratch/medaka-build-notes | grep "kin-" | cut -f2,3,4 | sed "s#$S/##" | cut -c1-260

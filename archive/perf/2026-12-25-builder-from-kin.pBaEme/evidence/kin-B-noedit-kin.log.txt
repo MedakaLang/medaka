@@ -1,0 +1,13 @@
+   0.1 make: Entering directory '<scratch>/kin-Bk'
+   0.1 sh test/build_native_medaka.sh
+   0.1 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.4 bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+   1.5 stage A: emitter restored from build cache (emitter-b91e81a9a9bbb55cd7d0ae87b61dbf49d13d1fdd63088f0ee7a584cd09316354--O2-thinlto-mod-auto-hot-gcstatic
+   1.9 builder: taken from the worktree <scratch>/kin-P, which is on this tree's line of work and whos
+   1.9 stage A: not taken — <scratch>/kin-Bk/.medaka/builder/medaka_emitter compiles this tree (one st
+   1.9 stage B: medaka restored from build cache (medaka-a1748c321f7e2d3e2757c5752938c0786eadc28b15c7390f68578f1610762336-d48bdce15289b9e5b3ffb1c52d7d217cbec
+   2.1 stdlib interface files: restored from the build cache (iface-8ad6ca9e8aff5293661a3bb59c08107155899f43e8d4e62feb8695b75d2c753e).
+   2.5 
+   2.5 BUILT <scratch>/kin-Bk/medaka
+   2.5 make: Leaving directory '<scratch>/kin-Bk'
+   2.5 exit 0
