@@ -1,0 +1,24 @@
+   0.1 make: Entering directory '<scratch>/emuW'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   2.3   build cache: no entry for emitter-4300011128bffc7fc1c054ba0ab490b73fb035b872510019d2b61130cd51625f--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   2.3 stage A: not taken — <scratch>/emuW/.medaka/builder/medaka_emitter compiles this tree (one stag
+   2.3   build cache: no entry for medaka-ae9daeab4d3b25cc410e1c1a22dc5ff5bbca04f2adc3f24494ee4e33f1d3c880-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+   2.3   build cache: no entry for medaka-ae9daeab4d3b25cc410e1c1a22dc5ff5bbca04f2adc3f24494ee4e33f1d3c880-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+   2.3 stage B: builder -> medaka_cli.ll ...
+   4.8 units: this tree has no record of an emission, and plans from the one handed to it
+   4.8 units: frontend.exhaust changed since the last emission, and no other unit is lowered again
+   5.7 stage B: package: linking the last build's; the new binary emits this tree's below.
+   5.7 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/emuW/medaka ...
+   9.2   codegen: 468 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.
+   9.3 stage B: link done (thinlto-mod-auto-hot, 468 partitions, 4s).
+  17.7 stage B: package: hit (20899667 bytes of IR; emit 8s, hit 0s).
+  17.7 stage B: package: the same object as the one linked.
+  17.8 stage B: built <scratch>/emuW/medaka (thinlto-mod-auto-hot, 15s for emit + link).
+  17.9   build cache: stored medaka-ae9daeab4d3b25cc410e1c1a22dc5ff5bbca04f2adc3f24494ee4e33f1d3c880-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a80b0ac
+  18.0 stage B: <scratch>/emuW/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/s
+  20.0 stdlib interface files: written by <scratch>/emuW/medaka.
+  20.5 
+  20.5 BUILT <scratch>/emuW/medaka
+  20.5 make: Leaving directory '<scratch>/emuW'
+  20.5 exit 0

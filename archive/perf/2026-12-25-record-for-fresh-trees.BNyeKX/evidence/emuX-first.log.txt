@@ -1,0 +1,24 @@
+  46.2 make: Entering directory '<scratch>/emuX'
+  46.2 sh test/build_native_medaka.sh
+  46.3 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+  48.6 bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+  48.8   build cache: no entry for emitter-08405810de1d9d1778c882af808757e21c0399f37b8dc231b5c187441f4aaa88--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+  49.0 builder: taken from the build cache (builder-g6-6a4258b42849becaa458e61b29dfbe5416fa00fd7a8b77d85c31edfd0954efb9--O2-thinlto-mod-auto-hot-gcstatic3349
+  49.1 stage A: not taken — <scratch>/emuX/.medaka/builder/medaka_emitter compiles this tree (one stag
+  49.1   build cache: no entry for medaka-9cb988836a9ebaa96fb70b700885fac60cff36069072745a019705c9a6efd58e-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+  49.1   build cache: no entry for medaka-9cb988836a9ebaa96fb70b700885fac60cff36069072745a019705c9a6efd58e-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+  49.1 stage B: builder -> medaka_cli.ll ...
+  93.2 stage B: package: linking the last build's; the new binary emits this tree's below.
+  93.2 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/emuX/medaka ...
+  95.2   codegen: 468 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  95.2 stage B: link done (thinlto-mod-auto-hot, 468 partitions, 2s).
+ 102.6 stage B: package: hit (20899667 bytes of IR; emit 7s, hit 0s).
+ 102.6 stage B: package: the same object as the one linked.
+ 102.7 stage B: built <scratch>/emuX/medaka (thinlto-mod-auto-hot, 53s for emit + link).
+ 102.8   build cache: stored medaka-9cb988836a9ebaa96fb70b700885fac60cff36069072745a019705c9a6efd58e-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a80b0ac
+ 102.8 stage B: <scratch>/emuX/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/s
+ 102.9 stdlib interface files: restored from the build cache (iface-1f612ba40db7a995a581630510764fe3e25e9d36e30836f5277da907a2d4dadf).
+ 103.4 
+ 103.4 BUILT <scratch>/emuX/medaka
+ 103.4 make: Leaving directory '<scratch>/emuX'
+ 103.4 exit 0

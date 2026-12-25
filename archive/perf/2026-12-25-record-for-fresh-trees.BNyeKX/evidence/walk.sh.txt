@@ -1,0 +1,19 @@
+#!/bin/sh
+# walk.sh: step one worktree through main's merges that touch the code generator's
+# sources, building at each, and say for each whether one stage stood.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+W=$S/walk
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+[ -d "$W" ] || git -C "$R" worktree add -q --detach "$W" dc798971e
+for c in dc798971e 3267da994 044e041d8 b896c424b 3c093ef61 e144ea06c 7c862d999 ec77c8965 18eeb31d5 8b49cef1c c2e717fe9; do
+  git -C "$W" checkout -q --detach "$c" || { echo "$c: checkout failed"; exit 1; }
+  sh "$S/edit_time.sh" "$W" "walk-$c" > "$S/walk-$c.out" 2>&1
+  L="$S/edit.walk-$c.log"
+  how="one stage stood"
+  grep -q "starts again with two stages" "$L" && how="STARTED AGAIN (other IR)"
+  grep -q "restored from build cache" "$L" && grep -q "stage B: medaka restored" "$L" && how="binary from the cache"
+  grep -q "this build takes two stages" "$L" && how="two stages: $(grep -m1 'this build takes two stages' "$L" | sed 's/.*builder: //; s/, so this build.*//' | cut -c1-60)"
+  grep -q "is an earlier one" "$L" || how="$how [same code generator]"
+  grep -q "^ *[0-9.]* BUILT" "$L" || how="FAILED: $how"
+  echo "$c $(head -1 "$S/walk-$c.out" | sed 's/.*build //; s/ (slot.*//') | $how | $(git -C "$W" diff --stat "$c^1" "$c" -- compiler/backend compiler/ir runtime | tail -1 | cut -c1-40)"
+done
