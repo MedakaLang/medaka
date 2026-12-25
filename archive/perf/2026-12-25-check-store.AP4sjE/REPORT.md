@@ -130,6 +130,25 @@ lookups of a record by its spelling alone. A field's owners are now the keys und
 which a declaration in reach declares the field (`fieldOwnerDeclares`), and both
 lookups by spelling are gone from the path.
 
+A third review took what the second had not examined and found two more reads of the
+whole program. The initialisation check (`tc_init.initInputsAt`) took every method
+name and interface row of the program, so a module with a local impl that called an
+imported function was rejected for a value that "evaluates itself" only when a module
+it does not import declared a method of that function's name; and every module
+reported a recursive alias any module exports, at no location when it had no import
+that reaches it. Both now read the module's reach. That review also ran the
+stored-facts comparison below over 24 programs it generated around shared modules of
+unsigned definitions, and none differed.
+
+What the three reviews leave standing is a property the store rests on and the
+typechecker does not state as a law: a module's check is a function of its text and
+its import closure. The name tables still admit a declaration by load order
+(`declEnvVisibleAt`) before a ladder of the module's imports decides among them, and
+a spelling with one such declaration skips the ladder (`tc_scope.methodScopeAt`).
+Each review tried to turn that into a difference and none did. A build, `make`, the
+gates and CI do not read this store, so what a hole there could cost is a `check`
+that passes on a program a build then rejects.
+
 A second fault was found by reading what a drive is handed besides the modules: the
 checker treats a module the stdlib owns otherwise (extern stamps, the wording of an
 impl's diagnostics), and a key held nothing of it. A stored module's path and what its
