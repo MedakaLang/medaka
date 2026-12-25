@@ -1,0 +1,13 @@
+-- The type `Box` is exported without its constructor; `Parcel`'s constructor `Box` is
+-- exported.
+export data Box = Sealed Int
+
+public export data Parcel = Box Int | Bag Int
+
+export
+seal : Int -> Box
+seal n = Sealed n
+
+export
+weigh : Box -> Int
+weigh (Sealed n) = n

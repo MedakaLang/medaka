@@ -1,5 +1,5 @@
 # META
-source_lines=2555
+source_lines=2564
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -2103,6 +2103,15 @@ headTyconMono t = match headMonoNode t
   TFun _ _ _ => Some (headKeyOfCon OriginBuiltin funHeadTag)
   _ => None
 
+-- Whether `headTyconMono` answers for [t], asked without the key it would build.
+export
+hasHeadTycon : Mono -> Bool
+hasHeadTycon t = match headMonoNode t
+  TCon _ _ => True
+  TRigid _ => True
+  TFun _ _ _ => True
+  _ => False
+
 -- The NOMINAL head projection: the name of the declared type constructor, or the
 -- rigid, at the head.  It answers a different question from `headTyconMono`, which is
 -- CONSTRUCTED (can an instance head key, select or reduce this type?): an arrow is a
@@ -2237,7 +2246,7 @@ stripTyConstraints t = t
 export
 allConcreteHeads : List Mono -> Bool
 allConcreteHeads [] = True
-allConcreteHeads (m :: rest) = isSome (headTyconMono m) && allConcreteHeads rest
+allConcreteHeads (m :: rest) = hasHeadTycon m && allConcreteHeads rest
 
 -- every row cell's id reachable in a head type — `impl I (Async e)` carries
 -- its `e` as a `TEff` argument of the head application.
@@ -2394,7 +2403,7 @@ monoHeadIsDecl m = match headTyconMono m
 -- (`goalAnsweredBy`), not by this.
 export
 anyConcreteHead : List Mono -> Bool
-anyConcreteHead args = anyListM (m => isSome (headTyconMono m)) args
+anyConcreteHead args = anyListM hasHeadTycon args
 
 export
 schemeIds : Scheme -> List Int
@@ -3117,6 +3126,8 @@ implDeclWithReqs _ = []
 (DFunDef false "peelQual" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "peelQual") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "headTyconMono" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "HeadKey"))))
 (DFunDef false "headTyconMono" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "o")) (EVar "n")))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EApp (EVar "HkRigid") (EVar "n")))) (arm (PCon "TFun" PWild PWild PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (EVar "funHeadTag")))) (arm PWild () (EVar "None"))))
+(DTypeSig true "hasHeadTycon" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "hasHeadTycon" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" PWild PWild) () (EVar "True")) (arm (PCon "TRigid" PWild) () (EVar "True")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "headTyconNameMono" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "headTyconNameMono" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PVar "n") PWild) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleMono" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono")))
@@ -3151,7 +3162,7 @@ implDeclWithReqs _ = []
 (DFunDef false "stripTyConstraints" ((PVar "t")) (EVar "t"))
 (DTypeSig true "allConcreteHeads" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))
 (DFunDef false "allConcreteHeads" ((PList)) (EVar "True"))
-(DFunDef false "allConcreteHeads" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "headTyconMono") (EVar "m"))) (EApp (EVar "allConcreteHeads") (EVar "rest"))))
+(DFunDef false "allConcreteHeads" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "hasHeadTycon") (EVar "m")) (EApp (EVar "allConcreteHeads") (EVar "rest"))))
 (DTypeSig true "monoIndexEffvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "monoIndexEffvarIds" ((PVar "m")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "m")) (EListLit)))
 (DTypeSig false "monoIndexEffvarIdsOnto" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
@@ -3184,7 +3195,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "monoHeadIsDecl" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHeadIsDecl" ((PVar "m")) (EMatch (EApp (EVar "headTyconMono") (EVar "m")) (arm (PCon "Some" (PCon "HkRigid" PWild)) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "anyConcreteHead" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))
-(DFunDef false "anyConcreteHead" ((PVar "args")) (EApp (EApp (EVar "anyListM") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EVar "headTyconMono") (EVar "m"))))) (EVar "args")))
+(DFunDef false "anyConcreteHead" ((PVar "args")) (EApp (EApp (EVar "anyListM") (EVar "hasHeadTycon")) (EVar "args")))
 (DTypeSig true "schemeIds" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "schemeIds" ((PCon "Forall" (PVar "ids") PWild PWild PWild PWild PWild)) (EVar "ids"))
 (DTypeSig true "findTvName" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -3784,6 +3795,8 @@ implDeclWithReqs _ = []
 (DFunDef false "peelQual" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "peelQual") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "headTyconMono" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "HeadKey"))))
 (DFunDef false "headTyconMono" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "o")) (EVar "n")))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EApp (EVar "HkRigid") (EVar "n")))) (arm (PCon "TFun" PWild PWild PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (EVar "funHeadTag")))) (arm PWild () (EVar "None"))))
+(DTypeSig true "hasHeadTycon" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "hasHeadTycon" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" PWild PWild) () (EVar "True")) (arm (PCon "TRigid" PWild) () (EVar "True")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "headTyconNameMono" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "headTyconNameMono" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PVar "n") PWild) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleMono" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono")))
@@ -3818,7 +3831,7 @@ implDeclWithReqs _ = []
 (DFunDef false "stripTyConstraints" ((PVar "t")) (EVar "t"))
 (DTypeSig true "allConcreteHeads" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))
 (DFunDef false "allConcreteHeads" ((PList)) (EVar "True"))
-(DFunDef false "allConcreteHeads" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "headTyconMono") (EVar "m"))) (EApp (EVar "allConcreteHeads") (EVar "rest"))))
+(DFunDef false "allConcreteHeads" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "hasHeadTycon") (EVar "m")) (EApp (EVar "allConcreteHeads") (EVar "rest"))))
 (DTypeSig true "monoIndexEffvarIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "monoIndexEffvarIds" ((PVar "m")) (EApp (EApp (EVar "monoIndexEffvarIdsOnto") (EVar "m")) (EListLit)))
 (DTypeSig false "monoIndexEffvarIdsOnto" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
@@ -3851,7 +3864,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "monoHeadIsDecl" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHeadIsDecl" ((PVar "m")) (EMatch (EApp (EVar "headTyconMono") (EVar "m")) (arm (PCon "Some" (PCon "HkRigid" PWild)) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "anyConcreteHead" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))
-(DFunDef false "anyConcreteHead" ((PVar "args")) (EApp (EApp (EVar "anyListM") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EVar "headTyconMono") (EVar "m"))))) (EVar "args")))
+(DFunDef false "anyConcreteHead" ((PVar "args")) (EApp (EApp (EVar "anyListM") (EVar "hasHeadTycon")) (EVar "args")))
 (DTypeSig true "schemeIds" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "schemeIds" ((PCon "Forall" (PVar "ids") PWild PWild PWild PWild PWild)) (EVar "ids"))
 (DTypeSig true "findTvName" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "String")))))

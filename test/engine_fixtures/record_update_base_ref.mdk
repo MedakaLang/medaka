@@ -1,0 +1,20 @@
+-- The base of a record update is evaluated once, before the overrides, so an
+-- override that writes the `Ref` the base was read from changes no other field.
+data Inner = Inner { b : Int, d : Int } deriving (Debug)
+data Outer = Outer { left : Inner, right : Inner } deriving (Debug)
+data Holder = Holder { cell : Ref Outer }
+
+outer : Int -> Outer
+outer n =
+  Outer { left = Inner { b = n, d = n }, right = Inner { b = n, d = n } }
+
+main =
+  let r = Ref (outer 1)
+  let write n =
+    r := outer n
+    n * 10
+  println (debug { r.value | left.b = write 7, right.d = 6 })
+  println (debug r.value)
+  let h = Holder { cell = r }
+  println (debug { h.cell.value | left.d = write 8, right.b = write 9 })
+  println (debug { r.value.left | b = 0 })

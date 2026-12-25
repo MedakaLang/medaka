@@ -88,8 +88,8 @@ import types.tc_env.{
   ceRowOrd,
   envAlphaLets,
   extendLocalVar,
+  foldFunClauses,
   funClausePair,
-  funDefs,
   ieRowIface,
   ieRowInst,
   ieRowOrd,
@@ -280,8 +280,7 @@ isNonexpansive env e = isSyntacticValue (isDeclaredCtorHead env) e
 --
 -- `ctorHeadShaped` is a pure FAST PATH in front of the lookup: an ordinary
 -- function-application head, the overwhelmingly common `let` RHS, fails on a
--- character read instead of an `OrdMap` probe.  It accepts the emit path's mangled
--- spelling (`<mid>__<Ctor>`, `types/private_mangle.mdk`) too, so it never narrows.
+-- character read instead of an `OrdMap` probe.
 isDeclaredCtorHead : TcEnv -> Option Ident -> String -> Bool
 isDeclaredCtorHead env ident name =
   name /= "Ref"
@@ -605,8 +604,9 @@ identIsValue mctx seen (i@(Ident NsValue _ name)) =
     declaringModule mctx ord
   match home
     None => mid == "runtime"
-    Some m if anyList (declaresUnconstrained name) (map bareDecl m.demDecls) =>
-      True
+    Some m if anyList
+      (d => declaresUnconstrained name (bareDecl d))
+      m.demDecls => True
     Some m =>
       let clauses = clausesNamed name m.demDecls
       not (omHasKey key seen)
@@ -614,9 +614,13 @@ identIsValue mctx seen (i@(Ident NsValue _ name)) =
         && clausesDenoteValue mctx (omInsert key () seen) m.demId clauses
 identIsValue _mctx _ _ = False
 
+-- The clauses [decls] give [name], in declaration order.
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
 clausesNamed name decls =
-  map snd (filterList (d => fst d == name) (funDefs decls))
+  foldFunClauses
+    (n pats body rest => if n == name then (pats, body) :: rest else rest)
+    []
+    decls
 
 declaresUnconstrained : String -> Decl -> Bool
 declaresUnconstrained name (DTypeSig _ n ty _) =

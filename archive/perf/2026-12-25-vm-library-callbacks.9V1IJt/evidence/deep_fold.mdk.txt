@@ -1,0 +1,12 @@
+go : Int -> Int
+go n =
+  if n == 0 then
+    0
+  else
+    fold (acc x => acc + go (x - 1)) 1 [n]
+
+main = match args ()
+  [s] => match stringToInt s
+    Some n => println (go n)
+    None => println "bad"
+  _ => println "usage"

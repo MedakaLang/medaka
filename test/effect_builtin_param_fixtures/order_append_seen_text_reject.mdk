@@ -1,0 +1,63 @@
+-- The text a value is seen to hold is read whole.  A `..` it shows after a
+-- part the checker does not see is held whichever operands its halves stand
+-- in, and so is a `/` it shows after a program name's pattern.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+inRight : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+inRight d n = rf (d ++ (n ++ "/../../b"))
+
+narrowed : String -> <FileRead "a/*", Stdout> Unit
+narrowed m = rf ("a/" ++ ("b/" ++ m ++ "/../../../z"))
+
+named : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+named d =
+  let up = "/."
+  rf (d ++ (up ++ "./../b"))
+
+emptied : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+emptied d =
+  let none = ""
+  rf (d ++ "/." ++ none ++ "./b")
+
+dotted : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+dotted d =
+  let dot = "."
+  rf (d ++ "/" ++ dot ++ dot)
+
+fifth : (d : String @FileRead*) -> Int -> <FileRead d, Stdout> Unit
+fifth d i =
+  let leaf = match i
+    0 => "/a"
+    1 => "/b"
+    2 => "/c"
+    3 => "/d"
+    _ => "/../e"
+  rf (d ++ leaf)
+
+renamed : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+renamed d =
+  let leaf = match "/../b"
+    up => up
+  rf (d ++ leaf)
+
+slashed : (p : String @Exec*) -> Bool -> <Exec p, Stdout> Unit
+slashed p c = ex (p ++ (if c then "/x" else "y"))
+
+slashedIn : (p : String @Exec*) -> String -> <Exec p, Stdout> Unit
+slashedIn p n = ex (p ++ (n ++ "/x"))
+
+main : <FileRead "a/*", Exec "git*", Stdout> Unit
+main =
+  inRight "a/x" "y"
+  narrowed "y"
+  named "a/x"
+  emptied "a/x"
+  dotted "a/x"
+  fifth "a/x" 9
+  renamed "a/x"
+  slashed "git" True
+  slashedIn "git" "y"

@@ -1,0 +1,13 @@
+public export data Thing = Thing Int
+
+export
+x__Thing : String
+x__Thing = "right"
+
+export
+m7269676874__go : Int -> Int
+m7269676874__go x = x + 1
+
+export
+go : Int -> Int
+go x = x + 100

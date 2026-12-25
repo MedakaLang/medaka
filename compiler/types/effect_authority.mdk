@@ -231,24 +231,61 @@ authAppend suffix a =
     (cell => patternKeepsSuffix (authvarDomain cell) suffix)
     a
 
+-- [a] with each pattern of it that does not keep [suffix] widened to its
+-- domain's top.  An exact element, and a variable that ranges over values,
+-- is left as it is.
+export
+authHoldSuffix : String -> Authority -> Authority
+authHoldSuffix suffix a =
+  mapTerms
+    (p => if isPatternParam p then appendParam suffix p else p)
+    (cell =>
+      if authvarIsPattern cell
+        && not (patternKeepsSuffix (authvarDomain cell) suffix) then
+        authTop (authvarDomain cell)
+      else
+        AVar cell)
+    a
+
+-- [a] with [text], which its value is seen to hold next, appended to each
+-- exact element.  A pattern is left as it is: whether it keeps the text is
+-- judged on the whole value (`authHoldSuffix`).
+export
+authAppendSeen : String -> Authority -> Authority
+authAppendSeen text a =
+  mapConstants
+    (p => if isPatternParam p then p else appendParam text p)
+    (_ => True)
+    a
+
 -- A Product tuple extends on its primary axis only, as a constant does
 -- (`extendParam`).  [keeps] is whether a pattern-ranging variable still holds
--- the extended value.
+-- the extended value; a variable that ranges over values does not.
 mapConstants : (Param -> Param) ->
   (Ref Authvar -> Bool) ->
   Authority ->
   Authority
-mapConstants f keeps a = go a
+mapConstants f keeps a =
+  mapTerms
+    f
+    (cell =>
+      if authvarIsPattern cell && keeps cell then
+        AVar cell
+      else
+        authTop (authvarDomain cell))
+    a
+
+mapTerms : (Param -> Param) ->
+  (Ref Authvar -> Authority) ->
+  Authority ->
+  Authority
+mapTerms f onVar a = go a
   where
     go term = match authNorm term
       AConst p => AConst (f p)
       AJoin ms => authJoinAll (map go ms)
       AProduct ((name, t) :: rest) => authNorm (AProduct ((name, go t) :: rest))
-      AVar cell =>
-        if authvarIsPattern cell && keeps cell then
-          AVar cell
-        else
-          authTop (authvarDomain cell)
+      AVar cell => onVar cell
       v => v
 
 -- The domain's top for a term: from a constant's shape, or a variable's

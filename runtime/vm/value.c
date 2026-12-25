@@ -90,6 +90,13 @@ mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word value, size_t minimum_words) {
   return heap_cell_sized(value, minimum_words, &bytes);
 }
 
+mdk_vm_word *mdk_vm_heap_cell_words(mdk_vm_word value, size_t minimum_words, size_t *words) {
+  size_t bytes;
+  mdk_vm_word *cell = heap_cell_sized(value, minimum_words, &bytes);
+  if (cell) *words = bytes / sizeof(*cell);
+  return cell;
+}
+
 mdk_vm_word *mdk_vm_cell(mdk_vm_word value, size_t minimum_words) {
   mdk_vm_word *heap = mdk_vm_heap_cell(value, minimum_words);
   if (heap) return heap;

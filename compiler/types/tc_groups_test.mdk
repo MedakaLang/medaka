@@ -17,6 +17,7 @@ import test.{
   expectSatisfies,
   Expectation,
   expectAll,
+  expectEach,
   expectEqual,
   expectFalse,
   expectTrue,
@@ -45,13 +46,14 @@ import frontend.parser.{parse, parseLocated}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_grants.{clausesOf}
-import types.tc_env.{addCtor, envFor}
+import types.tc_env.{addCtor, declTopFnNames, envFor, funDefs}
 import types.tc_groups.{
   allEVars,
   checkAnnotTooGeneral,
   checkLetGroupCycles,
   checkLetRecDecls,
   checkRecBindNonFunction,
+  clausesNamed,
   constraintVarIfaceMonos,
   declRefNames,
   depGraphMap,
@@ -1009,3 +1011,66 @@ impl Q (List a) requires T a where
   q _ = 0
 """
       2)
+
+-- A clause told by its one variable pattern.
+clauseKey : (List Pat, Expr) -> String
+clauseKey ([PVar x _ _], _) = x
+clauseKey _ = "other"
+
+-- Declarations that give `f` clauses in every shape `funDefs` reads: plain, under
+-- an attribute, and in a `let` group, alone and beside another binding.
+clauseDecls : List Decl
+clauseDecls =
+  parse
+      """
+f 0 = 1
+g x = x
+f n = n
+let rec f m = g m
+let rec h a = a
+@noinline
+f k = k
+"""
+    ++ [
+      DLetGroup False [
+        LetBind "h" [FunClause [pvar "b"] (EVar "b")] at noBinderId,
+        LetBind
+          "f"
+          [FunClause [pvar "c"] (EVar "c"), FunClause [pvar "d"] (EVar "g")]
+          at
+          noBinderId,
+      ],
+    ]
+
+test "the function clauses of a module are read in declaration order, through attributes and let groups" = expectEach
+  [
+    (
+      "every clause",
+      expectEqual
+        ["f:other", "g:x", "f:n", "f:m", "h:a", "f:k", "h:b", "f:c", "f:d"]
+        (map
+          ((name, clause) => "\{name}:\{clauseKey clause}")
+          (funDefs clauseDecls)),
+    ),
+    (
+      "the names",
+      expectEqual
+        ["f", "g", "f", "f", "h", "f", "h", "f", "f"]
+        (declTopFnNames clauseDecls),
+    ),
+    (
+      "one name's clauses",
+      expectEqual
+        ["other", "n", "m", "k", "c", "d"]
+        (map clauseKey (clausesNamed "f" clauseDecls)),
+    ),
+    (
+      "a name of a let group",
+      expectEqual ["a", "b"] (map clauseKey (clausesNamed "h" clauseDecls)),
+    ),
+    (
+      "a name with no clause",
+      expectEqual [] (map clauseKey (clausesNamed "k" clauseDecls)),
+    ),
+    ("no declaration", expectEqual [] (declTopFnNames [])),
+  ]

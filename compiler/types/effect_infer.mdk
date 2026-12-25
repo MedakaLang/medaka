@@ -5,8 +5,8 @@ import types.effect_domain.{
   Param(..), canonParam, productPrimaryLift, domainKey, orderKey
 }
 import types.effect_authority.{
-  Authority(..), authJoin, authTop, authExtend, authAppend, authWidenValue,
-  authDomainTop, authInOrder, authIsTop, authRetag
+  Authority(..), authJoin, authTop, authExtend, authWidenValue, authDomainTop,
+  authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -14,7 +14,7 @@ import frontend.ast.{
   DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
   preludeQualified
 }
-import support.util.{listLen, reverseL, mapOption}
+import support.util.{listLen, reverseL, mapOption, filterList, splitOnChar}
 import list.{take}
 import map.{Map}
 import map as IdMap
@@ -58,10 +58,13 @@ alphaOf top env lets e ty =
     olLets = lets,
     olCount = listLen lets,
     olVarType = env.aeVarType,
+    olAllLets = lets,
+    olAllTypes = env.aeVarType,
     olRead = Ref IdMap.empty,
+    olNested = Ref IdMap.empty,
   }
   match alphaSyntax top { env | aeOuter = outer } lets e
-    Some q => q
+    Some shown => wholeAuthority top shown
     None => typeAuthority top ty
 
 -- What the abstraction knows about the names an argument mentions.
@@ -76,11 +79,21 @@ public export data AlphaEnv = AlphaEnv {
 -- The bindings an argument stands in, each read once however often the ones
 -- after it mention it: [olRead] holds what a definition came to, by the count
 -- of entries older than it and whether only a `String` counted.
+-- [olNested] holds the same for a definition bound inside the argument or
+-- inside another definition.  There the count names one definition only
+-- along the scope being read, so its entries at and above a scope's length
+-- are dropped when that scope grows (`inScope`) and set aside while a
+-- definition is read in the scope it was bound in (`letAuthority`).
 export data OuterLets = OuterLets {
   olLets : List (String, AlphaBinder),
   olCount : Int,
   olVarType : String -> Option Mono,
-  olRead : Ref (Map Int (Option Authority)),
+  -- The scope and the types the argument stands under, kept as they are while
+  -- a definition is read in the part of the scope below it.
+  olAllLets : List (String, AlphaBinder),
+  olAllTypes : String -> Option Mono,
+  olRead : Ref (Map Int (Option Shown)),
+  olNested : Ref (Map Int (Option Shown)),
 }
 
 export
@@ -89,7 +102,10 @@ noOuterLets = OuterLets {
   olLets = [],
   olCount = 0,
   olVarType = _ => None,
+  olAllLets = [],
+  olAllTypes = _ => None,
   olRead = Ref IdMap.empty,
+  olNested = Ref IdMap.empty,
 }
 
 -- A binder in the abstraction's scope, innermost first: a let with its
@@ -127,17 +143,17 @@ alphaSyntax : Param ->
   AlphaEnv ->
   List (String, AlphaBinder) ->
   Expr ->
-  Option Authority
+  Option Shown
 alphaSyntax top env lets (ELoc _ e) = alphaSyntax top env lets e
 alphaSyntax top env lets (EDoOrigin _ e) = alphaSyntax top env lets e
 alphaSyntax top env lets (EAnnot e ty) =
   underAnnotation top ty (alphaSyntax top env lets e)
 alphaSyntax top env lets (EHeadAnnot e ty) =
   underAnnotation top ty (alphaSyntax top env lets e)
-alphaSyntax top _ _ (ELit (LString s)) = Some (literalAuthority top s)
+alphaSyntax top _ _ (ELit (LString s)) = Some (shownText top s)
 alphaSyntax top env lets (e@(EBinOp op a b _))
   | op == "++" = match exactString env lets e
-    Some s => Some (literalAuthority top s)
+    Some s => Some (shownText top s)
     None =>
       if emptyString env lets a then
         alphaSyntax top env lets b
@@ -159,12 +175,14 @@ alphaSyntax top env lets (EVarAt x _) = varAuthority top env lets x
 -- lint-disable-next-line rule-list-as-set
 alphaSyntax top env lets (EDictAt x _ _) = varAuthority top env lets x
 alphaSyntax top env lets (EFieldAccess r f _) =
-  typeQualifier top env (fieldType env lets r f)
+  mapOption notSeen (typeQualifier top env (fieldType env lets r f))
 alphaSyntax top env lets (ELet _ _ (PVar x _ _) e1 e2) =
+  forgetNested env lets
   alphaSyntax top (untyped [x] env) ((x, ALet e1) :: lets) e2
 alphaSyntax top env lets (ELet _ _ pat _ e2) =
   alphaUnder top env lets (patBoundNames pat) e2
 alphaSyntax top env lets (ELetGroup binds body) =
+  forgetNested env lets
   alphaSyntax
     top
     (untyped (flatMap letBindName binds) env)
@@ -218,10 +236,10 @@ blockAuthority : Param ->
   AlphaEnv ->
   List (String, AlphaBinder) ->
   List DoStmt ->
-  Option Authority
+  Option Shown
 blockAuthority top env lets0 xs0 = go lets0 xs0
   where
-    go lets [DoExpr e] = alphaSyntax top (untyped (blockNames xs0) env) lets e
+    go lets [DoExpr e] = inScope top (untyped (blockNames xs0) env) lets0 lets e
     go lets (s :: rest@(_ :: _)) = go (stmtScope s lets) rest
     go _ _ = None
 
@@ -243,13 +261,13 @@ armAuthority : Param ->
   List (String, AlphaBinder) ->
   Expr ->
   Arm ->
-  Option Authority
+  Option Shown
 armAuthority top env lets scrut (Arm (PVar x _ _) guards rhs) =
-  alphaUnder
+  inScope
     top
     (untyped [x] env)
-    ((x, ALet scrut) :: lets)
-    (flatMap guardBoundNames guards)
+    lets
+    (shadowed (flatMap guardBoundNames guards) ((x, ALet scrut) :: lets))
     rhs
 armAuthority top env lets _ (Arm pat guards rhs) =
   alphaUnder
@@ -271,9 +289,34 @@ alphaUnder : Param ->
   List (String, AlphaBinder) ->
   List String ->
   Expr ->
-  Option Authority
+  Option Shown
 alphaUnder top env lets names body =
-  alphaSyntax top env (shadowed names lets) body
+  inScope top env lets (shadowed names lets) body
+
+-- [e] in [grown], the scope [lets] with entries added.
+inScope : Param ->
+  AlphaEnv ->
+  List (String, AlphaBinder) ->
+  List (String, AlphaBinder) ->
+  Expr ->
+  Option Shown
+inScope top env lets grown e =
+  forgetNested env lets
+  alphaSyntax top env grown e
+
+-- The scope [lets] is about to grow: what was kept for the nested definitions
+-- of another scope of its length is not the new one's.
+forgetNested : AlphaEnv -> List (String, AlphaBinder) -> Unit
+forgetNested env lets =
+  let nested = env.aeOuter.olNested
+  if IdMap.isEmpty !nested then
+    ()
+  else
+    nested := keysBelow (2 * listLen lets) !nested
+
+keysBelow : Int -> Map Int (Option Shown) -> Map Int (Option Shown)
+keysBelow key memo = match IdMap.split key memo
+  (below, _, _) => below
 
 shadowed : List String ->
   List (String, AlphaBinder) ->
@@ -293,9 +336,37 @@ literalAuthority (PSet _) s = AConst (PSet (Some [s]))
 literalAuthority (PProduct schema) s = AConst (productPrimaryLift schema s)
 literalAuthority top _ = authTop top
 
+prefixShaped : Param -> Bool
+prefixShaped (PPrefix _ | PPath _ | PProgram _ | PProduct _) = True
+prefixShaped (PUnit | PSet _) = False
+
+-- What a value comes to: its authority, and the states the text it shows may
+-- stop in (`Stops`).  The two are found together, so a text appended next is
+-- judged on the elements the authority has then: an exact element takes the
+-- text into itself, where its order reads it, and a pattern is held to it,
+-- whatever made it a pattern (a part not seen, a branch whose pattern holds
+-- another branch's element, a literal that is itself a pattern, a widening).
+data Shown = Shown Authority Stops
+
+shownText : Param -> String -> Shown
+shownText top s = Shown (literalAuthority top s) (readText atEdge s).rdStops
+
+-- A value read through its type: none of its text is seen.
+notSeen : Authority -> Shown
+notSeen q = Shown q atEdge
+
+-- The authority of a whole value.  A `..` it stops on is a component, as one
+-- at the edge of a written suffix is (`climbsBack`).
+wholeAuthority : Param -> Shown -> Authority
+wholeAuthority top (Shown q stops) =
+  if prefixShaped top && stops.stDots then authHoldSuffix ".." q else q
+
 -- In a prefix-shaped domain a justified constant left prefix bounds the
--- whole: a suffix the abstraction knows exactly is appended (`authAppend`),
--- any other extends the left operand to the pattern it begins (`authExtend`).
+-- whole: a suffix the abstraction knows exactly is appended, and a part it
+-- does not see extends the left operand to the pattern it begins
+-- (`appendPart`).  A right operand that is not one exact text is applied by
+-- what it shows (`seenParts`), so `"a/" ++ ("b/" ++ name)` is within
+-- `"a/b/*"`.
 -- A left operand that is an authority variable extends to its domain's top.
 -- In the Set domain appending changes the member, so the result is top.
 concatAuthority : Param ->
@@ -303,14 +374,329 @@ concatAuthority : Param ->
   List (String, AlphaBinder) ->
   Expr ->
   Expr ->
-  Option Authority
-concatAuthority (top@(PPrefix _ | PPath _ | PProgram _ | PProduct _)) env lets a b =
-  match exactString env lets b
+  Option Shown
+concatAuthority top env lets a b
+  | prefixShaped top = match exactString env lets b
     Some s =>
       let (base, run) = literalRun env lets a s
-      mapOption (authAppend run) (alphaSyntax top env lets base)
-    None => mapOption authExtend (alphaSyntax top env lets a)
-concatAuthority _ _ _ _ _ = None
+      mapOption
+        (shown => appendPart shown (PartText run))
+        (alphaSyntax top env lets base)
+    None =>
+      mapOption
+        (shown => fold appendPart shown (seenParts env lets b))
+        (alphaSyntax top env lets a)
+  | otherwise = None
+
+-- One part of a right operand: a text, a part the checker does not see, or a
+-- form it reads without taking apart (a branch, a `let`), by its table.
+data Part = PartText String | PartUnseen | PartForm (List Reading)
+
+-- [shown] with one more part.  A pattern does not keep a `..` component that
+-- the part closes, nor does a program name's pattern keep a `/`: each goes to
+-- its domain's top (`heldTo`).  An exact element takes a text as it is, and
+-- becomes a pattern at a part not seen; one that a form takes further is
+-- held to all the form shows, since where in the form it stopped being exact
+-- is not known.
+appendPart : Shown -> Part -> Shown
+appendPart (Shown q from) (PartText s) =
+  let read = readText from s
+  Shown (authAppendSeen s (heldTo read q)) read.rdStops
+appendPart (Shown q from) PartUnseen =
+  Shown (authExtend (heldTo (readUnseen from) q)) atEdge
+appendPart (Shown q from) (PartForm table) =
+  let read = readThrough from table
+  Shown (heldTo read (authExtend q)) read.rdStops
+
+heldTo : Reading -> Authority -> Authority
+heldTo read q =
+  let dotted = if read.rdClimbed then authHoldSuffix ".." q else q
+  if read.rdSlashed then authHoldSuffix "/" dotted else dotted
+
+-- A right operand from left to right, through an append, an annotation, an
+-- interpolated part and a name bound in the same body.  The names followed
+-- are bounded in number; past the bound a name is a form.
+seenParts : AlphaEnv -> List (String, AlphaBinder) -> Expr -> List Part
+seenParts env lets0 e0 =
+  let fuel = Ref 64
+  mergeParts (go fuel lets0 e0)
+  where
+    go _ _ (ELit (LString s)) = [PartText s]
+    go _ _ (ELit (LChar c)) = [PartText c]
+    go fuel lets (ELoc _ e) = go fuel lets e
+    go fuel lets (EDoOrigin _ e) = go fuel lets e
+    go fuel lets (EAnnot e _) = go fuel lets e
+    go fuel lets (EHeadAnnot e _) = go fuel lets e
+    go fuel lets (EBinOp op a b _)
+      | op == "++" = go fuel lets a ++ go fuel lets b
+    go fuel lets (EApp f x)
+      | displayHead env lets f = go fuel lets x
+    go fuel lets (EVar x) = named fuel lets x
+    go fuel lets (ERef x _) = named fuel lets x
+    go fuel lets (EVarAt x _) = named fuel lets x
+    go fuel lets (EDictAt x _ _) = named fuel lets x
+    go _ lets (e@(ELet _ _ _ _ _ | ELetGroup _ _ | EBlock _ | EIf _ _ _ | EMatch _ _)) =
+      [PartForm (seenTable env lets e)]
+    -- Any other form is a part the checker does not see.
+    go _ _ (ELit _ | ELam _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EApp _ _ | EBinOp _ _ _ _ | EFieldAccess _ _ _) =
+      [PartUnseen]
+    named fuel lets x = match letInScope x lets
+      Some (ALet rhs, older) =>
+        if fuel.value <= 0 then
+          [PartForm (seenTable env older rhs)]
+        else
+          fuel := fuel.value - 1
+          go fuel older rhs
+      _ => [PartUnseen]
+
+-- Adjacent texts are one text, and adjacent unseen parts one part.
+mergeParts : List Part -> List Part
+mergeParts ((PartText "") :: rest) = mergeParts rest
+mergeParts ((PartText s) :: (PartText t) :: rest) =
+  mergeParts (PartText (s ++ t) :: rest)
+mergeParts (PartUnseen :: PartUnseen :: rest) = mergeParts (PartUnseen :: rest)
+mergeParts (PartUnseen :: (PartText "") :: rest) =
+  mergeParts (PartUnseen :: rest)
+mergeParts (part :: rest) = part :: mergeParts rest
+mergeParts [] = []
+
+-- ── the text a value shows ────────────────────────────────
+-- A text is read one component at a time, a `/` ending each.  A state says
+-- what the component being read holds so far: nothing (0), `.` (1), `..` (2)
+-- or other text (3).  The edge of a seen text beside a part not seen is a
+-- component's edge, as it is for a written suffix (`climbsBack`), so a part
+-- not seen closes a `..` before it and leaves the next text at an edge; a
+-- lone `.` beside one is not half a `..`.
+data Stops = Stops { stEdge : Bool, stDot : Bool, stDots : Bool, stName : Bool }
+
+stopsIn : Int -> Stops
+stopsIn k = Stops {
+  stEdge = k == 0,
+  stDot = k == 1,
+  stDots = k == twoDots,
+  stName = k == 3,
+}
+
+eitherStops : Stops -> Stops -> Stops
+eitherStops a b = Stops {
+  stEdge = a.stEdge || b.stEdge,
+  stDot = a.stDot || b.stDot,
+  stDots = a.stDots || b.stDots,
+  stName = a.stName || b.stName,
+}
+
+stopStates : Stops -> List Int
+stopStates stops =
+  map
+    fst
+    (filterList snd [
+      (0, stops.stEdge),
+      (1, stops.stDot),
+      (twoDots, stops.stDots),
+      (3, stops.stName),
+    ])
+
+twoDots : Int
+twoDots = 2
+
+-- What reading a text from one state gives: the states it may stop in,
+-- whether a `..` component was closed on the way, and whether a `/` was read.
+data Reading = Reading { rdStops : Stops, rdClimbed : Bool, rdSlashed : Bool }
+
+eitherReading : Reading -> Reading -> Reading
+eitherReading a b = Reading {
+  rdStops = eitherStops a.rdStops b.rdStops,
+  rdClimbed = a.rdClimbed || b.rdClimbed,
+  rdSlashed = a.rdSlashed || b.rdSlashed,
+}
+
+noReading : Reading
+noReading = Reading {
+  rdStops =
+    Stops { stEdge = False, stDot = False, stDots = False, stName = False },
+  rdClimbed = False,
+  rdSlashed = False,
+}
+
+-- A table holds the reading from each state, by the state's number.
+tableOf : (Int -> Reading) -> List Reading
+tableOf f = map f [0, 1, twoDots, 3]
+
+entryAt : Int -> List Reading -> Reading
+entryAt _ [] = noReading
+entryAt 0 (x :: _) = x
+entryAt n (_ :: rest) = entryAt (n - 1) rest
+
+-- [table] read from each state of [from].
+readThrough : Stops -> List Reading -> Reading
+readThrough from table =
+  fold eitherReading noReading (map (k => entryAt k table) (stopStates from))
+
+atEdge : Stops
+atEdge = stopsIn 0
+
+-- A component that may hold what [from] says, after the text [c], which has
+-- no `/`, is added to it.
+stepStops : Stops -> String -> Stops
+stepStops from "" = from
+stepStops from c =
+  let dot = from.stEdge && c == "."
+  let dots = from.stEdge && c == ".." || from.stDot && c == "."
+  Stops {
+    stEdge = False,
+    stDot = dot,
+    stDots = dots,
+    stName =
+      from.stName
+        || from.stDots
+        || from.stDot && c /= "."
+        || from.stEdge && not (c == "." || c == ".."),
+  }
+
+-- A literal text read from the states [from]: each `/` ends a component, and
+-- closes a `..` one.
+readText : Stops -> String -> Reading
+readText from s = match splitOnChar '/' s
+  first :: next :: rest =>
+    let (stop, climbed) =
+      fold
+        (acc c => match acc
+          (prev, sofar) => (stepStops atEdge c, sofar || prev.stDots))
+        (stepStops atEdge next, (stepStops from first).stDots)
+        rest
+    Reading { rdStops = stop, rdClimbed = climbed, rdSlashed = True }
+  [only] => { noReading | rdStops = stepStops from only }
+  [] => { noReading | rdStops = from }
+
+textTable : String -> List Reading
+textTable s = tableOf (k => readText (stopsIn k) s)
+
+-- A part the checker does not see: it closes a `..` before it, and what
+-- follows it starts a component.
+readUnseen : Stops -> Reading
+readUnseen from = { noReading | rdStops = atEdge, rdClimbed = from.stDots }
+
+unseenTable : List Reading
+unseenTable = tableOf (k => readUnseen (stopsIn k))
+
+-- A form past the bound of the reading: it may show anything.
+spentTable : List Reading
+spentTable = tableOf (_ => Reading {
+  rdStops = atEdge,
+  rdClimbed = True,
+  rdSlashed = True,
+})
+
+thenTable : List Reading -> List Reading -> List Reading
+thenTable first second = tableOf (k =>
+  let before = entryAt k first
+  let after = readThrough before.rdStops second
+  { after |
+    rdClimbed = before.rdClimbed || after.rdClimbed,
+    rdSlashed = before.rdSlashed || after.rdSlashed,
+  })
+
+-- One of several texts.
+oneOfTable : List (List Reading) -> List Reading
+oneOfTable [] = unseenTable
+oneOfTable branches =
+  tableOf (k => fold eitherReading noReading (map (entryAt k) branches))
+
+-- The table of the form [e0], through the forms `alphaSyntax` reads a value
+-- through.  A definition is read once: [memo] holds a table by the count of
+-- scope entries older than its definition, which names one entry only along
+-- the scope being walked, so the entries at and above a scope's length are
+-- dropped when the scope grows, and set aside while a definition is read in
+-- the scope it was bound in.  The walk is bounded; past the bound a form may
+-- show anything (`spentTable`), and a table the bound cut short is not kept.
+seenTable : AlphaEnv -> List (String, AlphaBinder) -> Expr -> List Reading
+seenTable env lets0 e0 =
+  let fuel = Ref 20000
+  let memo = Ref IdMap.empty
+  go fuel memo lets0 e0
+  where
+    go fuel memo lets e =
+      if fuel.value <= 0 then
+        spentTable
+      else
+        fuel := fuel.value - 1
+        walk fuel memo lets e
+    walk _ _ _ (ELit (LString s)) = textTable s
+    walk _ _ _ (ELit (LChar c)) = textTable c
+    walk fuel memo lets (ELoc _ e) = go fuel memo lets e
+    walk fuel memo lets (EDoOrigin _ e) = go fuel memo lets e
+    walk fuel memo lets (EAnnot e _) = go fuel memo lets e
+    walk fuel memo lets (EHeadAnnot e _) = go fuel memo lets e
+    walk fuel memo lets (EBinOp op a b _)
+      | op == "++" = thenTable (go fuel memo lets a) (go fuel memo lets b)
+    walk fuel memo lets (EApp f x)
+      | displayHead env lets f = go fuel memo lets x
+    walk fuel memo lets (EVar x) = definition fuel memo lets x
+    walk fuel memo lets (ERef x _) = definition fuel memo lets x
+    walk fuel memo lets (EVarAt x _) = definition fuel memo lets x
+    walk fuel memo lets (EDictAt x _ _) = definition fuel memo lets x
+    walk fuel memo lets (EIf _ t f) =
+      oneOfTable [go fuel memo lets t, go fuel memo lets f]
+    walk fuel memo lets (EMatch scrut arms) =
+      oneOfTable (map (arm fuel memo lets scrut) arms)
+    walk fuel memo lets (ELet _ _ (PVar x _ _) e1 e2) =
+      under fuel memo lets ((x, ALet e1) :: lets) e2
+    walk fuel memo lets (ELet _ _ pat _ e2) =
+      under fuel memo lets (shadowed (patBoundNames pat) lets) e2
+    walk fuel memo lets (ELetGroup binds body) =
+      under
+        fuel
+        memo
+        lets
+        (collectBinds binds (shadowed (flatMap letBindName binds) lets))
+        body
+    walk fuel memo lets (EBlock stmts) = block fuel memo lets lets stmts
+    -- Any other form is a part the checker does not see.
+    -- lint-disable-next-line rule-walker-wildcard
+    walk _ _ _ _ = unseenTable
+    -- [e] in [grown], the scope [lets] with entries added.
+    under fuel memo lets grown e =
+      memo := entriesBelow (listLen lets) memo.value
+      go fuel memo grown e
+    definition fuel memo lets x = match letInScope x lets
+      Some (ALet rhs, older) =>
+        let position = listLen older
+        match IdMap.get position memo.value
+          Some known => known
+          None =>
+            let aside = memo.value
+            memo := entriesBelow position aside
+            let table = go fuel memo older rhs
+            let found = IdMap.union (entriesBelow position memo.value) aside
+            memo :=
+              if fuel.value > 0 then
+                IdMap.insert position table found
+              else
+                found
+            table
+      _ => unseenTable
+    arm fuel memo lets scrut (Arm (PVar x _ _) guards rhs) =
+      under
+        fuel
+        memo
+        lets
+        (shadowed (flatMap guardBoundNames guards) ((x, ALet scrut) :: lets))
+        rhs
+    arm fuel memo lets _ (Arm pat guards rhs) =
+      under
+        fuel
+        memo
+        lets
+        (shadowed (flatMap guardBoundNames guards ++ patBoundNames pat) lets)
+        rhs
+    block fuel memo lets grown [DoExpr e] = under fuel memo lets grown e
+    block fuel memo lets grown (s :: rest@(_ :: _)) =
+      block fuel memo lets (stmtScope s grown) rest
+    block _ _ _ _ _ = unseenTable
+
+entriesBelow : Int -> Map Int (List Reading) -> Map Int (List Reading)
+entriesBelow position memo = match IdMap.split position memo
+  (below, _, _) => below
 
 -- The operand a run of literal suffixes is appended to, and the run joined:
 -- `(x ++ "/.") ++ "./b"` is `x` and `"/../b"`.  A suffix is judged as the
@@ -355,10 +741,10 @@ exactString env lets x0 = go x0
 -- written bound is not (a value of a text-indexed type at a path label: its
 -- variable stands for the whole domain there, `authInOrder`), so a reading
 -- that is the whole domain is left to the checked type.
-underAnnotation : Param -> Ty -> Option Authority -> Option Authority
-underAnnotation top (TyQual _ _ _) (Some q)
+underAnnotation : Param -> Ty -> Option Shown -> Option Shown
+underAnnotation top (TyQual _ _ _) (Some (Shown q _))
   | authIsTop (authInOrder top q) = None
-underAnnotation _ _ q = q
+underAnnotation _ _ shown = shown
 
 -- An operand that is exactly the empty string: appending it on either side
 -- leaves the other operand's value, and so its authority, unchanged. String
@@ -374,13 +760,13 @@ varAuthority : Param ->
   AlphaEnv ->
   List (String, AlphaBinder) ->
   String ->
-  Option Authority
+  Option Shown
 varAuthority top env lets x = match letInScope x lets
   Some (ALet rhs, older) => match letAuthority top env lets x rhs older
     Some q => Some q
-    None => typedAuthority top env x
+    None => scopedAuthority top env lets x
   Some (AOpaque, _) => None
-  Some (AParam, _) => typedAuthority top env x
+  Some (AParam, _) => scopedAuthority top env lets x
   None => typedAuthority top env x
 
 -- What the definition [rhs] of [x] comes to, in the scope [older] it was bound in.
@@ -392,23 +778,45 @@ letAuthority : Param ->
   String ->
   Expr ->
   List (String, AlphaBinder) ->
-  Option Authority
+  Option Shown
 letAuthority top env lets x rhs older =
   let outer = env.aeOuter
   let position = listLen older
   let key = 2 * position + (if env.aeStringsOnly then 1 else 0)
-  if position >= outer.olCount then
-    alphaSyntax top (untyped (map fst (boundSince x lets)) env) older rhs
+  if position >= outer.olCount then match IdMap.get key !outer.olNested
+    Some known => known
+    None =>
+      let aside = !outer.olNested
+      outer.olNested := keysBelow (2 * position) aside
+      let q =
+        alphaSyntax top (untyped (map fst (boundSince x lets)) env) older rhs
+      let below = keysBelow (2 * position) !outer.olNested
+      outer.olNested := IdMap.insert key q (IdMap.union below aside)
+      q
   else match IdMap.get key !outer.olRead
     Some known => known
     None =>
       let since = map fst (take (outer.olCount - position) outer.olLets)
+      let inner = untyped since { env | aeVarType = outer.olVarType }
+      -- What [rhs] binds itself stands above [older], at the counts the
+      -- entries after this one have: only entries older than this one are
+      -- read from [olRead] while it is read, and what it binds is kept in
+      -- [olNested] for that reading alone.
+      let aside = !outer.olNested
+      outer.olNested := IdMap.empty
       let q =
         alphaSyntax
           top
-          (untyped since { env | aeVarType = outer.olVarType })
+          { inner |
+            aeOuter = { outer |
+              olLets = older,
+              olCount = position,
+              olVarType = inner.aeVarType,
+            },
+          }
           older
           rhs
+      outer.olNested := aside
       outer.olRead := IdMap.insert key q !outer.olRead
       q
 
@@ -443,8 +851,29 @@ nameType : AlphaEnv -> List (String, AlphaBinder) -> String -> Option Mono
 nameType env lets x = match (env.aeVarType x, letInScope x lets)
   (_, Some (AOpaque, _)) => None
   (None, Some (ALet rhs, older)) =>
-    receiverType (untyped (map fst (boundSince x lets)) env) older rhs
+    match receiverType (untyped (map fst (boundSince x lets)) env) older rhs
+      Some ty => Some ty
+      None => scopeType env lets x
+  (None, Some (AParam, _)) => scopeType env lets x
   (ty, _) => ty
+
+-- The checked type of [x] as the scope [lets] binds it.  [env] hides the type
+-- of a name the reading has bound again.  Where [lets] resolves [x] to the
+-- binder that is its innermost where the argument stands, that binder's type
+-- is the name's, whatever the reading bound over it on the way.
+scopeType : AlphaEnv -> List (String, AlphaBinder) -> String -> Option Mono
+scopeType env lets x = match env.aeVarType x
+  Some ty => Some ty
+  None =>
+    let outer = env.aeOuter
+    match (entryDepth x lets, entryDepth x outer.olAllLets)
+      (Some here, Some there) if here == there && here < outer.olCount =>
+        outer.olAllTypes x
+      _ => None
+
+-- How many entries of [lets] are older than the one that binds [x].
+entryDepth : String -> List (String, AlphaBinder) -> Option Int
+entryDepth x lets = mapOption (found => listLen (snd found)) (letInScope x lets)
 
 -- The entries of [lets] from the innermost through the one that binds [x].
 boundSince : String -> List (String, AlphaBinder) -> List (String, AlphaBinder)
@@ -453,8 +882,18 @@ boundSince x (entry :: rest)
   | fst entry == x = [entry]
   | otherwise = entry :: boundSince x rest
 
-typedAuthority : Param -> AlphaEnv -> String -> Option Authority
-typedAuthority top env x = typeQualifier top env (env.aeVarType x)
+-- The authority the type of [x] states, as the scope [lets] binds it.
+scopedAuthority : Param ->
+  AlphaEnv ->
+  List (String, AlphaBinder) ->
+  String ->
+  Option Shown
+scopedAuthority top env lets x =
+  mapOption notSeen (typeQualifier top env (scopeType env lets x))
+
+typedAuthority : Param -> AlphaEnv -> String -> Option Shown
+typedAuthority top env x =
+  mapOption notSeen (typeQualifier top env (env.aeVarType x))
 
 -- The authority a checked type states, where it states one.
 typeQualifier : Param -> AlphaEnv -> Option Mono -> Option Authority
@@ -478,11 +917,12 @@ letInScope x ((n, e) :: rest) =
 
 -- Every branch must be known for the join to say more than the top. The
 -- join is a value's, so past the cap it is widened (`authWidenValue`).
-joinBranches : List (Option Authority) -> Option Authority
+joinBranches : List (Option Shown) -> Option Shown
 joinBranches [] = None
 joinBranches [q] = q
 joinBranches (q :: rest) = match (q, joinBranches rest)
-  (Some a, Some b) => Some (authWidenValue (authJoin a b))
+  (Some (Shown a stopsA), Some (Shown b stopsB)) =>
+    Some (Shown (authWidenValue (authJoin a b)) (eitherStops stopsA stopsB))
   _ => None
 
 collectBinds : List LetBind ->

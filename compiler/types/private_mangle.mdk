@@ -1,5 +1,5 @@
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
-import support.symbol_encoding.{encodePair, hashName, posMod}
+import support.symbol_encoding.{encodePair, hashName, isSymbolSpelling, posMod}
 import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- UNIVERSAL PER-MODULE NAME MANGLING for the flat multi-module EMIT path.
 --
@@ -105,6 +105,7 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- let / lambda arg / match-pattern var) named `f` shadows it.  Mirrors the
 -- binder-threading of typecheck.mdk's `rewriteArgScoped`.
 
+import types.runtime_abi.{runtimeAbi}
 import types.extern_source.{
   externDisplayName, externSourceName, sourceExternSymbol
 }
@@ -282,9 +283,7 @@ targetUnit entryMid exports (mid, decls) =
       renameDefName (plan ()) n
     else
       prefix ++ n
-  let scoped d =
-    let p = plan ()
-    if omSize p.globals == 0 then d else renameDecl p d
+  let scoped d = renameDecl (plan ()) d
   ScopedUnit {
     unitId = mid,
     unitDecls = decls,
@@ -438,10 +437,8 @@ unitRenameMapEntry entryMid externName view (mid, decls) =
   (mid, (rm, decls))
 
 renameUnitEntry : (String, (OrdMap String, List Decl)) -> (String, List Decl)
-renameUnitEntry (mid, (rm, decls)) = (
-  mid,
-  if omSize rm == 0 then decls else map (renameDecl (makeRenamePlan rm)) decls,
-)
+renameUnitEntry (mid, (rm, decls)) =
+  (mid, map (renameDecl (makeRenamePlan rm)) decls)
 
 -- ── ctor-collision-only mangling for the UNTYPED eval drivers (#1292) ─────────
 -- `eval.runtimeTypeTag` tags a `VCon` by looking its BARE constructor name up in
@@ -464,7 +461,7 @@ renameUnitEntry (mid, (rm, decls)) = (
 --   * The `test` module's own `Pass`/`Fail` keep their spelling
 --     (`keepsTestSpelling`).  See its comment.
 --
--- Idempotent: after one pass the surviving names are `<mid>__<Ctor>`, distinct per
+-- Idempotent: after one pass the surviving names are `$<symbol>`, distinct per
 -- unit, so a second pass finds no collision and returns its input unchanged.  That
 -- is what lets the drivers apply it defensively while `tools/test_trees.mdk` applies
 -- it EARLIER (it must: the `test`/prop phases pull their bodies out of the same
@@ -611,6 +608,11 @@ mangleCtorUnitU renamed ctorExportsPerUnit (mid, decls) =
   let rm = omFromPairs (reverseL rmList) omEmpty
   if isEmptyL rmList then decls else map (renameDecl (makeRenamePlan rm)) decls
 
+-- The spelling a renamed constructor takes in an evaluator's trees.  Functions
+-- keep their source names there, so the symbol alone could be a function's name.
+collidedCtorName : String -> String
+collidedCtorName symbol = "$" ++ symbol
+
 -- One rename entry as the collision pass keeps it.  A constructor it does not
 -- rename still takes an entry under an identity key, to its own spelling: without
 -- one the occurrence would fall to the bare key (`renameCtorOcc`), which this
@@ -618,7 +620,7 @@ mangleCtorUnitU renamed ctorExportsPerUnit (mid, decls) =
 collisionEntry : OrdMap Unit -> (String, String) -> List (String, String)
 collisionEntry renamed (key, target)
   | omHasKey target renamed && not (keepsTestSpelling (key, target)) =
-    [(key, target)]
+    [(key, collidedCtorName target)]
   | identityName key /= key = [(key, identityName key)]
   | otherwise = []
 
@@ -1151,26 +1153,12 @@ externDeclEntries name (_ :: rest) = externDeclEntries name rest
 externSymbolName : String -> ExternDecl -> String
 externSymbolName mid ed = sourceExternSymbol mid ed.edName
 
--- The name an extern's declaration wrote, for a message, from its program-wide
--- name and its (host, symbol) bindings.  A declaration without clauses has the
--- implied C binding of its own spelling as its only one and was not renamed;
--- any other was, so its module prefix comes off through the first `__`.  A
--- module id whose sanitized form holds `__` keeps the rest of that prefix.
-export
-externDeclaredName : String -> List (String, String) -> String
-externDeclaredName n binds
-  | isSome (externDisplayName n) = optionOr n (externDisplayName n)
-  | binds == [("c", n)] = n
-  | otherwise = match stringIndexOf "__" n
-    Some i => stringSlice (i + 2) (stringLength n) n
-    None => n
-
--- Two foreign declarations of the C symbol [sym] as a message names them: as each was
+-- Two foreign declarations of one C symbol as a message names them: as each was
 -- written, with its module where the two spellings are one.
 export
-externNamesApart : String -> String -> String -> String
-externNamesApart sym a b =
-  let written = n => externDeclaredName n [("c", sym)]
+externNamesApart : String -> String -> String
+externNamesApart a b =
+  let written = n => optionOr n (externDisplayName n)
   let qualified =
     n => match externSourceName n
       Some (mid, name) if mid /= "" => "\{mid}.\{name}"
@@ -1481,11 +1469,20 @@ makeRenamePlan globals = RenamePlan {
   targets = Targets.fromList (values globals),
 }
 
--- A local can capture a flattened global only when it has that global's
--- destination spelling. The suffix is reserved to this pass.
+-- A local keeps its spelling unless a program-wide name can have it, and then
+-- takes a suffix reserved to this pass.  Those are the unit's own targets; every
+-- symbol, since a later pass inserts references to symbols this unit never
+-- named (a private function of an inlined body, the twin of an indexing); and
+-- every runtime extern, which keeps its spelling here and which later passes know
+-- by it (`core_ir_lower.isPanicHead`, `core_ir_lower.namesItsCaller`).
 renameLocalName : RenamePlan -> String -> String
 renameLocalName plan name =
-  if Targets.has name plan.targets then name ++ "$pm" else name
+  if isSymbolSpelling name
+    || isSome (runtimeAbi name)
+    || Targets.has name plan.targets then
+    name ++ "$pm"
+  else
+    name
 
 renameUseName : RenamePlan -> OrdMap Unit -> String -> String
 renameUseName plan bound name =
@@ -1896,7 +1893,7 @@ renamePatsPM rm ps = map (renamePat rm) ps
 
 -- ── demangle-on-display for the #1292 ctor-collision rename ──────────────────
 -- `private_mangle.mangleCtorCollisions` renames a CROSS-UNIT-COLLIDING constructor
--- to `<sanitizeId mid>__<Ctor>` before the module drivers seed `ctorToTypeRef`, so
+-- to `$<symbol>` (`collidedCtorName`) before the module drivers seed `ctorToTypeRef`, so
 -- the runtime tag stops colliding.  That name is what a `VCon`/`VRecord` carries,
 -- and `ppValue` prints the constructor name AS the program's output — so the
 -- module prefix has to come back off at the display boundary, or the fix would
@@ -1905,13 +1902,9 @@ renamePatsPM rm ps = map (renamePat rm) ps
 --
 -- The strip is a NO-OP on every name the rename did not produce, and that is a
 -- property, not a hope: a SOURCE constructor name always begins with an uppercase
--- letter, while a mangled one begins with the module id.  So an uppercase initial
+-- letter, while a renamed one begins with `$`.  So an uppercase initial
 -- means "not renamed here", full stop — a user constructor spelled `Foo__Bar`
 -- keeps its `__` and prints unchanged.
---
--- Known gap: a module id that itself starts with an
--- uppercase letter (`Foo.mdk`) mangles to `Foo__Ctor` and is NOT demangled — it
--- displays with the prefix.  Cosmetic, and confined to colliding-ctor programs.
 export
 displayCtorName : String -> String
 displayCtorName n

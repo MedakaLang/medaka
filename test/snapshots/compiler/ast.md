@@ -1,5 +1,5 @@
 # META
-source_lines=3385
+source_lines=3369
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1040,29 +1040,13 @@ export
 paramCandidates : List Pat -> List (List Pat)
 paramCandidates ps = if any patHasOr ps then orProduct ps else [ps]
 
--- The (pattern, guards) rows a match arm stands for, in try order: the pattern's
--- candidates and, under each, the candidates of its guard-bind patterns.  A
--- failing guard moves to the next row, so a guard re-runs under each matching
--- alternative before control leaves the arm.
-export
-armCandidates : Pat -> List Guard -> List (Pat, List Guard)
-armCandidates pat guards =
-  let gss = guardCandidates guards
-  flatMap (p => map (gs => (p, gs)) gss) (orCandidates pat)
-
-guardCandidates : List Guard -> List (List Guard)
-guardCandidates [] = [[]]
-guardCandidates ((GBool e) :: qs) = map (GBool e :: _) (guardCandidates qs)
-guardCandidates ((GBind p e) :: qs) =
-  let rest = guardCandidates qs
-  flatMap (q => map (GBind q e :: _) rest) (orCandidates p)
-
 -- Whether a match arm's pattern or one of its guard-bind patterns holds an
 -- or-pattern.
 export
 armHasOr : Pat -> List Guard -> Bool
 armHasOr pat guards = patHasOr pat || any guardHasOr guards
 
+export
 guardHasOr : Guard -> Bool
 guardHasOr (GBind p _) = patHasOr p
 guardHasOr (GBool _) = False
@@ -3603,15 +3587,9 @@ unopMethod _ = None
 (DFunDef false "recFieldCandidates" ((PVar "f")) (EListLit (EVar "f")))
 (DTypeSig true "paramCandidates" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))
 (DFunDef false "paramCandidates" ((PVar "ps")) (EIf (EApp (EApp (EVar "any") (EVar "patHasOr")) (EVar "ps")) (EApp (EVar "orProduct") (EVar "ps")) (EListLit (EVar "ps"))))
-(DTypeSig true "armCandidates" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Guard")))))))
-(DFunDef false "armCandidates" ((PVar "pat") (PVar "guards")) (EBlock (DoLet false false (PVar "gss") (EApp (EVar "guardCandidates") (EVar "guards"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EVar "map") (ELam ((PVar "gs")) (ETuple (EVar "p") (EVar "gs")))) (EVar "gss")))) (EApp (EVar "orCandidates") (EVar "pat"))))))
-(DTypeSig false "guardCandidates" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Guard")))))
-(DFunDef false "guardCandidates" ((PList)) (EListLit (EListLit)))
-(DFunDef false "guardCandidates" ((PCons (PCon "GBool" (PVar "e")) (PVar "qs"))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "GBool") (EVar "e")) (EVar "$sec$s")))) (EApp (EVar "guardCandidates") (EVar "qs"))))
-(DFunDef false "guardCandidates" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "guardCandidates") (EVar "qs"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "q")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "q")) (EVar "e")) (EVar "$sec$s")))) (EVar "rest")))) (EApp (EVar "orCandidates") (EVar "p"))))))
 (DTypeSig true "armHasOr" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool"))))
 (DFunDef false "armHasOr" ((PVar "pat") (PVar "guards")) (EBinOp "||" (EApp (EVar "patHasOr") (EVar "pat")) (EApp (EApp (EVar "any") (EVar "guardHasOr")) (EVar "guards"))))
-(DTypeSig false "guardHasOr" (TyFun (TyCon "Guard") (TyCon "Bool")))
+(DTypeSig true "guardHasOr" (TyFun (TyCon "Guard") (TyCon "Bool")))
 (DFunDef false "guardHasOr" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patHasOr") (EVar "p")))
 (DFunDef false "guardHasOr" ((PCon "GBool" PWild)) (EVar "False"))
 (DTypeSig true "recFieldBindings" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
@@ -4370,15 +4348,9 @@ unopMethod _ = None
 (DFunDef false "recFieldCandidates" ((PVar "f")) (EListLit (EVar "f")))
 (DTypeSig true "paramCandidates" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))
 (DFunDef false "paramCandidates" ((PVar "ps")) (EIf (EApp (EApp (EDictApp "any") (EVar "patHasOr")) (EVar "ps")) (EApp (EVar "orProduct") (EVar "ps")) (EListLit (EVar "ps"))))
-(DTypeSig true "armCandidates" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Guard")))))))
-(DFunDef false "armCandidates" ((PVar "pat") (PVar "guards")) (EBlock (DoLet false false (PVar "gss") (EApp (EVar "guardCandidates") (EVar "guards"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "gs")) (ETuple (EVar "p") (EVar "gs")))) (EVar "gss")))) (EApp (EVar "orCandidates") (EVar "pat"))))))
-(DTypeSig false "guardCandidates" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Guard")))))
-(DFunDef false "guardCandidates" ((PList)) (EListLit (EListLit)))
-(DFunDef false "guardCandidates" ((PCons (PCon "GBool" (PVar "e")) (PVar "qs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "GBool") (EVar "e")) (EVar "$sec$s")))) (EApp (EVar "guardCandidates") (EVar "qs"))))
-(DFunDef false "guardCandidates" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "qs"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "guardCandidates") (EVar "qs"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "q")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "q")) (EVar "e")) (EVar "$sec$s")))) (EVar "rest")))) (EApp (EVar "orCandidates") (EVar "p"))))))
 (DTypeSig true "armHasOr" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool"))))
 (DFunDef false "armHasOr" ((PVar "pat") (PVar "guards")) (EBinOp "||" (EApp (EVar "patHasOr") (EVar "pat")) (EApp (EApp (EDictApp "any") (EVar "guardHasOr")) (EVar "guards"))))
-(DTypeSig false "guardHasOr" (TyFun (TyCon "Guard") (TyCon "Bool")))
+(DTypeSig true "guardHasOr" (TyFun (TyCon "Guard") (TyCon "Bool")))
 (DFunDef false "guardHasOr" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patHasOr") (EVar "p")))
 (DFunDef false "guardHasOr" ((PCon "GBool" PWild)) (EVar "False"))
 (DTypeSig true "recFieldBindings" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))

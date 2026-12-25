@@ -160,8 +160,29 @@ do not recurse on the C stack. Native dispatches and transfer continuations coun
 as steps. Nested synchronous callbacks share the outer step deadline and subtract
 all suspended VM stacks from the available word/frame budgets. Peak usage includes
 nested execution, and every normal or controlled failure restores the parent
-budget. Genuine non-tail C callback nesting still consumes C stack; raw functions
-must return normally rather than unwind past the VM with `longjmp`.
+budget. Raw functions must return normally rather than unwind past the VM with
+`longjmp`; the runtime's own recover scope releases the executions it abandons
+before it jumps (`mdk_recover_scope.unwind`).
+
+A callback that a library loop calls for every element enters the VM each time, so
+an entry owns as little as it can. Its word stack, frame stack and call sites start
+in the free end of its caller's blocks, which cannot move while the caller is
+suspended, and move to blocks of their own only when they outgrow them. The free
+words of every stack are zero, so the collector sees no stale pointer in them.
+
+The loader marks as a leaf every function that calls nothing, writes nothing and
+only jumps forward (`leaf.h`). Such a callback runs on the C stack of the library
+function, without an execution. Where it would trap or meet a limit it gives up
+before any effect, and the callback starts over as an ordinary execution, which
+reports the fault where it always did. Steps and peaks are charged alike on both
+paths.
+
+Every other callback whose native caller has work left holds C stack: an `execute`
+frame, its entry and the library function's own, under 1 KiB together. On the
+language's 256 MiB stack that is about 300,000 levels of recursion through a
+library callback, against 4,000,000 VM frames for recursion within bytecode. A
+local of `execute` whose address is taken, or a call inlined into it, costs every
+one of those levels.
 
 `mdk_vm_load_with_exports` resolves `NativeFunction` references against an explicit
 host table of module-qualified names and physical arities. A function row

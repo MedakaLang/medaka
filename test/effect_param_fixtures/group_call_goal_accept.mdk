@@ -1,0 +1,51 @@
+-- The twins of `group_call_goal_reject.mdk` whose instances hold at the
+-- goal's own rows and authority.
+quietly : Unit -> <> Int
+quietly () = 7
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+data K = K (Unit -> <> Int)
+
+runK : K -> Int
+runK (K f) = f ()
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+via : Conv k a b => List k -> a -> b
+via ks x = conv ks x
+
+impl Conv k a a where
+  conv _ x = x
+
+ev n ks = if n == 0 then app (via ks quietly) else od (n - 1)
+od n = ev n []
+
+interface Need a b where
+  need : a -> b
+
+interface Mk a where
+  mk : List a -> K
+
+impl Need (List a) (Unit -> <> Int) where
+  need _ = quietly
+
+impl Mk a requires Need (List a) (Unit -> <> Int) where
+  mk xs = K (need xs)
+
+e1 n xs = if n == 0 then runK (mk xs) else e2 (n - 1)
+e2 n = if n == 0 then 0 else e3 (n - 1)
+e3 n = e1 n []
+
+-- A member whose type mentions the variable leaves the goal to its caller.
+both n ks = if n == 0 then app (via ks quietly) else other (n - 1) ks
+other n ks = both n ks
+
+main : <Stdout> Unit
+main =
+  println (od 3)
+  println (e2 3)
+  println (e1 0 ["s"])
+  println (other 1 [1])

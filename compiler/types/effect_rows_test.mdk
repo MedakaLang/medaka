@@ -1,12 +1,13 @@
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectAtMost, expectEqual, expectFalse, expectTrue}
 import frontend.ast.{TyConOrigin(..)}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{
   Atom(..), EffLabel(..), atomBuiltin, renderAtoms, EffRow(..), Effvar(..),
   effrowLabels, rowFlat, joinRows, effvarId, effrowNorm, isJoinCell, linkRow,
-  narrowFileAtom, rowFileBounds
+  narrowFileAtom, rowFileBounds, rowFlatGo, Seen(..)
 }
+import map as Map
 import support.util.{listLen}
 import list.{uniqueBy}
 import support.opcount.{setOpCounting, opSnap}
@@ -181,3 +182,66 @@ test "a row's file bounds are its narrow file atoms, as a grant's elements" =
       (EffRow
         [fileAtom "FileRead" "config/", fileAtom "FileRead" ""]
         (Some (Ref (EUnbound 832 0)))))
+
+-- One row for each way a row can end: closed, at an unsolved variable or a
+-- summary, and at a link or a join, which lead on.  Built anew at each call,
+-- since flattening a link rewrites it.
+rowEnds : Unit -> List EffRow
+rowEnds () =
+  let stdout = atomBuiltin "Stdout" PUnit
+  let clock = atomBuiltin "Clock" PUnit
+  [
+    EffRow [] None,
+    EffRow [stdout] None,
+    EffRow [] (Some (Ref (EUnbound 1 0))),
+    EffRow [stdout] (Some (Ref (EUnbound 2 0))),
+    EffRow [stdout] (Some (Ref (ESummary 3 0 0))),
+    EffRow [stdout] (Some (Ref (ELink 4 (EffRow [clock] None)))),
+    EffRow [] (Some (Ref (EJoin 5 0 [Ref (EUnbound 6 0), Ref (EUnbound 7 0)]))),
+  ]
+
+-- A flattening's atoms, the identities of its tails, and the rows visited for it.
+flattenedBy : (EffRow -> (List Atom, List (Ref Effvar))) ->
+  EffRow ->
+  (String, List Int, Int)
+flattenedBy flatten row =
+  let before = opSnap ()
+  let (labels, tails) = flatten row
+  (renderAtoms labels, map effvarId tails, opSnap () - before)
+
+test "a row is flattened to what the walk over its tail gives, at the same count of visits" =
+  setOpCounting True
+  let walked =
+    map
+      (flattenedBy (row => rowFlatGo [row] (Seen Map.empty Map.empty) [] []))
+      (rowEnds ())
+  let flattened = map (flattenedBy rowFlat) (rowEnds ())
+  setOpCounting False
+  expectAll [
+    expectEqual walked flattened,
+    expectEqual
+      [
+        ("", [], 1),
+        ("Stdout", [], 1),
+        ("", [1], 1),
+        ("Stdout", [2], 1),
+        ("Stdout", [3], 1),
+        ("Clock, Stdout", [], 2),
+        ("", [6, 7], 3),
+      ]
+      flattened,
+  ]
+
+countPure : EffRow -> Int -> Int
+countPure row n = go n 0
+  where
+    go 0 count = count
+    go k count = match rowFlat row
+      ([], []) => go (k - 1) (count + 1)
+      _ => go (k - 1) count
+
+test "flattening the pure row builds nothing" =
+  let before = allocBytes ()
+  let pure = countPure (EffRow [] None) 4096
+  let bytes = allocBytes () - before
+  expectAll [expectEqual 4096 pure, expectAtMost 4096.0 bytes]

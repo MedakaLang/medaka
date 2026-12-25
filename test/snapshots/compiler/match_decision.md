@@ -1,5 +1,5 @@
 # META
-source_lines=277
+source_lines=360
 stages=DESUGAR,MARK
 # SOURCE
 -- A compiled match apart from the matrix its tree is made from
@@ -7,13 +7,96 @@ stages=DESUGAR,MARK
 -- patterns as Core holds them.
 
 import frontend.ast.{
-  Addr(..), Guard(..), Lit(..), Loc(..), Pat(..), RecPatField(..), noBinderId,
-  noDeclLoc
+  Addr(..), Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..),
+  RecPatField(..), guardHasOr, noBinderId, noDeclLoc, orCandidates,
+  patBoundNames
 }
 import ir.core_ir.{CArm(..), CExpr(..), CTBranch(..), CTree(..), FailSite(..)}
 import ir.core_walk.{foldKids, guardBinders, patBinders}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import support.util.{listLen, reverseL}
+import list.{zip}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omKeys, omLookup}
+import support.util.{isEmptyL, listLen, reverseL}
+
+-- The (pattern, guards) rows a match arm stands for, in try order: one for each
+-- candidate of the pattern.  A failing guard moves to the next row, so a guard
+-- re-runs under each matching alternative before control leaves the arm.
+export
+armCandidates : Pat -> List Guard -> List (Pat, List Guard)
+armCandidates pat guards =
+  let guards' = guardsOverValues guards
+  map (p => (p, guards')) (orCandidates pat)
+
+-- [guards] with no or-pattern in a guard bind.  `p | q <- e` tries [p] and then [q]
+-- on one value of [e], so it becomes a match over [e] that answers with what the
+-- pattern binds, in a list that is empty when no alternative passes.  The guards
+-- after it are tried under each alternative a value matches: they move into the
+-- match, where each alternative has its copy, unless no value matches two.
+guardsOverValues : List Guard -> List Guard
+guardsOverValues [] = []
+guardsOverValues (g :: gs)
+  | (GBind p e) <- g, guardHasOr g =
+    let (inside, after) =
+      if noneOverlap (orCandidates p) then ([], gs) else (gs, [])
+    let tried = Arm p inside
+    let names =
+      omKeys
+        (omFromNames (patBoundNames p ++ flatMap guardNames inside) omEmpty)
+    let value =
+      if isEmptyL names then
+        GBool
+          (EMatch e [
+            tried (ELit (LBool True)),
+            Arm PWild [] (ELit (LBool False)),
+          ])
+      else
+        let var = x => PVar x noDeclLoc noBinderId
+        let bound = tried (EListLit [oneOrTuple ETuple (map EVar names)])
+        GBind
+          (PList [oneOrTuple PTuple (map var names)])
+          (EMatch e [bound, Arm PWild [] (EListLit [])])
+    value :: guardsOverValues after
+  | otherwise = g :: guardsOverValues gs
+
+-- Whether it is plain from the patterns that no value matches two of them.
+noneOverlap : List Pat -> Bool
+noneOverlap [] = True
+noneOverlap (p :: ps) = all (apart p) ps && noneOverlap ps
+
+apart : Pat -> Pat -> Bool
+apart (PLoc _ p) q = apart p q
+apart p (PLoc _ q) = apart p q
+apart (PAs _ _ _ p) q = apart p q
+apart p (PAs _ _ _ q) = apart p q
+apart (PLit a) (PLit b) = litsApart a b
+apart (PCon c _ ps) (PCon d _ qs) = c /= d || anyApart ps qs
+apart (PTuple ps) (PTuple qs) = anyApart ps qs
+apart (PCons p ps) (PCons q qs) = apart p q || apart ps qs
+apart (PCons _ _) (PList []) = True
+apart (PList []) (PCons _ _) = True
+apart (PList ps) (PList qs) = listLen ps /= listLen qs || anyApart ps qs
+-- Any other pair, whose patterns are of two kinds or say nothing apart.
+-- lint-disable-next-line rule-walker-wildcard
+apart _ _ = False
+
+anyApart : List Pat -> List Pat -> Bool
+anyApart ps qs = any ((p, q) => apart p q) (zip ps qs)
+
+-- Literals of two kinds may still be one value: `b'a'` and `97` are.
+litsApart : Lit -> Lit -> Bool
+litsApart (LInt a) (LInt b) = a /= b
+litsApart (LByte a) (LByte b) = a /= b
+litsApart (LString a) (LString b) = a /= b
+litsApart (LChar a) (LChar b) = a /= b
+litsApart (LBool a) (LBool b) = a /= b
+litsApart _ _ = False
+
+guardNames : Guard -> List String
+guardNames (GBind p _) = patBoundNames p
+guardNames (GBool _) = []
+
+oneOrTuple : (List a -> a) -> List a -> a
+oneOrTuple _ [x] = x
+oneOrTuple tuple xs = tuple xs
 
 -- [t] with every miss leaf raising [site].
 export
@@ -281,11 +364,48 @@ nodesLeft budget e =
   if budget <= 0 then 0 else foldKids nodesLeft (budget - 1) e
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Arm" true) (mem "Expr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "guardHasOr" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "orCandidates" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldKids" false) (mem "guardBinders" false) (mem "patBinders" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "listLen" false) (mem "reverseL" false))))
+(DTypeSig true "armCandidates" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Guard")))))))
+(DFunDef false "armCandidates" ((PVar "pat") (PVar "guards")) (EBlock (DoLet false false (PVar "guards'") (EApp (EVar "guardsOverValues") (EVar "guards"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EVar "guards'")))) (EApp (EVar "orCandidates") (EVar "pat"))))))
+(DTypeSig false "guardsOverValues" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyCon "Guard"))))
+(DFunDef false "guardsOverValues" ((PList)) (EListLit))
+(DFunDef false "guardsOverValues" ((PCons (PVar "g") (PVar "gs"))) (EMatch (EVar "g") (arm (PCon "GBind" (PVar "p") (PVar "e")) ((GBool (EApp (EVar "guardHasOr") (EVar "g")))) (EBlock (DoLet false false (PTuple (PVar "inside") (PVar "after")) (EIf (EApp (EVar "noneOverlap") (EApp (EVar "orCandidates") (EVar "p"))) (ETuple (EListLit) (EVar "gs")) (ETuple (EVar "gs") (EListLit)))) (DoLet false false (PVar "tried") (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "inside"))) (DoLet false false (PVar "names") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "p")) (EApp (EApp (EVar "flatMap") (EVar "guardNames")) (EVar "inside")))) (EVar "omEmpty")))) (DoLet false false (PVar "value") (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EApp (EVar "GBool") (EApp (EApp (EVar "EMatch") (EVar "e")) (EListLit (EApp (EVar "tried") (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "False"))))))) (EBlock (DoLet false false (PVar "var") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "noDeclLoc")) (EVar "noBinderId")))) (DoLet false false (PVar "bound") (EApp (EVar "tried") (EApp (EVar "EListLit") (EListLit (EApp (EApp (EVar "oneOrTuple") (EVar "ETuple")) (EApp (EApp (EVar "map") (EVar "EVar")) (EVar "names"))))))) (DoExpr (EApp (EApp (EVar "GBind") (EApp (EVar "PList") (EListLit (EApp (EApp (EVar "oneOrTuple") (EVar "PTuple")) (EApp (EApp (EVar "map") (EVar "var")) (EVar "names")))))) (EApp (EApp (EVar "EMatch") (EVar "e")) (EListLit (EVar "bound") (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "EListLit") (EListLit)))))))))) (DoExpr (EBinOp "::" (EVar "value") (EApp (EVar "guardsOverValues") (EVar "after")))))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EBinOp "::" (EVar "g") (EApp (EVar "guardsOverValues") (EVar "gs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "noneOverlap" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
+(DFunDef false "noneOverlap" ((PList)) (EVar "True"))
+(DFunDef false "noneOverlap" ((PCons (PVar "p") (PVar "ps"))) (EBinOp "&&" (EApp (EApp (EVar "all") (EApp (EVar "apart") (EVar "p"))) (EVar "ps")) (EApp (EVar "noneOverlap") (EVar "ps"))))
+(DTypeSig false "apart" (TyFun (TyCon "Pat") (TyFun (TyCon "Pat") (TyCon "Bool"))))
+(DFunDef false "apart" ((PCon "PLoc" PWild (PVar "p")) (PVar "q")) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PVar "p") (PCon "PLoc" PWild (PVar "q"))) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PCon "PAs" PWild PWild PWild (PVar "p")) (PVar "q")) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PVar "p") (PCon "PAs" PWild PWild PWild (PVar "q"))) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PCon "PLit" (PVar "a")) (PCon "PLit" (PVar "b"))) (EApp (EApp (EVar "litsApart") (EVar "a")) (EVar "b")))
+(DFunDef false "apart" ((PCon "PCon" (PVar "c") PWild (PVar "ps")) (PCon "PCon" (PVar "d") PWild (PVar "qs"))) (EBinOp "||" (EBinOp "/=" (EVar "c") (EVar "d")) (EApp (EApp (EVar "anyApart") (EVar "ps")) (EVar "qs"))))
+(DFunDef false "apart" ((PCon "PTuple" (PVar "ps")) (PCon "PTuple" (PVar "qs"))) (EApp (EApp (EVar "anyApart") (EVar "ps")) (EVar "qs")))
+(DFunDef false "apart" ((PCon "PCons" (PVar "p") (PVar "ps")) (PCon "PCons" (PVar "q") (PVar "qs"))) (EBinOp "||" (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")) (EApp (EApp (EVar "apart") (EVar "ps")) (EVar "qs"))))
+(DFunDef false "apart" ((PCon "PCons" PWild PWild) (PCon "PList" (PList))) (EVar "True"))
+(DFunDef false "apart" ((PCon "PList" (PList)) (PCon "PCons" PWild PWild)) (EVar "True"))
+(DFunDef false "apart" ((PCon "PList" (PVar "ps")) (PCon "PList" (PVar "qs"))) (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "listLen") (EVar "qs"))) (EApp (EApp (EVar "anyApart") (EVar "ps")) (EVar "qs"))))
+(DFunDef false "apart" (PWild PWild) (EVar "False"))
+(DTypeSig false "anyApart" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool"))))
+(DFunDef false "anyApart" ((PVar "ps") (PVar "qs")) (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "p") (PVar "q"))) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))) (EApp (EApp (EVar "zip") (EVar "ps")) (EVar "qs"))))
+(DTypeSig false "litsApart" (TyFun (TyCon "Lit") (TyFun (TyCon "Lit") (TyCon "Bool"))))
+(DFunDef false "litsApart" ((PCon "LInt" (PVar "a")) (PCon "LInt" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LByte" (PVar "a")) (PCon "LByte" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LString" (PVar "a")) (PCon "LString" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LChar" (PVar "a")) (PCon "LChar" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LBool" (PVar "a")) (PCon "LBool" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" (PWild PWild) (EVar "False"))
+(DTypeSig false "guardNames" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "guardNames" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patBoundNames") (EVar "p")))
+(DFunDef false "guardNames" ((PCon "GBool" PWild)) (EListLit))
+(DTypeSig false "oneOrTuple" (TyFun (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
+(DFunDef false "oneOrTuple" (PWild (PList (PVar "x"))) (EVar "x"))
+(DFunDef false "oneOrTuple" ((PVar "tuple") (PVar "xs")) (EApp (EVar "tuple") (EVar "xs")))
 (DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
 (DFunDef false "withFailSite" ((PVar "site") (PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EVar "site")))
 (DFunDef false "withFailSite" (PWild (PCon "CTLeaf" (PVar "i"))) (EApp (EVar "CTLeaf") (EVar "i")))
@@ -385,11 +505,48 @@ nodesLeft budget e =
 (DFunDef false "nodesLeft" ((PVar "budget") (PVar "e")) (EIf (EBinOp "<=" (EVar "budget") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EApp (EVar "foldKids") (EVar "nodesLeft")) (EBinOp "-" (EVar "budget") (ELit (LInt 1)))) (EVar "e"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Arm" true) (mem "Expr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "guardHasOr" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "orCandidates" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldKids" false) (mem "guardBinders" false) (mem "patBinders" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "listLen" false) (mem "reverseL" false))))
+(DTypeSig true "armCandidates" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Guard")))))))
+(DFunDef false "armCandidates" ((PVar "pat") (PVar "guards")) (EBlock (DoLet false false (PVar "guards'") (EApp (EVar "guardsOverValues") (EVar "guards"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EVar "guards'")))) (EApp (EVar "orCandidates") (EVar "pat"))))))
+(DTypeSig false "guardsOverValues" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyApp (TyCon "List") (TyCon "Guard"))))
+(DFunDef false "guardsOverValues" ((PList)) (EListLit))
+(DFunDef false "guardsOverValues" ((PCons (PVar "g") (PVar "gs"))) (EMatch (EVar "g") (arm (PCon "GBind" (PVar "p") (PVar "e")) ((GBool (EApp (EVar "guardHasOr") (EVar "g")))) (EBlock (DoLet false false (PTuple (PVar "inside") (PVar "after")) (EIf (EApp (EVar "noneOverlap") (EApp (EVar "orCandidates") (EVar "p"))) (ETuple (EListLit) (EVar "gs")) (ETuple (EVar "gs") (EListLit)))) (DoLet false false (PVar "tried") (EApp (EApp (EVar "Arm") (EVar "p")) (EVar "inside"))) (DoLet false false (PVar "names") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "patBoundNames") (EVar "p")) (EApp (EApp (EDictApp "flatMap") (EVar "guardNames")) (EVar "inside")))) (EVar "omEmpty")))) (DoLet false false (PVar "value") (EIf (EApp (EVar "isEmptyL") (EVar "names")) (EApp (EVar "GBool") (EApp (EApp (EVar "EMatch") (EVar "e")) (EListLit (EApp (EVar "tried") (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "False"))))))) (EBlock (DoLet false false (PVar "var") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "noDeclLoc")) (EVar "noBinderId")))) (DoLet false false (PVar "bound") (EApp (EVar "tried") (EApp (EVar "EListLit") (EListLit (EApp (EApp (EVar "oneOrTuple") (EVar "ETuple")) (EApp (EApp (EMethodRef "map") (EVar "EVar")) (EVar "names"))))))) (DoExpr (EApp (EApp (EVar "GBind") (EApp (EVar "PList") (EListLit (EApp (EApp (EVar "oneOrTuple") (EVar "PTuple")) (EApp (EApp (EMethodRef "map") (EVar "var")) (EVar "names")))))) (EApp (EApp (EVar "EMatch") (EVar "e")) (EListLit (EVar "bound") (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "EListLit") (EListLit)))))))))) (DoExpr (EBinOp "::" (EVar "value") (EApp (EVar "guardsOverValues") (EVar "after")))))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EBinOp "::" (EVar "g") (EApp (EVar "guardsOverValues") (EVar "gs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "noneOverlap" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
+(DFunDef false "noneOverlap" ((PList)) (EVar "True"))
+(DFunDef false "noneOverlap" ((PCons (PVar "p") (PVar "ps"))) (EBinOp "&&" (EApp (EApp (EDictApp "all") (EApp (EVar "apart") (EVar "p"))) (EVar "ps")) (EApp (EVar "noneOverlap") (EVar "ps"))))
+(DTypeSig false "apart" (TyFun (TyCon "Pat") (TyFun (TyCon "Pat") (TyCon "Bool"))))
+(DFunDef false "apart" ((PCon "PLoc" PWild (PVar "p")) (PVar "q")) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PVar "p") (PCon "PLoc" PWild (PVar "q"))) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PCon "PAs" PWild PWild PWild (PVar "p")) (PVar "q")) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PVar "p") (PCon "PAs" PWild PWild PWild (PVar "q"))) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))
+(DFunDef false "apart" ((PCon "PLit" (PVar "a")) (PCon "PLit" (PVar "b"))) (EApp (EApp (EVar "litsApart") (EVar "a")) (EVar "b")))
+(DFunDef false "apart" ((PCon "PCon" (PVar "c") PWild (PVar "ps")) (PCon "PCon" (PVar "d") PWild (PVar "qs"))) (EBinOp "||" (EBinOp "/=" (EVar "c") (EVar "d")) (EApp (EApp (EVar "anyApart") (EVar "ps")) (EVar "qs"))))
+(DFunDef false "apart" ((PCon "PTuple" (PVar "ps")) (PCon "PTuple" (PVar "qs"))) (EApp (EApp (EVar "anyApart") (EVar "ps")) (EVar "qs")))
+(DFunDef false "apart" ((PCon "PCons" (PVar "p") (PVar "ps")) (PCon "PCons" (PVar "q") (PVar "qs"))) (EBinOp "||" (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")) (EApp (EApp (EVar "apart") (EVar "ps")) (EVar "qs"))))
+(DFunDef false "apart" ((PCon "PCons" PWild PWild) (PCon "PList" (PList))) (EVar "True"))
+(DFunDef false "apart" ((PCon "PList" (PList)) (PCon "PCons" PWild PWild)) (EVar "True"))
+(DFunDef false "apart" ((PCon "PList" (PVar "ps")) (PCon "PList" (PVar "qs"))) (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "listLen") (EVar "qs"))) (EApp (EApp (EVar "anyApart") (EVar "ps")) (EVar "qs"))))
+(DFunDef false "apart" (PWild PWild) (EVar "False"))
+(DTypeSig false "anyApart" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool"))))
+(DFunDef false "anyApart" ((PVar "ps") (PVar "qs")) (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "p") (PVar "q"))) (EApp (EApp (EVar "apart") (EVar "p")) (EVar "q")))) (EApp (EApp (EVar "zip") (EVar "ps")) (EVar "qs"))))
+(DTypeSig false "litsApart" (TyFun (TyCon "Lit") (TyFun (TyCon "Lit") (TyCon "Bool"))))
+(DFunDef false "litsApart" ((PCon "LInt" (PVar "a")) (PCon "LInt" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LByte" (PVar "a")) (PCon "LByte" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LString" (PVar "a")) (PCon "LString" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LChar" (PVar "a")) (PCon "LChar" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" ((PCon "LBool" (PVar "a")) (PCon "LBool" (PVar "b"))) (EBinOp "/=" (EVar "a") (EVar "b")))
+(DFunDef false "litsApart" (PWild PWild) (EVar "False"))
+(DTypeSig false "guardNames" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "guardNames" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patBoundNames") (EVar "p")))
+(DFunDef false "guardNames" ((PCon "GBool" PWild)) (EListLit))
+(DTypeSig false "oneOrTuple" (TyFun (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
+(DFunDef false "oneOrTuple" (PWild (PList (PVar "x"))) (EVar "x"))
+(DFunDef false "oneOrTuple" ((PVar "tuple") (PVar "xs")) (EApp (EVar "tuple") (EVar "xs")))
 (DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
 (DFunDef false "withFailSite" ((PVar "site") (PCon "CTFail" PWild)) (EApp (EVar "CTFail") (EVar "site")))
 (DFunDef false "withFailSite" (PWild (PCon "CTLeaf" (PVar "i"))) (EApp (EVar "CTLeaf") (EVar "i")))

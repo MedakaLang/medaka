@@ -76,6 +76,7 @@ funArity : Mono -> Int
 groupArgUnboundIds : List Mono -> List Int
 groupArrowUnboundIds : List Mono -> List Int
 hasDupI : List Int -> Bool
+hasHeadTycon : Mono -> Bool
 headIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 headMonoNode : Mono -> Mono
 headTyNode : Ty -> Ty

@@ -1264,7 +1264,7 @@ generatedForms : List String
 generatedForms = ["PVar", "EVar", "CVar", "callBin", "genVars"]
 
 textLevelPrefixes : List String
-textLevelPrefixes = ["__dt_", "__ndt_", "__nps_", "__np_"]
+textLevelPrefixes = ["__ndt_", "__nps_", "__np_"]
 
 isSpellable : String -> Bool
 isSpellable lit = match toList (toChars lit)
@@ -1419,7 +1419,6 @@ test "arch_boundaries: the generated-name census sees the settled rows" =
   let rows = generatedNameRows (loadModules ())
   let required = [
     "support.util setRefName \"$setRef\" unspellable",
-    "ir.core_ir_lower EVar \"panicAt\" spellable",
     "support.util fallthroughName \"$fallthrough\" unspellable",
     "ir.core_ir siteSentinelName \"$site\" unspellable",
     "backend.emit_support ftPrefix \"$ft.\" unspellable",

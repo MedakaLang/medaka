@@ -1463,6 +1463,26 @@ table = [
     "x43_method_member_alias_beside_same_spelled_method/main.mdk"
     "L2 rung 3: `pf` is `Pick.fst` (555) and the bare `fst` is the same-spelled `Other.fst` imported by name (777)"
     "555\n777\n",
+  accepts
+    "x44_local_spelled_as_index_twin/main.mdk"
+    "L6: a local spelled like the symbol of an `Index` twin is no `xs[i]`: 1 + 20, 20, 4 * 5 + 100, and 9"
+    "21\n20\n120\n9\n",
+  accepts
+    "x45_imported_names_shaped_like_symbols/main.mdk"
+    "L2 rung 3: `import right.{Thing(..)}` binds no `x__Thing`, so 1 + 41; `R.m7269676874__go 1` is 2 and `R.go 1` is 101"
+    "42\n2\n101\n",
+  accepts
+    "x46_binders_named_panic/main.mdk"
+    "L2: a parameter or local `panic` and an own `panicAt` are called as themselves: 4, 8 and 3 + 10"
+    "4\n8\n13\n",
+  accepts
+    "x47_ctor_spelled_as_abstract_type/main.mdk"
+    "NS6: `P.Box` is the exported constructor `Box` of `Parcel` beside the abstract type `Box`, and `H.Crate` the one `hub` carries beside its own abstract `Crate`: 1, 2, 3 and 4"
+    "1\n2\n3\n4\n",
+  accepts
+    "x48_explicit_core_method_over_wildcard/main.mdk"
+    "L2, L3: `import core.{isEmpty}` answers over `import lib.*`, applied and as a value, and `lib.*` alone answers over the prelude: 5 + 1000"
+    "False\n[True, False]\n1005\n",
   Row {
     entry = "w1_where_split_values.mdk",
     label =
@@ -1633,12 +1653,12 @@ table = [
   Row {
     entry = "x_pr4_param_panicat.mdk",
     label =
-      "L6 (MedakaLang/medaka#5257): the parameter `panicAt` is not the located-panic extern, so `panic \"big\"` panics with \"big\" on `run` and in the built binary, exit 1",
+      "L6 (MedakaLang/medaka#5257): the parameter `panicAt` is not the located-panic extern, so `panic \"big\"` panics with \"big\" at its own position on `run` and in the built binary, exit 1",
     expCheck = "ACCEPT",
     expRun = "REJECT",
     expBuild = "ACCEPT",
     mode = PanicsWith,
-    pinned = "runtime error [E-PANIC]: big",
+    pinned = "x_pr4_param_panicat.mdk:3:34: runtime error [E-PANIC]: big",
     diag = "",
   },
   accepts

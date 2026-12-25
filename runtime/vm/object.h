@@ -29,12 +29,18 @@ typedef struct {
   uint32_t captures;
   const unsigned char *code;
   uint32_t code_size;
+  /* Of a leaf (`leaf.h`), the words it needs and a bound on its steps. Zero
+     for any other function. */
+  uint16_t leaf_words, leaf_steps;
   /* Zero inside an instruction. At its start, subtract one to get the
      operand count in the low two bits and the stack inputs above them. */
   unsigned char *layout;
 } mdk_vm_function;
 
 extern const char mdk_vm_program_identity;
+
+/* A language program's stack: its nested executions share it. */
+enum { MDK_VM_LANGUAGE_WORDS = 64000000, MDK_VM_LANGUAGE_FRAMES = 4000000 };
 
 typedef struct mdk_vm_dictionary_template {
   const mdk_vm_program *owner;
@@ -80,6 +86,7 @@ typedef void (*mdk_vm_native_fn)(mdk_vm_word, const mdk_vm_word *, mdk_vm_native
 typedef struct {
   unsigned kind;
   uint32_t function;
+  /* Of a local function that captures nothing, its closure once one was made. */
   mdk_vm_word native;
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;

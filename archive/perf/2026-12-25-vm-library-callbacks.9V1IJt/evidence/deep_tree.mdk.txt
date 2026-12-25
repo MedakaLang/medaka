@@ -1,0 +1,5 @@
+import map
+import list.{head}
+go : Int -> Int
+go n = if n == 0 then 0 else 1 + Map.foldWithKey (a k v => a + go (v - 1)) 0 (Map.fromList [(1, n)])
+main = println (go (optionOr 0 (stringToInt (optionOr "" (head (args ()))))))

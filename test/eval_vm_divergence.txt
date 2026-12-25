@@ -20,3 +20,4 @@ visitor_battery/14_deep_recursion D1 eval stops at its call-depth limit (E-STACK
 visitor_battery/15_tail_loop_1M D1 eval stops at its call-depth limit on a 1M-iteration loop; the VM completes vm-stdout: "500000500000\n"
 visitor_battery/27_collatz_100k D1 eval stops at its call-depth limit; the VM completes vm-stdout: "(77031, 351)\n"
 visitor_battery/51_infinite_loop D1-unrun an endless recursion: eval stops at its depth limit, the VM keeps running until its bound kills it
+vm_parity_fixtures/vmp_deep_callback D1 eval stops at its call-depth limit; the VM completes 250,000 levels through a library callback vm-stdout: "250000\n"

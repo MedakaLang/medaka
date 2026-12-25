@@ -1,0 +1,6 @@
+-- Recursion that is not a tail call and passes through a library callback at
+-- every level: each level holds a C frame of the interpreter.
+go : Int -> Int
+go n = if n == 0 then 0 else fold (acc x => acc + go (x - 1)) 1 [n]
+
+main = println (go 250000)

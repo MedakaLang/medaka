@@ -5,6 +5,8 @@
 #include <stdint.h>
 
 mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word, size_t minimum_words);
+/* The same, with the words of the cell's block. */
+mdk_vm_word *mdk_vm_heap_cell_words(mdk_vm_word, size_t minimum_words, size_t *words);
 mdk_vm_word *mdk_vm_cell(mdk_vm_word, size_t minimum_words);
 int mdk_vm_string(mdk_vm_word);
 int mdk_vm_byteblock(mdk_vm_word, size_t *length);

@@ -1,5 +1,5 @@
 # META
-source_lines=4594
+source_lines=4596
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- site it finds (`importLocFor`), the export and definer tables; their construction from
 -- declarations is `tc_decls`), the identity keys (including the built-in classes' spellings and
 -- references, `builtinClassName`, `builtinIfaceRef`), the imported-binding rows
--- (`importedBindings`, `boundNames`), the alias table's two ordinal projections
+-- (`importedBindings`), the alias table's two ordinal projections
 -- (`aliasUniverseAt`, `aliasOwnAt`), and the term environment (`TcEnv` extension and lookup);
 -- which names an import makes visible is `tc_scope`.
 --
@@ -1909,6 +1909,13 @@ extendLocalAs binder env n s = { env |
   teIsLocal = omInsert n True env.teIsLocal,
 }
 
+-- [env] with the local [n] bound to the value of [rhs].  A `let` of a value
+-- does not see itself, so the abstraction reads [rhs] in the scope before it:
+-- a name [rhs] shares with [n] is the binding [n] hides.
+export
+extendLocalLet : TcEnv -> String -> Scheme -> Expr -> TcEnv
+extendLocalLet env n s rhs = extendLocalAs (ALet rhs) env n s
+
 export
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendLocalVars env [] = env
@@ -1939,8 +1946,10 @@ withCtors mctx cs = TcEnv {
   teDyn = dynFor mctx,
 }
 
--- EFFECTS WS-2: seed α's known-prefix scope with a same-function-body let RHS.
--- Prepended (most-recent-first) to mirror α's own `(x,e1)::lets` accumulation.
+-- [n], already bound in [env], read by the abstraction as [rhs].  The entry
+-- sits over the binding's own, so [rhs] does not read an outer definition of
+-- the name: this is for a binding whose right-hand side sees itself, a
+-- recursive `let` or a member of a group.
 export
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 seedAlphaLets env n rhs =
@@ -2829,31 +2838,33 @@ export
 funClausePair : FunClause -> (List Pat, Expr)
 funClausePair (FunClause pats body) = (pats, body)
 
+-- Every function clause [decls] define, in declaration order, folded from the
+-- right as `step name patterns body`.  A `DFunDef` is one clause; a top-level
+-- `let rec … with …` (`DLetGroup`) gives one per clause of each binding, exactly
+-- like a multi-clause `DFunDef`, so the SCC builder groups the mutually recursive
+-- members and gives them schemes on the letrec-group path; an attribute is seen
+-- through.  The typechecker's one reading of these shapes (`eval/eval.mdk` keeps
+-- its own, importing nothing from `types/`).
+export
+foldFunClauses : (String -> List Pat -> Expr -> b -> b) -> b -> List Decl -> b
+foldFunClauses step end decls = go decls
+  where
+    go [] = end
+    go ((DFunDef _ n pats body _ _) :: rest) = step n pats body (go rest)
+    go ((DLetGroup _ binds) :: rest) =
+      foldRight (letClauses step) (go rest) binds
+    go ((DAttrib _ d) :: rest) = go (d :: rest)
+    go (_ :: rest) = go rest
+
+letClauses : (String -> List Pat -> Expr -> b -> b) -> LetBind -> b -> b
+letClauses step (LetBind n clauses _ _) end = foldRight clause end clauses
+  where
+    clause (FunClause pats body) rest = step n pats body rest
+
 export
 funDefs : List Decl -> List (String, (List Pat, Expr))
--- Intentional cross-file duplicate of eval.mdk's copy. The two flatten the same
--- decl shapes for different consumers — an eval frame there, an inference SCC
--- here — and eval.mdk deliberately imports nothing from types/ so that untyped
--- eval stays runnable without the typechecker.
--- lint-disable-next-line rule-duplicate-body
-funDefs [] = []
-funDefs ((DFunDef _ n pats body _ _) :: rest) =
-  (n, (pats, body)) :: funDefs rest
--- Top-level `let rec … with …` (DLetGroup): flatten each binding's clauses to
--- (name, (pats, body)) entries, exactly like a multi-clause DFunDef, so the SCC
--- builder groups the mutually-recursive members and assigns them schemes, feeding
--- DLetGroup bindings into the same letrec-group path.
-funDefs ((DLetGroup _ binds) :: rest) = letGroupDefs binds ++ funDefs rest
-funDefs ((DAttrib _ d) :: rest) = funDefs (d :: rest)
-funDefs (_ :: rest) = funDefs rest
-
-letGroupDefs : List LetBind -> List (String, (List Pat, Expr))
-letGroupDefs [] = []
-letGroupDefs ((LetBind n clauses _ _) :: rest) =
-  map (tcClauseDef n) clauses ++ letGroupDefs rest
-
-tcClauseDef : String -> FunClause -> (String, (List Pat, Expr))
-tcClauseDef n c = (n, funClausePair c)
+funDefs decls =
+  foldFunClauses (n pats body rest => (n, (pats, body)) :: rest) [] decls
 
 -- argument types of a method (strip leading constraint/effect wrappers + arrows)
 export
@@ -3856,15 +3867,6 @@ importedBindings (UseName ns)
 -- fixed member list — importFormSchemes handles it directly.
 importedBindings (UseAlias _ _) = Some []
 
--- The names an import form binds, as the resolver counts them
--- (`importedNamesMM`): a member list binds its locals, a single dotted name its
--- last component, an alias nothing bare, and a wildcard (`None`) every name it
--- reaches.
-export
-boundNames : UsePath -> Option (OrdMap Unit)
-boundNames path =
-  map (rows => omFromNames (map snd rows) omEmpty) (importedBindings path)
-
 memberBinding : UseMember -> (String, String)
 memberBinding m = (useMemberOrigin m, useMemberLocal m)
 
@@ -4330,7 +4332,7 @@ emptyMethodModulePredicateSlot mid iface (IfaceMethod name ty _ _)
 
 export
 declTopFnNames : List Decl -> List String
-declTopFnNames decls = map fst (funDefs decls)
+declTopFnNames decls = foldFunClauses (n _ _ rest => n :: rest) [] decls
 
 export
 useModuleId : Decl -> List String
@@ -4959,6 +4961,8 @@ methodRowSameNameView rows =
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
 (DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DTypeSig true "extendLocalLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "Expr") (TyCon "TcEnv"))))))
+(DFunDef false "extendLocalLet" ((PVar "env") (PVar "n") (PVar "s") (PVar "rhs")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -5209,17 +5213,12 @@ methodRowSameNameView rows =
 (DFunDef false "varHeadHere" (PWild PWild PWild) (EListLit))
 (DTypeSig true "funClausePair" (TyFun (TyCon "FunClause") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))
 (DFunDef false "funClausePair" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (ETuple (EVar "pats") (EVar "body")))
+(DTypeSig true "foldFunClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyVar "b")))))
+(DFunDef false "foldFunClauses" ((PVar "step") (PVar "end") (PVar "decls")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "end")) (clause ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EApp (EApp (EApp (EVar "foldRight") (EApp (EVar "letClauses") (EVar "step"))) (EApp (EVar "go") (EVar "rest"))) (EVar "binds"))) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "decls"))))
+(DTypeSig false "letClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyCon "LetBind") (TyFun (TyVar "b") (TyVar "b")))))
+(DFunDef false "letClauses" ((PVar "step") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "end")) (ELetGroup ((lgb "clause" (clause ((PCon "FunClause" (PVar "pats") (PVar "body")) (PVar "rest")) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EVar "rest"))))) (EApp (EApp (EApp (EVar "foldRight") (EVar "clause")) (EVar "end")) (EVar "clauses"))))
 (DTypeSig true "funDefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "funDefs" ((PList)) (EListLit))
-(DFunDef false "funDefs" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EApp (EVar "funDefs") (EVar "rest"))))
-(DFunDef false "funDefs" ((PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "letGroupDefs") (EVar "binds")) (EApp (EVar "funDefs") (EVar "rest"))))
-(DFunDef false "funDefs" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "funDefs") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "funDefs" ((PCons PWild (PVar "rest"))) (EApp (EVar "funDefs") (EVar "rest")))
-(DTypeSig false "letGroupDefs" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "letGroupDefs" ((PList)) (EListLit))
-(DFunDef false "letGroupDefs" ((PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "tcClauseDef") (EVar "n"))) (EVar "clauses")) (EApp (EVar "letGroupDefs") (EVar "rest"))))
-(DTypeSig false "tcClauseDef" (TyFun (TyCon "String") (TyFun (TyCon "FunClause") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "tcClauseDef" ((PVar "n") (PVar "c")) (ETuple (EVar "n") (EApp (EVar "funClausePair") (EVar "c"))))
+(DFunDef false "funDefs" ((PVar "decls")) (EApp (EApp (EApp (EVar "foldFunClauses") (ELam ((PVar "n") (PVar "pats") (PVar "body") (PVar "rest")) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EVar "rest")))) (EListLit)) (EVar "decls")))
 (DTypeSig true "methodArgs" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "methodArgs" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "methodArgs") (EVar "t")))
 (DFunDef false "methodArgs" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodArgs") (EVar "t")))
@@ -5379,8 +5378,6 @@ methodRowSameNameView rows =
 (DFunDef false "importedBindings" ((PCon "UseWild" PWild)) (EVar "None"))
 (DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "Some") (EListLit (EApp (EVar "selfBinding") (EApp (EVar "lastComponent") (EVar "ns"))))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "importedBindings" ((PCon "UseAlias" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DTypeSig true "boundNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "boundNames" ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "rows")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "rows"))) (EVar "omEmpty")))) (EApp (EVar "importedBindings") (EVar "path"))))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
 (DTypeSig true "qualKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -5455,7 +5452,7 @@ methodRowSameNameView rows =
 (DTypeSig false "emptyMethodModulePredicateSlot" (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))))
 (DFunDef false "emptyMethodModulePredicateSlot" ((PVar "mid") (PVar "iface") (PCon "IfaceMethod" (PVar "name") (PVar "ty") PWild PWild)) (EIf (EApp (EVar "isEmptyL") (EApp (EVar "methodLevelConstraints") (EVar "ty"))) (EListLit (ETuple (ETuple (EVar "mid") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EVar "name"))) (EListLit))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "declTopFnNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declTopFnNames" ((PVar "decls")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "funDefs") (EVar "decls"))))
+(DFunDef false "declTopFnNames" ((PVar "decls")) (EApp (EApp (EApp (EVar "foldFunClauses") (ELam ((PVar "n") PWild PWild (PVar "rest")) (EBinOp "::" (EVar "n") (EVar "rest")))) (EListLit)) (EVar "decls")))
 (DTypeSig true "useModuleId" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "useModuleId" ((PCon "DUse" PWild (PVar "path") PWild)) (EListLit (EApp (EVar "useModId") (EVar "path"))))
 (DFunDef false "useModuleId" (PWild) (EListLit))
@@ -5873,6 +5870,8 @@ methodRowSameNameView rows =
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
 (DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DTypeSig true "extendLocalLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "Expr") (TyCon "TcEnv"))))))
+(DFunDef false "extendLocalLet" ((PVar "env") (PVar "n") (PVar "s") (PVar "rhs")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -6123,17 +6122,12 @@ methodRowSameNameView rows =
 (DFunDef false "varHeadHere" (PWild PWild PWild) (EListLit))
 (DTypeSig true "funClausePair" (TyFun (TyCon "FunClause") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))
 (DFunDef false "funClausePair" ((PCon "FunClause" (PVar "pats") (PVar "body"))) (ETuple (EVar "pats") (EVar "body")))
+(DTypeSig true "foldFunClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyVar "b")))))
+(DFunDef false "foldFunClauses" ((PVar "step") (PVar "end") (PVar "decls")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "end")) (clause ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EApp (EApp (EApp (EMethodRef "foldRight") (EApp (EVar "letClauses") (EVar "step"))) (EApp (EVar "go") (EVar "rest"))) (EVar "binds"))) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "decls"))))
+(DTypeSig false "letClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyCon "LetBind") (TyFun (TyVar "b") (TyVar "b")))))
+(DFunDef false "letClauses" ((PVar "step") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "end")) (ELetGroup ((lgb "clause" (clause ((PCon "FunClause" (PVar "pats") (PVar "body")) (PVar "rest")) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EVar "rest"))))) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "clause")) (EVar "end")) (EVar "clauses"))))
 (DTypeSig true "funDefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "funDefs" ((PList)) (EListLit))
-(DFunDef false "funDefs" ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EApp (EVar "funDefs") (EVar "rest"))))
-(DFunDef false "funDefs" ((PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "letGroupDefs") (EVar "binds")) (EApp (EVar "funDefs") (EVar "rest"))))
-(DFunDef false "funDefs" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "funDefs") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "funDefs" ((PCons PWild (PVar "rest"))) (EApp (EVar "funDefs") (EVar "rest")))
-(DTypeSig false "letGroupDefs" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "letGroupDefs" ((PList)) (EListLit))
-(DFunDef false "letGroupDefs" ((PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "tcClauseDef") (EVar "n"))) (EVar "clauses")) (EApp (EVar "letGroupDefs") (EVar "rest"))))
-(DTypeSig false "tcClauseDef" (TyFun (TyCon "String") (TyFun (TyCon "FunClause") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "tcClauseDef" ((PVar "n") (PVar "c")) (ETuple (EVar "n") (EApp (EVar "funClausePair") (EVar "c"))))
+(DFunDef false "funDefs" ((PVar "decls")) (EApp (EApp (EApp (EVar "foldFunClauses") (ELam ((PVar "n") (PVar "pats") (PVar "body") (PVar "rest")) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EVar "rest")))) (EListLit)) (EVar "decls")))
 (DTypeSig true "methodArgs" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))
 (DFunDef false "methodArgs" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "methodArgs") (EVar "t")))
 (DFunDef false "methodArgs" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodArgs") (EVar "t")))
@@ -6293,8 +6287,6 @@ methodRowSameNameView rows =
 (DFunDef false "importedBindings" ((PCon "UseWild" PWild)) (EVar "None"))
 (DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "Some") (EListLit (EApp (EVar "selfBinding") (EApp (EVar "lastComponent") (EVar "ns"))))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "importedBindings" ((PCon "UseAlias" PWild PWild)) (EApp (EVar "Some") (EListLit)))
-(DTypeSig true "boundNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "boundNames" ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "rows")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "rows"))) (EVar "omEmpty")))) (EApp (EVar "importedBindings") (EVar "path"))))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
 (DTypeSig true "qualKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -6369,7 +6361,7 @@ methodRowSameNameView rows =
 (DTypeSig false "emptyMethodModulePredicateSlot" (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))))))
 (DFunDef false "emptyMethodModulePredicateSlot" ((PVar "mid") (PVar "iface") (PCon "IfaceMethod" (PVar "name") (PVar "ty") PWild PWild)) (EIf (EApp (EVar "isEmptyL") (EApp (EVar "methodLevelConstraints") (EVar "ty"))) (EListLit (ETuple (ETuple (EVar "mid") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EVar "name"))) (EListLit))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "declTopFnNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declTopFnNames" ((PVar "decls")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "funDefs") (EVar "decls"))))
+(DFunDef false "declTopFnNames" ((PVar "decls")) (EApp (EApp (EApp (EVar "foldFunClauses") (ELam ((PVar "n") PWild PWild (PVar "rest")) (EBinOp "::" (EVar "n") (EVar "rest")))) (EListLit)) (EVar "decls")))
 (DTypeSig true "useModuleId" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "useModuleId" ((PCon "DUse" PWild (PVar "path") PWild)) (EListLit (EApp (EVar "useModId") (EVar "path"))))
 (DFunDef false "useModuleId" (PWild) (EListLit))

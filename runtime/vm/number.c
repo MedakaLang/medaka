@@ -2,6 +2,7 @@
 #include "value.h"
 #include "opcodes.h"
 #include "../medaka_abi.h"
+#include <gc.h>
 #include <math.h>
 #include <string.h>
 
@@ -78,16 +79,17 @@ int mdk_vm_number_bits(unsigned kind, mdk_vm_word value, uint64_t *bits) {
   return 1;
 }
 
+mdk_vm_u64_cache *mdk_vm_u64_recent(void) {
+  static _Thread_local mdk_vm_u64_cache *recent;
+  if (!recent) recent = GC_malloc_uncollectable(sizeof(*recent));
+  return recent;
+}
+
 static size_t u64_slot(mdk_vm_word word) {
   return ((uintptr_t)word >> 5) % MDK_VM_U64_CACHE_SLOTS;
 }
 
 mdk_vm_word mdk_vm_box_u64(mdk_vm_u64_cache *recent, uint64_t bits) {
-  if (recent && !recent->live) {
-    memset(recent->boxes, 0, sizeof(recent->boxes));
-    memset(recent->zero_one, 0, sizeof(recent->zero_one));
-    recent->live = 1;
-  }
   mdk_vm_word *slot = recent && bits <= 1 ? &recent->zero_one[bits] : NULL;
   mdk_vm_word box = slot ? *slot : 0;
   const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)box;
@@ -100,7 +102,7 @@ mdk_vm_word mdk_vm_box_u64(mdk_vm_u64_cache *recent, uint64_t bits) {
 }
 
 int mdk_vm_u64_bits(const mdk_vm_u64_cache *recent, mdk_vm_word value, uint64_t *bits) {
-  if (recent && recent->live && value && recent->boxes[u64_slot(value)] == value) {
+  if (recent && value && recent->boxes[u64_slot(value)] == value) {
     const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
     if (cell[0] != MDK_U64_TAG) return 0;
     memcpy(bits, cell + MDK_BOX_PAYLOAD_SLOT, sizeof(*bits));

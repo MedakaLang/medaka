@@ -14,7 +14,6 @@ argHeadVar : Ty -> List String
 argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind) -> Ty -> Kind
 bindingDeclared : TcEnv -> String -> Option CDeclared
 bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
-boundNames : UsePath -> Option (Map String Unit)
 buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> List DeclEnvModule -> ClassEnv -> ClassEnv
 buildFlatImplEnv : List Decl -> ImplEnv
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
@@ -103,6 +102,7 @@ envFor : ModuleCtx -> TcEnv
 envVarType : TcEnv -> String -> Option Mono
 extendBindings : TcEnv -> List (String, EnvBinding) -> TcEnv
 extendLocalAs : AlphaBinder -> TcEnv -> String -> Scheme -> TcEnv
+extendLocalLet : TcEnv -> String -> Scheme -> Expr -> TcEnv
 extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendMethodRow : TcEnv -> String -> MethodSchemeRow -> TcEnv
@@ -111,6 +111,7 @@ extendTermBindings : TcEnv -> List (String, Scheme) -> TcEnv
 extendVar : TcEnv -> String -> Scheme -> TcEnv
 extendVars : TcEnv -> List (String, Scheme) -> TcEnv
 fileOwned : Map Int (List ImplRow) -> ImplRow -> Map Int (List ImplRow)
+foldFunClauses : (String -> List Pat -> Expr -> a -> a) -> a -> List Decl -> a
 funClausePair : FunClause -> (List Pat, Expr)
 funDefs : List Decl -> List (String, (List Pat, Expr))
 goalIsIllKinded : ModuleCtx -> IfaceRef -> List Mono -> Bool
@@ -237,7 +238,7 @@ kindsFixpoint : List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)
 lastComponent : List String -> String
 leftUnapplied : List Kind -> Int -> Kind
 legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)
-letGroupDefs : List LetBind -> List (String, (List Pat, Expr))
+letClauses : (String -> List Pat -> Expr -> a -> a) -> LetBind -> a -> a
 lookupBinding : TcEnv -> String -> Option EnvBinding
 lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
 lookupCtorIdent : TcEnv -> Option Ident -> String -> Option Scheme
@@ -333,7 +334,6 @@ tabNameIndexOnto : List (TabKey, a) -> Map String (List (TabKey, a)) -> Map Stri
 tabNameLookup : Map String (List (TabKey, a)) -> TabKey -> Option a
 takesConstructor : Kind -> Bool
 takesPosition : Ty -> Bool
-tcClauseDef : String -> FunClause -> (String, (List Pat, Expr))
 tyHoldsAlias : List (TabKey, AliasDecl) -> Ty -> Bool
 tyTabKey : TyConOrigin -> String -> TabKey
 univReceiverTag : List Ty -> Option HeadKey
