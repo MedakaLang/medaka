@@ -1040,9 +1040,33 @@ apply f x =
 applyDispatch : Value e -> Value e -> <e> Value e
 applyDispatch f x = match applyOpt f x
   Some v => v
-  None =>
-    markFunSite f
-    runtimePanic ENonexhaustiveMatch "non-exhaustive match"
+  None => optionOrElse (_ => refuseSaturated f) (refusingRest f)
+
+refuseSaturated : Value e -> <e> Value e
+refuseSaturated f =
+  markFunSite f
+  runtimePanic ENonexhaustiveMatch "non-exhaustive match"
+
+-- What [f] is after an argument every clause of it refused, when it takes more:
+-- a function of the rest that refuses the last one.  A clause is tried when the
+-- function has all its arguments, so the miss is not raised before they are.
+refusingRest : Value e -> Option (Value e)
+refusingRest (VClosure env (_ :: ps@(_ :: _)) body site) =
+  Some (VClosure env (refusingLast ps) body site)
+refusingRest (VClosureF env (_ :: ps@(_ :: _)) f) =
+  Some (VClosureF env (refusingLast ps) f)
+refusingRest (VMulti (v :: _)) = refusingRest v
+refusingRest (VTypedImpl t key pos seen inner) =
+  map (reTag t key pos (seen + 1)) (refusingRest inner)
+-- A value with no parameters left, or none written in Medaka.
+-- lint-disable-next-line rule-walker-wildcard
+refusingRest _ = None
+
+-- As many parameters as [ps], the last one a pattern nothing matches.
+refusingLast : List Pat -> List Pat
+refusingLast [] = []
+refusingLast [_] = [POr []]
+refusingLast (_ :: ps) = PWild :: refusingLast ps
 
 applyOpt : Value e -> Value e -> <e> Option (Value e)
 applyOpt (VClosure env pats body site) arg = applyClosure env pats body site arg
