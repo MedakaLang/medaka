@@ -932,6 +932,82 @@ jobs:
           job-name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
           gate-label: "compiler breadth gates"
 
+  # Charter clause: N2 (docs/ops/CI-ARCHITECTURE.md §3.6 — breadth beyond queue needs — every gate below also runs at merge with the ordinary collector; this job runs them with the collector's generational mode on, which nothing turns on by default) + N1 (cost above threshold).
+  # Under the two variables every compiler process and every built program of
+  # these gates collects in the generational mode from its first allocation, and
+  # the runtime checks the write barrier at each collection
+  # (compiler/RUNTIME-DESIGN.md section 9.1): a store that missed the barrier
+  # stops the process that made it, and the gate that started the process reds.
+  # So a red here is read as a missed barrier first. The build of `./medaka`
+  # runs under them too.
+  #
+  # The mode is not compiled into a binary linked against an installed libgc,
+  # and such a binary ignores the variables: the second step fails the job when
+  # this build's `./medaka` did not collect in the mode.
+  #
+  # The gates are the ones that run the compiler's verbs over the most inputs
+  # (`check`, `build`, `fmt`, `lint`, `doc`, `test`, the two servers, the
+  # compiler compiling itself) and the ones that run built programs (the native
+  # corpora, forced collections, processes, sockets, async I/O). `medaka run`
+  # is absent by design: the VM turns the mode off.
+  gc-generational-soak:
+    name: "generational collection soak (merge gates with the mode and its barrier check on)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      MEDAKA_ROOT: ${{ github.workspace }}
+      MEDAKA_GC_GENERATIONAL: "1"
+      MEDAKA_GC_GEN_VERIFY: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup medaka (toolchain + wasm arm + build)
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: build
+          wasm: 'true'
+
+      - name: This build collects in the mode, with the barrier checked
+        env:
+          MEDAKA_GC_GEN_STATS: "1"
+        run: |
+          set -u
+          stats="$(./medaka check test/gc_generational_fixtures/heap_held_stores.mdk 2>&1 >/dev/null | grep '^gen-stats:' || true)"
+          echo "$stats"
+          case "$stats" in
+            *"; checks "[1-9]*) ;;
+            *)
+              echo "::error title=the soak would test nothing::./medaka ran no checked collection in the generational mode"
+              exit 1
+              ;;
+          esac
+
+      - name: Merge gates in the mode
+        run: |
+          sh test/run_gates.sh --build \
+            diff_compiler_check diff_compiler_check_json diff_compiler_dict_semantics \
+            typecheck_compiler_source bootstrap_typecheck diff_interface_onoff \
+            diff_compiler_build build_cmd build_construct_coverage \
+            diff_compiler_package_identity diff_compiler_selfproc selfcompile_build_fixpoint \
+            diff_compiler_llvm diff_compiler_llvm_modules native_fixtures/run \
+            diff_compiler_engines_part1 diff_compiler_gc_stress diff_compiler_closure_alloc \
+            diff_compiler_eval diff_compiler_test_native \
+            diff_compiler_fmt diff_compiler_fmt_roundtrip diff_compiler_lint_multi \
+            diff_compiler_lint_rule_fixtures diff_compiler_doc \
+            diff_compiler_lsp lsp_harness lsp_warm_session diff_compiler_mcp \
+            process_runtime stdio_async_runtime diff_async diff_net
+
+      - name: File or update the known-red issue on failure
+        if: failure() || cancelled()
+        uses: ./.github/actions/file-nightly-red
+        with:
+          job-name: "generational collection soak (merge gates with the mode and its barrier check on)"
+          gate-label: "generational collection soak"
+
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
   must-fail-census:
     if: github.ref == 'refs/heads/main'
