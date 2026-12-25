@@ -10590,7 +10590,10 @@ static void mdk_record_stack_bounds(void) {
  * to /dev/null, so whatever it would have said, the maker says, or does not,
  * from its own run.  medakaUnitTry answers as medakaUnitFork does;
  * medakaUnitTried waits for the child [pid] and answers 0 when it ended by
- * exit 0, 1 otherwise. */
+ * exit 0, 1 otherwise.
+ * medakaUnitTryTo is medakaUnitTry with the child's standard error in the
+ * file [path], emptied first: the maker of an attempt that worked says what
+ * the attempt said, the warnings of the modules it checked. */
 static int mdk_unit_live = 0;
 static int mdk_unit_failed = 0;
 static pid_t mdk_unit_maker = 0;
@@ -10613,7 +10616,7 @@ int64_t medakaUnitFork(void) {
   return (int64_t)pid;
 }
 
-int64_t medakaUnitTry(void) {
+static int64_t mdk_unit_try(const char *said) {
   fflush(NULL);
   GC_atfork_prepare();
   pid_t pid = fork();
@@ -10623,13 +10626,20 @@ int64_t medakaUnitTry(void) {
     mdk_unit_failed = 0;
     int sink = open("/dev/null", O_WRONLY);
     if (sink < 0) _exit(1);
-    if (dup2(sink, 1) < 0 || dup2(sink, 2) < 0) _exit(1);
+    int errors = said ? open(said, O_WRONLY | O_CREAT | O_TRUNC, 0644) : sink;
+    if (errors < 0) _exit(1);
+    if (dup2(sink, 1) < 0 || dup2(errors, 2) < 0) _exit(1);
+    if (errors != sink && errors > 2) close(errors);
     if (sink > 2) close(sink);
   } else {
     GC_atfork_parent();
   }
   return (int64_t)pid;
 }
+
+int64_t medakaUnitTry(void) { return mdk_unit_try(NULL); }
+
+int64_t medakaUnitTryTo(const char *path) { return mdk_unit_try(path); }
 
 int64_t medakaUnitTried(int64_t pid) {
   int status = 0;

@@ -2,7 +2,9 @@
 
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, labelFail}
 import frontend.desugar.{desugarIn}
-import frontend.observed_decls.{ObservedParts, observedDecls, observedParts}
+import frontend.observed_decls.{
+  ObservedParts, TypedPart, broughtNames, observedDecls, observedParts
+}
 import frontend.parser.{parse}
 import string.{replaceAll}
 import support.ordmap.{omEmpty, omFromNames}
@@ -190,7 +192,7 @@ test "a test sibling reads the names the module keeps to itself" = expectAll [
 -- taken out of it.
 
 partsOf : String -> ObservedParts
-partsOf text = observedParts omEmpty "m" (desugarIn "m" (parse text))
+partsOf text = observedParts omEmpty omEmpty "m" (desugarIn "m" (parse text))
 
 partsSource : String
 partsSource =
@@ -280,6 +282,7 @@ test "no signature stands alone in a module whose test sibling the program holds
   expectEqual
     []
     (observedParts
+      omEmpty
       (omFromNames ["m", "m_test"] omEmpty)
       "m"
       (desugarIn "m" (parse partsSource))).opSigned
@@ -411,4 +414,233 @@ test "another module reads of an import the names a read declaration writes" = e
       (expectNotEqual
         (seen reExportingSource)
         (seen (replaceAll "reach" "reach, extra" reExportingSource))),
+  ]
+
+-- `observedParts`: the constructors of a type that stand alone, each type
+-- under the names a use of them writes.
+
+typedSource : String
+typedSource =
+  """
+public export data Shape =
+  | Circle Int
+  | Square
+  deriving (Eq, Debug)
+
+data Hidden = { count : Int, label : String }
+
+public export data Held = Kept Int | Dropped
+
+public export data Boxed f = Boxed (f Int) | Bare
+
+export interface Named a where
+  nameOf : a -> String
+
+impl Named Shape where
+  nameOf (Circle _) = "circle"
+  nameOf Square = "square"
+
+export
+describe : Shape -> String
+describe s = nameOf s
+
+export
+unsigned n = Kept n
+"""
+
+-- [typedSource] with [from] written [to].
+typedWith : String -> String -> ObservedParts
+typedWith from to = partsOf (replaceAll from to typedSource)
+
+test "the constructors of a type stand alone when no body another module reads writes one" = expectAll
+  [
+    labelFail
+      "each type by its constructors and fields, less the one an unsigned body builds"
+      (expectEqual
+        [(["Circle", "Square"], True), (["Hidden", "count", "label"], False)]
+        (map
+          ((part : TypedPart) => (part.tpNames, part.tpShown))
+          (partsOf typedSource).opTyped)),
+    labelFail
+      "a constructor added, and a clause of an impl's method for it, leave the rest"
+      (expectEqual
+        (partsOf typedSource).opRest
+        (typedWith
+          "  | Square\n  deriving"
+          "  | Square\n  | Dot\n  deriving").opRest),
+    labelFail
+      "and the type's own text follows it"
+      (expectNotEqual
+        (partsOf typedSource).opTyped
+        (typedWith
+          "  | Square\n  deriving"
+          "  | Square\n  | Dot\n  deriving").opTyped),
+    labelFail
+      "a clause of an impl's method that matches another constructor leaves the rest"
+      (expectEqual
+        (partsOf typedSource).opRest
+        (typedWith
+          "  nameOf Square = \"square\""
+          "  nameOf Square = \"square\"\n  nameOf _ = \"other\"").opRest),
+    labelFail
+      "a field added to a type the module keeps to itself leaves the rest"
+      (expectEqual
+        (partsOf typedSource).opRest
+        (typedWith "label : String" "label : String, extra : Int").opRest),
+    labelFail
+      "a constructor added to the type an unsigned body builds does not"
+      (expectNotEqual
+        (partsOf typedSource).opRest
+        (typedWith "Kept Int | Dropped" "Kept Int | Dropped | Extra").opRest),
+    labelFail
+      "nor one added to a type with a parameter, whose kind comes from them"
+      (expectNotEqual
+        (partsOf typedSource).opRest
+        (typedWith
+          "Boxed (f Int) | Bare"
+          "Boxed (f Int) | Bare | Both (f f)").opRest),
+    labelFail
+      "an interface no longer derived is in the rest"
+      (expectNotEqual
+        (partsOf typedSource).opRest
+        (typedWith "deriving (Eq, Debug)" "deriving (Eq)").opRest),
+    labelFail
+      "the visibility of the type is in the rest"
+      (expectNotEqual
+        (partsOf typedSource).opRest
+        (typedWith "public export data Shape" "export data Shape").opRest),
+    labelFail
+      "a parameter of the type is in the rest"
+      (expectNotEqual
+        (partsOf typedSource).opRest
+        (typedWith "data Hidden =" "data Hidden a =").opRest),
+    labelFail
+      "no constructor stands alone in a module whose test sibling the program holds"
+      (expectEqual
+        []
+        (observedParts
+          omEmpty
+          (omFromNames ["m", "m_test"] omEmpty)
+          "m"
+          (desugarIn "m" (parse typedSource))).opTyped),
+  ]
+
+-- An import that lists a type with its constructors, in what another module
+-- reads, when the program says what the type brings.
+
+bringingSource : String
+bringingSource =
+  """
+import far.{Far(..), reach}
+
+export
+signed : Int -> Int
+signed n = reach n
+"""
+
+-- The parts of [text] in a program whose module `far` declares `Far` with the
+-- constructors `Near` and `Wide`.
+partsBringing : String -> ObservedParts
+partsBringing text =
+  observedParts
+    (broughtNames [
+      ("far", desugarIn "far" (parse "public export data Far = Near | Wide\n")),
+    ])
+    omEmpty
+    "m"
+    (desugarIn "m" (parse text))
+
+restBringing : String -> String
+restBringing text = (partsBringing text).opRest
+
+-- The signatures of [text] that stand alone, each with the imports it reads.
+signedBringing : String -> List (String, String)
+signedBringing text = (partsBringing text).opSigned
+
+-- A module with a type that holds a field, and an import for a signed body.
+holdingSource : String
+holdingSource =
+  """
+import far.{reach}
+
+public export data Holder = Holder Int
+
+export
+through : Int -> Int
+through n = reach n
+"""
+
+-- [holdingSource] with the field of the imported type `Far`.
+holdingFar : String
+holdingFar =
+  replaceAll
+    "Holder Int"
+    "Holder Far"
+    (replaceAll "{reach}" "{reach, Far}" holdingSource)
+
+test "another module reads a type listed with its constructors where a read declaration writes one" = expectAll
+  [
+    labelFail
+      "listed for a signed function's body"
+      (expectEqual
+        (
+          restBringing (replaceAll "Far(..), " "" bringingSource),
+          signedBringing (replaceAll "Far(..), " "" bringingSource),
+        )
+        (restBringing bringingSource, signedBringing bringingSource)),
+    labelFail
+      "the type a signature writes is listed with the signature"
+      (expectNotEqual
+        (signedBringing
+          (replaceAll
+            "Far(..), "
+            ""
+            (replaceAll "Int -> Int" "Int -> Far" bringingSource)))
+        (signedBringing (replaceAll "Int -> Int" "Int -> Far" bringingSource))),
+    labelFail
+      "and no part of the rest"
+      (expectEqual
+        (restBringing bringingSource)
+        (restBringing (replaceAll "Int -> Int" "Int -> Far" bringingSource))),
+    labelFail
+      "it is read as the type alone when no read declaration writes a constructor"
+      (expectEqual
+        (signedBringing
+          (replaceAll
+            "Far(..), "
+            "Far, "
+            (replaceAll "Int -> Int" "Int -> Far" bringingSource)))
+        (signedBringing (replaceAll "Int -> Int" "Int -> Far" bringingSource))),
+    labelFail
+      "a type imported for a constructor's field is no part of the rest"
+      (expectEqual (restBringing holdingSource) (restBringing holdingFar)),
+    labelFail
+      "and is listed with the type that holds the field"
+      (expectNotEqual
+        (partsBringing holdingFar).opTyped
+        (partsBringing
+          (replaceAll
+            "import far.{reach, Far}"
+            "import other.{Far}\nimport far.{reach}"
+            holdingFar)).opTyped),
+    labelFail
+      "a type listed for no declaration leaves the type that holds a field"
+      (expectEqual
+        (partsBringing holdingSource).opTyped
+        (partsBringing
+          (replaceAll "{reach}" "{reach, Far}" holdingSource)).opTyped),
+    labelFail
+      "a constructor an unsigned body writes"
+      (expectNotEqual
+        (restBringing
+          (replaceAll
+            "Far(..), "
+            ""
+            (bringingSource ++ "\nexport\nnearest = Near\n")))
+        (restBringing (bringingSource ++ "\nexport\nnearest = Near\n"))),
+    labelFail
+      "a type the program does not say the constructors of stays listed"
+      (expectNotEqual
+        (partsOf (replaceAll "Far(..), " "" bringingSource)).opRest
+        (partsOf bringingSource).opRest),
   ]
