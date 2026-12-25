@@ -34,7 +34,6 @@ import types.typecheck.{
 }
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
-import eval.eval.{funNamesOf, dropShadowedExp}
 import ir.core_ir_lower.{
   lowerProgramEmitChecked,
   ctorFieldTypeNames,
@@ -147,8 +146,7 @@ emitGapIsolation () =
 
 emit : List Decl -> List Decl -> List Decl -> <IO> Unit
 emit runtimeDecls preludeDecls userDecls =
-  let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
-  refuseIllTypedFile runtimeDecls livePrelude userDecls
+  refuseIllTypedFile runtimeDecls preludeDecls userDecls
   match runEmit (wholeProgramConfigOfEnv ()) runtimeDecls preludeDecls userDecls
     Ok text => putStr text
     Err defects => refuseLlvmSymbolDefects "" defects
@@ -159,13 +157,12 @@ runEmit : PassConfig ->
   List Decl ->
   Result (List SymbolDefect) String
 runEmit config runtimeDecls preludeDecls userDecls =
-  let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
   let (elab, _, outputs) =
     elaborateModulesWithReport
       defaultDriveInputs
       False
       None
-      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
+      (resolveFile (openWalk runtimeDecls preludeDecls) userModuleId userDecls)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

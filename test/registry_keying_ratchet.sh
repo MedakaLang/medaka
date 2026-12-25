@@ -664,13 +664,14 @@ for pair in "ctorToTypeRef seed:$total_ctortotype" "installDispatchTables call:$
 done
 echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom builder)"
 
-# ctorFieldOrdersRef HAS FOUR WRITERS, ONE PER DRIVER FAMILY. Three are in
+# ctorFieldOrdersRef is written by eval.mdk's installCtorFieldOrders alone, WHICH HAS
+# FOUR CALLERS, ONE PER DRIVER FAMILY. Three are in
 # core_ir_eval.mdk: cevalModules (the multi-module path) and the single-program
 # seam cevalMainOf / cevalOutputOf. The fourth is eval.mdk's
 # buildRootModuleStateWith, the one state builder behind the tree-walk drivers
 # (evalModulesWith, evalModulesRootEnvFacts, evalModulesRootEvalEnvFacts and
 # their wrappers), which must therefore stay at 0 themselves: a second tree-walk
-# writer would be a phantom builder. Every writer seeds from the decl list the
+# caller would be a phantom builder. Every caller seeds from the decl list the
 # driver evaluates, so a named-field constructor has ONE value shape per driver:
 # `recordCreateValue` (eval.mdk) builds the positional `VCon` in declaration
 # order for a constructor the table holds, whether the program wrote a record
@@ -679,7 +680,7 @@ echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom 
 # patterns and the renderer read a `VCon` through the same table.
 #
 # ctorFieldOrdersRef IS A BARE-`String`-KEYED, GRAPH-GLOBAL POSITIONAL-LAYOUT
-# TABLE (an assoc List, ctor name -> field-order List), so it is a member of the
+# TABLE (ctor name -> field-order List), so it is a member of the
 # #1070 class on EVERY driver, the tree walk included: field access there
 # resolves a name to a SLOT through this table, not by name at run time. Both
 # families seed it from decls after `mangleCtorCollisions` has renamed every
@@ -693,24 +694,27 @@ echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom 
 # (test/eval_modules_fixtures/ctor_collision_named_field_pass). That is NOT
 # FOUND, not SAFE; nobody should cite it as a proof of absence. IMPL SELECTION
 # over a collided record name is a separate question this table does not answer.
-ceval_cfo=$(printf '%s\n' "$ceval_body" | grep -Fc 'ctorFieldOrdersRef := declaredRecordFieldOrders allDecls')
-withA_cfo=$(printf '%s\n' "$withA_body" | grep -Fc 'ctorFieldOrdersRef :=')
-root_builder_cfo=$(printf '%s\n' "$root_builder_body" | grep -Fc 'ctorFieldOrdersRef :=')
-root_env_cfo=$(printf '%s\n' "$root_env_body" | grep -Fc 'ctorFieldOrdersRef :=')
-root_eval_env_cfo=$(printf '%s\n' "$root_eval_env_body" | grep -Fc 'ctorFieldOrdersRef :=')
+ceval_cfo=$(printf '%s\n' "$ceval_body" | grep -Fc 'installCtorFieldOrders allDecls')
+withA_cfo=$(printf '%s\n' "$withA_body" | grep -Fc 'installCtorFieldOrders ')
+root_builder_cfo=$(printf '%s\n' "$root_builder_body" | grep -Fc 'installCtorFieldOrders ')
+root_env_cfo=$(printf '%s\n' "$root_env_body" | grep -Fc 'installCtorFieldOrders ')
+root_eval_env_cfo=$(printf '%s\n' "$root_eval_env_body" | grep -Fc 'installCtorFieldOrders ')
 cevalMainOf_body=$(body_of "$CIE" '^cevalMainOf facts decls prog =')
 cevalOutputOf_body=$(body_of "$CIE" '^cevalOutputOf facts decls prog =')
-cevalMainOf_cfo=$(printf '%s\n' "$cevalMainOf_body" | grep -Fc 'ctorFieldOrdersRef := declaredRecordFieldOrders decls')
-cevalOutputOf_cfo=$(printf '%s\n' "$cevalOutputOf_body" | grep -Fc 'ctorFieldOrdersRef := declaredRecordFieldOrders decls')
-total_cfo=$(grep -F -c 'ctorFieldOrdersRef :=' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+cevalMainOf_cfo=$(printf '%s\n' "$cevalMainOf_body" | grep -Fc 'installCtorFieldOrders decls')
+cevalOutputOf_cfo=$(printf '%s\n' "$cevalOutputOf_body" | grep -Fc 'installCtorFieldOrders decls')
+total_cfo=$(grep -c '^  installCtorFieldOrders ' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+writers_cfo=$(grep -F -c 'ctorFieldOrdersRef :=' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
 if [ "$ceval_cfo" -ne 1 ] || [ "$withA_cfo" -ne 0 ] || [ "$root_builder_cfo" -ne 1 ] || \
    [ "$root_env_cfo" -ne 0 ] || [ "$root_eval_env_cfo" -ne 0 ] || \
-   [ "$cevalMainOf_cfo" -ne 1 ] || [ "$cevalOutputOf_cfo" -ne 1 ] || [ "$total_cfo" -ne 4 ]; then
+   [ "$cevalMainOf_cfo" -ne 1 ] || [ "$cevalOutputOf_cfo" -ne 1 ] || [ "$total_cfo" -ne 4 ] || \
+   [ "$writers_cfo" -ne 1 ]; then
   echo "FAIL: the ctorFieldOrdersRef asymmetry changed shape (cevalModules=$ceval_cfo,"
   echo "  evalModulesWith=$withA_cfo, buildRootModuleStateWith=$root_builder_cfo,"
   echo "  evalModulesRootEnvFacts=$root_env_cfo, evalModulesRootEvalEnvFacts=$root_eval_env_cfo,"
-  echo "  cevalMainOf=$cevalMainOf_cfo, cevalOutputOf=$cevalOutputOf_cfo, total=$total_cfo;"
-  echo "  expected 1/0/1/0/0/1/1/4 -- one writer per driver family: cevalModules,"
+  echo "  cevalMainOf=$cevalMainOf_cfo, cevalOutputOf=$cevalOutputOf_cfo, total=$total_cfo,"
+  echo "  direct assignments=$writers_cfo;"
+  echo "  expected 1/0/1/0/0/1/1/4/1 -- one writer per driver family: cevalModules,"
   echo "  cevalMainOf and cevalOutputOf in core_ir_eval.mdk, buildRootModuleStateWith in"
   echo "  eval.mdk). This table's seeding just moved between drivers, or a NEW driver"
   echo "  writes it. Re-verify that every driver still builds ONE value shape per"

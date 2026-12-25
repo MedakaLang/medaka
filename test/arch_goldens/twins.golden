@@ -45,11 +45,8 @@ emitUn
 emitValueCmp
 emitVar
 emitVariantUpdate
-foldImplsByMethod
-groupImplsByMethod
 hex2
 hexDigit
-implEntryAnswers
 implEntryIfaceWord
 indexImplGroupEntries
 isCtor
@@ -57,11 +54,9 @@ isFfiExtern
 isFnBind
 isInheritedEntry
 leafArm
-methodEntries
 methodValueArity
 noteGap
 noteGapAt
-orEmptyEntries
 paramEnv
 ptag
 reservedCtorArity

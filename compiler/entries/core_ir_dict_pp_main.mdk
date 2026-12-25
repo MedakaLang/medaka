@@ -10,7 +10,7 @@
 import frontend.ast.{Decl}
 import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
-import eval.eval.{funNamesOf, dropShadowedExp}
+import eval.eval.{funNamesOf, dropShadowed}
 import ir.core_ir_lower.{lowerTypedProgramConfigured}
 import ir.core_ir_eval.{cevalMainOf}
 import ir.core_pass.{PassConfig}
@@ -27,7 +27,7 @@ emit runtimeDecls preludeDecls userDecls =
 runDict : PassConfig -> List Decl -> List Decl -> List Decl -> <IO> String
 runDict config runtimeDecls preludeDecls userDecls =
   let userNames = funNamesOf userDecls
-  let livePrelude = dropShadowedExp userNames preludeDecls
+  let livePrelude = dropShadowed userNames preludeDecls
   let (decls, facts) =
     elaborateOneFacts
       defaultDriveInputs

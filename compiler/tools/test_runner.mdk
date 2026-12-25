@@ -8,7 +8,7 @@
 -- loc + per-file summary + exit code, P0-6).
 --
 -- This module owns discovery (`collectTests`/`hasTests`) and the single-body
--- evaluator (`runOneTest`); test_worker owns the loop that runs them
+-- evaluator (`runOneTestEnv`); test_worker owns the loop that runs them
 -- (it can't live here — test_worker imports this module, not the reverse).  Like
 -- prop_runner, results are printed AS each test is evaluated, so a body that
 -- aborts the run does not mask the tests that already passed.
@@ -18,10 +18,8 @@ import frontend.ast.{
 }
 import frontend.marker.{declRefs, localBoundNames}
 import eval.eval.{
-  Value(..), EvalEnv(..), EnvFrame(..), eval, extendEnv, envFrameCells, force,
-  ppValue
+  Value(..), EvalEnv, eval, extendEnv, envFrameCells, force, ppValue
 }
-import types.program_facts.{ProgramFacts}
 import support.util.{filterList, insertNames}
 import support.graph.{markReachable}
 import tools.doctest.{ExResult(..)}
@@ -54,14 +52,9 @@ operandText v = match force v
 -- Evaluate one test body to an Expectation value and classify it.  A body that
 -- does not reduce to Pass/Fail is an `Errored` (e.g. a partial closure); a body
 -- that genuinely panics is unrecoverable and aborts the whole run.
-export
-runOneTest : ProgramFacts -> List (String, Value e) -> Expr -> <e> ExResult
-runOneTest facts evalEnv body =
-  runOneTestEnv (extendEnv (EvalEnv facts [ScanFrame []]) evalEnv) body
-
--- The command path already owns an evaluated root module graph.  Reuse that
--- graph's cells so a captured Ref in a global function stays identical to the
--- cell a test body sees.
+--
+-- `evalEnv` is the evaluated root module graph the command path owns, not a copy: a
+-- captured Ref in a global function is the cell a test body sees.
 export
 runOneTestEnv : EvalEnv (Value e) -> Expr -> <e> ExResult
 runOneTestEnv evalEnv body =
