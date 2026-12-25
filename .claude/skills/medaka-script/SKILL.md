@@ -17,6 +17,11 @@ grants no `FileWrite` and no `Net`: a script that would write a file or reach th
 network is refused before its first step, with the line to add. On Linux the kernel
 holds `git` to the same, so `git log` and `git diff` work and `git commit` does not.
 
+Written as above, from the checkout's root and with the policy's relative path, the
+command is on the allowlist of `.claude/settings.json` and runs without a prompt. A
+run under any other policy is asked about as any command is, and so is one with
+`--no-confine` or `--allow-internal`: without the kernel, `git` is held by nothing.
+
 Start from `scripts/agent/template.mdk`, which runs under that policy: it walks a
 directory, reads lines, matches a regular expression, tallies in a `Map`, asks `git`,
 and exits non-zero on failure.

@@ -141,6 +141,14 @@ leaves out `Net`, so what it reads goes to standard output and nowhere else. A s
 that writes or calls `gh` runs under a copy with those lines added, which the harness
 treats as any other command.
 
+The allowlist of `.claude/settings.json` names the run under that policy, so it needs no
+prompt (Val, 2026-12-25). What makes that safe is the kernel: the policy check covers the
+script's own calls, and only Landlock holds `git` and what `git` starts. Measured with
+`--no-confine`, `git init` under the same policy made a repository. So two `ask` rules
+sit beside the allow rule, for `--no-confine` and `--allow-internal`, and a second
+`--policy` is refused by `medaka run` itself. The rule is worth what it is worth on
+Linux only.
+
 What made this practical, measured on main at 82d2dbe90: `medaka run` of a file starts in
 20 to 60 ms after its first run (Python: 12 ms), megabyte text jobs take two to four
 times Python's time and stay under a second, and `process.run` takes a program name,
