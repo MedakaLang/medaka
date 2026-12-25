@@ -1,0 +1,17 @@
+# make medaka after: data BinderPass = PatternPass | FunctionPass  ->  ... | SparePass   (compiler/ir/core_ir.mdk, a type the module keeps to itself)
+## main (4dba53a74), builder of generation 4
+   1.6 stage A: not taken — <scratch>/basetree/.medaka/builder/medaka_emitter compiles this tree, and 
+  30.1 units: the whole program is emitted: ir.core_ir changed in more than function bodies and signatures
+  30.1 units: 116 of 468 have another key than at the last emission; another source: ir.core_ir; another interface digest: ir.core_ir
+  32.6   codegen: 468 units and the entry; 116 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  40.8 BUILT <scratch>/basetree/medaka
+## this change, builder of generation 5
+   1.2 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree, and its code generator is
+   8.4 units: ir.core_ir changed since the last emission; backend.core_validate, ir.core_ir_lower, ir.core_ir_sexp, ir.core_opt_static_args read what moved a
+  10.5   codegen: 468 units and the entry; 5 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.
+  18.9 BUILT <tree>/medaka
+## this change, the edit taken back
+   1.7 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree, and its code generator is
+   6.7 units: ir.core_ir changed since the last emission; backend.core_validate, ir.core_ir_lower, ir.core_ir_sexp, ir.core_opt_static_args read what moved a
+   8.6   codegen: 468 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.
+  14.8 BUILT <tree>/medaka

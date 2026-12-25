@@ -964,6 +964,10 @@ data Emit = Emit {
   -- the symbols of other units the unit's text declares (`declareForeign`),
   -- last first
   declaredForeign : Ref (List String),
+  -- the constructors of each type a dispatch chain tested a tag against,
+  -- which it reads by the type and not by a constructor the program names
+  -- (`emitArgDispatchChain`)
+  rostersAsked : Ref (List String),
   -- the impl entries of other units, by `foreignImplKey`
   foreignImpls : OrdMap Unit,
   -- the or-pattern join blocks of the decision tree being emitted (`emitTreeShared`)
@@ -7283,12 +7287,14 @@ unlocatedHead entry = mapEntryLocs (_ => noDeclLoc) (binderlessEntry entry)
 
 -- One unit's text, what it tells the units after it, and the symbols of the
 -- units before it that its text declares, in name order: the one way a unit
--- reads a symbol another unit told it of (`UnitFacts.ufSymbols`).
+-- reads a symbol another unit told it of (`UnitFacts.ufSymbols`).  Last, the
+-- constructors it read by their type (`Emit.rostersAsked`): every other
+-- constructor fact is read by a constructor the program names.
 export
 emitUnit : EmitInput ->
   EmitPlan ->
   CProgram ->
-  Result (List SymbolDefect) (String, UnitFacts, List String)
+  Result (List SymbolDefect) (String, UnitFacts, List String, List String)
 emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   let found = unprovidedExterns Strict input plan cp
   let cfg = programEmitConfig Strict input plan groups
@@ -7299,6 +7305,7 @@ emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts))
       text,
       unitFactsOf e plan groups implEntries,
       reverseL !e.declaredForeign,
+      !e.rostersAsked,
     ))
     (runStrictEmission e input plan groups implEntries)
 
@@ -8064,7 +8071,9 @@ emitArgDispatchChain e tagReg xs0 argOps colliding slot endL = go xs0
       | groupInherits g && isEmptyL (ctorsOfType e (groupTag g)) = go rest
     go (g :: rest) =
       let tag = groupTag g
-      let cond = emitTagMatch e tagReg (ctorsOfType e tag)
+      let roster = ctorsOfType e tag
+      e.rostersAsked := roster ++ !e.rostersAsked
+      let cond = emitTagMatch e tagReg roster
       let n = intToString (freshLocal e)
       let yes = "argyes" ++ n
       let next = "argnext" ++ n
@@ -15070,6 +15079,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     internalDefines = Ref omEmpty,
     exported = Ref omEmpty,
     declaredForeign = Ref [],
+    rostersAsked = Ref [],
     foreignImpls =
       omFromNames
         (map
