@@ -657,7 +657,7 @@ result is then `OutputLimited`. A child that ends before either limit
 gives `Ended`, and whatever it left running in its group is killed with
 it.
 
-`program` is an absolute path, or a name without a `/` such as `git`. A
+`program` is an absolute path, or a name without a `/` such as `"git"`. A
 name is looked up in the directories of this program's own `PATH`, as a
 shell looks one up and as `runCommand` does, and the file found is the
 one that runs and the one an `Exec` bound judges. The child's

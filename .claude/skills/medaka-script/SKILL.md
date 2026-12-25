@@ -39,7 +39,7 @@ PR or report, since that is a stdlib gap worth an issue.
 | `a != b` | `a /= b`. `not x` negates; a leading `!` reads a `Ref`. |
 | `acc ++ [x]` in a loop | `x :: acc`, then `reverse` from `list`; or `map`, `filter`, `fold`. Appending is quadratic: 20,000 appends take 3 s. |
 | `length text` | `import string as Str`, then `Str.length text`. `length` counts a list. |
-| `lines text` for a file's lines | `fs.readLines path`. `lines "a\nb\n"` is `["a", "b", ""]`. |
+| `lines text` for a file's lines | `fs.readLines path`, or `splitLines text` from `string`. `lines "a\nb\n"` is `["a", "b", ""]`. |
 | `head`, `take`, `reverse`, `sortBy` bare | `import list.{head, take}`. The error for an unbound name gives the import. |
 | a signature with the effects guessed | No signature; `./medaka check <file>` prints the one each function has. |
 | `P.run "/usr/bin/git"`, or `fs.findProgram` first | `P.run "git" options`. The policy can then name the program: `Exec = ["git"]`. |
