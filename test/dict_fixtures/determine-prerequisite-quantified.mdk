@@ -1,0 +1,36 @@
+-- §3 "Through a prerequisite", clause 5: `w`'s prerequisite `B ?a` is on a variable of its
+-- type, so it is `w`'s context, though `impl B (List x)` is its one instance; `h` answers it
+-- with a predicate of its own, at top level and at a `where` binding.
+-- Hand-derived: ACCEPT on all three verbs, `3` twice.
+interface B a where
+  b : a -> Int
+
+impl B (List x) where
+  b xs = length xs
+
+interface A a where
+  fa : a -> Int
+
+impl A (Option a) requires B a where
+  fa o = 3 + optionOr 0 (map b o)
+
+mk : Unit -> Option a
+mk _ = None
+
+w u =
+  let o = mk u
+  (fa o, o)
+
+h : B t => t -> (Int, Option t)
+h _ = w ()
+
+inWhere : B t => t -> (Int, Option t)
+inWhere _ = v ()
+  where
+    v u =
+      let o = mk u
+      (fa o, o)
+
+main =
+  println (fst (h [True]))
+  println (fst (inWhere [True]))

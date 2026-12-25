@@ -38,6 +38,7 @@ defaultLiveNumRoots : ModuleCtx -> Unit
 directInferredPredOf : List Int -> (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 directInferredPreds : List Int -> List (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 dispatchMonosOf : List String -> Ty -> Mono -> List Mono
+fileHolder : Int -> Map Int (List Int) -> Int -> Map Int (List Int)
 finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
 fixesDeclaredVariable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> Bool
 frozenAnnotationGoal : ModuleCtx -> WrittenContext -> UObligation -> Option (WrittenContext, UObligation)
@@ -56,6 +57,7 @@ groundOrWithhold : DynCtx -> ArmedGuard -> Int -> Mono -> Unit
 guardsDefaulting : GraphCtx -> UObligation -> Bool
 handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
+handedOffVars : Map Int (List Int) -> Int -> Map Int (List PartialJoin) -> Map Int Unit
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 holdAnsweredGoal : GoalWindow -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdDeferredGoals : ModuleCtx -> ImplUniverse -> List UObligation -> Unit
@@ -70,6 +72,7 @@ implRowId : ImplRow -> Int
 inferredPredicatePair : (IfaceRef, Int, List Mono) -> List (CSlot, List Mono)
 inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
 isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
+joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)

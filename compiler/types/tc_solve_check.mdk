@@ -99,8 +99,7 @@ import types.tc_mono.{
   matchTyMono,
   groupArgUnboundIds,
   monoArgUnboundIds,
-  groupArrowUnboundIds,
-  idsInEveryMember,
+  monoArrowUnboundIds,
   monoClosed,
   monoTyvarIds,
   monoUnboundIds,
@@ -182,6 +181,7 @@ import types.tc_solve_givens.{
   registerSlotPredGivens,
 }
 import types.tc_solve_entail.{
+  determinedGoalInstance,
   goalCandidates,
   goalHeadCon,
   goalReach,
@@ -657,7 +657,7 @@ finalizeNumBoundary dyn boundary =
       handOffNumVars
         dyn.dcModule
         owner
-        (groupArrowUnboundIds boundary.nbMembers)
+        (flatMap monoArrowUnboundIds boundary.nbMembers)
         boundary.nbGuard.ngGoals
       handOffPartialVars
         dyn.dcModule
@@ -720,27 +720,101 @@ handOffNumVars mctx owner keptIds goals =
     goals
 
 -- A `where` component's members take one dictionary prefix (DICT-SEMANTICS §4
--- `gen-rec`), so a goal on a variable the type of some member lacks has no use that
--- could supply its dictionary to that member.  The variable is the enclosing
+-- `gen-rec`), so a goal on a variable the type of some member lacks has a use that
+-- supplies its dictionary to that member only where the goals join the variable to one
+-- the member's type mentions (§4.1 G5).  Any other such variable is the enclosing
 -- boundary's to settle, as a numeral outside every arrow is (`handOffNumVars`).  A
 -- variable no goal mentions takes no dictionary and generalizes.
+--
+-- The variables a set of goals joins are kept or handed off together.  A goal that
+-- also mentions a variable of the component's own that is in no member's type is no
+-- use's to determine, so its set is handed off.
+export
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
 handOffPartialVars _mctx _ ([] | [_]) _ = ()
 handOffPartialVars mctx owner members goals =
-  let mentioned = flatMap monoUnboundIds members
-  let shared = idSetOf (idsInEveryMember members mentioned) Map.empty
-  let partial =
-    IdMap.filterWithKey
-      (id _ => not (IdMap.has id shared))
-      (idSetOf mentioned Map.empty)
-  each
-    (o =>
-      each
-        (cell =>
-          if IdMap.has (tyvarId cell) partial then
-            lowerOwnedRoot mctx owner (TVar cell))
-        (flatMap monoVarCells (uOblArgs mctx.mcGraph o)))
-    goals
+  let ownIds t =
+    monoUnboundVarLevels t |> filterList (v => snd v >= owner) |> map fst
+  let holders =
+    fold
+      (acc (m, t) => fold (fileHolder m) acc (dedupI (ownIds t)))
+      IdMap.empty
+      (indexed members)
+  let size = listLen members
+  let partials = IdMap.filterWithKey (_ ms => listLen ms < size) holders
+  let filePartials joins o =
+    let ids = dedupI (flatMap ownIds (uOblArgs mctx.mcGraph o))
+    match filterList (i => IdMap.has i partials) ids
+      [] => joins
+      partial =>
+        let joined = PartialJoin {
+          pjIds = partial,
+          pjShared = listLen partial < listLen ids,
+          pjUntyped = anyList (i => not (IdMap.has i holders)) ids,
+        }
+        fold
+          (m i => IdMap.insert i (joined :: optionOr [] (IdMap.get i m)) m)
+          joins
+          partial
+  let joins = fold filePartials IdMap.empty goals
+  if IdMap.size joins > 0 then
+    let handed = handedOffVars holders size joins
+    each
+      (o =>
+        each
+          (cell =>
+            if IdMap.has (tyvarId cell) handed then
+              lowerOwnedRoot mctx owner (TVar cell))
+          (flatMap monoVarCells (uOblArgs mctx.mcGraph o)))
+      goals
+
+fileHolder : Int -> Map Int (List Int) -> Int -> Map Int (List Int)
+fileHolder m holders i =
+  IdMap.insert i (m :: optionOr [] (IdMap.get i holders)) holders
+
+-- What one goal says of the variables [pjIds] that only some members' types mention:
+-- whether it also mentions one that every member's does, and one that none does.
+data PartialJoin = PartialJoin {
+  pjIds : List Int,
+  pjShared : Bool,
+  pjUntyped : Bool,
+}
+
+-- The variables of [joins], the goals of each variable only some members mention, in
+-- the sets that some goal leaves to no use or some member is not joined to.
+-- [holders] gives the members, [size] in all, whose types mention each variable.
+handedOffVars : Map Int (List Int) ->
+  Int ->
+  Map Int (List PartialJoin) ->
+  Map Int Unit
+handedOffVars holders size joins =
+  let step (seen, handed) i =
+    if IdMap.has i seen then
+      (seen, handed)
+    else
+      let ids =
+        joinedVars
+          (j => flatMap (g => g.pjIds) (optionOr [] (IdMap.get j joins)))
+          (IdMap.insert i () IdMap.empty)
+          [i]
+      let found = flatMap (j => optionOr [] (IdMap.get j joins)) ids
+      let reached =
+        idSetOf
+          (flatMap (j => optionOr [] (IdMap.get j holders)) ids)
+          IdMap.empty
+      let carried =
+        not (anyList (g => g.pjUntyped) found)
+          && (anyList (g => g.pjShared) found || IdMap.size reached == size)
+      (idSetOf ids seen, if carried then handed else idSetOf ids handed)
+  snd (fold step (IdMap.empty, IdMap.empty) (IdMap.keys joins))
+
+-- [queue] and the variables [joinedTo] leads to from it, beside those of [seen].
+export
+joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
+joinedVars _ _ [] = []
+joinedVars joinedTo seen (i :: rest) =
+  let next = filterList (j => not (IdMap.has j seen)) (dedupI (joinedTo i))
+  i :: joinedVars joinedTo (idSetOf next seen) (next ++ rest)
 
 -- The member rule: ground each of [candidates] (`unprotectedNumCandidates` of [obls])
 -- that [t] mentions outside its arguments.  A candidate grounded since they were read
@@ -2744,7 +2818,12 @@ holdDeterminedGoal window below sx univ walk iface args loc scope =
   else match goalCandidates mctx rigidIds args rows
     [] => ()
     unifying =>
-      match verdictReach mctx rigidIds window iface args scope unifying
+      -- A determination that committed the goal weighed it with its boundary's others,
+      -- which are not all in [window]; the row it took is the goal's evidence.
+      let reach = match determinedGoalInstance mctx iface args
+        Some row => ReachOne row
+        None => verdictReach mctx rigidIds window iface args scope unifying
+      match reach
         ReachOne row =>
           holdReachedRow
             below
@@ -2886,6 +2965,10 @@ checkUngivenReq sx univ walk iface args loc scope
   -- reduces through `requires` too, so a deferred sub-goal reaches the enclosing scheme
   -- by the route the top-level one takes and is adjudicated where it grounds.
   | goalDefersOpenWorld sx.sxModule scope iface args = ()
+  -- A variable of the goal is one an earlier diagnostic explained.
+  | any (isPoisoned sx.sxModule) (flatMap monoUnboundIds args) = ()
+  | goalIsAmbiguous sx.sxModule iface args scope =
+    reportRefusedGoal sx.sxModule iface args loc scope
   | otherwise = pushNoImplError sx.sxModule iface loc args
 
 -- A mono no `Num` impl can ever match: an application whose spine head is still an

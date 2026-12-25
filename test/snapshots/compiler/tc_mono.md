@@ -1,5 +1,5 @@
 # META
-source_lines=2593
+source_lines=2587
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1354,12 +1354,6 @@ export
 groupArgUnboundIds : List Mono -> List Int
 groupArgUnboundIds members =
   idsInEveryMember members (flatMap monoArgUnboundIds members)
-
--- As `groupArgUnboundIds`, for the variables a member's type mentions inside an arrow.
-export
-groupArrowUnboundIds : List Mono -> List Int
-groupArrowUnboundIds members =
-  idsInEveryMember members (flatMap monoArrowUnboundIds members)
 
 -- Those of [ids], each the variable of some member's type, that every member's type
 -- mentions.  A group's members take one dictionary prefix, so a member whose own type
@@ -2946,8 +2940,6 @@ implDeclWithReqs _ = []
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "groupArgUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "groupArgUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EVar "flatMap") (EVar "monoArgUnboundIds")) (EVar "members"))))
-(DTypeSig true "groupArrowUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "groupArrowUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EVar "flatMap") (EVar "monoArrowUnboundIds")) (EVar "members"))))
 (DTypeSig true "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "idsInEveryMember" ((POr (PList) (PList PWild)) (PVar "ids")) (EVar "ids"))
 (DFunDef false "idsInEveryMember" ((PVar "members") (PVar "ids")) (EApp (EApp (EApp (EVar "fold") (EVar "keepIdsIn")) (EApp (EVar "dedupI") (EVar "ids"))) (EVar "members")))
@@ -3621,8 +3613,6 @@ implDeclWithReqs _ = []
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "groupArgUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "groupArgUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EDictApp "flatMap") (EVar "monoArgUnboundIds")) (EVar "members"))))
-(DTypeSig true "groupArrowUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "groupArrowUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EDictApp "flatMap") (EVar "monoArrowUnboundIds")) (EVar "members"))))
 (DTypeSig true "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "idsInEveryMember" ((POr (PList) (PList PWild)) (PVar "ids")) (EVar "ids"))
 (DFunDef false "idsInEveryMember" ((PVar "members") (PVar "ids")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "keepIdsIn")) (EApp (EVar "dedupI") (EVar "ids"))) (EVar "members")))

@@ -1,0 +1,26 @@
+-- §3 "Through a prerequisite", clause 1: `Cv (Bool, Int) (?j, Int)` has two instances, at
+-- `?j = Bool` and at `?j = Char`, so nothing is committed.  Hand-derived: REJECT on all
+-- three verbs, one T-AMBIGUOUS-INSTANCE at the call of `via`, and no T-NO-IMPL for a goal
+-- two instances could answer.
+interface Cv a b where
+  cv : a -> b
+
+impl Cv a a where
+  cv x = x
+
+impl Cv (Bool, a) (Char, a) where
+  cv (_, y) = ('c', y)
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a b requires Cv a b where
+  conv _ x = cv x
+
+via : Conv k a b => List k -> a -> b
+via ks x = conv ks x
+
+second : (j, Int) -> Int
+second (_, n) = n
+
+main = println (second (via [1] (True, 7)))

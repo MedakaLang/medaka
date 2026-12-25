@@ -1,0 +1,19 @@
+-- §4.1 G5 at a `where` component: `od 1 'c'` leaves `ev`'s element to the two instances
+-- `Tag Int Char` and `Tag Bool Char`, and `ev 0 [1] 'c'` beside it chooses for itself
+-- alone, as at top level.  Hand-derived: REJECT on all three verbs, one
+-- T-AMBIGUOUS-INSTANCE at the use of `od`.
+interface Tag k a where
+  tag : List k -> a -> String
+
+impl Tag Int Char where
+  tag _ _ = "int-char"
+
+impl Tag Bool Char where
+  tag _ _ = "bool-char"
+
+f () = "\{od 1 'c'} \{ev 0 [1] 'c'}"
+  where
+    ev n ks j = if n == 0 then tag ks j else od (n - 1) j
+    od n j = ev n [] j
+
+main = println (f ())

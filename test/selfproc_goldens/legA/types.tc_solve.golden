@@ -6,6 +6,7 @@ anyClaimRow : List Int -> List (String, List PredicateSlot) -> Bool
 arithEntry : Obligation -> List (Ref Route, Mono)
 builtinClassPresent : GraphCtx -> BuiltinClass -> Bool
 commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
+commitSoleCandidate : ModuleCtx -> HeldVars -> List GoalWindow -> UObligation -> List Mono -> (List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))) -> Bool
 currentModuleMarks : GraphCtx -> Unit -> GraphMarks
 declaredHeadInstance : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> DeclaredHeadInstance
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
@@ -16,6 +17,7 @@ determineByUniqueInstanceGo : ModuleCtx -> HeldVars -> GoalWindow -> Bool -> Lis
 determineGoal : ModuleCtx -> HeldVars -> GoalWindow -> UObligation -> List Mono -> Bool
 determineHeldGoal : ModuleCtx -> HeldVars -> GoalWindow -> UObligation -> List Mono -> Bool
 determineHolding : ModuleCtx -> HeldVars -> List UObligation -> Unit
+determinePrerequisite : ModuleCtx -> Map String Unit -> List GoalWindow -> (Unit -> Bool) -> UObligation -> Bool
 determineSettlingReads : ModuleCtx -> (Unit -> Map String Unit) -> List UObligation -> Unit
 determineSweeps : ModuleCtx -> HeldVars -> GoalWindow -> Int -> Unit
 dictAppEntry : Obligation -> List PendingDictApp
@@ -141,6 +143,7 @@ sameTraceEvId : EvId -> EvId -> Bool
 settleDeterminedReads : DynCtx -> (Unit -> Map String Unit) -> (Unit -> Map String Unit) -> (Unit -> List UObligation) -> Unit
 settleLocalGoals : DynCtx -> Map String Unit -> List UObligation -> Unit
 siblingStaysSatisfiable : ModuleCtx -> Ref (List (Int, Mono)) -> List Int -> UObligation -> Bool
+siblingsStayReachable : ModuleCtx -> Map String Unit -> List GoalWindow -> List Int -> List (Int, Mono) -> Bool
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
 siteEntry : Obligation -> List PendingEntry
 siteKindMonos : SiteKind -> List Mono
