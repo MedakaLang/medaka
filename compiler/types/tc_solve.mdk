@@ -229,7 +229,6 @@ import support.ordmap.{
 import support.util.{
   allList,
   anyList,
-  contains,
   endsWith,
   eqStr,
   filterList,
@@ -1892,9 +1891,13 @@ reqToObligation mctx subst (Require { requireHead = ifaceR, requireArgs = tysR, 
   map (reqTyToMono mctx subst) tysR,
 )
 
--- `dispatchMonosOf` over a method occurrence's whole interface vector: a typaram
--- the declared type never mentions reads the occurrence's own variable for it
--- ([omitted]), so the goal keeps every position (DICT-SEMANTICS §5).
+-- The dispatch (interface-parameter) monos at one occurrence, one per parameter
+-- in declaration order: each is the part of the occurrence's type [occ] that
+-- stands where the declared method type [mty] first names the parameter, reading
+-- left to right.  A parameter the declared type never mentions reads the
+-- occurrence's own variable for it ([omitted]), so the goal keeps every position
+-- (DICT-SEMANTICS §5).  Empty when some parameter has neither (a shadowed method,
+-- or a declared shape the occurrence lacks): the caller then skips the goal.
 export
 occurrenceDispatchMonos : List String ->
   Ty ->
@@ -1902,50 +1905,57 @@ occurrenceDispatchMonos : List String ->
   List (String, Mono) ->
   List Mono
 occurrenceDispatchMonos typarams mty occ omitted =
-  collectByParam
-    typarams
-    (walkDispatch typarams (stripTyConstraints mty) occ ++ omitted)
+  dispatchMonosEach typarams (stripTyConstraints mty) occ omitted
 
--- parallel structural walk collecting (paramName, mono) wherever the declared
--- type is a bare iface-param tyvar.  Other positions recurse; a shape mismatch
--- (declared has structure the occurrence lacks) simply stops that branch.
-export
-walkDispatch : List String -> Ty -> Mono -> List (String, Mono)
-walkDispatch typarams (TyVar n) m
-  | contains n typarams = [(n, normalize m)]
-  | otherwise = []
-walkDispatch typarams (TyFun a b) m = match peelQual m
-  TFun ma _ mb =>
-    walkDispatch typarams (stripTyConstraints a) ma
-      ++ walkDispatch typarams (stripTyConstraints b) mb
-  _ => []
-walkDispatch typarams (TyApp a b) m = match peelQual m
-  TApp ma mb => walkDispatch typarams a ma ++ walkDispatch typarams b mb
-  _ => []
-walkDispatch typarams (TyTuple ts) m = match tupleSpine m
-  Some ms => flatMap (p => walkDispatch typarams (fst p) (snd p)) (zip ts ms)
-  _ => []
-walkDispatch typarams (TyNamed _ t _) m = walkDispatch typarams t m
-walkDispatch typarams (TyQual t _ _) m = walkDispatch typarams t m
-walkDispatch _ (TyCon {} | TyEffect _ _ _ | TyConstrained _ _ | TyRow _ _ _ | TyAuth _ _) _ =
-  []
+dispatchMonosEach : List String ->
+  Ty ->
+  Mono ->
+  List (String, Mono) ->
+  List Mono
+-- Bound: run once per method occurrence; a where-local go is a closure built on each.
+-- lint-disable-next-line rule-threaded-invariant
+dispatchMonosEach [] _ _ _ = []
+dispatchMonosEach (p :: rest) ty occ omitted =
+  match dispatchMonoOr p ty occ omitted
+    None => []
+    Some m => match rest
+      [] => [m]
+      _ => match dispatchMonosEach rest ty occ omitted
+        [] => []
+        ms => m :: ms
 
--- one mono per interface param, in declaration order; if ANY param has no
--- recovered binding the whole obligation is abandoned (return [] → caller skips).
-export
-collectByParam : List String -> List (String, Mono) -> List Mono
-collectByParam typarams pairs = match collectByParamGo typarams pairs
-  None => []
-  Some ms => ms
+dispatchMonoOr : String -> Ty -> Mono -> List (String, Mono) -> Option Mono
+dispatchMonoOr p ty occ omitted = match dispatchMonoAt p ty occ
+  None => lookupAssoc p omitted
+  found => found
 
-collectByParamGo : List String -> List (String, Mono) -> Option (List Mono)
-collectByParamGo [] _ = Some []
--- Bound: a recursion through `map` that is not a tail call, run once per interface
--- parameter of every solved goal; the `do` form allocates a closure per element.
--- lint-disable-next-line rule-passthrough-arm
-collectByParamGo (p :: rest) pairs = match lookupAssoc p pairs
-  None => None
-  Some m => map (m :: _) (collectByParamGo rest pairs)
+-- The part of [m] standing where the declared type first names the interface
+-- parameter [p]: a parallel walk of the two, left to right.  A position where the
+-- declared type has structure the occurrence lacks ends that branch.
+dispatchMonoAt : String -> Ty -> Mono -> Option Mono
+dispatchMonoAt p (TyVar n) m = if n == p then Some (normalize m) else None
+dispatchMonoAt p (TyFun a b) m = match peelQual m
+  TFun ma _ mb => match dispatchMonoAt p (stripTyConstraints a) ma
+    None => dispatchMonoAt p (stripTyConstraints b) mb
+    found => found
+  _ => None
+dispatchMonoAt p (TyApp a b) m = match peelQual m
+  TApp ma mb => match dispatchMonoAt p a ma
+    None => dispatchMonoAt p b mb
+    found => found
+  _ => None
+dispatchMonoAt p (TyTuple ts) m =
+  dispatchMonoAmong p ts (optionOr [] (tupleSpine m))
+dispatchMonoAt p (TyNamed _ t _) m = dispatchMonoAt p t m
+dispatchMonoAt p (TyQual t _ _) m = dispatchMonoAt p t m
+dispatchMonoAt _ (TyCon {} | TyEffect _ _ _ | TyConstrained _ _ | TyRow _ _ _ | TyAuth _ _) _ =
+  None
+
+dispatchMonoAmong : String -> List Ty -> List Mono -> Option Mono
+dispatchMonoAmong p (t :: ts) (m :: ms) = match dispatchMonoAt p t m
+  None => dispatchMonoAmong p ts ms
+  found => found
+dispatchMonoAmong _ _ _ = None
 
 -- An instance answers the goal only by fixing a head variable: some instance head
 -- unifies with it while the head variables are free, and none does while they are

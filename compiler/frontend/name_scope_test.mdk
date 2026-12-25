@@ -1996,6 +1996,28 @@ test "a spelling names a constructor when the name after its last dot begins upp
     [NsCtor, NsCtor, NsValue, NsValue, NsValue, NsValue]
     (map spellingNs ["Some", "L.Node", "f", "L.f", "$core.display", ""])
 
+test "upper case is an ASCII letter A to Z, read from the first character alone" =
+  expectEach
+    (map
+      (row => (fst row, expectEqual (snd row) (spellingNs (fst row))))
+      [
+        ("A", NsCtor),
+        ("Z", NsCtor),
+        ("Zed", NsCtor),
+        ("L.Z", NsCtor),
+        ("\u{c9}mile.A", NsCtor),
+        ("@", NsValue),
+        ("[", NsValue),
+        ("a", NsValue),
+        ("z", NsValue),
+        ("_A", NsValue),
+        ("1A", NsValue),
+        ("aA", NsValue),
+        ("\u{c9}mile", NsValue),
+        ("L.\u{c9}mile", NsValue),
+        ("L.", NsValue),
+      ])
+
 test "a bare import binds no constructor, type or interface and installs its labels" =
   let scope =
     scopeOf [("a", spacesA), ("b", spacesB)] """

@@ -112,7 +112,6 @@ import types.tc_mono.{
   sigCellsOf,
   sigRigidBindings,
   spineHeadMono,
-  stripTyConstraints,
   substMono,
   tconBuiltin,
   tyvarId,
@@ -212,7 +211,6 @@ import types.tc_solve_entail.{
 }
 import types.tc_solve.{
   builtinClassPresent,
-  collectByParam,
   determinationCandidates,
   givenReachable,
   givenRulesOut,
@@ -239,7 +237,6 @@ import types.tc_solve.{
   solveExactReturnOnce,
   superGoalClosure,
   uOblArgs,
-  walkDispatch,
   walkGoalJudged,
 }
 import types.solver_contract.{
@@ -2916,9 +2913,7 @@ numlitCtxKind _mctx None = None
 -- reject.
 export
 dispatchMonosOf : List String -> Ty -> Mono -> List Mono
-dispatchMonosOf typarams mty occ =
-  let pairs = walkDispatch typarams (stripTyConstraints mty) occ
-  collectByParam typarams pairs
+dispatchMonosOf typarams mty occ = occurrenceDispatchMonos typarams mty occ []
 
 -- The head variables are matched as constants, the representation a declared
 -- signature's variables have in every instance matcher (`sigRigidBindings`): an

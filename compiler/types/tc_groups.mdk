@@ -89,7 +89,6 @@ import types.tc_env.{
   envAlphaLets,
   extendLocalVar,
   funClausePair,
-  funDefs,
   ieRowIface,
   ieRowInst,
   ieRowOrd,
@@ -604,8 +603,9 @@ identIsValue mctx seen (i@(Ident NsValue _ name)) =
     declaringModule mctx ord
   match home
     None => mid == "runtime"
-    Some m if anyList (declaresUnconstrained name) (map bareDecl m.demDecls) =>
-      True
+    Some m if anyList
+      (d => declaresUnconstrained name (bareDecl d))
+      m.demDecls => True
     Some m =>
       let clauses = clausesNamed name m.demDecls
       not (omHasKey key seen)
@@ -613,9 +613,24 @@ identIsValue mctx seen (i@(Ident NsValue _ name)) =
         && clausesDenoteValue mctx (omInsert key () seen) m.demId clauses
 identIsValue _mctx _ _ = False
 
+-- The clauses [decls] give [name], in declaration order: `funDefs`' entries
+-- for that name, read without the entries for every other.  The arms are
+-- `funDefs`' arms (`tc_env.mdk`) and must stay that set.
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
-clausesNamed name decls =
-  map snd (filterList (d => fst d == name) (funDefs decls))
+clausesNamed _ [] = []
+clausesNamed name ((DFunDef _ n pats body _ _) :: rest) =
+  if n == name then
+    (pats, body) :: clausesNamed name rest
+  else
+    clausesNamed name rest
+clausesNamed name ((DLetGroup _ binds) :: rest) =
+  flatMap (letClausesNamed name) binds ++ clausesNamed name rest
+clausesNamed name ((DAttrib _ d) :: rest) = clausesNamed name (d :: rest)
+clausesNamed name (_ :: rest) = clausesNamed name rest
+
+letClausesNamed : String -> LetBind -> List (List Pat, Expr)
+letClausesNamed name (LetBind n clauses _ _) =
+  if n == name then map funClausePair clauses else []
 
 declaresUnconstrained : String -> Decl -> Bool
 declaresUnconstrained name (DTypeSig _ n ty _) =

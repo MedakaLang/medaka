@@ -1,0 +1,47 @@
+-- Text the checker sees that does not climb widens nothing: the roots a
+-- value is chosen from, a `/` under a directory of programs, dots that are
+-- part of a name, and the text a right operand begins with.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+rooted : Int -> Int -> <FileRead "data/*", Stdout> Unit
+rooted i j =
+  let root = match i
+    0 => "data/a/"
+    1 => "data/b/"
+    2 => "data/c/"
+    3 => "data/d/"
+    _ => "data/e/"
+  let kind = match j
+    0 => "w"
+    1 => "x"
+    2 => "y"
+    _ => "z"
+  rf "\{root}\{kind}.txt"
+
+below : String -> <FileRead "a/b/*", Stdout> Unit
+below m = rf ("a/" ++ ("b/" ++ m))
+
+beside : String -> String -> <FileRead "../shared/*", Stdout> Unit
+beside n m = rf ("../shared/" ++ n ++ "/" ++ m)
+
+trailing : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+trailing d n = rf (d ++ ("/" ++ n ++ "..") ++ "x")
+
+ellipsis : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+ellipsis d n = rf (d ++ "/" ++ n ++ "..." ++ "x")
+
+tool : String -> <Exec "bin/*", Stdout> Unit
+tool n = ex ("bin/" ++ n ++ "/run")
+
+main : <FileRead "data/*", FileRead "a/b/*", FileRead "../shared/*", Exec "bin/*", Stdout> Unit
+main =
+  rooted 0 1
+  below "x"
+  beside "x" "y"
+  trailing "data/x" "y"
+  ellipsis "data/x" "y"
+  tool "x"

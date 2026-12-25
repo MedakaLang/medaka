@@ -1,5 +1,5 @@
 # META
-source_lines=2426
+source_lines=2441
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -93,7 +93,6 @@ import types.tc_env.{
   envAlphaLets,
   extendLocalVar,
   funClausePair,
-  funDefs,
   ieRowIface,
   ieRowInst,
   ieRowOrd,
@@ -608,8 +607,9 @@ identIsValue mctx seen (i@(Ident NsValue _ name)) =
     declaringModule mctx ord
   match home
     None => mid == "runtime"
-    Some m if anyList (declaresUnconstrained name) (map bareDecl m.demDecls) =>
-      True
+    Some m if anyList
+      (d => declaresUnconstrained name (bareDecl d))
+      m.demDecls => True
     Some m =>
       let clauses = clausesNamed name m.demDecls
       not (omHasKey key seen)
@@ -617,9 +617,24 @@ identIsValue mctx seen (i@(Ident NsValue _ name)) =
         && clausesDenoteValue mctx (omInsert key () seen) m.demId clauses
 identIsValue _mctx _ _ = False
 
+-- The clauses [decls] give [name], in declaration order: `funDefs`' entries
+-- for that name, read without the entries for every other.  The arms are
+-- `funDefs`' arms (`tc_env.mdk`) and must stay that set.
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
-clausesNamed name decls =
-  map snd (filterList (d => fst d == name) (funDefs decls))
+clausesNamed _ [] = []
+clausesNamed name ((DFunDef _ n pats body _ _) :: rest) =
+  if n == name then
+    (pats, body) :: clausesNamed name rest
+  else
+    clausesNamed name rest
+clausesNamed name ((DLetGroup _ binds) :: rest) =
+  flatMap (letClausesNamed name) binds ++ clausesNamed name rest
+clausesNamed name ((DAttrib _ d) :: rest) = clausesNamed name (d :: rest)
+clausesNamed name (_ :: rest) = clausesNamed name rest
+
+letClausesNamed : String -> LetBind -> List (List Pat, Expr)
+letClausesNamed name (LetBind n clauses _ _) =
+  if n == name then map funClausePair clauses else []
 
 declaresUnconstrained : String -> Decl -> Bool
 declaresUnconstrained name (DTypeSig _ n ty _) =
@@ -2436,7 +2451,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "oblArgKeyNaming" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "escapedSigVarsMsg" false) (mem "contextOverExpansiveMsg" false) (mem "mainContextMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "mctxAtIfSome" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
@@ -2548,10 +2563,16 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "isTypeName" (PWild) (EVar "False"))
 (DTypeSig false "identIsValue" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Ident") (TyCon "Bool")))))
 (DFunDef false "identIsValue" ((PVar "_mctx") PWild (PCon "Ident" (PCon "NsCtor") PWild PWild)) (EVar "True"))
-(DFunDef false "identIsValue" ((PVar "mctx") (PVar "seen") (PAs "i" (PCon "Ident" (PCon "NsValue") PWild (PVar "name")))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "identModule") (EVar "i"))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoLet false false (PVar "home") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deOrdIndex"))) (ELam ((PVar "ord")) (EApp (EApp (EVar "declaringModule") (EVar "mctx")) (EVar "ord"))))) (DoExpr (EMatch (EVar "home") (arm (PCon "None") () (EBinOp "==" (EVar "mid") (ELit (LString "runtime")))) (arm (PCon "Some" (PVar "m")) ((GBool (EApp (EApp (EVar "anyList") (EApp (EVar "declaresUnconstrained") (EVar "name"))) (EApp (EApp (EVar "map") (EVar "bareDecl")) (EFieldAccess (EVar "m") "demDecls"))))) (EVar "True")) (arm (PCon "Some" (PVar "m")) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen"))) (EApp (EVar "isNonEmptyL") (EVar "clauses"))) (EApp (EApp (EApp (EApp (EVar "clausesDenoteValue") (EVar "mctx")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen"))) (EFieldAccess (EVar "m") "demId")) (EVar "clauses"))))))))))
+(DFunDef false "identIsValue" ((PVar "mctx") (PVar "seen") (PAs "i" (PCon "Ident" (PCon "NsValue") PWild (PVar "name")))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "identModule") (EVar "i"))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoLet false false (PVar "home") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deOrdIndex"))) (ELam ((PVar "ord")) (EApp (EApp (EVar "declaringModule") (EVar "mctx")) (EVar "ord"))))) (DoExpr (EMatch (EVar "home") (arm (PCon "None") () (EBinOp "==" (EVar "mid") (ELit (LString "runtime")))) (arm (PCon "Some" (PVar "m")) ((GBool (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EApp (EApp (EVar "declaresUnconstrained") (EVar "name")) (EApp (EVar "bareDecl") (EVar "d"))))) (EFieldAccess (EVar "m") "demDecls")))) (EVar "True")) (arm (PCon "Some" (PVar "m")) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen"))) (EApp (EVar "isNonEmptyL") (EVar "clauses"))) (EApp (EApp (EApp (EApp (EVar "clausesDenoteValue") (EVar "mctx")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen"))) (EFieldAccess (EVar "m") "demId")) (EVar "clauses"))))))))))
 (DFunDef false "identIsValue" ((PVar "_mctx") PWild PWild) (EVar "False"))
 (DTypeSig false "clausesNamed" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "clausesNamed" ((PVar "name") (PVar "decls")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "==" (EApp (EVar "fst") (EVar "d")) (EVar "name")))) (EApp (EVar "funDefs") (EVar "decls")))))
+(DFunDef false "clausesNamed" (PWild (PList)) (EListLit))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "::" (ETuple (EVar "pats") (EVar "body")) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest"))) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest"))))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "letClausesNamed") (EVar "name"))) (EVar "binds")) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest"))))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EBinOp "::" (EVar "d") (EVar "rest"))))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest")))
+(DTypeSig false "letClausesNamed" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DFunDef false "letClausesNamed" ((PVar "name") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EVar "map") (EVar "funClausePair")) (EVar "clauses")) (EListLit)))
 (DTypeSig false "declaresUnconstrained" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "declaresUnconstrained" ((PVar "name") (PCon "DTypeSig" PWild (PVar "n") (PVar "ty") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "isEmptyL") (EApp (EVar "sigConstraintsOf") (EVar "ty")))))
 (DFunDef false "declaresUnconstrained" ((PVar "name") (PCon "DExtern" (PVar "d"))) (EBinOp "==" (EFieldAccess (EVar "d") "edName") (EVar "name")))
@@ -2969,7 +2990,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "oblArgKeyNaming" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "escapedSigVarsMsg" false) (mem "contextOverExpansiveMsg" false) (mem "mainContextMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "mctxAtIfSome" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
@@ -3081,10 +3102,16 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "isTypeName" (PWild) (EVar "False"))
 (DTypeSig false "identIsValue" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Ident") (TyCon "Bool")))))
 (DFunDef false "identIsValue" ((PVar "_mctx") PWild (PCon "Ident" (PCon "NsCtor") PWild PWild)) (EVar "True"))
-(DFunDef false "identIsValue" ((PVar "mctx") (PVar "seen") (PAs "i" (PCon "Ident" (PCon "NsValue") PWild (PVar "name")))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "identModule") (EVar "i"))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoLet false false (PVar "home") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deOrdIndex"))) (ELam ((PVar "ord")) (EApp (EApp (EVar "declaringModule") (EVar "mctx")) (EVar "ord"))))) (DoExpr (EMatch (EVar "home") (arm (PCon "None") () (EBinOp "==" (EVar "mid") (ELit (LString "runtime")))) (arm (PCon "Some" (PVar "m")) ((GBool (EApp (EApp (EVar "anyList") (EApp (EVar "declaresUnconstrained") (EVar "name"))) (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EFieldAccess (EVar "m") "demDecls"))))) (EVar "True")) (arm (PCon "Some" (PVar "m")) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen"))) (EApp (EVar "isNonEmptyL") (EVar "clauses"))) (EApp (EApp (EApp (EApp (EVar "clausesDenoteValue") (EVar "mctx")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen"))) (EFieldAccess (EVar "m") "demId")) (EVar "clauses"))))))))))
+(DFunDef false "identIsValue" ((PVar "mctx") (PVar "seen") (PAs "i" (PCon "Ident" (PCon "NsValue") PWild (PVar "name")))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "identModule") (EVar "i"))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoLet false false (PVar "home") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deOrdIndex"))) (ELam ((PVar "ord")) (EApp (EApp (EVar "declaringModule") (EVar "mctx")) (EVar "ord"))))) (DoExpr (EMatch (EVar "home") (arm (PCon "None") () (EBinOp "==" (EVar "mid") (ELit (LString "runtime")))) (arm (PCon "Some" (PVar "m")) ((GBool (EApp (EApp (EVar "anyList") (ELam ((PVar "d")) (EApp (EApp (EVar "declaresUnconstrained") (EVar "name")) (EApp (EVar "bareDecl") (EVar "d"))))) (EFieldAccess (EVar "m") "demDecls")))) (EVar "True")) (arm (PCon "Some" (PVar "m")) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen"))) (EApp (EVar "isNonEmptyL") (EVar "clauses"))) (EApp (EApp (EApp (EApp (EVar "clausesDenoteValue") (EVar "mctx")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "seen"))) (EFieldAccess (EVar "m") "demId")) (EVar "clauses"))))))))))
 (DFunDef false "identIsValue" ((PVar "_mctx") PWild PWild) (EVar "False"))
 (DTypeSig false "clausesNamed" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
-(DFunDef false "clausesNamed" ((PVar "name") (PVar "decls")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "==" (EApp (EVar "fst") (EVar "d")) (EVar "name")))) (EApp (EVar "funDefs") (EVar "decls")))))
+(DFunDef false "clausesNamed" (PWild (PList)) (EListLit))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EBinOp "::" (ETuple (EVar "pats") (EVar "body")) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest"))) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest"))))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "letClausesNamed") (EVar "name"))) (EVar "binds")) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest"))))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EBinOp "::" (EVar "d") (EVar "rest"))))
+(DFunDef false "clausesNamed" ((PVar "name") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "clausesNamed") (EVar "name")) (EVar "rest")))
+(DTypeSig false "letClausesNamed" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
+(DFunDef false "letClausesNamed" ((PVar "name") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "funClausePair")) (EVar "clauses")) (EListLit)))
 (DTypeSig false "declaresUnconstrained" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "declaresUnconstrained" ((PVar "name") (PCon "DTypeSig" PWild (PVar "n") (PVar "ty") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "isEmptyL") (EApp (EVar "sigConstraintsOf") (EVar "ty")))))
 (DFunDef false "declaresUnconstrained" ((PVar "name") (PCon "DExtern" (PVar "d"))) (EBinOp "==" (EFieldAccess (EVar "d") "edName") (EVar "name")))

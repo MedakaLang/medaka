@@ -1,0 +1,45 @@
+-- A `.` that is part of a name is not half a `..`: a file's extension, a
+-- hidden file, a version, and a `./` that follows a name's own `.`.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+withExtension : (d : String @FileRead*) -> String -> String -> <FileRead d, Stdout> Unit
+withExtension d name ext = rf (d ++ "/" ++ name ++ "." ++ ext)
+
+interpolated : (d : String @FileRead*) -> String -> String -> <FileRead d, Stdout> Unit
+interpolated d name ext = rf "\{d}/\{name}.\{ext}"
+
+hidden : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+hidden d name = rf (d ++ ("/." ++ name))
+
+hiddenInTwo : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+hiddenInTwo d name =
+  let dot = d ++ "/."
+  rf (dot ++ name)
+
+versioned : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+versioned d name =
+  let stem = d ++ "/v1."
+  rf (stem ++ "./" ++ name)
+
+below : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+below d name =
+  let sub = "/x"
+  rf ((d ++ sub) ++ ("/" ++ name))
+
+chosen : (d : String @FileRead*) -> Bool -> <FileRead d, Stdout> Unit
+chosen d c = rf (d ++ (if c then "/a" else "/b"))
+
+fixed : String -> <FileRead "a/b/*", Stdout> Unit
+fixed name = rf ("a/" ++ ("b/" ++ name))
+
+main : <FileRead "a/*", Stdout> Unit
+main =
+  withExtension "a/x" "n" "txt"
+  interpolated "a/x" "n" "txt"
+  hidden "a/x" "n"
+  hiddenInTwo "a/x" "n"
+  versioned "a/x" "n"
+  below "a/x" "n"
+  chosen "a/x" True
+  fixed "n"

@@ -1,5 +1,5 @@
 # META
-source_lines=2249
+source_lines=2259
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -233,7 +233,6 @@ import support.ordmap.{
 import support.util.{
   allList,
   anyList,
-  contains,
   endsWith,
   eqStr,
   filterList,
@@ -1896,9 +1895,13 @@ reqToObligation mctx subst (Require { requireHead = ifaceR, requireArgs = tysR, 
   map (reqTyToMono mctx subst) tysR,
 )
 
--- `dispatchMonosOf` over a method occurrence's whole interface vector: a typaram
--- the declared type never mentions reads the occurrence's own variable for it
--- ([omitted]), so the goal keeps every position (DICT-SEMANTICS §5).
+-- The dispatch (interface-parameter) monos at one occurrence, one per parameter
+-- in declaration order: each is the part of the occurrence's type [occ] that
+-- stands where the declared method type [mty] first names the parameter, reading
+-- left to right.  A parameter the declared type never mentions reads the
+-- occurrence's own variable for it ([omitted]), so the goal keeps every position
+-- (DICT-SEMANTICS §5).  Empty when some parameter has neither (a shadowed method,
+-- or a declared shape the occurrence lacks): the caller then skips the goal.
 export
 occurrenceDispatchMonos : List String ->
   Ty ->
@@ -1906,50 +1909,57 @@ occurrenceDispatchMonos : List String ->
   List (String, Mono) ->
   List Mono
 occurrenceDispatchMonos typarams mty occ omitted =
-  collectByParam
-    typarams
-    (walkDispatch typarams (stripTyConstraints mty) occ ++ omitted)
+  dispatchMonosEach typarams (stripTyConstraints mty) occ omitted
 
--- parallel structural walk collecting (paramName, mono) wherever the declared
--- type is a bare iface-param tyvar.  Other positions recurse; a shape mismatch
--- (declared has structure the occurrence lacks) simply stops that branch.
-export
-walkDispatch : List String -> Ty -> Mono -> List (String, Mono)
-walkDispatch typarams (TyVar n) m
-  | contains n typarams = [(n, normalize m)]
-  | otherwise = []
-walkDispatch typarams (TyFun a b) m = match peelQual m
-  TFun ma _ mb =>
-    walkDispatch typarams (stripTyConstraints a) ma
-      ++ walkDispatch typarams (stripTyConstraints b) mb
-  _ => []
-walkDispatch typarams (TyApp a b) m = match peelQual m
-  TApp ma mb => walkDispatch typarams a ma ++ walkDispatch typarams b mb
-  _ => []
-walkDispatch typarams (TyTuple ts) m = match tupleSpine m
-  Some ms => flatMap (p => walkDispatch typarams (fst p) (snd p)) (zip ts ms)
-  _ => []
-walkDispatch typarams (TyNamed _ t _) m = walkDispatch typarams t m
-walkDispatch typarams (TyQual t _ _) m = walkDispatch typarams t m
-walkDispatch _ (TyCon {} | TyEffect _ _ _ | TyConstrained _ _ | TyRow _ _ _ | TyAuth _ _) _ =
-  []
+dispatchMonosEach : List String ->
+  Ty ->
+  Mono ->
+  List (String, Mono) ->
+  List Mono
+-- Bound: run once per method occurrence; a where-local go is a closure built on each.
+-- lint-disable-next-line rule-threaded-invariant
+dispatchMonosEach [] _ _ _ = []
+dispatchMonosEach (p :: rest) ty occ omitted =
+  match dispatchMonoOr p ty occ omitted
+    None => []
+    Some m => match rest
+      [] => [m]
+      _ => match dispatchMonosEach rest ty occ omitted
+        [] => []
+        ms => m :: ms
 
--- one mono per interface param, in declaration order; if ANY param has no
--- recovered binding the whole obligation is abandoned (return [] → caller skips).
-export
-collectByParam : List String -> List (String, Mono) -> List Mono
-collectByParam typarams pairs = match collectByParamGo typarams pairs
-  None => []
-  Some ms => ms
+dispatchMonoOr : String -> Ty -> Mono -> List (String, Mono) -> Option Mono
+dispatchMonoOr p ty occ omitted = match dispatchMonoAt p ty occ
+  None => lookupAssoc p omitted
+  found => found
 
-collectByParamGo : List String -> List (String, Mono) -> Option (List Mono)
-collectByParamGo [] _ = Some []
--- Bound: a recursion through `map` that is not a tail call, run once per interface
--- parameter of every solved goal; the `do` form allocates a closure per element.
--- lint-disable-next-line rule-passthrough-arm
-collectByParamGo (p :: rest) pairs = match lookupAssoc p pairs
-  None => None
-  Some m => map (m :: _) (collectByParamGo rest pairs)
+-- The part of [m] standing where the declared type first names the interface
+-- parameter [p]: a parallel walk of the two, left to right.  A position where the
+-- declared type has structure the occurrence lacks ends that branch.
+dispatchMonoAt : String -> Ty -> Mono -> Option Mono
+dispatchMonoAt p (TyVar n) m = if n == p then Some (normalize m) else None
+dispatchMonoAt p (TyFun a b) m = match peelQual m
+  TFun ma _ mb => match dispatchMonoAt p (stripTyConstraints a) ma
+    None => dispatchMonoAt p (stripTyConstraints b) mb
+    found => found
+  _ => None
+dispatchMonoAt p (TyApp a b) m = match peelQual m
+  TApp ma mb => match dispatchMonoAt p a ma
+    None => dispatchMonoAt p b mb
+    found => found
+  _ => None
+dispatchMonoAt p (TyTuple ts) m =
+  dispatchMonoAmong p ts (optionOr [] (tupleSpine m))
+dispatchMonoAt p (TyNamed _ t _) m = dispatchMonoAt p t m
+dispatchMonoAt p (TyQual t _ _) m = dispatchMonoAt p t m
+dispatchMonoAt _ (TyCon {} | TyEffect _ _ _ | TyConstrained _ _ | TyRow _ _ _ | TyAuth _ _) _ =
+  None
+
+dispatchMonoAmong : String -> List Ty -> List Mono -> Option Mono
+dispatchMonoAmong p (t :: ts) (m :: ms) = match dispatchMonoAt p t m
+  None => dispatchMonoAmong p ts ms
+  found => found
+dispatchMonoAmong _ _ _ = None
 
 -- An instance answers the goal only by fixing a head variable: some instance head
 -- unifies with it while the head variables are free, and none does while they are
@@ -2271,7 +2281,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "eqStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "endsWith" false) (mem "eqStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "innerNone" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -2573,20 +2583,23 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "reqToObligation" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Require") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "reqToObligation" ((PVar "mctx") (PVar "subst") (PRec "Require" ((rf "requireHead" (PVar "ifaceR")) (rf "requireArgs" (PVar "tysR")) (rf "requireOrigin" (PVar "o"))) false)) (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EVar "ifaceR")) (fa "irOrigin" (EVar "o")))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "reqTyToMono") (EVar "mctx")) (EVar "subst"))) (EVar "tysR"))))
 (DTypeSig true "occurrenceDispatchMonos" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "occurrenceDispatchMonos" ((PVar "typarams") (PVar "mty") (PVar "occ") (PVar "omitted")) (EApp (EApp (EVar "collectByParam") (EVar "typarams")) (EBinOp "++" (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "mty"))) (EVar "occ")) (EVar "omitted"))))
-(DTypeSig true "walkDispatch" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyVar" (PVar "n")) (PVar "m")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "typarams")) (EListLit (ETuple (EVar "n") (EApp (EVar "normalize") (EVar "m")))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyFun" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TFun" (PVar "ma") PWild (PVar "mb")) () (EBinOp "++" (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "a"))) (EVar "ma")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "b"))) (EVar "mb")))) (arm PWild () (EListLit))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyApp" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "ma") (PVar "mb")) () (EBinOp "++" (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "a")) (EVar "ma")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "b")) (EVar "mb")))) (arm PWild () (EListLit))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyTuple" (PVar "ts")) (PVar "m")) (EMatch (EApp (EVar "tupleSpine") (EVar "m")) (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (EVar "ts")) (EVar "ms")))) (arm PWild () (EListLit))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyNamed" PWild (PVar "t") PWild) (PVar "m")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "t")) (EVar "m")))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "t")) (EVar "m")))
-(DFunDef false "walkDispatch" (PWild (POr (PRec "TyCon" () false) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) PWild) (EListLit))
-(DTypeSig true "collectByParam" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono")))))
-(DFunDef false "collectByParam" ((PVar "typarams") (PVar "pairs")) (EMatch (EApp (EApp (EVar "collectByParamGo") (EVar "typarams")) (EVar "pairs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ms")) () (EVar "ms"))))
-(DTypeSig false "collectByParamGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "collectByParamGo" ((PList) PWild) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "collectByParamGo" ((PCons (PVar "p") (PVar "rest")) (PVar "pairs")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "pairs")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "m") (EVar "$sec$s")))) (EApp (EApp (EVar "collectByParamGo") (EVar "rest")) (EVar "pairs"))))))
+(DFunDef false "occurrenceDispatchMonos" ((PVar "typarams") (PVar "mty") (PVar "occ") (PVar "omitted")) (EApp (EApp (EApp (EApp (EVar "dispatchMonosEach") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "mty"))) (EVar "occ")) (EVar "omitted")))
+(DTypeSig false "dispatchMonosEach" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DFunDef false "dispatchMonosEach" ((PList) PWild PWild PWild) (EListLit))
+(DFunDef false "dispatchMonosEach" ((PCons (PVar "p") (PVar "rest")) (PVar "ty") (PVar "occ") (PVar "omitted")) (EMatch (EApp (EApp (EApp (EApp (EVar "dispatchMonoOr") (EVar "p")) (EVar "ty")) (EVar "occ")) (EVar "omitted")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "m")) () (EMatch (EVar "rest") (arm (PList) () (EListLit (EVar "m"))) (arm PWild () (EMatch (EApp (EApp (EApp (EApp (EVar "dispatchMonosEach") (EVar "rest")) (EVar "ty")) (EVar "occ")) (EVar "omitted")) (arm (PList) () (EListLit)) (arm (PVar "ms") () (EBinOp "::" (EVar "m") (EVar "ms")))))))))
+(DTypeSig false "dispatchMonoOr" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "Mono")))))))
+(DFunDef false "dispatchMonoOr" ((PVar "p") (PVar "ty") (PVar "occ") (PVar "omitted")) (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "ty")) (EVar "occ")) (arm (PCon "None") () (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "omitted"))) (arm (PVar "found") () (EVar "found"))))
+(DTypeSig false "dispatchMonoAt" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyVar" (PVar "n")) (PVar "m")) (EIf (EBinOp "==" (EVar "n") (EVar "p")) (EApp (EVar "Some") (EApp (EVar "normalize") (EVar "m"))) (EVar "None")))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyFun" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TFun" (PVar "ma") PWild (PVar "mb")) () (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EApp (EVar "stripTyConstraints") (EVar "a"))) (EVar "ma")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EApp (EVar "stripTyConstraints") (EVar "b"))) (EVar "mb"))) (arm (PVar "found") () (EVar "found")))) (arm PWild () (EVar "None"))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyApp" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "ma") (PVar "mb")) () (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "a")) (EVar "ma")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "b")) (EVar "mb"))) (arm (PVar "found") () (EVar "found")))) (arm PWild () (EVar "None"))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyTuple" (PVar "ts")) (PVar "m")) (EApp (EApp (EApp (EVar "dispatchMonoAmong") (EVar "p")) (EVar "ts")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "tupleSpine") (EVar "m")))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyNamed" PWild (PVar "t") PWild) (PVar "m")) (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "t")) (EVar "m")))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "t")) (EVar "m")))
+(DFunDef false "dispatchMonoAt" (PWild (POr (PRec "TyCon" () false) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) PWild) (EVar "None"))
+(DTypeSig false "dispatchMonoAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Mono"))))))
+(DFunDef false "dispatchMonoAmong" ((PVar "p") (PCons (PVar "t") (PVar "ts")) (PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "t")) (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "dispatchMonoAmong") (EVar "p")) (EVar "ts")) (EVar "ms"))) (arm (PVar "found") () (EVar "found"))))
+(DFunDef false "dispatchMonoAmong" (PWild PWild PWild) (EVar "None"))
 (DTypeSig true "answeredOnlyByBindingHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "answeredOnlyByBindingHead" ((PVar "mctx") (PVar "headIds") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "improvementPool") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "rowHeadUnifies") (EVar "mctx")) (EVar "args"))) (EVar "rows")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "rowHeadSubstRigid") (EVar "mctx")) (EVar "headIds")) (EVar "args")) (EVar "row"))))) (EVar "rows")))))))
 (DTypeSig true "residualSelectionStable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))))
@@ -2671,7 +2684,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "eqStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "endsWith" false) (mem "eqStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "innerNone" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -2973,20 +2986,23 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "reqToObligation" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Require") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "reqToObligation" ((PVar "mctx") (PVar "subst") (PRec "Require" ((rf "requireHead" (PVar "ifaceR")) (rf "requireArgs" (PVar "tysR")) (rf "requireOrigin" (PVar "o"))) false)) (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EVar "ifaceR")) (fa "irOrigin" (EVar "o")))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "reqTyToMono") (EVar "mctx")) (EVar "subst"))) (EVar "tysR"))))
 (DTypeSig true "occurrenceDispatchMonos" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "occurrenceDispatchMonos" ((PVar "typarams") (PVar "mty") (PVar "occ") (PVar "omitted")) (EApp (EApp (EVar "collectByParam") (EVar "typarams")) (EBinOp "++" (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "mty"))) (EVar "occ")) (EVar "omitted"))))
-(DTypeSig true "walkDispatch" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyVar" (PVar "n")) (PVar "m")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "typarams")) (EListLit (ETuple (EVar "n") (EApp (EVar "normalize") (EVar "m")))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyFun" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TFun" (PVar "ma") PWild (PVar "mb")) () (EBinOp "++" (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "a"))) (EVar "ma")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "b"))) (EVar "mb")))) (arm PWild () (EListLit))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyApp" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "ma") (PVar "mb")) () (EBinOp "++" (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "a")) (EVar "ma")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "b")) (EVar "mb")))) (arm PWild () (EListLit))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyTuple" (PVar "ts")) (PVar "m")) (EMatch (EApp (EVar "tupleSpine") (EVar "m")) (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (EVar "ts")) (EVar "ms")))) (arm PWild () (EListLit))))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyNamed" PWild (PVar "t") PWild) (PVar "m")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "t")) (EVar "m")))
-(DFunDef false "walkDispatch" ((PVar "typarams") (PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EApp (EApp (EVar "walkDispatch") (EVar "typarams")) (EVar "t")) (EVar "m")))
-(DFunDef false "walkDispatch" (PWild (POr (PRec "TyCon" () false) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) PWild) (EListLit))
-(DTypeSig true "collectByParam" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono")))))
-(DFunDef false "collectByParam" ((PVar "typarams") (PVar "pairs")) (EMatch (EApp (EApp (EVar "collectByParamGo") (EVar "typarams")) (EVar "pairs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ms")) () (EVar "ms"))))
-(DTypeSig false "collectByParamGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "collectByParamGo" ((PList) PWild) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "collectByParamGo" ((PCons (PVar "p") (PVar "rest")) (PVar "pairs")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "pairs")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "m") (EVar "$sec$s")))) (EApp (EApp (EVar "collectByParamGo") (EVar "rest")) (EVar "pairs"))))))
+(DFunDef false "occurrenceDispatchMonos" ((PVar "typarams") (PVar "mty") (PVar "occ") (PVar "omitted")) (EApp (EApp (EApp (EApp (EVar "dispatchMonosEach") (EVar "typarams")) (EApp (EVar "stripTyConstraints") (EVar "mty"))) (EVar "occ")) (EVar "omitted")))
+(DTypeSig false "dispatchMonosEach" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DFunDef false "dispatchMonosEach" ((PList) PWild PWild PWild) (EListLit))
+(DFunDef false "dispatchMonosEach" ((PCons (PVar "p") (PVar "rest")) (PVar "ty") (PVar "occ") (PVar "omitted")) (EMatch (EApp (EApp (EApp (EApp (EVar "dispatchMonoOr") (EVar "p")) (EVar "ty")) (EVar "occ")) (EVar "omitted")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "m")) () (EMatch (EVar "rest") (arm (PList) () (EListLit (EVar "m"))) (arm PWild () (EMatch (EApp (EApp (EApp (EApp (EVar "dispatchMonosEach") (EVar "rest")) (EVar "ty")) (EVar "occ")) (EVar "omitted")) (arm (PList) () (EListLit)) (arm (PVar "ms") () (EBinOp "::" (EVar "m") (EVar "ms")))))))))
+(DTypeSig false "dispatchMonoOr" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "Mono")))))))
+(DFunDef false "dispatchMonoOr" ((PVar "p") (PVar "ty") (PVar "occ") (PVar "omitted")) (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "ty")) (EVar "occ")) (arm (PCon "None") () (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "omitted"))) (arm (PVar "found") () (EVar "found"))))
+(DTypeSig false "dispatchMonoAt" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyVar" (PVar "n")) (PVar "m")) (EIf (EBinOp "==" (EVar "n") (EVar "p")) (EApp (EVar "Some") (EApp (EVar "normalize") (EVar "m"))) (EVar "None")))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyFun" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TFun" (PVar "ma") PWild (PVar "mb")) () (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EApp (EVar "stripTyConstraints") (EVar "a"))) (EVar "ma")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EApp (EVar "stripTyConstraints") (EVar "b"))) (EVar "mb"))) (arm (PVar "found") () (EVar "found")))) (arm PWild () (EVar "None"))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyApp" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TApp" (PVar "ma") (PVar "mb")) () (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "a")) (EVar "ma")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "b")) (EVar "mb"))) (arm (PVar "found") () (EVar "found")))) (arm PWild () (EVar "None"))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyTuple" (PVar "ts")) (PVar "m")) (EApp (EApp (EApp (EVar "dispatchMonoAmong") (EVar "p")) (EVar "ts")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "tupleSpine") (EVar "m")))))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyNamed" PWild (PVar "t") PWild) (PVar "m")) (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "t")) (EVar "m")))
+(DFunDef false "dispatchMonoAt" ((PVar "p") (PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "t")) (EVar "m")))
+(DFunDef false "dispatchMonoAt" (PWild (POr (PRec "TyCon" () false) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) PWild) (EVar "None"))
+(DTypeSig false "dispatchMonoAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Mono"))))))
+(DFunDef false "dispatchMonoAmong" ((PVar "p") (PCons (PVar "t") (PVar "ts")) (PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EApp (EApp (EVar "dispatchMonoAt") (EVar "p")) (EVar "t")) (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "dispatchMonoAmong") (EVar "p")) (EVar "ts")) (EVar "ms"))) (arm (PVar "found") () (EVar "found"))))
+(DFunDef false "dispatchMonoAmong" (PWild PWild PWild) (EVar "None"))
 (DTypeSig true "answeredOnlyByBindingHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "answeredOnlyByBindingHead" ((PVar "mctx") (PVar "headIds") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "improvementPool") (EVar "mctx")) (EVar "iface")) (EVar "args"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "rowHeadUnifies") (EVar "mctx")) (EVar "args"))) (EVar "rows")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "rowHeadSubstRigid") (EVar "mctx")) (EVar "headIds")) (EVar "args")) (EVar "row"))))) (EVar "rows")))))))
 (DTypeSig true "residualSelectionStable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))))

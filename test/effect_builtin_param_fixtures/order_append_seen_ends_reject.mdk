@@ -1,0 +1,50 @@
+-- An append is judged on what its two operands show of the place they meet,
+-- so a `..` written in two halves is seen whatever stands between the halves.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+annotated : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+annotated d = rf (((d ++ "/.") : String) ++ "./b")
+
+interpolated : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+interpolated d = rf "\{d ++ "/."}./b"
+
+nested : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+nested d n = rf ((d ++ "/.") ++ ("./" ++ n))
+
+rightward : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+rightward d = rf (d ++ ("/../" ++ d))
+
+leftBound : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+leftBound d =
+  let stem = d ++ "/."
+  rf (stem ++ "./b")
+
+rightBound : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+rightBound d =
+  let up = "/../b"
+  rf (d ++ up)
+
+bothBound : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+bothBound d =
+  let stem = d ++ "/."
+  let up = "./b"
+  rf (stem ++ up)
+
+branched : (d : String @FileRead*) -> Bool -> <FileRead d, Stdout> Unit
+branched d c = rf ((if c then d ++ "/." else d ++ "/x") ++ "./b")
+
+chosen : (d : String @FileRead*) -> Bool -> <FileRead d, Stdout> Unit
+chosen d c = rf (d ++ (if c then "/../b" else "/x"))
+
+main : <FileRead "a/*", Stdout> Unit
+main =
+  annotated "a/x"
+  interpolated "a/x"
+  nested "a/x" "b"
+  rightward "a/x"
+  leftBound "a/x"
+  rightBound "a/x"
+  bothBound "a/x"
+  branched "a/x" True
+  chosen "a/x" True

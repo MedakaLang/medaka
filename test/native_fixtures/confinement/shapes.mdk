@@ -90,8 +90,12 @@ said : Result String a -> String
 said (Ok _) = "Ok"
 said (Err e) = "Err \{e}"
 
-main =
-  let up = "../secret.txt"
+main = shapes "../secret.txt"
+
+-- The leaf arrives as a parameter.  Bound to a literal beside the append, it
+-- is text the checker reads: `"cfg/" ++ "../secret.txt"` is the whole label,
+-- and a call at the whole label has no bound to hold it to.
+shapes up =
   println "handle: \{said (viaHandle up)}"
   println "wrapper: \{said (viaWrapper up)}"
   println "isDir: \{said (viaIsDir "../outdir")}"
