@@ -1,0 +1,106 @@
+== dc798971e 276.0 s load 9.01 9.32 12.38
+  95.9 cold start: no <scratch>/walk/medaka_emitter — bootstrapping emitter_v0 from the gzipped seed (
+ 193.9 stage A: not taken — <scratch>/walk/medaka_emitter is the seed's build of this tree's emitter a
+ 193.9 stage B: package: emitting the stdlib package beside the CLI emit ...
+ 283.5 stage B: package: hit (20895768 bytes of IR; emit 10s, hit 1s).
+ 359.7 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 165s for emit + link).
+ 369.4 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== 3267da994 151.4 s load 10.68 10.15 12.24
+   2.5 stage A: not taken — <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree, and its 
+  68.3 stage B: package: linking the last build's; the new binary emits this tree's below.
+  79.8 stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again wi
+  83.6 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+  83.6 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  84.8 units: no module changed since the last emission
+  87.3 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  87.3 stage B: package: emitting the stdlib package beside the CLI emit ...
+ 138.3 stage B: package: hit (20889486 bytes of IR; emit 6s, hit 1s).
+ 141.3 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 54s for emit + link).
+ 150.6 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== 044e041d8 80.7 s load 10.90 10.33 12.12
+   1.7 stage A: not taken — <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree (one stag
+  57.4 stage B: package: linking the last build's; the new binary emits this tree's below.
+  66.9 stage B: package: hit (20889486 bytes of IR; emit 7s, hit 0s).
+  66.9 stage B: package: the builder, whose code generator is not this tree's, prints the same IR for it as this tree's emitter, so one stage stands.
+  66.9 stage B: package: it differs from the one linked, so linking again with it ...
+  71.7 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 70s for emit + link).
+== b896c424b 103.6 s load 9.59 10.14 11.87
+   1.8 builder: the kept builder is of generation 0 and this tree's builds want 1, so this build takes two stages and leaves a new one.
+   1.8 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+   1.8 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  34.7 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  34.8 stage B: package: emitting the stdlib package beside the CLI emit ...
+  90.8 stage B: package: hit (20889486 bytes of IR; emit 7s, hit 1s).
+  93.5 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 58s for emit + link).
+ 102.9 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== 3c093ef61 124.8 s load 9.38 10.12 11.65
+   1.7 builder: the kept builder is of generation 1 and this tree's builds want 2, so this build takes two stages and leaves a new one.
+   1.8 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+   1.8 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  56.5 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  56.5 stage B: package: emitting the stdlib package beside the CLI emit ...
+ 113.9 stage B: package: hit (20889486 bytes of IR; emit 7s, hit 1s).
+ 116.1 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 60s for emit + link).
+ 124.1 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== e144ea06c 119.5 s load 8.54 10.01 11.46
+   1.4 stage A: not taken — <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree, and its 
+  65.0 stage B: package: linking the last build's; the new binary emits this tree's below.
+  75.0 stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again wi
+  79.0 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+  79.0 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  80.1 units: no module changed since the last emission
+  82.3 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  82.3 stage B: package: emitting the stdlib package beside the CLI emit ...
+ 108.8 stage B: package: hit (20889486 bytes of IR; emit 7s, hit 0s).
+ 110.8 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 28s for emit + link).
+ 119.0 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== 7c862d999 83.7 s load 6.29 8.91 10.94
+   1.3 stage A: not taken — <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree, and its 
+  31.3 stage B: package: linking the last build's; the new binary emits this tree's below.
+  39.7 stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again wi
+  42.9 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+  42.9 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  43.8 units: no module changed since the last emission
+  45.8 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  45.8 stage B: package: emitting the stdlib package beside the CLI emit ...
+  72.5 stage B: package: hit (20899667 bytes of IR; emit 6s, hit 1s).
+  75.3 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 30s for emit + link).
+  83.0 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== ec77c8965 26.8 s load 6.52 8.73 10.81
+   1.5 stage A: not taken — <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree, and its 
+  16.4 stage B: package: linking the last build's; the new binary emits this tree's below.
+  24.4 stage B: package: hit (20899667 bytes of IR; emit 6s, hit 0s).
+  24.4 stage B: package: the builder, whose code generator is not this tree's, prints the same IR for it as this tree's emitter, so one stage stands.
+  24.4 stage B: package: the same object as the one linked.
+  24.4 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 23s for emit + link).
+== 18eeb31d5 85.8 s load 6.88 8.31 10.48
+   1.4 builder: the kept builder is of generation 2 and this tree's builds want 3, so this build takes two stages and leaves a new one.
+   1.4 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+   1.4 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  49.4 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  49.4 stage B: package: emitting the stdlib package beside the CLI emit ...
+  74.2 stage B: package: hit (20899667 bytes of IR; emit 6s, hit 1s).
+  76.1 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 27s for emit + link).
+  85.1 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== 8b49cef1c 70.9 s load 5.64 7.71 10.12
+   1.3 builder: the kept builder is of generation 3 and this tree's builds want 5, so this build takes two stages and leaves a new one.
+   1.3 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+   1.3 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  36.0 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  36.0 stage B: package: emitting the stdlib package beside the CLI emit ...
+  60.6 stage B: package: hit (20899667 bytes of IR; emit 5s, hit 1s).
+  62.4 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 26s for emit + link).
+  70.2 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.
+== c2e717fe9 117.3 s load 7.05 7.56 9.77
+   1.5 stage A: not taken — <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree, and its 
+  68.5 units: the whole program is emitted: its modules are not those of the last emission; new: ir.core_opt_local_functions, backend.let_group_uses; gone: n
+  69.0 stage B: package: linking the last build's; the new binary emits this tree's below.
+  81.5 stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again wi
+  86.5 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+  86.5 stage A: <scratch>/walk/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at 
+  87.8 units: no module changed since the last emission
+  90.3 stage A: <scratch>/walk/medaka_emitter is this tree's source as the builder compiled it (thinlt
+  90.3 stage B: package: emitting the stdlib package beside the CLI emit ...
+ 114.5 stage B: package: hit (20901834 bytes of IR; emit 6s, hit 1s).
+ 116.2 stage B: built <scratch>/walk/medaka (thinlto-mod-auto-hot, 26s for emit + link).
+ 116.6 builder: <scratch>/walk/medaka is kept as the builder of the one-stage builds after this one.

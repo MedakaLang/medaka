@@ -141,7 +141,14 @@ BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # (BUILDER_KEY), or goes two stages, of which the old builder still does the first
 # (see STAGE A BY THE BUILDER). One build pays for it; the builder's stores are
 # keyed on its identity, so the new one's start empty.
-BUILDER_GENERATION=6
+#
+# A raise is not free: every tree on the box takes two stages once for it, 70 to 125 s
+# each where one stage takes 15 to 30
+# (archive/perf/2026-12-25-record-for-fresh-trees.BNyeKX/REPORT.md). A change that
+# only a tree with no builder of its own gains from does not need one: such a tree
+# takes the box's builder, and main moves the code generator's sources, and with them
+# BUILDER_KEY, about once an hour.
+BUILDER_GENERATION=5
 BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
 # The stdlib package object of the last build and the key it was emitted under: a
 # one-stage link needs a package before the binary that emits this tree's exists.
@@ -1138,6 +1145,7 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z
     BUILDER_SAME_PASSES=1
     BUILDER_OLD=0
     echo "builder: taken from the build cache ($BUILDER_KEY), a medaka built from a tested commit of main with this tree's code generator."
+    build_said "the builder came from the cache"
   fi
 fi
 

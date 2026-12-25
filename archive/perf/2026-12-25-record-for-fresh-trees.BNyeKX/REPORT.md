@@ -86,6 +86,35 @@ a day against some 600 binaries). Every build now ends with a `build:` line in t
 that says how many stages it took and why, and an emission by the tree's own emitter
 leaves its `units:` lines there as the builder's does, so the next census can count it.
 
+## What a pull of main costs a tree
+
+One worktree was stepped through eleven of main's merges of 2026-12-24 and 25 that touch
+the code generator's sources (`compiler/backend`, `compiler/ir`, `runtime/`), with a
+`make medaka` at each (`evidence/walk.sh.txt`, `evidence/walk.txt`). Main had 26 such
+merges among its last 60, about one an hour. The box's stored builders for the older
+commits had been evicted, so each step shows a tree that is first to meet its commit.
+
+| step | build | what happened |
+|---|---|---|
+| `3267da994` | 151.4 s | one stage tried with the earlier code generator; other IR after 80 s; two stages |
+| `044e041d8` | 80.7 s | one stage, same code generator (the whole program emitted: new modules) |
+| `b896c424b` | 103.6 s | two stages for a builder generation |
+| `3c093ef61` | 124.8 s | two stages for a builder generation |
+| `e144ea06c` | 119.5 s | one stage tried; other IR after 75 s; two stages |
+| `7c862d999` | 83.7 s | one stage tried; other IR after 40 s; two stages |
+| `ec77c8965` | 26.8 s | one stage tried and stood |
+| `18eeb31d5` | 85.8 s | two stages for a builder generation |
+| `8b49cef1c` | 70.9 s | two stages for a builder generation |
+| `c2e717fe9` | 117.3 s | one stage tried; other IR after 82 s; two stages |
+
+Two things follow. A one-stage build with an earlier code generator stood once in five
+tries on main's merges, and a try that fails is not all lost: the units it lowered and
+the partitions it compiled serve the two stages after it, whose stage A then takes 5 to
+8 s. And a raise of `BUILDER_GENERATION` costs every tree a two-stage build. This change
+was first written with a raise and is filed without one: only a tree with no builder of
+its own gains from it, and such a tree takes the box's builder, which the next merge
+that moves the code generator's sources replaces.
+
 ## Reach
 
 A pair is of one compiler identity: the tree's builder has to be the binary, or one of
@@ -103,3 +132,5 @@ the whole program as before.
 - `evidence/fresh2-edit.log.txt`, `fresh3-edit.log.txt`: a branch worktree with a
   cached binary.
 - `evidence/edit_time.sh.txt`: the timing script.
+- `evidence/walk.sh.txt`, `evidence/walk.txt`: the walk through main's merges, the stage
+  lines of each step.
