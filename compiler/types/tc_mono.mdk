@@ -1171,6 +1171,20 @@ slotFor v built expected = match (normalize built, normalize expected)
     None => slotFor v f g
   _ => None
 
+-- [t] with each variable of [built] in it replaced by the part of [expected]
+-- that stands where [built] has it: `List (String @"a/*")` for the field type
+-- `List a` of a constructor that builds `D a`, against `D (String @"a/*")`.
+-- Only the arguments of a type constructor are entered: an arrow or a row
+-- keeps the variables it was declared with.
+export
+atSlots : Mono -> Mono -> Mono -> Mono
+atSlots built expected = go
+  where
+    go t = match normalize t
+      TVar cell => optionOr t (slotFor (tyvarId cell) built expected)
+      TApp f a => TApp (go f) (go a)
+      TCon _ _ | TRigid _ | TFun _ _ _ | TEff _ | TQual _ _ | TAuth _ => t
+
 -- does [t] contain a type-constructor application whose head records a
 -- non-covariant polarity at some applied slot?  The only shapes on which the
 -- variance gate can fire, and so the only ones for which the inference order

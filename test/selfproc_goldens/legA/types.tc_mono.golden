@@ -10,6 +10,7 @@ applyParams : Mono -> List Mono -> Mono
 argKeyWith : (Int -> String) -> (Authority -> String) -> (Authority -> String) -> Mono -> String
 argMentions : List String -> Ty -> Bool
 arrowArity : Mono -> Int
+atSlots : Mono -> Mono -> Mono -> Mono
 atomAtTop : Atom -> Atom
 atomsSame : List Atom -> List Atom -> Bool
 authCellsIn : Mono -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
