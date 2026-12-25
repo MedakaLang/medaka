@@ -11,6 +11,7 @@
 #include "vm/vm.h"
 #include <gc.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -84,13 +85,16 @@ static object make_object(void) {
 
 static mdk_vm_word tagged(long long n) { return n * 2 + 1; }
 
-/* A library loop: the sum of the callback over x, x - 1, x - 2. */
+/* A library loop: the sum of the callback over x, x - 1, x - 2. `interrupt`
+   asks for a stop after the first element. */
+static int interrupt;
 static mdk_vm_word loop(mdk_vm_word self, const mdk_vm_word *arguments) {
   (void)self;
   mdk_vm_word callback = arguments[0], sum = 0;
   for (int i = 0; i < 3; ++i) {
     mdk_vm_word x = arguments[1] - 2 * i;
     sum += __mdk_apply(callback, 1, &x) >> 1;
+    if (interrupt && !i) raise(SIGINT);
   }
   return tagged(sum);
 }
@@ -171,6 +175,18 @@ static int leaf_equals_execution(mdk_vm_program *program, uint32_t callback, lon
   return ok;
 }
 
+/* Each element's execution sets a deadline of its own, far past the end of its
+   few steps. A stop asked for between two elements is still met at the next. */
+static int interrupt_test(mdk_vm_program *program) {
+  mdk_vm_interrupt_arm();
+  interrupt = 1;
+  outcome stopped = run(program, COUNTDOWN, 100, (mdk_vm_limits){1000, 200, 0});
+  interrupt = 0;
+  outcome after = run(program, COUNTDOWN, 100, (mdk_vm_limits){1000, 200, 0});
+  mdk_vm_interrupt_disarm();
+  return stopped.aborted && !strcmp(stopped.reason, "interrupted") && after.ok && after.value == tagged(0);
+}
+
 /* A nested stack starts at its lender's first free entry, moves to blocks of
    its own when those are full, and leaves the lender's free words zero. */
 static int borrow_test(void) {
@@ -221,6 +237,7 @@ int vm_callback_tests(void) {
   if (mdk_vm_budget_checkpoint()) FAIL();
   if (!leaf_equals_execution(program, BRANCHING, 8) || !leaf_equals_execution(program, DIVIDING, 8) ||
       !leaf_equals_execution(program, DIVIDING, 6)) FAIL();
+  if (!interrupt_test(program)) FAIL();
   if (!borrow_test()) FAIL();
   mdk_vm_program_destroy(program);
   return 0;

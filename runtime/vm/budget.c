@@ -93,10 +93,14 @@ void mdk_vm_interrupt_disarm(void) {
   interrupt_requested = 0;
 }
 
+/* A library loop enters and leaves an execution for each element, and each time
+   sets a new deadline. A request that is waiting makes that deadline now: put
+   off by a quantum for every element, it would wait for the end of the loop. */
 static void next_deadline(mdk_vm_budget *scope) {
   uint64_t now = scope->root->steps;
-  scope->deadline = interrupt_armed && scope->limit > now && scope->limit - now > INTERRUPT_QUANTUM
-    ? now + INTERRUPT_QUANTUM : scope->limit;
+  uint64_t quantum = interrupt_requested ? 0 : INTERRUPT_QUANTUM;
+  scope->deadline = interrupt_armed && scope->limit > now && scope->limit - now > quantum
+    ? now + quantum : scope->limit;
 }
 
 int mdk_vm_budget_extend(mdk_vm_budget *scope) {
