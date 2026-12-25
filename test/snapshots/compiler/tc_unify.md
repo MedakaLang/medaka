@@ -1,5 +1,5 @@
 # META
-source_lines=3676
+source_lines=3675
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -180,15 +180,16 @@ import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
   binderDomainSurface,
+  identOriginFold,
   EffParamTy(..),
+  Ident(..),
   Loc(..),
+  Ns(..),
   TabKey(..),
   Ty(..),
   TyConOrigin(..),
   UsePath(..),
   sameTyConHead,
-  tabKeyEq,
-  tabKeyName,
   useMemberLocal,
   useMemberOrigin,
 }
@@ -3338,16 +3339,14 @@ openSlotPolarities mctx head = match headTyconMono head
 -- `List` and the tuples have no declaration to record a polarity row for.
 export
 builtinPolarities : TabKey -> Option (List Polarity)
-builtinPolarities key =
-  if tabKeyEq key (tyTabKey OriginBuiltin "List") then
+builtinPolarities (TkIdent (Ident NsType origin name)) =
+  if not (identOriginFold True (_ => False) origin) then
+    None
+  else if name == "List" then
     Some [PCo]
-  else do
-    let name = tabKeyName key
-    arity <- tupleTagArity name
-    if tabKeyEq key (tyTabKey OriginBuiltin name) then
-      Some (replicate arity PCo)
-    else
-      None
+  else
+    map (arity => replicate arity PCo) (tupleTagArity name)
+builtinPolarities _ = None
 
 -- The same judgment where only the argument's type is at hand (a pipe, a
 -- composition, a dispatch spine): the type's own qualifier or the top.
@@ -3691,7 +3690,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "renderAtomsListed" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppAuthority" false) (mem "ppMono" false) (mem "tupleTagArity" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "binderDomainSurface" false) (mem "EffParamTy" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "binderDomainSurface" false) (mem "identOriginFold" false) (mem "EffParamTy" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -4260,7 +4259,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "openSlotPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DFunDef false "openSlotPolarities" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EVar "headTyconMono") (EVar "head")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EBlock (DoLet false false (PVar "slot") (EApp (EVar "monoSpineDepth") (EVar "head"))) (DoExpr (EMatch (EApp (EApp (EVar "paramPolaritiesOf") (EVar "mctx")) (EVar "key")) (arm (PCon "Some" (PVar "polarities")) () (EApp (EVar "Some") (EApp (EApp (EVar "drop") (EVar "slot")) (EVar "polarities")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EApp (EVar "drop") (EVar "slot"))) (EApp (EVar "builtinPolarities") (EVar "key")))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "builtinPolarities" (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))
-(DFunDef false "builtinPolarities" ((PVar "key")) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "key")) (EApp (EApp (EVar "tyTabKey") (EVar "OriginBuiltin")) (ELit (LString "List")))) (EApp (EVar "Some") (EListLit (EVar "PCo"))) (ELet false (PVar "name") (EApp (EVar "tabKeyName") (EVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleTagArity") (EVar "name"))) (ELam ((PVar "arity")) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "key")) (EApp (EApp (EVar "tyTabKey") (EVar "OriginBuiltin")) (EVar "name"))) (EApp (EVar "Some") (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PCo"))) (EVar "None")))))))
+(DFunDef false "builtinPolarities" ((PCon "TkIdent" (PCon "Ident" (PCon "NsType") (PVar "origin") (PVar "name")))) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "True")) (ELam (PWild) (EVar "False"))) (EVar "origin"))) (EVar "None") (EIf (EBinOp "==" (EVar "name") (ELit (LString "List"))) (EApp (EVar "Some") (EListLit (EVar "PCo"))) (EApp (EApp (EVar "map") (ELam ((PVar "arity")) (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PCo")))) (EApp (EVar "tupleTagArity") (EVar "name"))))))
+(DFunDef false "builtinPolarities" (PWild) (EVar "None"))
 (DTypeSig true "applicationRowTyped" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "EffRow"))))))
 (DFunDef false "applicationRowTyped" ((PVar "dyn") (PVar "ft") (PVar "xt") (PVar "result")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "dom") (PVar "row") (PVar "res")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "argumentIntoTyped") (EVar "dyn")) (EVar "dom")) (EVar "xt"))) (DoExpr (EApp (EApp (EApp (EVar "bindFrom") (EVar "dyn")) (EVar "result")) (EVar "res"))) (DoExpr (EVar "row")))) (arm PWild () (EBlock (DoLet false false (PVar "unknown") (EApp (EApp (EVar "openRow") (EFieldAccess (EVar "dyn") "dcModule")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "ft")) (EApp (EApp (EApp (EVar "TFun") (EVar "xt")) (EVar "unknown")) (EVar "result")))) (DoExpr (EVar "unknown"))))))
 (DTypeSig false "argumentIntoTyped" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
@@ -4340,7 +4340,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authConsts" false) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authOrder" false) (mem "authRetag" false) (mem "authSplit" false) (mem "authSub" false) (mem "authHolds" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarBinder" false) (mem "authvarName" false) (mem "plainBinder" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "renderAtomsListed" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppAuthority" false) (mem "ppMono" false) (mem "tupleTagArity" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "binderDomainSurface" false) (mem "EffParamTy" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "binderDomainSurface" false) (mem "identOriginFold" false) (mem "EffParamTy" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -4909,7 +4909,8 @@ unifySourceDomains dyn meeting arity owned actual =
 (DTypeSig false "openSlotPolarities" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))))))
 (DFunDef false "openSlotPolarities" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EVar "headTyconMono") (EVar "head")) (arm (PCon "Some" (PCon "HkDecl" (PVar "key"))) () (EBlock (DoLet false false (PVar "slot") (EApp (EVar "monoSpineDepth") (EVar "head"))) (DoExpr (EMatch (EApp (EApp (EVar "paramPolaritiesOf") (EVar "mctx")) (EVar "key")) (arm (PCon "Some" (PVar "polarities")) () (EApp (EVar "Some") (EApp (EApp (EVar "drop") (EVar "slot")) (EVar "polarities")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EApp (EVar "drop") (EVar "slot"))) (EApp (EVar "builtinPolarities") (EVar "key")))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "builtinPolarities" (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity")))))
-(DFunDef false "builtinPolarities" ((PVar "key")) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "key")) (EApp (EApp (EVar "tyTabKey") (EVar "OriginBuiltin")) (ELit (LString "List")))) (EApp (EVar "Some") (EListLit (EVar "PCo"))) (ELet false (PVar "name") (EApp (EVar "tabKeyName") (EVar "key")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tupleTagArity") (EVar "name"))) (ELam ((PVar "arity")) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "key")) (EApp (EApp (EVar "tyTabKey") (EVar "OriginBuiltin")) (EVar "name"))) (EApp (EVar "Some") (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PCo"))) (EVar "None")))))))
+(DFunDef false "builtinPolarities" ((PCon "TkIdent" (PCon "Ident" (PCon "NsType") (PVar "origin") (PVar "name")))) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "True")) (ELam (PWild) (EVar "False"))) (EVar "origin"))) (EVar "None") (EIf (EBinOp "==" (EVar "name") (ELit (LString "List"))) (EApp (EVar "Some") (EListLit (EVar "PCo"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "arity")) (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PCo")))) (EApp (EVar "tupleTagArity") (EVar "name"))))))
+(DFunDef false "builtinPolarities" (PWild) (EVar "None"))
 (DTypeSig true "applicationRowTyped" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "EffRow"))))))
 (DFunDef false "applicationRowTyped" ((PVar "dyn") (PVar "ft") (PVar "xt") (PVar "result")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "dom") (PVar "row") (PVar "res")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "argumentIntoTyped") (EVar "dyn")) (EVar "dom")) (EVar "xt"))) (DoExpr (EApp (EApp (EApp (EVar "bindFrom") (EVar "dyn")) (EVar "result")) (EVar "res"))) (DoExpr (EVar "row")))) (arm PWild () (EBlock (DoLet false false (PVar "unknown") (EApp (EApp (EVar "openRow") (EFieldAccess (EVar "dyn") "dcModule")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "ft")) (EApp (EApp (EApp (EVar "TFun") (EVar "xt")) (EVar "unknown")) (EVar "result")))) (DoExpr (EVar "unknown"))))))
 (DTypeSig false "argumentIntoTyped" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))

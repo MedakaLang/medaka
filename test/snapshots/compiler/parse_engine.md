@@ -1,5 +1,5 @@
 # META
-source_lines=434
+source_lines=476
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), describeToken, peekTok as tokenPeekTok}
@@ -260,7 +260,7 @@ orElse pa pb = ParserE (ctx pos =>
     r@(PFatal _ _) =>
       restore ctx depth commas units
       r
-    PErr ea qa =>
+    ra@(PErr ea qa) =>
       restore ctx depth commas units
       match runPWith ctx pb pos
         r@(POk _ qb) =>
@@ -269,9 +269,51 @@ orElse pa pb = ParserE (ctx pos =>
         r@(PFatal _ _) =>
           restore ctx depth commas units
           r
-        PErr eb qb =>
+        rb@(PErr _ qb) =>
           restore ctx depth commas units
-          if qa > qb then PErr ea qa else PErr eb qb)
+          if qa > qb then ra else rb)
+
+-- What `orElse pa p` answers at [pos] when [pa] fails there, at [pos], having
+-- changed nothing: [p]'s answer, with the depth, commas and units put back
+-- where [p] fails.  A caller that can tell from the next token that [pa] fails
+-- so runs [p] without building [pa]'s failure.
+export
+orElseFrom : ParserE e a -> ParseContext -> Int -> <e> PR a
+orElseFrom p ctx pos =
+  let depth = !ctx.pcDepth
+  let commas = !ctx.pcCommas
+  let units = !ctx.pcUnits
+  match runPWith ctx p pos
+    r@(POk _ _) => r
+    r =>
+      restore ctx depth commas units
+      r
+
+-- `orElseFrom` for a [pa] that reads one token and fails at the next, [found],
+-- which `expectTok wanted` refused, again having changed nothing.  That failure
+-- lies one token past [pos]: it is the answer where [p] fails no further, and
+-- is noted where [p] succeeds on nothing, as `orElse` does.
+export
+orElseFromMissed : Token ->
+  Token ->
+  ParserE e a ->
+  ParseContext ->
+  Int ->
+  <e> PR a
+orElseFromMissed found wanted p ctx pos =
+  let depth = !ctx.pcDepth
+  let commas = !ctx.pcCommas
+  let units = !ctx.pcUnits
+  match runPWith ctx p pos
+    r@(POk _ qb) =>
+      if qb == pos then noteDiscarded ctx (FailExpect found wanted) (pos + 1)
+      r
+    r@(PFatal _ _) =>
+      restore ctx depth commas units
+      r
+    r@(PErr _ qb) =>
+      restore ctx depth commas units
+      if pos + 1 > qb then PErr (FailExpect found wanted) (pos + 1) else r
 
 -- A repetition ends at the first item that fails, and an optional construct
 -- that fails gives way to nothing (`orElse p (pure x)`); either way the
@@ -523,7 +565,11 @@ expectedTokenMsg t = describeToken t
 (DTypeSig false "restore" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyCon "Unit"))))))
 (DFunDef false "restore" ((PVar "ctx") (PVar "depth") (PVar "commas") (PVar "units")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EVar "depth"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EVar "commas"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcUnits")) (EVar "units")))))
 (DTypeSig true "orElse" (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")))))
-(DFunDef false "orElse" ((PVar "pa") (PVar "pb")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pa")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "ea") (PVar "qa")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pb")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "qb") (EVar "pos")) (EBinOp ">" (EVar "qa") (EVar "pos"))) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EVar "ea")) (EVar "qa")) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "eb") (PVar "qb")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EIf (EBinOp ">" (EVar "qa") (EVar "qb")) (EApp (EApp (EVar "PErr") (EVar "ea")) (EVar "qa")) (EApp (EApp (EVar "PErr") (EVar "eb")) (EVar "qb"))))))))))))))))
+(DFunDef false "orElse" ((PVar "pa") (PVar "pb")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pa")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PAs "ra" (PCon "PErr" (PVar "ea") (PVar "qa"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pb")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "qb") (EVar "pos")) (EBinOp ">" (EVar "qa") (EVar "pos"))) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EVar "ea")) (EVar "qa")) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PAs "rb" (PCon "PErr" PWild (PVar "qb"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EIf (EBinOp ">" (EVar "qa") (EVar "qb")) (EVar "ra") (EVar "rb")))))))))))))))
+(DTypeSig true "orElseFrom" (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PR") (TyVar "a")))))))
+(DFunDef false "orElseFrom" ((PVar "p") (PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "p")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PVar "r") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r"))))))))
+(DTypeSig true "orElseFromMissed" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PR") (TyVar "a")))))))))
+(DFunDef false "orElseFromMissed" ((PVar "found") (PVar "wanted") (PVar "p") (PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "p")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "==" (EVar "qb") (EVar "pos")) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EApp (EApp (EVar "FailExpect") (EVar "found")) (EVar "wanted"))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PErr" PWild (PVar "qb"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "qb")) (EApp (EApp (EVar "PErr") (EApp (EApp (EVar "FailExpect") (EVar "found")) (EVar "wanted"))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "r")))))))))
 (DTypeSig true "noteDiscarded" (TyFun (TyCon "ParseContext") (TyFun (TyCon "PFail") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "noteDiscarded" ((PVar "ctx") (PVar "f") (PVar "q")) (EMatch (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDiscarded")) (arm (PCon "Some" (PTuple PWild (PVar "held"))) ((GBool (EBinOp ">" (EVar "held") (EVar "q")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDiscarded")) (EApp (EVar "Some") (ETuple (EVar "f") (EVar "q")))))))
 (DTypeSig true "forgetDiscarded" (TyFun (TyCon "ParseContext") (TyCon "Unit")))
@@ -666,7 +712,11 @@ expectedTokenMsg t = describeToken t
 (DTypeSig false "restore" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyCon "Unit"))))))
 (DFunDef false "restore" ((PVar "ctx") (PVar "depth") (PVar "commas") (PVar "units")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EVar "depth"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EVar "commas"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcUnits")) (EVar "units")))))
 (DTypeSig true "orElse#shadow" (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")))))
-(DFunDef false "orElse#shadow" ((PVar "pa") (PVar "pb")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pa")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "ea") (PVar "qa")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pb")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "qb") (EVar "pos")) (EBinOp ">" (EVar "qa") (EVar "pos"))) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EVar "ea")) (EVar "qa")) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "eb") (PVar "qb")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EIf (EBinOp ">" (EVar "qa") (EVar "qb")) (EApp (EApp (EVar "PErr") (EVar "ea")) (EVar "qa")) (EApp (EApp (EVar "PErr") (EVar "eb")) (EVar "qb"))))))))))))))))
+(DFunDef false "orElse#shadow" ((PVar "pa") (PVar "pb")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pa")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PAs "ra" (PCon "PErr" (PVar "ea") (PVar "qa"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pb")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "qb") (EVar "pos")) (EBinOp ">" (EVar "qa") (EVar "pos"))) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EVar "ea")) (EVar "qa")) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PAs "rb" (PCon "PErr" PWild (PVar "qb"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EIf (EBinOp ">" (EVar "qa") (EVar "qb")) (EVar "ra") (EVar "rb")))))))))))))))
+(DTypeSig true "orElseFrom" (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PR") (TyVar "a")))))))
+(DFunDef false "orElseFrom" ((PVar "p") (PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "p")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PVar "r") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r"))))))))
+(DTypeSig true "orElseFromMissed" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PR") (TyVar "a")))))))))
+(DFunDef false "orElseFromMissed" ((PVar "found") (PVar "wanted") (PVar "p") (PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoLet false false (PVar "commas") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))) (DoLet false false (PVar "units") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "p")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "==" (EVar "qb") (EVar "pos")) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EApp (EApp (EVar "FailExpect") (EVar "found")) (EVar "wanted"))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PErr" PWild (PVar "qb"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "restore") (EVar "ctx")) (EVar "depth")) (EVar "commas")) (EVar "units"))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "qb")) (EApp (EApp (EVar "PErr") (EApp (EApp (EVar "FailExpect") (EVar "found")) (EVar "wanted"))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "r")))))))))
 (DTypeSig true "noteDiscarded" (TyFun (TyCon "ParseContext") (TyFun (TyCon "PFail") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "noteDiscarded" ((PVar "ctx") (PVar "f") (PVar "q")) (EMatch (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDiscarded")) (arm (PCon "Some" (PTuple PWild (PVar "held"))) ((GBool (EBinOp ">" (EVar "held") (EVar "q")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDiscarded")) (EApp (EVar "Some") (ETuple (EVar "f") (EVar "q")))))))
 (DTypeSig true "forgetDiscarded" (TyFun (TyCon "ParseContext") (TyCon "Unit")))

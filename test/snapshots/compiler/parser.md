@@ -1,5 +1,5 @@
 # META
-source_lines=6087
+source_lines=6104
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -13,10 +13,11 @@ import frontend.parse_engine.{
   runPWith, runP, contextTokens, contextOffsets, contextLineStarts,
   contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, peek4P,
   advance, emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP,
-  failProblem, orElse as parseOrElse, many, sepBy1, mark, rewind, locOfSpan,
-  spanLoc, depthOf, withDepth, recordTrailingComma, recordUnitStart,
-  forgetLatestUnitStart, contextCues, unexpectedTokenMsg, forgetDiscarded,
-  discardedBeyond, reportedFailure, reportedFatal, noteDiscarded, renderFail
+  failProblem, orElse as parseOrElse, orElseFrom, orElseFromMissed, many,
+  sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
+  recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
+  unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
+  reportedFatal, noteDiscarded, renderFail
 }
 import frontend.parse_result.{
   ParsedSource, makeParsedSource, makeParseMetadata, parsedDecls,
@@ -894,10 +895,18 @@ appArgR head ctx pos =
     && depthOf ctx < maxNestDepth then
     PErr (FailMsg "expected an application argument") pos
   else
-    runPWith
-      ctx
-      (parseOrElse (negLitArg head) (parseOrElse derefArg parseAspat))
-      pos
+    appArgFor head (peekTok (contextTokens ctx) pos) ctx pos
+
+-- `negLitArg` reads on only at a tight minus and `derefArg` only at `!`: at any
+-- other token both fail where they stand, and the chain's answer is `parseAspat`'s.
+appArgFor : Expr -> Token -> ParseContext -> Int -> PR Expr
+appArgFor head TMinusTight ctx pos = runPWith ctx (appArgChain head) pos
+appArgFor head TBang ctx pos = runPWith ctx (appArgChain head) pos
+appArgFor _ _ ctx pos = orElseFrom parseAspat ctx pos
+
+appArgChain : Expr -> Parser Expr
+appArgChain head =
+  parseOrElse (negLitArg head) (parseOrElse derefArg parseAspat)
 
 -- Tokens that no argument alternative accepts without a fatal outcome.
 appArgStops : Token -> Bool
@@ -988,12 +997,19 @@ headIsNumeric _ = False
 -- (a binding-LHS as-pattern, e.g. a lambda param `xs@rest =>`); else a postfix.
 -- AS_AT is only emitted by the lexer when `@` directly follows an identifier.
 parseAspat : Parser Expr
-parseAspat = ParserE (ctx pos =>
-  runPWith
-    ctx
-    (defer
-      parseOrElse parseAspatAt parsePostfix)
-    pos)
+parseAspat = ParserE (ctx pos => asAtOrElse parseAspatAt parsePostfix ctx pos)
+
+-- `parseOrElse asForm plain` for an [asForm] that opens with `identNameP` and
+-- `expectTok TAsAt` and changes nothing before them.  Unless an identifier and
+-- `@` are next it fails at one of the two, and [plain] is run without it.
+asAtOrElse : Parser a -> Parser a -> ParseContext -> Int -> PR a
+asAtOrElse asForm plain ctx pos =
+  let toks = contextTokens ctx
+  match peekTok toks pos
+    TIdent _ => match peekTok toks (pos + 1)
+      TAsAt => runPWith ctx (parseOrElse asForm plain) pos
+      next => orElseFromMissed next TAsAt plain ctx pos
+    _ => orElseFrom plain ctx pos
 
 parseAspatAt : Parser Expr
 parseAspatAt = ParserE (ctx pos =>
@@ -2419,7 +2435,8 @@ upperAtomRest c _ = deferPure (PCon c OriginUnresolved [])
 -- (`x@atom`).  `parseOrElse` backtracks, so a plain-ident / non-`@` param falls
 -- through to parsePatAtom.
 parseParamPat : Parser Pat
-parseParamPat = parseOrElse parseParamAsPat parsePatAtom
+parseParamPat =
+  ParserE (ctx pos => asAtOrElse parseParamAsPat parsePatAtom ctx pos)
 
 parseParamAsPat : Parser Pat
 parseParamAsPat = defer
@@ -6093,7 +6110,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
+(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "orElseFromMissed" false) (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" true) (mem "renderParseProblem" false))))
@@ -6385,7 +6402,13 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "appArg" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "appArg" ((PVar "head")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "appArgR") (EVar "head")) (EVar "ctx")) (EVar "pos")))))
 (DTypeSig false "appArgR" (TyFun (TyCon "Expr") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyCon "Expr"))))))
-(DFunDef false "appArgR" ((PVar "head") (PVar "ctx") (PVar "pos")) (EIf (EBinOp "&&" (EApp (EVar "appArgStops") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EBinOp "<" (EApp (EVar "depthOf") (EVar "ctx")) (EVar "maxNestDepth"))) (EApp (EApp (EVar "PErr") (EApp (EVar "FailMsg") (ELit (LString "expected an application argument")))) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "negLitArg") (EVar "head"))) (EApp (EApp (EVar "parseOrElse") (EVar "derefArg")) (EVar "parseAspat")))) (EVar "pos"))))
+(DFunDef false "appArgR" ((PVar "head") (PVar "ctx") (PVar "pos")) (EIf (EBinOp "&&" (EApp (EVar "appArgStops") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EBinOp "<" (EApp (EVar "depthOf") (EVar "ctx")) (EVar "maxNestDepth"))) (EApp (EApp (EVar "PErr") (EApp (EVar "FailMsg") (ELit (LString "expected an application argument")))) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "appArgFor") (EVar "head")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EVar "ctx")) (EVar "pos"))))
+(DTypeSig false "appArgFor" (TyFun (TyCon "Expr") (TyFun (TyCon "Token") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyCon "Expr")))))))
+(DFunDef false "appArgFor" ((PVar "head") (PCon "TMinusTight") (PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "appArgChain") (EVar "head"))) (EVar "pos")))
+(DFunDef false "appArgFor" ((PVar "head") (PCon "TBang") (PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "appArgChain") (EVar "head"))) (EVar "pos")))
+(DFunDef false "appArgFor" (PWild PWild (PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "orElseFrom") (EVar "parseAspat")) (EVar "ctx")) (EVar "pos")))
+(DTypeSig false "appArgChain" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
+(DFunDef false "appArgChain" ((PVar "head")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "negLitArg") (EVar "head"))) (EApp (EApp (EVar "parseOrElse") (EVar "derefArg")) (EVar "parseAspat"))))
 (DTypeSig false "appArgStops" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "appArgStops" ((PCon "TEof")) (EVar "True"))
 (DFunDef false "appArgStops" ((PCon "TNewline")) (EVar "True"))
@@ -6420,7 +6443,9 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "headIsNumeric" ((PCon "ELit" (PCon "LFloat" PWild))) (EVar "True"))
 (DFunDef false "headIsNumeric" (PWild) (EVar "False"))
 (DTypeSig false "parseAspat" (TyApp (TyCon "Parser") (TyCon "Expr")))
-(DFunDef false "parseAspat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "parseAspatAt")) (EVar "parsePostfix"))) (EVar "pos")))))
+(DFunDef false "parseAspat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EApp (EVar "asAtOrElse") (EVar "parseAspatAt")) (EVar "parsePostfix")) (EVar "ctx")) (EVar "pos")))))
+(DTypeSig false "asAtOrElse" (TyFun (TyApp (TyCon "Parser") (TyVar "a")) (TyFun (TyApp (TyCon "Parser") (TyVar "a")) (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyVar "a")))))))
+(DFunDef false "asAtOrElse" ((PVar "asForm") (PVar "plain") (PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "toks") (EApp (EVar "contextTokens") (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos")) (arm (PCon "TIdent" PWild) () (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (arm (PCon "TAsAt") () (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "asForm")) (EVar "plain"))) (EVar "pos"))) (arm (PVar "next") () (EApp (EApp (EApp (EApp (EApp (EVar "orElseFromMissed") (EVar "next")) (EVar "TAsAt")) (EVar "plain")) (EVar "ctx")) (EVar "pos"))))) (arm PWild () (EApp (EApp (EApp (EVar "orElseFrom") (EVar "plain")) (EVar "ctx")) (EVar "pos")))))))
 (DTypeSig false "parseAspatAt" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseAspatAt" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "located") (EVar "parseAspatAtRaw"))) (EVar "pos")))))
 (DTypeSig false "parseAspatAtRaw" (TyApp (TyCon "Parser") (TyCon "Expr")))
@@ -6851,7 +6876,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "upperAtomRest" ((PVar "c") (PCon "TLBrace")) (EApp (EVar "recordPat") (EVar "c")))
 (DFunDef false "upperAtomRest" ((PVar "c") PWild) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EListLit))))
 (DTypeSig false "parseParamPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parseParamPat" () (EApp (EApp (EVar "parseOrElse") (EVar "parseParamAsPat")) (EVar "parsePatAtom")))
+(DFunDef false "parseParamPat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EApp (EVar "asAtOrElse") (EVar "parseParamAsPat")) (EVar "parsePatAtom")) (EVar "ctx")) (EVar "pos")))))
 (DTypeSig false "parseParamAsPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parseParamAsPat" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAsAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePatAtom")) (ELam ((PVar "sub")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))) (EVar "noBinderId")) (EVar "sub"))))))))))))))))
 (DTypeSig false "intPatRest" (TyFun (TyCon "Lit") (TyApp (TyCon "Parser") (TyCon "Pat"))))
@@ -7810,7 +7835,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
+(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "orElseFromMissed" false) (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" true) (mem "renderParseProblem" false))))
@@ -8102,7 +8127,13 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "appArg" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "appArg" ((PVar "head")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "appArgR") (EVar "head")) (EVar "ctx")) (EVar "pos")))))
 (DTypeSig false "appArgR" (TyFun (TyCon "Expr") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyCon "Expr"))))))
-(DFunDef false "appArgR" ((PVar "head") (PVar "ctx") (PVar "pos")) (EIf (EBinOp "&&" (EApp (EVar "appArgStops") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EBinOp "<" (EApp (EVar "depthOf") (EVar "ctx")) (EVar "maxNestDepth"))) (EApp (EApp (EVar "PErr") (EApp (EVar "FailMsg") (ELit (LString "expected an application argument")))) (EVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "negLitArg") (EVar "head"))) (EApp (EApp (EVar "parseOrElse") (EVar "derefArg")) (EVar "parseAspat")))) (EVar "pos"))))
+(DFunDef false "appArgR" ((PVar "head") (PVar "ctx") (PVar "pos")) (EIf (EBinOp "&&" (EApp (EVar "appArgStops") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EBinOp "<" (EApp (EVar "depthOf") (EVar "ctx")) (EVar "maxNestDepth"))) (EApp (EApp (EVar "PErr") (EApp (EVar "FailMsg") (ELit (LString "expected an application argument")))) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "appArgFor") (EVar "head")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EVar "ctx")) (EVar "pos"))))
+(DTypeSig false "appArgFor" (TyFun (TyCon "Expr") (TyFun (TyCon "Token") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyCon "Expr")))))))
+(DFunDef false "appArgFor" ((PVar "head") (PCon "TMinusTight") (PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "appArgChain") (EVar "head"))) (EVar "pos")))
+(DFunDef false "appArgFor" ((PVar "head") (PCon "TBang") (PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "appArgChain") (EVar "head"))) (EVar "pos")))
+(DFunDef false "appArgFor" (PWild PWild (PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "orElseFrom") (EVar "parseAspat")) (EVar "ctx")) (EVar "pos")))
+(DTypeSig false "appArgChain" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
+(DFunDef false "appArgChain" ((PVar "head")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "negLitArg") (EVar "head"))) (EApp (EApp (EVar "parseOrElse") (EVar "derefArg")) (EVar "parseAspat"))))
 (DTypeSig false "appArgStops" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "appArgStops" ((PCon "TEof")) (EVar "True"))
 (DFunDef false "appArgStops" ((PCon "TNewline")) (EVar "True"))
@@ -8137,7 +8168,9 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "headIsNumeric" ((PCon "ELit" (PCon "LFloat" PWild))) (EVar "True"))
 (DFunDef false "headIsNumeric" (PWild) (EVar "False"))
 (DTypeSig false "parseAspat" (TyApp (TyCon "Parser") (TyCon "Expr")))
-(DFunDef false "parseAspat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "parseAspatAt")) (EVar "parsePostfix"))) (EVar "pos")))))
+(DFunDef false "parseAspat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EApp (EVar "asAtOrElse") (EVar "parseAspatAt")) (EVar "parsePostfix")) (EVar "ctx")) (EVar "pos")))))
+(DTypeSig false "asAtOrElse" (TyFun (TyApp (TyCon "Parser") (TyVar "a")) (TyFun (TyApp (TyCon "Parser") (TyVar "a")) (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyVar "a")))))))
+(DFunDef false "asAtOrElse" ((PVar "asForm") (PVar "plain") (PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "toks") (EApp (EVar "contextTokens") (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos")) (arm (PCon "TIdent" PWild) () (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (arm (PCon "TAsAt") () (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "asForm")) (EVar "plain"))) (EVar "pos"))) (arm (PVar "next") () (EApp (EApp (EApp (EApp (EApp (EVar "orElseFromMissed") (EVar "next")) (EVar "TAsAt")) (EVar "plain")) (EVar "ctx")) (EVar "pos"))))) (arm PWild () (EApp (EApp (EApp (EVar "orElseFrom") (EVar "plain")) (EVar "ctx")) (EVar "pos")))))))
 (DTypeSig false "parseAspatAt" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseAspatAt" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "located") (EVar "parseAspatAtRaw"))) (EVar "pos")))))
 (DTypeSig false "parseAspatAtRaw" (TyApp (TyCon "Parser") (TyCon "Expr")))
@@ -8568,7 +8601,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "upperAtomRest" ((PVar "c") (PCon "TLBrace")) (EApp (EVar "recordPat") (EVar "c")))
 (DFunDef false "upperAtomRest" ((PVar "c") PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EListLit))))
 (DTypeSig false "parseParamPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
-(DFunDef false "parseParamPat" () (EApp (EApp (EVar "parseOrElse") (EVar "parseParamAsPat")) (EVar "parsePatAtom")))
+(DFunDef false "parseParamPat" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EApp (EVar "asAtOrElse") (EVar "parseParamAsPat")) (EVar "parsePatAtom")) (EVar "ctx")) (EVar "pos")))))
 (DTypeSig false "parseParamAsPat" (TyApp (TyCon "Parser") (TyCon "Pat")))
 (DFunDef false "parseParamAsPat" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TAsAt"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePatAtom")) (ELam ((PVar "sub")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))) (EVar "noBinderId")) (EMethodRef "sub"))))))))))))))))
 (DTypeSig false "intPatRest" (TyFun (TyCon "Lit") (TyApp (TyCon "Parser") (TyCon "Pat"))))

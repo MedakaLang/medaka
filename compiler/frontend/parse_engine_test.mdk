@@ -3,7 +3,7 @@ import frontend.parse_engine.{
   newParseContext, newParseContextWith, runPWith, runP, getPos, expectTok,
   advance, failP, fatalAtP, orElse as parseOrElse, many, mark, rewind, depthOf,
   withDepth, recordTrailingComma, recordUnitStart, forgetLatestUnitStart,
-  contextCues, renderFail
+  contextCues, renderFail, orElseFrom, orElseFromMissed, discardedBeyond
 }
 import support.source_index.{
   offsetToLineColFast, lineStartsOf, lineStartsOfChars
@@ -16,7 +16,7 @@ import frontend.lex_token.{Token(..)}
 import frontend.parse_result.{
   makeParseMetadata, metadataTrailingCommas, metadataUnitStarts
 }
-import test.{expectEqual, expectEach}
+import test.{expectEqual, expectEach, Expectation}
 
 session : Unit -> ParseContext
 session _ =
@@ -286,3 +286,82 @@ test "lineStartsOfChars is lineStartsOf of the same text" =
         expectEqual (lineStartsOf src) (lineStartsOfChars (stringToChars src)),
       ))
       ["", "a", "\n", "a\nb", "a\r\nb\r\n", "a\rb\r", "\r\r\n\n", "é\n😀\tx\n"])
+
+-- A second alternative for each way `orElse` can end.  Each writes a comma, a
+-- unit and a deeper nesting first, so a missing rewind shows in the context.
+seconds : List (String, Parser Unit)
+seconds = [
+  ("succeeds past the start", second (p => POk () (p + 1))),
+  ("succeeds on nothing", second (p => POk () p)),
+  ("fails at the start", second (p => PErr (FailMsg "right") p)),
+  ("fails one token on", second (p => PErr (FailMsg "right") (p + 1))),
+  ("fails two tokens on", second (p => PErr (FailMsg "right") (p + 2))),
+  ("fails for good", second (p => PFatal (FailMsg "stop") (p + 1))),
+]
+
+second : (Int -> PR Unit) -> Parser Unit
+second answer = defer
+  recordTrailingComma 1
+  recordUnitStart 4 2
+  ParserE (ctx p =>
+    ctx.pcDepth := !ctx.pcDepth + 1
+    answer p)
+
+-- All a run leaves to read: its answer, the cues, the depth and the failure
+-- remembered past the first token.
+left : ParseContext ->
+  PR a ->
+  ((String, Int), (List (Int, Int), List (Int, Int, Int)), Int, Option (String, Int))
+left ctx r = (
+  status r,
+  contextCues ctx,
+  depthOf ctx,
+  map ((f, q) => (renderFail f, q)) (discardedBeyond ctx 0),
+)
+
+-- [direct] against `orElse first` for each second alternative, both at token 1.
+agreesWithOrElse : Parser Unit ->
+  (Parser Unit -> ParseContext -> Int -> PR Unit) ->
+  List (String, Expectation)
+agreesWithOrElse first direct =
+  map
+    ((label, p) =>
+      let general = session ()
+      let short = session ()
+      let viaOrElse = runPWith general (parseOrElse first p) 1
+      let viaDirect = direct p short 1
+      (label, expectEqual (left general viaOrElse) (left short viaDirect)))
+    seconds
+
+test "orElseFrom answers as orElse after an alternative that fails where it stands" =
+  expectEach
+    (agreesWithOrElse (ParserE (_ctx p => PErr (FailMsg "miss") p)) orElseFrom)
+
+test "orElseFromMissed answers as orElse after an alternative that misses its second token" =
+  expectEach
+    (agreesWithOrElse
+      (ParserE (_ctx p => PErr (FailExpect (TIdent "c") TAsAt) (p + 1)))
+      (orElseFromMissed (TIdent "c") TAsAt))
+
+test "the two shortcuts keep the outcomes orElse tells apart" =
+  let ctx = session ()
+  let missed =
+    orElseFromMissed
+      (TIdent "c")
+      TAsAt
+      (second (p => PErr (FailMsg "right") p))
+      ctx
+      1
+  let noted = session ()
+  let onNothing =
+    orElseFromMissed (TIdent "c") TAsAt (second (p => POk () p)) noted 1
+  let miss = renderFail (FailExpect (TIdent "c") TAsAt)
+  expectEqual
+    (((miss, 2), ([], []), 0, None), (("ok", 1), Some (miss, 2)))
+    (
+      left ctx missed,
+      (
+        status onNothing,
+        map ((f, q) => (renderFail f, q)) (discardedBeyond noted 0),
+      ),
+    )

@@ -176,15 +176,16 @@ import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
   binderDomainSurface,
+  identOriginFold,
   EffParamTy(..),
+  Ident(..),
   Loc(..),
+  Ns(..),
   TabKey(..),
   Ty(..),
   TyConOrigin(..),
   UsePath(..),
   sameTyConHead,
-  tabKeyEq,
-  tabKeyName,
   useMemberLocal,
   useMemberOrigin,
 }
@@ -3334,16 +3335,14 @@ openSlotPolarities mctx head = match headTyconMono head
 -- `List` and the tuples have no declaration to record a polarity row for.
 export
 builtinPolarities : TabKey -> Option (List Polarity)
-builtinPolarities key =
-  if tabKeyEq key (tyTabKey OriginBuiltin "List") then
+builtinPolarities (TkIdent (Ident NsType origin name)) =
+  if not (identOriginFold True (_ => False) origin) then
+    None
+  else if name == "List" then
     Some [PCo]
-  else do
-    let name = tabKeyName key
-    arity <- tupleTagArity name
-    if tabKeyEq key (tyTabKey OriginBuiltin name) then
-      Some (replicate arity PCo)
-    else
-      None
+  else
+    map (arity => replicate arity PCo) (tupleTagArity name)
+builtinPolarities _ = None
 
 -- The same judgment where only the argument's type is at hand (a pipe, a
 -- composition, a dispatch spine): the type's own qualifier or the top.
