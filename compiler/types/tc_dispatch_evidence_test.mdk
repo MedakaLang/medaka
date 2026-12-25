@@ -149,7 +149,8 @@ evidenceText (FromInstance ins) =
     None => " by no comparison"
   let reqs = premisesText "requires" ins.insRequires
   let supers = premisesText "super" ins.insSupers
-  "\{implText ins.insImpl}\{among}\{reqs}\{supers}"
+  let again = if ins.insShown then " as above" else ""
+  "\{implText ins.insImpl}\{among}\{again}\{reqs}\{supers}"
 evidenceText (FromGiven given path) =
   let how = if given.givenDeclared then "declared" else "inferred"
   let which = option "" (i => "#\{i} ") given.givenPosition
@@ -205,6 +206,48 @@ test "a conditional impl carries the evidence of its requires clause" = expectDi
   [
     "use: tag: Tag (Box Int) <- impl Tag (Box a) [requires Tag Int <- impl Tag Int]",
   ]
+
+-- Two interfaces that each require both: 2^40 paths, and two dictionaries a level.
+twiceDecls : String
+twiceDecls =
+  """
+  data T a = T a
+  interface A a where
+    aa : a -> Unit
+  interface B a where
+    bb : a -> Unit
+  impl A Int where
+    aa _ = ()
+  impl B Int where
+    bb _ = ()
+  impl A (T a) requires A a, B a where
+    aa _ = ()
+  impl B (T a) requires A a, B a where
+    bb _ = ()
+  """
+
+test "a dictionary named along two paths shows its premises once" = expectDispatches
+  "\{twiceDecls}\nf : T (T (T Int)) -> Unit\nf x = aa x"
+  []
+  [
+    "f: aa: A (T (T (T Int))) <- impl A (T a) [requires A (T (T Int)) <- impl A (T a) [requires A (T Int) <- impl A (T a) [requires A Int <- impl A Int; B Int <- impl B Int]; B (T Int) <- impl B (T a) [requires A Int <- impl A Int; B Int <- impl B Int]]; B (T (T Int)) <- impl B (T a) [requires A (T Int) <- impl A (T a) as above; B (T Int) <- impl B (T a) as above]]",
+  ]
+
+nested : Int -> String
+nested depth = if depth == 0 then "Int" else "T (\{nested (depth - 1)})"
+
+test "the evidence of a deep type is linear in its depth" =
+  let sites =
+    (observe [] "\{twiceDecls}\nf : \{nested 40} -> Unit\nf x = aa x").obSites
+  let count evidence = match evidence
+    FromInstance ins =>
+      fold
+        (n (Premise _ below) => n + count below)
+        1
+        (ins.insRequires ++ ins.insSupers)
+    _ => 1
+  -- A premise of each of the 79 dictionaries above `Int`, twice, and the use.
+  expectEqual [159] (map (site => count site.dsEvidence) sites)
 
 test "the more specific of two matching impls answers, with no premise" = expectDispatches
   """

@@ -56,6 +56,8 @@ shapes =
     each : Tag a => f a -> Int
   export impl Each Box where
     each (Box x) = tag x
+  export impl Tag (Pair a b) requires Tag a, Tag b where
+    tag (Pair x y) = tag x + tag y
   """
 
 -- An impl of `Tag` that no program below imports.
@@ -70,7 +72,7 @@ unimported =
 clean : String
 clean =
   """
-  import shapes.{Box(..), Each, Sub, Tag, each, sub, tag, twice}
+  import shapes.{Box(..), Each, Pair(..), Sub, Tag, each, sub, tag, twice}
   import shapes as S
   -- a comment about tag
   direct = tag 1
@@ -104,6 +106,7 @@ clean =
   loop stop x =
     if stop then tag x
     else loop True x
+  paired = tag (Pair (Box 1) (Box 1))
   """
 
 rejected : String
@@ -211,7 +214,9 @@ answer d = match text "status" d
       some => " [\{join "; " (map evidence some)}]"
     let body =
       if text "body" d == "interface_default" then " (default body)" else ""
-    "\{option "?" implBrief (get "impl" d)}\{among}\{premises}\{body}"
+    let above =
+      if get "shownAbove" d == Some (JBool True) then " (above)" else ""
+    "\{option "?" implBrief (get "impl" d)}\{among}\{premises}\{body}\{above}"
   "given" => option "?" givenBrief (get "given" d)
   "builtin" => "built-in \{text "type" d}"
   "not_decided" => "undecided [\{join "; " (map unmet (items "unmet" d))}]"
@@ -298,6 +303,13 @@ cleanRows = [
     ["method twice: Tag Int <- impl Tag Int in shapes (default body)"],
   ),
   ("aliased =", "tag", ["method S.tag: Tag Int <- impl Tag Int in shapes"]),
+  (
+    "paired =",
+    "tag",
+    [
+      "method tag: Tag (Pair (Box Int) (Box Int)) <- impl Tag (Pair a b) in shapes [Tag (Box Int) <- impl Tag (Box a) in shapes [Tag Int <- impl Tag Int in shapes]; Tag (Box Int) <- impl Tag (Box a) in shapes (above)]",
+    ],
+  ),
   ("quoted =", "\"tag\"", ["no_dispatch"]),
   ("quoted =", "quoted", ["no_dispatch"]),
 ]

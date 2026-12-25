@@ -1810,43 +1810,49 @@ superRoutesAt : SiteCtx ->
   ReqWalk ->
   List Route
 superRoutesAt sx iface encl useScope goals walk =
-  map
-    (superRouteAt sx encl useScope walk)
-    (directSuperGoals sx.sxModule.mcGraph iface goals)
+  let supers = directSuperGoals sx.sxModule.mcGraph iface goals
+  let several = match supers
+    _ :: _ :: _ => True
+    _ => False
+  map (superRouteAt sx encl useScope walk several) supers
 
 superRouteAt : SiteCtx ->
   String ->
   ScopeId ->
   ReqWalk ->
+  Bool ->
   (IfaceRef, Option (List Mono)) ->
   Route
-superRouteAt sx encl useScope walk (superIface, superArgs) = match superArgs
-  Some (g0 :: gs) =>
-    noteInnerRoute sx (superDictionary sx encl useScope walk superIface g0 gs)
-  _ => noteInnerRoute sx RNone
+superRouteAt sx encl useScope walk several (superIface, superArgs) =
+  match superArgs
+    Some (g0 :: gs) =>
+      let build walkSx =
+        routeOfD walkSx superIface encl useScope CommitSuper g0 gs walk
+      noteInnerRoute sx (if several then
+        superDictionary sx encl useScope walk superIface (g0 :: gs) build
+      else
+        build sx)
+    _ => noteInnerRoute sx RNone
 
--- The dictionary of a super goal.  A super with supers of its own can be reached along
--- many paths of the super graph, so the walk builds its dictionary once.
+-- The dictionary [build] makes of a super goal, made once in a walk.  A super can be
+-- reached along many paths of the super graph, and paths part only at an interface
+-- with several supers: an only super is not recorded, since the first such interface
+-- below it is.
 superDictionary : SiteCtx ->
   String ->
   ScopeId ->
   ReqWalk ->
   IfaceRef ->
-  Mono ->
   List Mono ->
+  (SiteCtx -> Route) ->
   Route
-superDictionary sx encl useScope walk iface g0 gs =
-  let build walkSx = routeOfD walkSx iface encl useScope CommitSuper g0 gs walk
-  let goals = g0 :: gs
+superDictionary sx encl useScope walk iface goals build =
   let key = superGoalKey walk iface goals
   let memo = reqWalkMemo walk
-  if isEmpty (directSuperGoals sx.sxModule.mcGraph iface []) then
-    build sx
-  else
-    let follow walkSx = [build walkSx]
-    optionOr
-      RNone
-      (head (routesMemoized sx encl useScope iface goals None key memo follow))
+  let follow walkSx = [build walkSx]
+  optionOr
+    RNone
+    (head (routesMemoized sx encl useScope iface goals None key memo follow))
 
 -- The memo bucket of a super goal, which [walk] has not entered.
 superGoalKey : ReqWalk -> IfaceRef -> List Mono -> String

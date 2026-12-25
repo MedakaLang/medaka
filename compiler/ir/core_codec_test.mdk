@@ -239,7 +239,7 @@ test "every route form, nested" =
       n == -1
     _ => False)
 
-routeId : Route -> Option Int
+routeId : Route -> Option String
 routeId (RKey (RouteId n) _ _ _) = Some n
 routeId _ = None
 

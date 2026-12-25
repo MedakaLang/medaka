@@ -22,9 +22,9 @@ import frontend.route.{
 }
 import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
 
-idOf : Route -> Int
+idOf : Route -> String
 idOf (RKey (RouteId n) _ _ _) = n
-idOf _ = -1
+idOf _ = "none"
 
 -- The evidence of `T (T (… a))`, [depth] deep over [leaf], where the instances of two
 -- interfaces each require both: 2^depth paths, two nodes a level.
@@ -43,9 +43,15 @@ test "equal evidence is one node" =
   let again = instanceRoute "Eq|Box" [instanceRoute "Eq|Int" [] []] []
   expectAll [
     expectEqual (idOf box) (idOf again),
-    expectEqual 0 (idOf base),
-    expectNotEqual 0 (idOf box),
+    expectEqual "" (idOf base),
+    expectNotEqual "" (idOf box),
   ]
+
+-- Pinned, so that an id cannot come to depend on what the process built before.
+test "the id of a node is a digest of its content" =
+  expectEqual
+    "mxlNA{~WVV`FKFnV~SbtHbB@S^qdsRAM"
+    (idOf (instanceRoute "Eq|Box" [instanceRoute "Eq|Int" [] []] []))
 
 test "evidence that differs in one part is another node" =
   let int = instanceRoute "Eq|Int" [] []
@@ -111,7 +117,7 @@ test "a rewrite reaches the leaves and keeps the sharing" =
       None
       (map idOf (rewriteRoute (const None) (ladder (RDict "d") 60))),
     expectEqual
-      (Some 0)
+      (Some "")
       (map idOf (rewriteRoute (const None) (instanceRoute "leaf" [] []))),
   ]
 
