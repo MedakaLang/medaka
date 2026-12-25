@@ -44,7 +44,12 @@ says why the record was not enough (`units: the whole program is emitted: ...`),
 how many units have another key than at the last emission, and which modules
 have another source or another interface digest; each emission also leaves
 those lines, its seconds and its tree in `$MEDAKA_SCRATCH/medaka-build-notes`,
-which is where to look for what real builds lower and why. A tree with
+which is where to look for what real builds lower and why. Every build
+ends with a line of its own there, behind the word `build:`: how many
+stages it took and why, whether the cache gave it its binary, and the seconds
+of each part. A new worktree's binary comes from the build cache with the
+record of the emission that made it (`.medaka/base-record`), so its first
+build after an edit emits from a record too. A tree with
 no builder takes one from the build cache when a build of `main`'s sources
 stored it. How fast a one-stage build is depends on its builder, so a change
 that makes the compiler build faster raises `BUILDER_GENERATION` in

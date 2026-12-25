@@ -1,0 +1,18 @@
+   0.0 make: Entering directory '<scratch>/emuV'
+   0.1 sh test/build_native_medaka.sh
+   0.1 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   2.0 stage A: not taken — <scratch>/emuV/.medaka/builder/medaka_emitter compiles this tree (one stag
+   2.0 stage B: builder -> medaka_cli.ll ...
+  18.4 stage B: package: linking the last build's; the new binary emits this tree's below.
+  18.4 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/emuV/medaka ...
+  20.4   codegen: 468 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  20.4 stage B: link done (thinlto-mod-auto-hot, 468 partitions, 2s).
+  29.4 stage B: package: hit (20899667 bytes of IR; emit 9s, hit 0s).
+  29.4 stage B: package: the same object as the one linked.
+  29.6 stage B: built <scratch>/emuV/medaka (thinlto-mod-auto-hot, 27s for emit + link).
+  29.6 stage B: <scratch>/emuV/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/s
+  32.1 stdlib interface files: written by <scratch>/emuV/medaka.
+  32.5 
+  32.5 BUILT <scratch>/emuV/medaka
+  32.5 make: Leaving directory '<scratch>/emuV'
+  32.5 exit 0
