@@ -1,5 +1,5 @@
 # META
-source_lines=3369
+source_lines=3371
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1276,6 +1276,7 @@ effParamSurface _ EPTop = ""
 effParamSurface esc (EPLit s) = " " ++ esc s
 effParamSurface _ (EPName n) = " " ++ n
 effParamSurface esc (EPSet xs) = " " ++ effSetSurface esc xs
+effParamSurface _ (EPProduct []) = ""
 effParamSurface esc (EPProduct axes) =
   " " ++ join " " (map (a => "\{fst a}=\{effAxisSurface esc (snd a)}") axes)
 effParamSurface esc (EPIn l _ s) = " \{l} \{esc s}"
@@ -1284,6 +1285,7 @@ effAxisSurface : (String -> String) -> EffParamTy -> String
 effAxisSurface esc (EPLit s) = esc s
 effAxisSurface esc (EPSet xs) = effSetSurface esc xs
 effAxisSurface _ (EPName n) = n
+effAxisSurface _ EPTop = "*"
 effAxisSurface _ _ = ""
 
 effSetSurface : (String -> String) -> List String -> String
@@ -3684,12 +3686,14 @@ unopMethod _ = None
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EBinOp "++" (ELit (LString " ")) (EApp (EVar "esc") (EVar "s"))))
 (DFunDef false "effParamSurface" (PWild (PCon "EPName" (PVar "n"))) (EBinOp "++" (ELit (LString " ")) (EVar "n")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs"))))
+(DFunDef false "effParamSurface" (PWild (PCon "EPProduct" (PList))) (ELit (LString "")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "effAxisSurface") (EVar "esc")) (EApp (EVar "snd") (EVar "a"))))) (ELit (LString ""))))) (EVar "axes")))))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "esc") (EVar "s")))) (ELit (LString ""))))
 (DTypeSig false "effAxisSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EApp (EVar "esc") (EVar "s")))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs")))
 (DFunDef false "effAxisSurface" (PWild (PCon "EPName" (PVar "n"))) (EVar "n"))
+(DFunDef false "effAxisSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
 (DFunDef false "effAxisSurface" (PWild PWild) (ELit (LString "")))
 (DTypeSig false "effSetSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "effSetSurface" ((PVar "esc") (PVar "xs")) (EBinOp "++" (EBinOp "++" (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "esc")) (EVar "xs")))) (ELit (LString "}"))))
@@ -4445,12 +4449,14 @@ unopMethod _ = None
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EBinOp "++" (ELit (LString " ")) (EApp (EVar "esc") (EVar "s"))))
 (DFunDef false "effParamSurface" (PWild (PCon "EPName" (PVar "n"))) (EBinOp "++" (ELit (LString " ")) (EVar "n")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs"))))
+(DFunDef false "effParamSurface" (PWild (PCon "EPProduct" (PList))) (ELit (LString "")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "effAxisSurface") (EVar "esc")) (EApp (EVar "snd") (EVar "a"))))) (ELit (LString ""))))) (EVar "axes")))))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "esc") (EVar "s")))) (ELit (LString ""))))
 (DTypeSig false "effAxisSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EApp (EVar "esc") (EVar "s")))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs")))
 (DFunDef false "effAxisSurface" (PWild (PCon "EPName" (PVar "n"))) (EVar "n"))
+(DFunDef false "effAxisSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
 (DFunDef false "effAxisSurface" (PWild PWild) (ELit (LString "")))
 (DTypeSig false "effSetSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "effSetSurface" ((PVar "esc") (PVar "xs")) (EBinOp "++" (EBinOp "++" (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "esc")) (EVar "xs")))) (ELit (LString "}"))))
