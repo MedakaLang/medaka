@@ -1830,6 +1830,47 @@ test "unit emit: a tree with no record plans from the pair another tree's emissi
           labelFail "from its own record" (expectEqual FromPart (cameBy ownErr)),
         ])
 
+-- An emission that finds nothing changed leaves the pair as well: the binary
+-- its build links may be the first of its name.  And a pair is two files
+-- copied one at a time, so an entry IR that is not the text the record names
+-- is no pair: the emission that is handed it emits the whole program.
+test "unit emit: an unchanged emission leaves the pair, and a pair with another entry IR is refused" = withScratchDir
+  (work =>
+    let store = "\{work}/store"
+    let edited = threeModules (replaceAll "+ 40" "+ 41" shapesSrc)
+    let spoil =
+      "for f in \{store}.again/base-*.ll; do echo '; spoiled' >> \"$f\"; done"
+    match (do
+      _ <- writeTree "\{work}/one" (threeModules shapesSrc)
+      _ <- emitOver "\{work}/one" store "one" []
+      again <- emitOver "\{work}/one" store "again" []
+      _ <- writeTree "\{work}/two" edited
+      handed <- emitOver "\{work}/two" store "two" [
+        "MEDAKA_UNIT_BASE=\{store}.again",
+      ]
+      _ <- Ok (boundedInTree 60 "sh" ["-c", spoil])
+      _ <- writeTree "\{work}/three" edited
+      spoiled <- emitOver "\{work}/three" store "three" [
+        "MEDAKA_UNIT_BASE=\{store}.again",
+      ]
+      Ok (again, handed, spoiled))
+      Err e => fail e
+      Ok (Emitted _ _ againErr _, Emitted code out err listed, Emitted spoiledCode spoiledOut spoiledErr spoiledListed) => expectAll
+        [
+          labelFail
+            "the exit statuses"
+            (expectEqual (0, 0) (code, spoiledCode)),
+          labelFail
+            "nothing changed"
+            (expectEqual FromRecord (cameBy againErr)),
+          labelFail "from the pair" (expectEqual FromPart (cameBy err)),
+          labelFail
+            "from the spoiled pair"
+            (expectEqual FromWhole (cameBy spoiledErr)),
+          labelFail "the entry's IR" (expectEqual spoiledOut out),
+          labelFail "the manifest" (expectEqual spoiledListed listed),
+        ])
+
 -- An extern is called by its declared type, and no unit's interface names one.
 rootSrc : String
 rootSrc = """

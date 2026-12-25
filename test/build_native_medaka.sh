@@ -40,6 +40,7 @@
 #           same partitioned link, with no package, provenance object or cache.
 # Exit:   0 on success; 2 if clang/libgc absent (opt-in skip); 1 on any failure.
 set -u
+BUILD_T0="$(date +%s)"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # pcg_partition() lives in test/lib/pcg_partition.sh so
@@ -747,6 +748,11 @@ fi
 # Set MEDAKA_BUILD_CACHE_DIR= (empty) to disable reads and writes entirely.
 MEDAKA_SCRATCH="${MEDAKA_SCRATCH:-/var/tmp/medaka-scratch}"
 CACHE_DIR="${MEDAKA_BUILD_CACHE_DIR-$MEDAKA_SCRATCH/medaka-build-cache}"
+# build_said TEXT: add TEXT to the line this build leaves in the box's notes when it
+# ends (build_line): how many stages it took and why, what the cache gave it, and how
+# long each part ran. BUILD_T0 is the script's first second.
+BUILD_SAID=""
+build_said() { BUILD_SAID="$BUILD_SAID$1; "; }
 if [ "$HASH_KIND" = cksum ] && [ -n "$CACHE_DIR" ]; then
   echo "build cache: disabled (no sha256sum or shasum; the cksum floor is too weak to key cached binaries)."
   CACHE_DIR=
@@ -1138,9 +1144,14 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
    && [ -s "$PKG_KEEP_DIR/package.o" ] && [ -x "$BUILDER" ]; then
   if [ "$BUILDER_OLD" = "1" ]; then
     echo "builder: the kept builder is of generation $BUILDER_KEPT_GENERATION and this tree's builds want $BUILDER_GENERATION, so this build takes two stages and leaves a new one."
+    build_said "two stages: the kept builder is of generation $BUILDER_KEPT_GENERATION"
   else
     ONE_STAGE=1
   fi
+elif [ "$MEDAKA_TWO_STAGE" = "1" ] || [ "$FORCE_EMITTER_REBUILD" = "1" ]; then build_said "two stages: asked for"
+elif [ ! -x "$BUILDER" ]; then build_said "two stages: no builder"
+elif [ ! -s "$PKG_KEEP_DIR/package.o" ]; then build_said "two stages: no kept package"
+else build_said "two stages: no one-stage link for this build"
 fi
 [ "$ONE_STAGE" = "1" ] || cold_start
 
@@ -2117,15 +2128,26 @@ module_store_evict() {
 # times, and 57.1 and 52.3 CPU-s against 64.3 and 61.2 (2026-12-22, two
 # alternating pairs), and printed the same IR.
 # build_note ERR SECONDS: one line for this emission in the box's notes of them
-# ($MEDAKA_SCRATCH/medaka-build-notes): when, how long the builder took, the tree, and
-# what the builder said of its stores and units, which is the path the emission took
+# ($MEDAKA_SCRATCH/medaka-build-notes): when, how long the emitter took, the tree, and
+# what the emitter said of its stores and units, which is the path the emission took
 # and what its lowering was owed to. A census of real builds reads it. No build does,
 # and a line that cannot be written is not missed. Past 4 MB the notes are cut to
 # their last half.
 build_note() {
+  build_said "emit ${2}s"
+  note_line "$2" "$(grep '^module store: \|^units: ' "$1" | tr '\n\t' '| ')"
+}
+
+# build_line: the line of the build that ends here, after those of its emissions:
+# its whole time and what build_said gathered, behind the word `build:`.
+build_line() {
+  note_line "$(( $(date +%s) - BUILD_T0 ))" "build: ${BUILD_SAID}generation $BUILDER_GENERATION"
+}
+
+# note_line SECONDS TEXT: one line of the notes.
+note_line() {
   _bn="$MEDAKA_SCRATCH/medaka-build-notes"
-  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$ROOT" \
-    "$(grep '^module store: \|^units: ' "$1" | tr '\n\t' '| ')" >> "$_bn" 2>/dev/null || return 0
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$1" "$ROOT" "$2" >> "$_bn" 2>/dev/null || return 0
   if [ "$(wc -c < "$_bn" 2>/dev/null || echo 0)" -gt 4194304 ]; then
     tail -c 2097152 "$_bn" > "$_bn.$$" 2>/dev/null && mv "$_bn.$$" "$_bn" 2>/dev/null
   fi
@@ -2217,9 +2239,14 @@ emit_graph() {
     _eg_units=1
     unit_dirs
   fi
+  _eg_t0="$(date +%s)"
   if MEDAKA_EMIT_UNITS="$_eg_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER="$FP_FULL" \
      MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$BASE_RECORD_DIR" MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" \
      "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
+    if [ "$_eg_units" = 1 ]; then
+      build_note "$err_file" "$(( $(date +%s) - _eg_t0 ))"
+      grep '^units: ' "$err_file" >&2
+    fi
     abi_matches "$out_ll" && return 0
     echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
   fi
@@ -2336,6 +2363,7 @@ if [ "$FROM_SEED" = "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITT
 fi
 if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild."
+  build_said "stage A: the emitter is current"
 else
   if [ "$FORCE_EMITTER_REBUILD" = "1" ]; then
     echo "stage A: FORCE_EMITTER_REBUILD=1 — rebuilding emitter from current source ..."
@@ -2453,6 +2481,7 @@ else
   fi
   promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
+  build_said "stage A: rebuilt in $(( $(date +%s) - STAGE_A_T0 ))s"
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
 fi
 EMITTER_CURRENT=1
@@ -2529,6 +2558,7 @@ elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && { cache_get "$CLI_KEY" "$OUT" "$CLI_
   # exactly the crossed-arm result [T-EMITTER-BENCH]'s two-rebuild protocol exists to
   # rule out, and the flag's only purpose is to make both stages real.
   echo "stage B: medaka restored from build cache ($CLI_KEY) — skipping the emit and the link."
+  build_said "the binary came from the cache"
   # The record of the emission that made it, for this tree's first emission.
   record_restore "$CLI_KEY" || record_restore "$CLI_KEY_ONE" || true
 else
@@ -2551,6 +2581,7 @@ else
            [ "$(cat "$PKG_KEEP_DIR/key" 2>/dev/null)" = "$PKG_KEY" ] && PKG_KEPT=1
          else
            echo "stage B: the kept stdlib package is gone, so this build takes two stages."
+           build_said "two stages: the kept package is gone"
            ONE_STAGE=0
          fi ;;
       3) # Sources that are a main commit's passed the required checks, so what the
@@ -2558,6 +2589,7 @@ else
          if builder_sources_on_main "$ROOT"; then
            echo "stage B: the builder refuses sources that are a main commit's, so it is too old for them and this build takes two stages. It said:"
            sed -n '1,12p' "$WORK/emit.err"
+           build_said "two stages: the builder refuses a main commit's sources"
            ONE_STAGE=0
          else
            echo "FAIL: this tree does not compile. The builder, a medaka built from earlier source, says:"
@@ -2567,6 +2599,7 @@ else
          fi ;;
       *) echo "stage B: the builder could not compile this tree, so this build takes two stages. It said:"
          sed -n '1,12p' "$WORK/emit.err"
+         build_said "two stages: the builder could not compile this tree"
          ONE_STAGE=0 ;;
     esac
     if [ "$ONE_STAGE" != "1" ]; then
@@ -2755,6 +2788,9 @@ else
     mv "$OUT_NEW" "$OUT" || exit 1
   fi
   echo "stage B: built $OUT ($PCG_MODE_USED, $(( $(date +%s) - STAGE_B_T0 ))s for emit + link)."
+  if [ "$ONE_STAGE" = "1" ]; then build_said "one stage"; fi
+  build_said "stage B: $(( $(date +%s) - STAGE_B_T0 ))s for emit + link"
+  BUILD_LINKED_T="$(date +%s)"
   if [ -n "$CLI_KEY" ]; then
     # A one-stage binary is shared under the code generator that printed it, which
     # the key names as this tree's: one a builder with other passes printed stays
@@ -2882,6 +2918,8 @@ pcg_evict_objects
 [ "$ONE_STAGE" = "1" ] && module_store_evict
 [ "$UNITS" = "1" ] && unit_store_evict
 
+[ -z "${BUILD_LINKED_T:-}" ] || build_said "$(( $(date +%s) - BUILD_LINKED_T ))s after the link"
+build_line
 echo
 echo "BUILT $OUT"
 if [ "$(cd "$(dirname "$OUT")" && pwd)" != "$ROOT" ]; then

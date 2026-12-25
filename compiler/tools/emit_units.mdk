@@ -2939,6 +2939,9 @@ emitRecorded dir plan = match writePartManifest dir plan omEmpty
   Err why => refuse "units: no manifest written: \{why}"
   Ok _ =>
     ePutStrLn "units: no module changed since the last emission"
+    -- The binary this build links may be the first of its name in the build
+    -- cache (a new commit, a new day), and takes the pair with it.
+    writeBase dir plan.ppStore plan.ppKeyConfig plan.ppRecord plan.ppEntryText
     putStr plan.ppEntryText
 
 -- The manifest of [plan] with the units of [keys] under their new keys.
