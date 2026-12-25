@@ -1,0 +1,25 @@
+   0.1 make: Entering directory '<scratch>/basetree'
+   0.1 sh test/build_native_medaka.sh
+   0.1 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.3   build cache: no entry for emitter-65f04b514963b08ceeec65bac0038047d47395a044bf36631b1e6e2eec0d3123--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   1.4 stage A: not taken — <scratch>/basetree/.medaka/builder/medaka_emitter compiles this tree (one 
+   1.4   build cache: no entry for medaka-4899b0dd6483f8879cf9c93b02ebcb908dc221f78fcf6879f24701252b936faf-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   1.4   build cache: no entry for medaka-4899b0dd6483f8879cf9c93b02ebcb908dc221f78fcf6879f24701252b936faf-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   1.4 stage B: builder -> medaka_cli.ll ...
+  40.5 units: the whole program is emitted: frontend.exhaust changed in more than function bodies, signatures and constructors
+  40.5 units: 198 of 470 have another key than at the last emission; another source: frontend.exhaust; another interface digest: frontend.exhaust
+  41.0 stage B: package: linking the last build's; the new binary emits this tree's below.
+  41.0 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/basetree/medaka ...
+  42.7   codegen: 470 units and the entry; 198 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.
+  42.7 stage B: link done (thinlto-mod-auto-hot, 470 partitions, 2s).
+  47.7 stage B: package: hit (20901834 bytes of IR; emit 5s, hit 0s).
+  47.7 stage B: package: the same object as the one linked.
+  47.7 stage B: built <scratch>/basetree/medaka (thinlto-mod-auto-hot, 46s for emit + link).
+  47.8   build cache: stored medaka-4899b0dd6483f8879cf9c93b02ebcb908dc221f78fcf6879f24701252b936faf-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de66122
+  47.9   build cache: evicted medaka-4d0a50b408f6090c34e4d249b80c252b41441452c54684702a996b782ae3f876-a20a83585db86346951c477af98b531df4b400d0171ac16df602f2f
+  47.9 stage B: <scratch>/basetree/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/0081165838
+  47.9 stdlib interface files: written by <scratch>/basetree/medaka.
+  48.4 
+  48.4 BUILT <scratch>/basetree/medaka
+  48.4 make: Leaving directory '<scratch>/basetree'
+  48.4 exit 0

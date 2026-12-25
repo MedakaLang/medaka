@@ -1,0 +1,24 @@
+   0.1 make: Entering directory '<scratch>/probetree'
+   0.1 sh test/build_native_medaka.sh
+   0.1 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.4   build cache: no entry for emitter-35856e07eda2f48353663cee206c2011b8d63624e51463d3c943a4c3082513aa--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   1.5 stage A: not taken — <scratch>/probetree/.medaka/builder/medaka_emitter compiles this tree (one
+   1.5   build cache: no entry for medaka-242175914db4d9c1edfe37a05641e2bfb17f7694f396c8df0bd626e7ff4ad076-a20a83585db86346951c477af98b531df4b400d0171ac16df6
+   1.5   build cache: no entry for medaka-242175914db4d9c1edfe37a05641e2bfb17f7694f396c8df0bd626e7ff4ad076-a20a83585db86346951c477af98b531df4b400d0171ac16df6
+   1.5 stage B: builder -> medaka_cli.ll ...
+   3.9 units: frontend.exhaust changed since the last emission, and no other unit is lowered again
+   4.4 stage B: package: linking the last build's; the new binary emits this tree's below.
+   4.4 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/probetree/medaka ..
+   5.9   codegen: 471 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.
+   6.0 stage B: link done (thinlto-mod-auto-hot, 471 partitions, 1s).
+  11.4 stage B: package: hit (20901834 bytes of IR; emit 6s, hit 0s).
+  11.4 stage B: package: the same object as the one linked.
+  11.4 stage B: built <scratch>/probetree/medaka (thinlto-mod-auto-hot, 10s for emit + link).
+  11.5   build cache: stored medaka-242175914db4d9c1edfe37a05641e2bfb17f7694f396c8df0bd626e7ff4ad076-a20a83585db86346951c477af98b531df4b400d0171ac16df602f2f3
+  11.6   build cache: evicted medaka-5905c8945fb2c3e0e33dfdae862a1a1b3bf5522386b2e6c783392f4e5d624e21-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de6612
+  11.6 stage B: <scratch>/probetree/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583
+  11.6 stdlib interface files: written by <scratch>/probetree/medaka.
+  12.0 
+  12.0 BUILT <scratch>/probetree/medaka
+  12.0 make: Leaving directory '<scratch>/probetree'
+  12.0 exit 0

@@ -1,0 +1,73 @@
+-- EFFECTS-SEMANTICS §6.9: a member of an unsigned recursive group that calls
+-- its partner owes the partner's goals.  One on a variable its own type does
+-- not mention is the member's to answer, from the one instance that reaches
+-- it, and that instance is held to the goal as one a call selects is.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+data K = K (Unit -> <> Int)
+
+runK : K -> Int
+runK (K f) = f ()
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+via : Conv k a b => List k -> a -> b
+via ks x = conv ks x
+
+impl Conv k a a where
+  conv _ x = x
+
+-- The head repeats a variable; the goal has it at two rows.
+ev n ks = if n == 0 then app (via ks loud) else od (n - 1)
+od n = ev n []
+
+interface Need a b where
+  need : a -> b
+
+interface Mk a where
+  mk : List a -> K
+
+impl Need (List a) (Unit -> <Stdout> Int) where
+  need _ = loud
+
+impl Mk a requires Need (List a) (Unit -> <> Int) where
+  mk xs = K (need xs)
+
+-- The instance the member reaches requires a goal another row answers.
+e1 n xs = if n == 0 then runK (mk xs) else e2 (n - 1)
+e2 n = if n == 0 then 0 else e3 (n - 1)
+e3 n = e1 n []
+
+interface Str a b where
+  str : a -> b
+
+impl Str (List a) (List String) where
+  str _ = ["b/secret"]
+
+data P = P (List (String @FileRead "a/*"))
+
+interface Mp a where
+  mp : List a -> P
+
+impl Mp a requires Str (List a) (List (String @FileRead "a/*")) where
+  mp xs = P (str xs)
+
+-- The same with an authority: the head writes none.
+ep n xs = if n == 0 then mp xs else op (n - 1)
+op n = ep n []
+
+shown : P -> List String
+shown (P ss) = map (s => "\{s}") ss
+
+main : <Stdout> Unit
+main =
+  println (od 3)
+  println (e2 3)
+  println (shown (op 2))

@@ -452,6 +452,11 @@ unsigned n = Kept n
 typedWith : String -> String -> ObservedParts
 typedWith from to = partsOf (replaceAll from to typedSource)
 
+-- The parts of [text] as the loader parsed it: a `deriving` clause is still a
+-- clause of its type.
+writtenParts : String -> ObservedParts
+writtenParts text = observedParts omEmpty omEmpty "m" (parse text)
+
 test "the constructors of a type stand alone when no body another module reads writes one" = expectAll
   [
     labelFail
@@ -505,10 +510,71 @@ test "the constructors of a type stand alone when no body another module reads w
         (partsOf typedSource).opRest
         (typedWith "deriving (Eq, Debug)" "deriving (Eq)").opRest),
     labelFail
-      "the visibility of the type is in the rest"
-      (expectNotEqual
+      "each such type by its name, whether another module can write it, and whether its head stands with it"
+      (expectEqual
+        [("Shape", True, True), ("Hidden", False, True)]
+        (map
+          ((part : TypedPart) =>
+            (part.tpType, part.tpExported, part.tpHeadless))
+          (partsOf typedSource).opTyped)),
+    labelFail
+      "the visibility of a type whose constructors stand alone leaves the rest"
+      (expectEqual
         (partsOf typedSource).opRest
         (typedWith "public export data Shape" "export data Shape").opRest),
+    labelFail
+      "and the type's own text follows it"
+      (expectNotEqual
+        (partsOf typedSource).opTyped
+        (typedWith "public export data Shape" "export data Shape").opTyped),
+    labelFail
+      "a type added that the module keeps to itself leaves the rest"
+      (expectEqual
+        (partsOf typedSource).opRest
+        (typedWith
+          "export interface Named"
+          "data Fresh = Fresh Int | Stale\n\nexport interface Named").opRest),
+    labelFail
+      "and so does one it exports"
+      (expectEqual
+        (partsOf typedSource).opRest
+        (typedWith
+          "export interface Named"
+          "public export data Fresh = Fresh Int | Stale\n\nexport interface Named").opRest),
+    labelFail
+      "a type added with a parameter does not"
+      (expectNotEqual
+        (partsOf typedSource).opRest
+        (typedWith
+          "export interface Named"
+          "data Fresh a = Fresh a\n\nexport interface Named").opRest),
+    labelFail
+      "as written, a type that derives an impl keeps its head in the rest"
+      (expectNotEqual
+        (writtenParts typedSource).opRest
+        (writtenParts
+          (replaceAll
+            "public export data Shape"
+            "export data Shape"
+            typedSource)).opRest),
+    labelFail
+      "and a type added that derives none leaves it"
+      (expectEqual
+        (writtenParts typedSource).opRest
+        (writtenParts
+          (replaceAll
+            "export interface Named"
+            "data Fresh = Fresh Int | Stale\n\nexport interface Named"
+            typedSource)).opRest),
+    labelFail
+      "where one added that derives an impl does not"
+      (expectNotEqual
+        (writtenParts typedSource).opRest
+        (writtenParts
+          (replaceAll
+            "export interface Named"
+            "data Fresh = Fresh Int | Stale deriving (Eq)\n\nexport interface Named"
+            typedSource)).opRest),
     labelFail
       "a parameter of the type is in the rest"
       (expectNotEqual

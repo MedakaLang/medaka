@@ -9,10 +9,11 @@ import frontend.parse_engine.{
   runPWith, runP, contextTokens, contextOffsets, contextLineStarts,
   contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, peek4P,
   advance, emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP,
-  failProblem, orElse as parseOrElse, many, sepBy1, mark, rewind, locOfSpan,
-  spanLoc, depthOf, withDepth, recordTrailingComma, recordUnitStart,
-  forgetLatestUnitStart, contextCues, unexpectedTokenMsg, forgetDiscarded,
-  discardedBeyond, reportedFailure, reportedFatal, noteDiscarded, renderFail
+  failProblem, orElse as parseOrElse, orElseFrom, orElseFromMissed, many,
+  sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
+  recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
+  unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
+  reportedFatal, noteDiscarded, renderFail
 }
 import frontend.parse_result.{
   ParsedSource, makeParsedSource, makeParseMetadata, parsedDecls,
@@ -890,10 +891,18 @@ appArgR head ctx pos =
     && depthOf ctx < maxNestDepth then
     PErr (FailMsg "expected an application argument") pos
   else
-    runPWith
-      ctx
-      (parseOrElse (negLitArg head) (parseOrElse derefArg parseAspat))
-      pos
+    appArgFor head (peekTok (contextTokens ctx) pos) ctx pos
+
+-- `negLitArg` reads on only at a tight minus and `derefArg` only at `!`: at any
+-- other token both fail where they stand, and the chain's answer is `parseAspat`'s.
+appArgFor : Expr -> Token -> ParseContext -> Int -> PR Expr
+appArgFor head TMinusTight ctx pos = runPWith ctx (appArgChain head) pos
+appArgFor head TBang ctx pos = runPWith ctx (appArgChain head) pos
+appArgFor _ _ ctx pos = orElseFrom parseAspat ctx pos
+
+appArgChain : Expr -> Parser Expr
+appArgChain head =
+  parseOrElse (negLitArg head) (parseOrElse derefArg parseAspat)
 
 -- Tokens that no argument alternative accepts without a fatal outcome.
 appArgStops : Token -> Bool
@@ -984,12 +993,19 @@ headIsNumeric _ = False
 -- (a binding-LHS as-pattern, e.g. a lambda param `xs@rest =>`); else a postfix.
 -- AS_AT is only emitted by the lexer when `@` directly follows an identifier.
 parseAspat : Parser Expr
-parseAspat = ParserE (ctx pos =>
-  runPWith
-    ctx
-    (defer
-      parseOrElse parseAspatAt parsePostfix)
-    pos)
+parseAspat = ParserE (ctx pos => asAtOrElse parseAspatAt parsePostfix ctx pos)
+
+-- `parseOrElse asForm plain` for an [asForm] that opens with `identNameP` and
+-- `expectTok TAsAt` and changes nothing before them.  Unless an identifier and
+-- `@` are next it fails at one of the two, and [plain] is run without it.
+asAtOrElse : Parser a -> Parser a -> ParseContext -> Int -> PR a
+asAtOrElse asForm plain ctx pos =
+  let toks = contextTokens ctx
+  match peekTok toks pos
+    TIdent _ => match peekTok toks (pos + 1)
+      TAsAt => runPWith ctx (parseOrElse asForm plain) pos
+      next => orElseFromMissed next TAsAt plain ctx pos
+    _ => orElseFrom plain ctx pos
 
 parseAspatAt : Parser Expr
 parseAspatAt = ParserE (ctx pos =>
@@ -2415,7 +2431,8 @@ upperAtomRest c _ = deferPure (PCon c OriginUnresolved [])
 -- (`x@atom`).  `parseOrElse` backtracks, so a plain-ident / non-`@` param falls
 -- through to parsePatAtom.
 parseParamPat : Parser Pat
-parseParamPat = parseOrElse parseParamAsPat parsePatAtom
+parseParamPat =
+  ParserE (ctx pos => asAtOrElse parseParamAsPat parsePatAtom ctx pos)
 
 parseParamAsPat : Parser Pat
 parseParamAsPat = defer

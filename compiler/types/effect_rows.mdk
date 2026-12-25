@@ -412,9 +412,29 @@ isJoinCell cell = match !cell
   EJoin _ _ _ => True
   _ => False
 
+-- A row that ends closed or at one unsolved variable is its own flattening;
+-- `rowFlatGo` is for a tail that leads on, through a link or a join.  Each
+-- clause counts the one row it visits, as `rowFlatGo` counts each of its own.
 export
 rowFlat : EffRow -> (List Atom, List (Ref Effvar))
-rowFlat row = rowFlatGo [row] (Seen Map.empty Map.empty) [] []
+rowFlat (EffRow [] None) =
+  opBump ()
+  flatOfPure
+rowFlat (EffRow labels None) =
+  opBump ()
+  (labels, [])
+rowFlat (row@(EffRow labels (Some cell))) = match !cell
+  EUnbound _ _ =>
+    opBump ()
+    (labels, [cell])
+  ESummary _ _ _ =>
+    opBump ()
+    (labels, [cell])
+  _ => rowFlatGo [row] (Seen Map.empty Map.empty) [] []
+
+-- The flattening of the pure row, which most rows are: one pair for them all.
+flatOfPure : (List Atom, List (Ref Effvar))
+flatOfPure = ([], [])
 
 export
 rowFlatMembers : List Atom ->

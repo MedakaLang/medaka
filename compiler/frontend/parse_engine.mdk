@@ -256,7 +256,7 @@ orElse pa pb = ParserE (ctx pos =>
     r@(PFatal _ _) =>
       restore ctx depth commas units
       r
-    PErr ea qa =>
+    ra@(PErr ea qa) =>
       restore ctx depth commas units
       match runPWith ctx pb pos
         r@(POk _ qb) =>
@@ -265,9 +265,51 @@ orElse pa pb = ParserE (ctx pos =>
         r@(PFatal _ _) =>
           restore ctx depth commas units
           r
-        PErr eb qb =>
+        rb@(PErr _ qb) =>
           restore ctx depth commas units
-          if qa > qb then PErr ea qa else PErr eb qb)
+          if qa > qb then ra else rb)
+
+-- What `orElse pa p` answers at [pos] when [pa] fails there, at [pos], having
+-- changed nothing: [p]'s answer, with the depth, commas and units put back
+-- where [p] fails.  A caller that can tell from the next token that [pa] fails
+-- so runs [p] without building [pa]'s failure.
+export
+orElseFrom : ParserE e a -> ParseContext -> Int -> <e> PR a
+orElseFrom p ctx pos =
+  let depth = !ctx.pcDepth
+  let commas = !ctx.pcCommas
+  let units = !ctx.pcUnits
+  match runPWith ctx p pos
+    r@(POk _ _) => r
+    r =>
+      restore ctx depth commas units
+      r
+
+-- `orElseFrom` for a [pa] that reads one token and fails at the next, [found],
+-- which `expectTok wanted` refused, again having changed nothing.  That failure
+-- lies one token past [pos]: it is the answer where [p] fails no further, and
+-- is noted where [p] succeeds on nothing, as `orElse` does.
+export
+orElseFromMissed : Token ->
+  Token ->
+  ParserE e a ->
+  ParseContext ->
+  Int ->
+  <e> PR a
+orElseFromMissed found wanted p ctx pos =
+  let depth = !ctx.pcDepth
+  let commas = !ctx.pcCommas
+  let units = !ctx.pcUnits
+  match runPWith ctx p pos
+    r@(POk _ qb) =>
+      if qb == pos then noteDiscarded ctx (FailExpect found wanted) (pos + 1)
+      r
+    r@(PFatal _ _) =>
+      restore ctx depth commas units
+      r
+    r@(PErr _ qb) =>
+      restore ctx depth commas units
+      if pos + 1 > qb then PErr (FailExpect found wanted) (pos + 1) else r
 
 -- A repetition ends at the first item that fails, and an optional construct
 -- that fails gives way to nothing (`orElse p (pure x)`); either way the
