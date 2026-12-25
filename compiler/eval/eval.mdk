@@ -2231,23 +2231,12 @@ runGuards env ((GBool g) :: qs) = match eval env g
   VCon "True" [] => runGuards env qs
   _ => None
 runGuards env ((GBind p e) :: qs) =
-  runGuardBind env (orCandidates p) (eval env e) qs
-
--- A guard bind over the value [v]: the guards after it run under each alternative
--- that matches, until they pass.
-runGuardBind : EvalEnv (Value e) ->
-  List Pat ->
-  Value e ->
-  List Guard ->
-  <e> Option (EvalEnv (Value e))
-runGuardBind _ [] _ _ = None
-runGuardBind env (p :: ps) v qs =
-  let passed = match matchPat p v
-    Some b => runGuards (extendEnv env b) qs
-    None => None
-  match passed
-    None => runGuardBind env ps v qs
-    _ => passed
+  let v = eval env e
+  -- The guards after a bind run under each alternative that matches, until they pass.
+  let under =
+    alt =>
+      andThen (matchPat alt v) (binds => runGuards (extendEnv env binds) qs)
+  findMap under (orCandidates p)
 
 evalIf : EvalEnv (Value e) -> Value e -> Expr -> Expr -> <e> Value e
 evalIf env (VBool True) t _ = eval env t
