@@ -46,7 +46,8 @@ that character's East Asian Width is Wide or Fullwidth, none for a control
 character or a cluster that starts with a combining mark, and one
 otherwise. A cluster holding the emoji variation selector U+FE0F, or a
 pair of regional indicators (a flag), takes two. Ambiguous characters
-take one. A tab is a control character, so expand tabs first where
+take one, and so does the soft hyphen U+00AD, which a terminal draws as
+a hyphen. A tab is a control character, so expand tabs first where
 they matter.
 
 ```medaka
@@ -56,6 +57,8 @@ they matter.
 4
 > width "e\u{0301}"
 1
+> width "co\u{AD}op"
+5
 > width "🇺🇸 ❤\u{FE0F}"
 5
 ```

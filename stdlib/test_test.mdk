@@ -1,4 +1,5 @@
-import test.{Expectation(..), expectEqual, expectTrue}
+import test.{Expectation(..), expectEqual, expectOkThen, expectTrue}
+import test_process.{withScratchDir}
 import string.{contains, lines}
 import list.{drop, head}
 
@@ -45,3 +46,10 @@ test "a long value that the other one starts with differs where the shorter ends
 
 test "a passing comparison has no message" =
   expectEqual "" (messageOf (expectEqual longList [1..=60]))
+
+test "expectOkThen hands the value on to a continuation that performs effects" = withScratchDir
+  (dir =>
+    let path = "\{dir}/note"
+    expectOkThen
+      (_ => expectEqual (Ok "kept") (readFile path))
+      (writeFile path "kept"))

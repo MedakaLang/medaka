@@ -1,0 +1,55 @@
+-- A script of the shape agents write: read files, count what a pattern
+-- finds, ask `git` a question, print a report. Copy it to the scratchpad and
+-- change it. Run from the checkout's root:
+--
+--   ./medaka run --policy scripts/agent/read.toml scripts/agent/template.mdk [dir]
+
+import fs.{readLines, walkFiles}
+import io.{eprintln}
+import list.{head, sortBy, take}
+import map as Map
+import path.{extname}
+import process as P
+import regex as R
+import string.{contains, trim}
+
+-- A helper can be written without its signature: `medaka check <file>` prints
+-- the one it has, effects included.
+git : List String -> <Clock, Env, Exec "git"> String
+git arguments =
+  match P.run "git" { P.inheritOptions () | arguments = arguments }
+    Ok result => trim result.out
+    Err e => panic (display e)
+
+-- Counts by key, largest first.
+tally : List String -> List (String, Int)
+tally keys =
+  let counts = fold (m k => Map.insertWith (+) k 1 m) Map.empty keys
+  sortBy (a b => compare (snd b) (snd a)) (Map.entries counts)
+
+main =
+  let dir = optionOr "docs/guide" (head (args ()))
+  match walkFiles dir
+    Err e =>
+      eprintln "cannot list \{dir}: \{display e}"
+      exit 2
+    Ok files =>
+      let pages = filter (f => extname f == ".md") files
+      let heading = R.compileOrPanic r"^#+ "
+      let headings =
+        flatMap
+          (f => filter (R.isMatch heading) (resultOr [] (readLines f)))
+          pages
+      println "\{length pages} pages, \{length headings} headings under \{dir}"
+      each
+        ((mark, n) => println "  \{mark}\{n}")
+        (take
+          3
+          (tally
+            (flatMap (h => map (m => m.text) (R.findAll heading h)) headings)))
+      let tracked = git ["ls-files", "--", dir]
+      if contains ".md" tracked then
+        println "ok"
+      else
+        eprintln "git lists no page under \{dir}"
+        exit 1

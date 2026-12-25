@@ -1,5 +1,5 @@
 # META
-source_lines=1485
+source_lines=1484
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, listing, walking and removing
@@ -14,10 +14,10 @@ stages=DESUGAR,MARK
    module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
    `statFile` and `isSymlink` are primitives only. This module also has a
    `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
-   what an entry is, and the composed operations `copyFile`, `editFile`,
-   `replaceDurably`,
-   `replaceDurablyBytes`, `makeDirAll`, `makeDirAllDurably`, `walkDir`,
-   `walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
+   what an entry is, and the composed operations `createNew`, `copyFile`,
+   `editFile`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
+   `makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
+   `walkFilesLenient`,
    `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
    `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
@@ -61,7 +61,7 @@ import io_error.{
 import list.{last, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, lastIndexOf, lines, split, startsWith,
+  contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines, startsWith,
   stripPrefix, stripSuffix, take
 }
 
@@ -90,24 +90,11 @@ readFileBytes path =
     fromArrayAssumeByteDomain
     (mapErr (fromHostTextAt path) (Host.readFileBytesRaw path))
 
--- `string.lines` keeps the empty line a final newline produces and reads an
--- empty text as one empty line; `readLines` gives neither, so one final `\n`
--- is removed before the split.
-splitLines : String -> List String
--- lint-disable-next-line rule-stdlib-reimpl
-splitLines s =
-  let n = stringByteLength s
-  if n == 0 then
-    []
-  else if stringEndsWith "\n" s then
-    lines (stringSliceBytes 0 (n - 1) s)
-  else
-    lines s
-
 {- | The lines of a file, or `Err` when the file cannot be read.
 
    Lines are split on `\n`, with a `\r` before it removed. A trailing
-   newline does not produce a final empty line.
+   newline does not produce a final empty line. `string.splitLines` reads
+   text already in hand, such as `readAll ()`, the same way.
 
    > mapErr (e => e.kind) (readLines "stdlib/no-such-entry-doctest")
    Err NotFound -}
@@ -416,6 +403,18 @@ absoluteDir dir =
     Ok here => Some (if dir == "" || dir == "." then here else join here dir)
 
 -- # Operations
+
+{- | Creates an empty file at `path` only if nothing is there yet: `Ok True`
+   when this call created it, `Ok False` when the path already existed, file
+   or not. Of several programs creating the same path at once, exactly one
+   gets `Ok True`, so the file can serve as a lock or as the claim on a job.
+   The new file is readable and writable by its owner only (`0600`).
+
+   `Err` is a failure other than an existing path, such as a missing parent
+   directory. -}
+export
+createNew : (path : String) -> <FileWrite path> Result IoError Bool
+createNew path = mapErr (fromHostTextAt path) (createPrivateEntryRaw path False)
 
 {- | Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 
@@ -1496,13 +1495,11 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "join" false) (mem "matchGlob" false) (mem "segments" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "split" false) (mem "splitLines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
 (DTypeSig true "readFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "readFile" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.readFileRaw") (EVar "path"))))
 (DTypeSig true "readFileBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")))))
 (DFunDef false "readFileBytes" ((PVar "path")) (EApp (EApp (EVar "map") (EVar "fromArrayAssumeByteDomain")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.readFileBytesRaw") (EVar "path")))))
-(DTypeSig false "splitLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EVar "lines") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EVar "lines") (EVar "s")))))))
 (DTypeSig true "readLines" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "readLines" ((PVar "path")) (EApp (EApp (EVar "map") (EVar "splitLines")) (EApp (EVar "readFile") (EVar "path"))))
 (DUse true (UseGroup ("file_mode") ((mem "writeFilePrivate" false))))
@@ -1567,6 +1564,8 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "programIn" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "absoluteDir") (EVar "dir"))) (ELam ((PVar "base")) (ELet false (PVar "candidate") (EApp (EApp (EVar "join") (EVar "base")) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "candidate")) (EApp (EVar "Some") (EVar "candidate")) (EVar "None"))))))
 (DTypeSig false "absoluteDir" (TyFun (TyCon "String") (TyEffect ("Env") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "absoluteDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "Some") (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "here") (EApp (EApp (EVar "join") (EVar "here")) (EVar "dir"))))))))
+(DTypeSig true "createNew" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))
+(DFunDef false "createNew" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "createPrivateEntryRaw") (EVar "path")) (EVar "False"))))
 (DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "copyError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig false "copyError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))
@@ -1731,13 +1730,11 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "new" false) (mem "newAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "join" false) (mem "matchGlob" false) (mem "segments" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "split" false) (mem "splitLines" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false))))
 (DTypeSig true "readFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "readFile" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.readFileRaw") (EVar "path"))))
 (DTypeSig true "readFileBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bytes")))))
 (DFunDef false "readFileBytes" ((PVar "path")) (EApp (EApp (EMethodRef "map") (EVar "fromArrayAssumeByteDomain")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EVar "Host.readFileBytesRaw") (EVar "path")))))
-(DTypeSig false "splitLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitLines" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EApp (EApp (EVar "stringEndsWith") (ELit (LString "\n"))) (EVar "s")) (EApp (EVar "lines") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))) (EApp (EVar "lines") (EVar "s")))))))
 (DTypeSig true "readLines" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "readLines" ((PVar "path")) (EApp (EApp (EMethodRef "map") (EVar "splitLines")) (EApp (EVar "readFile") (EVar "path"))))
 (DUse true (UseGroup ("file_mode") ((mem "writeFilePrivate" false))))
@@ -1802,6 +1799,8 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DFunDef false "programIn" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "absoluteDir") (EVar "dir"))) (ELam ((PVar "base")) (ELet false (PVar "candidate") (EApp (EApp (EVar "join") (EVar "base")) (EVar "name")) (EIf (EApp (EVar "isProgramFile") (EVar "candidate")) (EApp (EVar "Some") (EVar "candidate")) (EVar "None"))))))
 (DTypeSig false "absoluteDir" (TyFun (TyCon "String") (TyEffect ("Env") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "absoluteDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "here")) () (EApp (EVar "Some") (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "here") (EApp (EApp (EVar "join") (EVar "here")) (EVar "dir"))))))))
+(DTypeSig true "createNew" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Bool")))))
+(DFunDef false "createNew" ((PVar "path")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "path"))) (EApp (EApp (EVar "createPrivateEntryRaw") (EVar "path")) (EVar "False"))))
 (DTypeSig true "copyFile" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "copyFile" ((PVar "src") (PVar "dst")) (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "copyError") (EVar "src")) (EVar "dst"))) (EApp (EApp (EVar "copyFileRaw") (EVar "src")) (EVar "dst"))))
 (DTypeSig false "copyError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "IoError")))))

@@ -283,6 +283,31 @@ everyFile =
     ++ map fst rejections
     ++ ["stdin_empty", "stdin_bytes", "limit_json"]
 
+-- A shell body run from the checkout's root under the policy agents' scripts
+-- run under. In it, $0 is the medaka binary.
+underReadPolicy : String -> <Exec, Env> Result String (Int, String, String)
+underReadPolicy body = boundedVerbSeconds 300 "sh" [
+  "-c",
+  "cd \"$1\" && \"$0\" run --policy scripts/agent/read.toml \{body}",
+  medakaBin (),
+  medakaRoot (),
+]
+
+test "the script template runs under the policy agents' scripts run under" =
+  match underReadPolicy "scripts/agent/template.mdk"
+    Err e => fail e
+    Ok (code, out, err) =>
+      expectEqual (0, True, "") (code, endsWith "\nok\n" out, err)
+
+test "that policy refuses a script that writes a file before it starts" =
+  match (underReadPolicy
+    "- <<'EOF'\nmain = println (debug (writeFile \"made-by-a-refused-script\" \"\"))\nEOF")
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual (1, "") (code, out),
+      expectTextContainsAll ["FileWrite", "scripts/agent/read.toml"] err,
+    ]
+
 test "each interpreted program prints its recorded output under medaka run" =
   expectEach (map (n => (n, graded n (runIn ""))) interpreted)
 

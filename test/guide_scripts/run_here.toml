@@ -2,5 +2,4 @@
 Stdout = true
 Clock = true
 Env = true
-FileRead = true
-Exec = true
+Exec = ["sh"]

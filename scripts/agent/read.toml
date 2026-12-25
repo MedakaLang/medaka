@@ -1,0 +1,22 @@
+# The policy an agent's throwaway script runs under:
+#
+#   ./medaka run --policy scripts/agent/read.toml <script>.mdk [arguments]
+#
+# The script may read any file, read the environment and the clock, print, and
+# start `git`. It has no `FileWrite`, no `FileLink` and no `Net`, so a script
+# that would write a file or reach the network is refused before its first
+# step, and on Linux the kernel holds `git` and whatever `git` starts to the
+# same: `git log` and `git diff` work, `git commit` and `git fetch` do not.
+#
+# A script that needs more runs under a policy of its own: copy this file to
+# the scratchpad and add the lines the refusal names.
+
+[agent.capabilities]
+Stdout = true
+Stderr = true
+Stdin = true
+Clock = true
+Env = true
+Rand = true
+FileRead = true
+Exec = ["git"]

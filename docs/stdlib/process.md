@@ -14,7 +14,8 @@ forms, with deadlines and cancellation.
 import. Each carries the program's path, the one its `Exec` effect names.
 
 The child inherits nothing it is not given. The program is an absolute
-path, run directly with no shell and no search of `PATH`. Its environment is
+path, run directly with no shell and no search of `PATH`; `run` and its
+kin also take a name, as described there. Its environment is
 exactly the `environment` list, and each of its standard streams is a pipe to
 this program, the null device, or with `Inherit` this program's own stream,
 which is what `spawnOptions` starts from. No other open file reaches it. An
@@ -38,6 +39,7 @@ data PipeChoice
   = Piped
   | Null
   | Inherit
+  | ToStdout
 ```
 
 What one of the child's standard streams is connected to: `Piped` for a
@@ -45,6 +47,11 @@ pipe this program reads or writes, `Null` for the null device, and
 `Inherit` for the same stream of this program, such as its terminal. A
 stream this program does not have open is given to the child as the null
 device.
+
+`ToStdout`, for `stderr` only, sends the child's standard error wherever
+its standard output goes, as `2>&1` does in a shell, so the two arrive in
+the order the child writes them. It is refused with `InvalidSpawn` for
+`stdin` or `stdout`.
 
 Instances: `Eq`, `Debug`
 
@@ -493,7 +500,7 @@ because the number may by then name another process.
 
 ```
 data RunOptions
-  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int }
+  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int, mergeStderr : Bool }
 ```
 
 What `run` is asked to do, read from `runOptions` and changed field by
@@ -508,6 +515,11 @@ given as `Some (encodeUtf8 text)`; `None` connects standard input to the
 null device. `timeoutMs` is the time limit in
 milliseconds, counted from the start of the child; `None` sets no limit,
 and a limit of zero or less ends the child at the first look.
+
+`mergeStderr` sends the child's standard error into its standard output,
+as `2>&1` does, so the run reads one stream in the order the child wrote
+it: what the child writes to either arrives as standard output, and the
+run's standard error is empty.
 
 `outputLimit` is the most bytes the run takes from each of the child's
 two output streams. When either stream passes it, the child's group is
@@ -525,7 +537,8 @@ runOptions : RunOptions
 ```
 
 The options `run` starts from: no arguments, the working directory `/`,
-an empty environment, no input, no time limit and no output limit.
+an empty environment, no input, no time limit, no output limit, and the
+child's two output streams kept apart.
 
 `inheritOptions ()` starts from the caller's own directory and environment
 instead.
@@ -644,7 +657,16 @@ result is then `OutputLimited`. A child that ends before either limit
 gives `Ended`, and whatever it left running in its group is killed with
 it.
 
-`Err (SpawnFailed ExecImage _)` when the program does not exist, and
+`program` is an absolute path, or a name without a `/` such as `"git"`. A
+name is looked up in the directories of this program's own `PATH`, as a
+shell looks one up and as `runCommand` does, and the file found is the
+one that runs and the one an `Exec` bound judges. The child's
+`environment` and working directory play no part in the search. A
+relative path such as `./tool` is refused: `fs.findProgram` gives its
+absolute path.
+
+`Err (SpawnFailed ExecImage _)` when the program does not exist or the
+name leads to none, and
 another `Err` when the options are refused or a pipe fails. The child's
 handle is released on every path. Output that is not UTF-8 is decoded
 with U+FFFD in place of each invalid byte, as `bytes.decodeUtf8Lossy`

@@ -4994,6 +4994,18 @@ static int mdk_find_program(const char *name, char *file) {
   return 0;
 }
 
+/* The file a start by name runs, for a caller in another unit: what PATH
+ * gives, in the canonical form a judged program has. A relative or empty PATH
+ * entry gives a relative path, and the child changes directory before it
+ * executes, so the path is fixed here, from this program's directory. */
+int mdk_program_file(const char *name, char *file) {
+  char found[PATH_MAX];
+  if (!mdk_find_program(name, found)) return 0;
+  if (mdk_canon_path(found, 0, file)) return 1;
+  errno = ENOENT;
+  return 0;
+}
+
 /* The elements of an `Exec` authority as the file system reads them now.  One
  * with a `/` before any trailing `*` is a path, read as a file element is.  An
  * exact name is the file PATH gives for it, and a pattern `s*` is the pattern
@@ -8604,7 +8616,18 @@ static void mdk_stdin_check(void) {
   exit(1);
 }
 
-/* readLine : Unit -> String — one line, newline stripped. */
+/* The length of a line read by getline without its line end: the LF and a CR
+   just before it, as file.readLine reads a line.  A last line with no LF
+   keeps its bytes, a trailing CR included. */
+static ssize_t mdk_line_body(const char *line, ssize_t n) {
+  if (n > 0 && line[n-1] == '\n') {
+    n--;
+    if (n > 0 && line[n-1] == '\r') n--;
+  }
+  return n;
+}
+
+/* readLine : Unit -> String — one line, its line end stripped. */
 long long mdk_read_line(long long u) {
   mdk_performed_extern("readLine", 0);
   (void)u;
@@ -8612,7 +8635,7 @@ long long mdk_read_line(long long u) {
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { mdk_stdin_check(); free(line); return mdk_str_cstr(""); }
-  if (n > 0 && line[n-1] == '\n') n--;
+  n = mdk_line_body(line, n);
   long long r = mdk_str_lossy(line, (long long)n); free(line); return r;
 }
 
@@ -8625,7 +8648,7 @@ long long mdk_read_line_opt(long long u) {
   mdk_awaiting_line(mdk_argc, mdk_argv);
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { mdk_stdin_check(); free(line); return mdk_none(); }
-  if (n > 0 && line[n-1] == '\n') n--;
+  n = mdk_line_body(line, n);
   long long r = mdk_some(mdk_str_lossy(line, (long long)n)); free(line); return r;
 }
 

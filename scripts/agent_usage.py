@@ -10,6 +10,7 @@
 3. The sessions of Claude Code, from its transcripts: calls of the server's
    tools, `medaka check` run in a shell, and sessions the server did not
    connect in. This one needs nothing to have been recorded beforehand.
+   The same transcripts give the throwaway scripts agents wrote, by language.
 
 `<usage>` is `MEDAKA_USAGE_DIR`, else `~/.local/state/medaka/usage`. The
 transcripts are those of this repository's checkouts under `~/.claude/projects`
@@ -31,6 +32,14 @@ import time
 
 SERVER = "mcp__medaka__"
 SHELL_CHECK = re.compile(r"\bmedaka check\b")
+# A throwaway script: one run from the command line itself, or a file written
+# outside the checkout. A `.mdk` file counts when it reads as a tool (it names
+# a file, process or data library), since most scratch `.mdk` files are probes
+# of the compiler.
+INLINE_PYTHON = re.compile(r"\bpython3?\s+(-c\b|-\s*<<|<<)")
+INLINE_MEDAKA = re.compile(r"\bmedaka\s+run\s+(--?\S+\s+)*-(\s|$)")
+SCRATCH = re.compile(r"/tmp/|scratchpad")
+TOOL_LIBRARY = re.compile(r"\bimport (fs|file|process|process_async|io|json|regex|toml|csv|diff|args)\b|\b(readFile|writeFile|runCommand)\b")
 
 
 def main():
@@ -48,8 +57,8 @@ def main():
         "days": args.days,
         "server": server_calls(usage, since),
         "edits": edit_checks(usage, since),
-        "sessions": sessions(args.transcripts, project, since),
     }
+    report["sessions"], report["scripts"] = sessions(args.transcripts, project, since)
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -158,8 +167,10 @@ def edit_checks(usage, since):
 
 def sessions(transcripts, project, since):
     """By day: the sessions that worked, their calls of the server's tools, the
-    `medaka check` they ran in a shell, and those the server did not connect in."""
+    `medaka check` they ran in a shell, and those the server did not connect in.
+    Beside them, by day, the throwaway scripts written in each language."""
     days = {}
+    scripts = {}
 
     def day(when):
         return days.setdefault(
@@ -215,6 +226,12 @@ def sessions(transcripts, project, since):
                         command = (block.get("input") or {}).get("command")
                         if isinstance(command, str) and SHELL_CHECK.search(command):
                             row["shell_checks"] += 1
+                    language = script_language(name, block.get("input"))
+                    if language:
+                        scripts.setdefault(day_of(when), collections.Counter())[language] += 1
+    by_language = {
+        when: {language: counts[language] for language in ("python", "shell", "medaka")} for when, counts in sorted(scripts.items())
+    }
     return {
         when: {
             "sessions": len(row["sessions"]),
@@ -224,7 +241,32 @@ def sessions(transcripts, project, since):
             "shell_checks": row["shell_checks"],
         }
         for when, row in sorted(days.items())
-    }
+    }, by_language
+
+
+def script_language(tool, given):
+    """The language of the throwaway script a tool call runs or writes, or None."""
+    if not isinstance(given, dict):
+        return None
+    if tool == "Bash":
+        command = given.get("command")
+        if not isinstance(command, str):
+            return None
+        if INLINE_MEDAKA.search(command):
+            return "medaka"
+        return "python" if INLINE_PYTHON.search(command) else None
+    if tool != "Write":
+        return None
+    path, content = given.get("file_path"), given.get("content")
+    if not isinstance(path, str) or not SCRATCH.search(path):
+        return None
+    if path.endswith(".py"):
+        return "python"
+    if path.endswith(".sh"):
+        return "shell"
+    if path.endswith(".mdk") and isinstance(content, str) and TOOL_LIBRARY.search(content):
+        return "medaka"
+    return None
 
 
 def seconds_of(stamp):
@@ -269,6 +311,11 @@ def worded(report, usage, transcripts, project):
             [day, row["sessions"], row["with_tool_calls"], row["not_connected"], counted(row["tool_calls"]), row["shell_checks"]]
             for day, row in report["sessions"].items()
         ],
+    )
+    lines += ["", "Throwaway scripts agents wrote: run from the command line, or a file written outside the checkout."]
+    lines += table(
+        ["day", "python", "shell", "medaka"],
+        [[day, row["python"], row["shell"], row["medaka"]] for day, row in report["scripts"].items()],
     )
     return "\n".join(lines)
 

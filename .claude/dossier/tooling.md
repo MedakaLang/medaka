@@ -124,6 +124,31 @@ error to the model as a reminder. A client that does not know the field runs the
 foreground, where exit code 2 does the same. Its tests are a section of `test/pr_helper_test.sh`,
 with a stub compiler.
 
+## [SC-SCRIPT] why a throwaway script is a `.mdk` file
+
+In the week to 2026-12-25 agents ran 8,879 Python heredocs and wrote 533 shell and 239
+Python files to a scratchpad, against 104 `.mdk` files there, 19 of which were tools and
+the rest probes of the compiler. A heredoc is a program nobody checks: the Bash classifier
+reads its first words, and the harness prompts for it or lets it through by its prefix. A
+`.mdk` script under `medaka run --policy` is checked before its first step against a file
+that says what it may reach, and on Linux the kernel holds the run and the programs it
+starts to that file (#4419, part of #4412).
+
+`scripts/agent/read.toml` is the policy for the common shape, a script that reads and
+reports: every file readable, `git` startable, nothing written and no network. It grants
+`FileRead` whole because the files such a script reads are not known beforehand, and
+leaves out `Net`, so what it reads goes to standard output and nowhere else. A script
+that writes or calls `gh` runs under a copy with those lines added, which the harness
+treats as any other command.
+
+What made this practical, measured on main at 82d2dbe90: `medaka run` of a file starts in
+20 to 60 ms after its first run (Python: 12 ms), megabyte text jobs take two to four
+times Python's time and stay under a second, and `process.run` takes a program name,
+so a policy can say `Exec = ["git"]` (before that a script had to look the path up, and
+its policy had to grant every program). `python3 scripts/agent_usage.py` prints the
+scripts written by language and day; that table is how to tell whether the rule is
+followed.
+
 ## [D-JSON-HOLE] #1362 discovery narrative
 
 Confirmed over a real JSON-RPC call to the `medaka mcp` `medaka_check` tool (`isError: false`)

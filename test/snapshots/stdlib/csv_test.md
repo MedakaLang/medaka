@@ -1,14 +1,14 @@
 # META
-source_lines=423
+source_lines=442
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/csv.mdk`: the reading rules, the writing rules, and the
 -- round trip between them.
 
-import csv.{parse, parseWith, render, renderWith}
-import list.{last}
+import csv.{parse, parseWith, parseWithLines, render, renderWith}
+import list.{last, zip}
 import int.{floorMod}
-import string.{concat, repeat, take}
+import string.{chars, concat, repeat, take}
 import test.{
   Expectation,
   expectEach,
@@ -159,6 +159,25 @@ prop "parse undoes render, for fields holding delimiters, quotes, CR and LF" (ro
 
 prop "parseWith undoes renderWith for tabs" (rows : List (List (List Int))) =
   parseWith '\t' (renderWith '\t' (tableOf rows)) == Ok (tableOf rows)
+
+-- The line a row starts on, from the rows written before it.
+startLines : List (List String) -> List Int
+startLines rows = go 1 rows
+  where
+    go _ [] = []
+    go line (row :: rest) = line :: go (line + lfCount (render [row])) rest
+
+lfCount : String -> Int
+lfCount text = count (== '\n') (chars text)
+
+prop "parseWithLines numbers each row by the line it starts on" (rows : List (List (List Int))) =
+  let table = tableOf rows
+  parseWithLines ',' (render table) == Ok (zip (startLines table) table)
+
+test "parseWithLines keeps the number of an empty line and counts CRLF once" =
+  expectEqual
+    (Ok [(1, ["a"]), (2, []), (3, ["b", "c\r\nd"]), (5, ["e"])])
+    (parseWithLines ',' "a\r\n\r\nb,\"c\r\nd\"\r\ne")
 
 test "the round trip holds on the awkward rows named outright" =
   let rows = [[], [""], ["", ""], ["\""], ["a,\"b\"\r\nc"], ["\n"], []]
@@ -427,10 +446,10 @@ test "an eight-column file of 20,000 lines reads to that many rows" = expectEach
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "render" false) (mem "renderWith" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "parseWithLines" false) (mem "render" false) (mem "renderWith" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "zip" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("string") ((mem "concat" false) (mem "repeat" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "chars" false) (mem "concat" false) (mem "repeat" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectTextContainsAll" false) (mem "pass" false))))
 (DTest false "plain rows" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "b"))) (EListLit (ELit (LString "1")) (ELit (LString "2")))))) (EApp (EVar "parse") (ELit (LString "a,b\n1,2\n")))))
 (DTest false "empty fields are kept" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "middle")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "")) (ELit (LString "b")))))) (EApp (EVar "parse") (ELit (LString "a,,b\n"))))) (ETuple (ELit (LString "only a delimiter")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "")) (ELit (LString "")))))) (EApp (EVar "parse") (ELit (LString ",\n"))))) (ETuple (ELit (LString "trailing delimiter")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "")))))) (EApp (EVar "parse") (ELit (LString "a,\n"))))))))
@@ -452,6 +471,12 @@ test "an eight-column file of 20,000 lines reads to that many rows" = expectEach
 (DFunDef false "tableOf" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EVar "concat") (EApp (EApp (EVar "map") (EVar "fragment")) (EVar "f"))))) (EVar "row")))) (EVar "rows")))
 (DProp false "parse undoes render, for fields holding delimiters, quotes, CR and LF" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBinOp "==" (EApp (EVar "parse") (EApp (EVar "render") (EApp (EVar "tableOf") (EVar "rows")))) (EApp (EVar "Ok") (EApp (EVar "tableOf") (EVar "rows")))))
 (DProp false "parseWith undoes renderWith for tabs" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBinOp "==" (EApp (EApp (EVar "parseWith") (ELit (LChar "\t"))) (EApp (EApp (EVar "renderWith") (ELit (LChar "\t"))) (EApp (EVar "tableOf") (EVar "rows")))) (EApp (EVar "Ok") (EApp (EVar "tableOf") (EVar "rows")))))
+(DTypeSig false "startLines" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "startLines" ((PVar "rows")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "line") (PCons (PVar "row") (PVar "rest"))) (EBinOp "::" (EVar "line") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "line") (EApp (EVar "lfCount") (EApp (EVar "render") (EListLit (EVar "row")))))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 1))) (EVar "rows"))))
+(DTypeSig false "lfCount" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "lfCount" ((PVar "text")) (EApp (EApp (EVar "count") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "\n"))))) (EApp (EVar "chars") (EVar "text"))))
+(DProp false "parseWithLines numbers each row by the line it starts on" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBlock (DoLet false false (PVar "table") (EApp (EVar "tableOf") (EVar "rows"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "parseWithLines") (ELit (LChar ","))) (EApp (EVar "render") (EVar "table"))) (EApp (EVar "Ok") (EApp (EApp (EVar "zip") (EApp (EVar "startLines") (EVar "table"))) (EVar "table")))))))
+(DTest false "parseWithLines keeps the number of an empty line and counts CRLF once" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ETuple (ELit (LInt 1)) (EListLit (ELit (LString "a")))) (ETuple (ELit (LInt 2)) (EListLit)) (ETuple (ELit (LInt 3)) (EListLit (ELit (LString "b")) (ELit (LString "c\r\nd")))) (ETuple (ELit (LInt 5)) (EListLit (ELit (LString "e"))))))) (EApp (EApp (EVar "parseWithLines") (ELit (LChar ","))) (ELit (LString "a\r\n\r\nb,\"c\r\nd\"\r\ne")))))
 (DTest false "the round trip holds on the awkward rows named outright" (EBlock (DoLet false false (PVar "rows") (EListLit (EListLit) (EListLit (ELit (LString ""))) (EListLit (ELit (LString "")) (ELit (LString ""))) (EListLit (ELit (LString "\""))) (EListLit (ELit (LString "a,\"b\"\r\nc"))) (EListLit (ELit (LString "\n"))) (EListLit))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "rows"))) (EApp (EVar "parse") (EApp (EVar "render") (EVar "rows")))))))
 (DTypeSig false "mixed" (TyCon "String"))
 (DFunDef false "mixed" () (EApp (EApp (EVar "take") (ELit (LInt 200))) (EApp (EApp (EVar "repeat") (ELit (LInt 30))) (ELit (LString "a,\"b\"\"\r\n ,")))))
@@ -483,10 +508,10 @@ test "an eight-column file of 20,000 lines reads to that many rows" = expectEach
 (DTest false "an eight-column file of 20,000 lines reads to that many rows" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "shape")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (ELit (LInt 20000)) (ELit (LInt 160000))))) (EApp (EVar "shape") (EApp (EVar "parse") (EVar "eightColumns"))))) (ETuple (ELit (LString "last row")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Some") (EListLit (ELit (LString "a200")) (ELit (LString "b")) (ELit (LString "c")) (ELit (LString "d")) (ELit (LString "e")) (ELit (LString "f")) (ELit (LString "g")) (ELit (LString "h200")))))) (EApp (EApp (EVar "map") (ELam ((PVar "rows")) (EApp (EVar "last") (EVar "rows")))) (EApp (EVar "parse") (EVar "eightColumns"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "render" false) (mem "renderWith" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "parseWithLines" false) (mem "render" false) (mem "renderWith" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "zip" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("string") ((mem "concat" false) (mem "repeat" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "chars" false) (mem "concat" false) (mem "repeat" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectTextContainsAll" false) (mem "pass" false))))
 (DTest false "plain rows" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "b"))) (EListLit (ELit (LString "1")) (ELit (LString "2")))))) (EApp (EVar "parse") (ELit (LString "a,b\n1,2\n")))))
 (DTest false "empty fields are kept" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "middle")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "")) (ELit (LString "b")))))) (EApp (EVar "parse") (ELit (LString "a,,b\n"))))) (ETuple (ELit (LString "only a delimiter")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "")) (ELit (LString "")))))) (EApp (EVar "parse") (ELit (LString ",\n"))))) (ETuple (ELit (LString "trailing delimiter")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "")))))) (EApp (EVar "parse") (ELit (LString "a,\n"))))))))
@@ -508,6 +533,12 @@ test "an eight-column file of 20,000 lines reads to that many rows" = expectEach
 (DFunDef false "tableOf" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EVar "concat") (EApp (EApp (EMethodRef "map") (EVar "fragment")) (EVar "f"))))) (EVar "row")))) (EVar "rows")))
 (DProp false "parse undoes render, for fields holding delimiters, quotes, CR and LF" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBinOp "==" (EApp (EVar "parse") (EApp (EVar "render") (EApp (EVar "tableOf") (EVar "rows")))) (EApp (EVar "Ok") (EApp (EVar "tableOf") (EVar "rows")))))
 (DProp false "parseWith undoes renderWith for tabs" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBinOp "==" (EApp (EApp (EVar "parseWith") (ELit (LChar "\t"))) (EApp (EApp (EVar "renderWith") (ELit (LChar "\t"))) (EApp (EVar "tableOf") (EVar "rows")))) (EApp (EVar "Ok") (EApp (EVar "tableOf") (EVar "rows")))))
+(DTypeSig false "startLines" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "startLines" ((PVar "rows")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "line") (PCons (PVar "row") (PVar "rest"))) (EBinOp "::" (EVar "line") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "line") (EApp (EVar "lfCount") (EApp (EVar "render") (EListLit (EVar "row")))))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 1))) (EVar "rows"))))
+(DTypeSig false "lfCount" (TyFun (TyCon "String") (TyCon "Int")))
+(DFunDef false "lfCount" ((PVar "text")) (EApp (EApp (EDictApp "count") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LChar "\n"))))) (EApp (EVar "chars") (EVar "text"))))
+(DProp false "parseWithLines numbers each row by the line it starts on" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBlock (DoLet false false (PVar "table") (EApp (EVar "tableOf") (EVar "rows"))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "parseWithLines") (ELit (LChar ","))) (EApp (EVar "render") (EVar "table"))) (EApp (EVar "Ok") (EApp (EApp (EVar "zip") (EApp (EVar "startLines") (EVar "table"))) (EVar "table")))))))
+(DTest false "parseWithLines keeps the number of an empty line and counts CRLF once" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ETuple (ELit (LInt 1)) (EListLit (ELit (LString "a")))) (ETuple (ELit (LInt 2)) (EListLit)) (ETuple (ELit (LInt 3)) (EListLit (ELit (LString "b")) (ELit (LString "c\r\nd")))) (ETuple (ELit (LInt 5)) (EListLit (ELit (LString "e"))))))) (EApp (EApp (EVar "parseWithLines") (ELit (LChar ","))) (ELit (LString "a\r\n\r\nb,\"c\r\nd\"\r\ne")))))
 (DTest false "the round trip holds on the awkward rows named outright" (EBlock (DoLet false false (PVar "rows") (EListLit (EListLit) (EListLit (ELit (LString ""))) (EListLit (ELit (LString "")) (ELit (LString ""))) (EListLit (ELit (LString "\""))) (EListLit (ELit (LString "a,\"b\"\r\nc"))) (EListLit (ELit (LString "\n"))) (EListLit))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "rows"))) (EApp (EVar "parse") (EApp (EVar "render") (EVar "rows")))))))
 (DTypeSig false "mixed" (TyCon "String"))
 (DFunDef false "mixed" () (EApp (EApp (EVar "take") (ELit (LInt 200))) (EApp (EApp (EVar "repeat") (ELit (LInt 30))) (ELit (LString "a,\"b\"\"\r\n ,")))))

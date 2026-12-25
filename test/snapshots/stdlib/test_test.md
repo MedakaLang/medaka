@@ -1,8 +1,9 @@
 # META
-source_lines=47
+source_lines=55
 stages=DESUGAR,MARK
 # SOURCE
-import test.{Expectation(..), expectEqual, expectTrue}
+import test.{Expectation(..), expectEqual, expectOkThen, expectTrue}
+import test_process.{withScratchDir}
 import string.{contains, lines}
 import list.{drop, head}
 
@@ -49,9 +50,17 @@ test "a long value that the other one starts with differs where the shorter ends
 
 test "a passing comparison has no message" =
   expectEqual "" (messageOf (expectEqual longList [1..=60]))
+
+test "expectOkThen hands the value on to a continuation that performs effects" = withScratchDir
+  (dir =>
+    let path = "\{dir}/note"
+    expectOkThen
+      (_ => expectEqual (Ok "kept") (readFile path))
+      (writeFile path "kept"))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectEqual" false) (mem "expectOkThen" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test_process") ((mem "withScratchDir" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false))))
 (DTypeSig false "messageOf" (TyFun (TyCon "Expectation") (TyCon "String")))
@@ -67,9 +76,11 @@ test "a passing comparison has no message" =
 (DTest false "a failure too long to print whole gives the lengths instead" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 2000)) true)) (ERangeList (ELit (LInt 0)) (ELit (LInt 1999)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "the printed forms are 10893 and 10890 characters long, too long to print whole")))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "message")))))))
 (DTest false "a long value that the other one starts with differs where the shorter ends" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)) (ERangeList (ELit (LInt 1)) (ELit (LInt 59)) true)))) (DoExpr (EApp (EVar "expectTrue") (EApp (EApp (EVar "contains") (ELit (LString "first differ at character"))) (EVar "message"))))))
 (DTest false "a passing comparison has no message" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)))))
+(DTest false "expectOkThen hands the value on to a continuation that performs effects" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/note")))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam (PWild) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "kept")))) (EApp (EVar "readFile") (EVar "path"))))) (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "kept")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectEqual" false) (mem "expectOkThen" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test_process") ((mem "withScratchDir" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false))))
 (DTypeSig false "messageOf" (TyFun (TyCon "Expectation") (TyCon "String")))
@@ -85,3 +96,4 @@ test "a passing comparison has no message" =
 (DTest false "a failure too long to print whole gives the lengths instead" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 2000)) true)) (ERangeList (ELit (LInt 0)) (ELit (LInt 1999)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "the printed forms are 10893 and 10890 characters long, too long to print whole")))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "lines") (EVar "message")))))))
 (DTest false "a long value that the other one starts with differs where the shorter ends" (EBlock (DoLet false false (PVar "message") (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)) (ERangeList (ELit (LInt 1)) (ELit (LInt 59)) true)))) (DoExpr (EApp (EVar "expectTrue") (EApp (EApp (EVar "contains") (ELit (LString "first differ at character"))) (EVar "message"))))))
 (DTest false "a passing comparison has no message" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "messageOf") (EApp (EApp (EVar "expectEqual") (EVar "longList")) (ERangeList (ELit (LInt 1)) (ELit (LInt 60)) true)))))
+(DTest false "expectOkThen hands the value on to a continuation that performs effects" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/note")))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam (PWild) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "kept")))) (EApp (EVar "readFile") (EVar "path"))))) (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "kept")))))))))

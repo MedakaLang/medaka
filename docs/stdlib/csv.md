@@ -61,6 +61,23 @@ where `N` is the 1-based line holding that field's opening quote.
 Ok [["a", "b"], ["x\ty", "z"]]
 ```
 
+### `parseWithLines`
+
+```
+parseWithLines : Char -> String -> Result String (List (Int, List String))
+parseWithLines d text
+```
+
+Reads delimiter-separated text as `parseWith` does, pairing each row with
+the 1-based line it starts on, so a later check can name where a row is.
+A quoted field that holds line breaks moves the rows after it further
+down, and an empty line keeps its number.
+
+```medaka
+> parseWithLines ',' "a,b\n\"x\ny\",z\n\nc\n"
+Ok [(1, ["a", "b"]), (2, ["x\ny", "z"]), (4, []), (5, ["c"])]
+```
+
 ## Writing
 
 ### `render`

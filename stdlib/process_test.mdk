@@ -32,6 +32,7 @@ import process.{
   runAttached,
   inheritOptions,
   runOptions,
+  spawnOptions,
 }
 import string.{contains, repeat, trim}
 import int as Int
@@ -329,6 +330,31 @@ test "runStreaming hands on what each stream wrote and answers how the run ended
     expectEqual
       (Ok (Ended (Exited 0)), "", "")
       (streamed "/bin/sh" (sh "exit 0")),
+  ]
+
+-- A child that writes to its two streams in turn, with no pause between.
+alternating : RunOptions
+alternating =
+  let opts = sh "echo o1; echo e1 >&2; echo o2; echo e2 >&2; exit 2"
+  { opts | mergeStderr = True }
+
+test "a merged standard error arrives in standard output in the order written" = expectAll
+  [
+    expectEqual
+      (Ok (ended 2 "o1\ne1\no2\ne2\n" ""))
+      (run "/bin/sh" alternating),
+    expectEqual
+      (Ok (Ended (Exited 2)), "o1\ne1\no2\ne2\n", "")
+      (streamed "/bin/sh" alternating),
+  ]
+
+test "only standard error can be sent to standard output" =
+  let refused choice = match start "/bin/sh" choice
+    Err (StartRejected (InvalidSpawn _)) => pass
+    _ => fail "a stream other than standard error was sent to standard output"
+  expectAll [
+    refused { options | stdout = ToStdout },
+    refused { options | stdin = ToStdout },
   ]
 
 test "runStreaming hands on a megabyte from each stream" =
@@ -650,6 +676,70 @@ test "run answers a program that does not exist with an error" = expectAll [
     Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
     _ => False),
   expectTrue (match run "relative/path" runOptions
+    Err (InvalidSpawn _) => True
+    _ => False),
+]
+
+test "run looks a program name up in PATH" = expectAll [
+  expectEqual
+    (Ok (ended 3 "out\n" ""))
+    (run "sh" { inheritOptions () | arguments = ["-c", "echo out; exit 3"] }),
+  expectEqual
+    (Ok (ended 0 "a\n" ""))
+    (runBytes "echo" { runOptions | arguments = ["a"] }
+      |> map (r => ended 0 (B.decodeUtf8Lossy r.out) (B.decodeUtf8Lossy r.err))),
+]
+
+test "run gives a name the child's argument zero, as a shell does" =
+  expectEqual
+    (Ok (ended 0 "sh\n" ""))
+    (run "sh" { runOptions | arguments = ["-c", "echo $0"] })
+
+test "run answers a name PATH has no program for with an error that names it" = expectAll
+  [
+    expectTrue (match run "medaka-no-such-program" runOptions
+      Err (SpawnFailed ExecImage e) =>
+        e.kind == IoError.NotFound && e.subject == Some "medaka-no-such-program"
+      _ => False),
+    expectTrue (match run "" runOptions
+      Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
+      _ => False),
+  ]
+
+-- A name is looked up by this program, in its own `PATH`: a file of that name
+-- in the child's working directory, or in a `PATH` given to the child, is not
+-- what runs.
+onlyHere : Unit -> <Exec "/bin/sh", Clock> Result ProcessError Unit
+onlyHere _ =
+  map
+    (_ => ())
+    (run
+      "/bin/sh"
+      (sh
+        "d=/tmp/medaka-process-test-only-here; [ -x $d/medaka-only-here ] || { mkdir -p $d && printf '#!/bin/sh\\necho ran\\n' > $d/t.$$ && chmod +x $d/t.$$ && mv $d/t.$$ $d/medaka-only-here; }"))
+
+test "run does not look a name up in the child's directory or environment" =
+  let dir = "/tmp/medaka-process-test-only-here"
+  let opts = { runOptions | workDir = dir, environment = [("PATH", dir)] }
+  match onlyHere ()
+    Err e => fail (display e)
+    Ok () => expectAll [
+      expectEqual
+        (Ok (ended 0 "ran\n" ""))
+        (run "/tmp/medaka-process-test-only-here/medaka-only-here" opts),
+      expectTrue (match run "medaka-only-here" opts
+        Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
+        _ => False),
+    ]
+
+test "start and a relative path keep the absolute-path rule" = expectAll [
+  expectTrue (match start "sh" spawnOptions
+    Err (StartRejected (InvalidSpawn _)) => True
+    _ => False),
+  expectTrue (match run "./sh" runOptions
+    Err (InvalidSpawn _) => True
+    _ => False),
+  expectTrue (match run "bin/sh" { runOptions | workDir = "/" }
     Err (InvalidSpawn _) => True
     _ => False),
 ]
