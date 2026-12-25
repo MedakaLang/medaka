@@ -1,0 +1,20 @@
+Partitions of the CLI's whole-program IR, by commit of main, one emitter an arm.
+"base": the builder this box's build cache held for main on 2026-12-25. "own": that source with the
+inliner numbering of this branch.
+Both arms partition with the declarations-only partitioner.
+
+base 9a7ae42b3: 855 partitions; as in the first: 855
+base b57b00c54: 855 partitions; as in the first: 783; as in the commit before: 783 (changed 72)
+base cd4f6bde7: 855 partitions; as in the first: 781; as in the commit before: 836 (changed 19)
+base dfc389c63: 855 partitions; as in the first: 734; as in the commit before: 737 (changed 118)
+base dc798971e: 855 partitions; as in the first: 702; as in the commit before: 737 (changed 118)
+base 3267da994: 860 partitions; as in the first: 688; as in the commit before: 738 (changed 122)
+base 044e041d8: 860 partitions; as in the first: 686; as in the commit before: 777 (changed 83)
+
+own 9a7ae42b3: 855 partitions; as in the first: 855
+own b57b00c54: 855 partitions; as in the first: 849; as in the commit before: 849 (changed 6)
+own cd4f6bde7: 855 partitions; as in the first: 843; as in the commit before: 848 (changed 7)
+own dfc389c63: 855 partitions; as in the first: 838; as in the commit before: 847 (changed 8)
+own dc798971e: 855 partitions; as in the first: 793; as in the commit before: 807 (changed 48)
+own 3267da994: 860 partitions; as in the first: 772; as in the commit before: 822 (changed 38)
+own 044e041d8: 860 partitions; as in the first: 768; as in the commit before: 851 (changed 9)
