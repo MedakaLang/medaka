@@ -1,5 +1,5 @@
 # META
-source_lines=4589
+source_lines=4590
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -2842,8 +2842,9 @@ foldFunClauses step end decls = go decls
     go (_ :: rest) = go rest
 
 letClauses : (String -> List Pat -> Expr -> b -> b) -> LetBind -> b -> b
-letClauses step (LetBind n clauses _ _) end =
-  foldRight ((FunClause pats body) rest => step n pats body rest) end clauses
+letClauses step (LetBind n clauses _ _) end = foldRight clause end clauses
+  where
+    clause (FunClause pats body) rest = step n pats body rest
 
 export
 funDefs : List Decl -> List (String, (List Pat, Expr))
@@ -5205,7 +5206,7 @@ methodRowSameNameView rows =
 (DTypeSig true "foldFunClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyVar "b")))))
 (DFunDef false "foldFunClauses" ((PVar "step") (PVar "end") (PVar "decls")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "end")) (clause ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EApp (EApp (EApp (EVar "foldRight") (EApp (EVar "letClauses") (EVar "step"))) (EApp (EVar "go") (EVar "rest"))) (EVar "binds"))) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "decls"))))
 (DTypeSig false "letClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyCon "LetBind") (TyFun (TyVar "b") (TyVar "b")))))
-(DFunDef false "letClauses" ((PVar "step") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "end")) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PCon "FunClause" (PVar "pats") (PVar "body")) (PVar "rest")) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EVar "rest")))) (EVar "end")) (EVar "clauses")))
+(DFunDef false "letClauses" ((PVar "step") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "end")) (ELetGroup ((lgb "clause" (clause ((PCon "FunClause" (PVar "pats") (PVar "body")) (PVar "rest")) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EVar "rest"))))) (EApp (EApp (EApp (EVar "foldRight") (EVar "clause")) (EVar "end")) (EVar "clauses"))))
 (DTypeSig true "funDefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "funDefs" ((PVar "decls")) (EApp (EApp (EApp (EVar "foldFunClauses") (ELam ((PVar "n") (PVar "pats") (PVar "body") (PVar "rest")) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EVar "rest")))) (EListLit)) (EVar "decls")))
 (DTypeSig true "methodArgs" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))
@@ -6112,7 +6113,7 @@ methodRowSameNameView rows =
 (DTypeSig true "foldFunClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyVar "b")))))
 (DFunDef false "foldFunClauses" ((PVar "step") (PVar "end") (PVar "decls")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "end")) (clause ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "pats") (PVar "body") PWild PWild) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EApp (EApp (EApp (EMethodRef "foldRight") (EApp (EVar "letClauses") (EVar "step"))) (EApp (EVar "go") (EVar "rest"))) (EVar "binds"))) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "decls"))))
 (DTypeSig false "letClauses" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyVar "b") (TyVar "b"))))) (TyFun (TyCon "LetBind") (TyFun (TyVar "b") (TyVar "b")))))
-(DFunDef false "letClauses" ((PVar "step") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "end")) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PCon "FunClause" (PVar "pats") (PVar "body")) (PVar "rest")) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EVar "rest")))) (EVar "end")) (EVar "clauses")))
+(DFunDef false "letClauses" ((PVar "step") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "end")) (ELetGroup ((lgb "clause" (clause ((PCon "FunClause" (PVar "pats") (PVar "body")) (PVar "rest")) (EApp (EApp (EApp (EApp (EVar "step") (EVar "n")) (EVar "pats")) (EVar "body")) (EVar "rest"))))) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "clause")) (EVar "end")) (EVar "clauses"))))
 (DTypeSig true "funDefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "funDefs" ((PVar "decls")) (EApp (EApp (EApp (EVar "foldFunClauses") (ELam ((PVar "n") (PVar "pats") (PVar "body") (PVar "rest")) (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "pats") (EVar "body"))) (EVar "rest")))) (EListLit)) (EVar "decls")))
 (DTypeSig true "methodArgs" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))

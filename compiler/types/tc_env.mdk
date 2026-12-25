@@ -2838,8 +2838,9 @@ foldFunClauses step end decls = go decls
     go (_ :: rest) = go rest
 
 letClauses : (String -> List Pat -> Expr -> b -> b) -> LetBind -> b -> b
-letClauses step (LetBind n clauses _ _) end =
-  foldRight ((FunClause pats body) rest => step n pats body rest) end clauses
+letClauses step (LetBind n clauses _ _) end = foldRight clause end clauses
+  where
+    clause (FunClause pats body) rest = step n pats body rest
 
 export
 funDefs : List Decl -> List (String, (List Pat, Expr))
