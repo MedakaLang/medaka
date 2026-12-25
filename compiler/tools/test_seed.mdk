@@ -62,10 +62,10 @@ armAbortReport engines = match !testSeedRef
 -- unescaped.
 abortEnvelopeTemplate : Unit -> String
 abortEnvelopeTemplate _ =
-  let diag = mkDiag SevError EPanic "\u{02}" None
+  let diag = mkDiag SevError EPanic "slot" None
   cjAllToJsonWith (abortEnvelopeFields ()) [(!currentEvalFile, "", [diag])]
     |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
-    |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
+    |> replaceAll "\"message\":\"slot\"" "\"message\":\"\u{02}\""
 
 -- Printed once after the summary of a run in which something failed; a green
 -- run prints nothing.

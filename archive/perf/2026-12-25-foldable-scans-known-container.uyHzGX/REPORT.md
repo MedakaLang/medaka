@@ -18,11 +18,15 @@ with a literal step stays a closure call), #5405 (a `Foldable` scan of an `Array
 The static-argument pass already turned a loop handed a known lambda into a
 first-order loop. The prelude's scans did not reach it. Five things were in the way:
 
-1. `any f = foldUntil step False` is written without its container, so a call
-   `any f xs` has one argument more than the definition takes and no pass treats
-   it as saturated. `take-tail-params`, the existing eta pass run a second time
-   before the optimising ones and allowed to count a top-level head, gives such a
-   definition the parameters it lacks.
+1. `any f = foldUntil step False` was written without its container, so a call
+   `any f xs` had one argument more than the definition takes and no pass treated
+   it as saturated. The prelude's five scans now name the container.
+   `take-tail-params`, the existing eta pass run a second time before the
+   optimising ones and allowed to count a top-level head, gives any other such
+   definition the parameters it lacks. It may not do so through a dictionary
+   parameter unless the program is a whole one: an importing program's impl can
+   take fewer parameters and do work before its last argument, which the added
+   parameter would repeat.
 2. A step kept in a `where` that reads its own dictionary (`elem`, `count`)
    blocked every later pass. `settle-local-functions`
    (`compiler/ir/core_opt_local_functions.mdk`, the one new pass) drops a local
@@ -98,6 +102,16 @@ The specializer's worker budget went from 64 a program and 6 a function to 128 a
 them copies of `elem`. The body-size limit, 96 nodes, and the total of 4,096 added nodes are
 as they were.
 
+Most of the `check` row is one runtime cost. `mdk_find_tail_vector` looked a
+function up by scanning a table with a row for each function the program names as a
+value, on every tail call of a partial application. Sampled by instructions over
+`check compiler/driver/medaka_cli.mdk`, that scan is 8.0% of the base and under
+0.01% of the candidate, whose code no longer takes that path there. Other programs
+still did: emitting a chain of 320 user-written binds took 10,977 M against the
+base's 4,884 M. The lookup now keeps recent answers, and that emission takes
+4,897 M. The base with this lookup was not built, so the share of the row left to
+the passes, about 2.5%, is derived and not measured.
+
 ## Evidence and validation
 
 - [per-element.tsv](per-element.tsv) holds every native probe,
@@ -109,8 +123,8 @@ as they were.
   inlined step rebinds, one step at two types, a read before a write the step
   makes, the elements seen and their order.
 - 341 generated programs of nested scans, folds and local loops, with printed
-  traces, agreed with a Python model on the VM, native (units and whole program)
-  and Wasm. The generator makes no program that traps. Ten hand-written ones that
+  traces, agreed with a Python model on the VM, native (whole program) and Wasm.
+  The generator makes no program that traps. Ten hand-written ones that
   do were compared with the base on the VM, the tree evaluator and native; two of
   them lost the operator's location on native until the change above.
 

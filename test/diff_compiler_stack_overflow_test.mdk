@@ -96,6 +96,60 @@ test "a doctest's stack overflow names the file" =
 
 test "a prop's stack overflow names the file" = namesFile "deep_in_prop" "3:9"
 
+-- 40M steps: at 8 bytes of frame a step, the least a call can leave, a scan or a
+-- loop that is not a jump overflows the 256 MB worker stack.  `Upto` holds no
+-- elements, so the scans walk no list of that length.
+deepScans : String
+deepScans =
+  """
+data Upto a = Upto Int (Int -> a)
+
+impl Foldable Upto where
+  foldUntil f z (Upto n at) = go 0 z
+    where
+      go i acc = if i >= n then acc else match f acc (at i)
+        Break done => done
+        Continue next => go (i + 1) next
+  fold f z (Upto n at) = go 0 z
+    where
+      go i acc = if i >= n then acc else go (i + 1) (f acc (at i))
+  foldRight f z t = foldRight f z (toList t)
+  toList (Upto n at) = map at [0..n]
+
+tally : (Foldable t, Num a, Eq a) => a -> t a -> a
+tally skip xs = fold (acc x => if x == skip then acc else acc + fromInt 1) (fromInt 0) xs
+
+bounce : Num a => Int -> a -> a
+bounce n start = up n start
+  where
+    up i acc = if i == 0 then acc else down (i - 1) (acc + fromInt 1)
+    down i acc = if i == 0 then acc else up (i - 1) (acc - fromInt 1)
+
+main =
+  let xs = Upto 40000000 (i => i)
+  println (any (x => x < 0) xs)
+  println (elem 39999999 xs)
+  println (debug (find (x => x > 39999998) xs))
+  println (count (x => x % 2 == 0) xs)
+  println (tally 7 xs)
+  println (bounce 40000001 5)
+"""
+
+test "scans and local loops of 40M steps run on the worker stack" = withScratchDir
+  (dir => match writeFile "\{dir}/main.mdk" deepScans
+    Err e => fail e
+    Ok _ => match succeeded (medakaBin ()) [
+      "build",
+      "\{dir}/main.mdk",
+      "-o",
+      "\{dir}/main.bin",
+    ]
+      Err e => fail e
+      Ok () => match boundedVerbSeconds 60 "\{dir}/main.bin" []
+        Ok (0, out, "") =>
+          expectEqual "False\nTrue\nSome 39999999\n20000000\n39999999\n6\n" out
+        other => fail (debug other))
+
 -- A program's own C code reads one word below the low end of the stack it runs
 -- on, with almost all of that stack free: a wild read, and no recursion.  The
 -- word lies in the guard region, where the end of the collector's heap can be.

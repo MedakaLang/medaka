@@ -1,0 +1,10 @@
+-- The loop is generalised by itself and used at the caller's one type.
+shares : (Num a, Eq a) => a -> List a -> a
+shares whole xs = go xs (fromInt 0)
+  where
+    go [] acc = acc
+    go (x :: rest) acc =
+      let part = whole / x
+      go rest (acc + part)
+
+main = println (shares 12 [3, 4, 0])

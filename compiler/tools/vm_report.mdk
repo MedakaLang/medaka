@@ -19,11 +19,13 @@ public export data VmReport = VmReport {
   clean : String,
 }
 
+-- The message is a word every report prints as it is, and its key tells the
+-- member from any other text: the serializer escapes a control character.
 entryTemplate : String -> Option Loc -> String
 entryTemplate file location =
-  render (cjFileEntry file "" [mkDiag SevError EPanic "\u{02}" location])
+  render (cjFileEntry file "" [mkDiag SevError EPanic "slot" location])
     |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
-    |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
+    |> replaceAll "\"message\":\"slot\"" "\"message\":\"\u{02}\""
 
 -- Ask the diagnostic serializer for the field order and coordinate convention.
 -- The four distinct numbers occur only in this fixed template.
