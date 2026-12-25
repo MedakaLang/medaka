@@ -140,6 +140,11 @@ BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # (builder_sources_on_main held in the build that kept it, or the box's cache gave
 # it); absent otherwise. Read by builder_kin in other trees (test/lib/builder_share.sh).
 BUILDER_SOURCES_STAMP="$BUILDER_DIR/sources"
+# Present while the builder is one the box stored for another code generator
+# (builder_take_last) and no build by it has stood in this tree. Until one has,
+# what it refuses or cannot link is taken as its being the wrong builder for the
+# tree, and the build goes on with two stages, as it would have with no builder.
+BUILDER_UNTRIED="$BUILDER_DIR/untried"
 # THE BUILDER'S GENERATION. A one-stage build is as fast as its builder is: the unit
 # store's keys, the program record and the front end's stores are the builder's, not
 # this tree's. A change that makes a compiler build faster therefore reaches a tree
@@ -913,7 +918,7 @@ builder_take() {
   _bt_ok=0
   rm -rf "$_bt"
   mkdir -p "$_bt" "$PKG_KEEP_DIR" || return 1
-  rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_SOURCES_STAMP"
+  rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_SOURCES_STAMP" "$BUILDER_UNTRIED"
   if cache_get "$_bt_key" "$_bt/entry.tar" "$BUILDER_STAMP" \
      && tar -xf "$_bt/entry.tar" -C "$_bt" medaka_emitter package.o key 2>/dev/null \
      && [ -s "$_bt/medaka_emitter" ] && [ -s "$_bt/package.o" ]; then
@@ -934,6 +939,7 @@ builder_take() {
     fi
     chmod +x "$_bt/medaka_emitter" && mv "$_bt/medaka_emitter" "$BUILDER" \
       && { [ "$_bt_codegen" != "$FP_CODEGEN" ] || printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP"; } \
+      && { [ "$_bt_codegen" = "$FP_CODEGEN" ] || : > "$BUILDER_UNTRIED"; } \
       && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
       && printf '%s\n' "$_bt_codegen" > "$BUILDER_STAMP" && _bt_ok=1
     [ "$_bt_ok" != 1 ] || builder_main_stamp
@@ -1251,7 +1257,7 @@ builder_from_kin() {
     cp "$_fk_from/base-record"/base-*.rec "$_fk_from/base-record"/base-*.ll "$_fk_tmp/pair/" 2>/dev/null || rm -f "$_fk_tmp/pair"/base-*
     if [ "$_fk_may" = 1 ] \
        && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_GENERATION_STAMP" "$BUILDER_SOURCES_STAMP" \
-            "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME" \
+            "$BUILDER_UNTRIED" "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME" \
        && mv "$_fk_tmp/package.o" "$PKG_KEEP_DIR/package.o" \
        && chmod +x "$_fk_tmp/medaka_emitter" && mv "$_fk_tmp/medaka_emitter" "$BUILDER"; then
       # The key says what the package was emitted from, so it is kept only when it
@@ -1316,7 +1322,8 @@ fi
 # would start from this same binary (see the cold start). To this build it is a
 # builder with an earlier code generator (see THE CODE GENERATOR IN ONE STAGE): one
 # stage stands when it and the binary it links print the same stdlib package, and
-# the build starts again with two when they do not, or when it refuses the tree.
+# the build starts again with two when they do not, or when it refuses the tree or
+# what it printed does not link (see BUILDER_UNTRIED).
 #
 # Not a tree whose sources are main's. Its two stages are what stores the builder of
 # this code generator, the record of its emission and its ./medaka for every tree
@@ -1327,11 +1334,13 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
    && [ ! -x "$BUILDER" ] && [ "$SOURCES_ON_MAIN" != "1" ]; then
   if builder_take_last; then
-    BUILDER_FROM_STORE=1
     echo "builder: taken from the build cache ($LAST_BUILDER_KEY), a medaka built from a tested commit of main with another code generator than this tree's."
     build_said "the builder came from the cache, of another code generator"
   fi
 fi
+# Also the one an earlier build took and did not get to the end with: its ./medaka
+# came from the cache, or it was stopped.
+if [ -x "$BUILDER" ] && [ -f "$BUILDER_UNTRIED" ]; then BUILDER_FROM_STORE=1; fi
 
 # One stage or two (see ONE STAGE). Decided here, ahead of the cold start, which a
 # one-stage build has no use for: it never runs $EMITTER to compile.
@@ -2951,6 +2960,15 @@ else
     echo "stage B: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $OUT ..."
     if ! cli_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
       rm -f "$OUT_NEW"
+      if [ "$ONE_STAGE" = "1" ] && [ "$BUILDER_FROM_STORE" = "1" ]; then
+        # Its code generator names a runtime this tree does not have, or the fault is
+        # the tree's own: two stages say which, as they did before there was a builder.
+        echo "stage B: what the builder taken from the build cache printed does not link here, so this build starts again with two stages. The link said:"
+        sed -n '1,12p' "$WORK/cc.err"
+        rm -rf "$WORK"
+        build_said "started again with two stages after $(( $(date +%s) - BUILD_T0 ))s: what the builder taken from the cache printed does not link"
+        exec env MEDAKA_TWO_STAGE=1 MEDAKA_BUILD_STARTED="$BUILD_T0" MEDAKA_BUILD_SAID="$BUILD_SAID" sh "$ROOT/test/build_native_medaka.sh"
+      fi
       echo "FAIL ($PCG_MODE codegen, medaka): $(cat "$WORK/cc.err")"; exit 1
     fi
   else
@@ -3020,7 +3038,10 @@ else
     mv "$OUT_NEW" "$OUT" || exit 1
   fi
   echo "stage B: built $OUT ($PCG_MODE_USED, $(( $(date +%s) - STAGE_B_T0 ))s for emit + link)."
-  if [ "$ONE_STAGE" = "1" ]; then build_said "one stage"; fi
+  if [ "$ONE_STAGE" = "1" ]; then
+    build_said "one stage"
+    rm -f "$BUILDER_UNTRIED"
+  fi
   build_said "stage B: $(( $(date +%s) - STAGE_B_T0 ))s for emit + link"
   BUILD_LINKED_T="$(date +%s)"
   if [ -n "$CLI_KEY" ]; then
@@ -3136,7 +3157,7 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
    && [ "$CLI_FP" = "$FP_COMPILER" ] \
    && grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
   mkdir -p "$BUILDER_DIR" \
-    && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_GENERATION_STAMP" "$BUILDER_SOURCES_STAMP" \
+    && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_GENERATION_STAMP" "$BUILDER_SOURCES_STAMP" "$BUILDER_UNTRIED" \
     && cp "$OUT" "$BUILDER.new.$$" && mv "$BUILDER.new.$$" "$BUILDER" \
     && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
     && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
