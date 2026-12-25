@@ -1,0 +1,52 @@
+import test.{Expectation(..), expectEqual}
+
+type C = String @FileRead "cfg/*"
+
+one : C
+one = "cfg/a"
+
+shown : (p : String) -> <FileRead p, Stdout> Unit
+shown p = println p
+
+within : List C -> Bool
+within _ = True
+
+cell = Ref []
+
+stored = Ref []
+
+held = Ref []
+
+tested = Ref []
+
+unread = Ref []
+
+interface Q a where
+  pl : a -> List C
+  wr : a -> Unit
+  rd : a -> <FileRead "cfg/*", Stdout> Unit
+  dl : a -> List C
+  dl _ =
+    held := [one]
+    !held
+
+impl Q Bool where
+  pl _ =
+    cell := [one]
+    !cell
+  wr _ =
+    stored := [one]
+    unread := ["etc/anything"]
+  rd _ = match !stored
+    s :: _ => shown s
+    [] => ()
+
+test "a test body writes and reads a cell of the module" =
+  tested := [one]
+  expectEqual True (within !tested)
+
+main : <FileRead "cfg/*", Stdout> Unit
+main =
+  wr True
+  rd True
+  println (debug (pl True, dl True))

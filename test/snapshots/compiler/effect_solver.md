@@ -1,5 +1,5 @@
 # META
-source_lines=2254
+source_lines=2267
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -104,7 +104,7 @@ public export data SummaryFailure c = SummaryFailure {
 -- once the group closes, and later uses there bound them.  An owned variable
 -- in no member's type is internal to the scope; one nothing bounds below
 -- takes the empty authority.  [rlTyped] is `None` for a scope that names no
--- member types, which defaults nothing.
+-- types, which defaults nothing.
 public export data ScopeRoles = ScopeRoles {
   -- each authority with the members, by index, whose schemes quantify it, read
   -- when asked as [rlMemberAuths] is
@@ -115,6 +115,10 @@ public export data ScopeRoles = ScopeRoles {
   -- member (`transferOutwardChoices`)
   rlOutwardRows : Map Int Unit,
   rlTyped : Option (Map Int Unit),
+  -- whether [rlTyped] is the types of a binding group's members, whose
+  -- variables are the group's binders (`binderAuth`); any other scope binds
+  -- its universals alone
+  rlBindsMembers : Bool,
   -- each member's authorities in group order, read when asked: a solve links
   -- one member's variable to another's, and membership must follow the link
   rlMemberAuths : Unit -> List (Map Int Unit),
@@ -127,8 +131,17 @@ noScopeRoles = ScopeRoles {
   rlOutward = M.empty,
   rlOutwardRows = M.empty,
   rlTyped = None,
+  rlBindsMembers = False,
   rlMemberAuths = _ => [],
 }
+
+-- The roles of a scope that closes no binding and whose value has the type
+-- mentioning [typed], a contract's body: an owned variable outside that type
+-- is internal, and its binders are its universals as in a scope that names no
+-- types.
+export
+valueScopeRoles : Map Int Unit -> ScopeRoles
+valueScopeRoles typed = { noScopeRoles | rlTyped = Some typed }
 
 -- Whether an unbound owned variable of this scope may take the empty
 -- authority: it is in no member's type.
@@ -972,8 +985,8 @@ localRigidAuth _ rigid cell = match !cell
 -- own universals (minted at its level, not an enclosing function's) or an
 -- owned variable the group's schemes generalize.  Either means nothing
 -- outside the group, so an obligation naming one is kept as a residual or
--- decided here.  A scope that names no member types treats every universal
--- as its own, as before.
+-- decided here.  A scope that closes no binding group treats every universal
+-- as its own.
 binderAuth : SummaryScope c ->
   Map Int Unit ->
   Map Int Unit ->
@@ -981,14 +994,14 @@ binderAuth : SummaryScope c ->
   Ref Authvar ->
   Bool
 binderAuth scope rigid outward roles cell = match roles.rlTyped
-  Some typed => match !cell
+  Some typed if roles.rlBindsMembers => match !cell
     AUnbound id level _ _ _ =>
       M.has id typed
         && not (M.has id outward)
         && (M.has id rigid && level >= scope.essLevel
           || ownedFlexibleAuth scope rigid cell)
     ALink _ _ _ _ => False
-  None => localRigidAuth scope rigid cell
+  _ => localRigidAuth scope rigid cell
 
 -- The solve in which every owned flexible variable takes the join of its lower bounds,
 -- its least solution.  Variables bounded by each other collapse to one
@@ -2271,9 +2284,11 @@ relationProven escape rel =
 (DData Private "SummaryNode" () ((variant "SummaryNode" (ConNamed (field "esnCell" (TyApp (TyCon "Ref") (TyCon "Effvar"))) (field "esnLowers" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))))))) ())
 (DData Private "RowRelation" ("c") ((variant "RowRelation" (ConNamed (field "esrLower" (TyCon "EffRow")) (field "esrUpper" (TyCon "EffRow")) (field "esrExact" (TyCon "Bool")) (field "esrContext" (TyVar "c")) (field "esrProtected" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))) ())
 (DData Public "SummaryFailure" ("c") ((variant "SummaryFailure" (ConNamed (field "esfLower" (TyCon "EffRow")) (field "esfUpper" (TyCon "EffRow")) (field "esfExact" (TyCon "Bool")) (field "esfContext" (TyVar "c")) (field "esfAuthority" (TyApp (TyCon "Option") (TyTuple (TyCon "Authority") (TyCon "Authority")))) (field "esfWrittenUpper" (TyApp (TyCon "Option") (TyCon "Authority"))) (field "esfLabel" (TyApp (TyCon "Option") (TyCon "String"))) (field "esfResidualOf" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DData Public "ScopeRoles" () ((variant "ScopeRoles" (ConNamed (field "rlQuantified" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) (field "rlOutward" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlOutwardRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlTyped" (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rlMemberAuths" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))))) ())
+(DData Public "ScopeRoles" () ((variant "ScopeRoles" (ConNamed (field "rlQuantified" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) (field "rlOutward" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlOutwardRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlTyped" (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rlBindsMembers" (TyCon "Bool")) (field "rlMemberAuths" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))))) ())
 (DTypeSig true "noScopeRoles" (TyCon "ScopeRoles"))
-(DFunDef false "noScopeRoles" () (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EVar "M.empty"))) (fa "rlOutward" (EVar "M.empty")) (fa "rlOutwardRows" (EVar "M.empty")) (fa "rlTyped" (EVar "None")) (fa "rlMemberAuths" (ELam (PWild) (EListLit))))))
+(DFunDef false "noScopeRoles" () (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EVar "M.empty"))) (fa "rlOutward" (EVar "M.empty")) (fa "rlOutwardRows" (EVar "M.empty")) (fa "rlTyped" (EVar "None")) (fa "rlBindsMembers" (EVar "False")) (fa "rlMemberAuths" (ELam (PWild) (EListLit))))))
+(DTypeSig true "valueScopeRoles" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "ScopeRoles")))
+(DFunDef false "valueScopeRoles" ((PVar "typed")) (ERecordUpdate (EVar "noScopeRoles") ((fa "rlTyped" (EApp (EVar "Some") (EVar "typed"))))))
 (DTypeSig false "internalAuth" (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))))
 (DFunDef false "internalAuth" ((PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) () (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "typed")))) (arm (PCon "None") () (EVar "False"))))
 (DData Public "ScopeOutcome" ("c") ((variant "ScopeOutcome" (ConNamed (field "esoFailures" (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyVar "c")))) (field "esoResiduals" (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "AuthWanted") (TyVar "c")))))))) ())
@@ -2388,7 +2403,7 @@ relationProven escape rel =
 (DTypeSig false "localRigidAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))
 (DFunDef false "localRigidAuth" (PWild (PVar "rigid") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid"))) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "binderAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))))
-(DFunDef false "binderAuth" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "typed")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EBinOp ">=" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell"))))) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "False")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "localRigidAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")))))
+(DFunDef false "binderAuth" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) ((GBool (EFieldAccess (EVar "roles") "rlBindsMembers"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "typed")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EBinOp ">=" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell"))))) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "False")))) (arm PWild () (EApp (EApp (EApp (EVar "localRigidAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")))))
 (DTypeSig false "ownedSolve" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyCon "AuthSolve"))))))))
 (DFunDef false "ownedSolve" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "held") (PVar "internal") (PVar "widen")) (EBlock (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "held")))) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (DoExpr (ERecordCreate "AuthSolve" ((fa "asOwned" (EVar "owned")) (fa "asFixed" (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (fa "asHeld" (EVar "held")) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "internal") (EVar "cell"))))) (fa "asWiden" (EVar "widen")))))))
 (DTypeSig false "withoutRigid" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
@@ -2561,9 +2576,11 @@ relationProven escape rel =
 (DData Private "SummaryNode" () ((variant "SummaryNode" (ConNamed (field "esnCell" (TyApp (TyCon "Ref") (TyCon "Effvar"))) (field "esnLowers" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))))))) ())
 (DData Private "RowRelation" ("c") ((variant "RowRelation" (ConNamed (field "esrLower" (TyCon "EffRow")) (field "esrUpper" (TyCon "EffRow")) (field "esrExact" (TyCon "Bool")) (field "esrContext" (TyVar "c")) (field "esrProtected" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))) ())
 (DData Public "SummaryFailure" ("c") ((variant "SummaryFailure" (ConNamed (field "esfLower" (TyCon "EffRow")) (field "esfUpper" (TyCon "EffRow")) (field "esfExact" (TyCon "Bool")) (field "esfContext" (TyVar "c")) (field "esfAuthority" (TyApp (TyCon "Option") (TyTuple (TyCon "Authority") (TyCon "Authority")))) (field "esfWrittenUpper" (TyApp (TyCon "Option") (TyCon "Authority"))) (field "esfLabel" (TyApp (TyCon "Option") (TyCon "String"))) (field "esfResidualOf" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DData Public "ScopeRoles" () ((variant "ScopeRoles" (ConNamed (field "rlQuantified" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) (field "rlOutward" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlOutwardRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlTyped" (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rlMemberAuths" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))))) ())
+(DData Public "ScopeRoles" () ((variant "ScopeRoles" (ConNamed (field "rlQuantified" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) (field "rlOutward" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlOutwardRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "rlTyped" (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rlBindsMembers" (TyCon "Bool")) (field "rlMemberAuths" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))))) ())
 (DTypeSig true "noScopeRoles" (TyCon "ScopeRoles"))
-(DFunDef false "noScopeRoles" () (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EVar "M.empty"))) (fa "rlOutward" (EVar "M.empty")) (fa "rlOutwardRows" (EVar "M.empty")) (fa "rlTyped" (EVar "None")) (fa "rlMemberAuths" (ELam (PWild) (EListLit))))))
+(DFunDef false "noScopeRoles" () (ERecordCreate "ScopeRoles" ((fa "rlQuantified" (ELam (PWild) (EVar "M.empty"))) (fa "rlOutward" (EVar "M.empty")) (fa "rlOutwardRows" (EVar "M.empty")) (fa "rlTyped" (EVar "None")) (fa "rlBindsMembers" (EVar "False")) (fa "rlMemberAuths" (ELam (PWild) (EListLit))))))
+(DTypeSig true "valueScopeRoles" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyCon "ScopeRoles")))
+(DFunDef false "valueScopeRoles" ((PVar "typed")) (ERecordUpdate (EVar "noScopeRoles") ((fa "rlTyped" (EApp (EVar "Some") (EVar "typed"))))))
 (DTypeSig false "internalAuth" (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))))
 (DFunDef false "internalAuth" ((PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) () (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "typed")))) (arm (PCon "None") () (EVar "False"))))
 (DData Public "ScopeOutcome" ("c") ((variant "ScopeOutcome" (ConNamed (field "esoFailures" (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyVar "c")))) (field "esoResiduals" (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "AuthWanted") (TyVar "c")))))))) ())
@@ -2678,7 +2695,7 @@ relationProven escape rel =
 (DTypeSig false "localRigidAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))
 (DFunDef false "localRigidAuth" (PWild (PVar "rigid") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid"))) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "binderAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))))
-(DFunDef false "binderAuth" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "typed")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EBinOp ">=" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell"))))) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "False")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "localRigidAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")))))
+(DFunDef false "binderAuth" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) ((GBool (EFieldAccess (EVar "roles") "rlBindsMembers"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "typed")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EBinOp ">=" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell"))))) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "False")))) (arm PWild () (EApp (EApp (EApp (EVar "localRigidAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")))))
 (DTypeSig false "ownedSolve" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyCon "AuthSolve"))))))))
 (DFunDef false "ownedSolve" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "held") (PVar "internal") (PVar "widen")) (EBlock (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "held")))) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (DoExpr (ERecordCreate "AuthSolve" ((fa "asOwned" (EVar "owned")) (fa "asFixed" (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (fa "asHeld" (EVar "held")) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "internal") (EVar "cell"))))) (fa "asWiden" (EVar "widen")))))))
 (DTypeSig false "withoutRigid" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))

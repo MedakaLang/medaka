@@ -3,7 +3,7 @@ argPerformableOccs : ModuleCtx -> List (String, List Kind) -> Bool -> Ty -> List
 argumentAuthority : (Mono -> String -> Option Mono) -> TcEnv -> Param -> Option Expr -> Mono -> Authority
 atOpenSite : ModuleCtx -> Map String (List (EffRow, Loc)) -> SummaryFailure ObligationSite -> SummaryFailure ObligationSite
 atomsAbsorbedInto : Int -> List AbsorptionEvent -> List Atom
-beginEffectContract : ModuleCtx -> EffRow -> Mono -> (Map Int Unit, Map Int Unit)
+beginEffectContract : ModuleCtx -> EffRow -> Mono -> EffectContract
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
 bodySpine : ModuleCtx -> Int -> Ty -> Ty
 borrowedEffectCells : ModuleCtx -> Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
@@ -39,8 +39,7 @@ effVarOccEscape : GraphCtx -> String -> List Atom -> List (String, List Atom) ->
 effectSiteOf : ModuleCtx -> ObligationSite -> Option String -> Option Authority -> Option Loc
 extensionBase : Expr -> Option Expr
 failureBound : SummaryFailure ObligationSite -> Option Authority
-finishEffectContract : DynCtx -> (Map Int Unit, Map Int Unit) -> Unit
-finishEffectSummaryScope : ModuleCtx -> Option GroupCtx -> Map Int Unit -> Map Int (Ref Effvar) -> Unit
+finishEffectContract : DynCtx -> EffectContract -> Unit
 finishEffectSummaryScopeKeeping : ModuleCtx -> Option GroupCtx -> ScopeRoles -> Map Int Unit -> Map Int (Ref Effvar) -> Map Int (List AuthResidual)
 finishValueEffectsKeeping : DynCtx -> List (Bool, Mono) -> Map Int (List AuthResidual)
 flushPendingEscapes : ModuleCtx -> Option GroupCtx -> Unit

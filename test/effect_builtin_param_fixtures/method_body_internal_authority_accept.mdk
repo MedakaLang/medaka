@@ -1,0 +1,27 @@
+type C = String @FileRead "cfg/*"
+
+one : C
+one = "cfg/a"
+
+interface Q a where
+  ql : a -> Option C
+  pl : a -> List C
+  dl : a -> List C
+  dl x = if isSome (ql x) then pl x else []
+
+impl Q Bool where
+  ql b = if b then Some one else None
+  pl b = if b then [one] else []
+
+impl Q Int where
+  ql n = match n
+    0 => None
+    _ => Some one
+  pl n
+    | n > 0 = [one]
+    | otherwise = []
+  dl n = match ql n
+    Some c => [c]
+    None => []
+
+main = println (debug (ql True, pl False, dl True, pl 0, dl 1))

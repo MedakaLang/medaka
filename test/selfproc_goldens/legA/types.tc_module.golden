@@ -20,6 +20,7 @@ checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map Strin
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
+closeRoot : TcEnv -> Map Int Unit -> List (SummaryFailure ObligationSite)
 containsRowKey : String -> List CeRow -> Bool
 contextIn : Map String (List VecObl) -> String -> List VecObl
 ctorSpelling : GraphCtx -> String -> List String -> String -> String

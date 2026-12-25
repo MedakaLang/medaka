@@ -1,0 +1,46 @@
+data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+data Files = Files (p : Authority FileRead) (List (String @p))
+
+un : Dir p -> List (String @p)
+un (Dir xs) = xs
+
+some : Files
+some = Files ["cfg/a"]
+
+cfgFile : String @FileRead "cfg/*"
+cfgFile = "cfg/a"
+
+seen = Ref []
+
+extra = Ref []
+
+seed : Unit -> Unit
+seed _ = seen := [cfgFile]
+
+note : String -> Unit
+note s = seen := s :: !seen
+
+reset : Unit -> Unit
+reset _ = extra := un (Dir [])
+
+interface Q a where
+  look : a -> (p : String) -> <FileRead p, Stdout> Unit
+  add : a -> Unit
+  files : a -> Dir p -> List (String @p)
+
+impl Q Bool where
+  look _ p =
+    seen := p :: !seen
+    println p
+  add _ = match some
+    Files xs => seen := xs
+  files _ d = un d ++ !extra
+
+main =
+  seed ()
+  note "anything"
+  look True "tmp/x"
+  add True
+  reset ()
+  println (debug (length !seen, files True (Dir ["cfg/a"])))
