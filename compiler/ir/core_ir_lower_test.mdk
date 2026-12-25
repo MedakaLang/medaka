@@ -450,14 +450,14 @@ g p = match p
       (map (b => map armPatText (decisionArms b)) bodies),
   ]
 
-test "a guard-bind through an or-pattern expands the arm over its alternatives" =
+test "a guard-bind through an or-pattern is one arm, whose guard tries the alternatives" =
   let source = orColors ++ """
 h c = match c
   _ if (A | B) <- c => 1
   _ => 0
 """
   expectEqual
-    [["arm?", "alt0?", "arm"]]
+    [["arm?", "arm"]]
     (map (c => armShapes (clauseBody c)) (orClauses "h" (orLowered source)))
 
 test "an unguarded or-pattern parameter is tested by a decision over a fresh one" =

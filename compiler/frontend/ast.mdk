@@ -1036,29 +1036,13 @@ export
 paramCandidates : List Pat -> List (List Pat)
 paramCandidates ps = if any patHasOr ps then orProduct ps else [ps]
 
--- The (pattern, guards) rows a match arm stands for, in try order: the pattern's
--- candidates and, under each, the candidates of its guard-bind patterns.  A
--- failing guard moves to the next row, so a guard re-runs under each matching
--- alternative before control leaves the arm.
-export
-armCandidates : Pat -> List Guard -> List (Pat, List Guard)
-armCandidates pat guards =
-  let gss = guardCandidates guards
-  flatMap (p => map (gs => (p, gs)) gss) (orCandidates pat)
-
-guardCandidates : List Guard -> List (List Guard)
-guardCandidates [] = [[]]
-guardCandidates ((GBool e) :: qs) = map (GBool e :: _) (guardCandidates qs)
-guardCandidates ((GBind p e) :: qs) =
-  let rest = guardCandidates qs
-  flatMap (q => map (GBind q e :: _) rest) (orCandidates p)
-
 -- Whether a match arm's pattern or one of its guard-bind patterns holds an
 -- or-pattern.
 export
 armHasOr : Pat -> List Guard -> Bool
 armHasOr pat guards = patHasOr pat || any guardHasOr guards
 
+export
 guardHasOr : Guard -> Bool
 guardHasOr (GBind p _) = patHasOr p
 guardHasOr (GBool _) = False

@@ -3,13 +3,60 @@
 -- patterns as Core holds them.
 
 import frontend.ast.{
-  Addr(..), Guard(..), Lit(..), Loc(..), Pat(..), RecPatField(..), noBinderId,
-  noDeclLoc
+  Addr(..), Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..),
+  RecPatField(..), guardHasOr, noBinderId, noDeclLoc, orCandidates,
+  patBoundNames
 }
 import ir.core_ir.{CArm(..), CExpr(..), CTBranch(..), CTree(..), FailSite(..)}
 import ir.core_walk.{foldKids, guardBinders, patBinders}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import support.util.{listLen, reverseL}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omKeys, omLookup}
+import support.util.{isEmptyL, listLen, reverseL}
+
+-- The (pattern, guards) rows a match arm stands for, in try order: one for each
+-- candidate of the pattern.  A failing guard moves to the next row, so a guard
+-- re-runs under each matching alternative before control leaves the arm.
+export
+armCandidates : Pat -> List Guard -> List (Pat, List Guard)
+armCandidates pat guards =
+  let guards' = guardsOverValues guards
+  map (p => (p, guards')) (orCandidates pat)
+
+-- [guards] with no or-pattern in a guard bind.  `p | q <- e` tries [p] and then [q]
+-- on one value of [e], and the guards after it under each, so those guards move into
+-- a match over [e] that answers with what they and the pattern bind, in a list that
+-- is empty when no alternative passes.
+guardsOverValues : List Guard -> List Guard
+guardsOverValues [] = []
+guardsOverValues (g :: gs)
+  | (GBind p e) <- g, guardHasOr g =
+    let tried = Arm p gs
+    let names =
+      omKeys (omFromNames (patBoundNames p ++ flatMap guardNames gs) omEmpty)
+    if isEmptyL names then
+      [
+        GBool
+          (EMatch e [
+            tried (ELit (LBool True)),
+            Arm PWild [] (ELit (LBool False)),
+          ]),
+      ]
+    else
+      let var = x => PVar x noDeclLoc noBinderId
+      let bound = tried (EListLit [oneOrTuple ETuple (map EVar names)])
+      [
+        GBind
+          (PList [oneOrTuple PTuple (map var names)])
+          (EMatch e [bound, Arm PWild [] (EListLit [])]),
+      ]
+  | otherwise = g :: guardsOverValues gs
+
+guardNames : Guard -> List String
+guardNames (GBind p _) = patBoundNames p
+guardNames (GBool _) = []
+
+oneOrTuple : (List a -> a) -> List a -> a
+oneOrTuple _ [x] = x
+oneOrTuple tuple xs = tuple xs
 
 -- [t] with every miss leaf raising [site].
 export
