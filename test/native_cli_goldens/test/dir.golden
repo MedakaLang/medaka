@@ -2,6 +2,7 @@ running doctests in test/native_cli_fixtures/test_dir/fail.mdk
   FAIL test/native_cli_fixtures/test_dir/fail.mdk:5: sub 5 2
        expected: 99
          actual: 3
+     differs at: character 1, U+0039 expected and U+0033 actual
 
 test/native_cli_fixtures/test_dir/fail.mdk: 0/1 passed (1 failed, 0 errors)
 running doctests in test/native_cli_fixtures/test_dir/ok.mdk

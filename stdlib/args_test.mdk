@@ -5,9 +5,8 @@
 import args.{
   ArgSpec, Args(..), Outcome(..), Trailing(..), commandOf, flag, flagFloat,
   flagInt, flagValue, flagValues, floatValue, intValue, invalidValueMessage,
-  lastValue, missingValueMessage, oneOf, outcomeOf, parse, script, spec,
-  switch, unknownFlagMessage, usageOf, value, withNoOperands, withOperands,
-  withTrailing
+  lastValue, missingValueMessage, oneOf, outcomeOf, parse, script, spec, switch,
+  unknownFlagMessage, usageOf, value, withNoOperands, withOperands, withTrailing
 }
 import string.{join}
 import test.{expectAll, expectEqual, fail, expectFalse}

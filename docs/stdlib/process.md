@@ -38,6 +38,7 @@ data PipeChoice
   = Piped
   | Null
   | Inherit
+  | ToStdout
 ```
 
 What one of the child's standard streams is connected to: `Piped` for a
@@ -45,6 +46,11 @@ pipe this program reads or writes, `Null` for the null device, and
 `Inherit` for the same stream of this program, such as its terminal. A
 stream this program does not have open is given to the child as the null
 device.
+
+`ToStdout`, for `stderr` only, sends the child's standard error wherever
+its standard output goes, as `2>&1` does in a shell, so the two arrive in
+the order the child writes them. It is refused with `InvalidSpawn` for
+`stdin` or `stdout`.
 
 Instances: `Eq`, `Debug`
 
@@ -493,7 +499,7 @@ because the number may by then name another process.
 
 ```
 data RunOptions
-  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int }
+  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int, mergeStderr : Bool }
 ```
 
 What `run` is asked to do, read from `runOptions` and changed field by
@@ -508,6 +514,11 @@ given as `Some (encodeUtf8 text)`; `None` connects standard input to the
 null device. `timeoutMs` is the time limit in
 milliseconds, counted from the start of the child; `None` sets no limit,
 and a limit of zero or less ends the child at the first look.
+
+`mergeStderr` sends the child's standard error into its standard output,
+as `2>&1` does, so the run reads one stream in the order the child wrote
+it: what the child writes to either arrives as standard output, and the
+run's standard error is empty.
 
 `outputLimit` is the most bytes the run takes from each of the child's
 two output streams. When either stream passes it, the child's group is
@@ -525,7 +536,8 @@ runOptions : RunOptions
 ```
 
 The options `run` starts from: no arguments, the working directory `/`,
-an empty environment, no input, no time limit and no output limit.
+an empty environment, no input, no time limit, no output limit, and the
+child's two output streams kept apart.
 
 `inheritOptions ()` starts from the caller's own directory and environment
 instead.

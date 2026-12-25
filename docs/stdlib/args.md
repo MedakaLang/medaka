@@ -462,6 +462,8 @@ The error for a value a `OneOf`, `IntValue` or `FloatValue` flag does not accept
 "medaka test: --engine: unrecognized value 'zzz' (known: eval, native)"
 > invalidValueMessage (spec "gate" [intValue ["--jobs"] "N" "j"]) "--jobs" "x"
 "medaka gate: --jobs: expected an integer, got 'x'"
+> invalidValueMessage (spec "gate" [intValue ["--jobs"] "N" "j"]) "--jobs" "99999999999999999999"
+"medaka gate: --jobs: integer out of range, got '99999999999999999999': an integer is from -4611686018427387904 to 4611686018427387903"
 ```
 
 ### `helpBlockOf`
@@ -651,6 +653,42 @@ The value of the flag's last occurrence, or `None`.
 ```medaka
 > map (a => lastValue "--out" a) (parse (spec "fmt" [value ["--out"] "P" "o"]) ["--out", "a", "--out", "b"])
 Ok (Some "b")
+```
+
+### `flagInt`
+
+```
+flagInt : String -> Args -> Option Int
+flagInt nm a
+```
+
+The value of the flag's first occurrence as an `Int`, or `None`.
+
+The flag is declared with `intValue`, whose value `parse` has already
+checked, so `None` means the flag was not given.
+
+```medaka
+> map (a => flagInt "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) ["--jobs", "4"])
+Ok (Some 4)
+> map (a => flagInt "--jobs" a) (parse (spec "gate" [intValue ["--jobs"] "N" "j"]) [])
+Ok None
+```
+
+### `flagFloat`
+
+```
+flagFloat : String -> Args -> Option Float
+flagFloat nm a
+```
+
+The value of the flag's first occurrence as a `Float`, or `None`.
+
+The flag is declared with `floatValue`, whose value `parse` has already
+checked, so `None` means the flag was not given.
+
+```medaka
+> map (a => flagFloat "--factor" a) (parse (spec "r" [floatValue ["--factor"] "F" "f"]) ["--factor", "1.5"])
+Ok (Some 1.5)
 ```
 
 ### `flagValues`

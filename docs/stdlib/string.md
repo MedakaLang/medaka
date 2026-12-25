@@ -793,7 +793,7 @@ The lines of `s`, split on `\n`.
 
 A `\r` before the `\n` is removed, so Windows line endings work too.
 Unlike `fs.readLines`, this keeps the final empty line when `s` ends in
-a newline.
+a newline; `splitLines` drops it.
 
 ```medaka
 > lines "a\nb\nc"
@@ -802,6 +802,28 @@ a newline.
 ["a", ""]
 > lines ""
 [""]
+```
+
+### `splitLines`
+
+```
+splitLines : String -> List String
+splitLines s
+```
+
+The lines of `s`, as a file's lines are read.
+
+Lines are split on `\n`, with a `\r` before it removed. A final `\n`
+ends the last line rather than starting an empty one, and the empty
+string has no lines. `lines` keeps that final empty line.
+
+```medaka
+> splitLines "a\r\nb\n"
+["a", "b"]
+> splitLines "a\n\n"
+["a", ""]
+> splitLines ""
+[]
 ```
 
 ### `stripCR`

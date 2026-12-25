@@ -57,8 +57,8 @@ import io_error.{
 import list.{last, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines,
-  startsWith, stripPrefix, stripSuffix, take
+  contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines, startsWith,
+  stripPrefix, stripSuffix, take
 }
 
 -- # Files and directories
@@ -410,8 +410,7 @@ absoluteDir dir =
    directory. -}
 export
 createNew : (path : String) -> <FileWrite path> Result IoError Bool
-createNew path =
-  mapErr (fromHostTextAt path) (createPrivateEntryRaw path False)
+createNew path = mapErr (fromHostTextAt path) (createPrivateEntryRaw path False)
 
 {- | Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 

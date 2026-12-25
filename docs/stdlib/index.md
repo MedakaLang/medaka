@@ -44,6 +44,8 @@ A command-line argument parser.
 - [`flag`](args.md#flag): `String -> Args -> Bool`
 - [`flagValue`](args.md#flagvalue): `String -> Args -> Option String`
 - [`lastValue`](args.md#lastvalue): `String -> Args -> Option String`
+- [`flagInt`](args.md#flagint): `String -> Args -> Option Int`
+- [`flagFloat`](args.md#flagfloat): `String -> Args -> Option Float`
 - [`flagValues`](args.md#flagvalues): `String -> Args -> List String`
 
 ## [`array`](array.md)
@@ -567,6 +569,7 @@ Reading and writing delimiter-separated text: CSV, and TSV by choosing a tab as 
 
 - [`parse`](csv.md#parse): `String -> Result String (List (List String))`
 - [`parseWith`](csv.md#parsewith): `Char -> String -> Result String (List (List String))`
+- [`parseWithLines`](csv.md#parsewithlines): `Char -> String -> Result String (List (Int, List String))`
 - [`render`](csv.md#render): `List (List String) -> String`
 - [`renderWith`](csv.md#renderwith): `Char -> List (List String) -> String`
 
@@ -701,6 +704,7 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`FileKind`](fs.md#filekind): `data FileKind`
 - [`entryKind`](fs.md#entrykind): `(path : String) -> <FileRead path> Result IoError FileKind`
 - [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
+- [`createNew`](fs.md#createnew): `(path : String) -> <FileWrite path> Result IoError Bool`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result IoError Unit`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> <e> Result String String) -> <FileRead path, FileWrite path | e> Result IoError Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result IoError Unit`
@@ -1939,6 +1943,7 @@ Operations on `String`.
 - [`splitAt`](string.md#splitat): `Int -> String -> (String, String)`
 - [`split`](string.md#split): `String -> String -> List String`
 - [`lines`](string.md#lines): `String -> List String`
+- [`splitLines`](string.md#splitlines): `String -> List String`
 - [`stripCR`](string.md#stripcr): `String -> String`
 - [`words`](string.md#words): `String -> List String`
 - [`unlines`](string.md#unlines): `List String -> String`
@@ -2020,7 +2025,7 @@ Assertions for unit tests.
 - [`expectOk`](test.md#expectok): `(Debug e, Debug a) => Result e a -> Expectation`
 - [`expectErr`](test.md#expecterr): `(Debug e, Debug a) => Result e a -> Expectation`
 - [`expectErrContains`](test.md#expecterrcontains): `(Debug e, Debug a, Display e) => String -> Result e a -> Expectation`
-- [`expectOkThen`](test.md#expectokthen): `(Debug e, Display e) => (a -> Expectation) -> Result e a -> Expectation`
+- [`expectOkThen`](test.md#expectokthen): `(Debug x, Display x) => (a -> <e> Expectation) -> Result x a -> <e> Expectation`
 - [`expectSome`](test.md#expectsome): `Debug a => Option a -> Expectation`
 - [`expectNone`](test.md#expectnone): `Debug a => Option a -> Expectation`
 - [`expectWithin`](test.md#expectwithin): `Float -> Float -> Float -> Expectation`

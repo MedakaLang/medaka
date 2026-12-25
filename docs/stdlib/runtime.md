@@ -68,8 +68,9 @@ Flushes buffered standard output.
 readLine : Unit -> <Stdin> String
 ```
 
-Reads one line from standard input, without its newline. Bytes that are
-not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+Reads one line from standard input, without its LF and a CR just before
+it, as `file.readLine` reads a line. Bytes that are not valid UTF-8 read as
+U+FFFD, one per ill-formed sequence.
 
 ### `readLineOpt`
 
@@ -77,8 +78,9 @@ not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
 readLineOpt : Unit -> <Stdin> Option String
 ```
 
-Reads one line from standard input, or `None` at end of input. Bytes
-that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+Reads one line from standard input, or `None` at end of input. The line
+ends as `readLine`'s does. Bytes that are not valid UTF-8 read as U+FFFD,
+one per ill-formed sequence.
 
 ### `readAll`
 
