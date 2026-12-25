@@ -33,6 +33,7 @@ import ir.core_opt_inline.{
   settledByLiterals,
   skipOtherwise,
 }
+import ir.core_opt_held.{newStore}
 import ir.core_opt_simplify.{SimplifyFacts(..), coreOtherwise, simplifyProgram}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
@@ -401,10 +402,8 @@ amountThree = [CVar "y" AGlobal, CLit (LInt 3)]
 
 intFacts : SimplifyFacts
 intFacts =
-  SimplifyFacts
-    intRows
-    (planConstructors (CProgram [] [] [] [] [] noDeclFacts))
-    omEmpty
+  let ctors = planConstructors (CProgram [] [] [] [] [] noDeclFacts)
+  SimplifyFacts intRows ctors omEmpty (newStore ctors)
 
 test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
   expectEqual
