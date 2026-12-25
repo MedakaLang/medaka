@@ -1,0 +1,7 @@
+-- §6.3 D3: the element literal of a local `let` defaults at the binding's own close, in
+-- result position as well, so `k : c -> Int` and its use at Float is a type mismatch.
+-- The nearest accepted program is `local-boundary-determines-own-goals.mdk`, which uses
+-- the binding at Int.  Hand-derived: REJECT on all three verbs, T-TYPE-MISMATCH.
+main =
+  let k z = [|5|][0]
+  println (k 9 : Float)

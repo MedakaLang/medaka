@@ -841,10 +841,21 @@ generalization, so that a binding's scheme is built from the improved type
 rather than having a quantified variable bound after the fact
 (`wrap y = pick [y] []` generalizes to `a -> List a`;
 `test/dict_fixtures/impl-improvement-unique-instance.mdk`). A local `let` or
-`where` component is improved and defaults at its own boundary first, before it
-generalizes, with an enclosing binder's variables held as constants
-(`improveLocalGoals`). Its obligations still reach the enclosing group's close,
-but a variable already improved or defaulted there is no longer free.
+`where` component settles at its own boundary first, before it generalizes, by the
+same steps (`settleLocalBoundary`): improvement, determination, its numeric
+defaulting, then improvement and determination again. The variables in an argument
+position of its members' types are its uses' to choose and are held rigid by
+determination. An enclosing binder's variables take part in improvement as
+constants, and a goal that mentions one is determined at that binder's close, not
+here. So `let k z = [|5|][0]` is `k : a -> Int`, as at top level
+(`test/dict_fixtures/local-boundary-determines-own-goals.mdk`).
+
+The component's obligations still reach the enclosing group's close. One that
+mentions a variable the component's scheme quantifies is each use's, posed at the
+use's own variables (§4.1 G4). The enclosing close neither improves nor determines
+it, and does not weigh it against another goal: binding an enclosing variable to a
+quantified one would let that one out of its scheme
+(`test/dict_fixtures/local-goal-of-uses-not-enclosing.mdk`).
 
 **Inside a method body.** An `impl` body, and an interface's default method
 body, is inferred outside every binding group, so its obligations never reach a
@@ -2414,8 +2425,8 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   roots that neither the head nor a declared method dictionary carries, then
   improvement and determination once more. A candidate D3 clause 3 withholds is
   left to that last improvement and determination. A
-  local `let` defaults at its own close, before its goals reach the enclosing group's
-  sequence. Which variables each boundary may touch is D3's: at a top-level group and
+  local `let` or `where` component runs the same sequence at its own close, before its
+  goals reach the enclosing group's. Which variables each boundary may touch is D3's: at a top-level group and
   a local `let`, a variable of a member's type that a goal connects to an argument is
   withheld (D3 clause 2), and at a local `let` an enclosing binder's variable counts
   as an argument; a `where` component defaults nothing itself: a variable inside an

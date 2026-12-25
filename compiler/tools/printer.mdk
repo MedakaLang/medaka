@@ -1207,6 +1207,25 @@ printPatAtom (PRng lo hi incl) = printPat (PRng lo hi incl)
 printPatAtom (PAnn p t) = printPat (PAnn p t)
 printPatAtom p = Cat (text "(") (Cat (printPat p) (text ")"))
 
+-- The parameters of a lambda.  A constructor name in front takes the atoms after it as
+-- its arguments, so a first parameter that is only a name keeps its parentheses when
+-- others follow.
+lamParamsDoc : List Pat -> Doc
+lamParamsDoc (p :: rest@(_ :: _)) =
+  let first =
+    if isBareCtorPat p then
+      Cat (text "(") (Cat (printPat p) (text ")"))
+    else
+      printPatAtom p
+  sepBy (text " ") (first :: map printPatAtom rest)
+lamParamsDoc pats = sepBy (text " ") (map printPatAtom pats)
+
+isBareCtorPat : Pat -> Bool
+isBareCtorPat (PLoc _ p) = isBareCtorPat p
+isBareCtorPat (PCon _ _ []) = True
+isBareCtorPat (PLit (LBool _)) = True
+isBareCtorPat _ = False
+
 -- A bare `|` is only read at the top of a match arm and inside parentheses, so
 -- an or-pattern anywhere else (a list element, a cons tail, a record field, a
 -- do-bind or guard-bind pattern) is parenthesized.
@@ -1493,8 +1512,7 @@ printExprRaw _ (ERef n _) = text n
 printExprRaw _ (EMethodRef n) = text n
 printExprRaw _ (EDictApp n) = text n
 printExprRaw _ (EApp f x) = printAppSpine (EApp f x)
-printExprRaw _ (ELam pats body) =
-  Cat (sepBy (text " ") (map printPatAtom pats)) (sepBody " =>" body)
+printExprRaw _ (ELam pats body) = Cat (lamParamsDoc pats) (sepBody " =>" body)
 printExprRaw _ (e@(ELet _ isf pat rhs e2)) = match letBlockPieces e
   Some pieces => printBlockPieces pieces
   None => printELet isf pat rhs e2
@@ -2490,7 +2508,7 @@ argBefore head args = optionOr head (last (initList args))
 lastArgDocs : Expr -> Expr -> Expr -> (Doc, Doc)
 lastArgDocs head before arg = match stripLocE arg
   ELam pats body =>
-    let patsD = sepBy (text " ") (map printPatAtom pats)
+    let patsD = lamParamsDoc pats
     let bodyPart = sepBody " =>" body
     let openD = Cat (text "(") (Cat patsD (Cat (openBody bodyPart) (text ")")))
     let closedD = Cat (text "(") (Cat patsD (Cat bodyPart (text ")")))

@@ -29,7 +29,6 @@ import types.tc_types.{
   GoalKind(..),
   HeldFieldRead(..),
   JoinContext(..),
-  NumBoundary(..),
   NumBoundaryDisposition(..),
   SiteKind(..),
   TcEnv(..),
@@ -173,7 +172,6 @@ import types.tc_decls.{
 import types.tc_solve.{
   goalsMark,
   improveAnnotatedGoals,
-  improveLocalGoals,
   isLocalAbsName,
   pushLocalDictApp,
 }
@@ -184,10 +182,8 @@ import types.tc_solve_check.{
   checkWrittenContext,
   gateRefutesSigned,
   declaredPredicateSlots,
-  finalizeNumBoundary,
-  localNumGuard,
-  memberTiedSurvivors,
   numConstrainedIds,
+  settleLocalBoundary,
   withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
@@ -808,18 +804,7 @@ blockRecLet env x xloc bid e =
   let (t1, residuals) = inferRecursiveValue env x e
   closeLocalScope env.teDyn.dcModule lscope
   exitLevel env.teDyn.dcModule ()
-  let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-  improveLocalGoals env.teDyn addedObls callN0
-  let _ = finalizeNumBoundary env.teDyn NumBoundary {
-    nbDisposition =
-      NumBoundaryOwnedMember
-        (env.teDyn.dcModule.mcCells.currentLevel.value + 1),
-    nbMembers = [t1],
-    nbSurvivingIds = memberTiedSurvivors env.teDyn.dcModule t1 addedObls callN0,
-    nbDefaultObls = addedObls,
-    nbAmbiguityObls = addedObls,
-    nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
-  }  -- PLAN.md #11 / RETPOS soundness
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -850,18 +835,7 @@ blockLet env (PVar x xloc bid) e =
   let residuals =
     finishValueEffectsKeeping env.teDyn [(isNonexpansive env e, t)]
   exitLevel env.teDyn.dcModule ()
-  let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-  improveLocalGoals env.teDyn addedObls callN0
-  let _ = finalizeNumBoundary env.teDyn NumBoundary {
-    nbDisposition =
-      NumBoundaryOwnedMember
-        (env.teDyn.dcModule.mcCells.currentLevel.value + 1),
-    nbMembers = [t],
-    nbSurvivingIds = memberTiedSurvivors env.teDyn.dcModule t addedObls callN0,
-    nbDefaultObls = addedObls,
-    nbAmbiguityObls = addedObls,
-    nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
-  }  -- PLAN.md #11 / RETPOS soundness
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t] oblN0 callN0
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
     genLocalBinding
@@ -2439,18 +2413,7 @@ inferRecLet outer want x xloc bid e1 e2 =
   let (t1, residuals) = inferRecursiveValue env x e1
   closeLocalScope env.teDyn.dcModule lscope
   exitLevel env.teDyn.dcModule ()
-  let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-  improveLocalGoals env.teDyn addedObls callN0
-  let _ = finalizeNumBoundary env.teDyn NumBoundary {
-    nbDisposition =
-      NumBoundaryOwnedMember
-        (env.teDyn.dcModule.mcCells.currentLevel.value + 1),
-    nbMembers = [t1],
-    nbSurvivingIds = memberTiedSurvivors env.teDyn.dcModule t1 addedObls callN0,
-    nbDefaultObls = addedObls,
-    nbAmbiguityObls = addedObls,
-    nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
-  }  -- PLAN.md #11 / RETPOS soundness
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   let sch =
     genLocalBinding
       env.teDyn
@@ -2600,18 +2563,7 @@ inferLetSimple outer want pat e1 e2 =
   -- PLAN.md #11 / D4: ground an ambiguous Num-only var owned by this inner let
   -- before it generalizes, so `let z = 2 in y + z` (y:Float) is a clean type
   -- error and never leaks an unbound Num var.  Scoped to this binding's new obligations.
-  let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-  improveLocalGoals env.teDyn addedObls callN0
-  let _ = finalizeNumBoundary env.teDyn NumBoundary {
-    nbDisposition =
-      NumBoundaryOwnedMember
-        (env.teDyn.dcModule.mcCells.currentLevel.value + 1),
-    nbMembers = [t1],
-    nbSurvivingIds = memberTiedSurvivors env.teDyn.dcModule t1 addedObls callN0,
-    nbDefaultObls = addedObls,
-    nbAmbiguityObls = addedObls,
-    nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
-  }
+  settleLocalBoundary env.teDyn NumBoundaryOwnedMember [t1] oblN0 callN0
   inferLetBody
     env
     want
@@ -3306,17 +3258,8 @@ processLetGroup env binds =
   -- member value holds (`scale = 100`) stays one shared type.
   -- Scoped to this group's newly added obligations.
   let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-  improveLocalGoals env.teDyn addedObls callN0
   let memberMonos = map (p => schemeMono (snd p)) placeholders
-  let _ = finalizeNumBoundary env.teDyn NumBoundary {
-    nbDisposition =
-      NumBoundaryOwnedGroup (env.teDyn.dcModule.mcCells.currentLevel.value + 1),
-    nbMembers = memberMonos,
-    nbSurvivingIds = omEmpty,
-    nbDefaultObls = addedObls,
-    nbAmbiguityObls = addedObls,
-    nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
-  }  -- RETPOS soundness
+  settleLocalBoundary env.teDyn NumBoundaryOwnedGroup memberMonos oblN0 callN0
   let genv =
     generalizeGroup
       env

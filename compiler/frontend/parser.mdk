@@ -461,11 +461,12 @@ paramsForCtor c app
 
 -- head of an EApp spine.  App nodes are un-wrapped (the app level builds bare
 -- EApp), but the leaf head is ELoc-wrapped — strip it so callers can match the
--- raw `EVar`/etc. shape.  An application under an ELoc is one in parentheses: a
--- spine of its own, and the head of the one around it.
+-- raw `EVar`/etc. shape.  Only the one ELoc of the atom is stripped: what is left
+-- under a second is in parentheses, where an application is a spine of its own and
+-- a constructor name takes no argument from outside them.
 spineHead : Expr -> Expr
 spineHead (EApp f _) = spineHead f
-spineHead e = stripLoc e
+spineHead e = stripLoc1 e
 
 -- flatten an EApp spine into [head, arg1, arg2, …]
 spineList : Expr -> List Expr

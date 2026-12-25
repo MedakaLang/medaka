@@ -76,9 +76,7 @@ liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
 liveNumVarGo : Int -> List UObligation -> Option Mono
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
 localAbsSlots : ModuleCtx -> Int -> Int -> List Int -> List PredicateSlot
-localNumGuard : ModuleCtx -> List UObligation -> Int -> NumGuard
 maybeInferConstraint : ModuleCtx -> (List Int -> List PredicateSlot) -> String -> ScopeId -> Scheme -> Unit
-memberTiedSurvivors : ModuleCtx -> Mono -> List UObligation -> Int -> Map String Unit
 mentionsDeclared : WrittenContext -> List Mono -> Bool
 methodDictArityInClassEnv : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> String -> Int
 nameHeadVar : List (Int, Mono) -> List (Int, Mono) -> Ref Tyvar -> List (Int, Mono)
@@ -150,6 +148,7 @@ residualRefutableNow : ModuleCtx -> IfaceRef -> List Mono -> Bool
 setFunConstraintEntry : ModuleCtx -> String -> List PredicateSlot -> Unit
 setFunPredicateSlots : ModuleCtx -> List (String, List PredicateSlot) -> Unit
 setModulePredicateSlots : ModuleCtx -> List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> Unit
+settleLocalBoundary : DynCtx -> (Int -> NumBoundaryDisposition) -> List Mono -> Int -> Int -> Unit
 settleObligationQualifiers : ModuleCtx -> UObligation -> Unit
 settleScopeQualifiers : ModuleCtx -> Int -> Int -> Unit
 settleWrittenGoal : ModuleCtx -> Map Int Unit -> HeldWrittenGoal -> Option (WrittenContext, UObligation)

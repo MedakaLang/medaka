@@ -1507,11 +1507,19 @@ fi
 # its caller (`inferClosedBody`) has exited the body's level, so
 # its owner is the level just exited.  So is the owner of the variables that a recursive
 # group's awaited members leave open, settled when the group has ended.
-numeric_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
+# Every local binding form settles through `settleLocalBoundary`, called once its level
+# is exited, and says only what becomes of its numeric variables.
+local_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
 blockLet inferRecordCreate NumBoundaryOwnedMember
 inferRecLet registerLocalScheme NumBoundaryOwnedMember
 inferLetSimple inferLetBody NumBoundaryOwnedMember
-processLetGroup inferLetBinds NumBoundaryOwnedGroup
+processLetGroup inferLetBinds NumBoundaryOwnedGroup'
+printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
+  require_typecheck_arm "$reader" "$next" 'exitLevel env.teDyn.dcModule ()'
+  require_typecheck_arm_flat "$reader" "$next" "settleLocalBoundary env.teDyn $disposition"
+done || exit 1
+
+numeric_boundaries='settleLocalBoundary connectedTiedIds disposition
 processSCC sccSchemes NumBoundaryOwnedScc
 settleAwaited bindingGroups NumBoundaryOwnedScc
 inferMethodBody openMethodBodyScope NumBoundaryOwnedMethodBody
@@ -1530,6 +1538,11 @@ printf '%s\n' "$numeric_boundaries" | while read -r reader next disposition; do
     require_typecheck_arm_flat inferClosedBody settleClosedBody 'settleClosedBody mctx bodyTy'
     require_typecheck_arm "$reader" "$next" 'let level = mctx.mcCells.currentLevel.value + 1'
     require_typecheck_arm "$reader" "$next" 'NumBoundaryOwnedMethodBody level'
+    continue
+  fi
+  if [ "$reader" = settleLocalBoundary ]; then
+    require_typecheck_arm "$reader" "$next" 'let owner = mctx.mcCells.currentLevel.value + 1'
+    require_typecheck_arm "$reader" "$next" 'nbDisposition = disposition owner'
     continue
   fi
   if [ "$reader" = settleAwaited ]; then
