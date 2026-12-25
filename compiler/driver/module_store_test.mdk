@@ -2,9 +2,10 @@
 -- what names a stored file, and, through the built binary's emitter and its
 -- `check`, which drives over one store write and which are served.
 
+import driver.source_closure.{closureDigest, sourcesUnder}
 import driver.module_store.{
-  ModuleStore(..), checkStoreAsked, soundModules, storeAsked, storedModulePath,
-  storedDeclsPath, trimVersions
+  ModuleStore(..), checkMadeBy, checkStoreAsked, soundModules, storeAsked,
+  storedModulePath, storedDeclsPath, trimVersions
 }
 import support.ordmap.{omKeys}
 import list.{partition, sort, zip}
@@ -14,7 +15,9 @@ import test.{
   Expectation, expectEqual, expectNotEqual, expectErrContains, expectTrue,
   expectAll, expectAtLeast, expectTextContainsAll, pass, fail, labelFail
 }
-import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
+import test_process.{
+  boundedVerbSeconds, medakaBin, medakaRoot, underRoot, withScratchDir
+}
 import types.module_interface.{FileKey(..)}
 
 named : Option String -> String -> Option (String, String)
@@ -605,6 +608,36 @@ test "a check over a store checks an edited module again, and its importers when
         "  | Circle\n  | Square\n"
         "  | Square\n  | Circle\n"),
   ]
+
+-- The compiler each version of a module in the check store [store] is keyed
+-- by, as its facts file's header spells it.
+storedCompilers : String -> <IO> List String
+storedCompilers store = match listDir "\{store}/checked"
+  Err _ => []
+  Ok names =>
+    filterMap
+      (name => match readFile "\{store}/checked/\{name}/m.mdki"
+        Err _ => None
+        Ok text =>
+          map
+            ((_, after) => S.takeWhile (c => c /= ')') after)
+            (S.splitOnce "(compiler " text))
+      names
+
+test "a stored module names its compiler by the part of its sources a check runs" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let run = do
+      _ <- stageCut root
+      _ <- checkOver store root
+      Ok (storedCompilers store)
+    match (run, sourcesUnder (medakaRoot ()))
+      (Ok compilers, Some texts) =>
+        let maker = "\"check \{closureDigest checkMadeBy texts}\""
+        expectEqual [maker, maker] compilers
+      (Err e, _) => fail e
+      (_, None) => fail "the compiler's sources could not be read")
 
 -- An error in `hub` has its importer checked under it, and neither is written:
 -- the store holds what it held, so the source that returns is served.

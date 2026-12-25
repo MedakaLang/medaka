@@ -30,6 +30,7 @@ import support.ordmap.{
 import support.stage_count.{stageBump}
 import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
 import driver.prelude_write.{elaborateCore, writeAllAtomically}
+import driver.source_closure.{MadeBy(..), makerOf}
 import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
   encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
@@ -387,7 +388,9 @@ persistModule join recorded seeded writable (m, key, base) =
 -- directory happened to hold.  Below the directory:
 --   checked/<key>/m.mdki    the module's `FileKey`
 -- with the file `observedPath` names beside it.  The key holds the module's id,
--- which is no file name when the module is another package's.  The files hold
+-- which is no file name when the module is another package's, and names the
+-- compiler by the part of its sources a check runs (`checkMadeBy`), so the
+-- store outlives a build that changed none of them.  The files hold
 -- no tree, and no emitter drive reads them.  A write that leaves more than
 -- `versionLimit` module versions removes the oldest (`trimChecked`).  A store
 -- that cannot be written leaves the check as it is without one, and only a
@@ -398,10 +401,10 @@ checkStoreEnv = "MEDAKA_CHECK_STORE"
 checkStoreOffEnv : String
 checkStoreOffEnv = "MEDAKA_NO_CHECK_STORE"
 
--- The check store of a binary whose build fingerprint is [compiler], when
+-- The check store of a binary its store names [compiler] (`checkMaker`), when
 -- `MEDAKA_CHECK_STORE` holds [named] and the cache directory is [root]: the
--- directory named, else `check` under an absolute [root], else none.  An
--- unstamped binary has none, as with `storeAsked`.
+-- directory named, else `check` under an absolute [root], else none.  A binary
+-- with no name has none, as with `storeAsked`.
 export
 checkStoreAsked : Option String ->
   Option String ->
@@ -430,7 +433,37 @@ checkStoreOfEnv () =
           (getEnv "MEDAKA_CACHE_DIR")
           (getEnv "XDG_CACHE_HOME")
           (getEnv "HOME")
-    checkStoreAsked (getEnv checkStoreEnv) root (buildFingerprint ())
+    checkStoreAsked
+      (getEnv checkStoreEnv)
+      root
+      (checkMaker (buildFingerprint ()))
+
+-- What a checked module's file is made by: the check route and all it imports,
+-- and the text of the two modules that hand that route its arguments, the entry
+-- for a check and the writer of the stdlib's files, which a stored module was
+-- checked against.  A compiler built again from sources that agree on these
+-- reads the files the one before it wrote.
+export
+checkMadeBy : MadeBy
+checkMadeBy = MadeBy {
+  mbRoots = [
+    "compiler/driver/module_store.mdk",
+    "compiler/driver/diagnostics.mdk",
+    "compiler/driver/interface_files.mdk",
+  ],
+  mbLeaves = [
+    "compiler/driver/medaka_cli.mdk",
+    "compiler/tools/interface_cmd.mdk",
+  ],
+  mbRecord = "check-maker",
+  mbLabel = "check",
+}
+
+-- What the check's store names this compiler by, [baked] being what it says of
+-- its sources: nothing for one that says nothing.
+checkMaker : String -> <IO> String
+checkMaker "" = ""
+checkMaker baked = makerOf checkMadeBy baked
 
 -- [owned] says whether the stdlib owns the module (`DriveInputs.diStdlibOwned`),
 -- which its key does not: the same text is checked otherwise as a program's.
@@ -467,8 +500,10 @@ seedCheckStore : ModuleStore ->
   <IO> CheckPending
 seedCheckStore store inputs owned libraries loaded desugared =
   let base key = checkedModulePath store (omHasKey key.fkModule owned) key
+  -- A module's key names the compiler as the store does.
+  let keyed = { inputs | pnCompiler = store.stCompiler }
   let found : FactSeed =
-    seedStoredFactFiles base inputs owned libraries loaded desugared
+    seedStoredFactFiles base keyed owned libraries loaded desugared
   CheckPending {
     cpStore = store,
     cpModules = map ((m, key) => (m, key, base key)) found.fsKeyed,
@@ -517,8 +552,8 @@ persistChecked pending rows =
 -- How many module versions the store keeps.  A trim that finds more removes
 -- the oldest down to half of this, so it runs once per that many new versions.
 -- A version of a module of the compiler's size is some 50 KiB, and a check of
--- the compiler by a compiler built from other sources writes one of each of
--- its modules.
+-- the compiler by a compiler whose check code is another's writes one of each
+-- of its modules.
 versionLimit : Int
 versionLimit = 16384
 

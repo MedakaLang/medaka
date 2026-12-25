@@ -9,9 +9,8 @@ import test.{
   Expectation, expectEach, expectEqual, expectNotEqual, expectTrue, fail
 }
 import test_process.{boundedVerbSeconds, medakaRoot, withScratchDir}
-import tools.index_maker.{
-  closureOf, fingerprintOf, indexDigest, makerIn, recordPath, sourcesUnder
-}
+import driver.source_closure.{fingerprintOf, sourcesUnder}
+import tools.index_maker.{closureOf, indexDigest, makerIn, recordPath}
 
 -- The pipeline `test/build_native_medaka.sh` hashes a compiler's sources with.
 bakedScript : String

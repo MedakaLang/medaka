@@ -1,239 +1,43 @@
 -- compiler/tools/index_maker.mdk — which compiler made an entry of the symbol index.
 --
 -- What a build keeps of a file is made by the code of `tools/agent_symbols.mdk` and
--- of every module it imports, however far.  Two compilers whose sources agree on
--- those files make the same entry of the same text, so the store names the maker
--- of an entry by a digest of them (`tools/index_store.mdk`), and a compiler built
--- again after an edit elsewhere reads what the one before it wrote.
---
--- A binary says one thing of its sources, the fingerprint of all of them
--- (`buildFingerprint`).  So the digest is taken from the sources on disk, and only
--- when they are the binary's: read once, they hash to its fingerprint, and the
--- digest is of the same texts.  It is recorded beside the sources then, since a
--- compiler mostly starts after its sources have been edited again.  A compiler
--- that has neither names itself by the fingerprint of all its sources.
+-- of every module it imports, however far, so the store names the maker of an
+-- entry by a digest of them (`driver/source_closure.mdk`, `tools/index_store.mdk`).
 
-import driver.source_stamp.{isSource, maxDepth}
-import fs.{makeDirAll}
-import hash_map.{
-  HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
-  new as hmNew
+import driver.source_closure.{MadeBy(..)}
+import driver.source_closure as Closure
+import hash_map.{HashMap}
+
+-- What an entry of the index is made by.
+export
+indexMadeBy : MadeBy
+indexMadeBy = MadeBy {
+  mbRoots = ["compiler/tools/agent_symbols.mdk"],
+  mbLeaves = [],
+  mbRecord = "index-maker",
+  mbLabel = "index",
 }
-import list.{sort}
-import string.{
-  endsWith, join, lines, split, startsWith, stripPrefix, takeWhile, trim
-}
-import support.content_digest.{sha256Hex}
-import support.path.{dirOf, joinPath}
-import support.util.{envOr}
-
--- The module whose imports say what an entry is made by, and the two every
--- module is compiled with.
-madeBy : List String
-madeBy =
-  ["compiler/tools/agent_symbols.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk"]
-
--- Where an import is looked for, as `test/lib/emitter_fingerprint.sh` has them.
-searchRoots : List String
-searchRoots = ["compiler", "stdlib"]
-
--- The tree a compiler's sources are in.
-sourceRoot : Unit -> <IO> String
-sourceRoot _ = envOr "MEDAKA_ROOT" (dirOf (executablePath ()))
 
 -- What says which compiler wrote an entry, for a compiler that says [baked] of its
 -- sources.
 export
 makerOf : String -> <IO> String
-makerOf baked = makerIn baked (sourceRoot ())
+makerOf baked = Closure.makerOf indexMadeBy baked
 
 -- `makerOf` for the sources under [root].
 export
 makerIn : String -> String -> <IO> String
-makerIn baked root = match recorded root baked
-  Some digest => "index \{digest}"
-  None => match digestFromSources baked root
-    Some digest =>
-      record root baked digest
-      "index \{digest}"
-    None => "sources \{baked}"
-
--- Record the digest of this compiler's index code while its sources are the ones
--- on disk.  Every start of a compiler that found them so calls this, so the
--- record is there when a server starts after the next edit.  Where no record can
--- be kept none is made: every start would read the sources for nothing.
-export
-noteMaker : String -> <IO> Unit
-noteMaker baked =
-  if baked /= "" then
-    let root = sourceRoot ()
-    if isNone (recorded root baked) && canRecord root then
-      each (record root baked) (toList (digestFromSources baked root))
+makerIn baked root = Closure.makerIn indexMadeBy baked root
 
 recordPath : String -> String
-recordPath root = joinPath (joinPath root ".medaka") "index-maker"
+recordPath root = Closure.recordPath indexMadeBy root
 
--- The digest recorded under [root] for the compiler that says [baked].
-recorded : String -> String -> <IO> Option String
-recorded root baked = match readFile (recordPath root)
-  Err _ => None
-  Ok text => match split " " text
-    ["v1", fingerprint, digest, "\n"] if fingerprint == baked
-      && stringLength digest == 64 => Some digest
-    _ => None
-
-stagePath : String -> <IO> String
-stagePath root = "\{recordPath root}.\{intToString (processIdRaw ())}.new"
-
--- Whether a record can be written under [root]: its stage can.
-canRecord : String -> <IO> Bool
-canRecord root =
-  bestEffort
-    "a directory that cannot be made fails the write below"
-    (makeDirAll (dirOf (recordPath root)))
-  isOk (writeFile (stagePath root) "")
-
--- The record is staged under a name of this process and renamed into place, so
--- that no reader meets half of one.
-record : String -> String -> String -> <IO> Unit
-record root baked digest =
-  let target = recordPath root
-  let stage = stagePath root
-  bestEffort
-    "a record that cannot be kept leaves the next start to take the digest again"
-    (makeDirAll (dirOf target))
-  let kept = do
-    _ <- writeFile stage "v1 \{baked} \{digest} \n"
-    rename stage target
-  match kept
-    Ok _ => ()
-    Err _ =>
-      bestEffort
-        "a stage that stays is written over by the next"
-        (removeFile stage)
-
--- The digest of the index code under [root], when the sources there are the
--- ones [baked] is the fingerprint of.
-digestFromSources : String -> String -> <IO> Option String
-digestFromSources baked root = do
-  texts <- sourcesUnder root
-  if fingerprintOf texts == baked && not (declaresDependencies root) then
-    Some (indexDigest texts)
-  else
-    None
-
--- A manifest that names other projects adds places an import is looked for,
--- which `closureOf` does not search.
-declaresDependencies : String -> <IO> Bool
-declaresDependencies root =
-  match readFile (joinPath (joinPath root "compiler") "medaka.toml")
-    Err _ => False
-    Ok text =>
-      any (line => startsWith "[dependencies]" (trim line)) (lines text)
-
--- Every source the fingerprint covers, by its path from [root]: the `.mdk` files
--- under `compiler/` and `stdlib/` that are no test sibling.  None when one cannot
--- be read.
-export
-sourcesUnder : String -> <IO> Option (List (String, String))
-sourcesUnder root =
-  let found = Ref (Some [])
-  each (dir => gather root 0 dir found) searchRoots
-  !found
-
-gather : String ->
-  Int ->
-  String ->
-  Ref (Option (List (String, String))) ->
-  <IO> Unit
-gather root depth dir found = match listDir (joinPath root dir)
-  Err _ => found := None
-  Ok names =>
-    if depth > maxDepth then
-      found := None
-    else
-      each (name => gatherOne root depth "\{dir}/\{name}" name found) names
-
-gatherOne : String ->
-  Int ->
-  String ->
-  String ->
-  Ref (Option (List (String, String))) ->
-  <IO> Unit
-gatherOne root depth path name found =
-  if isSource name then match (readFile (joinPath root path), !found)
-    (Ok text, Some rows) => found := Some ((path, text) :: rows)
-    _ => found := None
-  else if not (endsWith ".mdk" name) && isOk (listDir (joinPath root path)) then
-    gather root (depth + 1) path found
-
--- The fingerprint of [texts], as `test/build_native_medaka.sh` bakes it into a
--- compiler: the SHA-256 of each path on a line and then its text, the paths in
--- byte order.
-export
-fingerprintOf : List (String, String) -> String
-fingerprintOf texts =
-  sha256Hex (join "" (map ((path, text) => "\{path}\n\{text}") (sort texts)))
-
--- The digest of what an entry is made by among [texts]: the path and text of
--- each file `closureOf` reaches.
+-- The digest of what an entry is made by among [texts].
 export
 indexDigest : List (String, String) -> String
-indexDigest texts =
-  let byPath = hmNew ()
-  each ((path, text) => hmSet path text byPath) texts
-  sha256Hex
-    (join
-      "\n"
-      (map
-        (path => "\{path} \{sha256Hex (optionOr "" (hmGet path byPath))}")
-        (closureOf byPath)))
+indexDigest texts = Closure.closureDigest indexMadeBy texts
 
--- The files [madeBy] reach by their imports among the sources [byPath], sorted.
--- An import is read off its line, and each module it could name is taken where
--- there is such a file: `import a.b` reads `a.b` when there is one and the name
--- `b` of `a` otherwise, so both are.  More files than a build reads cost a store
--- that is given up too early; fewer would let a compiler read what another code
--- made, and `tools/index_maker_test.mdk` holds this against the loader's own walk.
+-- The files the index code reaches by its imports among the sources [byPath].
 export
 closureOf : HashMap String String -> List String
-closureOf byPath =
-  let seen = hmNew ()
-  each (visit byPath seen) madeBy
-  sort (map fst (hmEntries seen))
-
-visit : HashMap String String -> HashMap String Unit -> String -> Unit
-visit byPath seen path =
-  if isNone (hmGet path seen) then match hmGet path byPath
-    None => ()
-    Some text =>
-      hmSet path () seen
-      each (visit byPath seen) (flatMap importedFiles (lines text))
-
--- The files the line [line] could import, were they there.
-importedFiles : String -> List String
-importedFiles line =
-  let rest = match stripPrefix "export import " line
-    Some after => Some after
-    None => stripPrefix "import " line
-  flatMap
-    (after =>
-      let named = split "." (takeWhile isModuleChar (trim after))
-      let whole = filter (/= "") named
-      flatMap
-        (segments => map (dir => "\{dir}/\{join "/" segments}.mdk") searchRoots)
-        (filter (/= []) [whole, dropLast whole]))
-    (toList rest)
-
-isModuleChar : Char -> Bool
-isModuleChar c =
-  c == '.'
-    || c == '_'
-    || c >= 'a' && c <= 'z'
-    || c >= 'A' && c <= 'Z'
-    || c >= '0' && c <= '9'
-
-dropLast : List a -> List a
-dropLast [] = []
-dropLast [_] = []
-dropLast (x :: rest) = x :: dropLast rest
+closureOf byPath = Closure.closureOf indexMadeBy byPath
