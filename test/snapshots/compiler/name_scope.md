@@ -1,5 +1,5 @@
 # META
-source_lines=1108
+source_lines=1110
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -85,7 +85,7 @@ import support.ordmap.{
 }
 import list.{lookup}
 import map.{union}
-import string.{drop, nextChar, startCursor}
+import string.{drop}
 import support.util.{
   contains,
   dedup,
@@ -404,10 +404,12 @@ spellingNs spelling = match stringLastIndexOf "." spelling
   Some i => initialNs (drop (i + 1) spelling)
   None => initialNs spelling
 
+-- Upper case is `charIsUpper`'s: an ASCII letter `A` to `Z`.  The first
+-- codepoint is read by its number, which builds nothing.
 initialNs : String -> Ns
-initialNs name = match nextChar (startCursor name)
-  Some (c, _) => if charIsUpper c then NsCtor else NsValue
-  None => NsValue
+initialNs name =
+  let code = stringCodepointAtByte name 0 / 8
+  if code >= 65 && code <= 90 then NsCtor else NsValue
 
 -- Every collision in the module, each kind in source order: the duplicate
 -- declarations, the explicit imports of an own value or method, then those of
@@ -1117,7 +1119,7 @@ firstOriginBindings mint origins =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseGroup ("map") ((mem "union" false))))
-(DUse false (UseGroup ("string") ((mem "drop" false) (mem "nextChar" false) (mem "startCursor" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DData Public "NameRung" () ((variant "RungOwn" (ConPos)) (variant "RungExplicit" (ConPos)) (variant "RungWild" (ConPos)) (variant "RungImport" (ConPos)) (variant "RungPrelude" (ConPos)) (variant "RungQualified" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "NameRung")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RungOwn") (PCon "RungOwn")) () (EVar "True")) (arm (PTuple (PCon "RungExplicit") (PCon "RungExplicit")) () (EVar "True")) (arm (PTuple (PCon "RungWild") (PCon "RungWild")) () (EVar "True")) (arm (PTuple (PCon "RungImport") (PCon "RungImport")) () (EVar "True")) (arm (PTuple (PCon "RungPrelude") (PCon "RungPrelude")) () (EVar "True")) (arm (PTuple (PCon "RungQualified") (PCon "RungQualified")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -1175,7 +1177,7 @@ firstOriginBindings mint origins =
 (DTypeSig true "spellingNs" (TyFun (TyCon "String") (TyCon "Ns")))
 (DFunDef false "spellingNs" ((PVar "spelling")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "spelling")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "initialNs") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "spelling")))) (arm (PCon "None") () (EApp (EVar "initialNs") (EVar "spelling")))))
 (DTypeSig false "initialNs" (TyFun (TyCon "String") (TyCon "Ns")))
-(DFunDef false "initialNs" ((PVar "name")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "name"))) (arm (PCon "Some" (PTuple (PVar "c") PWild)) () (EIf (EApp (EVar "charIsUpper") (EVar "c")) (EVar "NsCtor") (EVar "NsValue"))) (arm (PCon "None") () (EVar "NsValue"))))
+(DFunDef false "initialNs" ((PVar "name")) (EBlock (DoLet false false (PVar "code") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "name")) (ELit (LInt 0))) (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "code") (ELit (LInt 65))) (EBinOp "<=" (EVar "code") (ELit (LInt 90)))) (EVar "NsCtor") (EVar "NsValue")))))
 (DTypeSig true "scopeCollisions" (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "NameCollision"))))
 (DFunDef false "scopeCollisions" ((PVar "scope")) (EFieldAccess (EVar "scope") "scCollisions"))
 (DTypeSig true "bindingImporters" (TyFun (TyCon "NameScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1365,7 +1367,7 @@ firstOriginBindings mint origins =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseGroup ("map") ((mem "union" false))))
-(DUse false (UseGroup ("string") ((mem "drop" false) (mem "nextChar" false) (mem "startCursor" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DData Public "NameRung" () ((variant "RungOwn" (ConPos)) (variant "RungExplicit" (ConPos)) (variant "RungWild" (ConPos)) (variant "RungImport" (ConPos)) (variant "RungPrelude" (ConPos)) (variant "RungQualified" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "NameRung")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RungOwn") (PCon "RungOwn")) () (EVar "True")) (arm (PTuple (PCon "RungExplicit") (PCon "RungExplicit")) () (EVar "True")) (arm (PTuple (PCon "RungWild") (PCon "RungWild")) () (EVar "True")) (arm (PTuple (PCon "RungImport") (PCon "RungImport")) () (EVar "True")) (arm (PTuple (PCon "RungPrelude") (PCon "RungPrelude")) () (EVar "True")) (arm (PTuple (PCon "RungQualified") (PCon "RungQualified")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -1423,7 +1425,7 @@ firstOriginBindings mint origins =
 (DTypeSig true "spellingNs" (TyFun (TyCon "String") (TyCon "Ns")))
 (DFunDef false "spellingNs" ((PVar "spelling")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "spelling")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "initialNs") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "spelling")))) (arm (PCon "None") () (EApp (EVar "initialNs") (EVar "spelling")))))
 (DTypeSig false "initialNs" (TyFun (TyCon "String") (TyCon "Ns")))
-(DFunDef false "initialNs" ((PVar "name")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "name"))) (arm (PCon "Some" (PTuple (PVar "c") PWild)) () (EIf (EApp (EVar "charIsUpper") (EVar "c")) (EVar "NsCtor") (EVar "NsValue"))) (arm (PCon "None") () (EVar "NsValue"))))
+(DFunDef false "initialNs" ((PVar "name")) (EBlock (DoLet false false (PVar "code") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "name")) (ELit (LInt 0))) (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "code") (ELit (LInt 65))) (EBinOp "<=" (EVar "code") (ELit (LInt 90)))) (EVar "NsCtor") (EVar "NsValue")))))
 (DTypeSig true "scopeCollisions" (TyFun (TyCon "NameScope") (TyApp (TyCon "List") (TyCon "NameCollision"))))
 (DFunDef false "scopeCollisions" ((PVar "scope")) (EFieldAccess (EVar "scope") "scCollisions"))
 (DTypeSig true "bindingImporters" (TyFun (TyCon "NameScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))

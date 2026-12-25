@@ -58,6 +58,7 @@ import types.tc_mono.{
   dedupI,
   effectRoots,
   effvarLevel,
+  hasHeadTycon,
   headTyconMono,
   isUnshaped,
   joinCellOf,
@@ -2864,7 +2865,7 @@ noteNumlitCtx mctx a b kind =
 -- a single "list elements have different types" line.
 tagNumlitCtxIf : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 tagNumlitCtxIf mctx v other kind
-  | isSome (headTyconMono other) = tagAllLitLocs mctx v kind
+  | hasHeadTycon other = tagAllLitLocs mctx v kind
   | otherwise = ()
 
 tagAllLitLocs : ModuleCtx -> Mono -> JoinContext -> Unit
