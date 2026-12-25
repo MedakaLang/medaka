@@ -1901,6 +1901,8 @@ rejectUndeterminedVectors mctx rigidIds liveIds implObls callObls =
 -- calling member was not given.  Its type lacks a variable the callee's does not, so
 -- no caller of it chooses that variable and the callee's scheme does not answer for
 -- it.  A goal on a declared variable is the signature's (`checkWrittenContext`).
+-- The member answers such a goal from the one instance that reaches it, and
+-- that instance is held to the goal as one a call selects is.
 export
 rejectUnsuppliedCalls : ModuleCtx -> OrdMap Unit -> List UObligation -> Unit
 rejectUnsuppliedCalls mctx declaredIds goals =
@@ -1922,8 +1924,29 @@ rejectUnsuppliedCalls mctx declaredIds goals =
           o.pred.iface
           args
           o.uoScope
-          o.loc)
+          o.loc
+        holdAnsweredGoal
+          (siteFor mctx)
+          mctx.mcCells.residualUnivRef.value
+          o.pred.iface
+          args
+          o.loc
+          o.uoScope)
     goals
+
+-- The hold on a goal a member answers itself, with no call that selected an
+-- instance for it: the instance its verdict reached (`reportUndeterminedGoal`)
+-- is held to the goal, head, context and supers.  Unification, which reached
+-- it, compares neither rows nor authority.
+holdAnsweredGoal : SiteCtx ->
+  ImplUniverse ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+holdAnsweredGoal sx univ iface args loc scope =
+  holdDeterminedGoal AndSupers sx univ (reqWalkStart ()) iface args loc scope
 
 -- [window] is the boundary's goal window.  A goal on a live variable waits for
 -- quiescence (`judgeQuiescentGoals`) with the boundary's [rigidIds] and [window].
