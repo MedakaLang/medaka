@@ -1,0 +1,24 @@
+#!/bin/sh
+# emu2.sh: a tree that takes the box's builder after a merge that moves the code
+# generator's sources, with the pair the builder carries and without.
+S=<scratch>
+K1=4436017d0057fa47b8785ffff6af8bc2d7f16feb
+K2=c2162b214376ca535e79ebb63fffcadd963d36d5
+export MEDAKA_BUILD_CACHE_DIR=$S/emu-cache2
+mkdir -p $MEDAKA_BUILD_CACHE_DIR
+git clone -q <scratch>/basetree $S/emu2 || exit 1
+git -C $S/emu2 checkout -q --detach $K1
+git -C $S/emu2 update-ref refs/remotes/origin/main $K1
+sh $S/edit_time.sh $S/emu2 e2-seed | head -1
+for t in Y Z; do git -C $S/emu2 worktree add -q --detach $S/emu2$t $K1; sh $S/edit_time.sh $S/emu2$t e2-$t-first | head -1; done
+git -C $S/emu2 update-ref refs/remotes/origin/main $K2
+git -C $S/emu2 worktree add -q --detach $S/emu2F $K2
+sh $S/edit_time.sh $S/emu2F e2-F-first | head -1
+ls $MEDAKA_BUILD_CACHE_DIR | sed 's/-[0-9a-f]\{30,\}.*\(\.[a-z.]*\)$/ \1/' | sort | uniq -c
+for t in Y Z; do
+  git -C $S/emu2$t checkout -q --detach $K2
+  python3 -I $S/exhaust_edit2.py $S/emu2$t $t
+done
+MEDAKA_UNIT_BASE= sh $S/edit_time.sh $S/emu2Z e2-Z-edit
+sh $S/edit_time.sh $S/emu2Y e2-Y-edit
+tail -4 /var/tmp/medaka-scratch/medaka-build-notes | cut -c1-300

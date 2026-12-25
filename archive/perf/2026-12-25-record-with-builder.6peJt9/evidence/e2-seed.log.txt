@@ -1,0 +1,31 @@
+   0.0 make: Entering directory '<scratch>/emu2'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.4 bdwgc: reused 8.2.8-1865465961 from /var/tmp/medaka-scratch/medaka-libgc-cache
+   1.5   build cache: no entry for emitter-17c3fafb504386a269c8d22d0544b0cf16665c65c7fc7c7455331f2160492156--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   1.5 cold start: no <scratch>/emu2/medaka_emitter — bootstrapping emitter_v0 from the gzipped seed (
+   1.8 step 1: clang(seed) -> seed_emitter (stack 0x20000000) ...
+  11.2 step 2: seed_emitter re-emitting the build driver's graph ...
+  73.2 C3a WARN: committed seed differs from native re-emission (lagging seed).
+  73.2   -> building from emitter2 anyway (tolerant cold-start); re-mint with: sh test/refresh_seed.sh
+  73.2 step 4: clang(emitter2) -> <scratch>/emu2/medaka_emitter ...
+  83.5 
+  83.5 BOOTSTRAP-FROM-SEED PASS: built <scratch>/emu2/medaka_emitter from the gzipped seed.
+  83.5 stage A: not taken — <scratch>/emu2/medaka_emitter is the seed's build of this tree's emitter a
+  83.5   build cache: no entry for medaka-caa7d95d76d552682421f17c919c4b100ed451255993a0f2861a19e917bffa5e-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+  83.5 stage B: package: emitting the stdlib package beside the CLI emit ...
+  83.5 stage B: medaka_emitter -> medaka_cli.ll ...
+ 176.5 stage B: package: hit (20901834 bytes of IR; emit 10s, hit 0s).
+ 176.5 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/emu2/medaka ...
+ 305.5   codegen: partition 5s; compile 51s (0 of 867 partitions from the partition cache); ThinLTO link 73s.
+ 305.5 stage B: link done (thinlto-mod-auto-hot, 867 partitions, 129s).
+ 305.5 stage B: built <scratch>/emu2/medaka (thinlto-mod-auto-hot, 222s for emit + link).
+ 305.6   build cache: stored medaka-caa7d95d76d552682421f17c919c4b100ed451255993a0f2861a19e917bffa5e-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de66122
+ 305.6 stage B: <scratch>/emu2/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/s
+ 310.5 stdlib interface files: written by <scratch>/emu2/medaka.
+ 310.5 builder: <scratch>/emu2/medaka is kept as the builder of the one-stage builds after this one.
+ 310.7   build cache: stored builder-g5-80adfeb469f1f4d5d5a046512aa47ef87c29060040df38fc207a9fabacea5687--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4
+ 311.1 
+ 311.1 BUILT <scratch>/emu2/medaka
+ 311.2 make: Leaving directory '<scratch>/emu2'
+ 311.2 exit 0

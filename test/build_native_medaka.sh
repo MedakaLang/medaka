@@ -128,6 +128,11 @@ MEDAKA_TWO_STAGE="${MEDAKA_TWO_STAGE:-}"
 [ -z "$MEDAKA_TWO_STAGE" ] && [ -n "${CI:-}" ] && MEDAKA_TWO_STAGE=1
 BUILDER_DIR="$ROOT/.medaka/builder"
 BUILDER="$BUILDER_DIR/medaka_emitter"
+# Where the record a tree was handed is kept (see THE RECORD THAT GOES WITH A BINARY),
+# and where its emissions look for one: MEDAKA_UNIT_BASE, when set, names another
+# directory, and empty names none.
+BASE_RECORD_DIR="$ROOT/.medaka/base-record"
+UNIT_BASE="${MEDAKA_UNIT_BASE-$BASE_RECORD_DIR}"
 BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
 BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # THE BUILDER'S GENERATION. A one-stage build is as fast as its builder is: the unit
@@ -834,14 +839,26 @@ BUILDER_KEY="builder-g$BUILDER_GENERATION-$(cache_tag "$FP_CODEGEN")-$BUILDER_TA
 
 # builder_put: store $OUT, the kept package and its key as the entry $BUILDER_KEY,
 # unless there is one. One archive, so that a tree takes all of it or none.
+#
+# The record of the emission that made $OUT goes in as well (see THE RECORD THAT GOES
+# WITH A BINARY): a tree that takes the builder has no record under the builder's
+# name, and its next emission would be of the whole program. The pair is this
+# build's when it emitted, and the one that came with the binary when the cache gave
+# it. A build with neither stores the builder without one.
 builder_put() {
   [ -n "$CACHE_DIR" ] && [ ! -f "$CACHE_DIR/$BUILDER_KEY.bin" ] && [ -s "$PKG_KEEP_DIR/package.o" ] || return 0
   _bp="$BUILDER_DIR/put.$$"
   rm -rf "$_bp" "$_bp.tar"
   mkdir -p "$_bp" || return 0
+  for _bp_from in "$UNIT_DIR" "$BASE_RECORD_DIR"; do
+    if ls "$_bp_from"/base-*.rec >/dev/null 2>&1; then
+      cp "$_bp_from"/base-*.rec "$_bp_from"/base-*.ll "$_bp/" 2>/dev/null || rm -f "$_bp"/base-*
+      break
+    fi
+  done
   if cp "$OUT" "$_bp/medaka_emitter" && cp "$PKG_KEEP_DIR/package.o" "$_bp/package.o" \
      && { cp "$PKG_KEEP_DIR/key" "$_bp/key" 2>/dev/null || : > "$_bp/key"; } \
-     && tar -cf "$_bp.tar" -C "$_bp" medaka_emitter package.o key 2>/dev/null; then
+     && ( cd "$_bp" && tar -cf "$_bp.tar" medaka_emitter package.o key $(ls base-*.rec base-*.ll 2>/dev/null) ) 2>/dev/null; then
     cache_put "$BUILDER_KEY" "$_bp.tar"
   fi
   rm -rf "$_bp" "$_bp.tar"
@@ -891,6 +908,13 @@ builder_take() {
       && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
       && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
       && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _bt_ok=1
+    # The record that came with it, for this tree's first emission by it.
+    _bt_pair="$(tar -tf "$_bt/entry.tar" 2>/dev/null | grep '^base-[0-9a-f]*\.rec$\|^base-[0-9a-f]*\.ll$' | tr '\n' ' ')"
+    if [ "$_bt_ok" = 1 ] && [ -n "$_bt_pair" ] && mkdir -p "$_bt/pair" \
+       && tar -xf "$_bt/entry.tar" -C "$_bt/pair" $_bt_pair 2>/dev/null; then
+      rm -rf "$BASE_RECORD_DIR"
+      mv "$_bt/pair" "$BASE_RECORD_DIR" 2>/dev/null || true
+    fi
   fi
   rm -rf "$_bt"
   [ "$_bt_ok" = 1 ]
@@ -1020,6 +1044,7 @@ if [ "$FORCE_EMITTER_REBUILD" != "1" ] \
    && ! { [ -x "$EMITTER" ] && [ "$EMITTER_STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; } \
    && cache_get "$EMITTER_KEY" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter restored from build cache ($EMITTER_KEY) — no seed bootstrap, no rebuild."
+  build_said "the emitter came from the cache"
   STAMP_NEW="$SRC_STAMP.new.$$"
   printf '%s\n' "$FP_FULL" > "$STAMP_NEW"
   mv "$STAMP_NEW" "$SRC_STAMP"
@@ -1040,9 +1065,11 @@ if [ ! -x "$EMITTER" ]; then
   # from the seed.
   if [ -z "${CI:-}" ] && builder_first_emitter; then
     echo "cold start: no $EMITTER; the first emitter is a stored builder ($FIRST_EMITTER_KEY), and stage A rebuilds it from this tree's source."
+    build_said "cold start by a stored builder"
     return 0
   fi
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
+  build_said "cold start from the seed"
   # -O0: this emitter runs once, to compile $OUT (see THE SEED'S EMITTER) or, when
   # stage A is asked for, to compile the emitter that does.  Its compile plus one
   # emit of the emitter's graph cost 92 CPU-s at -O0, 135 at -O1 and 164 at -O2, on
@@ -1165,6 +1192,8 @@ elif [ "$BUILD_AGAIN" = "1" ]; then :
 elif [ "$MEDAKA_TWO_STAGE" = "1" ] || [ "$FORCE_EMITTER_REBUILD" = "1" ]; then build_said "two stages: asked for"
 elif [ ! -x "$BUILDER" ]; then build_said "two stages: no builder"
 elif [ ! -s "$PKG_KEEP_DIR/package.o" ]; then build_said "two stages: no kept package"
+elif [ "$CLI_STAMP_APPLIES" != "1" ]; then build_said "two stages: the output is not ./medaka"
+elif [ -n "${MEDAKA_LINK_ENTRY:-}" ]; then build_said "two stages: another entry is linked"
 else build_said "two stages: no one-stage link for this build"
 fi
 [ "$ONE_STAGE" = "1" ] || cold_start
@@ -2179,8 +2208,6 @@ note_line() {
 # emissions look when the store holds no record of their own (MEDAKA_UNIT_BASE).
 # The pair is a shortcut the emitter checks before it plans from it: nothing here
 # fails a build, and a pair that is lost costs one emission of the whole program.
-BASE_RECORD_DIR="$ROOT/.medaka/base-record"
-
 # record_store KEY: keep the pair the last emission left, under the binary's key.
 record_store() {
   [ -n "$CACHE_DIR" ] && [ -n "$1" ] || return 0
@@ -2218,7 +2245,7 @@ builder_emit() {
   _be_t0="$(date +%s)"
   MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" MEDAKA_STORE_CUTOFF="$STORE_CUTOFF" \
     MEDAKA_EMIT_UNITS="$_be_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER= \
-    MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$BASE_RECORD_DIR" \
+    MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$UNIT_BASE" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   _be_rc="$?"
@@ -2255,7 +2282,7 @@ emit_graph() {
   fi
   _eg_t0="$(date +%s)"
   if MEDAKA_EMIT_UNITS="$_eg_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER="$FP_FULL" \
-     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$BASE_RECORD_DIR" MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" \
+     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" MEDAKA_UNIT_BASE="$UNIT_BASE" MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" \
      "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     if [ "$_eg_units" = 1 ]; then
       build_note "$err_file" "$(( $(date +%s) - _eg_t0 ))"
@@ -2337,6 +2364,7 @@ stage_a_by_builder() {
   if ! builder_emit "$BUILDER" "$_sb_ll" "$WORK/stage_a.err" "$CLI"; then
     echo "stage A: the builder does not compile this tree, so the emitter compiles itself. It said:"
     sed -n '1,6p' "$WORK/stage_a.err"
+    build_said "stage A: the builder does not compile this tree"
     rm -rf "$UNIT_DIR"
     return 1
   fi
@@ -2351,6 +2379,7 @@ stage_a_by_builder() {
      || ! grep -q MEDAKA_EMITTER_MODE "$_sb_new" 2>/dev/null; then
     echo "stage A: the builder's units did not link, so the emitter compiles itself. The link said:"
     sed -n '1,6p' "$WORK/stage_a_cc.err"
+    build_said "stage A: the builder's units did not link"
     rm -f "$_sb_new"
     rm -rf "$UNIT_DIR"
     return 1
@@ -2363,6 +2392,7 @@ stage_a_by_builder() {
   promote_binary "$_sb_new" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   EMITTER_FP="$FP_FULL"
   echo "stage A: $EMITTER is this tree's source as the builder compiled it ($PCG_MODE_USED, $(( $(date +%s) - _sb_t0 ))s for emit + link)."
+  build_said "stage A: by the builder in $(( $(date +%s) - _sb_t0 ))s"
 }
 
 # A function, unindented: a one-stage build whose builder fails takes it late.
@@ -2495,7 +2525,7 @@ else
   fi
   promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
-  build_said "stage A: rebuilt in $(( $(date +%s) - STAGE_A_T0 ))s"
+  build_said "stage A: rebuilt as one program in $(( $(date +%s) - STAGE_A_T0 ))s"
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
 fi
 EMITTER_CURRENT=1
