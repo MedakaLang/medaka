@@ -114,8 +114,9 @@ header and read on demand:
 | bodies | for each function its clauses, behind a name index | by an engine that runs or lowers that function: a unit that inlines it, the evaluator, a build that reaches it |
 
 `check` needs no body of a module it is not checking, and `run` needs none of a
-module whose code it links from the package; step 2 of §7 confirms both by making a
-body read loud. The surface and the heads are what resolve and the typechecker need of
+module whose code it links from the package: with the bodies of library functions
+skipped by the reader, both give the same answers and the evaluator alone fails (the
+experiment in the report). Step 2 of §7 keeps a body read on those paths loud. The surface and the heads are what resolve and the typechecker need of
 a module they are not checking, so `stampGraphDecls`, `buildDeclEnvs` and
 `buildSurface` do not run for it.
 

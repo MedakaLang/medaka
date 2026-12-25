@@ -145,6 +145,23 @@ export). Instructions of `check`, the two builds alternating, by the same builde
 The compiler's own check gains half of the function's 1.19%: the index is built again
 by each module that has an alias, from a list that grows with the graph.
 
+**An experiment for the loader step, not for merge**
+([`bodies-skipped.patch.txt`](bodies-skipped.patch.txt)): the reader of a library
+module's saved syntax skips the body of each function definition and impl method and
+puts a name no scope binds in its place. Same commit, caches off:
+
+| | bodies read | bodies skipped |
+|---|---:|---:|
+| `check` of the four-import script | 361.4 M, 109 ms | 316.3 M, 95 ms |
+| `run` of it (VM) | 637.0 M, 211 ms | 535.6 M, 155 ms |
+| `check`, `run` of a script calling `map` and `string` | 368.8 M, 647.4 M | 323.4 M, 546.0 M; same output |
+| `run --engine eval` of that script | prints its output | `unbound variable` at the placeholder |
+
+So `check` and the VM's `run` read no library body, and the evaluator does. `decodeDecls`
+falls from 115.7 M to 73.7 M, of which 33.9 M is now the scan that finds where each
+skipped body ends, which an offset in the file removes, and 14.8 M the bodies the patch
+does not skip (tests, properties, defaults, `let` groups).
+
 ## Evidence and validation
 
 The generator and the three readers are beside this report. The raw callgrind files are
