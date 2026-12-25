@@ -1,0 +1,20 @@
+#!/bin/sh
+# A stdlib with a type error in one module, written by the old writer and by the
+# new one: what each prints, its exit code and the files it leaves.
+# usage: broken_same.sh <base medaka> <new medaka> <stdlib to copy> <work dir>
+BASE=$1; NEW=$2; SRC=$3; W=$4
+mkdir -p "$W/old" "$W/new"
+for arm in old new; do
+  cp -R "$SRC" "$W/$arm/stdlib"
+  find "$W/$arm/stdlib" \( -name '*.mdki' -o -name '*.mdke' -o -name '*.mdkd' \) -delete
+  printf '\nexport\nbrokenHere : Int\nbrokenHere = "no"\n' >> "$W/$arm/stdlib/hex.mdk"
+done
+MEDAKA_ROOT="$W/old" "$BASE" interface write --stdlib > "$W/old.out" 2>&1; echo "old writer: exit $?"
+MEDAKA_ROOT="$W/new" "$NEW" interface write --stdlib > "$W/new.out" 2>&1; echo "new writer: exit $?"
+sed "s#$W/old#ROOT#g" "$W/old.out" | grep -v '^warning: this ' > "$W/old.n"
+sed "s#$W/new#ROOT#g" "$W/new.out" | grep -v '^warning: this ' > "$W/new.n"
+if cmp -s "$W/old.n" "$W/new.n"; then echo "the two print the same $(wc -l < "$W/new.n") lines, $(grep -c '^wrote' "$W/new.n") of them a file written"; else echo "OUTPUT DIFFERS"; diff "$W/old.n" "$W/new.n" | head -20; fi
+grep -v '^wrote' "$W/new.n" | sed 's#/[^ ]*/ROOT#ROOT#g' | cut -c1-160
+(cd "$W/old/stdlib" && find . -name '*.mdki' | sort) > "$W/old.files"
+(cd "$W/new/stdlib" && find . -name '*.mdki' | sort) > "$W/new.files"
+cmp -s "$W/old.files" "$W/new.files" && echo "the same $(wc -l < "$W/new.files") modules have a file"

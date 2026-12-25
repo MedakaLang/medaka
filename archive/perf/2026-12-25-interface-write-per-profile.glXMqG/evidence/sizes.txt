@@ -1,0 +1,3 @@
+mdki files: before 4544985 bytes, after 2431280 bytes
+mdke files: before 13827390 bytes, after 7182178 bytes
+mdkd files: before 3883958 bytes, after 3883958 bytes

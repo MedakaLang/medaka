@@ -23,7 +23,7 @@ import args.{
   Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parse, flag,
   flagValues, unknownFlagMessage
 }
-import list.{zip, unique}
+import list.{zip, unique, unsnoc}
 import string as S
 import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
 import driver.prelude_write.{elaborateCore, writeAllAtomically}
@@ -47,21 +47,23 @@ import driver.loader.{
 import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
+import support.ordmap.{
+  OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames
+}
 import support.stage_count.{failWith, stageExit}
 import support.util.{joinNl, joinWith, lookupAssoc, envOr}
 import types.effect_rows.{Atom, renderAtom}
-import types.interface_frame.{KeyGate, noGate, sha256Hex}
+import types.interface_frame.{KeyGate, noGate}
 import types.module_interface.{
   FileKey(..), ModuleInterface(..), ModuleTrees(..), ModuleKey(..),
   currentModuleInterfaces, retainModuleInterfaces
 }
 import types.module_interface_sexp.{
   ModuleSection(..), ModuleFileCodec(..), factsFileCodec, factsFileCodecReading,
-  fullSectionReader, encodeModuleFileWith, encodeModuleFileCarrying,
-  decodeModuleFileGatedWith, isModuleFile, readModuleFileKeyWith
+  fullSectionReader, encodeModuleFileOf, carriedText, decodeModuleFileGatedWith,
+  isModuleFile, readModuleFileKeyWith
 }
-import types.module_tree_sexp.{treeFileCodec, treeFileTag}
+import types.module_tree_sexp.{treeFileCodec, treeFileTag, treePayloadOf}
 import types.tc_state.{interfaceHighWater}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface,
@@ -79,7 +81,7 @@ import types.prelude_decls.{
 import types.prelude_interface.{
   PreludeInterface(..), InterfaceKey(..), keysMatch, currentPreludeInterface
 }
-import types.publish.{ppPubScheme, TcDiag}
+import types.publish.{ppPubScheme}
 import types.target_profile.{TargetProfile, lookupProfile, selectedProfile}
 import types.tc_types.{StepKeys(..)}
 import types.typecheck.{elaborateModulesChainReport}
@@ -355,12 +357,16 @@ idOfOne root path = match moduleIdUnder root path
 -- One profile's drive over the modules: the IO joins the profile judges under,
 -- the interface recorded for each module that checked, each module's errors
 -- by its source path, and the raw-tree diagnostics each module's own body gave
--- (`rawPassRows`), by its source path.
+-- (`rawPassRows`), by its source path, as the block a file carries
+-- (`carriedText`).  A drive another process made (`startDrive`) hands its
+-- interfaces over written, by module id, in [prWritten], and has none in
+-- [prInterfaces].
 data ProfileRun = ProfileRun {
   prJoins : List (List Atom),
   prInterfaces : List ModuleInterface,
+  prWritten : Option (OrdMap (List WrittenSection)),
   prErrors : List (String, List Diag),
-  prCarried : List (String, List TcDiag),
+  prCarried : List (String, String),
   prHigh : Int,
 }
 
@@ -373,11 +379,12 @@ driveModules inputs probe profile = withProfile profile (_ =>
   ProfileRun {
     prJoins = [driveJoin ()],
     prInterfaces = currentModuleInterfaces (),
+    prWritten = None,
     prErrors = filter (b => not (isEmpty (snd b))) (map errorsOf buckets),
     prCarried =
       filter
-        (b => not (isEmpty (snd b)))
-        (map (b => (fst b, rawPassRows (snd b))) buckets),
+        (b => snd b /= "")
+        (map (b => (fst b, carriedText (rawPassRows (snd b)))) buckets),
     prHigh = interfaceHighWater (),
   })
 
@@ -443,70 +450,90 @@ taintedIds mods run =
     omEmpty
     mods
 
--- The interface of [m] under each run it checked cleanly in, with that run's
--- joins.
+-- The interface of [m] under each run it checked cleanly in, written, with
+-- that run's joins.
 cleanSections : List LoadedModule ->
   List ProfileRun ->
   LoadedModule ->
-  List (List (List Atom), ModuleInterface)
+  List WrittenSection
 cleanSections mods runs m =
   flatMap
     (run =>
       if omHasKey m.lmId (taintedIds mods run) then
         []
       else
-        map
-          (mi => (run.prJoins, mi))
-          (filter (mi => mi.miKey.mkModule == m.lmId) run.prInterfaces))
+        sectionsOf run m.lmId)
     runs
+
+-- What [run] recorded for the module [mid], written.
+sectionsOf : ProfileRun -> String -> List WrittenSection
+sectionsOf run mid = match run.prWritten
+  Some written => optionOr [] (omLookup mid written)
+  None =>
+    map
+      (mi => writtenSection (run.prJoins, mi))
+      (filter (mi => mi.miKey.mkModule == mid) run.prInterfaces)
 
 -- The raw-tree diagnostics of [m]'s own body: they do not depend on the IO join,
 -- so the first run [m] checked cleanly in gives them.  A module `writeModule`
 -- reaches has a clean section, so a clean run exists; none means no rows.
-cleanCarried : List LoadedModule ->
-  List ProfileRun ->
-  LoadedModule ->
-  List TcDiag
+cleanCarried : List LoadedModule -> List ProfileRun -> LoadedModule -> String
 cleanCarried mods runs m =
   match find (run => not (omHasKey m.lmId (taintedIds mods run))) runs
-    Some run => optionOr [] (lookupAssoc m.lmPath run.prCarried)
-    None => []
+    Some run => optionOr "" (lookupAssoc m.lmPath run.prCarried)
+    None => ""
 
--- [sections] with those that encode alike made one, listing every
--- join of them: a section is addressed by its content, so equal sections share
--- one entry.
-mergedSections : List (List (List Atom), ModuleInterface) -> List ModuleSection
-mergedSections =
-  mergedSectionsWith (section => sha256Hex (factsFileCodec.mfEncode section))
+-- One module's interface under one drive, written: the drive's joins, the
+-- text of the interface in a facts section, that of its trees in a tree
+-- section when the drive recorded them, and the high-water of its ids.  The
+-- two texts are the whole cost of a file, so each is written once, and what
+-- compares two sections and what fills the file both read it.
+data WrittenSection = WrittenSection {
+  wsJoins : List (List Atom),
+  wsFacts : String,
+  wsTrees : Option String,
+  wsHigh : Int,
+}
 
-mergedSectionsWith : (ModuleSection -> String) ->
-  List (List (List Atom), ModuleInterface) ->
-  List ModuleSection
-mergedSectionsWith fingerprint sections =
-  map snd (fold (acc s => placeSection fingerprint s acc) [] sections)
+writtenSection : (List (List Atom), ModuleInterface) -> WrittenSection
+writtenSection (joins, mi) = WrittenSection {
+  wsJoins = joins,
+  wsFacts = factsFileCodec.mfBody mi,
+  wsTrees = treePayloadOf mi,
+  wsHigh =
+    highWaterOfSections [ModuleSection { msJoins = joins, msInterface = mi }],
+}
 
-placeSection : (ModuleSection -> String) ->
-  (List (List Atom), ModuleInterface) ->
-  List (String, ModuleSection) ->
-  List (String, ModuleSection)
-placeSection fingerprint (joins, mi) acc =
-  let body = fingerprint ModuleSection { msJoins = [], msInterface = mi }
-  match find (e => fst e == body) acc
-    Some _ =>
-      map
-        (e =>
-          if fst e == body then
-            (
-              body,
-              ModuleSection {
-                msJoins = (snd e).msJoins ++ joins,
-                msInterface = (snd e).msInterface,
-              },
-            )
-          else
-            e)
-        acc
-    None => acc ++ [(body, ModuleSection { msJoins = joins, msInterface = mi })]
+sameFacts : WrittenSection -> WrittenSection -> Bool
+sameFacts a b = a.wsFacts == b.wsFacts
+
+sameFactsAndTrees : WrittenSection -> WrittenSection -> Bool
+sameFactsAndTrees a b = sameFacts a b && a.wsTrees == b.wsTrees
+
+-- [sections] with those that are written alike ([same]) made one, listing
+-- every join of them: a section is addressed by its content, so equal sections
+-- share one entry.
+mergedSections : (WrittenSection -> WrittenSection -> Bool) ->
+  List WrittenSection ->
+  List WrittenSection
+mergedSections same sections =
+  fold (acc s => placeSection same s acc) [] sections
+
+placeSection : (WrittenSection -> WrittenSection -> Bool) ->
+  WrittenSection ->
+  List WrittenSection ->
+  List WrittenSection
+placeSection same section acc =
+  if any (same section) acc then
+    map
+      (kept =>
+        if same section kept then
+          { kept | wsJoins = kept.wsJoins ++ section.wsJoins }
+        else
+          kept)
+      acc
+  else
+    acc ++ [section]
 
 -- What [m] failed with in every run: its own errors, rendered, else the fact
 -- that nothing was recorded for it.
@@ -541,7 +568,9 @@ notWrittenLine mods runs m =
 -- that did not check leaves no file, and the others are still written.  Each
 -- module's result is whether its file was written, in the order of [paths]
 -- without repeats.
-writtenModules : List String -> List String -> <IO> Result String (List Bool)
+writtenModules : List String ->
+  List String ->
+  <IO, FFI "c"> Result String (List Bool)
 writtenModules paths targets = do
   (inputs, mods, runs, asked) <- buildRuns paths targets
   let ids = map (m => m.lmId) mods
@@ -555,7 +584,7 @@ writtenModules paths targets = do
       (unique asked))
 
 -- `writtenModules` for the verb: it exits 1 unless every module was written.
-writeModules : List String -> List String -> <IO> Unit
+writeModules : List String -> List String -> <IO, FFI "c"> Unit
 writeModules paths targets = match unstampedRefusal (buildFingerprint ())
   Some refusal => failWith refusal
   None => match writtenModules paths targets
@@ -566,7 +595,7 @@ writeModules paths targets = match unstampedRefusal (buildFingerprint ())
 -- for, over one load and one drive per profile.
 buildRuns : List String ->
   List String ->
-  <IO> Result String (PreludeInputs, List LoadedModule, List ProfileRun, List String)
+  <IO, FFI "c"> Result String (PreludeInputs, List LoadedModule, List ProfileRun, List String)
 buildRuns paths targets = do
   root <- rootOfAll paths
   ids <- traverse (idOfOne root) paths
@@ -577,12 +606,206 @@ buildRuns paths targets = do
   mods <- mapErr
     (e => "cannot load \{joinWith ", " paths}: \{e}")
     (loadModuleClosure root ids)
-  initial <- withProbe root ids (probe =>
-    map (driveModules inputs probe) profiles)
+  initial <- withProbe root ids (probe => drivesOf inputs probe ids profiles)
   runs <- traverse
     ((profile, run) => completeUnblocked inputs root mods profile run)
     (zip profiles initial)
   Ok (inputs, mods, runs, ids)
+
+-- ── a drive in a process of its own ──────────────────────────────────────────
+--
+-- A write checks the modules once a profile, and the drives share nothing but
+-- the sources.  So every profile but the last is driven by a process of its
+-- own, made before this process drives the last, which leaves what the files
+-- take from its drive in a file of its own; this process reads that when its
+-- own drive is done.  Under `MEDAKA_INTERFACE_JOBS=1` each such process ends
+-- before the next drive starts, and the files written are the same.
+--
+-- Every drive then starts from the ids this process had before any drive, so
+-- two profiles that judge a module alike write the same text for it, and the
+-- module's file holds that text once, under both joins.
+--
+-- Such a process says nothing.  One whose drive has an error to report leaves
+-- no file, and so does one that could not be made or did not end well: this
+-- process then drives that profile itself.  That drive starts above the ids of
+-- the drive before it, so its text for a module differs in them from another
+-- profile's, and the module's file holds both.  The last profile stays here
+-- because the default's last is the narrow one, under which some modules of
+-- the stdlib do not check.
+
+-- The runtime's fork for an attempt the maker can go on without, whose child
+-- says nothing, the wait for it (0 when it ended with status 0), and an exit
+-- that runs no handler (`runtime/medaka_rt.c`).
+extern medakaUnitTry : Unit -> <FFI "c"> Int
+extern medakaUnitTried : Int -> <FFI "c"> Int
+extern medakaUnitExit : Int -> <FFI "c"> Unit
+
+-- One drive per profile of [profiles], in their order, for the modules [ids].
+drivesOf : PreludeInputs ->
+  Probe ->
+  List String ->
+  List (Option TargetProfile) ->
+  <IO, FFI "c"> List ProfileRun
+drivesOf inputs probe ids profiles = match unsnoc profiles
+  None => []
+  Some (apart, last) =>
+    let start (n, profile) =
+      (profile, startDrive inputs probe ids (leftPath probe n) profile)
+    let end (profile, child) = (profile, endDrive profile child)
+    let orHere (profile, run) =
+      optionOrElse (_ => driveModules inputs probe profile) run
+    let numbered = zip [1..=length apart] apart
+    if getEnv "MEDAKA_INTERFACE_JOBS" == Some "1" then
+      let ended = map (one => end (start one)) numbered
+      let own = driveModules inputs probe last
+      map orHere ended ++ [own]
+    else
+      let started = map start numbered
+      let own = driveModules inputs probe last
+      map (end >> orHere) started ++ [own]
+
+-- The file the [n]th process leaves, beside the probe's entry: it is no
+-- module, so no drive reads it.
+leftPath : Probe -> Int -> String
+leftPath probe n = joinPath (dirOf probe.pbEntry) "drive\{intToString n}"
+
+-- A process that drives [profile] and leaves its drive in [path]: its id and
+-- the path, or nothing when none could be made.
+startDrive : PreludeInputs ->
+  Probe ->
+  List String ->
+  String ->
+  Option TargetProfile ->
+  <IO, FFI "c"> Option (Int, String)
+startDrive inputs probe ids path profile =
+  let pid = medakaUnitTry ()
+  if pid == 0 then
+    let run = driveModules inputs probe profile
+    let left = isEmpty run.prErrors && isOk (writeFile path (leftText ids run))
+    medakaUnitExit (if left then 0 else 1)
+    None
+  else if pid < 0 then
+    None
+  else
+    Some (pid, path)
+
+-- The drive of [profile] a started process left, once that process has ended;
+-- nothing when it left none that reads.  The file is removed either way.
+endDrive : Option TargetProfile ->
+  Option (Int, String) ->
+  <IO, FFI "c"> Option ProfileRun
+endDrive _ None = None
+endDrive profile (Some (pid, path)) =
+  let ended = medakaUnitTried pid
+  let text = readFile path
+  bestEffort "a process that left no file has none to remove" (removeFile path)
+  match text
+    Ok left if ended == 0 =>
+      leftRun (withProfile profile (_ => [driveJoin ()])) left
+    _ => None
+
+-- What a drive without an error leaves for the process that made it.  A first
+-- line holds its high-water.  Then, for each of the modules [ids], a line of
+-- `section`, the module's id, the section's high-water and the byte lengths of
+-- its two texts (-1 for no trees), with the texts after it; and for each module
+-- with a carried block a line of `carried`, its path and the block's byte
+-- length, with the block after it.
+leftText : List String -> ProfileRun -> String
+leftText ids run =
+  let asked = omFromNames ids omEmpty
+  let sections =
+    flatMap
+      (mi =>
+        if omHasKey mi.miKey.mkModule asked then
+          leftSection mi.miKey.mkModule (writtenSection (run.prJoins, mi))
+        else
+          [])
+      run.prInterfaces
+  let carried =
+    flatMap
+      ((path, block) =>
+        ["carried\t\{path}\t\{intToString (S.byteLength block)}\n", block])
+      run.prCarried
+  stringConcat
+    ("mdk-drive-1\t\{intToString run.prHigh}\n" :: sections ++ carried)
+
+leftSection : String -> WrittenSection -> List String
+leftSection mid s =
+  let trees = optionOr "" s.wsTrees
+  let treeBytes = if isSome s.wsTrees then S.byteLength trees else 0 - 1
+  [
+    "section\t\{mid}\t\{intToString s.wsHigh}\t\{intToString (S.byteLength s.wsFacts)}\t\{intToString treeBytes}\n",
+    s.wsFacts,
+    trees,
+  ]
+
+-- `leftText` read back as a drive under [joins], the joins of its profile;
+-- nothing for a text that is not one.
+leftRun : List (List Atom) -> String -> Option ProfileRun
+leftRun joins text =
+  let size = S.byteLength text
+  -- The line that starts at the byte [from], split at its tabs, and the byte
+  -- after it.
+  let lineFrom from =
+    let end = stringFindBytesFrom "\n" text from
+    if end < 0 then
+      None
+    else
+      Some (S.split "\t" (stringSliceBytes from end text), end + 1)
+  -- The [bytes] bytes from [from], when the text holds them.
+  let bytesFrom from bytes =
+    if bytes < 0 || from + bytes > size then
+      None
+    else
+      Some (stringSliceBytes from (from + bytes) text)
+  let go from run =
+    if from == size then
+      Some run
+    else do
+      (fields, start) <- lineFrom from
+      match fields
+        ["section", mid, h, f, t] => do
+          high <- stringToInt h
+          factBytes <- stringToInt f
+          treeBytes <- stringToInt t
+          facts <- bytesFrom start factBytes
+          trees <- bytesFrom (start + factBytes) (max 0 treeBytes)
+          let section = WrittenSection {
+            wsJoins = joins,
+            wsFacts = facts,
+            wsTrees = if treeBytes < 0 then None else Some trees,
+            wsHigh = high,
+          }
+          go (start + factBytes + max 0 treeBytes) { run |
+            prWritten =
+              map
+                (written =>
+                  omInsert
+                    mid
+                    (optionOr [] (omLookup mid written) ++ [section])
+                    written)
+                run.prWritten,
+          }
+        ["carried", path, b] => do
+          bytes <- stringToInt b
+          block <- bytesFrom start bytes
+          go (start + bytes) { run |
+            prCarried = run.prCarried ++ [(path, block)],
+          }
+        _ => None
+  do
+    (head, start) <- lineFrom 0
+    high <- match head
+      ["mdk-drive-1", h] => stringToInt h
+      _ => None
+    go start ProfileRun {
+      prJoins = joins,
+      prInterfaces = [],
+      prWritten = Some omEmpty,
+      prErrors = [],
+      prCarried = [],
+      prHigh = high,
+    }
 
 -- Resolve can reject the synthetic import graph before its tree drive runs.
 -- Recheck its unaffected modules together so they still receive both files.
@@ -632,27 +855,26 @@ writeModule keys mods runs m = match lookupAssoc m.lmId keys
   None => reportFailure mods runs m
   Some key =>
     let clean = cleanSections mods runs m
-    let sections = mergedSections clean
+    let sections = mergedSections sameFacts clean
     if isEmpty sections then
       reportFailure mods runs m
     else
       let target = moduleInterfacePath m.lmPath
       let facts = (
         target,
-        encodeModuleFileCarrying
+        encodeModuleFileOf
           factsFileCodec
           key
-          (highWaterOfSections sections)
+          (fold max 0 (map (s => s.wsHigh) sections))
           (cleanCarried mods runs m)
-          sections,
+          (map (s => (s.wsJoins, s.wsFacts)) sections),
       )
-      let codec = treeFileCodec (snd facts)
       let trees =
-        mergedSectionsWith
-          (section =>
-            sha256Hex (factsFileCodec.mfEncode section)
-              ++ sha256Hex (codec.mfEncode section))
-          (filter (s => isSome (snd s).miTrees) clean)
+        filterMap
+          (s => map (payload => (s.wsJoins, payload)) s.wsTrees)
+          (mergedSections
+            sameFactsAndTrees
+            (filter (s => isSome s.wsTrees) clean))
       let syntax = (
         declsPath m.lmPath,
         encodeModuleDecls
@@ -667,10 +889,11 @@ writeModule keys mods runs m = match lookupAssoc m.lmId keys
             facts,
             (
               elabPath m.lmPath,
-              encodeModuleFileWith
-                codec
+              encodeModuleFileOf
+                (treeFileCodec (snd facts))
                 key
                 (fold max 0 (map (r => r.prHigh) runs))
+                ""
                 trees,
             ),
             syntax,
@@ -992,7 +1215,7 @@ printHelp _ =
 
 -- [argv] parsed under [sp], then [run] over the parse; a parse that asks for help
 -- prints it instead.
-withArgs : ArgSpec -> List String -> (Args -> <IO> Unit) -> <IO> Unit
+withArgs : ArgSpec -> List String -> (Args -> <IO | e> Unit) -> <IO | e> Unit
 withArgs sp argv run = match parse sp argv
   Err m => failWith m
   Ok a => if flag "--help" a then printHelp () else run a
@@ -1023,7 +1246,7 @@ askedModules sp a = match (flag "--stdlib" a, a.positionals)
 
 -- The prelude's core is written first, as the process's first drive, whatever
 -- the order of the arguments; the other modules follow in one drive per profile.
-writeArgs : List String -> <IO> Unit
+writeArgs : List String -> <IO, FFI "c"> Unit
 writeArgs argv = withArgs writeSpec argv (a => match askedModules writeSpec a
   Err e => failWith e
   Ok paths =>
@@ -1035,7 +1258,7 @@ writeArgs argv = withArgs writeSpec argv (a => match askedModules writeSpec a
 
 {- | `medaka interface <write|show|verify> …`. -}
 export
-runInterfaceCmd : List String -> <IO> Unit
+runInterfaceCmd : List String -> <IO, FFI "c"> Unit
 runInterfaceCmd [] =
   failWith
     "usage: medaka interface write|verify (<module.mdk>... | --stdlib), medaka interface show <file.mdki>"

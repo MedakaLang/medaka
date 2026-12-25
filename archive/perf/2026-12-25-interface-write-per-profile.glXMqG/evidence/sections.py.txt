@@ -1,0 +1,72 @@
+"""Compare, section by section, the files of a write of both profiles with the
+files of two writes of one profile each.  argv: both-root full-root wasm-root
+(stdlib directories).  A section is (joins, body); the header's identity fields
+that hold paths or counts are not compared."""
+import sys, os
+def top_items(line):
+    # split "(a b (c d) e)" into its top-level items
+    assert line[0:1]==b'(' and line[-1:]==b')', line[:40]
+    items=[]; depth=0; start=None; i=1; n=len(line)-1; instr=False
+    while i<n:
+        c=line[i:i+1]
+        if instr:
+            if c==b'\\': i+=2; continue
+            if c==b'"': instr=False
+        elif c==b'"':
+            if depth==0 and start is None: start=i
+            instr=True
+        elif c==b'(':
+            if depth==0 and start is None: start=i
+            depth+=1
+        elif c==b')':
+            depth-=1
+        elif c==b' ' and depth==0:
+            if start is not None: items.append(line[start:i]); start=None
+        else:
+            if depth==0 and start is None: start=i
+        i+=1
+    if start is not None: items.append(line[start:n])
+    return items
+def sections(path):
+    data=open(path,'rb').read()
+    lines=data.split(b'\n')
+    out=[]
+    if path.endswith('.mdki'):
+        for l in lines[2:]:
+            if l.startswith(b'(section '):
+                it=top_items(l)
+                for j in top_items(top_items(it[1])[1]):
+                    out.append((j, it[2]))
+    else:
+        # tree file: a "(marked <sha> (joins ...))" line, then payload lines up to the next marked line
+        cur=None
+        for l in lines[2:]:
+            if l.startswith(b'(marked '):
+                it=top_items(l); cur=[top_items(top_items(it[2])[1]), []]; out.append(cur)
+            elif cur is not None:
+                cur[1].append(l)
+        flat=[]
+        for joins,payload in out:
+            for j in joins: flat.append((j, b'\n'.join(payload).rstrip(b'\n')))
+        out=flat
+    return out
+both,full,wasm=sys.argv[1:4]
+n=0; bad=0; merged=0; only=0
+for d,_,fs in os.walk(both):
+    for f in fs:
+        if not (f.endswith('.mdki') or f.endswith('.mdke')): continue
+        if f in ('core.mdki','core.mdke','runtime.mdki','runtime.mdke'): continue
+        rel=os.path.relpath(os.path.join(d,f),both)
+        b=sections(os.path.join(both,rel))
+        singles=[]
+        for root in (full,wasm):
+            p=os.path.join(root,rel)
+            if os.path.exists(p): singles+=sections(p)
+        n+=1
+        if sorted(b)!=sorted(singles):
+            bad+=1
+            if bad<=5: print('DIFFERS',rel,len(b),len(singles),[x[0][:60] for x in b],[x[0][:60] for x in singles])
+        texts=set(x[1] for x in b)
+        if len(b)>=2 and len(texts)<len(b): merged+=1
+        if len(b)==1: only+=1
+print('files compared',n,'differing',bad,'with one text under both joins',merged,'with one join',only)

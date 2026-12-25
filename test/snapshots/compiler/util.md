@@ -1,5 +1,5 @@
 # META
-source_lines=679
+source_lines=686
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -236,6 +236,13 @@ dedup xs = dedupBy identity xs
 export
 lenKey : String -> String
 lenKey s = "\{intToString (stringLength s)}:\{s}"
+
+-- `lenKey a ++ lenKey b ++ lenKey c ++ lenKey d`, built without the four
+-- strings in between: about half the bytes for each key.
+export
+lenKey4 : String -> String -> String -> String -> String
+lenKey4 a b c d =
+  "\{intToString (stringLength a)}:\{a}\{intToString (stringLength b)}:\{b}\{intToString (stringLength c)}:\{c}\{intToString (stringLength d)}:\{d}"
 
 -- Split a list into its leading prefix and final element: Some (init, last),
 -- or None for the empty list.  (Was duplicated byte-identically across ~10
@@ -745,6 +752,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "dedup" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "identity")) (EVar "xs")))
 (DTypeSig true "lenKey" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "lenKey" ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "s"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))))
+(DTypeSig true "lenKey4" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "lenKey4" ((PVar "a") (PVar "b") (PVar "c") (PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "a"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "b"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "c"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "d"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))
 (DTypeSig true "splitLast" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a")))))
 (DFunDef false "splitLast" ((PList)) (EVar "None"))
 (DFunDef false "splitLast" ((PList (PVar "x"))) (EApp (EVar "Some") (ETuple (EListLit) (EVar "x"))))
@@ -940,6 +949,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "dedup" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "identity")) (EVar "xs")))
 (DTypeSig true "lenKey" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "lenKey" ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "s"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))))
+(DTypeSig true "lenKey4" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "lenKey4" ((PVar "a") (PVar "b") (PVar "c") (PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "a"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "b"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "c"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "d"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))
 (DTypeSig true "splitLast" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a")))))
 (DFunDef false "splitLast" ((PList)) (EVar "None"))
 (DFunDef false "splitLast" ((PList (PVar "x"))) (EApp (EVar "Some") (ETuple (EListLit) (EVar "x"))))

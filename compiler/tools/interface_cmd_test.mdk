@@ -16,7 +16,8 @@ import string as S
 import tools.interface_cmd.{
   buildBoth, showLines, showDeclsLines, verdictOf, verdictText,
   buildInterfaceFileFrom, runtimePathOf, writtenModules, buildRuns,
-  unstampedRefusal, cleanSections, mergedSections, joinView, notWrittenLine
+  unstampedRefusal, cleanSections, mergedSections, sameFacts, sectionsOf,
+  leftRun, ProfileRun(..), WrittenSection(..), joinView, notWrittenLine
 }
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile,
@@ -70,8 +71,8 @@ copyInto dir name = do
   writeFile "\{dir}/\{name}" text
 
 -- [body] run on a scratch directory holding the real runtime.mdk and core.mdk.
-withStagedStdlib : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
-  <Exec, IO, FileRead, FileWrite> Expectation
+withStagedStdlib : (String -> <Exec, IO, FileRead, FileWrite | e> Expectation) ->
+  <Exec, IO, FileRead, FileWrite | e> Expectation
 withStagedStdlib body = withScratchDir (dir => match stagePrelude dir
   Ok _ => body dir
   Err _ => fail "could not stage the scratch stdlib")
@@ -973,6 +974,83 @@ onlyFullJoin path = match sectionJoins path
   Ok [joins] => Some (length joins, any (S.contains "Net") joins)
   _ => None
 
+-- What a drive left, by hand: two sections of `a`, the second with trees, and
+-- a carried block.
+leftByHand : String
+leftByHand =
+  "mdk-drive-1\t7\nsection\ta\t5\t3\t-1\nabcsection\ta\t6\t2\t2\nxyzwcarried\tp.mdk\t4\nblk\n"
+
+test "what a drive left reads back as its sections by module, its carried blocks and its high-water" =
+  match leftRun [] leftByHand
+    None => fail "the text did not read"
+    Some run => expectAll [
+      expectEqual 7 run.prHigh,
+      expectEqual [("p.mdk", "blk\n")] run.prCarried,
+      expectEqual
+        [("abc", None, 5), ("xy", Some "zw", 6)]
+        (map (s => (s.wsFacts, s.wsTrees, s.wsHigh)) (sectionsOf run "a")),
+      expectEqual 0 (length (sectionsOf run "b")),
+    ]
+
+test "a text cut short, or one with a line that is no record, reads as no drive" = expectAll
+  [
+    expectTrue
+      (isNone (leftRun [] (S.take (S.length leftByHand - 2) leftByHand))),
+    expectTrue (isNone (leftRun [] (leftByHand ++ "other\t1\n"))),
+    expectTrue (isNone (leftRun [] "")),
+  ]
+
+shoutSrc : String
+shoutSrc = """
+  export
+  shout : String -> <IO> Unit
+  shout line = println line
+  """
+
+-- The files a write leaves for the modules [ids] of [dir], each file's text in
+-- turn, or the first that cannot be read.
+filesLeft : String -> List String -> <IO> Result String (List String)
+filesLeft dir ids =
+  traverse
+    readFile
+    (flatMap (mid => ["\{dir}/\{mid}.mdki", "\{dir}/\{mid}.mdke"]) ids)
+
+-- `shout` writes `<IO>`, which each profile reads as its own labels, so its
+-- file holds a section a profile.  The profiles judge the other two alike, and
+-- each is driven from the same ids, so their files hold one section under both
+-- joins.
+test "a write drives each profile from the same ids, one process at a time or not: a module the profiles judge alike has one section" = withStagedStdlib
+  (dir =>
+    let files = [("a", twiceSrc), ("b", quadSrc), ("s", shoutSrc)]
+    let ids = map fst files
+    let argv = writeArgvOf (map (mid => "\{dir}/\{mid}.mdk") ids)
+    match stageModules dir files
+      Err e => fail e
+      Ok _ =>
+        let together = runCommandBatch "env" 1 [argv]
+        let left = filesLeft dir ids
+        let inTurn = runCommandBatch "env" 1 ["MEDAKA_INTERFACE_JOBS=1" :: argv]
+        let again = filesLeft dir ids
+        expectAll [
+          labelFail
+            "both writes exit 0"
+            (expectEqual [Some 0, Some 0] (map exitOf (together ++ inTurn))),
+          labelFail
+            "sections of a, b and s"
+            (expectEqual
+              [Ok 1, Ok 1, Ok 2]
+              (map
+                (mid => map length (sectionJoins "\{dir}/\{mid}.mdki"))
+                ids)),
+          labelFail
+            "a's section is under both joins"
+            (expectEqual
+              (Ok [2])
+              (map (map length) (sectionJoins "\{dir}/a.mdki"))),
+          labelFail "the same bytes" (expectEqual left again),
+          labelFail "files were read" (expectTrue (isOk left)),
+        ])
+
 test "a module that fails one join, and its importer, write only the other join's section" = withStagedStdlib
   (dir =>
     let files = [("a", twiceSrc), ("e", envSrc), ("f", viaEnvSrc)]
@@ -1003,11 +1081,12 @@ test "the sections of a module that encode alike are one section listing every j
       Err e => fail e
       Ok (_, mods, runs, _) => match mods
         [m] => match cleanSections mods runs m
-          [(j1, mi), (j2, _)] =>
-            let merged = mergedSections [(j1, mi), (j2, mi)]
+          [one, two] =>
+            let merged =
+              mergedSections sameFacts [one, { one | wsJoins = two.wsJoins }]
             expectEqual
-              [map joinView (j1 ++ j2)]
-              (map (s => map joinView s.msJoins) merged)
+              [map joinView (one.wsJoins ++ two.wsJoins)]
+              (map (s => map joinView s.wsJoins) merged)
           other => fail "expected one section per profile, got \{length other}"
         _ => fail "expected the one module")
 

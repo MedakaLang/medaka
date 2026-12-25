@@ -1,0 +1,9 @@
+old writer: exit 1
+new writer: exit 1
+the two print the same 278 lines, 273 of them a file written
+error: ROOT/stdlib/hex.mdk:157:13: type mismatch: Int vs String
+  |
+157 | brokenHere = "no"
+  |              ^
+medaka interface write: `ROOT/stdlib/temp.mdk` was not written: `temp` imports `hex`, which does not check
+the same 91 modules have a file
