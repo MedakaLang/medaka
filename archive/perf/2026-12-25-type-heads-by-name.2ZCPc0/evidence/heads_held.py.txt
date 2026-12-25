@@ -1,0 +1,37 @@
+import sys
+tree, step = sys.argv[1], sys.argv[2]
+ex = tree + '/compiler/frontend/exhaust.mdk'
+lw = tree + '/compiler/tools/lint_walk.mdk'
+if step == 'a':
+    s = open(ex).read()
+    s += """
+-- A probe type another unit holds in a body it copied.
+data ProbeT = PA Int | PB
+
+export
+probePick : Int -> Int
+probePick n = match (if n > 0 then PA n else PB)
+  PA k => k
+  PB => 0
+"""
+    open(ex, 'w').write(s)
+    s = open(lw).read()
+    assert s.count('import frontend.exhaust.{Oracle, buildOracle}') == 1
+    s = s.replace('import frontend.exhaust.{Oracle, buildOracle}', 'import frontend.exhaust.{Oracle, buildOracle, probePick}')
+    s += """
+-- A probe use of a function of another unit.
+export
+probeUse : Int -> Int
+probeUse n = probePick n + 1
+"""
+    open(lw, 'w').write(s)
+elif step == 'b':
+    s = open(ex).read()
+    assert s.count('data ProbeT = PA Int | PB') == 1
+    s = s.replace('data ProbeT = PA Int | PB', 'data ProbeT = PB | PA Int')
+    open(ex, 'w').write(s)
+elif step == 'c':
+    s = open(ex).read()
+    assert s.count('data ProbeT = PB | PA Int') == 1
+    s = s.replace('data ProbeT = PB | PA Int', 'export data ProbeT = PB | PA Int')
+    open(ex, 'w').write(s)

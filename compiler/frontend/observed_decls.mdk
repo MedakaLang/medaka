@@ -3,10 +3,10 @@
 -- again.
 
 import frontend.ast.{
-  ConPayload(..), Decl(..), Field(..), FunClause(..), IfaceMethod(..),
-  ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..), Ty(..),
-  UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs, noBinderId,
-  noDeclLoc
+  ConPayload(..), DataVis(..), Decl(..), Field(..), FunClause(..),
+  IfaceMethod(..), ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..),
+  Ty(..), UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs,
+  noBinderId, noDeclLoc
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
@@ -183,6 +183,7 @@ broughtKey : String -> String -> String
 broughtKey mid name = "\{mid} \{name}"
 
 -- The name of the type a `data` or `newtype` declaration declares.
+export
 typeName : Decl -> Option String
 typeName decl = match bareDecl decl
   DData { dataName, ... } => Some dataName
@@ -222,6 +223,23 @@ typeAloneNames decl = match bareDecl decl
 -- import it.  A `newtype` never does.
 ctorsShown : Decl -> Bool
 ctorsShown decl = declExportsCtors (bareDecl decl)
+
+-- Whether another module can write the name of the type [decl] declares.
+typeExported : Decl -> Bool
+typeExported decl = match bareDecl decl
+  DData { dataVis = VisPrivate, ... } => False
+  DData { ... } => True
+  DNewtype { newtypePub, ... } => newtypePub
+  _ => False
+
+-- Whether the type declaration [decl] derives no impl.  The impls a `deriving`
+-- clause becomes are read by every module that sees the type, whatever name
+-- it writes.
+derivesNone : Decl -> Bool
+derivesNone decl = match bareDecl decl
+  DData { dataDerives, ... } => isEmpty dataDerives
+  DNewtype { newtypeDerives, ... } => isEmpty newtypeDerives
+  _ => False
 
 -- A type declaration without its constructors: what a module that names none
 -- of them reads of it.
@@ -336,12 +354,19 @@ atomsAmong asked (SList items) found =
 
 -- The constructors of one type declaration, told apart from its head.
 public export data TypedPart = TypedPart {
+  -- the type's name
+  tpType : String,
   -- the names a use of them writes (`typeUseNames`)
   tpNames : List String,
   -- whether the source of another module can write one: the type is exported
   -- with its constructors.  Of any other type another module holds them only
   -- in a body it copied.
   tpShown : Bool,
+  -- whether the source of another module can write the type's name
+  tpExported : Bool,
+  -- whether the head stands alone with them: `opRest` holds nothing of the
+  -- type, and this text is all another module reads of it
+  tpHeadless : Bool,
   -- the declaration, after the imports it reads
   tpText : String,
 } deriving (Eq, Debug)
@@ -383,6 +408,13 @@ public export data ObservedParts = ObservedParts {
 -- visibility, beside the impls a `deriving` clause became.  The type of a
 -- body the text keeps comes from the constructors in it, so a type with a
 -- constructor in one stays whole.
+--
+-- The head of such a type stands alone with its constructors when the type
+-- derives nothing (`derivesNone`).  A type whose constructors stand alone has
+-- no parameter, so its head says the kind of declaration, the visibility and
+-- the name, and a module reads those where it writes the name or holds a
+-- constructor.  A module that gains such a type, or loses one, then changes
+-- what the modules that write its names read and no other's.
 --
 -- An import says how the names in a declaration resolve, so each part holds
 -- the imports its own declarations read, by what [brought] says a `T(..)`
@@ -446,8 +478,11 @@ observedParts brought among mid decls =
         (decl =>
           map
             (names => TypedPart {
+              tpType = optionOr "" (typeName decl),
               tpNames = names,
               tpShown = ctorsShown decl,
+              tpExported = typeExported decl,
+              tpHeadless = derivesNone decl,
               tpText = text [decl],
             })
             (typed decl))
@@ -459,7 +494,7 @@ observedParts brought among mid decls =
             if isSome (alone decl) then
               None
             else if isSome (typed decl) then
-              Some (typeHead decl)
+              if derivesNone decl then None else Some (typeHead decl)
             else if whole then
               Some decl
             else

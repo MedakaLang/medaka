@@ -1,0 +1,15 @@
+   0.1 make: Entering directory '<scratch>/probetree'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.7 stage A: not taken — <scratch>/probetree/.medaka/builder/medaka_emitter compiles this tree (one
+   1.7 stage B: builder -> medaka_cli.ll ...
+  44.6 stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from).
+  44.6 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/probetree/medaka ..
+ 155.9   codegen: 471 units and the entry; 471 lowered, 471 compiled, the entry hit, in 37s; ThinLTO link 74s.
+ 156.0 stage B: link done (thinlto-mod-auto-hot, 471 partitions, 111s).
+ 156.0 stage B: built <scratch>/probetree/medaka (thinlto-mod-auto-hot, 154s for emit + link).
+ 156.1 stdlib interface files: kept (a binary made as this one wrote them from these sources).
+ 156.5 
+ 156.5 BUILT <scratch>/probetree/medaka
+ 156.5 make: Leaving directory '<scratch>/probetree'
+ 156.5 exit 0

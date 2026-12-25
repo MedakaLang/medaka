@@ -1,0 +1,7 @@
+#!/bin/sh
+S=<scratch>
+T=$1; L=$2
+say() { grep -P "\t$T\t" /var/tmp/medaka-scratch/medaka-build-notes | tail -2 | cut -f2,4 | cut -c1-330; }
+python3 -I $S/exhaust_edit2.py $T ${L}body; sh $S/edit_time.sh $T $L-body | head -1; say
+python3 -I $S/heads_edit.py $T private ${L}P; sh $S/edit_time.sh $T $L-private | head -1; say
+python3 -I $S/heads_edit.py $T public ${L}Q; sh $S/edit_time.sh $T $L-public | head -1; say

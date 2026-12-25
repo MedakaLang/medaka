@@ -277,8 +277,20 @@ What makes these reads sound, kind by kind:
    other records that have a field of that name. Every name of a declaration answers
    with the declaration's whole constructor list, and two types of one module that
    share a name answer together under it, so a constructor added to a type moves
-   each unit that names or holds any constructor of it. The head of the type stays in the interface digest: its
-   name, whether it is a `newtype`, what it derives, its visibility. Three kinds of
+   each unit that names or holds any constructor of it. The head of the type (its
+   name, whether it is a `newtype`, its visibility) is told with the constructors
+   when the declaration derives nothing: a type whose constructors stand alone has
+   no parameter, so a module reads its head where it writes the type's name or
+   holds one of its constructors, and an exported type answers under `d:` of its
+   own name as well. With the head goes the id the program gives the type, which
+   the interface digest then leaves out. So a type a module gains, exported or
+   not, moves the module's own unit and the units that already wrote one of its
+   names, and no other. A part plans its ids over the names the record was
+   planned over and the new ones, and stands only while each recorded name keeps
+   its id (`backend.package_identity.assignIds` gives a name the id it hashes to
+   unless another holds it). A declaration with a `deriving` clause keeps its head
+   in the surface a part is tried against (`surfaceDigest`), since the impls it
+   becomes are read by every unit that sees the module. Three kinds of
    type stay whole. A type with a parameter does, since the kind of a parameter that
    declares none is worked out from the constructors
    (`types.tc_env.kindsFixpoint`), and a module reads that kind wherever it writes

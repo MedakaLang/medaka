@@ -2051,15 +2051,18 @@ main : <IO> Unit
 main = println (intToString (step 1))
 """
 
--- The part does not print the entry, and a new type is no edit a reader is
--- keyed on by name: each emits the whole program and names its reason.
+-- The part does not print the entry, and a type with a parameter is read by
+-- every unit that sees its module: each emits the whole program and names its
+-- reason.
 test "unit emit: an emission of the whole over a record says why the record was not enough" = withScratchDir
   (work => match (do
     _ <- writeTree work [("step.mdk", stepSrc), ("main.mdk", stepMain)]
     _ <- emitOver work "\{work}/store" "base" []
     _ <- writeTree work [("step.mdk", replaceAll "n + 1" "n + 2" stepSrc)]
     (Emitted _ _ body _) <- emitOver work "\{work}/store" "body" []
-    _ <- writeTree work [("step.mdk", "export data Probe = Probe\n\{stepSrc}")]
+    _ <- writeTree work [
+      ("step.mdk", "export data Probe a = Probe a\n\{stepSrc}"),
+    ]
     (Emitted _ _ surface _) <- emitOver work "\{work}/store" "surface" []
     Ok (body, surface))
     Err e => fail e
@@ -2073,7 +2076,7 @@ test "unit emit: an emission of the whole over a record says why the record was 
           ]
           body),
       labelFail
-        "a new type"
+        "a new type with a parameter"
         (expectTextContainsAll
           [
             "units: the whole program is emitted: step changed in more than function bodies, signatures and constructors",
@@ -2143,6 +2146,19 @@ main = println (intToString (weigh (again 12) + inner 1))
 -- names one, and `weigher` alone names one of `Kind`.
 kindEdits : List RecordEdit
 kindEdits = [
+  -- a type with no parameter that derives nothing is read where a unit writes
+  -- its name or one of its constructors, and no unit writes a new one's
+  RecordEdit
+    "a type added that the module keeps to itself"
+    "data Inner = Inner Int | Empty"
+    "data Inner = Inner Int | Empty\n\ndata Fresh = Fresh Int | Stale"
+    FromPart,
+  RecordEdit
+    "that type exported with its constructors"
+    "data Inner = Inner Int | Empty"
+    "data Inner = Inner Int | Empty\n\npublic export data Fresh = Fresh Int | Stale"
+    FromPart,
+  RecordEdit "the type gone again" "data Inner" "data Inner" FromPart,
   RecordEdit
     "a constructor added to a type the module keeps to itself"
     "Inner Int | Empty"
@@ -2282,6 +2298,25 @@ recEdits = [
     "Shown { label : String, amount : Int }"
     FromReaders,
   RecordEdit "the first records again" "data Kept" "data Kept" FromReaders,
+  -- `user` holds `Pair` in the body of `tiny`, and writes `Mine`, a type of
+  -- its own
+  RecordEdit
+    "the visibility of a type kept to the module, which a body another unit copied builds"
+    "data Pair = Pair Int Int"
+    "export data Pair = Pair Int Int"
+    FromReaders,
+  RecordEdit "the first records after it" "data Kept" "data Kept" FromReaders,
+  RecordEdit
+    "a type added and kept to the module, under a name an importer writes"
+    "data Pair = Pair Int Int"
+    "data Pair = Pair Int Int\n\ndata Mine = Other Int"
+    FromPart,
+  RecordEdit
+    "that type exported"
+    "data Pair = Pair Int Int"
+    "data Pair = Pair Int Int\n\nexport data Mine = Other Int"
+    FromReaders,
+  RecordEdit "the first records once more" "data Kept" "data Kept" FromReaders,
   -- the clauses of `first` no longer cover the type, and the emission says so
   RecordEdit
     "a constructor added to a type kept to the module, which a body another unit copied builds"

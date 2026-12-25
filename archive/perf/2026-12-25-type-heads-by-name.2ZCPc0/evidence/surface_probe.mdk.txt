@@ -1,0 +1,61 @@
+-- Scratch probe: what of a module's surface differs between two versions.
+import frontend.ast.{Decl}
+import frontend.observed_decls.{ObservedParts, TypedPart, broughtNames, observedParts}
+import frontend.parser.{parse}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.sexp_value.{SExp(..), parseSExp, renderSExp}
+import string.{lines, split, take}
+
+children : String -> List String
+children text = match parseSExp text
+  Ok (SList items) => map renderSExp items
+  Ok other => [renderSExp other]
+  Err _ => [text]
+
+only : List String -> List String -> List String
+only xs ys =
+  let have = omFromNames ys omEmpty
+  filter (x => not (omHasKey x have)) xs
+
+show : String -> String -> <IO> Unit
+show label row = putStrLn "\{label} \{take 420 row}"
+
+loaded : String -> <IO> List (String, List Decl)
+loaded row = match split "\t" row
+  [mid, path] => match readFile path
+    Ok text => [(mid, parse text)]
+    Err _ => []
+  _ => []
+
+pair : OrdMap (List String) -> OrdMap Unit -> String -> <IO> Unit
+pair brought mids row = match split "\t" row
+  [label, mid, a, b] =>
+    match (readFile a, readFile b)
+      (Ok ta, Ok tb) =>
+        let da = parse ta
+        let db = parse tb
+        let pa : ObservedParts = observedParts brought mids mid da
+        let pb : ObservedParts = observedParts brought mids mid db
+        let ra = children pa.opRest
+        let rb = children pb.opRest
+        let _u1 = putStrLn "== \{mid} \{label}"
+        let _u0 = putStrLn "rest-same \{debug (pa.opRest == pb.opRest)} signed \{debug (length pa.opSigned)}->\{debug (length pb.opSigned)} typed \{debug (length pa.opTyped)}->\{debug (length pb.opTyped)}"
+        let _u2 = map (show "GONE") (only ra rb)
+        let _u3 = map (show "NEW ") (only rb ra)
+        ()
+      _ => putStrLn "== \{mid} \{label}\nunreadable"
+  _ => ()
+
+main =
+  match args ()
+    [amongFile, pairsFile] =>
+      match (readFile amongFile, readFile pairsFile)
+        (Ok among, Ok pairs) =>
+          let rows = filter (m => m /= "") (lines among)
+          let mods = flatMap loaded rows
+          let mids = omFromNames (map fst mods) omEmpty
+          let brought = broughtNames mods
+          let _u = map (pair brought mids) (filter (m => m /= "") (lines pairs))
+          ()
+        _ => putStrLn "unreadable"
+    _ => putStrLn "usage: surface_probe AMONG PAIRS"

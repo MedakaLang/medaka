@@ -1,0 +1,24 @@
+  12.1 make: Entering directory '<scratch>/probetree'
+  12.1 sh test/build_native_medaka.sh
+  12.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+  13.4   build cache: no entry for emitter-561acadb321d157323fb960e4b8ff28e0ef439124dff0a2c626f8bf0d0bad7c2--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+  13.4 stage A: not taken — <scratch>/probetree/.medaka/builder/medaka_emitter compiles this tree (one
+  13.4   build cache: no entry for medaka-68765e77b76305ba504789d72613a8a0c79f33cfaa6d095f0590b7755f217026-a20a83585db86346951c477af98b531df4b400d0171ac16df6
+  13.4   build cache: no entry for medaka-68765e77b76305ba504789d72613a8a0c79f33cfaa6d095f0590b7755f217026-a20a83585db86346951c477af98b531df4b400d0171ac16df6
+  13.4 stage B: builder -> medaka_cli.ll ...
+  26.4 units: frontend.exhaust, tools.lint_walk changed since the last emission, and no other unit is lowered again
+  27.2 stage B: package: linking the last build's; the new binary emits this tree's below.
+  27.2 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/probetree/medaka ..
+  30.7   codegen: 471 units and the entry; 2 lowered, 2 compiled, the entry hit, in 1s; ThinLTO link 2s.
+  30.7 stage B: link done (thinlto-mod-auto-hot, 471 partitions, 3s).
+  35.6 stage B: package: hit (20901834 bytes of IR; emit 5s, hit 0s).
+  35.6 stage B: package: the same object as the one linked.
+  35.7 stage B: built <scratch>/probetree/medaka (thinlto-mod-auto-hot, 22s for emit + link).
+  35.7   build cache: stored medaka-68765e77b76305ba504789d72613a8a0c79f33cfaa6d095f0590b7755f217026-a20a83585db86346951c477af98b531df4b400d0171ac16df602f2f3
+  35.8   build cache: evicted medaka-5042c161bb79d247e987bb9feccf90fe9aa032b27160533062b7e49754ec5d19-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de6612
+  35.8 stage B: <scratch>/probetree/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583
+  35.8 stdlib interface files: written by <scratch>/probetree/medaka.
+  36.6 
+  36.6 BUILT <scratch>/probetree/medaka
+  36.6 make: Leaving directory '<scratch>/probetree'
+  36.6 exit 0
