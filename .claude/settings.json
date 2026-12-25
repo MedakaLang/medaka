@@ -11,11 +11,16 @@
       "Bash(./medaka check *)",
       "Bash(./medaka lint *)",
       "Bash(./medaka fmt --check *)",
+      "Bash(./medaka run --policy scripts/agent/read.toml *)",
       "Bash(sh test/must_fail_census.sh)",
       "Bash(make docs-links)",
       "Bash(make agent-doc-symbols)",
       "Bash(make check-self)",
       "Bash(make snapshot-check)"
+    ],
+    "ask": [
+      "Bash(./medaka run --policy scripts/agent/read.toml *--no-confine*)",
+      "Bash(./medaka run --policy scripts/agent/read.toml *--allow-internal*)"
     ]
   },
   "hooks": {
