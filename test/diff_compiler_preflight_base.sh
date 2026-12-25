@@ -814,6 +814,7 @@ take_case() {
     BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
     BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
     BUILDER_SOURCES_STAMP="$BUILDER_DIR/sources"
+    BUILDER_UNTRIED="$BUILDER_DIR/untried"
     PKG_KEEP_DIR="$ROOT/.medaka/package"
     PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
     BASE_RECORD_DIR="$ROOT/.medaka/base-record"
@@ -850,6 +851,120 @@ grep -q "MEDAKA_EMITTER_MODE asks" "$KIN/asks/.medaka/builder/medaka_emitter" 2>
 kin_none asks; kin_builder p 5 cg main; take_case yes "a tree at a commit of main, its builder of main's sources"
 [ "$(took builder/sources)" = "$(cat "$KIN/p/.medaka/builder/sources")" ] || fail "builder take: a builder of main's sources lost its stamp"
 cd "$WORK" || exit 1
+
+# ── The stored builder a tree takes when none has its code generator ─────────────
+#
+# builder_stored_other (test/lib/builder_share.sh) picks the entry and builder_take
+# (test/build_native_medaka.sh) installs it. What matters in the install is what the
+# stamps say afterwards: a builder of another code generator must not read as one of
+# this tree's, or its binary would stand with no comparison of the stdlib package.
+STORE="$WORK/builder-store"
+mkdir -p "$STORE" || exit 1
+# stored KEY MINUTE: an entry with a builder, a package and its key, last used at MINUTE.
+stored() {
+  rm -rf "$STORE/in" && mkdir -p "$STORE/in" || return 1
+  printf '#!/bin/sh\n# MEDAKA_EMITTER_MODE %s\n' "$1" >"$STORE/in/medaka_emitter"
+  echo "package of $1" >"$STORE/in/package.o"
+  echo "key of $1" >"$STORE/in/key"
+  echo rec >"$STORE/in/base-0a.rec"; echo ll >"$STORE/in/base-0a.ll"
+  ( cd "$STORE/in" && tar -cf "$STORE/$1.bin" medaka_emitter package.o key base-0a.rec base-0a.ll ) || return 1
+  echo sum >"$STORE/$1.sha"
+  touch -t "2020010100$2" "$STORE/$1.bin" "$STORE/$1.sha"
+  rm -rf "$STORE/in"
+}
+# other_case WANT LABEL: the entry chosen for code generator cg, link tail, generation 5.
+other_case() {
+  _oc="$(builder_stored_other "$STORE" builder-g5- tail cg)" || _oc=none
+  [ "$_oc" = "$1" ] || fail "stored builder: $2: chose $_oc, should be $1"
+}
+other_case none "an empty store"
+builder_stored_other "$WORK/no-such-store" builder-g5- tail cg >/dev/null && fail "stored builder: a store that is not there gave one"
+stored builder-g5-cg-tail 30
+other_case none "this code generator's alone"
+stored builder-g4-old-tail 40; stored builder-g5-linked-otherwise 41; stored builder-g50-x-tail 42; stored cli-g5-x-tail 43
+other_case none "another generation, another link and another kind of entry"
+stored builder-g5-a-tail 10; stored builder-g5-b-tail 20
+other_case builder-g5-b-tail "two of other code generators"
+touch -t 202001010050 "$STORE/builder-g5-a-tail.bin"
+other_case builder-g5-a-tail "the older one, used since"
+rm -f "$STORE/builder-g5-a-tail.bin"; echo left >"$STORE/builder-g5-a-tail.sha"
+other_case builder-g5-b-tail "a digest whose entry is gone"
+
+eval "$(sed -n '/^builder_take() {/,/^}/p; /^builder_take_last() {/,/^}/p; /^builder_main_stamp() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+# store_take WHAT [KEEPS]: in a tree with no builder whose code generator is cg, run
+# WHAT (a call of one of the two) and print what the tree holds afterwards. With
+# KEEPS the tree has a package of its own, under a key.
+store_take() {
+  rm -rf "$STORE/tree"
+  if [ -n "${2:-}" ]; then
+    mkdir -p "$STORE/tree/.medaka/package"
+    echo "package of the tree" >"$STORE/tree/.medaka/package/package.o"
+    echo "key of the tree" >"$STORE/tree/.medaka/package/key"
+    echo "rt-of-tree" >"$STORE/tree/.medaka/package/runtime"
+    mkdir -p "$STORE/tree/.medaka/builder"
+  fi
+  (
+    ROOT="$STORE/tree"
+    CACHE_DIR="$STORE"
+    BUILDER_GENERATION=5
+    BUILDER_TAIL=tail
+    FP_CODEGEN=cg
+    FP_BACKEND=be-of-tree
+    FP_RUNTIME=rt-of-tree
+    BUILDER_DIR="$ROOT/.medaka/builder"
+    BUILDER="$BUILDER_DIR/medaka_emitter"
+    BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
+    BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
+    BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
+    BUILDER_SOURCES_STAMP="$BUILDER_DIR/sources"
+    BUILDER_UNTRIED="$BUILDER_DIR/untried"
+    PKG_KEEP_DIR="$ROOT/.medaka/package"
+    PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
+    BASE_RECORD_DIR="$ROOT/.medaka/base-record"
+    cache_tag() { printf '%s' "$1"; }
+    cache_get() { [ -f "$CACHE_DIR/$1.bin" ] && cp "$CACHE_DIR/$1.bin" "$2"; }
+    mkdir -p "$BUILDER_DIR"
+    # A marker an earlier builder left says nothing of the one that replaces it.
+    case "${2:-}" in *untried*) : > "$BUILDER_UNTRIED" ;; esac
+    if eval "$1"; then _st=took; else _st=refused; fi
+    _st_untried=no
+    [ ! -f "$BUILDER_UNTRIED" ] || _st_untried=yes
+    _st_main=no
+    [ ! -s "$BUILDER_SOURCES_STAMP" ] || [ "$(cat "$BUILDER_SOURCES_STAMP")" != "main $(builder_digest "$BUILDER")" ] || _st_main=yes
+    printf '%s codegen=%s backend=%s generation=%s main=%s untried=%s package=%s key=%s runtime=%s pair=%s by=%s\n' "$_st" \
+      "$(cat "$BUILDER_STAMP" 2>/dev/null)" "$(cat "$BUILDER_BACKEND_STAMP" 2>/dev/null)" \
+      "$(cat "$BUILDER_GENERATION_STAMP" 2>/dev/null)" "$_st_main" "$_st_untried" "$(cat "$PKG_KEEP_DIR/package.o" 2>/dev/null)" \
+      "$(cat "$PKG_KEEP_DIR/key" 2>/dev/null)" \
+      "$(cat "$PKG_KEEP_RUNTIME" 2>/dev/null)" "$(cat "$BASE_RECORD_DIR/base-0a.rec" 2>/dev/null)" \
+      "$(sed -n 's/^# MEDAKA_EMITTER_MODE //p' "$BUILDER" 2>/dev/null)"
+  )
+}
+_own="$(store_take 'builder_take builder-g5-cg-tail cg')"
+[ "$_own" = "took codegen=cg backend=be-of-tree generation=5 main=yes untried=no package=package of builder-g5-cg-tail key=key of builder-g5-cg-tail runtime=rt-of-tree pair=rec by=builder-g5-cg-tail" ] \
+  || fail "stored builder: this code generator's was installed as: $_own"
+_own="$(store_take 'builder_take builder-g5-cg-tail cg' keeps-untried)"
+[ "$_own" = "took codegen=cg backend=be-of-tree generation=5 main=yes untried=no package=package of the tree key=key of the tree runtime=rt-of-tree pair=rec by=builder-g5-cg-tail" ] \
+  || fail "stored builder: this code generator's, in a tree with a package, was installed as: $_own"
+# The entry's key is of the sources it was stored from, which are not this tree's.
+_last="$(store_take builder_take_last)"
+[ "$_last" = "took codegen=b backend= generation=5 main=yes untried=yes package=package of builder-g5-b-tail key= runtime= pair=rec by=builder-g5-b-tail" ] \
+  || fail "stored builder: another code generator's was installed as: $_last"
+# A package the tree keeps under a key was never compared with this builder's.
+_last="$(store_take builder_take_last keeps)"
+[ "$_last" = "took codegen=b backend= generation=5 main=yes untried=yes package=package of the tree key= runtime= pair=rec by=builder-g5-b-tail" ] \
+  || fail "stored builder: another code generator's, in a tree with a package under a key, was installed as: $_last"
+_off="$(MEDAKA_BUILDER_LAST=0 store_take builder_take_last)"
+[ "$_off" = "refused codegen= backend= generation= main=no untried=no package= key= runtime= pair= by=" ] \
+  || fail "stored builder: MEDAKA_BUILDER_LAST=0 left: $_off"
+rm -f "$STORE/builder-g5-b-tail.bin"
+_none="$(store_take builder_take_last)"
+[ "$_none" = "refused codegen= backend= generation= main=no untried=no package= key= runtime= pair= by=" ] \
+  || fail "stored builder: a store with this code generator's alone left: $_none"
+# An entry that is not a builder and a package installs nothing.
+echo damaged >"$STORE/builder-g5-c-tail.bin"; echo sum >"$STORE/builder-g5-c-tail.sha"
+_bad="$(store_take builder_take_last)"
+[ "$_bad" = "refused codegen= backend= generation= main=no untried=no package= key= runtime= pair= by=" ] \
+  || fail "stored builder: a damaged entry left: $_bad"
 
 # ── When the stdlib's interface files are left alone (test/lib/interface_stamp.sh) ──
 #
@@ -963,4 +1078,4 @@ if [ "$fails" -ne 0 ]; then
   echo "diff_compiler_preflight_base: $fails assertion(s) FAILED"
   exit 1
 fi
-echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, whose sources are main's, when the interface files are left alone, a kept set of them, the in-language mode, the record of a pass, and --vs-base)"
+echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, whose sources are main's, which stored builder a tree takes, when the interface files are left alone, a kept set of them, the in-language mode, the record of a pass, and --vs-base)"
