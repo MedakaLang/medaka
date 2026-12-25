@@ -992,12 +992,14 @@ public export data DriveInputs = DriveInputs {
 -- record head at `NsCtor`; [saPrelude] is
 -- the same answer from the prelude rung alone over the prelude a drive checks
 -- the program after, for the runtime catalog, which no module's scope holds.
--- [saRuntime] is the runtime catalog the prelude rung answers its externs from.
+-- [saSpellings] are the spellings a module's scope binds in a namespace other than the
+-- values'.  [saRuntime] is the runtime catalog the prelude rung answers its externs from.
 public export data ScopeAnswers = ScopeAnswers {
   saScopeClass : String -> String -> ScopeClass,
   saAliasKey : String -> String -> AliasKeyBinding,
   saReference : String -> String -> Option NameRef,
   saNamespace : String -> Ns -> String -> Option NameRef,
+  saSpellings : String -> Ns -> List String,
   saPrelude : List Decl -> PreludeAnswer,
   saRuntime : List Decl,
 }
@@ -2288,6 +2290,7 @@ public export data ModuleCells = ModuleCells {
   numlitCtxTags : Ref (Map (List Int) JoinContext),  -- by `locSpanKey`, the last join to reach the literal
   localBindRefs : Ref (List LocalBinder),
   localSchemesOut : Ref (List (String, PubScheme, Option Loc)),  -- each local with the context its binder generalized under; not frozen
+  ctorsOut : Ref (SpellingPop Scheme),  -- the constructors the module's bodies were checked against
   seedOut : Ref ModuleSeed,
   funPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
   funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, or alongside the cons at setFunConstraintEntry
@@ -3730,7 +3733,7 @@ public export data StampStep =
 -- That call graph includes the closure `scInit` holds, whose body is `tc_module`'s
 -- (`initStepOf`): it reads what it captured when the module closed, never this record.
 --
--- Three run fields are empty as well: `localBindRefs`, `localSchemesOut` and `seedOut`
+-- Four run fields are empty as well: `localBindRefs`, `localSchemesOut`, `ctorsOut` and `seedOut`
 -- (`moduleCtxFrom`'s [entry] class).  The module's check writes them, and they are read
 -- before it queues its context (`globalStanding`) or from the live record of the last
 -- module checked (`captureEntryTables`); held here, every module's hover locals and
@@ -3798,6 +3801,9 @@ public export data MarkSets = MarkSets {
   -- Nothing when the scope binds none or two; a head no constructor binds is
   -- rejected by resolve.
   msNamespace : String -> Ns -> String -> Option NameRef,
+  -- The spellings a module's scope binds in one namespace, by module id
+  -- (`ScopeAnswers.saSpellings`).
+  msSpellings : String -> Ns -> List String,
   -- Whether the module graph declares the identity: a value, interface method
   -- or constructor of the module it names, private declarations included.
   msDeclared : Ident -> Bool,

@@ -136,6 +136,7 @@ import frontend.name_scope.{
   namespaceBinding,
   occurrenceBinding,
   spellingNs,
+  spellingsIn,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -716,6 +717,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
     msNamespace = scopes.saNamespace,
+    msSpellings = scopes.saSpellings,
     msDeclared = declaredIn (("runtime", scopes.saRuntime) :: units),
   }
   gctx.markSetsRef := Some ms
@@ -815,6 +817,8 @@ scopeAnswersOf rp =
         (scopeOf => ns n => referenceInNs (scopeOf ()) ns n)
         (_ _ => None)
         coreSpaces,
+    saSpellings =
+      mid ns => option [] (scope => spellingsIn scope ns) (omLookup mid scopes),
     saPrelude = core => referenceInNs (resolvedPreludeScope rp core),
     saRuntime = resolvedRuntime rp,
   }

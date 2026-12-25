@@ -53,7 +53,7 @@ import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- (lsp_main.mdk reads them once at startup) so `analyze` can run the full
 -- resolve+typecheck pipeline per document.
 
-import array.{sliceClamped}
+import array.{get as arrayGet, sliceClamped}
 import json.{
   Json(..),
   jObject,
@@ -140,7 +140,7 @@ import support.display_text.{displayText}
 import support.util.{utf8Len, startsWith, allList}
 import string.{stripCR, stripPrefix, indexOf}
 import int as Int
-import regex.{Regex, Match, compileOrPanic, escape, findAll, find}
+import regex.{Regex, compileOrPanic, find}
 import frontend.desugar.{desugar}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
@@ -149,6 +149,7 @@ import types.type_spelling.{TypeScope}
 import types.publish.{
   PubScheme(..),
   PartialAnalysis(..),
+  ScopeNames(..),
   TcReport(..),
   ppPubScheme,
   pubSchemeIn,
@@ -163,11 +164,12 @@ import tools.lint_scope.{
   Binder(..), BinderKind(..), FileScopes, bindersNamed, binderOf, buildScopes,
   isLocalBinder
 }
-import tools.source_tokens.{Tok(..), identifierTokens}
+import tools.name_places.{NamePlace(..), placeAt, placedIdentifiers}
+import tools.source_tokens.{Tok(..)}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{sortBy, take, maximumBy, partition, findMap}
+import list.{sortBy, take, maximumBy, partition, findMap, reverse}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -428,47 +430,28 @@ identifierAtIndexed index arr line col =
       let e = identStop arr len pos
       Some (stringFromChars (sliceClamped s e arr))
 
--- A whole-source word-boundary occurrence scan: every offset where `name`
--- appears as a standalone identifier.  Returns the offsets in source order.
---
--- The boundary check runs on each match's OWN position afterward (match,
--- then test the neighbors) rather than folded into the pattern, for the
--- same reason `lint.mdk`'s `wordReadIn` keeps it out of the pattern: a
--- consuming boundary class baked in would make two occurrences separated by
--- exactly one boundary char invisible to a left-to-right non-overlapping
--- scan.
-occurrences : String -> String -> List Int
-occurrences src name =
-  if stringLength name == 0 then
-    []
-  else
-    let arr = stringToChars src
-    let len = arrayLength arr
-    filterMap (occStart arr len) (findAll (compileOrPanic (escape name)) src)
-
-occStart : Array Char -> Int -> Match -> Option Int
-occStart arr len m =
-  if (m.start == 0 || not (isIdentChar (arrayGetUnsafe (m.start - 1) arr)))
-    && (m.end == len || not (isIdentChar (arrayGetUnsafe m.end arr))) then
-    Some m.start
-  else
-    None
-
--- documentHighlight ranges (one per occurrence) of `name` in `src`.
-highlightRanges : String -> String -> List Json
-highlightRanges src name =
+-- ── textDocument/documentHighlight ───────────────────────────────────────────
+-- The ranges of the names of [src] that can mean what the name under [cursor] does: they
+-- are written alike, qualifier included, stand for the same kind of name, and no local
+-- binder parts them.  A word of a comment or a string is no name.
+highlightRanges : String -> (Int, Int) -> Option (List Json)
+highlightRanges src cursor = do
+  let names = writtenNames (placedIdentifiers src)
+  let scopes = scopesOf src
+  here <- nameCovering names cursor
+  let binderOfName n = map (b => b.binderId) (flatMap (localBinderAt n) scopes)
+  let binderHere = binderOfName here
+  let alike n =
+    n.wnText == here.wnText
+      && n.wnQualified == here.wnQualified
+      && n.wnSort == here.wnSort
+      && binderOfName n == binderHere
   let index = indexSource src
-  let nlen = stringLength name
-  filterMap (occToHighlight index nlen) (occurrences src name)
-
-occToHighlight : SourceIndex -> Int -> Int -> Option Json
-occToHighlight index nlen off = match (
-  offsetToUtf16Position index off,
-  offsetToUtf16Position index (off + nlen),
-)
-  (Some (sl, sc), Some (el, ec)) =>
-    Some (jObject [("range", jRange sl sc el ec)])
-  _ => None
+  Some
+    (names
+      |> filter alike
+      |> filterMap (n => locToLspRange index n.wnLoc)
+      |> map (range => jObject [("range", range)]))
 
 -- ── textDocument/documentSymbol ─────────────────────────────────────────────
 -- parseWithPositions → zip decls with their DeclPos (1-based line..end_line) →
@@ -669,7 +652,8 @@ docEnvFor runtimeSrc coreSrc uri src docs = match docsKept uri docs
 
 -- The lookup tiers one drive gave a document: the entry's own schemes, then the
 -- prelude's (a project's are in its seed), then the locals and the import seed
--- its `PartialAnalysis` holds, with the names an import binds.
+-- its `PartialAnalysis` holds, with the names an import binds and the capitalised
+-- names the document can write.
 data HoverEnv = HoverEnv {
   heSchemes : List (String, PubScheme),
   hePrelude : List (String, PubScheme),
@@ -677,6 +661,7 @@ data HoverEnv = HoverEnv {
   heSeed : List (String, PubScheme),
   heImported : OrdMap Unit,
   heTypeScope : TypeScope,
+  heNames : Unit -> ScopeNames,
 }
 
 hoverEnvOf : List (String, PubScheme) ->
@@ -690,6 +675,7 @@ hoverEnvOf schemes prelude pa = HoverEnv {
   heSeed = pa.paSeed,
   heImported = pa.paImported,
   heTypeScope = pa.paTypeScope,
+  heNames = pa.paNames,
 }
 
 -- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
@@ -724,7 +710,7 @@ hoverFor : String ->
   <IO> Json
 hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
   match sourceCursor src params
-    Some cursor => match writtenNameAt (identifierTokens src) cursor
+    Some cursor => match writtenNameAt (placedIdentifiers src) cursor
       None => JNull
       Some name => match hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
         None => JNull
@@ -794,7 +780,7 @@ typeAtPointsWithIndex : SourceIndex ->
   List Int ->
   <IO> List (Option String)
 typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols =
-  let tokens = identifierTokens src
+  let tokens = placedIdentifiers src
   let names =
     map
       (col =>
@@ -917,7 +903,7 @@ keptGraph uri src docs current = match docsKept uri docs
     if keptSrc == src && graphIdSame keptId current then Some pa else None
   _ => None
 
--- A hover or completion hit, tagged by the tier that answered it.  An env hit
+-- A hover hit, tagged by the tier that answered it.  An env hit
 -- carries the context its binding was published with, and so do a local and a
 -- seed hit: each was frozen with its own context when the drive captured it.
 -- The tag records which tier answered (F2, the #2054 family).
@@ -928,37 +914,74 @@ localSchemes : List (String, PubScheme, Option Loc) -> List (String, PubScheme)
 localSchemes = map ((n, s, _) => (n, s))
 
 -- An identifier under a cursor: its text and place, and as the source writes it,
--- with the qualifier in front when it has one.  [wnField] marks a name after a
--- `.` that no qualifier is before: a record's field, which no scheme here is for.
+-- with the qualifier in front when it has one.
 -- [wnHead] marks the first name of a line, outside braces: where a clause of a
 -- `where` or `let` helper is named.
 data WrittenName = WrittenName {
   wnText : String,
   wnLoc : Loc,
   wnQualified : Option String,
-  wnField : Bool,
   wnHead : Bool,
+  wnSort : NameSort,
 }
+
+-- What kind of thing a name stands for where it is written.  A field, after a `.` that no
+-- qualifier is before or as a label, has no scheme here.
+data NameSort =
+  | SortValue
+  | SortConstructor
+  | SortType
+  | SortField
+  | SortQualifier
+  deriving (Eq)
+
+nameSort : Tok -> NamePlace -> NameSort
+nameSort tok place =
+  let upper = isUpperName tok.tkText
+  match place
+    _ if tok.tkQualifier => SortQualifier
+    PlaceType | PlaceTypeHead => SortType
+    PlaceField => SortField
+    PlaceImport if upper => SortType
+    _ if upper => SortConstructor
+    _ => SortValue
 
 -- The name that covers the (0-based) line and column, or None on a string's
 -- text, a comment, an operator or a blank.
-writtenNameAt : List Tok -> (Int, Int) -> Option WrittenName
-writtenNameAt tokens (line, col) = go None 0 tokens
+writtenNameAt : List (Tok, NamePlace) -> (Int, Int) -> Option WrittenName
+writtenNameAt tokens = nameCovering (writtenNames tokens)
+
+nameCovering : List WrittenName -> (Int, Int) -> Option WrittenName
+nameCovering names (line, col) =
+  findMap
+    (name => match name.wnLoc
+      Loc _ l c _ ec if l == line + 1 && c <= col && col < ec => Some name
+      _ => None)
+    names
+
+writtenNames : List (Tok, NamePlace) -> List WrittenName
+writtenNames tokens = go None 0 [] tokens
   where
-    go _ _ [] = None
-    go before above (tok :: rest) = match tok.tkLoc
-      Loc _ l c _ ec if l == line + 1 && c <= col && col < ec =>
-        let qualifier =
-          if tok.tkAfterDot && not tok.tkPath then before else None
-        Some WrittenName {
-          wnText = tok.tkText,
-          wnLoc = tok.tkLoc,
-          wnQualified = map (q => "\{q}.\{tok.tkText}") qualifier,
-          wnField = tok.tkAfterDot && not tok.tkPath && isNone qualifier,
-          wnHead = above < l && not tok.tkInBrace,
-        }
-      Loc _ l _ _ _ =>
-        go (if tok.tkQualifier then Some tok.tkText else None) l rest
+    go _ _ names [] = reverse names
+    go before above names ((tok, place) :: rest) =
+      let line = locLine tok.tkLoc
+      let qualifier = if tok.tkAfterDot && not tok.tkPath then before else None
+      let name = WrittenName {
+        wnText = tok.tkText,
+        wnLoc = tok.tkLoc,
+        wnQualified = map (q => "\{q}.\{tok.tkText}") qualifier,
+        wnHead = above < line && not tok.tkInBrace,
+        wnSort =
+          if tok.tkAfterDot && not tok.tkPath && isNone qualifier then
+            SortField
+          else
+            nameSort tok place,
+      }
+      let next = if tok.tkQualifier then Some tok.tkText else None
+      go next line (name :: names) rest
+
+isUpperName : String -> Bool
+isUpperName name = option False charIsUpper (stringToChars name |> arrayGet 0)
 
 -- The lexical scopes of a buffer that parses.
 scopesOf : String -> Option FileScopes
@@ -967,10 +990,17 @@ scopesOf src = map ((decls, _) => buildScopes decls) (parseWithPositionsOpt src)
 -- The scheme of the binding a name refers to where it stands.  A name a local
 -- binder of the buffer binds has that binder's scheme, or none when the drive
 -- captured none for it: another binding of the same spelling is not its type.
--- Any other name is a global, looked up as it is written.
+-- Any other name is a global, looked up as it is written.  A type has no scheme.
 hoverSchemeAt : Option FileScopes -> HoverEnv -> WrittenName -> Option HoverHit
 hoverSchemeAt scopes env name = match name.wnQualified
-  _ if name.wnField => None
+  _ if name.wnSort == SortField => None
+  _ if isUpperName name.wnText =>
+    if name.wnSort == SortConstructor then
+      (env.heNames ()).snCtors
+        |> lookupSchemeL (optionOr name.wnText name.wnQualified)
+        |> map EnvHit
+    else
+      None
   Some qualified => globalScheme qualified env
   None => match flatMap (localBinderAt name) scopes
     Some binder => map LocalHit (binderScheme binder env.heLocals)
@@ -1051,7 +1081,7 @@ handleHover runtimeSrc coreSrc stdlibDir idJson params docs =
 -- ── textDocument/completion ─────────────────────────────────────────────────
 -- handle_completion: the identifier prefix ending
 -- just before the cursor → env names with that prefix → CompletionItem[]
--- { label, kind, detail }.  kind = Function (3) for every item; detail = ppScheme.  Names are
+-- { label, kind, detail }.  Names are
 -- emitted in env order, deduplicated, prefix-filtered — mirroring
 -- filter_completions.
 prefixBefore : String -> Int -> Int -> String
@@ -1081,34 +1111,64 @@ prefixStart arr lineStart i0 = go i0
       | isIdentChar (arrayGetUnsafe (i - 1) arr) = go (i - 1)
       | otherwise = i
 
--- startsWith → support/util.mdk (imported above).
+-- One name completion can offer: its spelling, the protocol's number for its kind, and
+-- the scheme of a value or a constructor.
+data Offer = Offer String Int (Option PubScheme)
 
--- Filter env to names matching the prefix, deduplicating (first occurrence
--- wins).  Mirror filter_completions.
--- Each entry carries the tier tag `completionEnvFor` stamped on its slice before
--- concatenating them (see `HoverHit`).  Tagging happens at the slice, not here,
--- because by the time the slices are one flat list the tiers are indistinguishable.
-filterCompletions : TypeScope ->
-  String ->
-  OrdMap Unit ->
-  List (String, HoverHit) ->
-  List Json
-filterCompletions scope prefix = go
+kindFunction : Int
+kindFunction = 3
+
+kindConstructor : Int
+kindConstructor = 4
+
+kindType : Int
+kindType = 7
+
+kindInterface : Int
+kindInterface = 8
+
+kindLabel : Int
+kindLabel = 23
+
+-- The offers that start with [prefix], each spelling once: the first of a spelling
+-- wins, so the nearer tier answers.
+filterCompletions : TypeScope -> String -> List Offer -> List Json
+filterCompletions scope prefix = go omEmpty
   where
     go _ [] = []
-    go seen ((n, hit) :: rest)
+    go seen ((Offer n kind scheme) :: rest)
       | startsWith prefix n && not (omHasKey n seen) =
-        jCompletionItem n (ppHoverScheme scope hit)
+        jCompletionItem n kind (map (ppPubScheme << pubSchemeIn scope) scheme)
           :: go (omInsert n () seen) rest
       | otherwise = go seen rest
 
--- One CompletionItem { label, kind, detail }.  kind 3 = Function (LSP spec).
-jCompletionItem : String -> String -> Json
-jCompletionItem label detail = jObject [
-  ("label", JString label),
-  ("kind", JInt 3),
-  ("detail", JString detail),
-]
+-- One CompletionItem { label, kind, detail }; a name with no scheme has no detail.
+jCompletionItem : String -> Int -> Option String -> Json
+jCompletionItem label kind detail =
+  jObject
+    ([("label", JString label), ("kind", JInt kind)]
+      ++ option [] (d => [("detail", JString d)]) detail)
+
+-- What a document offers at [place]: a type where one is written, a value or a
+-- constructor in an expression or a pattern, and nothing where a declaration makes a
+-- name.
+offersAt : NamePlace -> ScopeNames -> List (String, PubScheme) -> List Offer
+offersAt place names values = match place
+  PlaceValue => valueOffers ++ schemeOffers kindConstructor names.snCtors
+  PlaceImport => valueOffers
+  PlaceType =>
+    plainOffers kindType names.snTypes
+      ++ plainOffers kindInterface names.snIfaces
+      ++ plainOffers kindLabel names.snLabels
+  PlaceTypeHead | PlaceConstructor | PlaceField => []
+  where
+    valueOffers = schemeOffers kindFunction values
+
+schemeOffers : Int -> List (String, PubScheme) -> List Offer
+schemeOffers kind = map ((n, scheme) => Offer n kind (Some scheme))
+
+plainOffers : Int -> List String -> List Offer
+plainOffers kind = map (n => Offer n kind None)
 
 completionFor : String ->
   String ->
@@ -1124,9 +1184,10 @@ completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
       let prefix = prefixBefore src line col
       let qualifier = qualifierAt src line col
       let envOf = completionEnvFor runtimeSrc coreSrc stdlibDir uri
+      -- A name stands at the cursor in this text: the prefix, or one put there.
+      let named = if prefix == "" then withNameAt src line col else src
       let found = match qualifier
         Some _ if prefix == "" =>
-          let named = withNameAt src line col
           -- The buffer never held this text, so it is no source to fall back on.
           let held = !projectCache
           let env = envOf named (docsPut uri named docs)
@@ -1135,10 +1196,24 @@ completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
         _ => envOf src docs
       match found
         None => JNull
-        Some (scope, env) =>
-          let offered = option env (q => qualifiedRows q env) qualifier
-          jArray (filterCompletions scope prefix omEmpty offered)
+        Some (env, values) =>
+          let place = namePlaceAt named line (col - stringLength prefix)
+          let offered = offersAt place (env.heNames ()) values
+          jArray
+            (filterCompletions
+              env.heTypeScope
+              prefix
+              (option offered (q => qualifiedOffers q offered) qualifier))
     _ => JNull
+
+-- The place of the name that starts at the 0-based [line] and codepoint column [col].
+namePlaceAt : String -> Int -> Int -> NamePlace
+namePlaceAt src line col =
+  match sourcePositionToOffset (indexSource src) (line + 1) col
+    None => PlaceValue
+    Some at =>
+      let (tokens, offsets) = tokenizeWithOffsetPairs src
+      placeAt at tokens offsets
 
 -- The module qualifier written in front of the name that ends at the cursor, `H` at
 -- `H.` and at `H.gr`.
@@ -1158,21 +1233,22 @@ qualifierAt src line col = do
 
 -- [src] with a name written at the cursor.  A qualifier with no name after it does not
 -- parse, and an import binds the qualifier its module's name gives it only where the
--- file writes a name under it.
+-- file writes a name under it.  The name is capitalised: `H.X` can stand in an
+-- expression, a pattern and a type.
 withNameAt : String -> Int -> Int -> String
 withNameAt src line col =
   match sourcePositionToOffset (indexSource src) (line + 1) col
     None => src
     Some at => stringConcat [
       stringSlice 0 at src,
-      "x",
+      "X",
       stringSlice at (stringLength src) src,
     ]
 
--- The names of [env] under qualifier [q], as they are written after `q.`.
-qualifiedRows : String -> List (String, HoverHit) -> List (String, HoverHit)
-qualifiedRows q =
-  filterMap ((name, hit) => map (n => (n, hit)) (stripPrefix "\{q}." name))
+-- The offers under qualifier [q], as they are written after `q.`.
+qualifiedOffers : String -> List Offer -> List Offer
+qualifiedOffers q = filterMap ((Offer name kind scheme) =>
+  map (n => Offer n kind scheme) (stripPrefix "\{q}." name))
 
 -- Completion suggests names from the env directly, so for a project buffer the
 -- env must be the FULL visible set: the entry's own schemes + its locals + its
@@ -1187,35 +1263,25 @@ completionEnvFor : String ->
   String ->
   String ->
   Docs ->
-  <IO> Option (TypeScope, List (String, HoverHit))
+  <IO> Option (HoverEnv, List (String, PubScheme))
 completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
   | bufferHasImports src =
     map
       (env => (
-        env.heTypeScope,
-        tagTier EnvHit env.heSchemes
-          ++ tagTier LocalHit (localSchemes env.heLocals)
-          ++ tagTier SeedHit (offered env.heImported env.heSeed),
+        env,
+        env.heSchemes
+          ++ localSchemes env.heLocals
+          ++ offered env.heImported env.heSeed,
       ))
       (projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs)
   | otherwise =
     map
-      (env => (
-        env.heTypeScope,
-        tagTier EnvHit env.heSchemes
-          ++ tagTier EnvHit (offered omEmpty env.hePrelude),
-      ))
+      (env => (env, env.heSchemes ++ offered omEmpty env.hePrelude))
       (docEnvFor runtimeSrc coreSrc uri src docs)
   where
     private = corePrivateNames (desugaredPrelude coreSrc)
     offered imported = filter ((name, _) =>
       omHasKey name imported || not (omHasKey name private))
-
--- Stamp one completion-env slice with its tier.  Order across the slices is
--- unchanged, so `filterCompletions`' first-occurrence-wins dedup still resolves a
--- shadowed name to exactly the entry it did before.
-tagTier : (s -> HoverHit) -> List (String, s) -> List (String, HoverHit)
-tagTier tag = map (b => (fst b, tag (snd b)))
 
 handleCompletion : String ->
   String ->
@@ -2815,11 +2881,22 @@ definitionResultParsed : String ->
   Json ->
   Option (List Decl, Positions) ->
   Json
-definitionResultParsed uri src params parsed = match cursorIdentifier src params
-  Some (_, _, name) => match definitionRangeParsed src name parsed
+definitionResultParsed uri src params parsed = match loneNameAt src params
+  Some name => match definitionRangeParsed src name parsed
     None => JNull
     Some range => jArray [jObject [("uri", JString uri), ("range", range)]]
   None => JNull
+
+-- The name under the cursor, when it is one a declaration of the source can be found by
+-- its spelling for: not a qualified name, nor a field.
+loneNameAt : String -> Json -> Option String
+loneNameAt src params = do
+  cursor <- sourceCursor src params
+  name <- writtenNameAt (placedIdentifiers src) cursor
+  if isSome name.wnQualified || name.wnSort == SortField then
+    None
+  else
+    Some name.wnText
 
 -- textDocument/references → Location[] (cross-file, #254 Stage 1): build (or
 -- load-and-build) the whole-project reference index
@@ -3030,9 +3107,10 @@ handleHighlight idJson params docs =
   writeMessage (responseMsg idJson result)
 
 highlightResult : String -> Json -> Json
-highlightResult src params = match cursorIdentifier src params
-  Some (_, _, name) => jArray (highlightRanges src name)
-  None => JNull
+highlightResult src params =
+  sourceCursor src params
+    |> flatMap (highlightRanges src)
+    |> option JNull jArray
 
 -- textDocument/semanticTokens/full → { data: [int] } (delta-encoded).
 handleSemanticTokens : Json -> Json -> Docs -> <IO> Unit
