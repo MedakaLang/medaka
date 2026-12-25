@@ -2,9 +2,10 @@
 
 **Status:** CLOSED RECORD.
 **Date:** 2026-12-25
-**Outcome:** measurement only; no change. It is the evidence for
+**Outcome:** measurement, and the first step of the design (below). It is the evidence for
 [`docs/design/IMPORT-COST-DESIGN.md`](../../../docs/design/IMPORT-COST-DESIGN.md).
-**Sources:** `f647f53f02` (`main`), built with `make medaka` (units).
+**Sources:** `f647f53f02` (`main`), built with `make medaka` (units). The first step is
+measured at `622ace2b6` against the same commit with the change.
 **Related work:** MedakaLang/medaka#4792 (the loader serves every stdlib module from its
 interface file), MedakaLang/medaka#2563 (identity-key every cross-module namespace),
 MedakaLang/medaka#5253 (EPIC: a name is resolved once).
@@ -132,11 +133,24 @@ decoding the fact sections about 50 M, `stampGraphDecls` 19.3 M (3.0 M with no i
 | `indexOwners` | 0.54% | 0.55 M |
 | `importedCtorDeclsStep` | 0.48% | 0.49 M |
 
+**The first step** (`aliasConstraintEntries` indexes the obligation list once for a
+program that has an alias, where `graphAliasEntry` filtered the whole list for each
+export). Instructions of `check`, the two builds alternating, by the same builder:
+
+| workload | before | after | change |
+|---|---:|---:|---:|
+| 20 importers of a 2,000-export module under an alias | 3.156 G (three runs, 3.1552 to 3.1556) | 2.825 G (five runs, 2.8243 to 2.8249) | -10.5% |
+| the compiler's own check | 53.277 G, 53.274 G | 53.015 G, 53.015 G | -0.49% |
+
+The compiler's own check gains half of the function's 1.19%: the index is built again
+by each module that has an alias, from a list that grows with the graph.
+
 ## Evidence and validation
 
 The generator and the three readers are beside this report. The raw callgrind files are
 machine-local scratch and are not kept. Each generated program checked with exit 0.
-Nothing was changed, so there is no correctness claim.
+The first step returns the rows it returned: a test of two rows under one key and a
+row under another passes on both builds (`compiler/types/tc_module_test.mdk`).
 
 ## Limits and follow-up
 

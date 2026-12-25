@@ -1,7 +1,7 @@
 # An import costs what the importer uses
 
 **Status:** proposed 2026-12-25, in answer to Val's question whether an import still brings
-in the whole module. It does, in three places. Nothing here is implemented. Measurements
+in the whole module. It does, in three places. Of §7, the first half of step 1 is done. Measurements
 and the generator behind them are in
 [`archive/perf/2026-12-25-import-cost.iEF6Dd`](../../archive/perf/2026-12-25-import-cost.iEF6Dd/REPORT.md).
 Layer 3 is the open half of law A11 (`compiler/ARCHITECTURE.md`) and of the
@@ -227,7 +227,8 @@ Each step is measured on the three programs of §1 and on the whole-compiler che
 lands with its numbers.
 
 1. **Two lists used as maps**, independent of everything else: index the obligation
-   list `graphAliasEntry` filters, and index `depEnv`'s rows for `importFormRows`.
+   list `graphAliasEntry` filters (done: 10.5% of the alias program, 0.5% of the
+   compiler's own check), and index `depEnv`'s rows for `importFormRows`.
 2. **Bodies behind an index** in the saved syntax (§3), read by the engines that run
    them. While it lands, a body read under `check`, or under `run` for a module linked
    from the package, is an internal error, so a reader nobody knew of is found.

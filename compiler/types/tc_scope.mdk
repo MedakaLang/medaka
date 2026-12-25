@@ -1414,18 +1414,35 @@ aliasConstraintEntries : (String -> List (String, (String, String))) ->
   List Decl ->
   List ((String, String), a) ->
   List (String, a)
-aliasConstraintEntries defs xs0 qual = go xs0
+aliasConstraintEntries defs xs0 qual =
+  let uses = paths xs0
+  -- An alias of a module the graph enumerates asks [qual] once for each name the
+  -- module exports, so [qual] is indexed for the program that has one.
+  let byKey = if anyList enumerated uses then qualByKey qual else omEmpty
+  flatMap (path => aliasEntriesFor defs (useModId path) path qual byKey) uses
   where
-    go [] = []
-    go ((DAttrib _ d) :: rest) = go [d] ++ go rest
-    go ((DUse _ path _) :: rest) =
-      aliasEntriesFor defs (useModId path) path qual ++ go rest
-    go (_ :: rest) = go rest
+    paths [] = []
+    paths ((DAttrib _ d) :: rest) = paths [d] ++ paths rest
+    paths ((DUse _ path _) :: rest) = path :: paths rest
+    paths (_ :: rest) = paths rest
+    enumerated (path@(UseAlias _ _)) = useModId path /= preludeModuleId
+    enumerated _ = False
+
+-- The payloads of [qual] by defining module and then name, each key's in the order
+-- [qual] holds them.
+qualByKey : List ((String, String), a) -> OrdMap (OrdMap (List a))
+qualByKey qual = fold add omEmpty (reverseL qual)
+  where
+    add acc ((defMid, n), v) =
+      let names = optionOr omEmpty (omLookup defMid acc)
+      let held = optionOr [] (omLookup n names)
+      omInsert defMid (omInsert n (v :: held) names) acc
 
 aliasEntriesFor : (String -> List (String, (String, String))) ->
   String ->
   UsePath ->
   List ((String, String), a) ->
+  OrdMap (OrdMap (List a)) ->
   List (String, a)
 -- `import m as A` → every constrained fn `m` defines is callable as `A.<name>`.
 -- #1427: resolve `m`'s exports via `graphPubDefiners` (chasing re-exports to their
@@ -1441,13 +1458,13 @@ aliasEntriesFor : (String -> List (String, (String, String))) ->
 -- The prelude re-exports nothing, so the rows it defines are the answer.  One pass over
 -- [qual] finds them; its export table lists hundreds of names, mostly unconstrained, and
 -- desugar gives most modules an alias of it.
-aliasEntriesFor defs mid (UseAlias _ a) qual
+aliasEntriesFor defs mid (UseAlias _ a) qual byKey
   | mid == preludeModuleId = flatMap (moduleAliasEntry mid a) qual
-  | otherwise = flatMap (graphAliasEntry a qual) (defs mid)
+  | otherwise = flatMap (graphAliasEntry a byKey) (defs mid)
 -- `import m.{x as y}` → `y` carries `x`'s dict arity.
-aliasEntriesFor _defs mid (UseGroup _ ms) qual =
+aliasEntriesFor _defs mid (UseGroup _ ms) qual _ =
   flatMap (memberAliasEntry mid qual) ms
-aliasEntriesFor _defs _ _ _ = []
+aliasEntriesFor _defs _ _ _ _ = []
 
 -- B-2.2-f (#1113): payload generalized `List a` -> `a` along with `aliasEntriesFor`
 -- above (a bare `a` there cannot flow into a `List a` parameter here).  Every existing
@@ -1470,16 +1487,20 @@ memberAliasEntry mid qual m = match useMemberAlias m
 -- one row of `graphPubDefiners mid`: `(localName, (defMid, origin))` — a name `mid`
 -- exports and who actually DEFINES it, re-exports already chased.  Alias-qualify
 -- `localName` when `qual` carries an entry keyed by that SAME `(defMid, origin)`,
--- not by `mid` itself — see `aliasEntriesFor`'s `UseAlias` arm (#1427).
+-- not by `mid` itself — see `aliasEntriesFor`'s `UseAlias` arm (#1427).  [byKey] is
+-- `qual` indexed (`qualByKey`).
 graphAliasEntry : String ->
-  List ((String, String), a) ->
+  OrdMap (OrdMap (List a)) ->
   (String, (String, String)) ->
   List (String, a)
-graphAliasEntry a qual (localName, (defMid, origin)) =
-  let key = (defMid, origin)
-  map
-    (e => (qualifiedLocal a localName, snd e))
-    (filterList (e => fst e == key) qual)
+graphAliasEntry a byKey (localName, (defMid, origin)) =
+  match omLookup defMid byKey
+    None => []
+    Some names => match omLookup origin names
+      None => []
+      Some held =>
+        let local = qualifiedLocal a localName
+        map (v => (local, v)) held
 
 export
 reportAmbiguousImportsIn : ModuleCtx -> OrdMap Unit -> List Decl -> Unit
