@@ -608,6 +608,9 @@ p7 =
     None => 0
 ```
 
+Parentheses hold one parameter: `(None) (True) => e` takes two. A constructor name in
+front without them takes the atoms after it as its arguments, so `Some x => e` takes one.
+
 A parameter is a pattern: text that is not a pattern, such as `(1 + 2) => x`, is a parse error (`expected a pattern`, at the first token no pattern has there), never a wildcard.
 
 ## Operators
@@ -832,6 +835,11 @@ patterns starts an equation guard instead, as in `f x | x > 0 = x`.
 - A pattern's or-patterns expand to the product of their alternatives, and a pattern
   context (one arm, clause or binding) may expand to at most 256 of them. Beyond that,
   `check` reports `T-OR-PATTERN-TOO-MANY`; split the pattern into nested matches.
+- When a guard after an or-pattern fails, the next alternative that matches is tried,
+  and the guards after it run again. Guard binds in a chain
+  (`((x, _) | (_, x)) <- p, ((y, _) | (_, y)) <- q, x < y`) therefore try every
+  combination, the last bind's alternatives fastest, until one passes. The code of a
+  chain grows with its length, not with the number of combinations.
 - An or-pattern wraps across lines only inside parentheses. A `|` ending a line, or a
   line beginning with `|`, is not a continuation:
 

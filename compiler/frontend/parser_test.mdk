@@ -1824,6 +1824,14 @@ test "a lambda divides its parameters where the parentheses do" = expectEach [
     expectEqual ["(Some x)"] (lambdaParamShapes "f = Some x => x\n"),
   ),
   (
+    "a constructor name in parentheses takes no argument",
+    expectEqual ["None", "True"] (lambdaParamShapes "f = (None) (True) => 1\n"),
+  ),
+  (
+    "a constructor name after another parameter",
+    expectEqual ["y", "None"] (lambdaParamShapes "f = y None => y\n"),
+  ),
+  (
     "read as patterns",
     expectEqual
       ["(Some ?)", "y"]
@@ -1848,6 +1856,12 @@ h = ((a : Int), b) => a + b
 k = (Some x : Option Int) => x
 
 m = (f : Int -> Int) => f 1
+
+n = (None) True => 1
+
+p = None => 1
+
+q = applyTo ((None) (Some x) => x)
 """
   expectAll [
     expectEqual src (formatSource src),
