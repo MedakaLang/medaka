@@ -235,6 +235,7 @@ import types.tc_occurrence.{
   recordUnopSite,
   siteHeadCell,
   siteRouteCell,
+  missedOccurrence,
   unboundVarFresh,
 }
 import types.tc_groups.{
@@ -489,6 +490,9 @@ infer env (EDoOrigin l e) =
   }
   infer { env | teDyn = { env.teDyn | dcDo = Some doCtx } } e
 
+-- A pattern written as an expression, which resolve refuses.  An editor's drive types a
+-- refused module too, and its other names keep their types.
+infer env (EAsPat _ _ | EOrPat _) = freshVar env.teDyn.dcModule ()
 infer _env _ = panic "typecheck: unsupported expression"
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
@@ -595,7 +599,7 @@ inferDictAt env name ev
 
 inferGlobalDictAt : TcEnv -> String -> EvId -> Mono
 inferGlobalDictAt env name ev = match lookupVar env name
-  None => panic ("unbound constrained fn: " ++ name)
+  None => missedOccurrence env.teDyn.dcModule "unbound constrained fn" name
   Some scheme =>
     let inst = instantiateValueTracked env.teDyn.dcModule name scheme
     let occurrence = (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)

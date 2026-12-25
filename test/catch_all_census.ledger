@@ -52,7 +52,7 @@ importDeclNames	Decl	2/14
 importLocOf	Decl	1/14
 importLocReaching	Decl	1/14
 importedContextRows	Decl	2/14
-infer	Expr	30/43
+infer	Expr	31/43
 inferExpected	Expr	4/43
 inferOneIfaceDefaults	Decl	2/14
 inferTails	Expr	6/43
