@@ -1357,7 +1357,18 @@ emitOver : String ->
   String ->
   List String ->
   <Exec, IO, FileRead, FileWrite> Result String Emitted
-emitOver work store tag sets = do
+emitOver work store tag sets =
+  emitUnder (underRoot "stdlib/runtime.mdk") work store tag sets
+
+-- `emitOver` with the extern catalog at [runtime].  An emitter that fails prints
+-- no IR.
+emitUnder : String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+emitUnder runtime work store tag sets = do
   let dir = "\{store}.\{tag}"
   _ <- mapErr display (makeDirAll store)
   _ <- mapErr display (makeDirAll dir)
@@ -1374,7 +1385,7 @@ emitOver work store tag sets = do
       ++ sets
       ++ [
         emitterBin (),
-        underRoot "stdlib/runtime.mdk",
+        runtime,
         underRoot "stdlib/core.mdk",
         "\{work}/main.mdk",
         work,
@@ -1384,7 +1395,10 @@ emitOver work store tag sets = do
   let listed = match readFile "\{dir}/manifest"
     Ok text => map baseOf (filter (/= "") (split "\n" text))
     Err _ => []
-  Ok (Emitted code out err listed)
+  if code /= 0 && out /= "" then
+    Err "the emitter exited \{intToString code} after printing IR: \{err}"
+  else
+    Ok (Emitted code out err listed)
 
 baseOf : String -> String
 baseOf path = match reverse (split "/" path)
@@ -1679,6 +1693,48 @@ test "unit emit: an emission from the record leaves what an emission of the whol
             )
             :: recordRows work ("shapes.mdk", shapesSrc) 0 recordEdits
               ++ recordRows work ("mid.mdk", midSrc) 100 importEdits))
+
+-- An extern is called by its declared type, and no unit's interface names one.
+rootSrc : String
+rootSrc = """
+export
+rootText : Float -> String
+rootText x = debug (sqrt x)
+"""
+
+test "unit emit: a unit is lowered again when an extern it calls is declared otherwise" = withScratchDir
+  (work => match (do
+    catalog <- mapErr display (readFile (underRoot "stdlib/runtime.mdk"))
+    let declared = "extern sqrt : Float -> Float"
+    let runtime = "\{work}/runtime.mdk"
+    _ <- writeTree work [
+      ("roots.mdk", rootSrc),
+      (
+        "main.mdk",
+        "import roots.{rootText}\n\nmain = println (rootText 2.0)\n",
+      ),
+      ("runtime.mdk", catalog),
+    ]
+    _ <- emitUnder runtime work "\{work}/kept" "one" []
+    _ <- writeTree work [
+      (
+        "runtime.mdk",
+        replaceAll declared "extern sqrt : Float -> Int" catalog,
+      ),
+    ]
+    again <- emitUnder runtime work "\{work}/kept" "two" []
+    fresh <- emitUnder runtime work "\{work}/fresh" "two" []
+    Ok (again, fresh))
+    Err e => fail e
+    Ok (Emitted code out _ listed, Emitted freshCode freshOut _ freshListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, freshCode)),
+        labelFail "the entry's IR" (expectEqual freshOut out),
+        labelFail "the manifest" (expectEqual freshListed listed),
+        labelFail
+          "the units"
+          (sameUnits "\{work}/kept" "\{work}/fresh" freshListed),
+      ])
 
 -- A unit that read the body of a small function hands on a body of its own
 -- that holds it, so an edit to the first moves what the second tells, and the

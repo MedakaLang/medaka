@@ -54,6 +54,8 @@ import types.effect_authority.{
   authJoinAll,
   authNorm,
   authSub,
+  authTop,
+  authvarDomain,
   authvarId,
   authVars,
   renderAuthorityWith,
@@ -73,9 +75,9 @@ import types.effect_rows.{
   isJoinCell,
 }
 import types.tc_types.{
-  AbsorptionEvent(..), GoalPayload(..), GraphCtx(..), HeadVarRoot(..),
-  MethodInstantiationSubst(..), MethodReturnRequest(..), MStep(..),
-  Obligation(..), Predicate(..), QualifierDebt(..), RecordInfo(..),
+  LitLocs(..), AbsorptionEvent(..), GoalPayload(..), GraphCtx(..),
+  HeadVarRoot(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
+  MStep(..), Obligation(..), Predicate(..), QualifierDebt(..), RecordInfo(..),
   SiteKind(..), Windowed(..)
 }
 import map as IdMap
@@ -578,6 +580,27 @@ unquantifiedAuthIds (Forall _ _ auths residual force mono) =
       residual)
     auths
 
+-- The effect rows a published type holds unquantified.
+export
+unquantifiedRowIds : Scheme -> Map Int Unit
+unquantifiedRowIds (Forall _ rows _ _ force mono) =
+  fold
+    (acc id => IdMap.delete id acc)
+    (effectRoots mono (effectRowRoots force Map.empty))
+    rows
+
+-- [atom] with each authority variable it names read as the whole domain.
+export
+atomAtTop : Atom -> Atom
+atomAtTop (atom@(Atom label auth)) = match authVars auth
+  [] => atom
+  vars =>
+    Atom
+      label
+      (substAuth
+        (map (v => (authvarId v, authTop (authvarDomain v))) vars)
+        auth)
+
 -- collect the TVar ids of those entries in tvs that normalize to a TVar
 -- (concrete-grounded entries are skipped — only same-TVar collapses are an error)
 export
@@ -1060,10 +1083,8 @@ recordResultMono (RecordInfo _ _ result _ _) = result
 -- The union-find ROOT id of [v]; -1 if it does not normalize to a type variable.
 -- NON-ALLOCATING (it reads the root's id rather than rebuilding a `TVar` for it) and
 -- PATH-COMPRESSING (it goes through `normalizeLink`, so a walked chain is flattened).
--- PERF: `sameRootId` is applied to EVERY recorded literal on EVERY arithmetic /
--- comparison operand (markNumlitOpTaint and tagLitLocsWithRoot each scan the whole,
--- never-trimmed `numlitVarLocs` list), so an uncompressed chain made this the single
--- hottest symbol in the compiler — 57% of a large-declaration typecheck (issue #115).
+-- It runs on every arithmetic and comparison operand, so an uncompressed chain
+-- would be walked again at each (issue #115).
 -- Tyvar ids come from a counter that starts at 0 (`newTyvarId`), so -1 can never
 -- collide with a real id.
 export
@@ -1086,6 +1107,16 @@ rootVarId _ = 0 - 1
 export
 sameRootId : Int -> Mono -> Bool
 sameRootId id v = rootIdOf v == id
+
+-- The places of a class of literals.  The class is as deep as it has joins, and
+-- the walk keeps what is left to visit in a list.
+export
+litLocList : LitLocs -> List Loc
+litLocList lits = go [lits] []
+  where
+    go [] acc = acc
+    go ((LitAt l) :: rest) acc = go rest (l :: acc)
+    go ((LitJoin a b) :: rest) acc = go (a :: b :: rest) acc
 
 -- `Bool` as a HEAD, ignoring origin: the prelude's Bool is builtin-origin, but a
 -- normalized operand can carry a module origin, and the question here is only which

@@ -13,7 +13,7 @@ runArchive directory archive = do
   (output, _) <- runCommandOk (directory ++ "/probe") []
   Ok output
 
-test "VM archive cache tracks generated headers and source bytes and discards removed members" = withScratchDir
+test "VM archive cache tracks the headers it includes and source bytes and discards removed members" = withScratchDir
   (directory =>
     let check = do
       let runtime = directory ++ "/runtime"
@@ -42,6 +42,17 @@ test "VM archive cache tracks generated headers and source bytes and discards re
         "#include \"../medaka_abi.h\"\n#include \"generated.h\"\nint value(void) { return VALUE + BIAS + 1; }\n"
       sourceChanged <- linkVmRuntime "clang" runtime ["-O0"] cache temporary
       sourceOutput <- runArchive directory sourceChanged
+      _ <- writeFile (runtime ++ "/medaka_extra.h") "#define EXTRA 1\n"
+      _ <- writeFile
+        (vm ++ "/value.c")
+        "#include \"../medaka_extra.h\"\nint value(void) { return EXTRA; }\n"
+      _ <- linkVmRuntime "clang" runtime ["-O0"] cache temporary
+      _ <- writeFile (runtime ++ "/medaka_extra.h") "#define EXTRA 2\n"
+      shared <- linkVmRuntime "clang" runtime ["-O0"] cache temporary
+      sharedOutput <- runArchive directory shared
+      _ <- writeFile
+        (vm ++ "/value.c")
+        "#include \"../medaka_abi.h\"\n#include \"generated.h\"\nint value(void) { return VALUE + BIAS + 1; }\n"
       _ <- removeFile (vm ++ "/extra.c")
       changed <- linkVmRuntime "clang" runtime ["-O0"] cache temporary
       changedPath <- match changed
@@ -61,6 +72,7 @@ test "VM archive cache tracks generated headers and source bytes and discards re
               && sourceChanged /= changed),
           expectEqual "43\n" headerOutput,
           expectEqual "44\n" sourceOutput,
+          expectEqual "2\n" sharedOutput,
           expectTrue exactMembers,
           expectEqual changed repaired,
           expectEqual "44\n" repairedOutput,

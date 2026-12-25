@@ -1,0 +1,26 @@
+-- A closed writer answers that it is closed, whatever its name leads to by then.
+import bytes as B
+import file.{Writer, closeWriter, flush, openWriter, write}
+import fs.{createSymlink, removeFile}
+import io_error.{IoError(..)}
+
+code : Result IoError a -> String
+code (Ok _) = "Ok"
+code (Err e) = e.code
+
+uses : Writer p -> <FileWrite p> List String
+uses w = [code (write w (B.fromArrayAssumeByteDomain [|65|])), code (flush w)]
+
+relinked : Unit -> <FileRead "cfg/*", FileWrite "cfg/*", FileLink> List String
+relinked () = match openWriter "cfg/one.txt"
+  Err e => [e.code]
+  Ok w =>
+    let closed = code (closeWriter w)
+    let before = uses w
+    let moved = [
+      code (removeFile "cfg/one.txt"),
+      code (createSymlink "../secret.txt" "cfg/one.txt"),
+    ]
+    (closed :: before) ++ moved ++ uses w
+
+main = println (debug (relinked ()))

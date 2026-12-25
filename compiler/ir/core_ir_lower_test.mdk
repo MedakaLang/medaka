@@ -14,9 +14,10 @@ import test.{
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import ir.core_ir_lower.{
-  noInlineFnNames, methodResultFacts, lower, lowerProgramEmitWith, treeFailSite,
+  noInlineFnNames, methodResultFacts, lower, lowerProgramEmitWith,
   programArities, ArityEnv(..)
 }
+import ir.match_decision.{treeFailSite}
 import ir.core_ir.{
   ifaceMethodArityKey,
   leadingDictParams,
@@ -29,6 +30,8 @@ import ir.core_ir.{
   FailSite(..),
   CGuard,
   CProgram(..),
+  CTBranch(..),
+  CTree(..),
   EntryFact(..),
   MethodResultFact(..),
   LinkedBinding(..),
@@ -73,7 +76,7 @@ import ir.core_ir.{withBinderRows}
 import types.route_key.{ifaceWordOf}
 import ir.core_ir_sexp.{cprogramToSexp}
 import ir.core_ir_sexp_parse.{parseCProgram}
-import ir.core_walk.{clauseBody}
+import ir.core_walk.{clauseBody, foldExpr}
 import string.{contains}
 import ir.dce.{dceFilter}
 import backend.wasm_names.{uniqueBinders}
@@ -678,4 +681,41 @@ test "a constructor pattern can miss when its type has another row" =
     expectTrue
       (not
         (patCanMiss planned (PTuple [PWild, PCon "Only" OriginUnresolved []]))),
+  ]
+
+-- ── the size of a decision ──────────────────────────────────────────────────
+
+-- [n] rows over a tuple of twice as many, row i testing columns i and n + i, then a
+-- wildcard: one tree of them all doubles row by row.
+diagonal : Int -> Expr
+diagonal n =
+  let tested i j = if j % n == i then PLit (LInt 1) else PWild
+  let row i = Arm (PTuple (map (tested i) [0..2 * n])) [] (ELit (LInt i))
+  EMatch (EVar "t") (map row [0..n] ++ [Arm PWild [] (ELit (LInt (-1)))])
+
+decisionTrees : CExpr -> List CTree
+decisionTrees =
+  foldExpr
+    (acc e => match e
+      CDecision _ _ tree => tree :: acc
+      _ => acc)
+    []
+
+treeNodes : CTree -> Int
+treeNodes (CTSwitch branches other) =
+  fold (acc (CTBranch _ t) => acc + treeNodes t) (1 + treeNodes other) branches
+treeNodes (CTDrop t) = 1 + treeNodes t
+treeNodes (CTGuard _ t) = 1 + treeNodes t
+treeNodes (CTLeaf _ | CTFail _) = 1
+
+test "a match keeps one tree while the tree is small" =
+  expectEqual 1 (length (decisionTrees (lower emptyFacts (diagonal 4))))
+
+test "rows that test different columns take trees that add up and do not multiply" =
+  let nodes n =
+    sum (map treeNodes (decisionTrees (lower emptyFacts (diagonal n))))
+  expectAll [
+    expectTrue (length (decisionTrees (lower emptyFacts (diagonal 16))) > 1),
+    expectTrue (nodes 16 < 20000),
+    expectTrue (nodes 32 < 16 * nodes 16),
   ]

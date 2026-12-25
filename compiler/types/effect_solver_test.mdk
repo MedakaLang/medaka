@@ -20,6 +20,7 @@ import types.effect_solver.{
   noScopeRoles,
   SummaryFailure(..),
   SummarySolver,
+  closeRootRows,
   closeSummaryScope,
   newSolver,
   newSummary,
@@ -550,6 +551,32 @@ test "a solved summary cannot satisfy a pure contract" =
   recordRelation solver False "outer-unresolved" summary pureRow
   let failures = finish solver M.empty
   expectEqual ["outer-unresolved"] (failureContexts failures)
+
+-- Two scopes over the row 401, which is older than both: the first bounds it below
+-- by Audit, the second runs it where [allowed] is allowed.
+rootRowUnder : EffRow -> (List String, List String, List Int)
+rootRowUnder allowed =
+  let solver = newSolver ()
+  let stored = openTail 401
+  openSummaryScope solver 410 1
+  recordRelation solver False "store" auditRow stored
+  let storing = finish solver M.empty
+  openSummaryScope solver 420 1
+  recordRelation solver False "run" stored allowed
+  let running = finish solver M.empty
+  let own _ = M.insert 401 () M.empty
+  let closed = closeRootRows solver own (atom => atom) capabilityEscape makeJoin
+  (
+    failureContexts (storing ++ running ++ closed),
+    map (_ => "Audit") (fst (rowFlat stored)),
+    tailIds stored,
+  )
+
+test "a row older than every scope is solved over all of them and judged once" = expectAll
+  [
+    expectEqual (["run"], ["Audit"], []) (rootRowUnder pureRow),
+    expectEqual ([], ["Audit"], []) (rootRowUnder auditRow),
+  ]
 
 headFailureLower : List (SummaryFailure c) -> EffRow
 headFailureLower (f :: _) = f.esfLower

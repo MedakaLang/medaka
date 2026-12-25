@@ -85,7 +85,7 @@ sh scripts/pr.sh land --number N     # arm auto-merge; wait until merged AND on 
 `sleep`+`gh`, or `gh pr checks --watch`: each one missed a red check, a mid-run conflict or a
 queue bounce. They exit on the FIRST event with a `verdict:` line: 0 GREEN/MERGED, 1 RED,
 2 CONFLICT, 3 QUEUE_FAILED, 4 HEAD_MOVED, 5 CLOSED, 6 STUCK, 7 TIMEOUT, 8 NOT_ON_MAIN.
-🛠️ **[W-PR-HELPER]** Also `body`/`receipt`/`complete`; see `docs/ops/PR-HELPER.md`.
+🛠️ **[W-PR-HELPER]** Also `overlap`/`body`/`receipt`/`complete`, and `sh test/preflight.sh --vs-base <gate>` (was a red gate red before this branch?); see `docs/ops/PR-HELPER.md`.
 **[W-GITLAB-INTERIM]** The GitHub org is restored (2026-12-11): work lands on GitHub again, through
 [W-PR-FLOW]. GitLab (public; remote `gitlab` = `git@gitlab.com:medakalang/medaka.git`) carried
 development from 2026-11-23 until then and is not a landing path. Its `main` is never force-pushed or

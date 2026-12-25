@@ -18,7 +18,7 @@ export TMPDIR := $(shell mkdir -p $(MEDAKA_SCRATCH) 2>/dev/null && echo $(MEDAKA
 # compiler/tools/run_cache_test.mdk clears this for the runs it spawns.
 export MEDAKA_NO_RUN_CACHE ?= 1
 
-.PHONY: engines-doc medaka emitter seed bootstrap seed-health check-self test gates snapshot-check preflight ci clean help docs-links docs-index gen-ci agent-doc-symbols pr-helper-test fmt-clean-census cli-conformance-census diag-census first-hour-census comment-census arch-census slop-census dup-census dist o2-survivor-census alloc-census retain-census doc-census bytes-census lint-expiry-census
+.PHONY: engines-doc medaka emitter seed bootstrap seed-health check-self test gates snapshot-check preflight preflight-inlang ci clean help docs-links docs-index gen-ci agent-doc-symbols pr-helper-test fmt-clean-census cli-conformance-census diag-census first-hour-census comment-census arch-census slop-census dup-census dist o2-survivor-census alloc-census retain-census doc-census bytes-census lint-expiry-census
 
 ## medaka  — build the native `medaka` CLI.
 ##           WARM (./medaka_emitter present): 2-stage rebuild from current source,
@@ -81,6 +81,12 @@ check-self:
 ##             preflight.  Usage: make preflight [BASE=<ref>]   (default: origin/main)
 preflight:
 	sh test/preflight.sh $(BASE)
+
+## preflight-inlang — of `make test`, only the files the diff reaches: a changed test,
+##             the tests that name a changed path or import a changed module (the
+##             nearest PREFLIGHT_INLANG_MAX, 30), and arch_boundaries. Builds nothing.
+preflight-inlang:
+	PREFLIGHT_INLANG_ONLY=1 sh test/preflight.sh $(BASE)
 
 ## Concurrency budget for `make test`: INLANG_JOBS steps run at once, each
 ## handing MEDAKA_TEST_JOBS (INLANG_NESTED) to the suites it spawns.  From 4 cores up
@@ -312,7 +318,7 @@ inlang-eval-eval-test:
 ##
 ## The unit-facts codec of llvm_emit.mdk round-trips every field.
 inlang-backend-llvm-emit-tests:
-	./medaka test compiler/backend/llvm_emit_orarm_test.mdk compiler/backend/llvm_emit_fastcc_test.mdk compiler/backend/llvm_emit_bytelit_test.mdk compiler/backend/llvm_preamble_test.mdk compiler/backend/trmc_analysis_test.mdk compiler/backend/extern_catalog_test.mdk compiler/backend/impl_groups_test.mdk compiler/backend/llvm_emit_test.mdk
+	./medaka test compiler/backend/llvm_emit_orarm_test.mdk compiler/backend/llvm_emit_fastcc_test.mdk compiler/backend/llvm_emit_bytelit_test.mdk compiler/backend/llvm_preamble_test.mdk compiler/backend/trmc_analysis_test.mdk compiler/backend/trmc_emit_test.mdk compiler/backend/extern_catalog_test.mdk compiler/backend/impl_groups_test.mdk compiler/backend/llvm_emit_test.mdk
 
 ## support/hooks.mdk has no importer until the first hooks consumer lands, so
 ## no entry's closure reaches it.

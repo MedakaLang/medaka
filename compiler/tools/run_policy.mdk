@@ -19,7 +19,8 @@
 -- A key that puts a module in front of a label, `"m.Store"`, grants the label
 -- that module declares and no other.  The bare `Store` grants the label of
 -- every module that has no key of its own.  `medaka manifest` writes the
--- longer key where one row holds two labels of one name.
+-- longer key where one row holds two labels of one name.  The module is named
+-- as the project names it (`driver.loader.moduleNameOf`).
 --
 -- A label with no key is not granted.  Every other table of the file is left
 -- alone, so the policy can live in a project's `medaka.toml`; a table under
@@ -34,11 +35,11 @@
 -- the effect it is compared with, whose declared domain says how it reads: an
 -- array is one set on a Set domain and one entry per element on any other.
 
-import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
+import toml.{Toml(..), TomlValue(..), keySegments, parse, parseKeepingRepeats}
 import string.{chars, join, split}
 import char.{isDigit}
 import list.{findMap, head, init, last, reverse, take, unique}
-import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
+import frontend.ast.{Decl(..), EffParamTy(..), TyConOrigin(..), bareDecl}
 import types.capability_manifest.{FrozenAtom(..), FrozenAuthority(..)}
 import types.capability_policy.{
   Permit(..), ioNotGranted, permitAmong, qualifiedLabel
@@ -47,9 +48,11 @@ import types.effect_domain.{Param(..), dsub}
 import types.effect_param_decode.{dtopIn, effectParamProblems, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
 import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
-import support.util.{lookupAssoc, endsWith, contains}
+import types.target_profile.{hostLabels}
+import support.display_text.{displayText}
 import support.char.{isHexDigit}
 import support.manifest.{tomlQuoted}
+import support.util.{editDistance, lookupAssoc, endsWith, contains}
 import map as M
 
 -- The axes one table names, each with some of its elements, or `None` for an
@@ -79,11 +82,15 @@ readPolicy file text = match parseKeepingRepeats text
   Err reason => Err "\{file}: \{reason}"
   Ok (Toml rows) => match grantsOf rows
     Err reason => Err "\{file}: \{reason}"
-    Ok grants => Ok RunPolicy {
-      file = file,
-      grants = M.entries grants,
-      declared = declaredLabels rows,
-    }
+    -- `grantsOf` says a repeated grant in a policy's words; whatever else the
+    -- document defines twice, a table's header included, `parse` refuses.
+    Ok grants => match parse text
+      Err reason => Err "\{file}: \{reason}"
+      Ok _ => Ok RunPolicy {
+        file = file,
+        grants = M.entries grants,
+        declared = declaredLabels rows,
+      }
 
 -- The labels [rows] name under `[package.capabilities]`, in the file's order.
 declaredLabels : List (String, TomlValue) -> List String
@@ -149,7 +156,8 @@ readableKey key = match splitKey key
   (None, label) if isIndex label =>
     Err
       "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`"
-  (Some mid, label) if label == "" || any (== "") (split "." mid) =>
+  (Some mid, label) if label == ""
+    || isNone (stringIndexOf "/" mid) && any (== "") (split "." mid) =>
     Err
       "`\{tomlQuoted key}` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"
   _ => Ok ()
@@ -170,6 +178,39 @@ qualifiedKeys policy =
       (Some mid, label) => Some (key, (mid, label))
       _ => None)
     policy.grants
+
+-- What a run says of the keys of [policy] that grant nothing to the program
+-- loaded from [modules]: a key that is no label of the host's and that no
+-- module declares.  A misspelt label reads as a grant, and the effect it was
+-- meant for is then refused, or not performed at all.
+export
+labelRemarks : List (String, List Decl) -> RunPolicy -> List String
+labelRemarks modules policy =
+  let declared =
+    flatMap
+      ((mid, decls) =>
+        filterMap
+          (d => match bareDecl d
+            DEffect _ name _ _ _ _ => Some (mid, name)
+            _ => None)
+          decls)
+      modules
+  let bare = unique ("FFI" :: hostLabels ++ map snd declared)
+  let known (key, _) = match splitKey key
+    (Some mid, label) => elem (mid, label) declared
+    (None, label) => elem label bare
+  map
+    (grant => labelRemark bare (fst grant))
+    (filter (g => not (known g)) policy.grants)
+
+labelRemark : List String -> String -> String
+labelRemark bare key =
+  let label = snd (splitKey key)
+  let near = find (name => editDistance name label <= 2) bare
+  let meant = match near
+    Some name if name /= key => "; did you mean `\{name}`?"
+    _ => ""
+  "`\{displayText key}` is no effect label of the host's, and no module of this program declares it: the line grants nothing\{meant}"
 
 -- Whether a key segment numbers an element of an array of tables.  A product's
 -- axis never reads as one.

@@ -240,7 +240,7 @@ W="--interval 1 --timeout 30 --repo MedakaLang/medaka"
 
 # prrow STATE MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ARMED [DRAFT] [POSITION]
 prrow() {
-  printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${8:-false}" "$2" "$3" "$4" \
+  printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\ttopic\n' "$1" "${8:-false}" "$2" "$3" "$4" \
     "$5" "$6" "${6:+2026-10-22T00:00:00Z}" "$7" "${9:-}"
 }
 # ck NAME STATUS CONCLUSION [ISREQUIRED]
@@ -249,12 +249,6 @@ open_row() { prrow OPEN MERGEABLE BLOCKED h1 false '' ''; }
 
 { open_row; ck a COMPLETED SUCCESS; ck b COMPLETED SUCCESS; } >"$WORK/s"
 MOCK_SNAPS="$WORK/s" run_contains "watch all required green" 0 "verdict: GREEN" \
-  watch --number 7 --required a,b $W
-
-# First fail wins: a required check that already failed is reported while
-# another is still running.
-{ open_row; ck a COMPLETED FAILURE; ck b IN_PROGRESS ''; } >"$WORK/s"
-MOCK_SNAPS="$WORK/s" run_contains "watch reports first required failure" 1 "required check failed: a (failure)" \
   watch --number 7 --required a,b $W
 
 # also <name> <needle>: the last run's output holds the needle too.
@@ -272,6 +266,26 @@ also_not() {
     pass=$((pass + 1))
   fi
 }
+also_not "a branch with no full run gets no line about one" "full-run:"
+
+# The newest full run of the branch, started by hand, is on this head or it is stale.
+MOCK_SNAPS="$WORK/s" MOCK_FULL_RUN="88	0123456789abcdef	completed	success" run_contains \
+  "watch names a stale full run" 0 "full-run: STALE (run 88 on 012345678, head h1)" \
+  watch --number 7 --required a,b $W
+also "a stale full run leaves the verdict alone" "verdict: GREEN"
+MOCK_SNAPS="$WORK/s" MOCK_FULL_RUN="88	h1	completed	failure" run_contains \
+  "watch says how the full run on this head went" 0 "full-run: run 88 is on this head: completed failure" \
+  watch --number 7 --required a,b $W
+MOCK_SNAPS="$WORK/s" MOCK_FULL_RUN_FAIL=1 run_contains \
+  "watch says when it cannot read the full runs" 0 "full-run: could not read the full CI runs of topic" \
+  watch --number 7 --required a,b $W
+
+# First fail wins: a required check that already failed is reported while
+# another is still running.
+{ open_row; ck a COMPLETED FAILURE; ck b IN_PROGRESS ''; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" run_contains "watch reports first required failure" 1 "required check failed: a (failure)" \
+  watch --number 7 --required a,b $W
+
 # The same verdict says the run is unfinished and how to re-run it (#5055).
 also "RED names the unfinished run" "run 555 is STILL IN PROGRESS (unfinished: b)"
 also "RED says when a re-run is possible" \
@@ -677,6 +691,93 @@ also "the stall says when the head's checks started" "  a: startedAt=2026-10-22T
 { stalled_row 2; ck a COMPLETED SUCCESS; } >"$WORK/s"
 MOCK_SNAPS="$WORK/s" run_contains "land waits behind another MERGEABLE entry" 7 "verdict: TIMEOUT" \
   land --number 7 --required a --queue-grace 5 $W
+
+# land says once whether preflight passed for the head, from the record preflight keeps
+# in the clone, and says nothing about it when the checks are green already.
+pending() { { blocked_row; ck a IN_PROGRESS ''; echo --; merged_row; ck a COMPLETED SUCCESS; } >"$WORK/s"; }
+blocked_row() { prrow OPEN MERGEABLE BLOCKED "$C1" false '' armed; }
+page() { printf 'page\t%s\t%s\n' "$1" "${2:-false}"; }
+# opened NUMBER STATE PATH...: one open PR as the helper reads it, with all its files.
+opened() {
+  onum="$1"; ostate="$2"; shift 2
+  printf 'pr\t%s\t%s\t%s\tb%s\tTitle %s\n' "$onum" "$ostate" "$#" "$onum" "$onum"
+  for opath in "$@"; do printf 'file\t%s\t%s\n' "$onum" "$opath"; done
+}
+OVER="$(page 5
+  opened 7 open compiler/driver/loader.mdk notes/a
+  opened 8 armed test/snapshots/compiler/loader.md
+  opened 9 draft notes/a
+  opened 10 queued notes/b
+  opened 11 open test/selfproc_goldens/legA/driver.loader.golden notes/a)"
+pending
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" MOCK_OPEN_PRS="$OVER" run_contains \
+  "land warns of a head preflight has not passed" 0 \
+  "warning: preflight: test/preflight.sh has not passed for $(printf '%.9s' "$C1") in this clone" \
+  land --number 7 --required a $W
+also "land's warnings leave the verdict alone" "verdict: MERGED"
+also "land names the PRs that share a file, drafts aside" \
+  "note: open PRs that touch files of this one: #8 #11 — sh scripts/pr.sh overlap --number 7"
+if [ "$(printf '%s\n' "$out" | grep -c '^warning: preflight')" -eq 1 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL: land repeats its preflight warning" >&2
+fi
+mkdir .git/preflight-ok && : >".git/preflight-ok/$C1"
+pending
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_contains "land says when it cannot read the open PRs" 0 \
+  "note: overlap: could not read the open PRs" land --number 7 --required a $W
+also_not "land is quiet about a head preflight passed" "preflight"
+rm -r .git/preflight-ok
+{ blocked_row; ck a COMPLETED SUCCESS; echo --; merged_row; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_expect "land of a green head" 0 land --number 7 --required a $W
+also_not "land does not ask for preflight once the checks are green" "preflight"
+{ prrow OPEN MERGEABLE BLOCKED 0123456789012345678901234567890123456789 false '' armed; ck a IN_PROGRESS ''; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" run_contains "land says when the head is not in this clone" 7 \
+  "012345678 is not a commit of this clone, so whether test/preflight.sh passed for it is not known" \
+  land --number 7 --required a --interval 1 --timeout 1 --repo MedakaLang/medaka
+
+# ---------------------------------------------------------------------------
+# overlap (in the same clone, whose main gets one merge that touches notes/a)
+# ---------------------------------------------------------------------------
+
+mkdir "$CLONE/notes" && echo a >"$CLONE/notes/a"
+git -C "$CLONE" add notes && git -C "$CLONE" commit -qm "a merge" && git -C "$CLONE" push -q origin main
+O="--repo MedakaLang/medaka"
+MOCK_OPEN_PRS="$OVER" MOCK_REPO_URL="$BARE" run_contains "overlap names the PR that changes a twin" 0 \
+  "open PR #8 (armed, b8): Title 8" overlap --number 7 $O
+also "overlap marks a generated file" "  ~test/snapshots/compiler/loader.md"
+also "overlap knows the LEG A golden" "  ~test/selfproc_goldens/legA/driver.loader.golden"
+also "overlap lists drafts" "open PR #9 (draft, b9)"
+also "overlap counts the merges to main by path" "     1  notes/a  (last: "
+also_not "overlap leaves out a PR with no shared file" "#10"
+also_not "overlap leaves out the PR itself" "#7 "
+also_not "overlap found some, so it does not say none" "no other open PR"
+printf 'notes/b\n\n' >"$WORK/planned"
+MOCK_OPEN_PRS="$(page 1; opened 9 draft notes/a)" MOCK_REPO_URL="$BARE" run_contains \
+  "overlap of a planned file list" 0 "no other open PR touches these files" overlap --files "$WORK/planned" $O
+also "overlap says no merge touches them" "no merge to main in 7 days touches these files"
+# What was not read is named, and no all-clear is printed.
+MOCK_REPO_URL="$BARE" run_contains "overlap without the open PRs" 1 \
+  "incomplete, could not read: the open PRs" overlap --files "$WORK/planned" $O
+also_not "no all-clear without the open PRs" "no other open PR"
+MOCK_REPO_URL="$BARE" run_contains "overlap without the PR's files" 1 \
+  "could not read the open PRs, nor the files of PR 7" overlap --number 7 $O
+MOCK_OPEN_PRS="$(page 101 true)" MOCK_REPO_URL="$BARE" run_contains "overlap past the first 100 PRs" 1 \
+  "could not read: the open PRs past the 100 updated last" overlap --files "$WORK/planned" $O
+MOCK_OPEN_PRS="$(page 0)" MOCK_REPO_URL='' run_contains "overlap without main" 1 \
+  "could not read: the merges to main" overlap --files "$WORK/planned" $O
+also_not "no all-clear without main" "no merge to main"
+# A PR of more files than the one read holds is read by itself.
+BIG="$(page 1; printf 'pr\t12\topen\t2\tb12\tBig\nfile\t12\tnotes/z\n')"
+MOCK_OPEN_PRS="$BIG" MOCK_PR_FILES="notes/z
+notes/b" MOCK_REPO_URL="$BARE" run_contains "overlap reads the rest of a large PR" 0 "open PR #12" \
+  overlap --files "$WORK/planned" $O
+MOCK_OPEN_PRS="$BIG" MOCK_REPO_URL="$BARE" run_contains "overlap says when it cannot" 1 \
+  "could not read: some files of PR 12" overlap --files "$WORK/planned" $O
+# A PR that is no longer open has its files read the same way.
+MOCK_OPEN_PRS="$(page 1; opened 9 open notes/b)" MOCK_PR_FILES="notes/b" MOCK_REPO_URL="$BARE" \
+  run_contains "overlap of a merged PR" 0 "open PR #9" overlap --number 3 $O
+run_contains "overlap wants a PR or a list" 1 "exactly one of" overlap $O
 
 # ---------------------------------------------------------------------------
 # .claude/hooks/pr-wait-guard.py — routes PR polls to watch/land

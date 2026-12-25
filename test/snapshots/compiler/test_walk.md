@@ -1,5 +1,5 @@
 # META
-source_lines=350
+source_lines=367
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_walk.mdk — a `medaka test` run over a directory: one child
@@ -10,11 +10,13 @@ import tools.doctest.{engineName}
 import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
 import tools.probe_transcript.{seedAssignments, testChildWords}
 import support.util.{
-  envOr, testFileSuffix, filterList, endsWith, contains, joinWith, splitNl,
-  startsWith, anyList, gitAsksOnly
+  envOr, testFileSuffix, filterList, endsWith, joinWith, splitNl, startsWith,
+  anyList, gitAsksOnly
 }
-import string.{replaceAll, split, words}
-import list.{uniqueBy, zipWith}
+import support.cli_targets.{lintPathJoin}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import string.{lastIndexOf, replaceAll, split, words}
+import list.{take, uniqueBy, zipWith}
 import driver.loader.{packageFaultsOf, projectRootOfPath, targetSearchRoots}
 import test_process.{testJobs}
 import support.timer.{perfEnabled}
@@ -31,62 +33,77 @@ import tools.test_selection.{filterMatchedNothingText, substringMatch}
 import tools.test_trees.{perfRow}
 import int as Int
 
--- #2589 item 2: roster-completeness for `*_test.mdk` discovery. The recursive
--- walk (`expandLintTarget`/`collectMdkFiles` in
--- `compiler/support/cli_targets.mdk`, called from `medaka_cli.mdk`'s
--- `runTestManyTargets`) already finds every
--- `_test.mdk` sibling on disk by extension alone — it cannot structurally
--- miss one (§4's "already walks `_test.mdk` siblings like any other .mdk").
--- What it CAN miss is a file that is git-TRACKED but absent from the walked
--- `files` set for some other reason (a stray symlink, a target typo, a path
--- the walk's dot-entry skip swallowed). Ported from
--- `pds/test/inlang_test_oracle_test.mdk`'s pattern — enumerate, require each
--- accounted for, fail named on a gap — WITHOUT that gate's hand-maintained
--- roster: the "expected" side here is `git ls-files` itself, so a new
--- `foo_test.mdk` needs no roster edit to be covered (#2589 item 2's
--- acceptance shape). Not a new gate script: this runs INSIDE `medaka test
--- <dir>` itself, so no new CI enrollment is needed either.
+-- Whether [files] holds every `*_test.mdk` git tracks under the directories of
+-- [targets], the projects in [unentered] apart (`expandTestTarget`).  The walk
+-- finds a file by listing directories, so what it can miss is one its rules
+-- pass over, such as a file in a dot-directory; a test that is passed over
+-- without a word reads as one that passed.  The expected side is git's own
+-- list, so a new test file needs no entry anywhere; a file git tracks and the
+-- working tree no longer holds was not passed over.
 --
--- Both sides MUST be in the same path form, or every entry looks "missing"
--- on a false positive. `git ls-files` alone prints paths relative to the
--- process's CWD (not the repo root) unless told otherwise, while `files`
--- carries whatever form the CALLER's target argument was in — [T-WORKTREE-
--- PATHS] tells every agent to pass ABSOLUTE paths in a worktree, since cwd
--- resets between calls there, and `medaka test <absolute dir>` reported a
--- FALSE roster failure on an all-green run before this fix (every file
--- "git-tracked but not discovered" despite each one having just run).
--- `--full-name` makes `git ls-files` always print repo-root-relative paths
--- regardless of cwd (a pathspec can still be absolute; only the OUTPUT form
--- changes), and `stripRootPrefix` puts `files` into that same root-relative
--- form before comparing.
+-- Git is asked from inside each directory and answers relative to it, and the
+-- walk names a file by the directory as it was given, so the two are compared
+-- in one form wherever the repository's root or the working directory is.
 export
-checkTestMdkRoster : String -> List String -> List String -> <IO> Bool
-checkTestMdkRoster root targets files =
-  let asked = gitAsksOnly ++ ["ls-files", "--full-name", "--"] ++ targets
-  match runCommand "git" asked
-    Err _ => True
-    Ok (0, out, _) =>
-      let tracked =
-        filterList (endsWith testFileSuffix) (filterList (/= "") (splitNl out))
-      let relFiles = map (stripRootPrefix root) files
-      let missing = filterList (t => not (contains t relFiles)) tracked
-      match missing
-        [] => True
-        _ =>
-          ePutStrLn
-            "medaka test: git-tracked but not discovered: \{joinWith ", " missing}"
-          False
-    Ok (_, _, _) => True
+checkTestMdkRoster : List String ->
+  List String ->
+  List String ->
+  <Exec, FileRead, Stderr> Bool
+checkTestMdkRoster targets unentered files =
+  let walked = omFromNames files omEmpty
+  let apart = omFromNames unentered omEmpty
+  let left file = any (dir => omHasKey dir apart) (ancestors file)
+  let missing =
+    filter
+      (file => not (omHasKey file walked || left file) && fileExists file)
+      (flatMap trackedTests targets)
+  match missing
+    [] => True
+    _ =>
+      ePutStrLn
+        "medaka test: git-tracked but not discovered: \{joinWith ", " missing}"
+      False
 
--- Drops a `root ++ "/"` prefix if `p` carries one, otherwise `p` unchanged
--- (already root-relative, e.g. when the caller's target was relative).
-stripRootPrefix : String -> String -> String
-stripRootPrefix root p =
-  let prefix = root ++ "/"
-  if startsWith prefix p then
-    stringSlice (stringLength prefix) (stringLength p) p
-  else
-    p
+-- The test files git tracks under the directory [target], named as the walk
+-- names them; none for a file, or where git does not answer.
+trackedTests : String -> <Exec, FileRead> List String
+trackedTests target =
+  let asked = gitAsksOnly ++ ["-C", target, "ls-files", "-z"]
+  match (listDir target, runCommand "git" asked)
+    (Ok _, Ok (0, out, _)) =>
+      map
+        (lintPathJoin target)
+        (filterList (endsWith testFileSuffix) (split "\0" out))
+    _ => []
+
+-- What a run says of the projects in [unentered] it ran no test of, those a
+-- target of the same run covers left out.
+export
+unenteredNote : List String -> List String -> Option String
+unenteredNote files unentered =
+  let run = omFromNames (flatMap ancestors files) omEmpty
+  match filter (dir => not (omHasKey dir run)) unentered
+    [] => None
+    [dir] =>
+      Some
+        "medaka test: `\{dir}` is a project of its own, and its tests were not run; name it as a target to run them"
+    dirs =>
+      let shown = joinWith ", " (map (dir => "`\{dir}`") (take 3 dirs))
+      let more =
+        if length dirs > 3 then
+          " and \{intToString (length dirs - 3)} more"
+        else
+          ""
+      Some
+        "medaka test: \{shown}\{more} are projects of their own, and their tests were not run; name one as a target to run them"
+
+-- The directories [path] is under, as its own text names them.
+ancestors : String -> List String
+ancestors path = match lastIndexOf "/" path
+  Some at if at > 0 =>
+    let dir = stringSlice 0 at path
+    dir :: ancestors dir
+  _ => []
 
 -- Reconstructs the argv for a per-file CHILD `medaka test` invocation
 -- (containment, below) from the already-resolved engine list/case
@@ -357,9 +374,11 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "doctest") ((mem "engineName" false))))
 (DUse false (UseGroup ("tools" "test_groups") ((mem "closeGroupWalk" false) (mem "groupWalkEnv" false) (mem "openGroupWalk" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "seedAssignments" false) (mem "testChildWords" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "gitAsksOnly" false))))
-(DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "split" false) (mem "words" false))))
-(DUse false (UseGroup ("list") ((mem "uniqueBy" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "gitAsksOnly" false))))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "lintPathJoin" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("string") ((mem "lastIndexOf" false) (mem "replaceAll" false) (mem "split" false) (mem "words" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "uniqueBy" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
@@ -370,10 +389,14 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothingText" false) (mem "substringMatch" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "perfRow" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DTypeSig true "checkTestMdkRoster" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "checkTestMdkRoster" ((PVar "root") (PVar "targets") (PVar "files")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "ls-files")) (ELit (LString "--full-name")) (ELit (LString "--")))) (EVar "targets"))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "tracked") (EApp (EApp (EVar "filterList") (EApp (EVar "endsWith") (EVar "testFileSuffix"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "out"))))) (DoLet false false (PVar "relFiles") (EApp (EApp (EVar "map") (EApp (EVar "stripRootPrefix") (EVar "root"))) (EVar "files"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "t")) (EVar "relFiles"))))) (EVar "tracked"))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: git-tracked but not discovered: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EVar "True"))))))
-(DTypeSig false "stripRootPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "stripRootPrefix" ((PVar "root") (PVar "p")) (EBlock (DoLet false false (PVar "prefix") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")) (EVar "p")))))
+(DTypeSig true "checkTestMdkRoster" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" "FileRead" "Stderr") None (TyCon "Bool"))))))
+(DFunDef false "checkTestMdkRoster" ((PVar "targets") (PVar "unentered") (PVar "files")) (EBlock (DoLet false false (PVar "walked") (EApp (EApp (EVar "omFromNames") (EVar "files")) (EVar "omEmpty"))) (DoLet false false (PVar "apart") (EApp (EApp (EVar "omFromNames") (EVar "unentered")) (EVar "omEmpty"))) (DoLet false true (PVar "left") (ELam ((PVar "file")) (EApp (EApp (EVar "any") (ELam ((PVar "dir")) (EApp (EApp (EVar "omHasKey") (EVar "dir")) (EVar "apart")))) (EApp (EVar "ancestors") (EVar "file"))))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "filter") (ELam ((PVar "file")) (EBinOp "&&" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "file")) (EVar "walked")) (EApp (EVar "left") (EVar "file")))) (EApp (EVar "fileExists") (EVar "file"))))) (EApp (EApp (EVar "flatMap") (EVar "trackedTests")) (EVar "targets")))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: git-tracked but not discovered: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString ""))))) (DoExpr (EVar "False"))))))))
+(DTypeSig false "trackedTests" (TyFun (TyCon "String") (TyEffect ("Exec" "FileRead") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "trackedTests" ((PVar "target")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "target") (ELit (LString "ls-files")) (ELit (LString "-z"))))) (DoExpr (EMatch (ETuple (EApp (EVar "listDir") (EVar "target")) (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild))) () (EApp (EApp (EVar "map") (EApp (EVar "lintPathJoin") (EVar "target"))) (EApp (EApp (EVar "filterList") (EApp (EVar "endsWith") (EVar "testFileSuffix"))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (EVar "out"))))) (arm PWild () (EListLit))))))
+(DTypeSig true "unenteredNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "unenteredNote" ((PVar "files") (PVar "unentered")) (EBlock (DoLet false false (PVar "run") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "ancestors")) (EVar "files"))) (EVar "omEmpty"))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "dir")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "dir")) (EVar "run"))))) (EVar "unentered")) (arm (PList) () (EVar "None")) (arm (PList (PVar "dir")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: `")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "` is a project of its own, and its tests were not run; name it as a target to run them"))))) (arm (PVar "dirs") () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EVar "dirs"))))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EApp (EVar "length") (EVar "dirs")) (ELit (LInt 3))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "-" (EApp (EVar "length") (EVar "dirs")) (ELit (LInt 3)))))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString " are projects of their own, and their tests were not run; name one as a target to run them")))))))))))
+(DTypeSig false "ancestors" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "ancestors" ((PVar "path")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp ">" (EVar "at") (ELit (LInt 0))))) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "path"))) (DoExpr (EBinOp "::" (EVar "dir") (EApp (EVar "ancestors") (EVar "dir")))))) (arm PWild () (EListLit))))
 (DTypeSig false "testChildArgs" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "testChildArgs" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "testChildWords") (ELit LUnit)) (EListLit (EVar "f") (ELit (LString "--engines")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "engineName")) (EFieldAccess (EVar "options") "engines"))) (ELit (LString "--cases")) (EApp (EVar "intToString") (EFieldAccess (EVar "options") "cases")))) (EMatch (EVar "report") (arm (PCon "EveryRow") () (EListLit)) (arm (PCon "OmitPlainPasses") () (EListLit (ELit (LString "--quiet")))))) (EMatch (EFieldAccess (EVar "options") "filter") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--filter")) (EVar "s"))) (arm (PCon "None") () (EListLit)))) (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--seed")) (EApp (EVar "intToString") (EVar "s")))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "testFilesGo" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "WalkOutcome"))))))))
@@ -420,9 +443,11 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "doctest") ((mem "engineName" false))))
 (DUse false (UseGroup ("tools" "test_groups") ((mem "closeGroupWalk" false) (mem "groupWalkEnv" false) (mem "openGroupWalk" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "seedAssignments" false) (mem "testChildWords" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "gitAsksOnly" false))))
-(DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "split" false) (mem "words" false))))
-(DUse false (UseGroup ("list") ((mem "uniqueBy" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "gitAsksOnly" false))))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "lintPathJoin" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("string") ((mem "lastIndexOf" false) (mem "replaceAll" false) (mem "split" false) (mem "words" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "uniqueBy" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
@@ -433,10 +458,14 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothingText" false) (mem "substringMatch" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "perfRow" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DTypeSig true "checkTestMdkRoster" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
-(DFunDef false "checkTestMdkRoster" ((PVar "root") (PVar "targets") (PVar "files")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "ls-files")) (ELit (LString "--full-name")) (ELit (LString "--")))) (EVar "targets"))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "tracked") (EApp (EApp (EVar "filterList") (EApp (EVar "endsWith") (EVar "testFileSuffix"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "out"))))) (DoLet false false (PVar "relFiles") (EApp (EApp (EMethodRef "map") (EApp (EVar "stripRootPrefix") (EVar "root"))) (EVar "files"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "t")) (EVar "relFiles"))))) (EVar "tracked"))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: git-tracked but not discovered: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EVar "True"))))))
-(DTypeSig false "stripRootPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "stripRootPrefix" ((PVar "root") (PVar "p")) (EBlock (DoLet false false (PVar "prefix") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")) (EVar "p")))))
+(DTypeSig true "checkTestMdkRoster" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" "FileRead" "Stderr") None (TyCon "Bool"))))))
+(DFunDef false "checkTestMdkRoster" ((PVar "targets") (PVar "unentered") (PVar "files")) (EBlock (DoLet false false (PVar "walked") (EApp (EApp (EVar "omFromNames") (EVar "files")) (EVar "omEmpty"))) (DoLet false false (PVar "apart") (EApp (EApp (EVar "omFromNames") (EVar "unentered")) (EVar "omEmpty"))) (DoLet false true (PVar "left") (ELam ((PVar "file")) (EApp (EApp (EDictApp "any") (ELam ((PVar "dir")) (EApp (EApp (EVar "omHasKey") (EVar "dir")) (EVar "apart")))) (EApp (EVar "ancestors") (EVar "file"))))) (DoLet false false (PVar "missing") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "file")) (EBinOp "&&" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "file")) (EVar "walked")) (EApp (EVar "left") (EVar "file")))) (EApp (EVar "fileExists") (EVar "file"))))) (EApp (EApp (EDictApp "flatMap") (EVar "trackedTests")) (EVar "targets")))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: git-tracked but not discovered: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString ""))))) (DoExpr (EVar "False"))))))))
+(DTypeSig false "trackedTests" (TyFun (TyCon "String") (TyEffect ("Exec" "FileRead") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "trackedTests" ((PVar "target")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "target") (ELit (LString "ls-files")) (ELit (LString "-z"))))) (DoExpr (EMatch (ETuple (EApp (EVar "listDir") (EVar "target")) (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked"))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild))) () (EApp (EApp (EMethodRef "map") (EApp (EVar "lintPathJoin") (EVar "target"))) (EApp (EApp (EVar "filterList") (EApp (EVar "endsWith") (EVar "testFileSuffix"))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (EVar "out"))))) (arm PWild () (EListLit))))))
+(DTypeSig true "unenteredNote" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "unenteredNote" ((PVar "files") (PVar "unentered")) (EBlock (DoLet false false (PVar "run") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "ancestors")) (EVar "files"))) (EVar "omEmpty"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "dir")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "dir")) (EVar "run"))))) (EVar "unentered")) (arm (PList) () (EVar "None")) (arm (PList (PVar "dir")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: `")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "` is a project of its own, and its tests were not run; name it as a target to run them"))))) (arm (PVar "dirs") () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EVar "dirs"))))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "dirs")) (ELit (LInt 3))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "-" (EApp (EMethodRef "length") (EVar "dirs")) (ELit (LInt 3)))))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString " are projects of their own, and their tests were not run; name one as a target to run them")))))))))))
+(DTypeSig false "ancestors" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "ancestors" ((PVar "path")) (EMatch (EApp (EApp (EVar "lastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp ">" (EVar "at") (ELit (LInt 0))))) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "path"))) (DoExpr (EBinOp "::" (EVar "dir") (EApp (EVar "ancestors") (EVar "dir")))))) (arm PWild () (EListLit))))
 (DTypeSig false "testChildArgs" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "testChildArgs" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "testChildWords") (ELit LUnit)) (EListLit (EVar "f") (ELit (LString "--engines")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "engineName")) (EFieldAccess (EVar "options") "engines"))) (ELit (LString "--cases")) (EApp (EVar "intToString") (EFieldAccess (EVar "options") "cases")))) (EMatch (EVar "report") (arm (PCon "EveryRow") () (EListLit)) (arm (PCon "OmitPlainPasses") () (EListLit (ELit (LString "--quiet")))))) (EMatch (EFieldAccess (EVar "options") "filter") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--filter")) (EVar "s"))) (arm (PCon "None") () (EListLit)))) (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--seed")) (EApp (EVar "intToString") (EVar "s")))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "testFilesGo" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "WalkOutcome"))))))))

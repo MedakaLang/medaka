@@ -3430,23 +3430,27 @@ duplicateErrors preludeDecls prog =
   let ifaceClashes = reservedClashes "prelude interface" preludeIfaces ifaces
   -- `IO` in a row is shorthand for the host's labels, never one label
   let effects = namedLocs effectNames prog
+  let preludeCtors = whenL seed (ctorNames preludeDecls)
   reservedClashes "built-in effect label" ["IO"] effects
-    ++ ownDups "effect" effects omEmpty
+    ++ ownDups "effect" (unreserved ["IO"] effects) omEmpty
     ++ reservedClashes "built-in type" primitiveTypes types
-    ++ ownDups "type" types omEmpty
+    ++ ownDups "type" (unreserved primitiveTypes types) omEmpty
     ++ reservedClashes "built-in constructor" primitiveConstructors ctors
-    ++ reservedClashes
-      "prelude constructor"
-      (whenL seed (ctorNames preludeDecls))
-      ctors
-    ++ ownDups "constructor" ctors omEmpty
+    ++ reservedClashes "prelude constructor" preludeCtors ctors
+    ++ ownDups
+      "constructor"
+      (unreserved (primitiveConstructors ++ preludeCtors) ctors)
+      omEmpty
     ++ (if seed then
       ifaceClashes
     else if copiesPrelude preludeIfaces prog then
       take 1 ifaceClashes
     else
       [])
-    ++ ownDups "interface" ifaces omEmpty
+    ++ ownDups
+      "interface"
+      (unreserved (whenL seed preludeIfaces) ifaces)
+      omEmpty
     ++ ownDups "extern" (externSites prog) omEmpty
     ++ ifaceMethodCollisions prog
 
@@ -3469,6 +3473,16 @@ reservedClashes kind reserved named =
     ((n, l) =>
       if omHasKey n reservedSet then [DuplicateDefinition kind n l] else [])
     named
+
+-- The declarations of [named] that no name in [reserved] clashes with: a
+-- reserved name is refused at each of its declarations, so a second one is not
+-- also a repeat of the first.
+unreserved : List String ->
+  List (String, Option Loc) ->
+  List (String, Option Loc)
+unreserved reserved named =
+  let reservedSet = omFromNames reserved omEmpty
+  filter (declared => not (omHasKey (fst declared) reservedSet)) named
 
 -- Every second declaration of a name the program declares twice.
 ownDups : String -> List (String, Option Loc) -> OrdMap Unit -> List ResError

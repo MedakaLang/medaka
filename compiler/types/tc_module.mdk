@@ -96,7 +96,7 @@ import support.util.{
   allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
   listLen, orElseOpt, reverseL, zipL
 }
-import types.tc_occurrence.{argDispatchIndicesById, dropResolvedNumlits}
+import types.tc_occurrence.{argDispatchIndicesById}
 import types.tc_init.{
   InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
   initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart
@@ -115,6 +115,7 @@ import types.tc_effects.{
   borrowedEffectCells,
   checkEffectEscape,
   checkUndeterminedRetEffVars,
+  closeModuleRows,
   finishEffectContract,
   finishEffectSummaryScopeKeeping,
   flushPendingEscapes,
@@ -124,7 +125,7 @@ import types.tc_effects.{
 }
 import types.tc_grants.{
   clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
-  recordTopGrants
+  recordTopGrants, settleModuleFileBounds
 }
 import types.tc_state.{
   mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
@@ -967,6 +968,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   inferPropBodies tailEnv progOut
   enterPass "inferTestBodies"
   inferTestBodies tailEnv progOut
+  closeModuleRows mctx seed topSchemes
+  settleModuleFileBounds mctx
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
   -- pollute the cross-module accumulators with a phantom single-file attribution).
 
@@ -1978,7 +1981,6 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
     callOblsDelta
     addedObls
     scopedSchemes
-  dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see
   -- `markRecursiveOccurrences`); Flat marks nothing here.
   let groupCallsMark = goalsMark env.teDyn.dcModule.mcGraph ()

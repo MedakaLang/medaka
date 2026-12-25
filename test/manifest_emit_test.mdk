@@ -8,7 +8,7 @@ import test_process.{withScratchDir}
    fixtures, neither of which the interpreter binds. -}
 
 import test_process.{medakaBin, underRoot}
-import compiler_cli_test_support.{boundedInTree}
+import compiler_cli_test_support.{boundedInTree, writeTree}
 import regex.{Regex, compileOrPanic, isMatch}
 import string as S
 import string.{join, split, trim, lines}
@@ -467,3 +467,143 @@ test "manifest_emit: a policy narrower than the manifest refuses the program" = 
         ],
     ),
   ]
+
+-- ── the name in front of a label ────────────────────────────────────────────
+
+storeModule : String -> String
+storeModule use =
+  "export effect Store Prefix\nexport\n\{use} : (s : String) -> <Store s> Unit\n\{use} _ = ()\n"
+
+-- [check] on the path of [entry], [files] written beside it, and on `run --policy`
+-- of it under some grants (`runGranting`).
+withEntry : List (String, String) ->
+  String ->
+  (String -> (String -> List String -> <Exec, IO> Expectation) -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+withEntry files entry check = withScratchDir (dir => match writeTree dir files
+  Err e => fail e
+  Ok () =>
+    check
+      "\{dir}/\{entry}"
+      (runGranting "\{dir}/policy.toml" "\{dir}/\{entry}"))
+
+-- `run --policy` of [path] under [grants], written to [policy]: a clean run when
+-- [needles] is empty, else a refusal that prints each of them.
+runGranting : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+runGranting policy path grants needles =
+  match writeFile policy "[agent.capabilities]\n\{grants}"
+    Err e => fail e
+    Ok () => match boundedInTree 90 (medakaBin ()) [
+      "run",
+      "--policy",
+      policy,
+      path,
+    ]
+      Err e => fail e
+      Ok (code, out, err) if isEmpty needles => expectAll [
+        expectEqual 0 code,
+        expectEqual ("", "") (out, err),
+      ]
+      Ok (code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectEqual "" out,
+        expectTextContainsAll needles err,
+      ]
+
+-- `fs` is also a module of the stdlib.
+fsProgram : List (String, String)
+fsProgram = [
+  ("fs.mdk", storeModule "own"),
+  ("other.mdk", storeModule "others"),
+  (
+    "main.mdk",
+    "import fs.{own}\nimport other.{others}\nmain =\n  own \"q\"\n  others \"r\"\n",
+  ),
+]
+
+test "manifest_emit: a module named like the stdlib's is keyed by its name" = withEntry
+  fsProgram
+  "main.mdk"
+  (entry run =>
+    let grants = "\"fs.Store\" = \"q\"\n\"other.Store\" = \"r\"\n"
+    expectAll [
+      expectEqual
+        (Ok (0, "[package.capabilities]\n\{grants}"))
+        (spawnBoth ["manifest", entry]),
+      run grants [],
+      run "\"fs.Store\" = true\n" [
+        "performs <Store \"r\"> via `main → others`",
+        "`\"other.Store\" = \"r\"`"
+      ],
+    ])
+
+-- No import spells a file whose name holds a dot, so its spelling stays the one of
+-- `prog/x.mdk` and it is keyed by its path in the project.
+test "manifest_emit: a file no import can name is keyed by its path in the project" =
+  withEntry
+    [
+      ("prog/x.mdk", storeModule "inner"),
+      (
+        "prog.x.mdk",
+        "import prog.x.{inner}\neffect Store Prefix\nown : (s : String) -> <Store s> Unit\nown _ = ()\nmain =\n  inner \"in\"\n  own \"out\"\n",
+      ),
+    ]
+    "prog.x.mdk"
+    (entry run =>
+      let grants =
+        "\"./prog.x.mdk.Store\" = \"out\"\n\"prog.x.Store\" = \"in\"\n"
+      expectAll [
+        expectEqual
+          (Ok (0, "[package.capabilities]\n\{grants}"))
+          (spawnBoth ["manifest", entry]),
+        run grants [],
+        run "\"prog.x.Store\" = [\"in\", \"out\"]\n" [
+          "performs <Store \"out\">", "`\"./prog.x.mdk.Store\" = \"out\"`"
+        ],
+      ])
+
+-- The project's `x` and the dependency's `x` declare one label each.
+test "manifest_emit: a dependency's label is keyed by the dependency's name" =
+  withEntry
+    [
+      ("lib/medaka.toml", "[package]\nname = \"dep\"\n"),
+      ("lib/x.mdk", storeModule "theirs"),
+      (
+        "app/medaka.toml",
+        "[package]\nname = \"app\"\n[dependencies]\ndep = \"../lib\"\n",
+      ),
+      ("app/x.mdk", storeModule "ours"),
+      (
+        "app/main.mdk",
+        "import dep.x.{theirs}\nimport x.{ours}\nmain =\n  theirs \"t\"\n  ours \"o\"\n",
+      ),
+    ]
+    "app/main.mdk"
+    (_ run => expectAll [
+      run "\"dep.x.Store\" = \"t\"\n\"x.Store\" = \"o\"\n" [],
+      run "\"x.Store\" = true\n" ["performs <Store \"t\"> via `main → theirs`"],
+    ])
+
+test "manifest_emit: a module's key for a built-in label is refused, not ignored" =
+  withEntry
+    [("main.mdk", "main = println (fileExists \"no-such-file\")\n")]
+    "main.mdk"
+    (_ run => run
+      "\"nomod.FileRead\" = \"in/*\"\nFileRead = \"no-such-file\"\nStdout = true\n"
+      [
+        "has the key `\"nomod.FileRead\"`, and no module of this program declares that label; `FileRead` is the language's own",
+      ])
+
+-- A project's module may take a stdlib module's name in front of a label
+-- (`driver.loader.projectName`), so no stdlib module may declare one.
+test "manifest_emit: the stdlib declares no effect label" =
+  match (boundedInTree 90 "grep" [
+    "-rnE", "^(export )?effect ", "--include=*.mdk", "stdlib"
+  ])
+    Ok (1, out, _) => expectEqual "" out
+    Ok (_, out, err) => fail "\{out}\{err}"
+    Err e => fail e

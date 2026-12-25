@@ -1,0 +1,10 @@
+hook = Ref None
+
+fire _ = match !hook
+  Some g => g ()
+  None => Err "unset"
+
+main =
+  println (debug (readFile "aa"))
+  hook := Some (_ => readFile "bb")
+  println (debug (fire ()))

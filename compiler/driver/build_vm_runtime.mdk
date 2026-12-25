@@ -23,7 +23,6 @@ inputText directory (name :: rest) = do
 
 -- The hex SHA-256 of `prefix` followed by each named file of `directory`,
 -- framed by name and length.
-export
 inputDigest : String -> String -> List String -> <IO> Result String String
 inputDigest prefix directory names = do
   sources <- inputText directory names
@@ -38,6 +37,14 @@ fileDigest path = do
     Some bytes => Ok (Hex.encode (Sha256Fast.digest bytes))
     None => Err "\{path}: a read byte is outside 0..255"
 
+-- `inputDigest` of the files [names] of the runtime's directory [runtime] and of
+-- every header there, any of which one of them may include.
+export
+runtimeDigest : String -> String -> List String -> <IO> Result String String
+runtimeDigest prefix runtime names = do
+  files <- mapErr hostText (listDir runtime)
+  inputDigest prefix runtime (names ++ sort (filter (endsWith ".h") files))
+
 cacheKey : String -> String -> List String -> <IO> Result String String
 cacheKey cc runtime flags = do
   let directory = joinPath runtime "vm"
@@ -46,9 +53,7 @@ cacheKey cc runtime flags = do
     directory
     (sort (filter (name => endsWith ".c" name || endsWith ".h" name) files))
   version <- ccVersionText cc
-  inputDigest (debug (cc, version, flags) ++ sources) runtime [
-    "medaka_abi.h", "medaka_runtime.h"
-  ]
+  runtimeDigest (debug (cc, version, flags) ++ sources) runtime []
 
 objectName : String -> String
 objectName source = "vm_" ++ chopExt source ++ ".o"
@@ -159,20 +164,15 @@ linkVmRuntime cc runtime flags cache temporary = do
 unitKey : String -> String -> String -> List String -> <IO> Result String String
 unitKey cc runtime unit flags = do
   version <- ccVersionText cc
-  inputDigest (debug (cc, version, flags, unit)) runtime [
-    "medaka_\{unit}.c",
-    "medaka_\{unit}.h",
-    "medaka_abi.h",
-    "medaka_runtime.h",
-  ]
+  runtimeDigest (debug (cc, version, flags, unit)) runtime ["medaka_\{unit}.c"]
 
 -- One runtime unit (process or stdio) as a single-member archive: only a
 -- strong reference to the unit's API extracts the member, and the runtime's
 -- weak startup hook then initializes it before Medaka code, so a program that
 -- uses neither keeps neither the worker nor its queue.  The member stays native
 -- so the system archiver needs no LLVM bitcode plugin.  The archive is cached
--- beside the VM's, keyed on the compiler, its flags and the unit's source and
--- headers; a `cache` of "" compiles into `temporary` only, and an archiver
+-- beside the VM's, keyed on the compiler, its flags, the unit's source and the
+-- runtime's headers; a `cache` of "" compiles into `temporary` only, and an archiver
 -- failure falls back to the bare object.
 export
 runtimeUnitArchive : String ->

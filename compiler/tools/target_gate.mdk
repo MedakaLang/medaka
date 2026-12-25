@@ -14,7 +14,7 @@ import driver.main_autoprint.{entryDeclaresMain, shouldAutoPrintMain}
 import frontend.desugar_cache.{desugaredPrelude}
 import support.path.{dirOf}
 import support.util.{lookupAssoc}
-import tools.check_policy.{TargetInputs(..)}
+import tools.check_policy.{TargetInputs(..), effectModules, namedOutputs}
 import tools.target_check.{foldTargetDiags, targetDiagFile, targetRefusal}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveOutputs(..)}
@@ -49,6 +49,7 @@ entryTargetRefusal rsrc csrc target paths drive =
 targetInputs : String -> String -> CheckDrive -> TargetInputs
 targetInputs rsrc csrc drive =
   let core = desugaredPrelude csrc
+  let named = effectModules drive.cdMods
   let printed =
     if shouldAutoPrintMain drive.cdOutputs.doEntryOutcome core drive.cdMods then
       lookupAssoc "println" drive.cdCoreSchemes
@@ -63,7 +64,8 @@ targetInputs rsrc csrc drive =
     tiCore = core,
     tiModules = drive.cdMods,
     tiRuntime = desugaredPrelude rsrc,
-    tiOutputs = drive.cdOutputs,
+    tiOutputs = namedOutputs named drive.cdMods drive.cdOutputs,
+    tiEffectModules = named,
     tiStdlibOwned = drive.cdStdlibOwned,
     tiModuleSchemes = drive.cdModuleSchemes,
   }

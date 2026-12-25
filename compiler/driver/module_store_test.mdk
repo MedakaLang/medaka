@@ -9,7 +9,7 @@ import string as S
 import int as Int
 import test.{
   Expectation, expectEqual, expectNotEqual, expectErrContains, expectTrue,
-  expectAll, expectAtLeast, pass, fail, labelFail
+  expectAll, expectAtLeast, expectTextContainsAll, pass, fail, labelFail
 }
 import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
 import types.module_interface.{FileKey(..)}
@@ -399,3 +399,73 @@ test "a module refused beside another owner of its C symbol is accepted without 
     match run
       Err e => fail e
       Ok code => expectNotEqual 0 code)
+
+-- ── a row the graph solves ─────────────────────────────────────────────────
+
+-- `cell` holds a `Ref` whose callback's row nothing in it bounds, so the modules
+-- that import it solve that row together: one checked against another's solution is
+-- no part of a store.
+rowCellSrc : String
+rowCellSrc =
+  """
+  mk : Unit -> Ref (Unit -> <e> Unit)
+  mk _ = Ref (_ => ())
+
+  export
+  hook = mk ()
+  """
+
+rowRunsSrc : String
+rowRunsSrc =
+  """
+  import cell.{hook}
+
+  export
+  runs : Unit -> Unit
+  runs _ = (!hook) ()
+  """
+
+rowStoresSrc : String
+rowStoresSrc =
+  """
+  import cell.{hook}
+
+  export
+  stores : Unit -> Unit
+  stores _ = hook := (_ => putStrLn "x")
+  """
+
+-- A store filled by a program for each importer refuses the program with both.
+rowOverStore : String -> <Exec, IO> Expectation
+rowOverStore cutoff = withScratchDir (dir =>
+  let store = "\{dir}/store"
+  let root = "\{dir}/a"
+  let run = do
+    _ <- makeDir root
+    _ <- writeFile "\{root}/cell.mdk" rowCellSrc
+    _ <- writeFile "\{root}/runs.mdk" rowRunsSrc
+    _ <- writeFile "\{root}/stores.mdk" rowStoresSrc
+    _ <- writeFile "\{root}/main.mdk" "import runs.{runs}\nmain = runs ()\n"
+    _ <- emitUnder cutoff store root
+    _ <- writeFile
+      "\{root}/main.mdk"
+      "import stores.{stores}\nmain = stores ()\n"
+    _ <- emitUnder cutoff store root
+    _ <- writeFile
+      "\{root}/main.mdk"
+      "import runs.{runs}\nimport stores.{stores}\nmain =\n  stores ()\n  runs ()\n"
+    runEmit cutoff store root
+  match run
+    Err e => fail e
+    Ok (code, _, err) => expectAll [
+      expectEqual 3 code,
+      expectTextContainsAll
+        ["stores.mdk:5:34: performs <Stdout> where only <> is allowed"]
+        err,
+    ])
+
+test "modules that solve one row of an import are not served apart" =
+  rowOverStore ""
+
+test "modules that solve one row of an import are not served apart under the cutoff" =
+  rowOverStore "1"

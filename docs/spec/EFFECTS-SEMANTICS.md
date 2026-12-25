@@ -243,6 +243,15 @@ the `Product` domain; `Prefix` is its sound, coarse one-axis approximation. Only
 trailing-`*` wildcards are admitted — general globs/regex break decidability of
 `⊑` and are rejected.
 
+So a `*` that is not the last character of an element is no wildcard, and source
+does not write one: in a row, a qualifier or an authority argument, on a `Prefix`
+label or a `Prefix` axis, `check` refuses it at the element (`T-EFFECT-PARAM`,
+`test/effect_builtin_param_fixtures/interior_star_reject.mdk`). There is no escape
+for a literal `*`. A value can still hold one, since a file name can: the element
+derived from `readFile "a*b"` is exact, a manifest prints it, and a manifest is
+accepted back as a policy, so a policy may name it, with the same exact meaning. A
+`Set` member is a name, where `*` is an ordinary character.
+
 **A file path is confined by its canonical form, at the call.** The order above
 is on strings, and a string is not a file: `"cfg/" ++ "../secret.txt"` lies
 within `"cfg/*"`, and the operating system resolves the `..`. So each
@@ -1381,6 +1390,18 @@ and is what keeps `gen` + open-row unification sound together. Variance-sensitiv
 subsumption is not equivalent to the value restriction and does not replace it.
 Binding generalization includes the free variables of its forcing row and value
 type together; restricted variables in either are lowered to the enclosing level.
+
+A row variable a module-level binding keeps this way, as `r = Ref None` keeps the
+row of the callback it will hold, belongs to no binding group: no caller chooses
+it, and no one use fixes it. It takes the least solution over every use in the
+module, instance, default, property and test bodies included, and each use is then
+judged against that one row. So a store of a `<Stdout>` callback is accepted, and a
+function declared pure that runs what `r` holds is refused, whichever is written
+first (`test/effect_builtin_param_fixtures/module_ref_callback_reject.mdk`). An
+exported variable that a module's uses constrain is solved there, and an importer is
+judged against the solution; one that no use constrains is solved by the first module
+checked that does (`test/effect_param_fixtures/module_ref_modules/`). The file bounds
+of §2.3 that name such a row are read after it is solved.
 
 **Interface methods use the same universal-declaration rule (§5.1).** Substitute
 the instance head first, then check the supplied or default body with every

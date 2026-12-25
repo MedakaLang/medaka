@@ -116,6 +116,14 @@ effTable =
 named : String -> Atom -> Bool
 named label atom = atomLabel atom == label
 
+-- `viaChain` over a graph that names no primitive.
+chainOver : CallGraph ->
+  EffectTable ->
+  String ->
+  List (Atom -> Bool) ->
+  List String
+chainOver = viaChain omEmpty
+
 test "the via-chain takes a later callee that fits better" =
   let table =
     omFromPairs
@@ -123,7 +131,7 @@ test "the via-chain takes a later callee that fits better" =
       omEmpty
   expectEqual
     ["a", "c"]
-    (viaChain callGraph table "a" [named "FFI", named "Net"])
+    (chainOver callGraph table "a" [named "FFI", named "Net"])
 
 test "the via-chain takes the callee that performs the most of what is refused" =
   let calls =
@@ -135,17 +143,68 @@ test "the via-chain takes the callee that performs the most of what is refused" 
   expectAll [
     expectEqual
       ["a", "send"]
-      (viaChain calls performs "a" [named "FFI", named "Net"]),
-    expectEqual ["a", "cacheSet"] (viaChain calls performs "a" [named "FFI"]),
+      (chainOver calls performs "a" [named "FFI", named "Net"]),
+    expectEqual ["a", "cacheSet"] (chainOver calls performs "a" [named "FFI"]),
   ]
 
-test "the via-chain follows the smallest effectful callee and stops on a cycle" = expectAll
+test "the via-chain names each function of a cycle once when none performs by name" = expectAll
   [
-    expectEqual ["a", "c", "a"] (viaChain callGraph effTable "a" [named "Net"]),
-    expectEqual ["b"] (viaChain callGraph effTable "b" [named "Net"]),
-    expectEqual ["d", "d"] (viaChain callGraph effTable "d" [named "Net"]),
-    expectEqual ["a"] (viaChain callGraph effTable "a" [named "Stdout"]),
+    expectEqual ["a", "c"] (chainOver callGraph effTable "a" [named "Net"]),
+    expectEqual ["b"] (chainOver callGraph effTable "b" [named "Net"]),
+    expectEqual ["d"] (chainOver callGraph effTable "d" [named "Net"]),
+    expectEqual ["a"] (chainOver callGraph effTable "a" [named "Stdout"]),
   ]
+
+-- Every name performs `Net`, and `send` is the primitive that does.
+allNet : List String -> EffectTable
+allNet names = omFromPairs (map (name => (name, netAtoms)) names) omEmpty
+
+chainTo : List (String, List String) -> String -> List String
+chainTo calls start = viaChain (omFromNames ["send"] omEmpty) (omFromPairs
+  calls
+  omEmpty) (allNet ("send" :: map fst calls)) start [
+  named "Net",
+]
+
+test "the via-chain leaves a cycle for the function that performs" = expectAll [
+  expectEqual
+    ["main", "self", "stop"]
+    (chainTo
+      [("main", ["self"]), ("self", ["self", "stop"]), ("stop", ["send"])]
+      "main"),
+  expectEqual
+    ["main", "even", "odd", "stop"]
+    (chainTo
+      [
+        ("main", ["even"]),
+        ("even", ["odd"]),
+        ("odd", ["even", "stop"]),
+        ("stop", ["send"]),
+      ]
+      "main"),
+]
+
+test "the via-chain ends at a function of the cycle that performs the label itself" = expectAll
+  [
+    expectEqual
+      ["main", "self"]
+      (chainTo [("main", ["self"]), ("self", ["self", "send"])] "main"),
+    -- `b` only calls back into `a`, so `a` is where the label is performed.
+    expectEqual
+      ["main", "a"]
+      (chainTo [("main", ["a"]), ("a", ["b", "send"]), ("b", ["a"])] "main"),
+    expectEqual
+      ["main", "a", "b"]
+      (chainTo [("main", ["a"]), ("a", ["b"]), ("b", ["a", "send"])] "main"),
+  ]
+
+test "the via-chain turns back from a branch that leads only into the route" =
+  -- From `a` the first callee `b` leads back to `a` alone; `z` performs.
+  expectEqual
+    ["main", "a", "z"]
+    (chainTo
+      [("main", ["a"]), ("a", ["b", "z"]), ("b", ["a"]), ("z", ["send"])]
+      "main")
 
 -- The typechecker's `IO` join over a profile granting everything is the twelve
 -- host labels, the same set `target_profile` gates on.

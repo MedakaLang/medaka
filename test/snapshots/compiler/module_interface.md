@@ -1,5 +1,5 @@
 # META
-source_lines=889
+source_lines=890
 stages=DESUGAR,MARK
 # SOURCE
 -- One module's checked diagnostics-arm contribution as a value, the key it is
@@ -35,7 +35,8 @@ stages=DESUGAR,MARK
 -- needs no such start: `tc_unify.mdk:instantiate` replaces each by a fresh
 -- variable.  A module whose own roots keep a variable no quantifier binds (a weak
 -- top-level variable the drain does not default) is never recorded
--- (`serve_policy.mdk:ownRootsOpen`).  The
+-- (`serve_policy.mdk:ownRootsOpen`), and neither is one that exports a type with an
+-- effect row no quantifier binds (`serve_policy.mdk:holdsOpenRow`).  The
 -- evidence cells a served module minted are not carried, so the
 -- served drive's evidence table lacks their entries; no diagnostics-arm reader reads
 -- that table.

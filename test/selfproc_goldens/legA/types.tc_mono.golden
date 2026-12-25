@@ -10,6 +10,7 @@ applyParams : Mono -> List Mono -> Mono
 argKeyWith : (Int -> String) -> (Authority -> String) -> (Authority -> String) -> Mono -> String
 argMentions : List String -> Ty -> Bool
 arrowArity : Mono -> Int
+atomAtTop : Atom -> Atom
 atomsSame : List Atom -> List Atom -> Bool
 authCellsIn : Mono -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
 authIdsIn : Mono -> Map Int Unit -> Map Int Unit
@@ -98,6 +99,7 @@ isUnboundTvar : Mono -> Bool
 isUnshaped : Mono -> Bool
 joinCellOf : GraphCtx -> List (Ref Effvar) -> Ref Effvar
 keepIdsIn : List Int -> Mono -> List Int
+litLocList : LitLocs -> List Loc
 litType : Lit -> Mono
 liveTailId : Ref Effvar -> Int
 locEq : Loc -> Loc -> Bool
@@ -224,6 +226,7 @@ tyVarNames : Ty -> List String
 tyVarNamesOnto : Ty -> List String -> List String
 tyvarId : Ref Tyvar -> Int
 unquantifiedAuthIds : Scheme -> Map Int Unit
+unquantifiedRowIds : Scheme -> Map Int Unit
 unrigidSig : List (Ref Tyvar) -> Mono -> Mono
 walkMonoSame : Mono -> Mono -> Bool
 walkMonosSame : List Mono -> List Mono -> Bool

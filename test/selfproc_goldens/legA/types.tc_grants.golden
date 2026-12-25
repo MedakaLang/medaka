@@ -1,6 +1,8 @@
 appSpineArgCount : Expr -> Int
+arrowOpen : Mono -> Bool
 callBoundRow : Bool -> EffRow -> EffRow
 calleeTakesGrants : GrantCallee -> Bool
+candidateOpen : FileBoundCandidate -> Bool
 catalogCallee : GraphCtx -> String -> GrantCallee
 changesFileRow : EffRow -> EffRow -> Bool
 changesPackedFileBound : Bool -> Mono -> Mono -> Bool
@@ -26,6 +28,7 @@ grantOrder : Scheme -> List Int
 grantsEnabled : GraphCtx -> Unit -> Bool
 hasFileBoundValue : Mono -> Bool
 holdFileBound : ModuleCtx -> FileBoundCandidate -> Unit
+holdForModule : ModuleCtx -> FileBoundCandidate -> Unit
 isFallthrough : Expr -> Bool
 isLambda : Expr -> Bool
 isOneAuthority : Atom -> Bool
@@ -36,10 +39,12 @@ methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 moduleValueBounds : String -> Map String a -> Map String a
 oneAuthorityEach : EffRow -> EffRow -> Bool
+packedFlow : (Option Loc, Mono, Mono) -> FileBoundCandidate
 performedRow : Int -> Mono -> Option EffRow
 performsWithin : Option EffRow -> Mono -> Bool
 recordCallBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordCallFileBound : ModuleCtx -> Bool -> Expr -> EffRow -> Unit
+recordCandidate : ModuleCtx -> FileBoundCandidate -> Unit
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordCompositionBoundAt : ModuleCtx -> ScopeId -> Expr -> List Mono -> Mono -> Unit
 recordCompositionFileBound : ModuleCtx -> Expr -> List Mono -> Mono -> Unit
@@ -66,11 +71,13 @@ registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 rowMayAbsorb : EffRow -> Bool
 rowMayBoundCall : EffRow -> Bool
 rowNamesAuthority : EffRow -> Bool
+rowOpen : EffRow -> Bool
 rowsMayAbsorb : Mono -> Bool
 sameConstantBound : Mono -> Mono -> Bool
 sameRows : Mono -> Mono -> Bool
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
+settleModuleFileBounds : ModuleCtx -> Unit
 unplacedFileBound : ModuleCtx -> String -> Unit
 unplacedSites : Map String Unit -> Map String a -> List (String, a)
 unsettledFileRow : EffRow -> EffRow -> Bool

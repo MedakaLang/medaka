@@ -321,6 +321,7 @@ import backend.trmc_analysis.{
   freeVarsClauses,
   isCtorTail,
   isSelfSatApp,
+  selfFree,
   consTailArgs,
   ctorTailName,
   ctorTailIsCons,
@@ -331,6 +332,7 @@ import backend.trmc_analysis.{
   dispMembersOf,
   dispEntriesOf,
   dispGroupOf,
+  dispIsBaseLeaf,
   dispSpineParts,
   dispCallee,
   dispSaturates,
@@ -7539,7 +7541,7 @@ emitWDispLeaf prog env root loopLbl _rootArity members entries (e@(CBinPrim "::"
       -- a cons that does not bottom in a saturated group call (the spine terminator
       -- can be a cons onto a non-spine value): group validation guaranteed it is
       -- member-free, so it is a BASE value — close the dest + return the head global.
-      emitWDispBase prog env root e
+      emitWDispBase prog env root members e
 emitWDispLeaf prog env root loopLbl rootArity members entries other =
   match flattenApp other []
     (CVar f0 _, _) if isFallthroughSentinel f0 => ftSentinelInstrs f0
@@ -7551,7 +7553,7 @@ emitWDispLeaf prog env root loopLbl rootArity members entries other =
           emitWDispEdge prog env loopLbl routes args
         else
           emitWDispTailOrBase prog env root members entries f routes args other
-      None => emitWDispBase prog env root other
+      None => emitWDispBase prog env root members other
 
 -- a group-internal edge: the callee's dictionary words, then its arguments, then a
 -- tail call of the function [target] names (`wDispEdgeTarget`).
@@ -7597,7 +7599,7 @@ emitWDispTailOrBase prog env root members entries f routes args e =
         else
           emitAppTail prog env 0 e
       else
-        emitWDispBase prog env root e
+        emitWDispBase prog env root members e
 
 -- the ordinary tail descent (TMC-inactive, or the wrapper arms while TMC is active).
 emitRefTailWrap : Prog -> Env -> Int -> CExpr -> List String
@@ -7689,8 +7691,10 @@ emitWasmTrmcLeaf prog env self arity pslots ctorSet loopLbl exitLbl e =
       (consTailArgs e)
   else if isSelfSatApp self arity e then
     emitWasmTrmcTailCall prog env pslots loopLbl e
-  else
+  else if selfFree self e then
     emitWasmTrmcBase prog env exitLbl e
+  else
+    [missSP prog "a self-call is left inside the loop that replaces it"]
 
 -- cons/ctor leaf: build THIS leaf's ctor cell with its NON-recursive (leading) fields
 -- + a placeholder in the recursive slot, link it into the parent's recursive slot (or
@@ -7838,7 +7842,8 @@ wTrmcRecordDctor ctorSet ctorName = [
 ]
 
 wTrmcCtorIndex : List (String, Int) -> String -> Int -> Int
-wTrmcCtorIndex [] _ _ = 0
+wTrmcCtorIndex [] ctorName _ =
+  panic "`\{ctorName}` ends a list-building loop that does not know it"
 wTrmcCtorIndex ((n, _) :: rest) ctorName k =
   if n == ctorName then k else wTrmcCtorIndex rest ctorName (k + 1)
 
@@ -8490,8 +8495,20 @@ emitWDispCell prog env root head =
 -- the root's BASE leaf (case 1): close the dest with the real value of the base (the
 -- spine's terminator, e.g. `[]` = Nil), then return $g_tmc_head.  If no cell was ever
 -- built ($g_tmc_first still 1) the whole result IS the base value.
-emitWDispBase : Prog -> Env -> String -> CExpr -> List String
-emitWDispBase prog env root e =
+emitWDispBase : Prog -> Env -> String -> List String -> CExpr -> List String
+emitWDispBase prog env root members e =
+  if dispIsBaseLeaf
+    (canonFn prog)
+    (progFnMemberW prog)
+    (fnParamCountW prog)
+    members
+    e then
+    closeWDispDest prog env root e
+  else
+    [missSP prog "a group call is left inside the loop that replaces it"]
+
+closeWDispDest : Prog -> Env -> String -> CExpr -> List String
+closeWDispDest prog env root e =
   let valInstrs = emitRefExpr prog env 0 e
   let cellStruct = "C_Cons"
   let storeBranch =
