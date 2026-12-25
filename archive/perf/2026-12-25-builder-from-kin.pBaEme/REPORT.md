@@ -49,21 +49,36 @@ worktree's own earlier state, edits included, and is handed on only where taking
 leaves the taker in the state the giver is already in:
 
 - the two HEADs are the same commit, or one is an ancestor of the other, and
-- the older of the two is not on the first-parent line of `origin/main`, so both trees
-  are on one unmerged branch; or the builder is stamped `main` (its sources were a main
-  commit's when it was built, or the box's cache gave it), and
+- the older of the two is in the history of no `main` the repository knows, so both
+  trees are on one branch that has not merged; or the builder is stamped `main` (its
+  sources were a main commit's when it was built, or the box's cache gave it), and
 - the builder is of the build script's generation and has the taker's code generator,
   so the build that takes it is one stage with no comparison to make.
 
-Two trees that share only a commit of main may be unrelated work, and a builder one of
-them built from its own edits is not handed to the other. The cases are in
-`test/diff_compiler_preflight_base.sh` (19 of them; removing the main-line test fails
-three).
+A commit of main, or of a branch that has merged, is in the history of every tree made
+after it, so two trees related through one may be unrelated work, and a builder one of
+them built from its own edits is not handed to the other. What the rule lets through is
+what it is for: the trees of one unmerged branch, several of them perhaps made from the
+same commit, each of which may have built its builder from edits it has not committed.
+The tree that gives such a builder is itself compiled by it.
 
-The other tree may be building while its files are copied. Its script removes a
-builder's stamps before it replaces the builder and writes them after, and does the same
-with the kept package's key, so the copy stands only when the stamps read the same
-before and after. The pair is held by the emitter to the digest in its record.
+The other tree may be building, or may have moved, while its files are copied, so the
+take judges what it copied (`builder_from_kin`): the stamps must name the taker's code
+generator and generation and read the same before and after the copy, the other tree's
+HEAD is asked again, and a `main` stamp holds the digest of the builder it speaks of
+and counts only for that binary. The pair is held by the emitter to the digest in its
+record. A builder taken in a build and refusing the tree in that same build sends it to
+two stages, which is where it would have gone.
+
+An adversarial review of the first version found that a worktree left at a commit of a
+merged branch counted as "on one unmerged branch" (this repository merges with merge
+commits, so its commits are off the first-parent line and in main's history), that the
+stamps read around the copy were compared with each other and not with what the taker
+needs, that the `main` stamp was read after the copy and would outlive a builder
+replaced by an earlier script, and that `main` was decided at the end of a build whose
+sources a checkout could have replaced during the link. Each is closed and has a case
+in `test/diff_compiler_preflight_base.sh` (23 for the rule, 22 for the take; breaking
+the three tightened checks fails twelve).
 
 ## Method and controls
 
@@ -79,6 +94,12 @@ before and after. The pair is held by the emitter to the digest in its record.
 
 `F` took its builder from `B`, which had taken it from `P`.
 
+After the review's changes the two builds were run once more on a second such branch
+commit: the parent 107.1 s in two stages, a new worktree's build after one edit 19.5 s
+with the parent's builder (`evidence/kin2-*.log.txt`). A new worktree of this change's
+own branch, whose sources are main's, took the box's builder and its stamp reads `main`
+and that builder's digest.
+
 ## Not done
 
 - A tree whose code generator is main's and has no stored builder (the first tree to
@@ -92,7 +113,7 @@ before and after. The pair is held by the emitter to the digest in its record.
 
 ## Evidence
 
-- `evidence/kin-*.log.txt`: the stamped logs of the seven builds.
+- `evidence/kin-*.log.txt`, `evidence/kin2-*.log.txt`: the stamped logs of the builds.
 - `evidence/build-lines.txt`: the lines those builds left in the build notes.
 - `evidence/cache-keys.txt`: the two-stage and one-stage counts.
 - `evidence/kin.sh.txt`: the script.

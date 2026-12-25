@@ -254,9 +254,10 @@ record of its last emission (`builder_from_kin`; the rule is `builder_kin` in
 `test/lib/builder_share.sh`). The box's builder is of `main`'s sources because any tree
 may take it. A worktree's builder is of its own earlier state, edits included, so it is
 handed on only where taking it leaves the taker where the giver already is: the two
-HEADs are one commit or one is an ancestor of the other, and the older of them is not on
-main's first-parent line (both trees are on one unmerged branch), or the builder is
-stamped `main` in `.medaka/builder/sources`. It must also have the taker's code
+HEADs are one commit or one is an ancestor of the other, and the older of them is in no
+main's history (both trees are on one branch that has not merged; a leftover worktree of
+a merged branch is in every later tree's history and does not count), or the builder is
+stamped `main` in `.medaka/builder/sources`, a stamp that holds the builder's digest. It must also have the taker's code
 generator, so that the build is one stage with nothing to compare. A new worktree of a
 branch with its own code generator built in 84 s after one edit and builds in 14 to 20
 (`archive/perf/2026-12-25-builder-from-kin.pBaEme/REPORT.md`). This is the script's
