@@ -35,7 +35,7 @@ import support.ordmap.{OrdMap, omHasKey, omLookup}
 import json.{Json(..)}
 import regex.{Regex, compileOrPanic, isMatch, find}
 import int.{toStringRadix}
-import string.{indexOf, padLeft, repeat, toUpper, trimAscii}
+import string.{padLeft, repeat, toUpper, trimAscii}
 import list.{dropWhileEnd, partition, takeWhile, uniqueBy}
 
 -- ── Data ──────────────────────────────────────────────────────────────────
@@ -178,30 +178,15 @@ doctestFailSuffix result
     " (\{intToString (runFailed result)} failed, \{intToString (runErrors result)} errors)"
   | otherwise = ""
 
--- An error of several lines that an earlier example already printed, as a file
--- whose doctests do not build gives each of them, is printed once and then
--- named by that example's line, as the test phase does.
 export
 printDoctestDetails : String -> List (Example, ExResult) -> <IO> Unit
-printDoctestDetails target results = go None results
-  where
-    go _ [] = ()
-    go told ((ex, res) :: rest) =
-      printDoctestOne target told ex res
-      go (nextTold told ex res) rest
+printDoctestDetails _ [] = ()
+printDoctestDetails target ((ex, res) :: rest) =
+  printDoctestOne target ex res
+  printDoctestDetails target rest
 
--- The first error of several lines and the line of its example.
-nextTold : Option (String, Int) -> Example -> ExResult -> Option (String, Int)
-nextTold None ex (Errored msg) =
-  if isSome (indexOf "\n" msg) then Some (msg, exampleLine ex) else None
-nextTold told _ _ = told
-
-printDoctestOne : String ->
-  Option (String, Int) ->
-  Example ->
-  ExResult ->
-  <IO> Unit
-printDoctestOne target told ex res =
+printDoctestOne : String -> Example -> ExResult -> <IO> Unit
+printDoctestOne target ex res =
   let loc = "\{target}:\{intToString (exampleLine ex)}"
   match res
     Pass _ _ => putStrLn "  ok   \{loc}: \{exampleLabel ex}"
@@ -212,11 +197,7 @@ printDoctestOne target told ex res =
       putStrLn ("     differs at: " ++ firstDifference expected actual)
     Errored msg =>
       putStrLn "  ERROR \{loc}: \{exampleLabel ex}"
-      match told
-        Some (shown, line) if shown == msg =>
-          putStrLn
-            "        the same error as \{target}:\{intToString line}, above"
-        _ => putStrLn ("        " ++ msg)
+      putStrLn ("        " ++ msg)
 
 -- Where the expected and the actual text first part, with the code point each
 -- has there: two texts can print alike, as a combining mark after a letter
