@@ -24,6 +24,7 @@ builtinClassOrigin : GraphCtx -> BuiltinClass -> TyConOrigin
 builtinIfaceRef : GraphCtx -> BuiltinClass -> IfaceRef
 builtinParamKinds : TyConOrigin -> String -> Option (List Kind)
 candidatesUnder : Option HeadKey -> (Option HeadKey -> List KeyEntry) -> List KeyEntry
+carriedIfaceKeys : Map String (List (String, RegKey)) -> UsePath -> List (String, RegKey)
 carriesKind : List (String, Kind) -> List String -> Bool
 ceAddRows : List CeRow -> ClassEnv -> ClassEnv
 ceInsertRow : CeRow -> ClassEnv -> ClassEnv
@@ -172,13 +173,14 @@ ieSeatRows : List ImplRow -> ImplEnv -> ImplEnv
 ieSpelledHeadRows : String -> Option HeadKey -> ImplEnv -> List ImplRow
 ieUniverse : ImplEnv -> ImplUniverse
 ifaceExportsIndex : GraphCtx -> Unit -> Map String (List (String, List String))
+ifaceKeyRow : Map String (List (String, RegKey)) -> List Decl -> List (String, RegKey)
 ifaceKindsHere : ModuleCtx -> IfaceRef -> List Kind
 ifaceMethodIdentPair : TyConOrigin -> IfaceMethod -> List (String, Ident)
 ifaceMethodNames : List IfaceMethod -> List String
 ifaceMethodRowOf : Decl -> List (String, List String)
 ifaceMethodRows : List Decl -> List (String, List String)
 ifaceMethodVarApps : String -> IfaceMethod -> List (List Ty, List String)
-ifaceNamedMethodIdents : UsePath -> List (String, List String) -> List (String, Ident) -> List (String, Ident)
+ifaceNamedMethodIdents : MethodEnv -> UsePath -> List (String, Ident) -> List (String, Ident)
 ifaceNamedMethodNames : UsePath -> List (String, List String) -> List String
 ifaceNamedMethodRows : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
 ifaceParamKindsDecl : GraphCtx -> KindReads -> Option KindAnn -> String -> List Super -> List IfaceMethod -> List Kind
@@ -295,6 +297,7 @@ ordOfIndex : String -> Map String Int -> Int
 ordinaryEnvBinding : Scheme -> EnvBinding
 ordinaryValueScheme : Scheme -> ValueScheme
 originMethodName : ModuleCtx -> String -> String
+ownIfaceKeys : List Decl -> List (String, RegKey)
 ownKindEntries : GraphCtx -> List (TabKey, List Kind) -> DeclEnvModule -> List (TabKey, List Kind)
 padAnns : List String -> List (Option KindAnn) -> List (Option KindAnn)
 paramKindsFrom : List (String, Kind) -> List String -> List (Option Kind) -> List Kind
@@ -335,6 +338,7 @@ tcClauseDef : String -> FunClause -> (String, (List Pat, Expr))
 tyHoldsAlias : List (TabKey, AliasDecl) -> Ty -> Bool
 tyTabKey : TyConOrigin -> String -> TabKey
 univReceiverTag : List Ty -> Option HeadKey
+unsettledReexports : ExportView -> MethodEnv -> List Decl -> List (String, Ident)
 useModuleId : Decl -> List String
 varArgNames : Ty -> List String
 varArgNamesIn : Ty -> List String

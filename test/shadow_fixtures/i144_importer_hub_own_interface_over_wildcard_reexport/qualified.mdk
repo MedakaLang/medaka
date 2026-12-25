@@ -1,0 +1,13 @@
+import hub as H
+
+data Box = Box Int
+
+impl H.Weigh Box where
+  weigh (Box n) = n + 10
+
+twice : H.Weigh a => a -> Int
+twice x = H.weigh x + H.weigh x
+
+main =
+  println (twice (Box 1))
+  println (H.oldWeigh 1)

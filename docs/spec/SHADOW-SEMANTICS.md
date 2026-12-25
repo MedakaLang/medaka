@@ -14,7 +14,8 @@ occurrence: it is outside the ladder and is answered by L10.
 Constructors, types, interfaces and effect labels have a ladder of their own
 (`name_scope`'s `namespaceBinding`), with their own ambiguity errors (`R-AMBIGUOUS-CTOR`
 and the ambiguous type, interface and effect-label errors). It follows Rust's import
-rule, with one exception and one deferral:
+rule, with one exception and one deferral, and a module's export surface binds these
+namespaces by L10(a), as it binds values:
 
 - **NS1 (own over imports).** The module's own declaration of a name answers over every
   import of that name in its namespace. An explicit import of it (a member list, a dotted
@@ -124,19 +125,33 @@ An `export import m.{...}` carries constructors only through `T(..)`.
   months, and a silent wrong value (S0 silent wrongness) exits 0 on every verb. Each
   fixture pins the expected value, derived from the clause, not captured from a binary.
 - **L10 (qualified occurrences and export surfaces).** (a) A module's export surface binds
-  each name it exports. A name the module exports and declares at top level (L2 rung 2) is
-  bound to its own declaration; a private top-level declaration of that spelling settles
-  nothing on the surface. A declaration the module re-exports under that spelling is not
-  carried, except that a re-exported interface method survives the module's own interface method of the same
-  spelling (two methods are two declarations, L3). Every other exported name is bound to every
-  distinct declaration its re-exports carry, at any hop count (L3: one declaration by two
-  paths is one). (b) A qualified occurrence `A.n`, where `import m as A`, denotes the
-  declarations that `m`'s export surface binds `n` to; when several imports name the alias
-  `A`, the declarations of all their surfaces. One declaration answers, and the occurrence is
-  a method occurrence exactly when it is an interface method (L5). Two or more are a located
-  ambiguity error at the occurrence. `import core as C` reads the prelude's surface (L8).
-  (c) A member alias `import m.{n as k}` binds `k` at rung 3 to the declarations that `m`'s
-  export surface binds `n` to.
+  each name it exports, in each namespace: a value or a method, a constructor, a type, an
+  interface, an effect label. A name the module exports and declares at top level (L2 rung 2)
+  is bound to its own declaration: a wildcard re-export of another declaration of that
+  spelling in that namespace is not carried, and an explicit re-export of one is the L4 or
+  NS1 error in the module that writes it. A private top-level declaration of that spelling
+  settles nothing on the surface, and a constructor of an abstract type or of a `newtype` is
+  private in this sense. One exception: a re-exported interface method survives the module's
+  own interface method of the same spelling (two methods are two declarations, L3). Every
+  other exported name is bound to every distinct declaration its re-exports carry, at any hop
+  count (L3: one declaration by two paths is one). A re-export that names an interface carries
+  the methods of that interface which the source's surface binds, and no other declaration of
+  their spellings. A namespace is settled by itself: an own
+  type `T` hides a carried type `T` and leaves that type's constructor `C` on the surface
+  unless the module exports a constructor `C` of its own. `T(..)` names the constructors that
+  the types the surface binds `T` to have there; it is refused when an own constructor hides
+  them all, and a member that names a constructor `C` whose type the surface does not bind
+  is refused with an import of the declaring module. A record's fields belong to its
+  constructor and go where the constructor goes. (b) A qualified
+  occurrence `A.n`, where `import m as A`, denotes the declarations that `m`'s export surface
+  binds `n` to; when several imports name the alias `A`, the declarations of all their
+  surfaces. One declaration answers, and the occurrence is a method occurrence exactly when it
+  is an interface method (L5). Two or more are a located ambiguity error at the occurrence,
+  whether they are values, methods or both, and whether one surface binds them or several do;
+  an import that brings them is accepted while no occurrence names them. `import core as C`
+  reads the prelude's surface (L8). (c) A member alias `import m.{n as k}` binds `k` at rung 3
+  to the declarations that `m`'s export surface binds `n` to, and an ambiguous `k` is reported
+  where it is written.
 
 ## 2. Consequences of the ruling
 

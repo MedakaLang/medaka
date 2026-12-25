@@ -1,0 +1,4 @@
+import hub.*
+
+main : <IO> Unit
+main = println (pick 1)

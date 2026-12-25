@@ -1,0 +1,3 @@
+export import a.{T(..)}
+
+public export data T = TE Int

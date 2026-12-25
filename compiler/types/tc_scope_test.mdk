@@ -40,7 +40,7 @@ import types.tc_scope.{
   aliasMethodSpellings, aliasQualifiedMethodEntries, ifaceSortKey,
   importFormRows, isPreludeMid, memberAliasCands, methodAdmissionHere,
   methodAdmittedHere, methodIfaceHere, methodVisibleHere,
-  nameableIfaceMethodSet, nameableIfaceRows, reportMixedAliasUse,
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousAliasUse,
   resolveMemberRows, sortIfaceRefs
 }
 import types.tc_test_support.{placeholderMarkSets}
@@ -349,7 +349,7 @@ import mb as B
 """)
   expectEqual [Some "ma::IA", Some "mb::IB"] (aliasTable m (readerProg m))
 
-test "two modules aliased under one name give no entry and one ambiguity, in either import order" =
+test "two modules aliased under one name give no entry and no diagnostic, in either import order" =
   let ambiguous =
     withAliasKeys [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
   let ab = ambiguous (readTwo """
@@ -366,8 +366,8 @@ import ma as A
   expectAll [
     expectEqual [None, None] rowsAb,
     expectEqual rowsAb rowsBa,
-    expectEqual ["T-AMBIGUOUS-ALIAS-METHOD"] (codes ab),
-    expectEqual (codes ab) (codes ba),
+    expectEqual [] (codes ab),
+    expectEqual [] (codes ba),
   ]
 
 test "aliasMethodSpellings lists the local spelling and the origin name of each alias row" =
@@ -397,8 +397,8 @@ loc = 1
       (map aliasKey (memberAliasCands kept.mcGraph "user" (readerProg kept))),
   ]
 
-aliasKey : (String, String, String, a, Loc) -> String
-aliasKey (k, _, _, _, _) = k
+aliasKey : (String, String, a) -> String
+aliasKey (k, _, _) = k
 
 -- ── a test sibling reads its subject's full rows ──────────────────────────
 
@@ -580,7 +580,7 @@ import mb as A
     expectEqual [] (typeCodes settled),
   ]
 
-test "L10, L3: a key the scope binds to two methods stays T-AMBIGUOUS-ALIAS-METHOD at the import" =
+test "L10(b), L3: a key the scope binds to two methods supplies none and leaves the verdict to its occurrence" =
   let both =
     withAliasKeys
       [("A.mth", AliasKeyAmbiguous (methodIdents ["ma", "mb"]) [])]
@@ -591,7 +591,7 @@ import mb as A
   let keys = fst (supplied both)
   expectAll [
     expectEqual [] keys,
-    expectEqual ["T-AMBIGUOUS-ALIAS-METHOD"] (typeCodes both),
+    expectEqual [] (typeCodes both),
   ]
 
 -- The codes a method occurrence of [k] reports in [m], once the supply has run.
@@ -602,10 +602,10 @@ occurrenceCodes k m =
     aliasQualifiedMethodEntries m "user" prog omEmpty
   m.mcCells.aliasMethodOriginsRef :=
     omFromPairs (aliasMethodSpellings m.mcGraph "user" prog) omEmpty
-  reportMixedAliasUse m k
+  reportAmbiguousAliasUse m k
   typeCodes m
 
-test "L10(b): a use of a key bound to a method and a value is a located ambiguity where resolve did not run" =
+test "L10(b): a use of a key bound to several declarations is a located ambiguity where resolve did not run" =
   let src = """
 import ma as A
 import mb as B
@@ -618,7 +618,7 @@ import mb as B
         "A.mth"
         (withAliasKeys [("A.mth", mixed)] (readTwo src))),
     expectEqual
-      ["T-AMBIGUOUS-ALIAS-METHOD"]
+      ["R-AMBIGUOUS-OCCURRENCE"]
       (occurrenceCodes
         "A.mth"
         (withAliasKeys

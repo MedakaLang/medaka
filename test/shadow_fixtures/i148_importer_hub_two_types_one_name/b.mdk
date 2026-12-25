@@ -1,0 +1,5 @@
+public export data T = TB Int
+
+export
+fromB : T -> Int
+fromB (TB n) = n + 10

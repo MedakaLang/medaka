@@ -412,6 +412,79 @@ test "the other spelling is found in a module the file already imports" =
         (resolveGraph (openWalk catalogDecls scopeCore) renamedImportGraph)
       |> map resErrorText)
 
+-- `a` and `b` each declare an effect label and types; `hub` re-exports both whole and
+-- declares a `T` of its own, `two` re-exports both and declares nothing.
+hiddenByHubErrors : String -> List String
+hiddenByHubErrors entry =
+  let dep mid = (
+    mid,
+    desugar
+      (parse
+        """
+          export effect Audit
+          export newtype N = N Int
+          public export data T = T Int | T\{mid} Int
+          public export data Only_\{mid} = Leaf Int
+          """),
+  )
+  let both = "export import a.*\nexport import b.*\n"
+  resolvedErrors
+      (resolveGraph (openWalk catalogDecls scopeCore) [
+        dep "a",
+        dep "b",
+        ("two", desugar (parse both)),
+        (
+          "hub",
+          desugar (parse (both ++ "public export data T = T Int | Leaf Int\n")),
+        ),
+        ("entry", desugar (parse entry)),
+      ])
+    |> map resErrorText
+
+test "L10(a): a refusal of a name a hub hides or doubles names the import that binds it" = expectEach
+  [
+    (
+      "a constructor of a hidden type, as a bare member",
+      expectEqual
+        [
+          "`Ta` is a constructor of the type `T` of `a`, which `hub` does not export; write `import a.{T(..)}`",
+        ]
+        (hiddenByHubErrors "import hub.{Ta}\nmain = 1\n"),
+    ),
+    (
+      "a type whose only constructor the hub hides",
+      expectEqual
+        [
+          "`Only_a` exports no constructors from module `hub`, whose own constructors hide them; remove `(..)`, or write `import a.{Only_a(..)}`",
+        ]
+        (hiddenByHubErrors "import hub.{Only_a(..)}\nmain = 1\n"),
+    ),
+    (
+      "a label two re-exports carry",
+      expectEqual
+        [
+          "ambiguous effect label: `Audit` is declared by both `a` and `b`, and both are in scope; name the one you mean in one import, `import a.{Audit}` or `import b.{Audit}`, and in no other",
+        ]
+        (hiddenByHubErrors
+          "import two.*\nf : Int -> <Audit> Int\nf x = x\nmain = 1\n"),
+    ),
+    (
+      "the label named in one import",
+      expectEqual
+        []
+        (hiddenByHubErrors
+          "import two.*\nimport a.{Audit}\nf : Int -> <Audit> Int\nf x = x\nmain = 1\n"),
+    ),
+    (
+      "a newtype's constructor, which no import binds",
+      expectEqual
+        [
+          "unknown constructor `N`: a `newtype` constructor is always module-private; expose it with an accessor function",
+        ]
+        (hiddenByHubErrors "import a.{N}\nmain = N 1\n"),
+    ),
+  ]
+
 -- `shapes` exports two types with their constructors; the importer imports
 -- one of its functions and writes the constructors.
 ctorImportGraph : String -> List (String, List Decl)
@@ -2778,10 +2851,15 @@ qualifiedKnown =
       core
       omEmpty
       "d"
-      (exportedDecls """
+      (exportedDecls
+        """
 export
 pick : Int -> Int
 pick n = n
+
+export
+other : Int -> Int
+other n = n
 """)
       []
   let c = buildExportsWith core omEmpty "c" (exportedDecls
@@ -2900,6 +2978,33 @@ qualifiedMessages src = map errorMessage (qualifiedErrors src)
 
 errorMessage : (String, List (Int, Int, Int), String) -> String
 errorMessage (_, _, msg) = msg
+
+test "L3: two explicit imports under one local name are told apart by the names their modules declare" =
+  expectEqual
+    [
+      "ambiguous occurrence: `pick` is bound to `pick` of `c` and to `other` of `d`; import the one you mean under a name no other import binds: `import c.{pick as <alias>}` or `import d.{other as <alias>}`",
+    ]
+    (qualifiedMessages
+      """
+import c.{pick}
+import d.{other as pick}
+
+main = pick 5
+""")
+
+test "L3: of two importing modules one of which carries two declarations, the remedy names the declaring modules" =
+  expectEqual
+    [
+      "ambiguous occurrence: `pick` is bound to `pick` of `own` and to `pick` of `c` and to `pick` of `f`; import the one you mean under a name no other import binds: `import c.{pick as <alias>}` or `import f.{pick as <alias>}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
+    ]
+    (qualifiedMessages "import own.*\nimport f.*\n\nmain = pick 5\n")
+
+test "L3: a module that carries both declarations is no remedy, though another import brings one of them too" =
+  expectEqual
+    [
+      "ambiguous occurrence: `pick` is bound to `pick` of `c` and to `pick` of `own`; import the one you mean under a name no other import binds: `import c.{pick as <alias>}`; `own` declares a `pick` and also re-exports another, which no import of `own` separates",
+    ]
+    (qualifiedMessages "import c.*\nimport own.*\n\nmain = pick 5\n")
 
 test "L10(a): the remedy names each declaring module, and says when that module's own surface cannot separate its declaration" = expectEach
   [

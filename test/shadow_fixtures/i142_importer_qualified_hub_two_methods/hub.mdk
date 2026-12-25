@@ -1,0 +1,11 @@
+export import other.*
+
+export interface Own a where
+  pick : a -> Int
+
+export impl Own Int where
+  pick x = x + 100
+
+export
+through : Int -> Int
+through x = pick x

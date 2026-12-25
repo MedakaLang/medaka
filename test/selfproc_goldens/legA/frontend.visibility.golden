@@ -22,7 +22,9 @@ coreExports : List Decl -> ModuleExports
 coreImports : ModuleExports
 corePrivateNames : List Decl -> Map String Unit
 ctorEntry : Loc -> String -> ExpandedMember
+ctorHomesOn : (String -> Option ModuleExports) -> ModuleExports -> String -> List (String, String)
 ctorNames : List Decl -> List String
+ctorOriginRows : List (String, String) -> Map String Unit -> List (String, String) -> List (String, String)
 ctorsOfNamedType : ModuleExports -> String -> List (String, String)
 dataRecordNames : List Decl -> List String
 declExportsCtors : Decl -> Bool
@@ -41,9 +43,11 @@ exportedValueNames : List Decl -> List String
 exportsIn : ExpNs a -> ModuleExports -> List a
 fieldOwnersOf : List Decl -> List (String, String)
 filterInSet : Map String Unit -> List String -> List String
+filterNotIn : Map String Unit -> List String -> List String
 filterNsInSetFor : UsePath -> Map String Unit -> List String -> List String
 findExports : String -> Map String ModuleExports -> Option ModuleExports
 fullExportsOf : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
+hiddenCtors : (String -> Option ModuleExports) -> ModuleExports -> String -> List String
 ifaceMethodNm : IfaceMethod -> String
 ifaceMethodPairs : ModuleExports -> List String -> List (String, List String)
 ifaceMethodsOf : String -> List (String, List String) -> List String
@@ -58,7 +62,9 @@ isPubExp : ModuleExports -> String -> Bool
 isSubjectIn : List SiblingPair -> String -> Bool
 localsExportedFrom : List String -> List (String, String) -> List String
 memberEntry : UseMember -> ExpandedMember
+methodKey : String -> String -> String
 newtypeTypeOfCtor : String -> ModuleExports -> Option String
+newtypesLast : ModuleExports -> List (String, List String) -> List (String, List String)
 noCarry : UsePath -> ModuleExports -> List a
 nsAbstractCtors : ExpNs (String, String)
 nsAbstractData : ExpNs String
@@ -92,7 +98,8 @@ reexportBindings : UsePath -> ModuleExports -> List (String, String)
 reexportOrigins : UsePath -> ModuleExports -> List String
 reexportedCtors : UsePath -> ModuleExports -> List String
 refusedAbstractCtors : Map String ModuleExports -> List Decl -> List String
-refusedInPath : UsePath -> ModuleExports -> List String
+refusedInPath : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List String
+rowsNotIn : Map String Unit -> List (String, a) -> List (String, a)
 ruleOf : ExportView -> ExpNs a -> Decl -> List a
 scanDecls : (Decl -> List a) -> List Decl -> List a
 singleImportName : List String -> Option String
@@ -118,5 +125,6 @@ viewFor : List SiblingPair -> String -> String -> ExportView
 viewOf : Option String -> String -> ExportView
 wildBoundNames : ModuleExports -> List Spelling
 withSubjectView : ModuleExports -> Map String ModuleExports -> Option (String, List Decl) -> Map String ModuleExports
+withoutCtors : Map String Unit -> List (String, List String) -> List (String, List String)
 withoutShadowedWild : Map String Unit -> (a -> String) -> (Decl -> List a) -> List Decl -> List a
 writtenImportsOf : List Decl -> List Decl

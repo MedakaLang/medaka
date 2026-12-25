@@ -2753,7 +2753,7 @@ settledPairs mid pairs = match filterList (p => fst p == mid) pairs
 -- (#1070's reject-at-declaration remedy is superseded).
 --
 -- identity, not module id, is the discriminator — the same rule
--- `T-AMBIGUOUS-ALIAS-METHOD` states for methods.  The rows are deduped on the whole
+-- `tc_scope.aliasMethodKeyApply` states for methods.  The rows are deduped on the whole
 -- `(definer module, name at the definer)` pair, so a DIAMOND (one definition reached
 -- through two re-export hops) collapses to one denotation and is NOT ambiguous; only
 -- genuinely distinct definitions collide.

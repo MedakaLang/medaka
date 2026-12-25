@@ -312,8 +312,8 @@ public export data ImplSite = ImplSite {
 --              imports read them (`viewFor sibs`)
 --   sibs     : the graph's test sibling pairs, from `siblingPairsOf`
 --   tyCtors  : a type's origin key -> its constructor names (for `T(..)` imports)
---   tyOrigins : `<mid>\tty\t<name>` -> the origin keys of the types a module gives that
---              name, its own beside one it re-exports
+--   tyOrigins : `<mid>\tty\t<name>` -> the origin keys of the types a module declares or
+--              re-exports under that name; its own, whose key is the slot, settles it
 --   ifaceMethods : an interface's origin key -> its methods' names and origin keys
 --   defSeen  : the def sites already recorded (see `pushDef`) — the O(1) dedup set
 --   prelude  : the scope slots every module starts with (`fillPrelude`)
@@ -2172,7 +2172,37 @@ reExportNs ctx mid srcMod o l ns = match originIn ctx False (mkKey srcMod ns o)
   None => ()
 
 reExportWild : Ctx -> String -> String -> Unit
-reExportWild ctx mid srcMod = addExportsGo ctx mid (membersIn ctx False srcMod)
+reExportWild ctx mid srcMod =
+  addExportsGo ctx mid (surfaceRows ctx srcMod (membersIn ctx False srcMod) [])
+
+-- What a wildcard import of [mid] binds, from the rows it exports and, for its test
+-- sibling, the rows [hidden] it keeps to itself: its own declaration of a name settles
+-- the name in its namespace (docs/spec/SHADOW-SEMANTICS.md L10(a)).  Two methods both
+-- stay, unless the other came by an import the module does not re-export.
+surfaceRows : Ctx ->
+  String ->
+  List (String, String, String) ->
+  List (String, String, String) ->
+  List (String, String, String)
+surfaceRows ctx mid exported hidden =
+  let keys = hmNew ()
+  each ((_, _, key) => hmSetC ctx keys key ()) exported
+  each ((_, _, key) => hmSetC ctx keys key ()) hidden
+  let holds m ns name = isSome (hmGetC ctx keys (mkKey m ns name))
+  -- An interface's name is filed under `nsTy` too, and there an interface and a type
+  -- do not hide each other.
+  let kept hidesMethod (ns, name, key) =
+    let own space = holds mid space name
+    key == mkKey mid ns name
+      || not (if ns == nsMethod then
+        own nsVal || hidesMethod && own nsMethod
+      else if ns == nsVal then
+        own nsVal || own nsMethod
+      else if ns == nsTy then
+        own nsTy && own nsIface == holds (keyModId key) nsIface name
+      else
+        own ns)
+  filter (kept False) exported ++ filter (kept True) hidden
 
 addExportsGo : Ctx -> String -> List (String, String, String) -> Unit
 addExportsGo ctx mid xs0 = go xs0
@@ -2293,7 +2323,9 @@ tyCtorsOf ctx me srcMod o =
   if isNone (originFor ctx me srcMod nsTy o) then
     []
   else
-    flatMap (ctorsIn ctx) (typesIn ctx (mkKey srcMod nsTy o))
+    let slot = mkKey srcMod nsTy o
+    let types = typesIn ctx slot
+    flatMap (ctorsIn ctx) (if any (== slot) types then [slot] else types)
 
 reExportTyCtors : Ctx -> String -> String -> String -> Unit
 reExportTyCtors ctx mid srcMod o = forEachUnit (tyCtorsOf
@@ -2370,7 +2402,7 @@ importWildRows sc srcMod =
   let private = match viewFor sc.impCtx.sibs sc.impMe srcMod
     FullView => membersIn sc.impCtx True srcMod
     ExportedView => []
-  exported ++ private
+  surfaceRows sc.impCtx srcMod exported private
 
 -- The names an import is written with.  A member names a declaration, so its token
 -- answers a position, and it is kept apart from the uses; the alias `g` of `f as g` is

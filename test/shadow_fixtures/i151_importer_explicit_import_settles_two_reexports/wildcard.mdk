@@ -1,0 +1,5 @@
+import hub.*
+import a.*
+
+main : <IO> Unit
+main = println (f 1)

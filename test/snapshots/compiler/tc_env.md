@@ -1,5 +1,5 @@
 # META
-source_lines=4579
+source_lines=4631
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -1590,6 +1590,8 @@ methodEnvGo gctx (m :: rest) env =
     meByName = methodRowsInto gctx m.demOrd m.demDecls env.meByName,
     meExports = omInsert m.demId exportRow env.meExports,
     meIfaceExports = omInsert m.demId ifaceRow env.meIfaceExports,
+    meIfaceKeys =
+      omInsert m.demId (ifaceKeyRow env.meIfaceKeys m.demDecls) env.meIfaceKeys,
     meCoreIfaceSet =
       if m.demId == "core" then
         namesToSet (flatMap snd ifaceRow) omEmpty
@@ -1629,13 +1631,65 @@ withoutOwnValues decls rows =
 -- full view what their plain imports bring.
 methodRowUnder : ExportView -> MethodEnv -> List Decl -> List (String, Ident)
 methodRowUnder ExportedView env decls =
-  declMethodIdentsUnder ExportedView decls ++ reexportedMethodIdents env decls
+  declMethodIdentsUnder ExportedView decls
+    ++ unsettledReexports ExportedView env decls
 methodRowUnder FullView env decls =
   declMethodIdentsUnder FullView decls
-    ++ reexportedMethodIdents env decls
+    ++ unsettledReexports FullView env decls
     ++ withoutOwnValues
       decls
       (flatMap (reexportedMethodIdentsOf env) (plainUsePaths decls))
+
+-- The method identities [decls] re-export, less those spelled like a value it declares
+-- under [view]: its own value settles the name, so no importer of the module reads the
+-- method by it (`docs/spec/SHADOW-SEMANTICS.md` L10(a); `ownSettled` in
+-- `compiler/frontend/visibility.mdk` states the rule for the export surface).
+unsettledReexports : ExportView ->
+  MethodEnv ->
+  List Decl ->
+  List (String, Ident)
+unsettledReexports view env decls = match reexportedMethodIdents env decls
+  [] => []
+  carried =>
+    let own = omFromNames (directUnder view nsValues decls) omEmpty
+    filterList (r => not (omHasKey (fst r) own)) carried
+
+-- The interfaces an importer of [decls] reads by name, each with its declaration's
+-- key: the public ones [decls] declares, then what it re-exports under a name it does
+-- not declare.
+ifaceKeyRow : OrdMap (List (String, RegKey)) ->
+  List Decl ->
+  List (String, RegKey)
+ifaceKeyRow keys decls =
+  let own = ownIfaceKeys decls
+  match flatMap (carriedIfaceKeys keys) (pubUsePaths decls)
+    [] => own
+    carried =>
+      let declared = omFromNames (map fst own) omEmpty
+      own ++ filterList (r => not (omHasKey (fst r) declared)) carried
+
+ownIfaceKeys : List Decl -> List (String, RegKey)
+ownIfaceKeys decls = match directUnder ExportedView nsInterfaces decls
+  [] => []
+  public_ =>
+    let shown = omFromNames public_ omEmpty
+    classEnvDeclFacts decls
+      |> filterList ((n, _, _, _, _, _, _) => omHasKey n shown)
+      |> map ((n, _, _, _, _, origin, _) => (
+        n,
+        regKeyOfTab (ifaceTabKey origin n),
+      ))
+
+carriedIfaceKeys : OrdMap (List (String, RegKey)) ->
+  UsePath ->
+  List (String, RegKey)
+carriedIfaceKeys keys path =
+  let src = optionOr [] (omLookup (useModId path) keys)
+  match importedBindings path
+    None => src
+    Some bs =>
+      let named = omFromNames (map fst bs) omEmpty
+      filterList (r => omHasKey (fst r) named) src
 
 -- `methodRowUnder` for the interface rows, out of the folded index [ifaces].
 ifaceRowUnder : ExportView ->
@@ -1894,13 +1948,6 @@ extendLocalAs binder env n s = { env |
   teIsLocal = omInsert n True env.teIsLocal,
 }
 
--- [env] with the local [n] bound to the value of [rhs].  A `let` of a value
--- does not see itself, so the abstraction reads [rhs] in the scope before it:
--- a name [rhs] shares with [n] is the binding [n] hides.
-export
-extendLocalLet : TcEnv -> String -> Scheme -> Expr -> TcEnv
-extendLocalLet env n s rhs = extendLocalAs (ALet rhs) env n s
-
 export
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendLocalVars env [] = env
@@ -1931,10 +1978,8 @@ withCtors mctx cs = TcEnv {
   teDyn = dynFor mctx,
 }
 
--- [n], already bound in [env], read by the abstraction as [rhs].  The entry
--- sits over the binding's own, so [rhs] does not read an outer definition of
--- the name: this is for a binding whose right-hand side sees itself, a
--- recursive `let` or a member of a group.
+-- EFFECTS WS-2: seed α's known-prefix scope with a same-function-body let RHS.
+-- Prepended (most-recent-first) to mirror α's own `(x,e1)::lets` accumulation.
 export
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 seedAlphaLets env n rhs =
@@ -3939,10 +3984,7 @@ reexportedMethodIdentsOf env path =
       None => src
       Some bs =>
         flatMap (b => reexportRenamed b src) bs
-          ++ ifaceNamedMethodIdents
-            path
-            (optionOr [] (omLookup mid env.meIfaceExports))
-            src
+          ++ ifaceNamedMethodIdents env path src
 
 -- The method rows importer [importer] reads of module [mid], under
 -- `viewFor`: [mid]'s `meExports` row, or its `meSubjectExports` row when
@@ -3993,16 +4035,26 @@ ifaceNamedMethodNames path ifaces = match importedBindings path
         (n => not (contains n named))
         (flatMap snd (selectIfaceRows path ifaces)))
 
--- `ifaceNamedMethodNames` as identities.  [methods] holds method rows only, so a
--- value spelled like a carried method is never selected, whichever import of the
--- source brought it.
-ifaceNamedMethodIdents : UsePath ->
-  List (String, List String) ->
+-- `ifaceNamedMethodNames` as identities, selected from the source's method rows
+-- [methods] by the declaration of the interface: neither a value nor a method of an
+-- interface the list does not name is carried for sharing a carried method's spelling.
+ifaceNamedMethodIdents : MethodEnv ->
+  UsePath ->
   List (String, Ident) ->
   List (String, Ident)
-ifaceNamedMethodIdents path ifaces methods =
-  let names = ifaceNamedMethodNames path ifaces
-  filterList (e => contains (fst e) names) methods
+ifaceNamedMethodIdents env path methods = match importedBindings path
+  None => []
+  Some bs => match carriedIfaceKeys env.meIfaceKeys path
+    [] => []
+    keyed =>
+      let named = omFromNames (map fst bs) omEmpty
+      let keys = map snd keyed
+      let declares i r = r.mrIdent == i && anyList (== r.mrIface) keys
+      filterList
+        ((n, i) =>
+          not (omHasKey n named)
+            && anyList (declares i) (optionOr [] (omLookup n env.meByName)))
+        methods
 
 -- The scheme rows [path] carries by naming an interface, out of the graph's method
 -- tables.  Each is keyed by the method's identity and read from the table of the
@@ -4021,8 +4073,8 @@ ifaceNamedMethodRows gctx coreV depEnv path =
   flatMap
     (declaredRow coreV depEnv)
     (ifaceNamedMethodIdents
+      menv
       path
-      (optionOr [] (omLookup mid menv.meIfaceExports))
       (optionOr [] (omLookup mid menv.meExports)))
 
 declaredRow : List (String, a) ->
@@ -4868,12 +4920,20 @@ methodRowSameNameView rows =
 (DFunDef false "ceMethodName" ((PTuple (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig true "methodEnvGo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "MethodEnv") (TyCon "MethodEnv")))))
 (DFunDef false "methodEnvGo" ((PVar "_gctx") (PList) (PVar "env")) (EVar "env"))
-(DFunDef false "methodEnvGo" ((PVar "gctx") (PCons (PVar "m") (PVar "rest")) (PVar "env")) (EBlock (DoLet false false (PVar "ifaceRow") (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "ExportedView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (DoLet false false (PVar "exportRow") (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "ExportedView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "gctx")) (EVar "rest")) (ERecordCreate "MethodEnv" ((fa "meByName" (EApp (EApp (EApp (EApp (EVar "methodRowsInto") (EVar "gctx")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "m") "demDecls")) (EFieldAccess (EVar "env") "meByName"))) (fa "meExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "exportRow")) (EFieldAccess (EVar "env") "meExports"))) (fa "meIfaceExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "ifaceRow")) (EFieldAccess (EVar "env") "meIfaceExports"))) (fa "meCoreIfaceSet" (EIf (EBinOp "==" (EFieldAccess (EVar "m") "demId") (ELit (LString "core"))) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "ifaceRow"))) (EVar "omEmpty")) (EFieldAccess (EVar "env") "meCoreIfaceSet"))) (fa "meSubjectExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "FullView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectExports")) (EFieldAccess (EVar "env") "meSubjectExports"))) (fa "meSubjectIfaceExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "FullView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectIfaceExports")) (EFieldAccess (EVar "env") "meSubjectIfaceExports")))))))))
+(DFunDef false "methodEnvGo" ((PVar "gctx") (PCons (PVar "m") (PVar "rest")) (PVar "env")) (EBlock (DoLet false false (PVar "ifaceRow") (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "ExportedView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (DoLet false false (PVar "exportRow") (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "ExportedView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "gctx")) (EVar "rest")) (ERecordCreate "MethodEnv" ((fa "meByName" (EApp (EApp (EApp (EApp (EVar "methodRowsInto") (EVar "gctx")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "m") "demDecls")) (EFieldAccess (EVar "env") "meByName"))) (fa "meExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "exportRow")) (EFieldAccess (EVar "env") "meExports"))) (fa "meIfaceExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "ifaceRow")) (EFieldAccess (EVar "env") "meIfaceExports"))) (fa "meIfaceKeys" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "ifaceKeyRow") (EFieldAccess (EVar "env") "meIfaceKeys")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meIfaceKeys"))) (fa "meCoreIfaceSet" (EIf (EBinOp "==" (EFieldAccess (EVar "m") "demId") (ELit (LString "core"))) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "ifaceRow"))) (EVar "omEmpty")) (EFieldAccess (EVar "env") "meCoreIfaceSet"))) (fa "meSubjectExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "FullView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectExports")) (EFieldAccess (EVar "env") "meSubjectExports"))) (fa "meSubjectIfaceExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "FullView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectIfaceExports")) (EFieldAccess (EVar "env") "meSubjectIfaceExports")))))))))
 (DTypeSig false "withoutOwnValues" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "withoutOwnValues" ((PVar "decls") (PVar "rows")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsValues")) (EVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsIfaceMethods")) (EVar "decls"))))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "own"))))) (EVar "rows")))))
 (DTypeSig false "methodRowUnder" (TyFun (TyCon "ExportView") (TyFun (TyCon "MethodEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
-(DFunDef false "methodRowUnder" ((PCon "ExportedView") (PVar "env") (PVar "decls")) (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "ExportedView")) (EVar "decls")) (EApp (EApp (EVar "reexportedMethodIdents") (EVar "env")) (EVar "decls"))))
-(DFunDef false "methodRowUnder" ((PCon "FullView") (PVar "env") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "FullView")) (EVar "decls")) (EApp (EApp (EVar "reexportedMethodIdents") (EVar "env")) (EVar "decls"))) (EApp (EApp (EVar "withoutOwnValues") (EVar "decls")) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportedMethodIdentsOf") (EVar "env"))) (EApp (EVar "plainUsePaths") (EVar "decls"))))))
+(DFunDef false "methodRowUnder" ((PCon "ExportedView") (PVar "env") (PVar "decls")) (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "ExportedView")) (EVar "decls")) (EApp (EApp (EApp (EVar "unsettledReexports") (EVar "ExportedView")) (EVar "env")) (EVar "decls"))))
+(DFunDef false "methodRowUnder" ((PCon "FullView") (PVar "env") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "FullView")) (EVar "decls")) (EApp (EApp (EApp (EVar "unsettledReexports") (EVar "FullView")) (EVar "env")) (EVar "decls"))) (EApp (EApp (EVar "withoutOwnValues") (EVar "decls")) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportedMethodIdentsOf") (EVar "env"))) (EApp (EVar "plainUsePaths") (EVar "decls"))))))
+(DTypeSig false "unsettledReexports" (TyFun (TyCon "ExportView") (TyFun (TyCon "MethodEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
+(DFunDef false "unsettledReexports" ((PVar "view") (PVar "env") (PVar "decls")) (EMatch (EApp (EApp (EVar "reexportedMethodIdents") (EVar "env")) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "carried") () (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "own"))))) (EVar "carried")))))))
+(DTypeSig false "ifaceKeyRow" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))))
+(DFunDef false "ifaceKeyRow" ((PVar "keys") (PVar "decls")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "ownIfaceKeys") (EVar "decls"))) (DoExpr (EMatch (EApp (EApp (EVar "flatMap") (EApp (EVar "carriedIfaceKeys") (EVar "keys"))) (EApp (EVar "pubUsePaths") (EVar "decls"))) (arm (PList) () (EVar "own")) (arm (PVar "carried") () (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "declared"))))) (EVar "carried"))))))))))
+(DTypeSig false "ownIfaceKeys" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey")))))
+(DFunDef false "ownIfaceKeys" ((PVar "decls")) (EMatch (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsInterfaces")) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "public_") () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EVar "omFromNames") (EVar "public_")) (EVar "omEmpty"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EVar "classEnvDeclFacts") (EVar "decls")) (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") PWild PWild PWild PWild PWild PWild)) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shown"))))) (EApp (EVar "map") (ELam ((PTuple (PVar "n") PWild PWild PWild PWild (PVar "origin") PWild)) (ETuple (EVar "n") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EVar "origin")) (EVar "n"))))))))))))
+(DTypeSig false "carriedIfaceKeys" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey")))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))))
+(DFunDef false "carriedIfaceKeys" ((PVar "keys") (PVar "path")) (EBlock (DoLet false false (PVar "src") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "useModId") (EVar "path"))) (EVar "keys")))) (DoExpr (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "bs")) () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "bs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "named")))) (EVar "src")))))))))
 (DTypeSig false "ifaceRowUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "ifaceRowUnder" ((PCon "ExportedView") (PVar "ifaces") (PVar "decls")) (EBinOp "++" (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsIfaceMethods")) (EVar "decls")) (EApp (EApp (EVar "reexportedIfaceMethods") (EVar "ifaces")) (EVar "decls"))))
 (DFunDef false "ifaceRowUnder" ((PCon "FullView") (PVar "ifaces") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsIfaceMethods")) (EVar "decls")) (EApp (EApp (EVar "reexportedIfaceMethods") (EVar "ifaces")) (EVar "decls"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportedIfaceMethodsOf") (EVar "ifaces"))) (EApp (EVar "plainUsePaths") (EVar "decls")))))
@@ -4940,8 +5000,6 @@ methodRowSameNameView rows =
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
 (DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
-(DTypeSig true "extendLocalLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "Expr") (TyCon "TcEnv"))))))
-(DFunDef false "extendLocalLet" ((PVar "env") (PVar "n") (PVar "s") (PVar "rhs")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -5377,7 +5435,7 @@ methodRowSameNameView rows =
 (DTypeSig false "reexportedMethodIdents" (TyFun (TyCon "MethodEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))))
 (DFunDef false "reexportedMethodIdents" ((PVar "env") (PVar "decls")) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportedMethodIdentsOf") (EVar "env"))) (EApp (EVar "pubUsePaths") (EVar "decls"))))
 (DTypeSig false "reexportedMethodIdentsOf" (TyFun (TyCon "MethodEnv") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))))
-(DFunDef false "reexportedMethodIdentsOf" ((PVar "env") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "env") "meExports")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "bs")) () (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "reexportRenamed") (EVar "b")) (EVar "src")))) (EVar "bs")) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "env") "meIfaceExports")))) (EVar "src"))))))))))
+(DFunDef false "reexportedMethodIdentsOf" ((PVar "env") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "env") "meExports")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "bs")) () (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "reexportRenamed") (EVar "b")) (EVar "src")))) (EVar "bs")) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "env")) (EVar "path")) (EVar "src"))))))))))
 (DTypeSig true "importerMethodRows" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
 (DFunDef false "importerMethodRows" ((PVar "gctx") (PVar "importer") (PVar "mid")) (EBlock (DoLet false false (PVar "menv") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods")) (DoExpr (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EVar "importer")) (EVar "mid")) (arm (PCon "ExportedView") () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports")))) (arm (PCon "FullView") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meSubjectExports")) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports"))))))))))
 (DTypeSig true "importerIfaceIndex" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -5387,10 +5445,10 @@ methodRowSameNameView rows =
 (DTypeSig false "ifaceNamedMethodNames" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ifaceNamedMethodNames" ((PCon "UseAlias" PWild PWild) PWild) (EListLit))
 (DFunDef false "ifaceNamedMethodNames" ((PVar "path") (PVar "ifaces")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "bs")) () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "bs"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "n")) (EVar "named"))))) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EVar "selectIfaceRows") (EVar "path")) (EVar "ifaces"))))))))))
-(DTypeSig false "ifaceNamedMethodIdents" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
-(DFunDef false "ifaceNamedMethodIdents" ((PVar "path") (PVar "ifaces") (PVar "methods")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "ifaceNamedMethodNames") (EVar "path")) (EVar "ifaces"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "e"))) (EVar "names")))) (EVar "methods")))))
+(DTypeSig false "ifaceNamedMethodIdents" (TyFun (TyCon "MethodEnv") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
+(DFunDef false "ifaceNamedMethodIdents" ((PVar "env") (PVar "path") (PVar "methods")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "bs")) () (EMatch (EApp (EApp (EVar "carriedIfaceKeys") (EFieldAccess (EVar "env") "meIfaceKeys")) (EVar "path")) (arm (PList) () (EListLit)) (arm (PVar "keyed") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "bs"))) (EVar "omEmpty"))) (DoLet false false (PVar "keys") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "keyed"))) (DoLet false true (PVar "declares") (ELam ((PVar "i")) (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "mrIdent") (EVar "i")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "r") "mrIface")))) (EVar "keys")))))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") (PVar "i"))) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "named"))) (EApp (EApp (EVar "anyList") (EApp (EVar "declares") (EVar "i"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "meByName"))))))) (EVar "methods")))))))))
 (DTypeSig true "ifaceNamedMethodRows" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "ifaceNamedMethodRows" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "menv") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods")) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "declaredRow") (EVar "coreV")) (EVar "depEnv"))) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meIfaceExports")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports"))))))))
+(DFunDef false "ifaceNamedMethodRows" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "menv") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods")) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "declaredRow") (EVar "coreV")) (EVar "depEnv"))) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "menv")) (EVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports"))))))))
 (DTypeSig false "declaredRow" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyTuple (TyCon "String") (TyCon "Ident")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "declaredRow" ((PVar "coreV") (PVar "depEnv") (PTuple (PVar "local") (PCon "Ident" PWild (PVar "origin") (PVar "name")))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "None")) (ELam ((PVar "m")) (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "m")) (EVar "depEnv"))))) (EVar "origin"))) (DoExpr (EMatch (EVar "table") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "rows")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "rows")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "row")) () (EListLit (ETuple (EVar "local") (EVar "row"))))))))))
 (DTypeSig true "reexportedMethodNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -5778,12 +5836,20 @@ methodRowSameNameView rows =
 (DFunDef false "ceMethodName" ((PTuple (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig true "methodEnvGo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "MethodEnv") (TyCon "MethodEnv")))))
 (DFunDef false "methodEnvGo" ((PVar "_gctx") (PList) (PVar "env")) (EVar "env"))
-(DFunDef false "methodEnvGo" ((PVar "gctx") (PCons (PVar "m") (PVar "rest")) (PVar "env")) (EBlock (DoLet false false (PVar "ifaceRow") (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "ExportedView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (DoLet false false (PVar "exportRow") (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "ExportedView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "gctx")) (EVar "rest")) (ERecordCreate "MethodEnv" ((fa "meByName" (EApp (EApp (EApp (EApp (EVar "methodRowsInto") (EVar "gctx")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "m") "demDecls")) (EFieldAccess (EVar "env") "meByName"))) (fa "meExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "exportRow")) (EFieldAccess (EVar "env") "meExports"))) (fa "meIfaceExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "ifaceRow")) (EFieldAccess (EVar "env") "meIfaceExports"))) (fa "meCoreIfaceSet" (EIf (EBinOp "==" (EFieldAccess (EVar "m") "demId") (ELit (LString "core"))) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "ifaceRow"))) (EVar "omEmpty")) (EFieldAccess (EVar "env") "meCoreIfaceSet"))) (fa "meSubjectExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "FullView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectExports")) (EFieldAccess (EVar "env") "meSubjectExports"))) (fa "meSubjectIfaceExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "FullView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectIfaceExports")) (EFieldAccess (EVar "env") "meSubjectIfaceExports")))))))))
+(DFunDef false "methodEnvGo" ((PVar "gctx") (PCons (PVar "m") (PVar "rest")) (PVar "env")) (EBlock (DoLet false false (PVar "ifaceRow") (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "ExportedView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (DoLet false false (PVar "exportRow") (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "ExportedView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (DoExpr (EApp (EApp (EApp (EVar "methodEnvGo") (EVar "gctx")) (EVar "rest")) (ERecordCreate "MethodEnv" ((fa "meByName" (EApp (EApp (EApp (EApp (EVar "methodRowsInto") (EVar "gctx")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "m") "demDecls")) (EFieldAccess (EVar "env") "meByName"))) (fa "meExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "exportRow")) (EFieldAccess (EVar "env") "meExports"))) (fa "meIfaceExports" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EVar "ifaceRow")) (EFieldAccess (EVar "env") "meIfaceExports"))) (fa "meIfaceKeys" (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EVar "ifaceKeyRow") (EFieldAccess (EVar "env") "meIfaceKeys")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meIfaceKeys"))) (fa "meCoreIfaceSet" (EIf (EBinOp "==" (EFieldAccess (EVar "m") "demId") (ELit (LString "core"))) (EApp (EApp (EVar "namesToSet") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "ifaceRow"))) (EVar "omEmpty")) (EFieldAccess (EVar "env") "meCoreIfaceSet"))) (fa "meSubjectExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "methodRowUnder") (EVar "FullView")) (EVar "env")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectExports")) (EFieldAccess (EVar "env") "meSubjectExports"))) (fa "meSubjectIfaceExports" (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "m") "demSiblingOrd")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "demId")) (EApp (EApp (EApp (EVar "ifaceRowUnder") (EVar "FullView")) (EFieldAccess (EVar "env") "meIfaceExports")) (EFieldAccess (EVar "m") "demDecls"))) (EFieldAccess (EVar "env") "meSubjectIfaceExports")) (EFieldAccess (EVar "env") "meSubjectIfaceExports")))))))))
 (DTypeSig false "withoutOwnValues" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "withoutOwnValues" ((PVar "decls") (PVar "rows")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsValues")) (EVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsIfaceMethods")) (EVar "decls"))))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "own"))))) (EVar "rows")))))
 (DTypeSig false "methodRowUnder" (TyFun (TyCon "ExportView") (TyFun (TyCon "MethodEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
-(DFunDef false "methodRowUnder" ((PCon "ExportedView") (PVar "env") (PVar "decls")) (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "ExportedView")) (EVar "decls")) (EApp (EApp (EVar "reexportedMethodIdents") (EVar "env")) (EVar "decls"))))
-(DFunDef false "methodRowUnder" ((PCon "FullView") (PVar "env") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "FullView")) (EVar "decls")) (EApp (EApp (EVar "reexportedMethodIdents") (EVar "env")) (EVar "decls"))) (EApp (EApp (EVar "withoutOwnValues") (EVar "decls")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportedMethodIdentsOf") (EVar "env"))) (EApp (EVar "plainUsePaths") (EVar "decls"))))))
+(DFunDef false "methodRowUnder" ((PCon "ExportedView") (PVar "env") (PVar "decls")) (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "ExportedView")) (EVar "decls")) (EApp (EApp (EApp (EVar "unsettledReexports") (EVar "ExportedView")) (EVar "env")) (EVar "decls"))))
+(DFunDef false "methodRowUnder" ((PCon "FullView") (PVar "env") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "declMethodIdentsUnder") (EVar "FullView")) (EVar "decls")) (EApp (EApp (EApp (EVar "unsettledReexports") (EVar "FullView")) (EVar "env")) (EVar "decls"))) (EApp (EApp (EVar "withoutOwnValues") (EVar "decls")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportedMethodIdentsOf") (EVar "env"))) (EApp (EVar "plainUsePaths") (EVar "decls"))))))
+(DTypeSig false "unsettledReexports" (TyFun (TyCon "ExportView") (TyFun (TyCon "MethodEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
+(DFunDef false "unsettledReexports" ((PVar "view") (PVar "env") (PVar "decls")) (EMatch (EApp (EApp (EVar "reexportedMethodIdents") (EVar "env")) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "carried") () (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "own"))))) (EVar "carried")))))))
+(DTypeSig false "ifaceKeyRow" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))))
+(DFunDef false "ifaceKeyRow" ((PVar "keys") (PVar "decls")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "ownIfaceKeys") (EVar "decls"))) (DoExpr (EMatch (EApp (EApp (EDictApp "flatMap") (EApp (EVar "carriedIfaceKeys") (EVar "keys"))) (EApp (EVar "pubUsePaths") (EVar "decls"))) (arm (PList) () (EVar "own")) (arm (PVar "carried") () (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "declared"))))) (EVar "carried"))))))))))
+(DTypeSig false "ownIfaceKeys" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey")))))
+(DFunDef false "ownIfaceKeys" ((PVar "decls")) (EMatch (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsInterfaces")) (EVar "decls")) (arm (PList) () (EListLit)) (arm (PVar "public_") () (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EVar "omFromNames") (EVar "public_")) (EVar "omEmpty"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EVar "classEnvDeclFacts") (EVar "decls")) (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") PWild PWild PWild PWild PWild PWild)) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shown"))))) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") PWild PWild PWild PWild (PVar "origin") PWild)) (ETuple (EVar "n") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EVar "origin")) (EVar "n"))))))))))))
+(DTypeSig false "carriedIfaceKeys" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey")))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RegKey"))))))
+(DFunDef false "carriedIfaceKeys" ((PVar "keys") (PVar "path")) (EBlock (DoLet false false (PVar "src") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EVar "useModId") (EVar "path"))) (EVar "keys")))) (DoExpr (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "bs")) () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "bs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "r"))) (EVar "named")))) (EVar "src")))))))))
 (DTypeSig false "ifaceRowUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "ifaceRowUnder" ((PCon "ExportedView") (PVar "ifaces") (PVar "decls")) (EBinOp "++" (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsIfaceMethods")) (EVar "decls")) (EApp (EApp (EVar "reexportedIfaceMethods") (EVar "ifaces")) (EVar "decls"))))
 (DFunDef false "ifaceRowUnder" ((PCon "FullView") (PVar "ifaces") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsIfaceMethods")) (EVar "decls")) (EApp (EApp (EVar "reexportedIfaceMethods") (EVar "ifaces")) (EVar "decls"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportedIfaceMethodsOf") (EVar "ifaces"))) (EApp (EVar "plainUsePaths") (EVar "decls")))))
@@ -5850,8 +5916,6 @@ methodRowSameNameView rows =
 (DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
 (DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
-(DTypeSig true "extendLocalLet" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyFun (TyCon "Expr") (TyCon "TcEnv"))))))
-(DFunDef false "extendLocalLet" ((PVar "env") (PVar "n") (PVar "s") (PVar "rhs")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "env")) (EVar "n")) (EVar "s")))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -6287,7 +6351,7 @@ methodRowSameNameView rows =
 (DTypeSig false "reexportedMethodIdents" (TyFun (TyCon "MethodEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))))
 (DFunDef false "reexportedMethodIdents" ((PVar "env") (PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportedMethodIdentsOf") (EVar "env"))) (EApp (EVar "pubUsePaths") (EVar "decls"))))
 (DTypeSig false "reexportedMethodIdentsOf" (TyFun (TyCon "MethodEnv") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))))
-(DFunDef false "reexportedMethodIdentsOf" ((PVar "env") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "env") "meExports")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "bs")) () (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "reexportRenamed") (EVar "b")) (EVar "src")))) (EVar "bs")) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "env") "meIfaceExports")))) (EVar "src"))))))))))
+(DFunDef false "reexportedMethodIdentsOf" ((PVar "env") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "env") "meExports")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "src")) (arm (PCon "Some" (PVar "bs")) () (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "reexportRenamed") (EVar "b")) (EVar "src")))) (EVar "bs")) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "env")) (EVar "path")) (EVar "src"))))))))))
 (DTypeSig true "importerMethodRows" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
 (DFunDef false "importerMethodRows" ((PVar "gctx") (PVar "importer") (PVar "mid")) (EBlock (DoLet false false (PVar "menv") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods")) (DoExpr (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EVar "importer")) (EVar "mid")) (arm (PCon "ExportedView") () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports")))) (arm (PCon "FullView") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meSubjectExports")) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports"))))))))))
 (DTypeSig true "importerIfaceIndex" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -6297,10 +6361,10 @@ methodRowSameNameView rows =
 (DTypeSig false "ifaceNamedMethodNames" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ifaceNamedMethodNames" ((PCon "UseAlias" PWild PWild) PWild) (EListLit))
 (DFunDef false "ifaceNamedMethodNames" ((PVar "path") (PVar "ifaces")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "bs")) () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "bs"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "n")) (EVar "named"))))) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EVar "selectIfaceRows") (EVar "path")) (EVar "ifaces"))))))))))
-(DTypeSig false "ifaceNamedMethodIdents" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
-(DFunDef false "ifaceNamedMethodIdents" ((PVar "path") (PVar "ifaces") (PVar "methods")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "ifaceNamedMethodNames") (EVar "path")) (EVar "ifaces"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "e"))) (EVar "names")))) (EVar "methods")))))
+(DTypeSig false "ifaceNamedMethodIdents" (TyFun (TyCon "MethodEnv") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident")))))))
+(DFunDef false "ifaceNamedMethodIdents" ((PVar "env") (PVar "path") (PVar "methods")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "bs")) () (EMatch (EApp (EApp (EVar "carriedIfaceKeys") (EFieldAccess (EVar "env") "meIfaceKeys")) (EVar "path")) (arm (PList) () (EListLit)) (arm (PVar "keyed") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "bs"))) (EVar "omEmpty"))) (DoLet false false (PVar "keys") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "keyed"))) (DoLet false true (PVar "declares") (ELam ((PVar "i")) (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "mrIdent") (EVar "i")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "r") "mrIface")))) (EVar "keys")))))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") (PVar "i"))) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "named"))) (EApp (EApp (EVar "anyList") (EApp (EVar "declares") (EVar "i"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "meByName"))))))) (EVar "methods")))))))))
 (DTypeSig true "ifaceNamedMethodRows" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
-(DFunDef false "ifaceNamedMethodRows" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "menv") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods")) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "declaredRow") (EVar "coreV")) (EVar "depEnv"))) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meIfaceExports")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports"))))))))
+(DFunDef false "ifaceNamedMethodRows" ((PVar "gctx") (PVar "coreV") (PVar "depEnv") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "menv") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deMethods")) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "declaredRow") (EVar "coreV")) (EVar "depEnv"))) (EApp (EApp (EApp (EVar "ifaceNamedMethodIdents") (EVar "menv")) (EVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "menv") "meExports"))))))))
 (DTypeSig false "declaredRow" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyFun (TyTuple (TyCon "String") (TyCon "Ident")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "declaredRow" ((PVar "coreV") (PVar "depEnv") (PTuple (PVar "local") (PCon "Ident" PWild (PVar "origin") (PVar "name")))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "None")) (ELam ((PVar "m")) (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreV")) (EApp (EApp (EVar "lookupAssoc") (EVar "m")) (EVar "depEnv"))))) (EVar "origin"))) (DoExpr (EMatch (EVar "table") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "rows")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "rows")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "row")) () (EListLit (ETuple (EVar "local") (EVar "row"))))))))))
 (DTypeSig true "reexportedMethodNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))

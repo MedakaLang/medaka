@@ -817,7 +817,8 @@ public export data MethodRow = MethodRow {
 -- holds a private interface (see `declMethodIdentsOf`), and
 -- the prelude is keyed under `"core"`.  `meIfaceExports` keeps each row's method LIST
 -- rather than a `CE` key because `selectIfaceRows` narrows a row to the methods a
--- member list names (S1-NS, per method), which a key cannot express.
+-- member list names (S1-NS, per method), which a key cannot express; `meIfaceKeys`
+-- says which declaration each interface name of the module's surface is.
 -- `meSubjectExports` / `meSubjectIfaceExports` hold, for each test subject, its row
 -- under `frontend.visibility.FullView`: the exported row, its private interfaces and
 -- what its written plain imports carry.  Only its sibling reads them
@@ -826,6 +827,7 @@ public export data MethodEnv = MethodEnv {
   meByName : OrdMap (List MethodRow),  -- spelling → its declarations, in ordinal order
   meExports : OrdMap (List (String, Ident)),
   meIfaceExports : OrdMap (List (String, List String)),
+  meIfaceKeys : OrdMap (List (String, RegKey)),
   meCoreIfaceSet : OrdMap Unit,  -- every method name in the `"core"` row of `meIfaceExports`
   meSubjectExports : OrdMap (List (String, Ident)),
   meSubjectIfaceExports : OrdMap (List (String, List String)),

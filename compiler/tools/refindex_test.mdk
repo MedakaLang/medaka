@@ -8,15 +8,21 @@
 import test.{expectEach, expectEqual, expectNone}
 import frontend.parser.{parse}
 import hash_map.{new as hmNew, get as hmGet}
+import list.{sort}
 import tools.refindex.{
   ImportScope(..),
   addExport,
   mkKey,
   newCtx,
   nsCtor,
+  nsEffect,
+  nsIface,
+  nsMethod,
   nsTy,
   nsVal,
   processImports,
+  registerReExports,
+  scopeSlot,
   sep,
 }
 
@@ -123,3 +129,65 @@ import b.*
     ),
     ("the dotted name alone", expectNone (importedCtorN "import a.N\n")),
   ]
+
+-- The origin keys `x` has in namespace [ns] of a scope built from `import hub.*`, the
+-- answering one first, where `hub` exports [own] kinds of `x` declared by itself and
+-- re-exports module `a` whole, which exports [carried] kinds of it.
+hubKeys : String -> List String -> List String -> List String
+hubKeys ns own carried =
+  let ctx = newCtx []
+  let export_ mid space = addExport ctx mid space "x" (mkKey mid space "x")
+  each (export_ "a") carried
+  each (export_ "hub") own
+  registerReExports ctx "hub" (parse "export import a.*\n")
+  let env = hmNew ()
+  let clash = hmNew ()
+  let sc = ImportScope {
+    impCtx = ctx,
+    impMe = "main",
+    impEnv = env,
+    impAlias = hmNew (),
+    impClash = clash,
+    impTrack = False,
+  }
+  processImports sc (parse "import hub.*\n") []
+  let slot = scopeSlot ns "x"
+  sort (toList (hmGet slot env) ++ optionOr [] (hmGet slot clash))
+
+test "L10(a): a hub's own declaration answers a wildcard import of it over the one it re-exports, in every namespace" =
+  let from mid ns = mkKey mid ns "x"
+  expectEach
+    (map
+        (ns =>
+          ("own \{ns}", expectEqual [from "hub" ns] (hubKeys ns [ns] [ns])))
+        [nsVal, nsTy, nsCtor, nsEffect]
+      ++ [
+        (
+          "an interface, filed as a type too",
+          expectEqual
+            [from "hub" nsIface]
+            (hubKeys nsIface [nsTy, nsIface] [nsTy, nsIface]),
+        ),
+        (
+          "a value over a method",
+          expectEqual [from "hub" nsVal] (hubKeys nsMethod [nsVal] [nsMethod]),
+        ),
+        (
+          "a method over a value",
+          expectEqual [from "hub" nsMethod] (hubKeys nsVal [nsMethod] [nsVal]),
+        ),
+        (
+          "two methods are ambiguous",
+          expectEqual
+            [from "a" nsMethod, from "hub" nsMethod]
+            (hubKeys nsMethod [nsMethod] [nsMethod]),
+        ),
+        (
+          "a type does not hide a constructor",
+          expectEqual [from "a" nsCtor] (hubKeys nsCtor [nsTy] [nsTy, nsCtor]),
+        ),
+        (
+          "nothing declared",
+          expectEqual [from "a" nsTy] (hubKeys nsTy [] [nsTy]),
+        ),
+      ])

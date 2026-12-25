@@ -1,5 +1,5 @@
 # META
-source_lines=3387
+source_lines=3419
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
@@ -316,8 +316,8 @@ public export data ImplSite = ImplSite {
 --              imports read them (`viewFor sibs`)
 --   sibs     : the graph's test sibling pairs, from `siblingPairsOf`
 --   tyCtors  : a type's origin key -> its constructor names (for `T(..)` imports)
---   tyOrigins : `<mid>\tty\t<name>` -> the origin keys of the types a module gives that
---              name, its own beside one it re-exports
+--   tyOrigins : `<mid>\tty\t<name>` -> the origin keys of the types a module declares or
+--              re-exports under that name; its own, whose key is the slot, settles it
 --   ifaceMethods : an interface's origin key -> its methods' names and origin keys
 --   defSeen  : the def sites already recorded (see `pushDef`) — the O(1) dedup set
 --   prelude  : the scope slots every module starts with (`fillPrelude`)
@@ -2176,7 +2176,37 @@ reExportNs ctx mid srcMod o l ns = match originIn ctx False (mkKey srcMod ns o)
   None => ()
 
 reExportWild : Ctx -> String -> String -> Unit
-reExportWild ctx mid srcMod = addExportsGo ctx mid (membersIn ctx False srcMod)
+reExportWild ctx mid srcMod =
+  addExportsGo ctx mid (surfaceRows ctx srcMod (membersIn ctx False srcMod) [])
+
+-- What a wildcard import of [mid] binds, from the rows it exports and, for its test
+-- sibling, the rows [hidden] it keeps to itself: its own declaration of a name settles
+-- the name in its namespace (docs/spec/SHADOW-SEMANTICS.md L10(a)).  Two methods both
+-- stay, unless the other came by an import the module does not re-export.
+surfaceRows : Ctx ->
+  String ->
+  List (String, String, String) ->
+  List (String, String, String) ->
+  List (String, String, String)
+surfaceRows ctx mid exported hidden =
+  let keys = hmNew ()
+  each ((_, _, key) => hmSetC ctx keys key ()) exported
+  each ((_, _, key) => hmSetC ctx keys key ()) hidden
+  let holds m ns name = isSome (hmGetC ctx keys (mkKey m ns name))
+  -- An interface's name is filed under `nsTy` too, and there an interface and a type
+  -- do not hide each other.
+  let kept hidesMethod (ns, name, key) =
+    let own space = holds mid space name
+    key == mkKey mid ns name
+      || not (if ns == nsMethod then
+        own nsVal || hidesMethod && own nsMethod
+      else if ns == nsVal then
+        own nsVal || own nsMethod
+      else if ns == nsTy then
+        own nsTy && own nsIface == holds (keyModId key) nsIface name
+      else
+        own ns)
+  filter (kept False) exported ++ filter (kept True) hidden
 
 addExportsGo : Ctx -> String -> List (String, String, String) -> Unit
 addExportsGo ctx mid xs0 = go xs0
@@ -2297,7 +2327,9 @@ tyCtorsOf ctx me srcMod o =
   if isNone (originFor ctx me srcMod nsTy o) then
     []
   else
-    flatMap (ctorsIn ctx) (typesIn ctx (mkKey srcMod nsTy o))
+    let slot = mkKey srcMod nsTy o
+    let types = typesIn ctx slot
+    flatMap (ctorsIn ctx) (if any (== slot) types then [slot] else types)
 
 reExportTyCtors : Ctx -> String -> String -> String -> Unit
 reExportTyCtors ctx mid srcMod o = forEachUnit (tyCtorsOf
@@ -2374,7 +2406,7 @@ importWildRows sc srcMod =
   let private = match viewFor sc.impCtx.sibs sc.impMe srcMod
     FullView => membersIn sc.impCtx True srcMod
     ExportedView => []
-  exported ++ private
+  surfaceRows sc.impCtx srcMod exported private
 
 -- The names an import is written with.  A member names a declaration, so its token
 -- answers a position, and it is kept apart from the uses; the alias `g` of `f as g` is
@@ -3885,7 +3917,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "reExportNs" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))))
 (DFunDef false "reExportNs" ((PVar "ctx") (PVar "mid") (PVar "srcMod") (PVar "o") (PVar "l") (PVar "ns")) (EMatch (EApp (EApp (EApp (EVar "originIn") (EVar "ctx")) (EVar "False")) (EApp (EApp (EApp (EVar "mkKey") (EVar "srcMod")) (EVar "ns")) (EVar "o"))) (arm (PCon "Some" (PVar "originKey")) () (EApp (EApp (EApp (EApp (EApp (EVar "addExport") (EVar "ctx")) (EVar "mid")) (EVar "ns")) (EVar "l")) (EVar "originKey"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "reExportWild" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "reExportWild" ((PVar "ctx") (PVar "mid") (PVar "srcMod")) (EApp (EApp (EApp (EVar "addExportsGo") (EVar "ctx")) (EVar "mid")) (EApp (EApp (EApp (EVar "membersIn") (EVar "ctx")) (EVar "False")) (EVar "srcMod"))))
+(DFunDef false "reExportWild" ((PVar "ctx") (PVar "mid") (PVar "srcMod")) (EApp (EApp (EApp (EVar "addExportsGo") (EVar "ctx")) (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "surfaceRows") (EVar "ctx")) (EVar "srcMod")) (EApp (EApp (EApp (EVar "membersIn") (EVar "ctx")) (EVar "False")) (EVar "srcMod"))) (EListLit))))
+(DTypeSig false "surfaceRows" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "surfaceRows" ((PVar "ctx") (PVar "mid") (PVar "exported") (PVar "hidden")) (EBlock (DoLet false false (PVar "keys") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple PWild PWild (PVar "key"))) (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "keys")) (EVar "key")) (ELit LUnit)))) (EVar "exported"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple PWild PWild (PVar "key"))) (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "keys")) (EVar "key")) (ELit LUnit)))) (EVar "hidden"))) (DoLet false true (PVar "holds") (ELam ((PVar "m")) (ELam ((PVar "ns")) (ELam ((PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "keys")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "ns")) (EVar "name")))))))) (DoLet false true (PVar "kept") (ELam ((PVar "hidesMethod")) (ELam ((PTuple (PVar "ns") (PVar "name") (PVar "key"))) (EBlock (DoLet false true (PVar "own") (ELam ((PVar "space")) (EApp (EApp (EApp (EVar "holds") (EVar "mid")) (EVar "space")) (EVar "name")))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "key") (EApp (EApp (EApp (EVar "mkKey") (EVar "mid")) (EVar "ns")) (EVar "name"))) (EApp (EVar "not") (EIf (EBinOp "==" (EVar "ns") (EVar "nsMethod")) (EBinOp "||" (EApp (EVar "own") (EVar "nsVal")) (EBinOp "&&" (EVar "hidesMethod") (EApp (EVar "own") (EVar "nsMethod")))) (EIf (EBinOp "==" (EVar "ns") (EVar "nsVal")) (EBinOp "||" (EApp (EVar "own") (EVar "nsVal")) (EApp (EVar "own") (EVar "nsMethod"))) (EIf (EBinOp "==" (EVar "ns") (EVar "nsTy")) (EBinOp "&&" (EApp (EVar "own") (EVar "nsTy")) (EBinOp "==" (EApp (EVar "own") (EVar "nsIface")) (EApp (EApp (EApp (EVar "holds") (EApp (EVar "keyModId") (EVar "key"))) (EVar "nsIface")) (EVar "name")))) (EApp (EVar "own") (EVar "ns")))))))))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "filter") (EApp (EVar "kept") (EVar "False"))) (EVar "exported")) (EApp (EApp (EVar "filter") (EApp (EVar "kept") (EVar "True"))) (EVar "hidden"))))))
 (DTypeSig false "addExportsGo" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyCon "Unit")))))
 (DFunDef false "addExportsGo" ((PVar "ctx") (PVar "mid") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "ns") (PVar "name") (PVar "originKey")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "addExport") (EVar "ctx")) (EVar "mid")) (EVar "ns")) (EVar "name")) (EVar "originKey"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DData Private "ImportScope" () ((variant "ImportScope" (ConNamed (field "impCtx" (TyCon "Ctx")) (field "impMe" (TyCon "String")) (field "impEnv" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "impAlias" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "impClash" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "impTrack" (TyCon "Bool"))))) ())
@@ -3919,7 +3953,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "whenAll" ((PCon "UseMember" PWild (PCon "True") PWild PWild) (PVar "f")) (EApp (EVar "f") (ELit LUnit)))
 (DFunDef false "whenAll" (PWild PWild) (ELit LUnit))
 (DTypeSig false "tyCtorsOf" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "tyCtorsOf" ((PVar "ctx") (PVar "me") (PVar "srcMod") (PVar "o")) (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "originFor") (EVar "ctx")) (EVar "me")) (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))) (EListLit) (EApp (EApp (EVar "flatMap") (EApp (EVar "ctorsIn") (EVar "ctx"))) (EApp (EApp (EVar "typesIn") (EVar "ctx")) (EApp (EApp (EApp (EVar "mkKey") (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))))))
+(DFunDef false "tyCtorsOf" ((PVar "ctx") (PVar "me") (PVar "srcMod") (PVar "o")) (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "originFor") (EVar "ctx")) (EVar "me")) (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))) (EListLit) (EBlock (DoLet false false (PVar "slot") (EApp (EApp (EApp (EVar "mkKey") (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))) (DoLet false false (PVar "types") (EApp (EApp (EVar "typesIn") (EVar "ctx")) (EVar "slot"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EVar "ctorsIn") (EVar "ctx"))) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "slot")))) (EVar "types")) (EListLit (EVar "slot")) (EVar "types")))))))
 (DTypeSig false "reExportTyCtors" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "reExportTyCtors" ((PVar "ctx") (PVar "mid") (PVar "srcMod") (PVar "o")) (EApp (EApp (EVar "forEachUnit") (EApp (EApp (EApp (EApp (EVar "tyCtorsOf") (EVar "ctx")) (EVar "mid")) (EVar "srcMod")) (EVar "o"))) (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reExportNs") (EVar "ctx")) (EVar "mid")) (EVar "srcMod")) (EVar "c")) (EVar "c")) (EVar "nsCtor")))))
 (DTypeSig false "forEachUnit" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyFun (TyVar "a") (TyCon "Unit")) (TyCon "Unit"))))
@@ -3936,7 +3970,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "trackMethods" (TyFun (TyCon "ImportScope") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "trackMethods" ((PVar "sc") (PVar "ifaceKey")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "name") (PVar "key"))) (EApp (EApp (EApp (EApp (EApp (EVar "addPrivate") (EFieldAccess (EVar "sc") "impCtx")) (EFieldAccess (EVar "sc") "impMe")) (EVar "nsMethod")) (EVar "name")) (EVar "key")))) (EApp (EApp (EVar "methodsIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "ifaceKey"))))
 (DTypeSig false "importWildRows" (TyFun (TyCon "ImportScope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "importWildRows" ((PVar "sc") (PVar "srcMod")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "False")) (EVar "srcMod"))) (DoLet false false (PVar "private") (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EVar "sc") "impCtx") "sibs")) (EFieldAccess (EVar "sc") "impMe")) (EVar "srcMod")) (arm (PCon "FullView") () (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "True")) (EVar "srcMod"))) (arm (PCon "ExportedView") () (EListLit)))) (DoExpr (EBinOp "++" (EVar "exported") (EVar "private")))))
+(DFunDef false "importWildRows" ((PVar "sc") (PVar "srcMod")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "False")) (EVar "srcMod"))) (DoLet false false (PVar "private") (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EVar "sc") "impCtx") "sibs")) (EFieldAccess (EVar "sc") "impMe")) (EVar "srcMod")) (arm (PCon "FullView") () (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "True")) (EVar "srcMod"))) (arm (PCon "ExportedView") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "surfaceRows") (EFieldAccess (EVar "sc") "impCtx")) (EVar "srcMod")) (EVar "exported")) (EVar "private")))))
 (DTypeSig false "walkImport" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyFun (TyCon "UsePath") (TyCon "Unit")))))
 (DFunDef false "walkImport" (PWild PWild (POr (PCon "UseName" (PList)) (PCon "UseName" (PList PWild)))) (ELit LUnit))
 (DFunDef false "walkImport" ((PVar "w") (PVar "loc") (PCon "UseName" (PVar "ns"))) (EApp (EApp (EVar "splitUseName") (EVar "ns")) (ELam ((PVar "srcMod") (PVar "nm") PWild) (EApp (EApp (EApp (EApp (EVar "recordImported") (EVar "w")) (EVar "srcMod")) (EVar "nm")) (EApp (EApp (EVar "endToken") (EVar "nm")) (EVar "loc"))))))
@@ -4622,7 +4656,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "reExportNs" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))))
 (DFunDef false "reExportNs" ((PVar "ctx") (PVar "mid") (PVar "srcMod") (PVar "o") (PVar "l") (PVar "ns")) (EMatch (EApp (EApp (EApp (EVar "originIn") (EVar "ctx")) (EVar "False")) (EApp (EApp (EApp (EVar "mkKey") (EVar "srcMod")) (EVar "ns")) (EVar "o"))) (arm (PCon "Some" (PVar "originKey")) () (EApp (EApp (EApp (EApp (EApp (EVar "addExport") (EVar "ctx")) (EVar "mid")) (EVar "ns")) (EVar "l")) (EVar "originKey"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "reExportWild" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "reExportWild" ((PVar "ctx") (PVar "mid") (PVar "srcMod")) (EApp (EApp (EApp (EVar "addExportsGo") (EVar "ctx")) (EVar "mid")) (EApp (EApp (EApp (EVar "membersIn") (EVar "ctx")) (EVar "False")) (EVar "srcMod"))))
+(DFunDef false "reExportWild" ((PVar "ctx") (PVar "mid") (PVar "srcMod")) (EApp (EApp (EApp (EVar "addExportsGo") (EVar "ctx")) (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "surfaceRows") (EVar "ctx")) (EVar "srcMod")) (EApp (EApp (EApp (EVar "membersIn") (EVar "ctx")) (EVar "False")) (EVar "srcMod"))) (EListLit))))
+(DTypeSig false "surfaceRows" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "surfaceRows" ((PVar "ctx") (PVar "mid") (PVar "exported") (PVar "hidden")) (EBlock (DoLet false false (PVar "keys") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple PWild PWild (PVar "key"))) (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "keys")) (EVar "key")) (ELit LUnit)))) (EVar "exported"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple PWild PWild (PVar "key"))) (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "keys")) (EVar "key")) (ELit LUnit)))) (EVar "hidden"))) (DoLet false true (PVar "holds") (ELam ((PVar "m")) (ELam ((PVar "ns")) (ELam ((PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "keys")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "ns")) (EVar "name")))))))) (DoLet false true (PVar "kept") (ELam ((PVar "hidesMethod")) (ELam ((PTuple (PVar "ns") (PVar "name") (PVar "key"))) (EBlock (DoLet false true (PVar "own") (ELam ((PVar "space")) (EApp (EApp (EApp (EVar "holds") (EVar "mid")) (EVar "space")) (EVar "name")))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "key") (EApp (EApp (EApp (EVar "mkKey") (EVar "mid")) (EVar "ns")) (EVar "name"))) (EApp (EVar "not") (EIf (EBinOp "==" (EVar "ns") (EVar "nsMethod")) (EBinOp "||" (EApp (EVar "own") (EVar "nsVal")) (EBinOp "&&" (EVar "hidesMethod") (EApp (EVar "own") (EVar "nsMethod")))) (EIf (EBinOp "==" (EVar "ns") (EVar "nsVal")) (EBinOp "||" (EApp (EVar "own") (EVar "nsVal")) (EApp (EVar "own") (EVar "nsMethod"))) (EIf (EBinOp "==" (EVar "ns") (EVar "nsTy")) (EBinOp "&&" (EApp (EVar "own") (EVar "nsTy")) (EBinOp "==" (EApp (EVar "own") (EVar "nsIface")) (EApp (EApp (EApp (EVar "holds") (EApp (EVar "keyModId") (EVar "key"))) (EVar "nsIface")) (EVar "name")))) (EApp (EVar "own") (EVar "ns")))))))))))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "filter") (EApp (EVar "kept") (EVar "False"))) (EVar "exported")) (EApp (EApp (EMethodRef "filter") (EApp (EVar "kept") (EVar "True"))) (EVar "hidden"))))))
 (DTypeSig false "addExportsGo" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyCon "Unit")))))
 (DFunDef false "addExportsGo" ((PVar "ctx") (PVar "mid") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "ns") (PVar "name") (PVar "originKey")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "addExport") (EVar "ctx")) (EVar "mid")) (EVar "ns")) (EVar "name")) (EVar "originKey"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DData Private "ImportScope" () ((variant "ImportScope" (ConNamed (field "impCtx" (TyCon "Ctx")) (field "impMe" (TyCon "String")) (field "impEnv" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "impAlias" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "impClash" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "impTrack" (TyCon "Bool"))))) ())
@@ -4656,7 +4692,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "whenAll" ((PCon "UseMember" PWild (PCon "True") PWild PWild) (PVar "f")) (EApp (EVar "f") (ELit LUnit)))
 (DFunDef false "whenAll" (PWild PWild) (ELit LUnit))
 (DTypeSig false "tyCtorsOf" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "tyCtorsOf" ((PVar "ctx") (PVar "me") (PVar "srcMod") (PVar "o")) (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "originFor") (EVar "ctx")) (EVar "me")) (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))) (EListLit) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ctorsIn") (EVar "ctx"))) (EApp (EApp (EVar "typesIn") (EVar "ctx")) (EApp (EApp (EApp (EVar "mkKey") (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))))))
+(DFunDef false "tyCtorsOf" ((PVar "ctx") (PVar "me") (PVar "srcMod") (PVar "o")) (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "originFor") (EVar "ctx")) (EVar "me")) (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))) (EListLit) (EBlock (DoLet false false (PVar "slot") (EApp (EApp (EApp (EVar "mkKey") (EVar "srcMod")) (EVar "nsTy")) (EVar "o"))) (DoLet false false (PVar "types") (EApp (EApp (EVar "typesIn") (EVar "ctx")) (EVar "slot"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ctorsIn") (EVar "ctx"))) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "slot")))) (EVar "types")) (EListLit (EVar "slot")) (EVar "types")))))))
 (DTypeSig false "reExportTyCtors" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "reExportTyCtors" ((PVar "ctx") (PVar "mid") (PVar "srcMod") (PVar "o")) (EApp (EApp (EVar "forEachUnit") (EApp (EApp (EApp (EApp (EVar "tyCtorsOf") (EVar "ctx")) (EVar "mid")) (EVar "srcMod")) (EVar "o"))) (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reExportNs") (EVar "ctx")) (EVar "mid")) (EVar "srcMod")) (EVar "c")) (EVar "c")) (EVar "nsCtor")))))
 (DTypeSig false "forEachUnit" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyFun (TyVar "a") (TyCon "Unit")) (TyCon "Unit"))))
@@ -4673,7 +4709,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "trackMethods" (TyFun (TyCon "ImportScope") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "trackMethods" ((PVar "sc") (PVar "ifaceKey")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "name") (PVar "key"))) (EApp (EApp (EApp (EApp (EApp (EVar "addPrivate") (EFieldAccess (EVar "sc") "impCtx")) (EFieldAccess (EVar "sc") "impMe")) (EVar "nsMethod")) (EVar "name")) (EVar "key")))) (EApp (EApp (EVar "methodsIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "ifaceKey"))))
 (DTypeSig false "importWildRows" (TyFun (TyCon "ImportScope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "importWildRows" ((PVar "sc") (PVar "srcMod")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "False")) (EVar "srcMod"))) (DoLet false false (PVar "private") (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EVar "sc") "impCtx") "sibs")) (EFieldAccess (EVar "sc") "impMe")) (EVar "srcMod")) (arm (PCon "FullView") () (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "True")) (EVar "srcMod"))) (arm (PCon "ExportedView") () (EListLit)))) (DoExpr (EBinOp "++" (EVar "exported") (EVar "private")))))
+(DFunDef false "importWildRows" ((PVar "sc") (PVar "srcMod")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "False")) (EVar "srcMod"))) (DoLet false false (PVar "private") (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EVar "sc") "impCtx") "sibs")) (EFieldAccess (EVar "sc") "impMe")) (EVar "srcMod")) (arm (PCon "FullView") () (EApp (EApp (EApp (EVar "membersIn") (EFieldAccess (EVar "sc") "impCtx")) (EVar "True")) (EVar "srcMod"))) (arm (PCon "ExportedView") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "surfaceRows") (EFieldAccess (EVar "sc") "impCtx")) (EVar "srcMod")) (EVar "exported")) (EVar "private")))))
 (DTypeSig false "walkImport" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyFun (TyCon "UsePath") (TyCon "Unit")))))
 (DFunDef false "walkImport" (PWild PWild (POr (PCon "UseName" (PList)) (PCon "UseName" (PList PWild)))) (ELit LUnit))
 (DFunDef false "walkImport" ((PVar "w") (PVar "loc") (PCon "UseName" (PVar "ns"))) (EApp (EApp (EVar "splitUseName") (EVar "ns")) (ELam ((PVar "srcMod") (PVar "nm") PWild) (EApp (EApp (EApp (EApp (EVar "recordImported") (EVar "w")) (EVar "srcMod")) (EVar "nm")) (EApp (EApp (EVar "endToken") (EVar "nm")) (EVar "loc"))))))

@@ -1,0 +1,5 @@
+export effect Audit
+
+export
+runA : (Int -> <Audit> Int) -> Int -> <Audit> Int
+runA f x = f x

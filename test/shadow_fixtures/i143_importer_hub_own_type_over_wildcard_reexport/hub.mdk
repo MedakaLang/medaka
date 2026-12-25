@@ -1,0 +1,10 @@
+export import a.*
+
+public export data T =
+  | T Int
+  | TH Int
+
+export
+fromHub : T -> Int
+fromHub (T n) = n + 100
+fromHub (TH n) = n + 200

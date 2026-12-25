@@ -1,0 +1,4 @@
+import hub as H
+import other as H
+
+main = println (H.through 1)

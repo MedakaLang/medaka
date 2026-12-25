@@ -406,7 +406,9 @@ indexExports exp = { exp |
   ctorTypes =
     omFromPairs
       (reverseL
-        (flatMap ((ty, ctors) => map (c => (c, ty)) ctors) exp.expTypeCtors))
+        (flatMap
+          ((ty, ctors) => map (c => (c, ty)) ctors)
+          (newtypesLast exp exp.expTypeCtors)))
       omEmpty,
   ctorSet = omFromNames (importableCtors exp) omEmpty,
   typeSet = omFromNames exp.expTypes omEmpty,
@@ -419,9 +421,26 @@ indexExports exp = { exp |
   ctorOrigin = omFromPairs exp.expCtorOrigins omEmpty,
 }
 
+-- The rows of [exp]'s `newtype`s after every other: a constructor an import can
+-- bind answers over a `newtype`'s of its spelling.
+newtypesLast : ModuleExports ->
+  List (String, List String) ->
+  List (String, List String)
+newtypesLast exp rows = match exp.expNewtypeCtors
+  [] => rows
+  _ =>
+    filterList (r => not (isNewtypeExport (fst r) exp)) rows
+      ++ filterList (r => isNewtypeExport (fst r) exp) rows
+
+-- The constructors `name(..)` brings from [exp]: those of every type the name
+-- denotes there, so the order of two re-exports that carry a type each decides
+-- nothing.  `None` when no such type has one.
 export
 typeCtorsOf : String -> ModuleExports -> Option (List String)
-typeCtorsOf name exp = lookupAssoc name exp.expTypeCtors
+typeCtorsOf name exp = match filterList (r => fst r == name) exp.expTypeCtors
+  [] => None
+  [(_, cs)] => Some cs
+  rows => Some (dedup (flatMap snd rows))
 
 -- What a type's declaration makes of its constructors: a `public export data`
 -- exports them, an `export data` withholds them, a `newtype`'s are never
@@ -456,13 +475,31 @@ declKindIn name dexp
   | isSome (typeCtorsOf name dexp) = DeclData
   | otherwise = DeclAlias
 
--- Reverse of typeCtorsOf: the type a constructor belongs to, if `name` is a
--- plain (non-newtype) constructor this module exports. Used to refuse a bare
--- `import m.{Ctor}` member (#3314) — the message needs the owning type's name
--- for the `T(..)` remedy it offers.
+-- Reverse of typeCtorsOf: the type whose `T(..)` brings constructor `name` from
+-- this module.  A constructor carried beside an own declaration of its type's
+-- name has none here (`buildSurface`); `ctorHomesOn` finds its type where it is
+-- declared.
 export
 typeOfCtor : String -> ModuleExports -> Option String
 typeOfCtor name exp = omLookup name exp.ctorTypes
+
+-- (declaring module, type) for each constructor [name] an import of [exp] can
+-- bind, read from the declaring module's own surface, which [declarer] answers:
+-- the homes `import <module>.{<type>(..)}` brings it from.
+export
+ctorHomesOn : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  String ->
+  List (String, String)
+ctorHomesOn declarer exp name
+  | omHasKey name exp.ctorSet =
+    filterMap
+      (d => do
+        dexp <- if d == exp.modId then Some exp else declarer d
+        t <- typeOfCtor name dexp
+        if isNewtypeExport t dexp then None else Some (d, t))
+      (optionOr [] (omLookup name exp.ctorDeclarers))
+  | otherwise = []
 
 -- newtype's type name, if `name` is that newtype's exported ctor (#1311).
 export
@@ -591,14 +628,13 @@ export
 expandMemberNames : ModuleExports -> UseMember -> List ExpandedMember
 expandMemberNames exp (m@(UseMember name False _ _))
   | bindsNonCtorExport exp name = [memberEntry m]
+  -- the empty arms are the refusals; see expandMemberErrs
+  | omHasKey name exp.ctorSet = []
   | otherwise = match newtypeTypeOfCtor name exp
-    -- the empty arms are the refusals; see expandMemberErrs
     Some _ => []
-    None => match typeOfCtor name exp
+    None => match lookupAssoc name exp.expAbstractCtors
       Some _ => []
-      None => match lookupAssoc name exp.expAbstractCtors
-        Some _ => []
-        None => [memberEntry m]
+      None => [memberEntry m]
 expandMemberNames exp (m@(UseMember name True loc _))
   | isNewtypeExport name exp =
     -- keep the TYPE name bound (mirrors abstract `data`: `NT` itself is
@@ -611,7 +647,7 @@ expandMemberNames exp (m@(UseMember name True loc _))
   | otherwise =
     let ctors = optionOr [] (typeCtorsOf name exp)
     let spelled =
-      if isSome (typeOfCtor name exp) && not (contains name ctors) then
+      if omHasKey name exp.ctorSet && not (contains name ctors) then
         [name]
       else
         []
@@ -669,11 +705,20 @@ wildBoundNames exp =
     ++ map (c => Spelling c True) (importableCtors exp)
 
 -- The constructors [exp] exports that an import can bind: every one but a
--- `newtype`'s.
+-- `newtype`'s, whose spelling another module's constructor it carries may share.
 importableCtors : ModuleExports -> List String
-importableCtors exp =
-  let newtypeCtors = map fst exp.expNewtypeCtors
-  filterList (c => not (contains c newtypeCtors)) exp.expCtors
+importableCtors exp = match exp.expNewtypeCtors
+  [] => exp.expCtors
+  newtypes =>
+    let carried =
+      omFromNames
+        (map fst (filterList ((_, d) => d /= exp.modId) exp.expCtorOrigins))
+        omEmpty
+    let own = omFromNames (map fst newtypes) omEmpty
+    dedup
+      (filterList
+        (c => not (omHasKey c own) || omHasKey c carried)
+        exp.expCtors)
 
 -- The spellings of [bound], what [path] binds from [exp], in namespace [ns]: a
 -- constructor is a spelling bound as one, a type or an interface a spelling
@@ -719,8 +764,8 @@ typeOnlyCtors (UseName ns) exp = match singleImportName ns
 typeOnlyCtors _ _ = []
 
 -- The constructors an import of [prog] asks for with `T(..)` on a type its
--- module exports abstractly, or on a `newtype`, whose constructor no module
--- exports.  The import is refused (`NoExportedConstructors`), and each later
+-- module exports abstractly, on a `newtype`, whose constructor no module
+-- exports, or on a type whose constructors its module hides (`hiddenCtors`).  The import is refused (`NoExportedConstructors`), and each later
 -- occurrence of one of these names is the same fault, so resolve reports it
 -- once, at the import.
 export
@@ -728,21 +773,44 @@ refusedAbstractCtors : OrdMap ModuleExports -> List Decl -> List String
 refusedAbstractCtors known prog =
   flatMap
     (p => match findExports (useModId p) known
-      Some exp => refusedInPath p exp
+      Some exp => refusedInPath (m => findExports m known) p exp
       None => [])
     (carriedPaths FullView prog)
 
-refusedInPath : UsePath -> ModuleExports -> List String
-refusedInPath (UseGroup _ members) exp =
+refusedInPath : (String -> Option ModuleExports) ->
+  UsePath ->
+  ModuleExports ->
+  List String
+refusedInPath declarer (UseGroup _ members) exp =
   flatMap
     (m => match m
       UseMember t True _ _ =>
         filterMap
-          (row => if snd row == t then Some (fst row) else None)
-          (exp.expAbstractCtors ++ exp.expNewtypeCtors)
+            (row => if snd row == t then Some (fst row) else None)
+            (exp.expAbstractCtors ++ exp.expNewtypeCtors)
+          ++ hiddenCtors declarer exp t
       _ => [])
     members
-refusedInPath _ _ = []
+refusedInPath _ _ _ = []
+
+-- The constructors of a type [t] that [exp] carries from the module that
+-- declares it, when an own constructor of [exp] has the spelling of one and
+-- `t(..)` on [exp] brings none.
+export
+hiddenCtors : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  String ->
+  List String
+hiddenCtors declarer exp t
+  | isSome (typeCtorsOf t exp) = []
+  | otherwise = optionOr [] (do
+    (d, _) <- typeDeclOf declarer exp t
+    dexp <- if d == exp.modId then None else declarer d
+    cs <- typeCtorsOf t dexp
+    if anyList (c => omLookup c exp.ctorDeclarers == Some [exp.modId]) cs then
+      Some cs
+    else
+      None)
 
 ctorsOfNamedType : ModuleExports -> String -> List (String, String)
 ctorsOfNamedType exp name
@@ -1419,6 +1487,11 @@ withSubjectView _ known None = known
 withSubjectView coreExp known (Some (mid, prog)) =
   omInsert mid (fullExportsOf coreExp known mid prog) known
 
+-- The surface of module [modId] under [view]: in every namespace each name it
+-- declares there, then the names its re-exports carry.  Its own declaration
+-- settles a name in the namespace it declares it in, so what it carries under
+-- that spelling is no part of the surface (docs/spec/SHADOW-SEMANTICS.md, L10(a));
+-- `ownSettled` states the same rule for the value ladder.
 buildSurface : ExportView ->
   ModuleExports ->
   OrdMap ModuleExports ->
@@ -1429,26 +1502,51 @@ buildSurface : ExportView ->
 buildSurface view coreExp known modId prog ifaceVals =
   let paths = carriedPaths view prog
   let carried ns = carriedIn ns coreExp known paths
-  let both ns = directUnder view ns prog ++ carried ns
-  let originsOf names ns = map (n => (n, modId)) names ++ carried ns
+  let ownedHere = map (n => (n, modId))
   let values = directUnder view nsValues prog
   let types = directUnder view nsTypes prog
   let ctors = directUnder view nsCtors prog
   let ifaces = directUnder view nsInterfaces prog
   let effects = directUnder view nsEffects prog
+  let newtypeCtors = directUnder view nsNewtypeCtors prog
+  let ownTypes = omFromNames types omEmpty
+  let ownIfaces = omFromNames ifaces omEmpty
+  let ownEffects = omFromNames effects omEmpty
+  -- A `newtype`'s constructor leaves its module by no import, so it settles
+  -- nothing.
+  let ownCtors =
+    omFromNames
+      (filterNotIn (omFromNames (map fst newtypeCtors) omEmpty) ctors)
+      omEmpty
   indexExports ModuleExports {
     modId = modId,
     expValues = values ++ ifaceVals ++ carried nsValues,
-    expTypes = types ++ carried nsTypes,
-    expAbstractData = both nsAbstractData,
-    expCtors = ctors ++ carried nsCtors,
-    expTypeCtors = both nsTypeCtors,
-    expFieldOwners = both nsFieldOwners,
-    expInterfaces = ifaces ++ carried nsInterfaces,
-    expIfaceMethods = both nsIfaceMethods,
-    expIfaceOrigins = originsOf ifaces nsIfaceOrigins,
-    expTypeOrigins = originsOf types nsTypeOrigins,
-    expCtorOrigins = originsOf ctors nsCtorOrigins,
+    expTypes = types ++ filterNotIn ownTypes (carried nsTypes),
+    expAbstractData =
+      directUnder view nsAbstractData prog
+        ++ filterNotIn ownTypes (carried nsAbstractData),
+    expCtors = ctors ++ filterNotIn ownCtors (carried nsCtors),
+    expTypeCtors =
+      directUnder view nsTypeCtors prog
+        ++ withoutCtors ownCtors (rowsNotIn ownTypes (carried nsTypeCtors)),
+    expFieldOwners =
+      directUnder view nsFieldOwners prog
+        ++ filterList
+          ((_, owner) => not (omHasKey owner ownCtors))
+          (carried nsFieldOwners),
+    expInterfaces = ifaces ++ filterNotIn ownIfaces (carried nsInterfaces),
+    expIfaceMethods =
+      directUnder view nsIfaceMethods prog
+        ++ rowsNotIn ownIfaces (carried nsIfaceMethods),
+    expIfaceOrigins =
+      ownedHere ifaces ++ rowsNotIn ownIfaces (carried nsIfaceOrigins),
+    expTypeOrigins =
+      ownedHere types ++ rowsNotIn ownTypes (carried nsTypeOrigins),
+    expCtorOrigins =
+      ctorOriginRows
+        (ownedHere ctors)
+        ownCtors
+        (rowsNotIn ownCtors (carried nsCtorOrigins)),
     expValueOrigins =
       valueOrigins
         (ownSettled (map (ownValueRow modId NsValue) values
@@ -1460,9 +1558,10 @@ buildSurface view coreExp known modId prog ifaceVals =
           ExportedView => []
           FullView =>
             carriedIn nsValueOrigins coreExp known (plainUsePaths prog))),
-    expEffects = effects ++ carried nsEffects,
-    expEffectOrigins = originsOf effects nsEffectOrigins,
-    expNewtypeCtors = directUnder view nsNewtypeCtors prog,
+    expEffects = effects ++ filterNotIn ownEffects (carried nsEffects),
+    expEffectOrigins =
+      ownedHere effects ++ rowsNotIn ownEffects (carried nsEffectOrigins),
+    expNewtypeCtors = newtypeCtors,
     expAbstractCtors = directUnder view nsAbstractCtors prog,
     unexportedNames = _ => unexportedUnder view prog,
     nameSet = omEmpty,
@@ -1477,6 +1576,38 @@ buildSurface view coreExp known modId prog ifaceVals =
     ownerSet = omEmpty,
     ctorOrigin = omEmpty,
   }
+
+filterNotIn : OrdMap Unit -> List String -> List String
+filterNotIn settled names = filterList (n => not (omHasKey n settled)) names
+
+rowsNotIn : OrdMap Unit -> List (String, a) -> List (String, a)
+rowsNotIn settled rows = filterList ((n, _) => not (omHasKey n settled)) rows
+
+-- The own constructor rows [own], then the [carried] ones.  An own `newtype`'s
+-- constructor, which is not in [settled], yields to a carried constructor of its
+-- spelling: no import of the module binds it.
+ctorOriginRows : List (String, String) ->
+  OrdMap Unit ->
+  List (String, String) ->
+  List (String, String)
+ctorOriginRows own _ [] = own
+ctorOriginRows own settled carried =
+  let brought = omFromNames (map fst carried) omEmpty
+  filterList ((c, _) => omHasKey c settled || not (omHasKey c brought)) own
+    ++ carried
+
+-- Carried `expTypeCtors` rows less the constructors [settled] holds: a carried
+-- type's `T(..)` brings none of them.  A type left with none has no row, as in
+-- `carriedTypeCtors`.
+withoutCtors : OrdMap Unit ->
+  List (String, List String) ->
+  List (String, List String)
+withoutCtors settled rows =
+  filterMap
+    ((t, cs) => match filterNotIn settled cs
+      [] => None
+      kept => Some (t, kept))
+    rows
 
 -- The names [prog] declares that [view] leaves out; see `unexportedNames`.
 unexportedUnder : ExportView -> List Decl -> List String
@@ -1621,20 +1752,40 @@ carriedIfaceVals : ModuleExports -> List String -> List String
 carriedIfaceVals src origins = map snd (carriedIfaceMethods src origins)
 
 -- `carriedIfaceVals` with the module that declares each method's interface.
--- An interface the source lists without an origin is the source's own.
+-- An interface the source lists without an origin is the source's own.  A method
+-- whose spelling the source's surface gives to another declaration is not carried:
+-- the source's own value settles it there.
 carriedIfaceMethods : ModuleExports -> List String -> List (String, String)
 carriedIfaceMethods src origins =
   match filterInSet (omFromNames src.expInterfaces omEmpty) origins
     [] => []
     carried =>
-      let values = omFromNames src.expValues omEmpty
+      let methods =
+        omFromNames
+          (filterMap
+            ((n, d) =>
+              if d.vdNs == NsMethod then
+                Some (methodKey d.vdModule n)
+              else
+                None)
+            (valueOriginRows src))
+          omEmpty
       let owners = omFromPairs (reverseL src.expIfaceOrigins) omEmpty
       flatMap
         (i =>
-          map
-            (m => (optionOr src.modId (omLookup i owners), m))
-            (filterInSet values (ifaceMethodsOf i src.expIfaceMethods)))
+          let owner = optionOr src.modId (omLookup i owners)
+          filterMap
+            (m =>
+              if omHasKey (methodKey owner m) methods then
+                Some (owner, m)
+              else
+                None)
+            (ifaceMethodsOf i src.expIfaceMethods))
         carried
+
+-- One key for a method of module [owner]; no module id or name holds a space.
+methodKey : String -> String -> String
+methodKey owner m = "\{owner} \{m}"
 
 -- `nsTypeCtors`' carriage rule, given the hop's re-exported origins and the
 -- constructors it re-exports.

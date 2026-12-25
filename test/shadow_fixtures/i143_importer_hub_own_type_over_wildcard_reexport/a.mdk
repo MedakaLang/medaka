@@ -1,0 +1,8 @@
+public export data T =
+  | T Int
+  | TA Int
+
+export
+fromA : T -> Int
+fromA (T n) = n + 1000
+fromA (TA n) = n + 2000

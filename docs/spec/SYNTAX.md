@@ -1469,7 +1469,9 @@ same `length`. An explicit import of a name the module also declares at top leve
 error at the import member; a wildcard import loses to the module's own declaration
 silently. The same holds for a constructor, type, interface or effect label the module
 declares: `import m.{T(..)}` beside an own `T`, or beside an own constructor that `T(..)`
-brings, is an error at the member (SHADOW-SEMANTICS NS1). An interface method and a
+brings, is an error at the member (SHADOW-SEMANTICS NS1). What the module
+exports follows the same order in each namespace: its own exported declaration hides one of
+the same spelling that an `export import m.*` would carry (SHADOW-SEMANTICS L10). An interface method and a
 top-level function of one name in one module is a duplicate-declaration error. Record
 fields are not bare bindings (`w.size` reads a field).
 

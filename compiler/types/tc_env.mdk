@@ -1586,6 +1586,8 @@ methodEnvGo gctx (m :: rest) env =
     meByName = methodRowsInto gctx m.demOrd m.demDecls env.meByName,
     meExports = omInsert m.demId exportRow env.meExports,
     meIfaceExports = omInsert m.demId ifaceRow env.meIfaceExports,
+    meIfaceKeys =
+      omInsert m.demId (ifaceKeyRow env.meIfaceKeys m.demDecls) env.meIfaceKeys,
     meCoreIfaceSet =
       if m.demId == "core" then
         namesToSet (flatMap snd ifaceRow) omEmpty
@@ -1625,13 +1627,65 @@ withoutOwnValues decls rows =
 -- full view what their plain imports bring.
 methodRowUnder : ExportView -> MethodEnv -> List Decl -> List (String, Ident)
 methodRowUnder ExportedView env decls =
-  declMethodIdentsUnder ExportedView decls ++ reexportedMethodIdents env decls
+  declMethodIdentsUnder ExportedView decls
+    ++ unsettledReexports ExportedView env decls
 methodRowUnder FullView env decls =
   declMethodIdentsUnder FullView decls
-    ++ reexportedMethodIdents env decls
+    ++ unsettledReexports FullView env decls
     ++ withoutOwnValues
       decls
       (flatMap (reexportedMethodIdentsOf env) (plainUsePaths decls))
+
+-- The method identities [decls] re-export, less those spelled like a value it declares
+-- under [view]: its own value settles the name, so no importer of the module reads the
+-- method by it (`docs/spec/SHADOW-SEMANTICS.md` L10(a); `ownSettled` in
+-- `compiler/frontend/visibility.mdk` states the rule for the export surface).
+unsettledReexports : ExportView ->
+  MethodEnv ->
+  List Decl ->
+  List (String, Ident)
+unsettledReexports view env decls = match reexportedMethodIdents env decls
+  [] => []
+  carried =>
+    let own = omFromNames (directUnder view nsValues decls) omEmpty
+    filterList (r => not (omHasKey (fst r) own)) carried
+
+-- The interfaces an importer of [decls] reads by name, each with its declaration's
+-- key: the public ones [decls] declares, then what it re-exports under a name it does
+-- not declare.
+ifaceKeyRow : OrdMap (List (String, RegKey)) ->
+  List Decl ->
+  List (String, RegKey)
+ifaceKeyRow keys decls =
+  let own = ownIfaceKeys decls
+  match flatMap (carriedIfaceKeys keys) (pubUsePaths decls)
+    [] => own
+    carried =>
+      let declared = omFromNames (map fst own) omEmpty
+      own ++ filterList (r => not (omHasKey (fst r) declared)) carried
+
+ownIfaceKeys : List Decl -> List (String, RegKey)
+ownIfaceKeys decls = match directUnder ExportedView nsInterfaces decls
+  [] => []
+  public_ =>
+    let shown = omFromNames public_ omEmpty
+    classEnvDeclFacts decls
+      |> filterList ((n, _, _, _, _, _, _) => omHasKey n shown)
+      |> map ((n, _, _, _, _, origin, _) => (
+        n,
+        regKeyOfTab (ifaceTabKey origin n),
+      ))
+
+carriedIfaceKeys : OrdMap (List (String, RegKey)) ->
+  UsePath ->
+  List (String, RegKey)
+carriedIfaceKeys keys path =
+  let src = optionOr [] (omLookup (useModId path) keys)
+  match importedBindings path
+    None => src
+    Some bs =>
+      let named = omFromNames (map fst bs) omEmpty
+      filterList (r => omHasKey (fst r) named) src
 
 -- `methodRowUnder` for the interface rows, out of the folded index [ifaces].
 ifaceRowUnder : ExportView ->
@@ -3935,10 +3989,7 @@ reexportedMethodIdentsOf env path =
       None => src
       Some bs =>
         flatMap (b => reexportRenamed b src) bs
-          ++ ifaceNamedMethodIdents
-            path
-            (optionOr [] (omLookup mid env.meIfaceExports))
-            src
+          ++ ifaceNamedMethodIdents env path src
 
 -- The method rows importer [importer] reads of module [mid], under
 -- `viewFor`: [mid]'s `meExports` row, or its `meSubjectExports` row when
@@ -3989,16 +4040,26 @@ ifaceNamedMethodNames path ifaces = match importedBindings path
         (n => not (contains n named))
         (flatMap snd (selectIfaceRows path ifaces)))
 
--- `ifaceNamedMethodNames` as identities.  [methods] holds method rows only, so a
--- value spelled like a carried method is never selected, whichever import of the
--- source brought it.
-ifaceNamedMethodIdents : UsePath ->
-  List (String, List String) ->
+-- `ifaceNamedMethodNames` as identities, selected from the source's method rows
+-- [methods] by the declaration of the interface: neither a value nor a method of an
+-- interface the list does not name is carried for sharing a carried method's spelling.
+ifaceNamedMethodIdents : MethodEnv ->
+  UsePath ->
   List (String, Ident) ->
   List (String, Ident)
-ifaceNamedMethodIdents path ifaces methods =
-  let names = ifaceNamedMethodNames path ifaces
-  filterList (e => contains (fst e) names) methods
+ifaceNamedMethodIdents env path methods = match importedBindings path
+  None => []
+  Some bs => match carriedIfaceKeys env.meIfaceKeys path
+    [] => []
+    keyed =>
+      let named = omFromNames (map fst bs) omEmpty
+      let keys = map snd keyed
+      let declares i r = r.mrIdent == i && anyList (== r.mrIface) keys
+      filterList
+        ((n, i) =>
+          not (omHasKey n named)
+            && anyList (declares i) (optionOr [] (omLookup n env.meByName)))
+        methods
 
 -- The scheme rows [path] carries by naming an interface, out of the graph's method
 -- tables.  Each is keyed by the method's identity and read from the table of the
@@ -4017,8 +4078,8 @@ ifaceNamedMethodRows gctx coreV depEnv path =
   flatMap
     (declaredRow coreV depEnv)
     (ifaceNamedMethodIdents
+      menv
       path
-      (optionOr [] (omLookup mid menv.meIfaceExports))
       (optionOr [] (omLookup mid menv.meExports)))
 
 declaredRow : List (String, a) ->

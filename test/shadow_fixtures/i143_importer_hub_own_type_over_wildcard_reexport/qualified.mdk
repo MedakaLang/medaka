@@ -1,0 +1,9 @@
+import hub as H
+
+weigh : H.T -> Int
+weigh v = H.fromHub v
+
+main =
+  println (weigh (H.T 1))
+  println (weigh (H.TH 1))
+  println (H.fromA (H.TA 1))
