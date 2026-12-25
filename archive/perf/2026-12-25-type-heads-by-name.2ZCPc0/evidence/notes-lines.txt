@@ -1,0 +1,40 @@
+1	basetree	units: no module changed since the last emission|
+6	basetree	build: emit 1s; one stage; stage B: 4s for emit + link; 1s after the link; generation 5
+11	probetree	units: this tree has no record of an emission, and plans from the one handed to it|units: frontend.observed_decls, tools.emit_units changed since the last emission, and no other unit is lowered again|
+45	probetree	
+72	probetree	build: two stages: asked for; emit 11s; stage A: by the builder in 16s; emit 45s; stage B: 48s for emit + link; 6s after the link; generation 5
+10	probetree	units: frontend.exhaust changed since the last emission, and no other unit is lowered again|
+22	probetree	build: emit 10s; one stage; stage B: 21s for emit + link; 0s after the link; generation 5
+46	probetree	units: the whole program is emitted: frontend.exhaust hands every unit that sees it something else|units: 198 of 471 have another key than at the last emission; another source: frontend.exhaust; another interface digest: frontend.exhaust|
+58	probetree	build: emit 46s; one stage; stage B: 55s for emit + link; 1s after the link; generation 5
+43	probetree	units: the whole program is emitted: frontend.exhaust hands every unit that sees it something else|units: 198 of 471 have another key than at the last emission; another source: frontend.exhaust; another interface digest: frontend.exhaust|
+63	probetree	build: emit 43s; one stage; stage B: 60s for emit + link; 1s after the link; generation 5
+44	probetree	units: the whole program is emitted: frontend.exhaust hands every unit that sees it something else|units: 199 of 471 have another key than at the last emission; another source: frontend.exhaust, frontend.observed_decls, tools.emit_units; another interface digest: frontend.exhaust|
+59	probetree	
+127	probetree	build: two stages: asked for; emit 44s; stage A: by the builder in 51s; emit 59s; stage B: 64s for emit + link; 8s after the link; generation 5
+13	probetree	units: frontend.exhaust changed since the last emission, and no other unit is lowered again|
+27	probetree	build: emit 13s; one stage; stage B: 24s for emit + link; 1s after the link; generation 5
+2	probetree	units: frontend.exhaust changed since the last emission, and no other unit is lowered again|
+15	probetree	build: emit 2s; one stage; stage B: 12s for emit + link; 1s after the link; generation 5
+2	probetree	units: frontend.exhaust changed since the last emission, and no other unit is lowered again|
+11	probetree	build: emit 2s; one stage; stage B: 10s for emit + link; 0s after the link; generation 5
+54	probetree	
+167	probetree	build: emit 54s; one stage; stage B: 166s for emit + link; 0s after the link; generation 5
+13	probetree	units: frontend.exhaust, tools.lint_walk changed since the last emission, and no other unit is lowered again|
+24	probetree	build: emit 13s; one stage; stage B: 22s for emit + link; 1s after the link; generation 5
+2	probetree	units: frontend.exhaust changed since the last emission, and no other unit is lowered again|
+12	probetree	build: emit 2s; one stage; stage B: 10s for emit + link; 0s after the link; generation 5
+2	probetree	units: frontend.exhaust changed since the last emission, and no other unit is lowered again|
+10	probetree	build: emit 2s; one stage; stage B: 9s for emit + link; 0s after the link; generation 5
+42	probetree	
+157	probetree	build: emit 42s; one stage; stage B: 154s for emit + link; 1s after the link; generation 5
+8	probetree	build: the binary came from the cache; generation 5
+16	probetree	units: frontend.exhaust, tools.emit_units, tools.lint_walk changed since the last emission, and no other unit is lowered again|
+28	probetree	build: emit 16s; one stage; stage B: 26s for emit + link; 1s after the link; generation 5
+2	probetree	build: the binary came from the cache; generation 5
+3	basetree	units: frontend.exhaust changed since the last emission, and no other unit is lowered again|
+13	basetree	build: emit 3s; one stage; stage B: 12s for emit + link; 0s after the link; generation 5
+39	basetree	units: the whole program is emitted: frontend.exhaust changed in more than function bodies, signatures and constructors|units: 198 of 470 have another key than at the last emission; another source: frontend.exhaust; another interface digest: frontend.exhaust|
+49	basetree	build: emit 39s; one stage; stage B: 46s for emit + link; 1s after the link; generation 5
+36	basetree	units: the whole program is emitted: frontend.exhaust changed in more than function bodies, signatures and constructors|units: 198 of 470 have another key than at the last emission; another source: frontend.exhaust; another interface digest: frontend.exhaust|
+45	basetree	build: emit 36s; one stage; stage B: 44s for emit + link; 0s after the link; generation 5

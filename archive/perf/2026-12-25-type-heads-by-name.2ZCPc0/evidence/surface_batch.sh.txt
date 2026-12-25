@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run the probe over surface.pairs, stepping over a pair whose parse aborts it.
+S=<scratch>
+cp $S/surface.pairs $S/surface.left
+: > $S/surface_all.out
+while [ -s $S/surface.left ]; do
+  timeout 900 $S/surface_probe $S/surface.among $S/surface.left > $S/surface.chunk 2>&1
+  n=$(grep -c '^== ' $S/surface.chunk)
+  grep -a '^== \|^rest-same\|^GONE\|^NEW ' $S/surface.chunk | cut -c1-400 >> $S/surface_all.out
+  total=$(wc -l < $S/surface.left)
+  if [ "$n" -lt "$total" ]; then
+    sed -n "$((n+1))p" $S/surface.left | cut -f1,2 | sed 's/^/SKIPPED /' >> $S/surface_all.out
+    tail -n +"$((n+2))" $S/surface.left > $S/surface.left.new
+  else
+    : > $S/surface.left.new
+  fi
+  mv $S/surface.left.new $S/surface.left
+done

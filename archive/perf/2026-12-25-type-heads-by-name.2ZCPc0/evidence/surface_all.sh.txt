@@ -1,0 +1,21 @@
+#!/bin/sh
+# surface_all.sh N: over the last N non-merge commits of origin/main, each changed compiler module's surface.
+S=<scratch>
+T=$S/probetree
+D=$S/surface.d
+mkdir -p $D
+{ ( cd $T/compiler && find . -name '*.mdk' -not -name '*_test.mdk' -not -path './entries/surface_probe.mdk' | sed 's#^\./##' | awk -v t="$T/compiler/" '{m=$0; sub(/\.mdk$/,"",m); gsub("/",".",m); print m "\t" t $0}' )
+  ( cd $T/stdlib && find . -name '*.mdk' -not -name '*_test.mdk' | sed 's#^\./##' | awk -v t="$T/stdlib/" '{m=$0; sub(/\.mdk$/,"",m); gsub("/",".",m); print m "\t" t $0}' ); } > $S/surface.among
+: > $S/surface.pairs
+i=0
+for c in $(git -C $T log --no-merges --format=%h -n "$1" origin/main -- compiler); do
+  for f in $(git -C $T diff --name-only --diff-filter=M "$c^" "$c" -- compiler | grep '\.mdk$' | grep -v '_test\.mdk$'); do
+    mid=$(printf '%s' "$f" | sed 's#^compiler/##; s#\.mdk$##; s#/#.#g')
+    i=$((i+1))
+    git -C $T show "$c^:$f" > $D/$i.a 2>/dev/null || continue
+    git -C $T show "$c:$f" > $D/$i.b 2>/dev/null || continue
+    printf '%s\t%s\t%s\t%s\n' "$c" "$mid" "$D/$i.a" "$D/$i.b" >> $S/surface.pairs
+  done
+done
+wc -l < $S/surface.pairs
+timeout 900 $S/surface_probe $S/surface.among $S/surface.pairs 2>&1 | cut -c1-400

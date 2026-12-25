@@ -1,0 +1,968 @@
+== types.tc_infer 2b3c7bcb8
+rest-same True signed 12->12 typed 0->0
+== ir.core_walk e8a894c5d
+rest-same True signed 30->30 typed 0->0
+== tools.emit_units e8a894c5d
+rest-same True signed 10->10 typed 11->11
+== types.tc_infer e8a894c5d
+rest-same True signed 12->12 typed 0->0
+== types.tc_state e8a894c5d
+rest-same True signed 55->55 typed 0->0
+== types.tc_types e8a894c5d
+rest-same True signed 32->32 typed 183->183
+== frontend.ast 4bb7cca1f
+rest-same True signed 130->130 typed 53->53
+== support.util 4bb7cca1f
+rest-same True signed 56->57 typed 0->0
+== types.registry 4bb7cca1f
+rest-same True signed 40->40 typed 3->3
+== types.repr 4bb7cca1f
+rest-same True signed 49->49 typed 7->7
+== tools.emit_units ffaaf7f87
+rest-same True signed 10->10 typed 11->11
+== tools.emit_units eaeea21d5
+rest-same True signed 10->10 typed 11->11
+== frontend.parser 013888674
+rest-same True signed 17->17 typed 4->4
+== types.tc_infer 013888674
+rest-same True signed 12->12 typed 0->0
+== types.tc_pat 013888674
+rest-same True signed 17->17 typed 1->1
+== driver.interface_files debfca0b8
+rest-same True signed 43->43 typed 10->10
+== tools.interface_cmd debfca0b8
+rest-same False signed 3->3 typed 2->3
+NEW  (3 0 WrittenSection () () () () () 0 f (z) ())
+NEW  (1 (f medakaUnitTry (3 (0 Unit (z) 0) (5 ((FFI 0 (1 c) (z) f)) () (0 Int (z) 0))) z ()))
+NEW  (1 (f medakaUnitTried (3 (0 Int (z) 0) (5 ((FFI 0 (1 c) (z) f)) () (0 Int (z) 0))) z ()))
+NEW  (1 (f medakaUnitExit (3 (0 Int (z) 0) (5 ((FFI 0 (1 c) (z) f)) () (0 Unit (z) 0))) z ()))
+== types.module_interface_sexp debfca0b8
+rest-same True signed 21->23 typed 4->4
+== types.module_tree_sexp debfca0b8
+rest-same True signed 4->5 typed 0->0
+== frontend.observed_decls 7597034aa
+rest-same True signed 5->5 typed 2->2
+== ir.core_ir_lower 71dd744fd
+rest-same True signed 38->38 typed 8->8
+== ir.match_decision 71dd744fd
+rest-same True signed 5->7 typed 0->0
+== types.tc_diag_text 71dd744fd
+rest-same True signed 210->211 typed 0->0
+== types.tc_pat 71dd744fd
+rest-same True signed 17->17 typed 1->1
+== types.effect_authority 5bd7ddce7
+rest-same True signed 42->43 typed 5->5
+== types.effect_solver 5bd7ddce7
+rest-same True signed 18->19 typed 9->9
+== types.repr 5bd7ddce7
+rest-same True signed 49->49 typed 7->7
+== types.tc_mono 5bd7ddce7
+rest-same True signed 181->181 typed 0->0
+== types.tc_unify 5bd7ddce7
+rest-same True signed 100->100 typed 1->1
+== entries.wasm_emit_typed_main eae0e2ae5
+rest-same True signed 1->1 typed 0->0
+== backend.llvm_emit a01319981
+rest-same True signed 24->24 typed 26->26
+== frontend.observed_decls a01319981
+rest-same False signed 3->5 typed 1->2
+NEW  (3 2 TypedPart () () () () ((Eq (z)) (Debug (z))) 0 f (z) ())
+== tools.emit_units a01319981
+rest-same False signed 10->10 typed 11->11
+GONE (1 (f medakaUnitTry (3 (0 Unit (z) 0) (5 ((FFI 0 (1 c) (z) f)) () (0 Int (z) 0))) z ()))
+NEW  (1 (f medakaUnitTryTo (3 (0 String (z) 0) (5 ((FFI 0 (1 c) (z) f)) () (0 Int (z) 0))) z ()))
+== backend.wasm_demand 7e72a7400
+rest-same True signed 44->44 typed 11->11
+== backend.wasm_demand b3e80c029
+rest-same True signed 44->44 typed 11->11
+== entries.wasm_emit_typed_main b3e80c029
+rest-same True signed 1->1 typed 0->0
+== ir.core_walk b3e80c029
+rest-same True signed 25->26 typed 0->0
+== ir.core_opt_inline 949175252
+rest-same True signed 13->13 typed 4->4
+== ir.core_opt_simplify 949175252
+rest-same False signed 7->7 typed 7->11
+NEW  (3 0 ReadPlace () () () () () 0 f (z) ())
+NEW  (3 0 Reads () () () () () 0 f (z) ())
+NEW  (3 0 Placing () () () () () 0 f (z) ())
+NEW  (3 0 Placer () () () () () 0 f (z) ())
+== backend.wasm_emit b49ab9afb
+rest-same True signed 7->7 typed 17->17
+== ir.core_opt_devirt b49ab9afb
+rest-same True signed 1->1 typed 0->0
+== ir.core_opt_lift b49ab9afb
+rest-same False signed 3->3 typed 8->9
+NEW  (3 0 Run () () () () () 0 f (z) ())
+== ir.core_walk b49ab9afb
+rest-same True signed 25->29 typed 0->0
+== types.effect_authority 9c49c9d35
+rest-same True signed 40->42 typed 5->5
+== types.effect_domain 9c49c9d35
+rest-same True signed 40->40 typed 7->7
+== types.effect_infer 9c49c9d35
+rest-same True signed 5->5 typed 3->3
+== types.effect_solver 9c49c9d35
+rest-same True signed 18->18 typed 9->9
+== types.tc_mono 9c49c9d35
+rest-same True signed 181->181 typed 0->0
+== backend.bc_emit_pattern efa5f6a12
+rest-same True signed 4->4 typed 1->1
+== backend.bc_frames efa5f6a12
+rest-same True signed 2->2 typed 13->13
+== backend.bc_native_exports efa5f6a12
+rest-same True signed 15->15 typed 5->5
+== backend.llvm_emit efa5f6a12
+rest-same True signed 24->24 typed 26->26
+== backend.wasm_demand efa5f6a12
+rest-same True signed 44->44 typed 11->11
+== backend.wasm_names efa5f6a12
+rest-same True signed 1->1 typed 0->0
+== eval.eval efa5f6a12
+rest-same True signed 103->103 typed 2->2
+== frontend.ast efa5f6a12
+rest-same True signed 130->136 typed 53->53
+== frontend.ast_codec efa5f6a12
+rest-same True signed 12->12 typed 0->0
+== frontend.ast_walk efa5f6a12
+rest-same True signed 8->9 typed 3->3
+== frontend.desugar efa5f6a12
+rest-same True signed 18->18 typed 1->1
+== frontend.exhaust efa5f6a12
+rest-same True signed 28->28 typed 4->4
+== frontend.import_qualifier efa5f6a12
+rest-same True signed 9->9 typed 0->0
+== frontend.name_scope efa5f6a12
+rest-same True signed 20->20 typed 16->16
+== frontend.parser efa5f6a12
+rest-same True signed 17->17 typed 4->4
+== frontend.resolve efa5f6a12
+rest-same True signed 66->66 typed 19->19
+== frontend.resolved_check efa5f6a12
+rest-same True signed 8->8 typed 3->3
+== ir.core_codec efa5f6a12
+rest-same True signed 31->31 typed 2->2
+== ir.core_ir efa5f6a12
+rest-same True signed 56->56 typed 37->37
+== ir.core_ir_lower efa5f6a12
+rest-same True signed 38->38 typed 8->8
+== ir.core_locs efa5f6a12
+rest-same True signed 5->5 typed 1->1
+== ir.core_opt_lift efa5f6a12
+rest-same True signed 3->3 typed 8->8
+== ir.core_walk efa5f6a12
+rest-same True signed 24->24 typed 0->0
+== ir.match_decision efa5f6a12
+rest-same True signed 5->5 typed 0->0
+== ir.sexp efa5f6a12
+rest-same True signed 8->8 typed 0->0
+== tools.doc efa5f6a12
+rest-same True signed 11->11 typed 10->10
+== tools.lint_rule_destructure_in_param efa5f6a12
+rest-same True signed 1->1 typed 0->0
+== tools.lint_rule_internal_passthrough_arm efa5f6a12
+rest-same True signed 1->1 typed 0->0
+== tools.lint_scope efa5f6a12
+rest-same True signed 11->11 typed 9->9
+== tools.lint_walk efa5f6a12
+rest-same True signed 59->59 typed 6->6
+== tools.printer efa5f6a12
+rest-same True signed 16->16 typed 6->6
+== tools.refindex efa5f6a12
+rest-same True signed 26->26 typed 17->17
+== types.prelude_elab efa5f6a12
+rest-same True signed 18->18 typed 4->4
+== types.private_mangle efa5f6a12
+rest-same True signed 16->16 typed 3->3
+== types.tc_infer efa5f6a12
+rest-same True signed 12->12 typed 0->0
+== types.tc_mono efa5f6a12
+rest-same True signed 181->183 typed 0->0
+== types.tc_pat efa5f6a12
+rest-same False signed 14->17 typed 0->1
+NEW  (3 0 PatClash () () () () () 0 f (z) ())
+== types.tc_state efa5f6a12
+rest-same True signed 55->55 typed 0->0
+== types.tc_types efa5f6a12
+rest-same True signed 32->32 typed 183->183
+== types.tc_unify efa5f6a12
+rest-same True signed 100->98 typed 1->1
+== tools.run_policy 130e41a4e
+rest-same True signed 15->15 typed 2->2
+== types.effect_param_decode 130e41a4e
+rest-same True signed 11->15 typed 0->0
+== types.effect_rows 130e41a4e
+rest-same True signed 37->38 typed 6->6
+== types.tc_decls_types 130e41a4e
+rest-same True signed 42->42 typed 3->3
+== types.tc_diag 130e41a4e
+rest-same True signed 29->30 typed 0->0
+== types.tc_diag_text 130e41a4e
+rest-same True signed 210->210 typed 0->0
+== types.effect_authority 585f277b7
+rest-same True signed 40->40 typed 5->5
+== types.effect_domain 585f277b7
+rest-same True signed 40->40 typed 7->7
+== types.effect_solver 585f277b7
+rest-same True signed 18->18 typed 9->9
+== tools.agent_rename 403f875e9
+rest-same True signed 4->6 typed 5->5
+== tools.mcp 403f875e9
+rest-same True signed 5->5 typed 5->5
+== tools.mcp_navigation 403f875e9
+rest-same True signed 15->15 typed 4->4
+== tools.mcp_summary 403f875e9
+rest-same True signed 14->14 typed 0->0
+== entries.core_ir_dict_pp_main 26cc8a910
+rest-same True signed 1->1 typed 0->0
+== entries.core_ir_run_main 26cc8a910
+rest-same True signed 1->1 typed 0->0
+== entries.core_ir_typed_main 26cc8a910
+rest-same True signed 1->1 typed 0->0
+== entries.entry_support 26cc8a910
+rest-same True signed 35->35 typed 5->5
+== entries.llvm_emit_typed_main 26cc8a910
+rest-same True signed 1->1 typed 0->0
+== entries.profile_main 26cc8a910
+rest-same True signed 1->1 typed 0->0
+== entries.wasm_emit_typed_main 26cc8a910
+rest-same True signed 1->1 typed 0->0
+== eval.eval 26cc8a910
+rest-same True signed 103->103 typed 2->2
+== ir.core_ir_eval 26cc8a910
+rest-same True signed 6->6 typed 0->0
+== tools.lint_rule_double_reverse 26cc8a910
+rest-same True signed 2->2 typed 0->0
+== tools.lint_rule_fuse_list_pipeline 26cc8a910
+rest-same True signed 2->2 typed 0->0
+== tools.test_runner 26cc8a910
+rest-same True signed 6->5 typed 0->0
+== types.private_mangle 26cc8a910
+rest-same True signed 16->16 typed 3->3
+== backend.emit_plan e0411e227
+rest-same True signed 10->10 typed 8->8
+== backend.llvm_emit e0411e227
+rest-same False signed 24->24 typed 26->27
+NEW  (3 0 MethodImpls () () () () () 0 f (z) ())
+== backend.trmc_analysis e0411e227
+rest-same True signed 68->62 typed 4->4
+== backend.wasm_emit e0411e227
+rest-same True signed 7->7 typed 17->17
+== ir.core_ir_lower c7e410c8d
+rest-same True signed 38->38 typed 8->8
+== tools.test_seed c7e410c8d
+rest-same True signed 5->5 typed 0->0
+== tools.vm_report c7e410c8d
+rest-same True signed 1->1 typed 2->2
+== frontend.resolve 70db71385
+rest-same True signed 66->66 typed 19->19
+== types.effect_authority 70db71385
+rest-same True signed 39->40 typed 5->5
+== types.effect_domain 70db71385
+rest-same True signed 39->40 typed 7->7
+== types.effect_solver 70db71385
+rest-same True signed 16->16 typed 9->9
+== types.tc_diag_text 70db71385
+rest-same True signed 210->212 typed 0->0
+== types.tc_unify 70db71385
+rest-same True signed 100->100 typed 1->1
+== types.tc_solve_check f14ae8ad4
+rest-same True signed 45->45 typed 0->0
+== frontend.observed_decls 0c0da451d
+rest-same True signed 3->3 typed 1->1
+== tools.emit_units 0c0da451d
+rest-same True signed 10->10 typed 11->11
+== tools.mcp 8f43cd463
+rest-same True signed 5->5 typed 5->5
+== tools.mcp_changed 8f43cd463
+rest-same True signed 3->3 typed 2->2
+== tools.mcp_edits 8f43cd463
+rest-same True signed 8->8 typed 1->1
+== tools.mcp_navigation 8f43cd463
+rest-same True signed 15->15 typed 4->4
+== tools.mcp_summary 8f43cd463
+rest-same True signed 13->14 typed 0->0
+== driver.diagnostic_value 31976cf67
+rest-same True signed 5->5 typed 4->4
+== tools.test_seed 31976cf67
+rest-same True signed 5->5 typed 0->0
+== tools.vm_report 31976cf67
+rest-same True signed 1->1 typed 2->2
+== ir.core_ir_lower 0ea582098
+rest-same True signed 38->38 typed 8->8
+== ir.core_opt_inline 0ea582098
+rest-same True signed 12->13 typed 4->4
+== ir.core_opt_num_sites 0ea582098
+rest-same True signed 2->2 typed 0->0
+== ir.core_opt_simplify 0ea582098
+rest-same True signed 6->7 typed 7->7
+== ir.core_opt_unfold 0ea582098
+rest-same True signed 6->8 typed 0->0
+== ir.core_specialize 0ea582098
+rest-same True signed 4->4 typed 4->4
+== ir.core_walk 0ea582098
+rest-same True signed 23->24 typed 0->0
+== ir.occurrence_work 0ea582098
+rest-same True signed 3->3 typed 1->1
+== tools.check_policy 0ea582098
+rest-same True signed 17->17 typed 7->7
+== tools.doc 0ea582098
+rest-same True signed 11->11 typed 10->10
+== tools.lint_rule_internal_threaded_invariant 0ea582098
+rest-same True signed 1->1 typed 6->6
+== tools.test_seed 7f14726ad
+rest-same True signed 5->5 typed 0->0
+== tools.vm_report 7f14726ad
+rest-same True signed 1->1 typed 2->2
+== tools.lint_rule_if_max_min 92bd83aeb
+rest-same True signed 1->1 typed 0->0
+== ir.core_opt_simplify 617c287e3
+rest-same True signed 6->6 typed 7->7
+== ir.core_opt_static_args 617c287e3
+rest-same True signed 1->1 typed 8->8
+== ir.core_specialize 617c287e3
+rest-same True signed 4->4 typed 4->4
+== ir.core_walk 617c287e3
+rest-same True signed 23->24 typed 0->0
+== types.tc_decls_variance 5795189ab
+rest-same True signed 8->8 typed 0->0
+== types.tc_global 5795189ab
+rest-same True signed 15->15 typed 3->3
+== driver.diagnostics 583add081
+rest-same True signed 136->136 typed 23->23
+== support.char 583add081
+rest-same False signed 19->21 typed 0->1
+NEW  (3 1 WordSet () () () () () 0 f (z) ())
+== types.tc_module c405e5bd6
+rest-same True signed 10->10 typed 4->4
+== types.tc_dispatch_evidence 19ea3a26f
+rest-same True signed 1->1 typed 5->5
+== types.tc_env 19ea3a26f
+rest-same True signed 195->196 typed 3->3
+== types.tc_solve 19ea3a26f
+rest-same True signed 84->84 typed 2->2
+== types.tc_solve_check 19ea3a26f
+rest-same True signed 45->45 typed 0->0
+== types.tc_solve_entail 19ea3a26f
+rest-same True signed 45->45 typed 0->0
+== types.tc_solve_givens 19ea3a26f
+rest-same True signed 26->26 typed 0->0
+== types.tc_types 19ea3a26f
+rest-same False signed 32->32 typed 182->183
+NEW  (3 2 ScopeGivens () () () () () 0 f (z) ())
+== types.tc_init 088c4e38d
+rest-same False signed 11->11 typed 14->15
+NEW  (3 0 LocalImpl () () () () () 0 f (z) ())
+== tools.agent_symbols ae8fb52bf
+rest-same False signed 52->52 typed 22->22
+GONE (10 f StoreFor () () (3 (0 String (z) 0) (3 (0 Int (z) 0) (5 ((IO 0 0 (z) f)) () (2 (0 Option (z) 0) (0 Store (z) 0))))) 0 (z))
+NEW  (10 f StoreFor () () (3 (2 (0 List (z) 0) (0 String (z) 0)) (3 (0 Int (z) 0) (5 ((IO 0 0 (z) f)) () (2 (0 Option (z) 0) (0 Store (z) 0))))) 0 (z))
+== tools.index_entry ae8fb52bf
+rest-same True signed 2->2 typed 2->2
+== tools.index_store ae8fb52bf
+rest-same True signed 6->9 typed 1->1
+== tools.index_wire ae8fb52bf
+rest-same True signed 23->26 typed 2->2
+== tools.emit_units 54fc603fe
+rest-same True signed 10->10 typed 11->11
+== tools.emitter_cmd 54fc603fe
+rest-same True signed 2->2 typed 0->0
+== types.tc_global 824702208
+rest-same True signed 15->15 typed 3->3
+== types.tc_global 4519cdd6c
+rest-same True signed 15->15 typed 3->3
+== types.tc_decls 533412e99
+rest-same True signed 49->49 typed 0->0
+== types.tc_decls_types 533412e99
+rest-same True signed 41->41 typed 3->3
+== types.tc_diag_text 533412e99
+rest-same True signed 205->205 typed 0->0
+== types.tc_effects 533412e99
+rest-same True signed 25->25 typed 0->0
+== types.tc_global 533412e99
+rest-same True signed 15->15 typed 3->3
+== types.effect_domain 72d68fe4d
+rest-same True signed 39->39 typed 7->7
+== types.tc_module b82a77c13
+rest-same True signed 10->10 typed 4->4
+== backend.llvm_emit bfb920bab
+rest-same True signed 24->24 typed 26->26
+== backend.llvm_preamble bfb920bab
+rest-same True signed 9->9 typed 1->1
+== tools.check_policy da1954279
+rest-same True signed 14->14 typed 7->7
+== types.effect_domain 1491964a0
+rest-same True signed 39->39 typed 7->7
+== types.effect_solver a26caa863
+rest-same True signed 17->18 typed 9->9
+== types.module_interface a26caa863
+rest-same True signed 25->25 typed 7->7
+== types.serve_policy a26caa863
+rest-same False signed 8->8 typed 5->5
+NEW  (4 f (3 (map) M) z)
+== types.tc_effects a26caa863
+rest-same True signed 26->26 typed 0->0
+== types.tc_state a26caa863
+rest-same True signed 55->55 typed 0->0
+== types.tc_types a26caa863
+rest-same True signed 32->32 typed 181->181
+== types.tc_unify a26caa863
+rest-same True signed 99->99 typed 1->1
+== types.tc_decls 8257c288a
+rest-same True signed 49->49 typed 0->0
+== types.tc_decls_types 8257c288a
+rest-same True signed 41->41 typed 3->3
+== types.tc_effects 8257c288a
+rest-same True signed 25->25 typed 0->0
+== types.tc_env 8257c288a
+rest-same True signed 195->196 typed 3->3
+== types.tc_global 8257c288a
+rest-same True signed 15->15 typed 3->3
+== types.tc_unify 8257c288a
+rest-same True signed 99->99 typed 1->1
+== types.tc_mark ecf0994fd
+rest-same True signed 14->14 typed 2->2
+== types.tc_module ecf0994fd
+rest-same True signed 10->10 typed 4->4
+== types.tc_mono ecf0994fd
+rest-same True signed 178->179 typed 0->0
+== types.tc_occurrence ecf0994fd
+rest-same True signed 45->44 typed 0->0
+== types.tc_state ecf0994fd
+rest-same True signed 55->55 typed 0->0
+== types.tc_types ecf0994fd
+rest-same False signed 32->32 typed 181->182
+NEW  (3 2 LitLocs () () () () () 0 f (z) ())
+== types.tc_unify ecf0994fd
+rest-same True signed 99->99 typed 1->1
+== ir.core_ir_lower 34b29b47c
+rest-same True signed 38->38 typed 8->8
+== frontend.desugar 161db3598
+rest-same True signcompiler/frontend/parser.mdk:5725:16: runtime error [E-PANIC]: parse error
+== backend.bc_emit_trmc 714851068
+rest-same True signed 3->3 typed 0->0
+== backend.llvm_emit 714851068
+rest-same True signed 21->21 typed 26->26
+== backend.trmc_analysis 714851068
+rest-same True signed 67->68 typed 4->4
+== backend.wasm_emit 714851068
+rest-same True signed 7->7 typed 17->17
+== tools.emit_units b50d405d1
+rest-same True signed 10->10 typed 10->10
+== frontend.ast_codec 1a2d6090d
+rest-same True signed 12->12 typed 0->0
+== driver.build_cmd 3fa362d80
+rest-same True signed 28->28 typed 10->10
+== driver.build_vm_runtime 3fa362d80
+rest-same True signed 5->5 typed 0->0
+== ir.core_opt_inline 092ffa92b
+rest-same True signed 11->12 typed 4->4
+== ir.core_opt_static_args 092ffa92b
+rest-same True signed 1->1 typed 8->8
+== tools.agent_symbols ebe7ca08e
+rest-same False signed 52->52 typed 21->22
+NEW  (3 0 Finder () () () () () 0 f (z) ())
+== tools.index_entry ebe7ca08e
+rest-same True signed 2->2 typed 2->2
+== tools.index_store ebe7ca08e
+rest-same True signed 6->6 typed 1->1
+== tools.refindex ebe7ca08e
+rest-same True signed 26->26 typed 17->17
+== tools.probe_backend 1ccbee1ea
+rest-same True signed 11->11 typed 3->3
+== types.effect_infer 9bb95d686
+rest-same True signed 5->5 typed 3->3
+SKIPPED 8be119e07	driver.medaka_cli
+== support.cli_targets 8be119e07
+rest-same False signed 3->5 typed 0->2
+NEW  (3 0 Reach () () () () () 0 f (z) ())
+NEW  (3 0 Walked () () () () () 0 f (z) ())
+== tools.refindex 8be119e07
+rest-same True signed 26->26 typed 17->17
+== tools.test_walk 8be119e07
+rest-same True signed 4->5 typed 1->1
+== driver.loader e6be400a0
+rest-same True signed 80->82 typed 21->21
+== tools.check_policy e6be400a0
+rest-same True signed 12->15 typed 6->6
+== tools.run_cmd e6be400a0
+rest-same True signed 3->3 typed 3->3
+== tools.run_policy e6be400a0
+rest-same True signed 14->14 typed 2->2
+== tools.target_check e6be400a0
+rest-same True signed 11->11 typed 2->2
+== tools.target_gate e6be400a0
+rest-same True signed 4->4 typed 0->0
+== types.effect_param_decode 5caef1257
+rest-same True signed 10->11 typed 0->0
+== types.tc_decls_types 5caef1257
+rest-same True signed 42->42 typed 3->3
+== types.effect_solver 079d79254
+rest-same False signed 16->17 typed 9->9
+GONE (3 1 SummarySolver (c) (()) ((SummarySolver (1 ((essStack (2 (0 Ref (z) 0) (2 (0 List (z) 0) (2 (0 SummaryScope (z) 0) (1 c))))) (essRoot (2 (0 Ref (z) 0) (2 (0 List (z) 0) (2 (0 AuthWanted (z) 0) (1 c)))))) f))) (()) () 0 f (z) ((z)))
+NEW  (3 1 SummarySolver (c) (()) ((SummarySolver (1 ((essStack (2 (0 Ref (z) 0) (2 (0 List (z) 0) (2 (0 SummaryScope (z) 0) (1 c))))) (essRoot (2 (0 Ref (z) 0) (2 (0 List (z) 0) (2 (0 AuthWanted (z) 0) (1 c))))) (essRootRows (2 (0 Ref (z) 0) (2 (0 List (z) 0) (2 (0 RowRelation (z) 0) (1 c))))) (essR
+== types.tc_effects 079d79254
+rest-same True signed 25->26 typed 0->0
+== types.tc_grants 079d79254
+rest-same True signed 34->35 typed 0->0
+== types.tc_module 079d79254
+rest-same True signed 10->10 typed 4->4
+== types.tc_mono 079d79254
+rest-same True signed 178->180 typed 0->0
+== types.tc_state 079d79254
+rest-same True signed 55->55 typed 0->0
+== types.tc_types 079d79254
+rest-same True signed 32->32 typed 181->181
+== backend.llvm_emit d7b87d962
+rest-same True signed 24->24 typed 26->26
+== backend.llvm_preamble d7b87d962
+rest-same True signed 9->9 typed 1->1
+== tools.check_policy 01be9927b
+rest-same True signed 12->12 typed 6->6
+== backend.wasm_loader 03f394c62
+rest-same True signed 2->3 typed 0->0
+== driver.build_cmd 03f394c62
+rest-same True signed 28->28 typed 10->10
+SKIPPED 03f394c62	driver.medaka_cli
+== eval.eval 03f394c62
+rest-same True signed 103->103 typed 2->2
+== frontend.resolve 03f394c62
+rest-same True signed 66->66 typed 19->19
+== tools.run_cmd 03f394c62
+rest-same True signed 3->3 typed 3->3
+== tools.run_policy 03f394c62
+rest-same True signed 14->15 typed 2->2
+SKIPPED bbd548259	driver.medaka_cli
+== tools.check_policy bbd548259
+rest-same False signed 12->14 typed 6->7
+NEW  (3 2 Sample () () () () () 0 f (z) ())
+== types.effect_policy bbd548259
+rest-same True signed 10->10 typed 0->0
+== driver.diagnostic_value 758770e09
+rest-same True signed 4->5 typed 4->4
+== driver.diagnostics 758770e09
+rest-same False signed 137->137 typed 23->23
+GONE (4 t (1 (driver diagnostic_value) ((Severity t z ()) (Fix t z ()) (Diag t z ()) (DiagId t z ()) (mkDiag f z ()) (diagIdText f z ()) (diagIdKind f z ()) (diagIdIsSyntax f z ()))) z)
+NEW  (4 t (1 (driver diagnostic_value) ((Severity t z ()) (Fix t z ()) (Diag t z ()) (DiagId t z ()) (mkDiag f z ()) (diagIdText f z ()) (diagIdKind f z ()) (diagIdIsSyntax f z ()) (shownDiag f z ()))) z)
+== driver.medaka_cli 758770e09
+rest-same True signed 0->0 typed 1->1
+== support.char 758770e09
+rest-same True signed 17->19 typed 0->0
+== support.manifest 758770e09
+rest-same True signed 21->22 typed 3->3
+== tools.check_policy 758770e09
+rest-same True signed 12->12 typed 6->6
+== tools.fmt 758770e09
+rest-same True signed 6->6 typed 3->3
+== tools.lsp 758770e09
+rest-same True signed 16->16 typed 13->13
+== tools.lsp_diagnostics 758770e09
+rest-same True signed 7->7 typed 0->0
+== tools.printer 758770e09
+rest-same True signed 17->16 typed 6->6
+== frontend.observed_decls efa028aca
+rest-same True signed 3->3 typed 1->1
+== tools.lint_scope 1deb2c735
+rest-same True signed 11->11 typed 9->9
+== types.tc_decls_types 7969834d9
+rest-same True signed 41->41 typed 3->3
+== types.effect_authority d6e1a2526
+rest-same True signed 39->39 typed 5->5
+== types.tc_diag_text d6e1a2526
+rest-same True signed 209->209 typed 0->0
+== types.tc_unify d6e1a2526
+rest-same True signed 100->100 typed 1->1
+== driver.diagnostics ede51e895
+rest-same False signed 135->134 typed 23->23
+NEW  (4 t (1 (driver loader) ((siblingPairsOf f z ()))) z)
+== driver.loader ede51e895
+rest-same True signed 80->82 typed 21->21
+== driver.medaka_cli ede51e895
+rest-same True signed 0->0 typed 1->1
+== driver.source_stamp ede51e895
+rest-same True signed 1->3 typed 3->3
+== frontend.ast ede51e895
+rest-same True signed 124->128 typed 53->53
+== tools.agent_symbols ede51e895
+rest-same True signed 52->52 typed 21->21
+== tools.index_store ede51e895
+rest-same True signed 6->6 typed 1->1
+== tools.mcp_navigation ede51e895
+rest-same True signed 15->15 typed 4->4
+== tools.refindex ede51e895
+rest-same True signed 26->26 typed 17->17
+== types.tc_elab ede51e895
+rest-same True signed 16->16 typed 2->2
+== types.tc_module ede51e895
+rest-same True signed 10->10 typed 4->4
+== types.tc_occurrence ede51e895
+rest-same True signed 45->41 typed 0->0
+== tools.check_policy ef982bcb6
+rest-same True signed 12->12 typed 6->6
+== driver.main_autoprint d0bbd2b6a
+rest-same True signed 18->18 typed 0->0
+== tools.run_drive d0bbd2b6a
+rest-same True signed 5->5 typed 2->2
+== types.entry_outcome d0bbd2b6a
+rest-same True signed 7->9 typed 0->0
+== types.typecheck d0bbd2b6a
+rest-same True signed 40->40 typed 0->0
+== tools.emit_units 0cb3d7bcb
+rest-same True signed 10->10 typed 10->10
+== backend.wasm_emit 1b415ab30
+rest-same True signed 7->7 typed 17->17
+== ir.core_ir_sexp 4aaabb4cd
+rest-same True signed 19->19 typed 1->1
+== ir.core_opt_static_args 4aaabb4cd
+rest-same True signed 1->1 typed 8->8
+== backend.llvm_emit 290a5250e
+rest-same True signed 21->21 typed 26->26
+== backend.llvm_emit d75f47aaf
+rest-same True signed 21->21 typed 26->26
+== support.char 4df37247c
+rest-same True signed 19->19 typed 0->0
+== tools.run_policy 4df37247c
+rest-same True signed 14->14 typed 2->2
+== frontend.observed_decls 2164e4618
+rest-same True signed 3->3 typed 1->1
+== tools.emit_units 2164e4618
+rest-same True signed 10->10 typed 11->11
+== frontend.ast fc3e87544
+rest-same True signed 124->126 typed 53->53
+== frontend.ast_codec fc3e87544
+rest-same True signed 12->12 typed 0->0
+== frontend.parser fc3e87544
+rest-same True signed 17->17 typed 4->4
+== frontend.resolve fc3e87544
+rest-same True signed 65->65 typed 17->17
+== ir.core_codec fc3e87544
+rest-same True signed 31->31 typed 2->2
+== ir.sexp fc3e87544
+rest-same True signed 8->8 typed 0->0
+== tools.refindex fc3e87544
+rest-same True signed 26->26 typed 17->17
+== types.effect_param_decode fc3e87544
+rest-same True signed 10->10 typed 0->0
+== types.interface_sexp fc3e87544
+rest-same True signed 92->92 typed 2->2
+== types.repr fc3e87544
+rest-same True signed 49->49 typed 7->7
+== types.tc_decls_types fc3e87544
+rest-same True signed 41->41 typed 3->3
+== types.effect_authority b03ce72b2
+rest-same True signed 36->39 typed 5->5
+== types.effect_domain b03ce72b2
+rest-same True signed 38->39 typed 7->7
+== types.effect_solver b03ce72b2
+rest-same True signed 16->16 typed 9->9
+== types.tc_diag_text b03ce72b2
+rest-same True signed 205->209 typed 0->0
+== types.tc_infer b03ce72b2
+rest-same True signed 12->12 typed 0->0
+== types.tc_unify b03ce72b2
+rest-same True signed 99->100 typed 1->1
+== backend.trmc_analysis 4ce4a78dc
+rest-same True signed 67->67 typed 4->4
+== entries.oracle_multicall 4ce4a78dc
+rest-same True signed 0->0 typed 0->0
+== entries.wasm_emit_typed_main 4ce4a78dc
+rest-same True signed 1->1 typed 0->0
+== ir.core_ir_lower 4ce4a78dc
+rest-same False signed 39->38 typed 9->8
+GONE (3 0 RowEdit () () () () () 0 f (z) ())
+== tools.gate_cmd 4ce4a78dc
+rest-same True signed 18->18 typed 14->14
+== driver.diagnostics a4758ee0a
+rest-same True signed 135->137 typed 23->23
+== driver.front_gate a4758ee0a
+rest-same True signed 23->24 typed 3->3
+== driver.medaka_cli a4758ee0a
+rest-same True signed 0->0 typed 1->1
+== tools.lint_walk a4758ee0a
+rest-same True signed 59->59 typed 6->6
+== tools.run_cmd a4758ee0a
+rest-same True signed 3->3 typed 3->3
+== tools.test_record a4758ee0a
+rest-same False signed 4->4 typed 1->1
+GONE (3 0 TestRecord () () () () () 0 f (z) ())
+NEW  (3 1 TestRecord () () () () () 0 f (z) ())
+== driver.medaka_cli 2bd307872
+rest-same True signed 0->0 typed 1->1
+== support.pinned_paths 2bd307872
+rest-same True signed 3->3 typed 0->0
+== tools.add_cmd 2bd307872
+rest-same True signed 3->3 typed 0->0
+== tools.lint_cmd 2bd307872
+rest-same True signed 28->28 typed 3->3
+== tools.mcp 2bd307872
+rest-same True signed 5->5 typed 5->5
+== tools.mcp_edits 2bd307872
+rest-same True signed 8->8 typed 1->1
+== support.stage_count 1e7cec5a9
+rest-same True signed 8->10 typed 0->0
+== types.tc_diag 1e7cec5a9
+rest-same True signed 29->29 typed 0->0
+== types.tc_module 1e7cec5a9
+rest-same True signed 10->10 typed 4->4
+== tools.fetch_cmd d2bcb624f
+rest-same True signed 6->6 typed 2->2
+== backend.extern_catalog 63133dba1
+rest-same True signed 21->22 typed 6->6
+== tools.mcp_identity 63133dba1
+rest-same True signed 3->3 typed 0->0
+== tools.target_check 63133dba1
+rest-same True signed 10->11 typed 2->2
+== types.target_profile 63133dba1
+rest-same False signed 18->19 typed 2->3
+NEW  (3 2 HostRuns () () () () ((Eq (z)) (Debug (z))) 0 f (z) ())
+== types.tc_decls 20491405b
+rest-same True signed 49->49 typed 0->0
+== types.tc_decls_types 20491405b
+rest-same True signed 41->42 typed 3->3
+== types.tc_diag_text 20491405b
+rest-same True signed 205->206 typed 0->0
+== types.tc_effects 20491405b
+rest-same True signed 25->25 typed 0->0
+== types.tc_global 20491405b
+rest-same True signed 15->15 typed 3->3
+== driver.build_cmd ad04a3b07
+rest-same True signed 28->28 typed 10->10
+== tools.probe_backend ad04a3b07
+rest-same True signed 11->11 typed 3->3
+== tools.agent_symbols ad233f870
+rest-same False signed 51->52 typed 22->21
+GONE (3 0 Extra () () () () () 0 f (z) ())
+NEW  (4 f (1 (tools index_store) ((Store f z ()))) z)
+NEW  (10 f StoreFor () () (3 (0 String (z) 0) (3 (0 Int (z) 0) (5 ((IO 0 0 (z) f)) () (2 (0 Option (z) 0) (0 Store (z) 0))))) 0 (z))
+== tools.mcp ad233f870
+rest-same True signed 5->5 typed 5->5
+== tools.packed_index ad233f870
+rest-same True signed 11->13 typed 5->5
+== tools.source_tokens ad233f870
+rest-same True signed 5->7 typed 1->1
+== tools.emit_units 4cfefe5dc
+rest-same True signed 10->10 typed 11->11
+== backend.llvm_emit fae5b05c0
+rest-same True signed 21->24 typed 26->26
+== frontend.observed_decls fae5b05c0
+rest-same False signed 2->3 typed 0->1
+NEW  (3 2 ObservedParts () () () () () 0 f (z) ())
+== ir.core_ir fae5b05c0
+rest-same True signed 53->56 typed 37->37
+== ir.core_ir_lower fae5b05c0
+rest-same True signed 39->39 typed 9->9
+== ir.core_opt_unfold fae5b05c0
+rest-same True signed 6->6 typed 0->0
+== tools.emit_units fae5b05c0
+rest-same False signed 10->10 typed 10->11
+NEW  (3 0 Lowering () () () () () 0 f (z) ())
+== backend.llvm_emit 1d3731375
+rest-same True signed 21->21 typed 26->26
+== backend.wasm_emit 1d3731375
+rest-same True signed 7->7 typed 17->17
+== ir.core_ir_lower d605e8ae5
+rest-same True signed 39->39 typed 9->9
+== ir.core_opt_inline d605e8ae5
+rest-same True signed 10->11 typed 4->4
+== entries.entry_support 408dda15f
+rest-same True signed 35->35 typed 5->5
+== tools.native_probe 408dda15f
+rest-same True signed 2->2 typed 3->3
+== backend.emit_plan 915528940
+rest-same True signed 10->10 typed 8->8
+== backend.wasm_reach 915528940
+rest-same True signed 4->4 typed 0->0
+== entries.entry_support 915528940
+rest-same True signed 35->35 typed 5->5
+== ir.core_ir_lower 915528940
+rest-same True signed 39->39 typed 9->9
+== ir.core_opt_devirt 915528940
+rest-same True signed 1->1 typed 0->0
+== ir.core_pass 915528940
+rest-same True signed 9->9 typed 4->4
+== support.graph 915528940
+rest-same True signed 1->1 typed 0->0
+== tools.emitter_cmd 915528940
+rest-same True signed 2->2 typed 0->0
+== tools.vm_run 915528940
+rest-same True signed 18->18 typed 13->13
+== driver.build_cmd dcb965067
+rest-same True signed 28->28 typed 10->10
+== driver.build_cmd 604eaa668
+rest-same True signed 28->28 typed 10->10
+== eval.eval 604eaa668
+rest-same True signed 103->103 typed 2->2
+== driver.build_cmd 875ea45ac
+rest-same True signed 28->28 typed 10->10
+== types.tc_grants a67956256
+rest-same True signed 34->34 typed 0->0
+== eval.eval d9c0b26a7
+rest-same True signed 103->103 typed 2->2
+== driver.build_cmd 57736b281
+rest-same True signed 28->28 typed 10->10
+== driver.build_cmd c643753e2
+rest-same True signed 28->28 typed 10->10
+== driver.build_vm_runtime c643753e2
+rest-same True signed 4->5 typed 0->0
+== driver.cc_version c643753e2
+rest-same True signed 2->3 typed 0->0
+== tools.run_cache 1137b7b41
+rest-same True signed 6->7 typed 1->1
+== tools.run_cmd 1137b7b41
+rest-same True signed 3->3 typed 3->3
+== tools.run_policy 1137b7b41
+rest-same True signed 13->14 typed 2->2
+== tools.test_options 1137b7b41
+rest-same True signed 10->10 typed 3->3
+== driver.medaka_cli 915e7e965
+rest-same True signed 0->0 typed 1->1
+== tools.run_cmd b218d56d3
+rest-same True signed 3->3 typed 3->3
+== tools.run_policy b218d56d3
+rest-same True signed 11->13 typed 2->2
+== tools.test_options b218d56d3
+rest-same True signed 10->10 typed 3->3
+== driver.manifest_keys ca2376e52
+rest-same True signed 10->10 typed 2->2
+== driver.build_cmd 1adefe72a
+rest-same True signed 28->28 typed 10->10
+== support.util 1adefe72a
+rest-same True signed 55->56 typed 0->0
+== tools.mcp_changed 1adefe72a
+rest-same True signed 3->3 typed 2->2
+== tools.test_walk 1adefe72a
+rest-same True signed 4->4 typed 1->1
+== driver.medaka_cli dae5f8252
+rest-same True signed 0->0 typed 1->1
+== support.path dae5f8252
+rest-same True signed 13->14 typed 0->0
+== ir.core_ir f40c76add
+rest-same False signed 48->53 typed 35->37
+NEW  (3 1 ExposedBodies () () () () () 0 f (z) ())
+NEW  (3 0 BodyReads () () () () () 0 f (z) ())
+== ir.core_opt_inline f40c76add
+rest-same True signed 10->10 typed 4->4
+== ir.core_opt_static_args f40c76add
+rest-same True signed 1->1 typed 8->8
+== ir.core_opt_wrapper f40c76add
+rest-same True signed 6->6 typed 2->2
+== ir.core_specialize f40c76add
+rest-same True signed 4->4 typed 4->4
+== tools.emit_units f40c76add
+rest-same False signed 10->10 typed 9->10
+NEW  (3 0 Handed () () () () () 0 f (z) ())
+== tools.agent_symbols 0039c05f7
+rest-same True signed 51->51 typed 22->22
+== tools.mcp_navigation 0039c05f7
+rest-same True signed 15->15 typed 4->4
+== tools.mcp_summary 0039c05f7
+rest-same True signed 13->13 typed 0->0
+== tools.mcp_navigation 8cc4e85c8
+rest-same True signed 15->15 typed 4->4
+== tools.mcp_summary 8cc4e85c8
+rest-same True signed 13->13 typed 0->0
+== tools.agent_symbols 3502d69e0
+rest-same True signed 49->51 typed 22->22
+== tools.mcp_navigation 3502d69e0
+rest-same True signed 15->15 typed 4->4
+== tools.lint_registry c797b2a08
+rest-same False signed 7->7 typed 0->0
+NEW  (4 f (3 (tools lint_rule_shell_interpolation) ShellInterpolation) z)
+== tools.lint_shared c797b2a08
+rest-same True signed 141->142 typed 0->0
+== support.stage_count 5846c4325
+rest-same True signed 7->8 typed 0->0
+== tools.run_cmd 5846c4325
+rest-same True signed 3->3 typed 3->3
+== tools.run_finish 5846c4325
+rest-same False signed 3->3 typed 1->1
+NEW  (1 (f medakaRunStarts (3 (0 String (z) 0) (3 (0 Float (z) 0) (5 ((FFI 0 (1 c) (z) f)) () (0 Unit (z) 0)))) z ()))
+NEW  (1 (f medakaRunEnded (3 (0 Unit (z) 0) (5 ((FFI 0 (1 c) (z) f)) () (0 Unit (z) 0))) z ()))
+== tools.test_pins af4f6ee1f
+rest-same True signed 7->8 typed 6->6
+== tools.test_pins_io af4f6ee1f
+rest-same True signed 1->1 typed 1->1
+== tools.test_pins_report af4f6ee1f
+rest-same True signed 19->19 typed 2->2
+== tools.test_selection af4f6ee1f
+rest-same True signed 12->12 typed 0->0
+== tools.gate_cmd 3bbf2eda6
+rest-same True signed 18->18 typed 14->14
+== backend.llvm_emit 9329b83d2
+rest-same True signed 21->21 typed 26->26
+== backend.trmc_analysis 9329b83d2
+rest-same True signed 67->67 typed 4->4
+== types.tc_init 5721f8988
+rest-same True signed 11->11 typed 14->14
+== backend.wasm_names b54698efd
+rest-same True signed 1->1 typed 0->0
+== ir.core_opt_lift 0c5d8dcd9
+rest-same True signed 3->3 typed 8->8
+== backend.bc_extern_table 8d2092ec8
+rest-same True signed 1->1 typed 0->0
+== backend.wasm_demand 8d2092ec8
+rest-same True signed 44->44 typed 11->11
+== backend.wasm_emit 8d2092ec8
+rest-same True signed 7->7 typed 17->17
+== backend.wasm_preamble 8d2092ec8
+rest-same True signed 65->65 typed 1->1
+== eval.eval 8d2092ec8
+rest-same True signed 103->103 typed 2->2
+== tools.prop_runner 3c70cf8aa
+rest-same False signed 26->21 typed 8->8
+GONE (3 2 PropOutcome (v) (()) ((PropPassed (0 ())) (PropFailed (0 ((0 Int (z) 0) (2 (0 List (z) 0) (4 ((0 String (z) 0) (1 v)))) (0 Bool (z) 0))))) (() ()) () 0 f (z) ((z) (z)))
+NEW  (3 2 PropOutcome (v) (()) ((PropPassed (0 ())) (PropFailed (0 ((2 (0 List (z) 0) (4 ((0 String (z) 0) (1 v)))) (0 Bool (z) 0))))) (() ()) () 0 f (z) ((z) (z)))
+== tools.test_options 3c70cf8aa
+rest-same True signed 10->10 typed 3->3
+== tools.test_pins_report 3c70cf8aa
+rest-same True signed 19->19 typed 2->2
+== tools.test_worker 3c70cf8aa
+rest-same True signed 4->4 typed 0->0
+== ir.core_ir_eval 26333dad0
+rest-same True signed 6->6 typed 0->0
+== types.tc_solve 328e95d0e
+rest-same True signed 84->84 typed 2->2
+== types.tc_solve_check 328e95d0e
+rest-same True signed 45->45 typed 0->0
+== types.typecheck ced850269
+rest-same True signed 40->40 typed 0->0
+== tools.gate_cmd c7fe193fa
+rest-same False signed 18->18 typed 15->14
+GONE (3 0 ScanMode () () () () ((Eq (z))) 0 f (z) ())
+== types.effect_solver 800e80325
+rest-same False signed 16->16 typed 9->9
+GONE (3 2 ScopeOutcome (c) (()) ((ScopeOutcome (1 ((esoFailures (2 (0 List (z) 0) (2 (0 SummaryFailure (z) 0) (1 c)))) (esoResiduals (2 (0 List (z) 0) (4 ((0 Int (z) 0) (2 (0 AuthWanted (z) 0) (1 c))))))) f))) (()) () 0 f (z) ((z)))
+NEW  (3 2 ScopeOutcome (c) (()) ((ScopeOutcome (1 ((esoFailures (2 (0 List (z) 0) (2 (0 SummaryFailure (z) 0) (1 c)))) (esoResiduals (2 (0 List (z) 0) (4 ((2 (0 List (z) 0) (0 Int (z) 0)) (2 (0 AuthWanted (z) 0) (1 c))))))) f))) (()) () 0 f (z) ((z)))
+== types.repr 800e80325
+rest-same False signed 46->49 typed 6->7
+NEW  (4 f (3 (map) IdMap) z)
+NEW  (3 1 TypeNames () () () () () 0 f (z) ())
+== types.tc_decls_types 800e80325
+rest-same True signed 41->41 typed 3->3
+== types.tc_diag_text 800e80325
+rest-same True signed 205->205 typed 0->0
+== types.tc_dispatch_evidence 800e80325
+rest-same True signed 1->1 typed 5->5
+== types.tc_effects 800e80325
+rest-same True signed 25->25 typed 0->0
+== types.tc_global 800e80325
+rest-same True signed 15->15 typed 3->3
+== types.tc_groups 800e80325
+rest-same True signed 41->41 typed 4->4
+== types.tc_infer 800e80325
+rest-same True signed 12->12 typed 0->0
+== types.tc_module 800e80325
+rest-same True signed 9->9 typed 4->4
+== types.tc_mono 800e80325
+rest-same True signed 176->178 typed 0->0
+== types.tc_solve 800e80325
+rest-same False signed 84->84 typed 1->2
+NEW  (3 0 PosedPredicate () () () () () 0 f (z) ())
+== types.tc_solve_check 800e80325
+rest-same True signed 43->45 typed 0->0
+== types.tc_state 800e80325
+rest-same True signed 55->55 typed 0->0
+== types.tc_types 800e80325
+rest-same True signed 32->32 typed 181->181
+== types.tc_unify 800e80325
+rest-same True signed 99->99 typed 1->1

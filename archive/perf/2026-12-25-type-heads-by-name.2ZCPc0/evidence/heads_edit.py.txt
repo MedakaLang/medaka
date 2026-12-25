@@ -1,0 +1,7 @@
+import sys
+tree, kind, tag = sys.argv[1], sys.argv[2], sys.argv[3]
+p = tree + '/compiler/frontend/exhaust.mdk'
+s = open(p).read()
+vis = {'private': '', 'public': 'public export ', 'abstract': 'export '}[kind]
+s += f"\n-- A probe type.\n{vis}data Probe{tag} = Probe{tag} Int | ProbeNone{tag}\n"
+open(p, 'w').write(s)

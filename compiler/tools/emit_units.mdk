@@ -43,7 +43,7 @@ import frontend.ast.{
 import frontend.marker.{declRefs}
 import frontend.observed_decls.{
   ObservedParts, TypedPart, broughtNames, observedDecls, observedParts,
-  readWhole, typeAloneNames
+  readWhole, typeAloneNames, typeName
 }
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{directIn, nsValues, useModuleIds}
@@ -642,7 +642,8 @@ fileLines text = filter (/= "") (lines text)
 -- sees it is lowered from, except what it tells by name (`namedItems`,
 -- `headItems`, `toldDecls`).  That is its rows without those ([rowsText],
 -- `restRows`), its emitter facts without those ([factsText]), the ids the
--- program gives its types and its file, and its declarations as another module
+-- program gives its file and its types but those in [headless], which tell
+-- theirs by name (`toldDecls`), and its declarations as another module
 -- reads them without the signatures and the constructors that stand alone
 -- ([observed]).  The bodies [observed] keeps are read against the signatures,
 -- the constructors and the fields of the names in them, so the digest holds
@@ -654,11 +655,12 @@ restDigest : UnitRun ->
   String ->
   String ->
   List String ->
+  OrdMap Unit ->
   String
-restDigest run mid decls rowsText factsText observed mentioned =
+restDigest run mid decls rowsText factsText observed mentioned headless =
   sha256Hex
     (joinNl
-      (identityRows run.runIdentity run.runFiles mid decls
+      (identityRowsBut headless run.runIdentity run.runFiles mid decls
         ++ [sha256Hex rowsText, sha256Hex factsText, sha256Hex observed]
         ++ mentioned))
 
@@ -856,32 +858,62 @@ headItems mid rows =
 -- both.  Every such type tells them under `heldRead`, for the units whose
 -- programs hold one.  A type exported with its constructors tells them under
 -- `typeRead` too, for the units whose source writes one: the source of
--- another module can name no constructor or field of any other type.  `core`
--- has nothing that stands alone.  None of it holds
--- an id: an ordinal counts what the process gave out before, and a prelude id
+-- another module can name no constructor or field of any other type.  A type
+-- whose head stands alone with its constructors (`TypedPart.tpHeadless`) tells
+-- them under `typeRead` of its own name as well when it is exported, for the
+-- units whose source writes that, and with them the id the program gives it:
+-- the rest holds nothing of such a type (`headless`).  `core` has nothing
+-- that stands alone.  No text here holds a binder
+-- id: an ordinal counts what the process gave out before, and a prelude id
 -- names no module for `frontend.observed_decls` to know it by.
 toldDecls : UnitRun ->
   String ->
   List Decl ->
-  (List (String, String), String, List String)
+  (List (String, String), String, List String, OrdMap Unit)
 toldDecls run mid decls0 =
   let decls = mapTreeIds (_ => noBinderId) (_ => unminted) decls0
   if mid == "core" then
-    ([], observedDecls run.runAmong mid decls, [])
+    ([], observedDecls run.runAmong mid decls, [], omEmpty)
   else
     let parts : ObservedParts =
       observedParts run.runBrought run.runAmong mid decls
+    -- The program plans a type's id under its dispatch word.
+    let words =
+      fold
+        (acc decl => match (typeName decl, buildCtorToType [decl])
+          (Some name, (_, word) :: _) => omInsert name word acc
+          _ => acc)
+        omEmpty
+        decls
+    let wordOf = (part : TypedPart) => optionOr "" (omLookup part.tpType words)
     let typed =
       shown =>
         flatMap
           ((part : TypedPart) =>
-            if shown && not part.tpShown then
-              []
-            else
-              let digest = sha256Hex part.tpText
-              map
-                (name => (if shown then bareName name else name, digest))
-                part.tpNames)
+            let digest =
+              if part.tpHeadless then
+                sha256Hex
+                  (joinNl [
+                    part.tpText,
+                    debug (omLookup (wordOf part) run.runIdentity.types),
+                  ])
+              else
+                sha256Hex part.tpText
+            let names =
+              if not shown then
+                part.tpNames
+              else if part.tpShown then
+                map bareName part.tpNames
+              else
+                []
+            let named =
+              if shown && part.tpHeadless && part.tpExported then
+                [bareName part.tpType]
+              else
+                []
+            map
+              (name => (name, digest))
+              (omKeys (omFromNames (named ++ names) omEmpty)))
           parts.opTyped
     (
       map
@@ -896,6 +928,12 @@ toldDecls run mid decls0 =
         ++ map
           typeRead
           (omKeys (omFromNames (map bareName parts.opWords) omEmpty)),
+      omFromNames
+        (filterMap
+          ((part : TypedPart) =>
+            if part.tpHeadless then Some (wordOf part) else None)
+          parts.opTyped)
+        omEmpty,
     )
 
 -- One digest for each name of [items], under [read] of the name: the digest
@@ -972,12 +1010,23 @@ identityRows : PackageIdentity ->
   String ->
   List Decl ->
   List String
-identityRows identity files mid decls =
+identityRows = identityRowsBut omEmpty
+
+-- `identityRows` without the types [left] holds.
+identityRowsBut : OrdMap Unit ->
+  PackageIdentity ->
+  OrdMap String ->
+  String ->
+  List Decl ->
+  List String
+identityRowsBut left identity files mid decls =
   let numbered =
     table name => "\{name}=\{debug (optionOr 0 (omLookup name table))}"
   map
       (numbered identity.types)
-      (sort (omKeys (omFromNames (map snd (buildCtorToType decls)) omEmpty)))
+      (filter
+        (name => not (omHasKey name left))
+        (sort (omKeys (omFromNames (map snd (buildCtorToType decls)) omEmpty))))
     ++ (match omLookup mid files
       Some file => [numbered identity.files file]
       None => [])
@@ -2088,7 +2137,7 @@ lowerOne run n (mid, decls) visible weak next state =
         let isEntry = mid == run.runEntry
         let rows = made.lwRows
         let told = made.lwTold
-        let (signed, observed, mentioned) = toldDecls run mid decls
+        let (signed, observed, mentioned, headless) = toldDecls run mid decls
         let reads = readsOf run mid made mentioned
         let answer = answerTo run state mid
         let key = match weak
@@ -2113,7 +2162,8 @@ lowerOne run n (mid, decls) visible weak next state =
               else
                 "")
               observed
-              (map (read => "\{read}=\{answer read}") mentioned),
+              (map (read => "\{read}=\{answer read}") mentioned)
+              headless,
           handedBodies =
             if isSome key then
               bodyDigests rows
@@ -2278,7 +2328,6 @@ data UnitRecord = UnitRecord {
   recImports : String,
   -- The digest of the modules the unit sees (`seesDigest`).
   recSees : String,
-  recIdentity : String,
   -- The digest of the module's surface (`surfaceDigest`); empty for the
   -- prelude's unit, which the loader does not hand over.
   recSurface : String,
@@ -2299,7 +2348,7 @@ data ProgramRecord = ProgramRecord {
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-5"
+recordMagic = "mdk-prog-6"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -2441,17 +2490,6 @@ seesDigest : OrdMap (OrdMap Unit) -> String -> String
 seesDigest closures mid =
   sha256Hex (joinNl (omKeys (optionOr omEmpty (omLookup mid closures))))
 
--- The digest of the ids [identity] gives the types and the file of [mid],
--- each type once however many constructors it has: a type whose name the
--- identity was not planned over has no id of it.
-identityDigest : PackageIdentity ->
-  OrdMap String ->
-  String ->
-  List Decl ->
-  String
-identityDigest identity files mid decls =
-  sha256Hex (joinNl (identityRows identity files mid decls))
-
 -- A record as text, a row a line and a tab between fields; none when a field
 -- holds a tab or a line break.
 encodeRecord : ProgramRecord -> Option String
@@ -2471,7 +2509,6 @@ encodeRecord record =
           u.recIface,
           u.recImports,
           u.recSees,
-          u.recIdentity,
           u.recSurface,
         ])
         record.prUnits
@@ -2507,7 +2544,7 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
     let units =
       flatMap
         (row => match row
-          ["U", mid, src, key, iface, imports, sees, identity, surface] => [
+          ["U", mid, src, key, iface, imports, sees, surface] => [
             UnitRecord {
               recMid = mid,
               recSource = src,
@@ -2515,7 +2552,6 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
               recIface = iface,
               recImports = imports,
               recSees = sees,
-              recIdentity = identity,
               recSurface = surface,
             },
           ]
@@ -2643,7 +2679,6 @@ unitRecordOf run store state known parsed sees (mid, decls) = match (
     recIface = iface,
     recImports = importsDigest (optionOr decls (omLookup mid parsed)),
     recSees = seesDigest sees mid,
-    recIdentity = identityDigest run.runIdentity run.runFiles mid decls,
     recSurface = match (omLookup "\{mid}=\{source}" known, omLookup mid parsed)
       (Some surface, _) => surface
       (None, Some written) =>
@@ -2961,6 +2996,13 @@ writePartManifest dir plan keys =
     Err reason => Err (debug reason)
     Ok _ => Ok ()
 
+-- The module a type's dispatch word names (`types.route_key.typeTagOf`), and
+-- none for a word of the prelude.
+typeModule : String -> String
+typeModule word = match stringLastIndexOf "." word
+  Some i => stringSlice 0 i word
+  None => ""
+
 -- Lower the changed units of [plan] from [units], the elaborated program
 -- loaded from `partEntryText`, its made-up entry last, and leave the manifest
 -- and the new record in place when each of them imports what it did, declares
@@ -2994,7 +3036,42 @@ emitPart dir plan config domain facts sources files units =
           && find ((m, _) => m == mid) files
             == find ((m, _) => m == mid) record.prFiles)
       plan.ppChanged
-  match planNamedIdentity record.prTypes (map snd record.prFiles)
+  -- A changed module may declare other types than the record was planned
+  -- over.  An id is a function of the set of names
+  -- (`backend.package_identity.assignIds`), so the part is planned over the
+  -- names an emission of the program would be: those the record holds for the
+  -- modules that are kept, and those the changed modules declare now.  It
+  -- stands only while each name of a kept module keeps the id its unit was
+  -- lowered with; a type of a changed module that takes another id tells its
+  -- readers so (`toldDecls`), or moves its module's interface digest.
+  let changed = omFromNames plan.ppChanged omEmpty
+  let keptNames =
+    filter (name => not (omHasKey (typeModule name) changed)) record.prTypes
+  let typeNames =
+    keptNames
+      ++ omKeys
+        (omFromNames
+          (map
+            snd
+            (buildCtorToType
+              (flatMap
+                ((mid, decls) => if omHasKey mid changed then decls else [])
+                part)))
+          omEmpty)
+  let files = map snd record.prFiles
+  let planned = match (
+    planNamedIdentity record.prTypes files,
+    planNamedIdentity typeNames files,
+  )
+    (Some before, Some now) if all
+      (name => omLookup name before.types == omLookup name now.types)
+      keptNames => Some now
+    _ => None
+  match planned
+    None if asPlanned =>
+      gaveUp
+        dir
+        "the types of the changed modules move the id of a type another module declares"
     Some identity if asPlanned =>
       let closures = importClosures "" part
       let run = UnitRun {
@@ -3021,7 +3098,7 @@ emitPart dir plan config domain facts sources files units =
             omEmpty
             record.prFiles,
         runBodyLimit = bodyLimitOfEnv (),
-        runTypeNames = record.prTypes,
+        runTypeNames = typeNames,
         runFileList = record.prFiles,
         runParsed = [],
         runAmong =
@@ -3171,8 +3248,7 @@ partFrom run plan pending start = go pending start []
         stageExit 1
     go ((mid, decls) :: rest) state0 asked =
       match find ((u : UnitRecord) => u.recMid == mid) plan.ppRecord.prUnits
-        Some recorded if identityDigest run.runIdentity run.runFiles mid decls
-          == recorded.recIdentity =>
+        Some recorded =>
           let visible = visibleTo run mid
           -- The record gives a kept unit's key, and its file its bodies.
           let state =
@@ -3202,7 +3278,7 @@ partFrom run plan pending start = go pending start []
                   gaveUp run.runDir "the store does not hold what \{mid} sees"
                 Ok ready => lowerOne run 0 (mid, decls) visible weak next ready
             _ => gaveUp run.runDir "\{mid} is lowered under no key"
-        _ => gaveUp run.runDir "\{mid} declares other types than recorded"
+        None => gaveUp run.runDir "\{mid} is no unit of the last emission"
 
 -- The units the part does not lower that see the changed unit [mid] and read
 -- a name it tells otherwise under the key [was] than under [now]: the key of
@@ -3297,7 +3373,7 @@ finishPart run plan state =
     Ok _ =>
       -- The entry's IR is written with the record: the plan may be from a
       -- pair the tree was handed, and the store then holds no file of it.
-      let now = { record | prUnits = units }
+      let now = { record | prUnits = units, prTypes = run.runTypeNames }
       writeRecord
         plan.ppStore
         plan.ppKeyConfig
