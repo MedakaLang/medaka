@@ -8,8 +8,8 @@ cache (each partition's compiled bitcode, keyed by
 flags) and lld's content-addressed ThinLTO objects. This does not restore a
 compiler binary or its provenance stamps: the build still starts from the
 committed seed, and each object's key comes from the current build. The
-namespace includes the actual compiler, linker and GC archive hashes and the
-runner image; a change to the build scripts prefers a matching archive and
+namespace includes the actual compiler and linker hashes, the vendored libgc's
+sources and the runner image; a change to the build scripts prefers a matching archive and
 otherwise takes any archive of the same toolchain. If the identity cannot be
 established, the action builds without the caches. Scheduled and explicitly
 dispatched runs publish an archive (192 MiB of partition objects, 256 MiB of
@@ -42,6 +42,19 @@ bootstrapping compiler ships, with the self-compile fixpoint checked at merge by
 `test/selfcompile_build_fixpoint.sh`. Measured on the dev box on 2026-12-24 (4
 codegen jobs, empty caches): 261 s against 348 s with stage A, and the same
 `./medaka` byte for byte. The build job also takes the libgc seed-health built.
+
+Neither job installs a package: the runner image holds clang, lld and llvm 21,
+and both link the vendored libgc (`system-libgc: 'false'` on the setup action).
+Seven jobs begin by reading the package indexes in the background, ahead of the
+checkout (`*read_indexes_beside` in `ci.yml`); the setup action waits for that
+read and repeats it when it failed, so every job still installs from current
+indexes and the jobs of a run agree on their compiler packages.
+`test/bootstrap_from_seed.sh` compiles the seed while libgc is built. Measured on
+2026-12-25: the build job's toolchain step 23 s to 1 s, seed-health's 10 s to
+1 s, the build job 117 s to 87 s with warm codegen caches. What was tried on the
+two emits and does not pay (an optimised emitter binary, a larger initial heap,
+dropping the self-checks) is in
+`archive/perf/2026-12-25-ci-build-job.iI1mbP/REPORT.md`.
 
 `.github/workflows/ci.yml` itself now carries only short, imperative, number-free invariant
 statements. This file holds the post-mortems, measurements, and dated-run-ID paragraphs that used
