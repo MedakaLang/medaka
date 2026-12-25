@@ -1,0 +1,20 @@
+-- REJECT: the container turns out, after the statement, to be one whose `setIndex`
+-- returns the only copy of the update.
+data Cells = Cells (List (Int, Int))
+
+impl Index Cells Int Int where
+  index (Cells xs) i = match xs
+    [] => 0
+    (k, v) :: rest => if k == i then v else index (Cells rest) i
+
+impl IndexMut Cells Int Int where
+  setIndex (Cells xs) i v = Cells ((i, v) :: xs)
+
+size : Cells -> Int
+size (Cells xs) = length xs
+
+loses y =
+  y[1] := 4
+  size y
+
+main = println (loses (Cells []))

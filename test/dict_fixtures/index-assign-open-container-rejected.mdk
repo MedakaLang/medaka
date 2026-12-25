@@ -1,0 +1,7 @@
+-- REJECT: `y` is any container with an `IndexMut`, and one that is not changed in place
+-- would lose the update.
+loses y =
+  y[1] := 4
+  0
+
+main = println (loses [|1, 2, 3|])

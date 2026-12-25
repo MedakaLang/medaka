@@ -1,0 +1,26 @@
+-- An instance's `requires` are assumptions of its method bodies whatever the method is
+-- called (DICT-SEMANTICS §3, W3-inst): here `total` is a method of `A.Scale` and of
+-- `B.Weigh`, and three interfaces are named `Weigh`.
+import a as A
+import b as B
+
+interface Weigh a where
+  weigh : a -> Int
+
+data Crate a = Crate a
+data Mass = Mass Int
+
+impl A.Weigh (Crate a) where
+  weigh _ = 1
+
+impl A.Scale (Crate a) requires B.Weigh a, Weigh a where
+  total (Crate x) = weigh x + 100 * B.weigh x + 10000 * B.total x
+
+impl Weigh Mass where
+  weigh (Mass n) = n
+
+impl B.Weigh Mass where
+  weigh (Mass n) = n + 1
+  total (Mass n) = n + 2
+
+main = println (A.total (Crate (Mass 5)))

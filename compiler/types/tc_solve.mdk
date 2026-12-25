@@ -132,6 +132,8 @@ import types.tc_unify.{
   instantiateMethodTracked,
   monoUnboundVarLevels,
   predicateSlotArgs,
+  resolveShapedJoins,
+  settleFieldReads,
   unify,
   unifyIn,
 }
@@ -1453,6 +1455,36 @@ determineByUniqueInstance mctx rigidIds obls =
     mctx
     HeldVars { hvConstant = rigidIds, hvRigid = rigidIds }
     obls
+
+-- The field reads still held where a boundary closes, whose receiver can be a type only
+-- the instance of a goal gives: in `rows[0].name` it is the element `Index` determines.
+-- Improvement and determination run over the boundary's own [goals], as they will once
+-- more after it; a branch they give a type decides the join it is an alternative of, and
+-- each read they give a receiver is resolved, which can pose the goals another read waits
+-- for.  A read they leave without one stays held.
+export
+settleDeterminedReads : DynCtx ->
+  (Unit -> OrdMap Unit) ->
+  (Unit -> OrdMap Unit) ->
+  (Unit -> List UObligation) ->
+  Unit
+settleDeterminedReads dyn sigIds unownedIds goals = go ()
+  where
+    mctx = dyn.dcModule
+    -- What is still held: its count falls in every round but the last.
+    held _ =
+      listLen mctx.mcCells.fieldReadsHeld.value
+        + listLen mctx.mcCells.pendingJoinsRef.value
+    go _ =
+      settleFieldReads mctx False
+      if isNonEmptyL mctx.mcCells.fieldReadsHeld.value then
+        let before = held ()
+        let window = goals ()
+        improveByUniqueImpl dyn (sigIds ()) window
+        determineByUniqueInstance mctx (unownedIds ()) window
+        resolveShapedJoins dyn
+        settleFieldReads mctx False
+        if held () < before then go ()
 
 -- The variables a determination binds none of, and those of them it matches as rigid.
 -- One that is held and not rigid can still take another type later, so an instance that

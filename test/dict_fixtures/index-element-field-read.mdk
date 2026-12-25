@@ -1,0 +1,31 @@
+-- Two records declare `count`, so a read of it waits for its receiver's type, and the
+-- receiver is an element: the type the one `Index` instance determines (DICT-SEMANTICS
+-- §3). `grid[0][1].count` waits twice, the inner element giving the outer goal its
+-- container, and the read in `either` waits for the join of two elements.
+data Box a = Box { count : a, tag : Int }
+data Jar = Jar { count : Int, lid : Bool }
+
+first : Array Jar -> Int
+first jars = jars[0].count + 1
+
+inner : Array (Array (Box Int)) -> Int
+inner grid = grid[0][1].count
+
+either : Bool -> Array Jar -> Array (Array Jar) -> Int
+either c jars rack =
+  (if c then jars[0] else (if c then rack[0] else rack[1])[0]).count
+
+interface Report a where
+  report : a -> Int
+
+impl Report (Array a) requires Report a where
+  report xs = report [|Box { count = xs[0], tag = 1 }|][0].count + 1
+
+impl Report Int where
+  report n = n * 10
+
+main =
+  println (first [|Jar { count = 4, lid = True }|])
+  println (inner [|[|Box { count = 1, tag = 0 }, Box { count = 2, tag = 0 }|]|])
+  println (either False [||] [|[||], [|Jar { count = 8, lid = False }|]|])
+  println (report [|3|])

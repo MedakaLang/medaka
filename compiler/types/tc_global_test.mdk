@@ -632,7 +632,7 @@ implCodes src =
   let m = scopedWith src
   let ds = moduleDecls src
   let (ce, _) = envsOf m ds
-  inferImplBodies (envWithData m src) [] ce moduleOrdinal (implEntries ds)
+  inferImplBodies (envWithData m src) ce moduleOrdinal (implEntries ds)
   codesOf m
 
 test "a default body of the wrong type for its method is rejected, and one of the right type is not" =

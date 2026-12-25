@@ -906,6 +906,21 @@ declared result `List Int`, fixes `t = Int` as it does at top level
 against the head's rigid `a`, so the dictionary that runs is the impl's own
 `requires Num a` (`test/dict_fixtures/body-settle-index-element.mdk`).
 
+**Before a held field read.** A read or update of a field that several records declare
+waits for its receiver's type, which can be one only an instance gives: in
+`jars[0].count` the receiver is the element of `Index (Array Jar) Int e`. Where a group,
+a method body, or a test or property body closes with such a read still waiting,
+improvement and determination run over its goals, held to the same rigid variables, and
+the reads they give a receiver are resolved, until a round resolves none. A read that is
+left is ambiguous and is rejected
+(`test/dict_fixtures/index-element-field-read.mdk`,
+`test/dict_fixtures/index-element-field-two-instances-rejected.mdk`). A statement
+`c[k] := v` is likewise not judged until the type of `c` is known: it may stand alone
+only when `c` is changed in place, and one whose container has no type when the module's
+goals are settled is rejected
+(`test/dict_fixtures/index-assign-container-known-later.mdk`,
+`test/dict_fixtures/index-assign-open-container-rejected.mdk`).
+
 ### Determination by the one unifying instance
 
 **Rule.** At the same group close, after improvement, let `π = C τ̄` be a goal
@@ -1523,7 +1538,9 @@ substitution can change it. Two populations qualify, and an implementation owes 
 - **structurally refutable** — a stable argument head at which no instance of the
   interface heads, and no headless instance exists, so `inst` has no candidate now and
   none at any instantiation of the remaining arguments (#1578, `Conv (Wrap t) u` against
-  a program whose only instance is `Conv Int Bool`).
+  a program whose only instance is `Conv Int Bool`). A goal that a member's scheme
+  abstracts is not one: it is posed again at each use, where an importer's instances
+  count too (§3 "Reject").
 
 The arrow is not a case of the second population: it is a constructed head, in the first,
 and an arrow-headed instance can match it. A vector that mixes a constructed head (an

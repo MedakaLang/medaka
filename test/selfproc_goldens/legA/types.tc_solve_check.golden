@@ -113,14 +113,13 @@ registerAmbiguousConstraintsOwnedBy : ModuleCtx -> Int -> Option Int -> List UOb
 registerAmbiguousGo : ModuleCtx -> List UObligation -> Int -> List Int -> List Int -> Unit
 registerConstraintRegs : ModuleCtx -> List ConstraintReg -> Unit
 registerDispatchMonos : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Int -> List Int -> List Int -> Unit
-registerImplRequires : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> SigVars -> List (String, Mono) -> List String -> List Require -> List ScopedImplMethod -> Unit
+registerImplRequires : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> SigVars -> List (String, Mono) -> List Require -> List ScopedImplMethod -> Unit
 registerInferredConstraints : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List ScopedScheme -> Unit
 registerInferredFor : ModuleCtx -> String -> ScopeId -> List PredicateSlot -> Unit
 registerLocalAbs : ModuleCtx -> String -> ScopeId -> Scheme -> (List Int -> List PredicateSlot) -> Unit
 registerMember : ModuleCtx -> String -> ScopeId -> List (IfaceRef, List Mono) -> List (List Mono) -> Unit
 registerOneAmbiguous : ModuleCtx -> IfaceRef -> List String -> Ty -> Mono -> Option Loc -> ScopeId -> Int -> List Int -> List Int -> Unit
 registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit
-registersElementDict : ModuleCtx -> String -> List String -> Bool
 rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation -> Unit
 rejectUnsuppliedCalls : ModuleCtx -> Map String Unit -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit

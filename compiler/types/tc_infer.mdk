@@ -374,6 +374,7 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
+  reverseL,
   zipL,
   filterList,
 }
@@ -396,7 +397,7 @@ import frontend.exhaust.{
 }
 import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.module_interface.{forgetLocalRows}
-import list.{findMap, last, somes}
+import list.{findMap, last, partition, somes}
 import types.effect_values.{joinProducedEnvelope}
 import types.scopes as Scopes
 import map as IdMap
@@ -629,7 +630,8 @@ inferBlock env want [s] = inferLastStmt env want s
 inferBlock env want (s :: rest) = inferBlock (inferStmt env s) want rest
 
 inferLastStmt : TcEnv -> Option Mono -> DoStmt -> Mono
-inferLastStmt env want (DoExpr e) = inferTails env want e
+inferLastStmt env want (DoExpr e) =
+  inferTails (envAtIfSome (exprSpanLoc e) env) want e
 inferLastStmt env _ s =
   let _ = inferStmt env s
   tconBuiltin "Unit"
@@ -703,10 +705,36 @@ checkStmtNotDiscarded dyn stmtObls t e
         -- "a number"; pinning it to `Unit` instead fails as `No impl of Num for Unit`.
         if containsI id (numConstrainedIds stmtObls) then
           pushDiscardedValueDesc dyn.dcModule "a number" e
+        else if isSetIndexMethod e then
+          dyn.dcModule.mcCells.indexDiscardsHeld :=
+            (t, dyn.dcModule, e) :: dyn.dcModule.mcCells.indexDiscardsHeld.value
         else
           unifyIn dyn t (tconBuiltin "Unit")
       Link _ => panic "checkStmtNotDiscarded: normalize left a Link"
     nt => pushDiscardedValueError dyn.dcModule nt e
+
+-- Judges each held statement whose container has a type by now, and with [final] every
+-- one.  Whether an index assignment may stand alone is a property of the container's
+-- type (`isInPlaceIndexAssign`), so an unknown one decides nothing at the statement; one
+-- that never becomes known may be a container whose `setIndex` returns the only copy of
+-- the update, and is refused.
+export
+settleIndexDiscards : ModuleCtx -> Bool -> Unit
+settleIndexDiscards mctx final = match mctx.mcCells.indexDiscardsHeld.value
+  [] => ()
+  held =>
+    let (due, kept) =
+      partition
+        ((container, _, _) =>
+          final || isSome (headTyconMono (normalize container)))
+        held
+    mctx.mcCells.indexDiscardsHeld := kept
+    each judgeIndexDiscard (reverseL due)
+
+judgeIndexDiscard : (Mono, ModuleCtx, Expr) -> Unit
+judgeIndexDiscard (container, at, e) = match normalize container
+  TCon "Unit" _ => ()
+  nt => if not (isInPlaceIndexAssign nt e) then pushDiscardedValueError at nt e
 
 -- `a[i] := v` desugars to `setIndex a i v` (`rewriteAssignIndex`, desugar.mdk), and
 -- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container.  The
@@ -770,6 +798,10 @@ otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
 otherDiscardHelp nt e
   | isTestExpectation nt = (
     "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
+    None,
+  )
+  | isSetIndexMethod e && isNone (headTyconMono nt) = (
+    "the container's type is not known here, and assigning to an index of one that is not changed in place loses the update; annotate it, as in `(c : Array Int)`",
     None,
   )
   | isSetIndexMethod e = (

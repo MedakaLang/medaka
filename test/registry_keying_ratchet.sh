@@ -1242,6 +1242,7 @@ heldLiveGoalsRef W -- list of goals; not keyed
 heldWrittenGoalsRef W -- list of goals; not keyed
 implObls - -- windowed list of impl obligations; not keyed
 importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s own imports (a per-module projection)
+indexDiscardsHeld W -- list of statements awaiting their container`s type; not keyed
 indexSubstitutedRef W -- Map keyed by index-variable id; ids are run-unique
 invocationBasisRef W -- one InvocationBasis value; not a table
 liveMemberMonosRef W -- list of monos; not keyed

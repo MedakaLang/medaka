@@ -155,6 +155,7 @@ isLambda : Expr -> Bool
 isOmittedElse : Expr -> Bool
 isSetIndexMethod : Expr -> Bool
 isTestExpectation : Mono -> Bool
+judgeIndexDiscard : (Mono, ModuleCtx, Expr) -> Unit
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
 negateOp : DynCtx -> Mono -> Mono
@@ -194,6 +195,7 @@ registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
+settleIndexDiscards : ModuleCtx -> Bool -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
 someNewHead : Map String Unit -> Pat -> Bool
 sourceBindingArity : Expr -> Int
