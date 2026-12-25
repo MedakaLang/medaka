@@ -720,6 +720,55 @@ test "a module is checked again when an import's interface moved under the same 
           labelFail "back" (expectChecked 1 0 back servedPlain),
         ])
 
+-- A stdlib of `runtime`, `core` and one more module, under [root].
+stageLibrary : String -> String -> <IO> Result String Unit
+stageLibrary root extra = do
+  _ <- makeDir root
+  _ <- makeDir "\{root}/stdlib"
+  runtime <- readFile (underRoot "stdlib/runtime.mdk")
+  core <- readFile (underRoot "stdlib/core.mdk")
+  _ <- writeFile "\{root}/stdlib/runtime.mdk" runtime
+  _ <- writeFile "\{root}/stdlib/core.mdk" core
+  writeFile "\{root}/stdlib/spare.mdk" extra
+
+-- The checker stamps a stdlib module's externs and words its impls'
+-- diagnostics as the stdlib's, so the facts of a text checked as the stdlib's
+-- are not those of the same text checked as a program's.
+test "a module stored as the stdlib's is not served where it is a program's" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let spare = "export\ntwice : Int -> Int\ntwice n = n * 2\n"
+    let main =
+      "import spare.{twice}\n\nmain : <Stdout> Unit\nmain = println (debug (twice 2))\n"
+    let run = do
+      _ <- stageLibrary "\{dir}/root" spare
+      _ <- makeDir "\{dir}/owned"
+      _ <- writeFile "\{dir}/owned/main.mdk" main
+      _ <- makeDir "\{dir}/own"
+      _ <- writeFile "\{dir}/own/main.mdk" main
+      _ <- writeFile "\{dir}/own/spare.mdk" spare
+      _ <- checkIn (inLibrary "\{dir}/root" store) [] "\{dir}/owned"
+      held <- Ok (checkedEntries store)
+      over <- checkOver store "\{dir}/own"
+      plain <- checkOver "" "\{dir}/own"
+      again <- checkOver store "\{dir}/own"
+      Ok (held, over, plain, again)
+    match run
+      Err e => fail e
+      Ok (held, over, plain, again) => expectAll [
+        labelFail "module versions held as the stdlib's" (expectAtLeast 1 held),
+        labelFail "as the program's" (expectChecked 2 1 over plain),
+        labelFail "as the program's, again" (expectChecked 1 0 again plain),
+      ])
+
+-- A check over [store] whose stdlib is under [root].
+inLibrary : String -> String -> List String
+inLibrary root store = [
+  "MEDAKA_ROOT=\{root}",
+  "MEDAKA_NO_CHECK_STORE=",
+  "MEDAKA_CHECK_STORE=\{store}",
+]
+
 stageWarn : String -> <IO> Result String Unit
 stageWarn root = do
   _ <- makeDir root

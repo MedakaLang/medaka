@@ -1042,18 +1042,24 @@ seedModulesAfter before source ids keyed =
 -- facts file hangs off the path [base] gives its key.  [libraries] holds the
 -- identity of each stdlib module a seed served from the file beside its source
 -- (`seedNamedLibraries`), which a candidate importing it was recorded against.
+-- [owned] names the modules the stdlib owns: the checker stamps an owned
+-- module's externs and words its impls' diagnostics as the stdlib's, so what an
+-- importer reads of a module says which it is.
 export
 seedStoredFactFiles : (FileKey -> String) ->
   PreludeInputs ->
+  OrdMap Unit ->
   OrdMap String ->
   List LoadedDecls ->
   List (String, List Decl) ->
   <IO> FactSeed
-seedStoredFactFiles base inputs libraries loaded desugared =
+seedStoredFactFiles base inputs owned libraries loaded desugared =
   let mods = filterMap loadedModuleOf (initList loaded)
   let declarations = omFromPairs desugared omEmpty
-  let (content, keys) =
-    observedFileKeys observedUnminted inputs declarations mods
+  let observed among mid decls =
+    (if omHasKey mid owned then "stdlib\n" else "")
+      ++ observedUnminted among mid decls
+  let (content, keys) = observedFileKeys observed inputs declarations mods
   let keyed = filter ((m, _) => not (omHasKey m.lmId libraries)) (zip mods keys)
   let done =
     seedModulesAfter

@@ -424,10 +424,14 @@ checkStoreOfEnv () =
           (getEnv "HOME")
     checkStoreAsked (getEnv checkStoreEnv) root (buildFingerprint ())
 
-checkedModulePath : ModuleStore -> FileKey -> String
-checkedModulePath store key =
+-- [owned] says whether the stdlib owns the module (`DriveInputs.diStdlibOwned`),
+-- which its key does not: the same text is checked otherwise as a program's.
+export
+checkedModulePath : ModuleStore -> Bool -> FileKey -> String
+checkedModulePath store owned key =
+  let named = if owned then "stdlib\n\{fileKeyText key}" else fileKeyText key
   joinPath
-    (joinPath (joinPath store.stDir "checked") (shortDigest (fileKeyText key)))
+    (joinPath (joinPath store.stDir "checked") (shortDigest named))
     "m.mdk"
 
 -- What a check owes its store when its drive ends: `StorePending`'s fields, the
@@ -443,26 +447,23 @@ public export data CheckPending = CheckPending {
 }
 
 -- Seed the module cache from [store] for the modules of [loaded] that
--- [libraries] does not name (`interface_files.seedStoredFactFiles`).
+-- [libraries] does not name (`interface_files.seedStoredFactFiles`); [owned]
+-- names the modules the stdlib owns.
 export
 seedCheckStore : ModuleStore ->
   PreludeInputs ->
+  OrdMap Unit ->
   OrdMap String ->
   List LoadedDecls ->
   List (String, List Decl) ->
   <IO> CheckPending
-seedCheckStore store inputs libraries loaded desugared =
+seedCheckStore store inputs owned libraries loaded desugared =
+  let base key = checkedModulePath store (omHasKey key.fkModule owned) key
   let found : FactSeed =
-    seedStoredFactFiles
-      (checkedModulePath store)
-      inputs
-      libraries
-      loaded
-      desugared
+    seedStoredFactFiles base inputs owned libraries loaded desugared
   CheckPending {
     cpStore = store,
-    cpModules =
-      map ((m, key) => (m, key, checkedModulePath store key)) found.fsKeyed,
+    cpModules = map ((m, key) => (m, key, base key)) found.fsKeyed,
     cpSeeded = found.fsSeeded,
     cpContent = found.fsContent,
     cpCarried = found.fsCarried,

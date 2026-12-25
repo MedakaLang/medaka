@@ -973,10 +973,11 @@ checkRoute foreignOf stored inputs served typesMode allowInternal trusted classe
   -- With a store the drive serves the modules the store holds as they are now
   -- and records the rest, and what it recorded is written once the raw-tree
   -- passes have given each module's rows.  A module's key is read off these
-  -- desugared trees, which hold no binder number of the graph.
+  -- desugared trees before the front end runs.
   let pending = match (stored, program)
     (Some (store, prelude, libraries), FrontGraph mods pairs) =>
-      Some (seedCheckStore store prelude libraries mods pairs)
+      Some
+        (seedCheckStore store prelude inputs.diStdlibOwned libraries mods pairs)
     _ => None
   let drive = match pending
     Some seeded =>
