@@ -1,4 +1,5 @@
 import frontend.ast.{Route(..)}
+import frontend.route.{instanceRoute}
 import ir.core_ir.{
   CExpr(..),
   CImplBody(..),
@@ -52,7 +53,7 @@ devirtSite : OrdMap (Option CImplEntry) ->
 devirtSite declared kept (CMethod name ev)
   | isGivenRooted ev.meDispatch
     && isSome (soleEntry declared name ev) = match soleEntry kept name ev
-    Some key => CMethod name { ev | meDispatch = RKey key [] [] }
+    Some key => CMethod name { ev | meDispatch = instanceRoute key [] [] }
     None => CMethod name ev
 devirtSite _ _ e = e
 

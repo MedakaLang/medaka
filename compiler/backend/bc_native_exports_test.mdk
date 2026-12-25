@@ -1,4 +1,5 @@
 import backend.bc_emit_state.{EmitFault(..)}
+import frontend.route.{instanceRoute}
 import backend.bc_native_exports.{
   CensusItem(..), NativeSelection(..), LibraryLinks(..), censusBlockers,
   censusItems, classifyLibraryBindings, libraryTypeNames, nativeNamesOwnedBy,
@@ -494,8 +495,10 @@ test "an absent row only a copy nothing retained reaches names is dead" = expect
 test "clause references keep pattern, node and child order with duplicates" =
   let origin = OriginModule "fixture"
   let pat = PCon "Outer" origin [PCon "Inner" origin []]
-  let method =
-    CDict "dictionary" [RKey "prerequisite" [] [], RKey "super" [] []]
+  let method = CDict "dictionary" [
+    instanceRoute "prerequisite" [] [],
+    instanceRoute "super" [] [],
+  ]
   expectEqual
     [
       "Outer", "Inner", "first", "dictionary", "prerequisite", "super", "first",
@@ -525,7 +528,7 @@ test "foreign names exclude owned bindings and include evidence used only by an 
       "owned"
       []
       (CTuple [local "later", local "owned", local "earlier", local "later"])
-  let witness = CDict "onlyInImpl" [RKey "owned" [] []]
+  let witness = CDict "onlyInImpl" [instanceRoute "owned" [] []]
   let methodImpl =
     CImplEntry
       "method"

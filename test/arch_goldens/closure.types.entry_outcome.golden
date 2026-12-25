@@ -1,6 +1,7 @@
 frontend.ast
 frontend.ast_walk
 frontend.exhaust
+frontend.route
 support.diag_codes
 support.opcount
 support.ordmap

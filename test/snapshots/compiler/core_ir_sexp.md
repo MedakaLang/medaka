@@ -1,8 +1,9 @@
 # META
-source_lines=654
+source_lines=659
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
+import frontend.route.{routesWritten, writtenNumber, noteWritten}
 import types.capability_manifest.{
   EntryKey(..),
   ManifestRequest(..),
@@ -73,6 +74,9 @@ addrSexp AGlobal = "AGlobal"
 -- a dump is in is visible at its call site and two dumps cannot fight over it.
 -- Every serializer that can reach `routeSexp` takes one.
 --
+-- A route prints each `RKey` with parts once: the n-th one it finished, counted from 0
+-- at the route's start, is `(RSame n)` wherever it occurs again.
+--
 -- FAITHFUL-ROUTE mode (#686): `faithfulRoutes = True` makes `routeSexp` emit
 -- `RKey`'s nested `List Route` — the element/impl dicts — which the golden
 -- projection deliberately drops.  Without it a null element route
@@ -98,21 +102,22 @@ faithfulSexpMode = SexpMode { faithfulRoutes = True }
 
 export
 routeSexp : SexpMode -> Route -> String
-routeSexp _ RNone = "RNone"
-routeSexp m (RKey k ds sups) =
-  if m.faithfulRoutes then
-    node "RKey" [
-      escStr k,
-      slist (map (routeSexp m) ds),
-      slist (map (routeSexp m) sups),
-    ]
-  else
-    node "RKey" [escStr k]
-routeSexp _ (RDict d) = node "RDict" [escStr d]
-routeSexp _ (RDictFwd d) = node "RDictFwd" [escStr d]
-routeSexp _ (RScalar s) = node "RScalar" [escStr s]
-routeSexp m (RProj r path) =
-  node "RProj" (routeSexp m r :: map intToString path)
+routeSexp m route0 = go route0
+  where
+    written = routesWritten ()
+    go RNone = "RNone"
+    go (route@(RKey _ k ds sups))
+      | not m.faithfulRoutes = node "RKey" [escStr k]
+      | otherwise = match writtenNumber written route
+        Some number => node "RSame" [intToString number]
+        None =>
+          let parts = [slist (map go ds), slist (map go sups)]
+          noteWritten written route
+          node "RKey" (escStr k :: parts)
+    go (RDict d) = node "RDict" [escStr d]
+    go (RDictFwd d) = node "RDictFwd" [escStr d]
+    go (RScalar s) = node "RScalar" [escStr s]
+    go (RProj r path) = node "RProj" (go r :: map intToString path)
 
 -- ── CExpr ─────────────────────────────────────────────────────────────────────
 
@@ -658,6 +663,7 @@ manifestStringSexp : Option String -> String
 manifestStringSexp = option "none" (value => node "some" [escStr value])
 # DESUGAR
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
@@ -681,12 +687,7 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DTypeSig true "faithfulSexpMode" (TyCon "SexpMode"))
 (DFunDef false "faithfulSexpMode" () (ERecordCreate "SexpMode" ((fa "faithfulRoutes" (EVar "True")))))
 (DTypeSig true "routeSexp" (TyFun (TyCon "SexpMode") (TyFun (TyCon "Route") (TyCon "String"))))
-(DFunDef false "routeSexp" (PWild (PCon "RNone")) (ELit (LString "RNone")))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RKey" (PVar "k") (PVar "ds") (PVar "sups"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "sups"))))) (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k"))))))
-(DFunDef false "routeSexp" (PWild (PCon "RDict" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDict"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
-(DFunDef false "routeSexp" (PWild (PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDictFwd"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
-(DFunDef false "routeSexp" (PWild (PCon "RScalar" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "RScalar"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "node") (ELit (LString "RProj"))) (EBinOp "::" (EApp (EApp (EVar "routeSexp") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "path")))))
+(DFunDef false "routeSexp" ((PVar "m") (PVar "route0")) (ELetGroup ((lgb "written" (clause () (EApp (EVar "routesWritten") (ELit LUnit)))) (lgb "go" (clause ((PCon "RNone")) (ELit (LString "RNone"))) (clause ((PAs "route" (PCon "RKey" PWild (PVar "k") (PVar "ds") (PVar "sups")))) (EIf (EApp (EVar "not") (EFieldAccess (EVar "m") "faithfulRoutes")) (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "written")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EApp (EApp (EVar "node") (ELit (LString "RSame"))) (EListLit (EApp (EVar "intToString") (EVar "number"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "parts") (EListLit (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "go")) (EVar "ds"))) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "go")) (EVar "sups"))))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "written")) (EVar "route"))) (DoExpr (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EBinOp "::" (EApp (EVar "escStr") (EVar "k")) (EVar "parts"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDict"))) (EListLit (EApp (EVar "escStr") (EVar "d"))))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDictFwd"))) (EListLit (EApp (EVar "escStr") (EVar "d"))))) (clause ((PCon "RScalar" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "RScalar"))) (EListLit (EApp (EVar "escStr") (EVar "s"))))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "node") (ELit (LString "RProj"))) (EBinOp "::" (EApp (EVar "go") (EVar "r")) (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "path"))))))) (EApp (EVar "go") (EVar "route0"))))
 (DTypeSig true "callModeSexp" (TyFun (TyCon "CallMode") (TyCon "String")))
 (DFunDef false "callModeSexp" ((PCon "CallExact")) (ELit (LString "CallExact")))
 (DFunDef false "callModeSexp" ((PCon "CallPartial" (PVar "n"))) (EApp (EApp (EVar "node") (ELit (LString "CallPartial"))) (EListLit (EApp (EVar "intToString") (EVar "n")))))
@@ -828,6 +829,7 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DFunDef false "manifestStringSexp" () (EApp (EApp (EVar "option") (ELit (LString "none"))) (ELam ((PVar "value")) (EApp (EApp (EVar "node") (ELit (LString "some"))) (EListLit (EApp (EVar "escStr") (EVar "value")))))))
 # MARK
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "FrozenVariable" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
@@ -851,12 +853,7 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DTypeSig true "faithfulSexpMode" (TyCon "SexpMode"))
 (DFunDef false "faithfulSexpMode" () (ERecordCreate "SexpMode" ((fa "faithfulRoutes" (EVar "True")))))
 (DTypeSig true "routeSexp" (TyFun (TyCon "SexpMode") (TyFun (TyCon "Route") (TyCon "String"))))
-(DFunDef false "routeSexp" (PWild (PCon "RNone")) (ELit (LString "RNone")))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RKey" (PVar "k") (PVar "ds") (PVar "sups"))) (EIf (EFieldAccess (EVar "m") "faithfulRoutes") (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "ds"))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EApp (EVar "routeSexp") (EVar "m"))) (EVar "sups"))))) (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k"))))))
-(DFunDef false "routeSexp" (PWild (PCon "RDict" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDict"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
-(DFunDef false "routeSexp" (PWild (PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDictFwd"))) (EListLit (EApp (EVar "escStr") (EVar "d")))))
-(DFunDef false "routeSexp" (PWild (PCon "RScalar" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "RScalar"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
-(DFunDef false "routeSexp" ((PVar "m") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "node") (ELit (LString "RProj"))) (EBinOp "::" (EApp (EApp (EVar "routeSexp") (EVar "m")) (EVar "r")) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "path")))))
+(DFunDef false "routeSexp" ((PVar "m") (PVar "route0")) (ELetGroup ((lgb "written" (clause () (EApp (EVar "routesWritten") (ELit LUnit)))) (lgb "go" (clause ((PCon "RNone")) (ELit (LString "RNone"))) (clause ((PAs "route" (PCon "RKey" PWild (PVar "k") (PVar "ds") (PVar "sups")))) (EIf (EApp (EVar "not") (EFieldAccess (EVar "m") "faithfulRoutes")) (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EListLit (EApp (EVar "escStr") (EVar "k")))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "written")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EApp (EApp (EVar "node") (ELit (LString "RSame"))) (EListLit (EApp (EVar "intToString") (EVar "number"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "parts") (EListLit (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "go")) (EVar "ds"))) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "go")) (EVar "sups"))))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "written")) (EVar "route"))) (DoExpr (EApp (EApp (EVar "node") (ELit (LString "RKey"))) (EBinOp "::" (EApp (EVar "escStr") (EVar "k")) (EVar "parts"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDict"))) (EListLit (EApp (EVar "escStr") (EVar "d"))))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EVar "node") (ELit (LString "RDictFwd"))) (EListLit (EApp (EVar "escStr") (EVar "d"))))) (clause ((PCon "RScalar" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "RScalar"))) (EListLit (EApp (EVar "escStr") (EVar "s"))))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "node") (ELit (LString "RProj"))) (EBinOp "::" (EApp (EVar "go") (EVar "r")) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "path"))))))) (EApp (EVar "go") (EVar "route0"))))
 (DTypeSig true "callModeSexp" (TyFun (TyCon "CallMode") (TyCon "String")))
 (DFunDef false "callModeSexp" ((PCon "CallExact")) (ELit (LString "CallExact")))
 (DFunDef false "callModeSexp" ((PCon "CallPartial" (PVar "n"))) (EApp (EApp (EVar "node") (ELit (LString "CallPartial"))) (EListLit (EApp (EVar "intToString") (EVar "n")))))

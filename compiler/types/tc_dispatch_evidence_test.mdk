@@ -764,7 +764,7 @@ publishedWords (RNone | RScalar _) = []
 publishedWords (RDict _ | RDictFwd _) = ["given"]
 publishedWords (RProj route path) =
   publishedWords route ++ map (_ => "super") path
-publishedWords (RKey word reqs sups) =
+publishedWords (RKey _ word reqs sups) =
   word :: flatMap publishedWords (reqs ++ sups)
 
 recordedWords : Evidence -> List String

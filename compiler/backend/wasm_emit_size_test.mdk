@@ -3,10 +3,10 @@
 -- step adds is what the first added, which only a text linear in n gives.  The shapes of
 -- shared match arms are emitted by the LLVM backend too, which shares the rule.
 
-import backend.llvm_emit_test_support_test.{llOf}
-import backend.wasm_emit_test_support_test.{watOf}
+import backend.llvm_emit_test_support_test.{llOf, llWithEvidence}
+import backend.wasm_emit_test_support_test.{watOf, watWithEvidence}
 import list.{drop}
-import string.{lines, trimLeft, unlines}
+import string.{lines, toUpper, trimLeft, unlines}
 import test.{Expectation, expectAll, expectEqual, labelFail}
 
 -- [sizeOf] measures the program [srcAt] gives.
@@ -162,3 +162,91 @@ ifChainOf n =
 
 test "the characters of a chain of conditions" =
   expectLinear (src => stringLength (watOf src)) 30 ifChainOf
+
+-- An instance of each of two interfaces that requires both, for a type [n] deep: the
+-- evidence has two dictionaries a level and 2^n paths to them.
+twoPrerequisites : List String
+twoPrerequisites = [
+  "data T a = T a",
+  "interface A a where",
+  "  aa : a -> Int",
+  "interface B a where",
+  "  bb : a -> Int",
+  "impl A Int where",
+  "  aa x = x",
+  "impl B Int where",
+  "  bb x = x",
+  "impl A (T a) requires A a, B a where",
+  "  aa (T x) = aa x",
+  "impl B (T a) requires A a, B a where",
+  "  bb (T x) = bb x",
+  "",
+  "f : A a => a -> Int",
+  "f x = aa x",
+  "",
+]
+
+wrapped : Int -> String -> String
+wrapped n inner = if n <= 0 then inner else "(T \{wrapped (n - 1) inner})"
+
+closedEvidenceOf : Int -> String
+closedEvidenceOf n = unlines (twoPrerequisites ++ ["main = f \{wrapped n "7"}"])
+
+-- The same under a binder, whose given dictionaries the evidence is built from.
+openEvidenceOf : Int -> String
+openEvidenceOf n =
+  unlines
+    (twoPrerequisites
+      ++ [
+        "g : (A a, B a) => a -> Int",
+        "g x = f \{wrapped n "x"}",
+        "",
+        "main = g 7",
+      ])
+
+-- Two interfaces a level that each require the two below: 2^n paths to the lowest.
+superDiamondOf : Int -> String
+superDiamondOf n =
+  unlines
+    (flatMap superLevel [0..=n]
+      ++ [
+        "f : P\{n} a => a -> Int",
+        "f x = p0 x",
+        "",
+        "main = f 7",
+      ])
+
+superLevel : Int -> List String
+superLevel i = flatMap (superOf i) ["p", "q"]
+
+superOf : Int -> String -> List String
+superOf i side =
+  let name = "\{toUpper side}\{i}"
+  let below = if i == 0 then "" else " requires P\{i - 1} a, Q\{i - 1} a"
+  [
+    "interface \{name} a\{below} where",
+    "  \{side}\{i} : a -> Int",
+    "impl \{name} Int where",
+    "  \{side}\{i} x = x",
+    "",
+  ]
+
+evidenceWatLines : String -> Int
+evidenceWatLines src = length (lines (watWithEvidence src))
+
+evidenceLlLines : String -> Int
+evidenceLlLines src = length (lines (llWithEvidence src))
+
+test "evidence with shared parts grows with its distinct dictionaries" = expectAll
+  [
+    labelFail "closed, Wasm" (expectLinear evidenceWatLines 6 closedEvidenceOf),
+    labelFail "closed, LLVM" (expectLinear evidenceLlLines 6 closedEvidenceOf),
+    labelFail
+      "under a binder, Wasm"
+      (expectLinear evidenceWatLines 6 openEvidenceOf),
+    labelFail
+      "under a binder, LLVM"
+      (expectLinear evidenceLlLines 6 openEvidenceOf),
+    labelFail "supers, Wasm" (expectLinear evidenceWatLines 6 superDiamondOf),
+    labelFail "supers, LLVM" (expectLinear evidenceLlLines 6 superDiamondOf),
+  ]

@@ -1,5 +1,6 @@
 frontend.ast
 frontend.exhaust
+frontend.route
 support.content_digest
 support.diag_codes
 support.opcount

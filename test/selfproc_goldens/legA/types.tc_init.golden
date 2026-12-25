@@ -78,7 +78,6 @@ reachSet : Map String (List String) -> List String -> Map String Unit
 reachedFrom : Map String (List String) -> List InitNode -> List InitNode -> List InitNode
 readsAtInit : Map String Unit -> InitMention -> Bool
 refKey : IfaceRef -> String
-routeReadLimit : Int
 rulesOver : InitInputs -> InitGraph -> List InitNode -> Map String Unit -> Option MayReach -> List InitViolation
 searchBack : MayReach -> Option Int -> String -> List String -> Map String (Option String) -> List String
 sectionOp : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention

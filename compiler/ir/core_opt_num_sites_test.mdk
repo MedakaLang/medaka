@@ -1,4 +1,5 @@
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, labelFail}
+import frontend.route.{instanceRoute}
 import frontend.ast.{
   Addr(..), Lit(..), Loc(..), Route(..), noBinderId, noDeclLoc
 }
@@ -115,7 +116,7 @@ test "the primitive operator traps at the operator" =
     _ => expectEqual "a test on the dictionary" "another expression"
 
 test "a call of Num Int's method is its operator, at the call's location" =
-  let route = RKey intKey [] []
+  let route = instanceRoute intKey [] []
   let here = CallSite CallDynamic True site
   let args = [var "a", var "b"]
   let operator given method values =
@@ -133,7 +134,9 @@ test "a call of Num Int's method is its operator, at the call's location" =
           defaultSexpMode
           (CBinPrim "-" (CLit (LInt 0)) (var "a") "Int" site)))
       (operator route "negate" [var "a"]),
-    expectEqual None (operator (RKey "core::Num|Float|" [] []) "add" args),
+    expectEqual
+      None
+      (operator (instanceRoute "core::Num|Float|" [] []) "add" args),
     expectEqual None (operator given "add" args),
     expectEqual None (operator route "abs" [var "a"]),
     expectEqual None (operator route "add" [var "a"]),
@@ -147,7 +150,9 @@ test "what the pass leaves alone" =
       (expectUnchanged [intKey] (call noDeclLoc given "div" args)),
     labelFail
       "a statically selected instance"
-      (expectUnchanged [intKey] (call site (RKey intKey [] []) "div" args)),
+      (expectUnchanged
+        [intKey]
+        (call site (instanceRoute intKey [] []) "div" args)),
     labelFail
       "a method that is no operator"
       (expectUnchanged [intKey] (call site given "fromInt" [var "a"])),

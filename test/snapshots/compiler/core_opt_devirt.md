@@ -1,8 +1,9 @@
 # META
-source_lines=117
+source_lines=118
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Route(..)}
+import frontend.route.{instanceRoute}
 import ir.core_ir.{
   CExpr(..),
   CImplBody(..),
@@ -56,7 +57,7 @@ devirtSite : OrdMap (Option CImplEntry) ->
 devirtSite declared kept (CMethod name ev)
   | isGivenRooted ev.meDispatch
     && isSome (soleEntry declared name ev) = match soleEntry kept name ev
-    Some key => CMethod name { ev | meDispatch = RKey key [] [] }
+    Some key => CMethod name { ev | meDispatch = instanceRoute key [] [] }
     None => CMethod name ev
 devirtSite _ _ e = e
 
@@ -122,6 +123,7 @@ entryDeclaredArity (CImplEntry _ _ declared _) = declared
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "MethodEvidence" true) (mem "entryIface" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -131,7 +133,7 @@ entryDeclaredArity (CImplEntry _ _ declared _) = declared
 (DTypeSig true "directSoleImpl" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "directSoleImpl" ((PVar "declared") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "devirtSite") (EApp (EVar "soleEntries") (EVar "declared"))) (EApp (EVar "soleEntries") (EVar "impls")))) (EVar "prog")))
 (DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CImplEntry"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "devirtSite" ((PVar "declared") (PVar "kept") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EBinOp "&&" (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "soleEntry") (EVar "declared")) (EVar "name")) (EVar "ev")))) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "kept")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "devirtSite" ((PVar "declared") (PVar "kept") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EBinOp "&&" (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "soleEntry") (EVar "declared")) (EVar "name")) (EVar "ev")))) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "kept")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "instanceRoute") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "devirtSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "soleEntry" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CImplEntry"))) (TyFun (TyCon "String") (TyFun (TyCon "MethodEvidence") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "soleEntry" ((PVar "table") (PVar "name") (PVar "ev")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EApp (EVar "siteKey") (EVar "name")) (EFieldAccess (EVar "ev") "meIface")) (EFieldAccess (EVar "ev") "meArity"))) (EVar "table"))) (ELam ((PVar "found")) (EApp (EApp (EVar "$core.andThen") (EVar "found")) (ELam ((PVar "ent")) (EIf (EBinOp "<=" (EApp (EVar "leadingDictParams") (EApp (EVar "fst") (EApp (EVar "entryParts") (EVar "ent")))) (ELit (LInt 0))) (EApp (EVar "Some") (EApp (EVar "entryKey") (EVar "ent"))) (EVar "None")))))))
@@ -148,6 +150,7 @@ entryDeclaredArity (CImplEntry _ _ declared _) = declared
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "MethodEvidence" true) (mem "entryIface" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -157,7 +160,7 @@ entryDeclaredArity (CImplEntry _ _ declared _) = declared
 (DTypeSig true "directSoleImpl" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "directSoleImpl" ((PVar "declared") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "devirtSite") (EApp (EVar "soleEntries") (EVar "declared"))) (EApp (EVar "soleEntries") (EVar "impls")))) (EVar "prog")))
 (DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CImplEntry"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "devirtSite" ((PVar "declared") (PVar "kept") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EBinOp "&&" (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "soleEntry") (EVar "declared")) (EVar "name")) (EVar "ev")))) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "kept")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "devirtSite" ((PVar "declared") (PVar "kept") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EBinOp "&&" (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "soleEntry") (EVar "declared")) (EVar "name")) (EVar "ev")))) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "kept")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "instanceRoute") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "devirtSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "soleEntry" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CImplEntry"))) (TyFun (TyCon "String") (TyFun (TyCon "MethodEvidence") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "soleEntry" ((PVar "table") (PVar "name") (PVar "ev")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EApp (EVar "siteKey") (EVar "name")) (EFieldAccess (EVar "ev") "meIface")) (EFieldAccess (EVar "ev") "meArity"))) (EVar "table"))) (ELam ((PVar "found")) (EApp (EApp (EVar "$core.andThen") (EVar "found")) (ELam ((PVar "ent")) (EIf (EBinOp "<=" (EApp (EVar "leadingDictParams") (EApp (EVar "fst") (EApp (EVar "entryParts") (EVar "ent")))) (ELit (LInt 0))) (EApp (EVar "Some") (EApp (EVar "entryKey") (EVar "ent"))) (EVar "None")))))))

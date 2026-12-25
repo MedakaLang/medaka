@@ -11,6 +11,7 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_global`, `tc_stamp`,
 -- `tc_module`.
 
+import frontend.route.{instanceRoute, foldRoutes}
 import types.tc_types.{
   setFunConstraintDeclared,
   setMethodPredicateSlots,
@@ -167,6 +168,7 @@ import types.module_interface.{
   cellEntriesFrom, servedEntriesFrom, setServedArity
 }
 import support.util.{
+  reverseL,
   contains,
   dedup,
   filterList,
@@ -439,7 +441,7 @@ resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono encl scope =
     Selects iface row goals =>
       ifaceRef := ifaceWordOf iface.irOrigin iface.irName
       tagRef :=
-        RKey
+        instanceRoute
           (rowRouteKey row)
           []
           (selectedCallSupers sx name (Some row) encl scope goals)
@@ -1488,7 +1490,7 @@ rewriteBinopExpr mctx pe (ENumLit n ev _) = match evSiteLitIn (passIndex pe) ev
     route if fixedWidthLiteralFits route n => ELit (LInt n)
     route if u64LiteralFits route n =>
       ELit (LU64 (n / 4294967296) (n % 4294967296))
-    RKey word _ _ if isI64Head (literalRouteHead word) =>
+    RKey _ word _ _ if isI64Head (literalRouteHead word) =>
       let halves = int64Halves n
       ELit (LI64 (fst halves) (snd halves))
     route =>
@@ -1516,7 +1518,7 @@ rewriteBinopExpr mctx pe (EUnOp op e (place@(OpPlace _ ev))) =
     RNone => EUnOp op e place
     -- a primitive operand's scalar tag: the builtin negation, as for an unrouted site
     RScalar _ => EUnOp op e place
-    RKey word _ _ if op == "-"
+    RKey _ word _ _ if op == "-"
       && isI32Head (literalRouteHead word)
       && isSome (negatedI32Lit e) => ELit (LInt (optionOr 0 (negatedI32Lit e)))
     route => unopMethodApp mctx pe op e route
@@ -1526,7 +1528,7 @@ rewriteBinopExpr mctx pe (EUnOp op e (place@(OpPlace _ ev))) =
 -- wrapping negation that makes `-2^63` `minBound`.
 rewriteBinopExpr _mctx pe (EWideLit hi lo ev _) =
   match evSiteRouteIn (passIndex pe) ev
-    RKey word _ _ if isI64Head (literalRouteHead word) => ELit (LI64 hi lo)
+    RKey _ word _ _ if isI64Head (literalRouteHead word) => ELit (LI64 hi lo)
     _ => ELit (LU64 hi lo)
 rewriteBinopExpr _mctx _ e = e
 
@@ -1551,7 +1553,7 @@ negatedInI32 n =
 -- a negative one keeps its `fromInt` call, which panics, exactly as
 -- `fixedWidthLiteralFits` leaves an out-of-range tagged literal.
 u64LiteralFits : Route -> Int -> Bool
-u64LiteralFits (RKey word _ _) n = isU64Head (literalRouteHead word) && n >= 0
+u64LiteralFits (RKey _ word _ _) n = isU64Head (literalRouteHead word) && n >= 0
 u64LiteralFits _ _ = False
 
 -- A literal routed to a fixed-width head's `fromInt` is that head's word already
@@ -1559,7 +1561,7 @@ u64LiteralFits _ _ = False
 -- range is checked HERE, on the value, not assumed from the module check: an
 -- out-of-range literal keeps its `fromInt` call, which panics rather than storing it.
 fixedWidthLiteralFits : Route -> Int -> Bool
-fixedWidthLiteralFits (RKey word _ _) n =
+fixedWidthLiteralFits (RKey _ word _ _) n =
   let head = literalRouteHead word
   match taggedFixedRange head
     Some (lo, hi) => n >= lo && n <= hi
@@ -1579,7 +1581,7 @@ literalRouteHead word = match splitOnChar '|' word
 -- eval read leading dict words) rather than the route reqs (which the RKey call
 -- path ignores).  A non-RKey / empty-reqs route forwards no dicts.
 binopRouteSplit : Route -> (Route, List Route)
-binopRouteSplit (RKey tag reqs sups) = (RKey tag [] sups, reqs)
+binopRouteSplit (RKey _ tag reqs sups) = (instanceRoute tag [] sups, reqs)
 binopRouteSplit r = (r, [])
 
 -- `/=` negates the `eq` call with a conditional, not a call of `not`: a name the pass
@@ -1795,25 +1797,21 @@ methodDictArityAtOrigin mctx _ key = methodDictArityOf mctx key
 -- selects are in the site's route lists, and those of the instance's supers in the
 -- route alone.
 siteRDictName : Route -> List String
-siteRDictName (RKey _ _ sups) = flatMap routeRDictName sups
-siteRDictName r = routeRDictName r
+siteRDictName (RKey _ _ _ sups) = siteRDictNamesL sups
+siteRDictName r = siteRDictNamesL [r]
 
-siteRDictNamesL : List Route -> List String
-siteRDictNamesL rs = flatMap routeRDictName rs
-
-routeRDictName : Route -> List String
-routeRDictName (RDict d) = [d]
-routeRDictName (RDictFwd d) = [d]
 -- Native #54/#21 residual: an element-dict RKey route can NEST an RDict forwarding
 -- the enclosing impl's `requires` dict (e.g. `RKey "$tuple" [RDict $dict_debug_0,
 -- RDict $dict_debug_1]` for `debug (entries m)` in a `Debug (Map k v)` body).  The
 -- gate that decides whether to PREPEND those impl-dict params (usesImplDict) must
 -- see the nested name, else the route references a param the clause never declares
--- → emitter panics "unbound dict witness".  Recurse into the nested reqs.
-routeRDictName (RKey _ reqs sups) =
-  flatMap routeRDictName reqs ++ flatMap routeRDictName sups
-routeRDictName (RProj r _) = routeRDictName r
-routeRDictName (RNone | RScalar _) = []
+-- → emitter panics "unbound dict witness", so the nested parts are read too.
+siteRDictNamesL : List Route -> List String
+siteRDictNamesL rs = reverseL (foldRoutes noteName [] rs)
+  where
+    noteName names (RDict d) = d :: names
+    noteName names (RDictFwd d) = d :: names
+    noteName names (RKey _ _ _ _ | RProj _ _ | RNone | RScalar _) = names
 
 -- The dict-param names the method occurrences and dictionary applications in [e]
 -- route to: an `EMethodAt`'s dispatch route (RDict/RDictFwd, post-resolveSites)

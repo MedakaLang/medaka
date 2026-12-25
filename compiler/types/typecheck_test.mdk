@@ -172,7 +172,7 @@ data NumericTraceView = NumericTraceView {
 
 numericRouteView : Route -> String
 numericRouteView RNone = "none"
-numericRouteView (RKey key prerequisites _) =
+numericRouteView (RKey _ key prerequisites _) =
   "\{key}[\{joinNl (map numericRouteView prerequisites)}]"
 numericRouteView (RDict name) = "dict:" ++ name
 numericRouteView (RDictFwd name) = "given:" ++ name
@@ -5997,7 +5997,7 @@ test "ordinary return instance evidence retains selected prerequisites" =
       _ => False),
     expectTrue (match trace
       [_, _, stamped] => match stamped.mrtRoute
-        Some (RKey _ _ _) => listLen stamped.mrtPrerequisites == 1
+        Some (RKey _ _ _ _) => listLen stamped.mrtPrerequisites == 1
         _ => False
       _ => False),
   ]
@@ -6113,7 +6113,7 @@ methodOutcomeSemanticView entry = match methodOutcomeView entry
 
 methodRouteKind : MethodReturnTraceEntry -> String
 methodRouteKind entry = match entry.mrtRoute
-  Some (RKey _ _ _) => "instance"
+  Some (RKey _ _ _ _) => "instance"
   Some (RDict _) => "given"
   Some (RDictFwd _) => "given-forwarded"
   Some (RProj _ _) => "given-projected"

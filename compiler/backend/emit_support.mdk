@@ -7,6 +7,7 @@
 -- emitter's historical behaviour exactly (so the primary self-compile fixpoint is
 -- unperturbed), and the WasmGC emitter now shares it.
 
+import frontend.route.{routeWords}
 import ir.core_ir.{
   CExpr(..),
   CField(..),
@@ -227,21 +228,14 @@ mayMentions _ (CMethod name ev) =
   let dispatched = match ev.meDispatch
     RNone => [MentionMethod name]
     RScalar _ => [MentionMethod name]
-    route => routeMentions route
-  dispatched ++ flatMap routeMentions (ev.mePrereqs ++ ev.meContext)
-mayMentions b (CDict name routes) =
-  nameMention b name ++ flatMap routeMentions routes
+    route => routeMentions [route]
+  dispatched ++ routeMentions (ev.mePrereqs ++ ev.meContext)
+mayMentions b (CDict name routes) = nameMention b name ++ routeMentions routes
 mayMentions b (CStatic e) = mayMentions b e
 
 -- The instances a dictionary is built from, at every depth.
-routeMentions : Route -> List Mention
-routeMentions (RKey key reqs sups) =
-  MentionInstance key :: flatMap routeMentions (reqs ++ sups)
-routeMentions (RProj r _) = routeMentions r
-routeMentions (RDict _) = []
-routeMentions (RDictFwd _) = []
-routeMentions RNone = []
-routeMentions (RScalar _) = []
+routeMentions : List Route -> List Mention
+routeMentions routes = map MentionInstance (routeWords routes)
 
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]

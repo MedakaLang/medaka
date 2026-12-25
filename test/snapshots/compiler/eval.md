@@ -1,5 +1,5 @@
 # META
-source_lines=6159
+source_lines=6172
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -15,6 +15,7 @@ stages=DESUGAR,MARK
 -- Validated by rendering pp_value of a program's `main` binding and diffing
 -- against dev/eval_probe.exe (Eval.eval_program ~prelude:false → Eval.pp_value).
 
+import frontend.route.{routeMemo, RouteMemo, routeOnce}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   declaredRecordFieldOrders,
@@ -1350,7 +1351,7 @@ awaitsArgs _ = False
 export
 routeTag : EvalEnv (Value e) -> Route -> <e> String
 routeTag _ RNone = ""
-routeTag _ (RKey key _ _) = key
+routeTag _ (RKey _ key _ _) = key
 routeTag env (RDict d) = match lookupEnv env d
   VDict key _ _ => key
   _ => ""
@@ -1392,8 +1393,7 @@ applyValues v (x :: rest) = applyValues (apply v x) rest
 -- reach here, and the slot stops evaluation rather than standing in.
 export
 dictOfRoute : EvalEnv (Value e) -> Route -> <e> Value e
-dictOfRoute env (RKey key reqs sups) =
-  VDict key (map (dictOfRoute env) reqs) (map (dictOfRoute env) sups)
+dictOfRoute env (route@(RKey _ _ _ _)) = builtDict env (routeMemo ()) route
 dictOfRoute env (RDict d) = match lookupEnv env d
   VDict key reqs sups => VDict key reqs sups
   _ => VDict "" [] []
@@ -1408,6 +1408,18 @@ dictOfRoute _ RNone =
 -- never a dict route.
 dictOfRoute _ (RScalar _) =
   panic "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"
+
+-- The dictionary [route] builds, one value for each node of the route.
+builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
+builtDict env built (route@(RKey _ _ _ _)) = routeOnce built build route
+  where
+    build (RKey _ key reqs sups) =
+      VDict
+        key
+        (map (builtDict env built) reqs)
+        (map (builtDict env built) sups)
+    build other = dictOfRoute env other
+builtDict env _ route = dictOfRoute env route
 
 -- the super dictionary at [path] (direct-super indices, outermost first)
 projectDict : Value e -> List Int -> Value e
@@ -1431,7 +1443,8 @@ methodAtNarrow : EvalEnv (Value e) ->
 -- accepts carries its selecting declaration's word.  An occurrence that names its
 -- interface stops at `requireMethodRoute`.
 methodAtNarrow _ _ v RNone = (v, [])
-methodAtNarrow env method v (RKey key _ _) = (narrowMethod env method v key, [])
+methodAtNarrow env method v (RKey _ key _ _) =
+  (narrowMethod env method v key, [])
 -- ARGSTAMP-UNIFY Phase 2+3 / genuine #21: under eval dict-threading an arg-position
 -- RDict site's narrowed impl method ALSO carries leading element-dict params
 -- (resolveArgStamps ran on eval too), so forward the dict's nested `reqs` exactly as
@@ -1870,7 +1883,7 @@ applyMethodDicts env name route narrowed fwdReqs0 implRoutes methodRoutes =
 -- instance's is built from its word, its `requires` (the site's impl routes) and
 -- its supers.
 receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
-receiverOf env (RKey key _ sups) implRoutes =
+receiverOf env (RKey _ key _ sups) implRoutes =
   VDict key (map (dictOfRoute env) implRoutes) (map (dictOfRoute env) sups)
 receiverOf env route _ = dictOfRoute env route
 
@@ -6163,6 +6176,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
   None => facts
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "routeMemo" false) (mem "RouteMemo" false) (mem "routeOnce" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "variantName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "noBinderId" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "Route" true) (mem "ConPayload" true) (mem "Field" true) (mem "Variant" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "DataVis" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "isTaggedFixedHead" false) (mem "fixedWidthMask" false) (mem "ifaceIdMatches" false) (mem "defaultReceiverDict" false) (mem "patBindings" false) (mem "paramCandidates" false) (mem "orCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "typeTagName" false))))
@@ -6632,7 +6646,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "awaitsArgs" (PWild) (EVar "False"))
 (DTypeSig true "routeTag" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "routeTag" (PWild (PCon "RNone")) (ELit (LString "")))
-(DFunDef false "routeTag" (PWild (PCon "RKey" (PVar "key") PWild PWild)) (EVar "key"))
+(DFunDef false "routeTag" (PWild (PCon "RKey" PWild (PVar "key") PWild PWild)) (EVar "key"))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
@@ -6644,19 +6658,22 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "applyValues" ((PVar "v") (PList)) (EVar "v"))
 (DFunDef false "applyValues" ((PVar "v") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "applyValues") (EApp (EApp (EVar "apply") (EVar "v")) (EVar "x"))) (EVar "rest")))
 (DTypeSig true "dictOfRoute" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "dictOfRoute" ((PVar "env") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "reqs"))) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
+(DFunDef false "dictOfRoute" ((PVar "env") (PAs "route" (PCon "RKey" PWild PWild PWild PWild))) (EApp (EApp (EApp (EVar "builtDict") (EVar "env")) (EApp (EVar "routeMemo") (ELit LUnit))) (EVar "route")))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EVar "reqs")) (EVar "sups"))) (arm PWild () (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EVar "reqs")) (EVar "sups"))) (arm PWild () (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "projectDict") (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "r"))) (EVar "path")))
 (DFunDef false "dictOfRoute" (PWild (PCon "RNone")) (EApp (EVar "panic") (ELit (LString "an unrouted dictionary slot reached evaluation: the program does not type-check (T-UNROUTED-DISPATCH, #3715)"))))
 (DFunDef false "dictOfRoute" (PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
+(DTypeSig false "builtDict" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "RouteMemo") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
+(DFunDef false "builtDict" ((PVar "env") (PVar "built") (PAs "route" (PCon "RKey" PWild PWild PWild PWild))) (ELetGroup ((lgb "build" (clause ((PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups"))) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "builtDict") (EVar "env")) (EVar "built"))) (EVar "reqs"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "builtDict") (EVar "env")) (EVar "built"))) (EVar "sups")))) (clause ((PVar "other")) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "other"))))) (EApp (EApp (EApp (EVar "routeOnce") (EVar "built")) (EVar "build")) (EVar "route"))))
+(DFunDef false "builtDict" ((PVar "env") PWild (PVar "route")) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
 (DTypeSig false "projectDict" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "projectDict" ((PVar "d") (PList)) (EVar "d"))
 (DFunDef false "projectDict" ((PCon "VDict" PWild (PVar "reqs") (PVar "sups")) (PCons (PVar "i") (PVar "rest"))) (EMatch (EApp (EApp (EVar "drop") (EVar "i")) (EBinOp "++" (EVar "sups") (EVar "reqs"))) (arm (PCons (PVar "s") PWild) () (EApp (EApp (EVar "projectDict") (EVar "s")) (EVar "rest"))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "dictionary projection past its fields"))))))
 (DFunDef false "projectDict" (PWild PWild) (EApp (EVar "panic") (ELit (LString "dictionary projection of a non-dictionary"))))
 (DTypeSig true "methodAtNarrow" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "methodAtNarrow" (PWild PWild (PVar "v") (PCon "RNone")) (ETuple (EVar "v") (EListLit)))
-(DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RKey" (PVar "key") PWild PWild)) (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EListLit)))
+(DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RKey" PWild (PVar "key") PWild PWild)) (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EListLit)))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
@@ -6805,7 +6822,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "applyMethodDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
 (DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
 (DTypeSig false "receiverOf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
+(DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" PWild (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
 (DFunDef false "receiverOf" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
 (DTypeSig false "narrowedWord" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "String"))))))
 (DFunDef false "narrowedWord" (PWild PWild (PCon "VTypedImpl" PWild (PVar "k") PWild PWild PWild)) (EVar "k"))
@@ -8160,6 +8177,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "oneModuleFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "rootId")) (EMatch (EFieldAccess (EVar "facts") "pfInitOrders") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "keyed") (EIf (EApp (EVar "isEmptyL") (EVar "preludeDecls")) (EListLit (ETuple (EVar "preludeModuleId") (EListLit)) (ETuple (EVar "rootId") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "rows")))) (EListLit (ETuple (EVar "preludeModuleId") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (EVar "preludeModuleId")) (EVar "rows")))) (ETuple (EVar "rootId") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "/=" (EApp (EVar "fst") (EVar "r")) (EVar "preludeModuleId")))) (EVar "rows"))))))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "pfInitOrders" (EApp (EVar "Some") (EVar "keyed")))))))) (arm (PCon "None") () (EVar "facts"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "routeMemo" false) (mem "RouteMemo" false) (mem "routeOnce" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "variantName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "noBinderId" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "Route" true) (mem "ConPayload" true) (mem "Field" true) (mem "Variant" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "DataVis" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "isTaggedFixedHead" false) (mem "fixedWidthMask" false) (mem "ifaceIdMatches" false) (mem "defaultReceiverDict" false) (mem "patBindings" false) (mem "paramCandidates" false) (mem "orCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "typeTagName" false))))
@@ -8629,7 +8647,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "awaitsArgs" (PWild) (EVar "False"))
 (DTypeSig true "routeTag" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyCon "String")))))
 (DFunDef false "routeTag" (PWild (PCon "RNone")) (ELit (LString "")))
-(DFunDef false "routeTag" (PWild (PCon "RKey" (PVar "key") PWild PWild)) (EVar "key"))
+(DFunDef false "routeTag" (PWild (PCon "RKey" PWild (PVar "key") PWild PWild)) (EVar "key"))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
 (DFunDef false "routeTag" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") PWild PWild) () (EVar "key")) (arm PWild () (ELit (LString "")))))
@@ -8641,19 +8659,22 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "applyValues" ((PVar "v") (PList)) (EVar "v"))
 (DFunDef false "applyValues" ((PVar "v") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "applyValues") (EApp (EApp (EVar "apply") (EVar "v")) (EVar "x"))) (EVar "rest")))
 (DTypeSig true "dictOfRoute" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "dictOfRoute" ((PVar "env") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "reqs"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
+(DFunDef false "dictOfRoute" ((PVar "env") (PAs "route" (PCon "RKey" PWild PWild PWild PWild))) (EApp (EApp (EApp (EVar "builtDict") (EVar "env")) (EApp (EVar "routeMemo") (ELit LUnit))) (EVar "route")))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EVar "reqs")) (EVar "sups"))) (arm PWild () (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") (PVar "sups")) () (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EVar "reqs")) (EVar "sups"))) (arm PWild () (EApp (EApp (EApp (EVar "VDict") (ELit (LString ""))) (EListLit)) (EListLit)))))
 (DFunDef false "dictOfRoute" ((PVar "env") (PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EVar "projectDict") (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "r"))) (EVar "path")))
 (DFunDef false "dictOfRoute" (PWild (PCon "RNone")) (EApp (EVar "panic") (ELit (LString "an unrouted dictionary slot reached evaluation: the program does not type-check (T-UNROUTED-DISPATCH, #3715)"))))
 (DFunDef false "dictOfRoute" (PWild (PCon "RScalar" PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"))))
+(DTypeSig false "builtDict" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "RouteMemo") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
+(DFunDef false "builtDict" ((PVar "env") (PVar "built") (PAs "route" (PCon "RKey" PWild PWild PWild PWild))) (ELetGroup ((lgb "build" (clause ((PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups"))) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "builtDict") (EVar "env")) (EVar "built"))) (EVar "reqs"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "builtDict") (EVar "env")) (EVar "built"))) (EVar "sups")))) (clause ((PVar "other")) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "other"))))) (EApp (EApp (EApp (EVar "routeOnce") (EVar "built")) (EVar "build")) (EVar "route"))))
+(DFunDef false "builtDict" ((PVar "env") PWild (PVar "route")) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
 (DTypeSig false "projectDict" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "projectDict" ((PVar "d") (PList)) (EVar "d"))
 (DFunDef false "projectDict" ((PCon "VDict" PWild (PVar "reqs") (PVar "sups")) (PCons (PVar "i") (PVar "rest"))) (EMatch (EApp (EApp (EVar "drop") (EVar "i")) (EBinOp "++" (EVar "sups") (EVar "reqs"))) (arm (PCons (PVar "s") PWild) () (EApp (EApp (EVar "projectDict") (EVar "s")) (EVar "rest"))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "dictionary projection past its fields"))))))
 (DFunDef false "projectDict" (PWild PWild) (EApp (EVar "panic") (ELit (LString "dictionary projection of a non-dictionary"))))
 (DTypeSig true "methodAtNarrow" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Route") (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "methodAtNarrow" (PWild PWild (PVar "v") (PCon "RNone")) (ETuple (EVar "v") (EListLit)))
-(DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RKey" (PVar "key") PWild PWild)) (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EListLit)))
+(DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RKey" PWild (PVar "key") PWild PWild)) (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EListLit)))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDict" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RDictFwd" (PVar "d"))) (EMatch (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "d")) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
 (DFunDef false "methodAtNarrow" ((PVar "env") (PVar "method") (PVar "v") (PCon "RProj" (PVar "r") (PVar "path"))) (EMatch (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EApp (EApp (EVar "RProj") (EVar "r")) (EVar "path"))) (arm (PCon "VDict" (PVar "key") (PVar "reqs") PWild) () (ETuple (EApp (EApp (EApp (EApp (EVar "narrowMethod") (EVar "env")) (EVar "method")) (EVar "v")) (EVar "key")) (EVar "reqs"))) (arm PWild () (ETuple (EVar "v") (EListLit)))))
@@ -8802,7 +8823,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "applyMethodDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
 (DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
 (DTypeSig false "receiverOf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
+(DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" PWild (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
 (DFunDef false "receiverOf" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
 (DTypeSig false "narrowedWord" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "String"))))))
 (DFunDef false "narrowedWord" (PWild PWild (PCon "VTypedImpl" PWild (PVar "k") PWild PWild PWild)) (EVar "k"))

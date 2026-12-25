@@ -2401,12 +2401,13 @@ public export data SolvedGoalEntry = SolvedGoalEntry {
   sgeResiduals : List (IfaceRef, List Mono),
 }
 
--- The prerequisite routes the route walk built below one goal, with everything they
--- were built from.
+-- The routes the route walk built below one goal, with everything they were built
+-- from: the prerequisites of the goal's selected instance [rweRow], or, where there is
+-- none, the one dictionary of the goal as a super.
 public export data RouteWalkEntry = RouteWalkEntry {
   rweIface : IfaceRef,
   rweGoals : List Mono,
-  rweRow : ImplRow,
+  rweRow : Option ImplRow,
   rweEncl : String,
   rweScope : ScopeId,
   rweRoutes : List Route,

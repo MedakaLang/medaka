@@ -5,6 +5,7 @@
 -- twin the panicking readers wrap (`evidenceLookup`): each reader is one `match`
 -- that panics with the `Err` text.
 
+import frontend.route.{instanceRoute}
 import test.{expectEqual, expectAll}
 import types.route_key.{
   evDictRoutesIn,
@@ -98,13 +99,13 @@ entryOrdinal (EvEntry (EvId _ i) _) = i
 routeShape : Route -> String
 routeShape RNone = "none"
 routeShape (RScalar tag) = "scalar \{tag}"
-routeShape (RKey word _ _) = "key \{word}"
+routeShape (RKey _ word _ _) = "key \{word}"
 routeShape _ = "other"
 
 test "an operator site answers the route published under its id" =
   let idx = evIndexOf [
     EvEntry (EvId "m" 7) (EvOne (RScalar "Float")),
-    EvEntry (EvId "m" 8) (EvOne (RKey "Num|V|" [] [])),
+    EvEntry (EvId "m" 8) (EvOne (instanceRoute "Num|V|" [] [])),
     EvEntry (EvId "m" 9) (EvMany []),
   ]
   expectAll [

@@ -1,4 +1,5 @@
 import ir.dispatch_reach.{reachProgram}
+import frontend.route.{instanceRoute}
 import frontend.ast.{Addr(..), Route(..), Lit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
@@ -31,20 +32,24 @@ test "closed reach retains whole instances and follows unused slot dependencies"
     (selected
       ["main"]
       [
-        bind "main" (CDict "helper" [RKey "Int" [] []]),
+        bind "main" (CDict "helper" [instanceRoute "Int" [] []]),
         bind "helper" unit,
         bind "unused" unit,
       ]
       [
         method "Int" "used" unit,
-        method "Int" "unusedSlot" (CDict "helper" [RKey "Base" [] []]),
+        method "Int" "unusedSlot" (CDict "helper" [instanceRoute "Base" [] []]),
         method "Float" "used" unit,
         method "Base" "base" unit,
       ])
 
 test "closed reach follows both callers, captured witnesses, supers and prerequisites" =
-  let inherited =
-    RProj (RKey "Derived" [RKey "Req" [] []] [RKey "Base" [] []]) [0]
+  let inherited = RProj (instanceRoute
+    "Derived"
+    [instanceRoute "Req" [] []]
+    [instanceRoute "Base" [] []]) [
+    0,
+  ]
   expectEqual
     (["main", "generic"], ["Int", "Float", "Derived", "Req", "Base"])
     (selected
@@ -53,8 +58,8 @@ test "closed reach follows both callers, captured witnesses, supers and prerequi
         bind
           "main"
           (CTuple [
-            CDict "generic" [RKey "Int" [] []],
-            CLam [] (CDict "generic" [RKey "Float" [] []]),
+            CDict "generic" [instanceRoute "Int" [] []],
+            CLam [] (CDict "generic" [instanceRoute "Float" [] []]),
             CMethod "same" (MethodEvidence "I" 1 inherited [] []),
           ]),
         bind "generic" (CMethod "same" (MethodEvidence "I" 1 (RDict "d") [] [])),
@@ -75,6 +80,9 @@ test "closed reach honors strict roots without confusing method and value names"
       (["main", "strict"], ["Other"])
       (selected
         ["main", "strict"]
-        [bind "main" unit, bind "strict" (CDict "missing" [RKey "Other" [] []])]
+        [
+          bind "main" unit,
+          bind "strict" (CDict "missing" [instanceRoute "Other" [] []]),
+        ]
         [method "Other" "same" unit]),
   ]

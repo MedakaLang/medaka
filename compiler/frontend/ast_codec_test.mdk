@@ -9,6 +9,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTrue, fail, labelFail
 }
 import test_process.{underRoot}
+import frontend.route.{instanceRoute}
 import frontend.ast.*
 import frontend.ast_codec.{
   declsSExp, decodeDecls, evEntriesSExp, decodeEvEntries, readDecls, decodeAll,
@@ -363,8 +364,18 @@ handSample = Sample {
   smLabel = "hand-built",
   smDecls =
     [DFunDef False "hand" [] handBody (Loc "m.mdk" 3 4 3 9) (BinderId "m" 7)],
-  smEvidence = [EvEntry (EvId "" 2) (EvOne (RProj (RDictFwd "s") [1]))],
+  smEvidence = [
+    EvEntry (EvId "" 2) (EvOne (RProj (RDictFwd "s") [1])),
+    EvEntry (EvId "" 8) (EvMany [sharedRoute, RProj sharedRoute [0]]),
+  ],
 }
+
+-- A dictionary with parts that two others hold.
+sharedRoute : Route
+sharedRoute =
+  let part = instanceRoute "p" [RDict "d"] []
+  let left = instanceRoute "l" [part] []
+  instanceRoute "top" [left, part] [instanceRoute "r" [] [part, left]]
 
 handBody : Expr
 handBody =
@@ -757,7 +768,7 @@ dumpKindAnn (KindArrow a0 a1) =
 
 dumpRoute : Route -> SExp
 dumpRoute RNone = SList [SAtom "ctor:Route.RNone"]
-dumpRoute (RKey a0 a1 a2) = SList [
+dumpRoute (RKey _ a0 a1 a2) = SList [
   SAtom "ctor:Route.RKey",
   dumpString a0,
   dumpList dumpRoute a1,

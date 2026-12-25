@@ -2,6 +2,7 @@ import test.{
   expectAll, expectEqual, expectTrue, expectLineContainsAll,
   expectTextContainsAll
 }
+import frontend.route.{instanceRoute}
 import frontend.ast.{
   Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), Route(..), noBinderId,
   noDeclLoc
@@ -44,10 +45,10 @@ owner : String
 owner = "specialize-fixture"
 
 superRoute : Route
-superRoute = RKey "Parent|Int|" [] []
+superRoute = instanceRoute "Parent|Int|" [] []
 
 closed : Route
-closed = RKey "Step|Int|" [] [superRoute]
+closed = instanceRoute "Step|Int|" [] [superRoute]
 
 pv : String -> Int -> Pat
 pv name id = PVar name noDeclLoc (BinderId owner id)
@@ -162,7 +163,7 @@ hasRecursiveWorkerCall worker =
     0
 
 isClosedRoute : Route -> Bool
-isClosedRoute (RKey "Step|Int|" [] [RKey "Parent|Int|" [] []]) = True
+isClosedRoute (RKey _ "Step|Int|" [] [RKey _ "Parent|Int|" [] []]) = True
 isClosedRoute _ = False
 
 patIds : List Pat -> List BinderId
@@ -242,8 +243,11 @@ test "unknown dictionary and partial call stay untouched" =
   ]
 
 test "required dictionaries and open superclass routes stay generic" =
-  let required = RKey "Step|Int|" [RKey "Need|Int|" [] []] [superRoute]
-  let openSuper = RKey "Step|Int|" [] [RKey "Parent|Int|" [] [RDict "parent"]]
+  let required =
+    instanceRoute "Step|Int|" [instanceRoute "Need|Int|" [] []] [superRoute]
+  let openSuper = instanceRoute "Step|Int|" [] [
+    instanceRoute "Parent|Int|" [] [RDict "parent"],
+  ]
   let p = programWith [
     callWalk required [CLit (LInt 1), CLit (LInt 2)],
     callWalk openSuper [CLit (LInt 1), CLit (LInt 2)],
@@ -290,7 +294,7 @@ withPair again calls = match programWith calls
     CProgram (pairBind again :: bs) ca ct im mc facts
 
 test "a function of two dictionaries has a worker for the two instances together" =
-  let otherKey = RKey "Step|Float|" [] [superRoute]
+  let otherKey = instanceRoute "Step|Float|" [] [superRoute]
   let given = [RDict "$dict", RDict "$dict2"]
   let p = withPair given [
     callPair [closed, otherKey],
@@ -317,7 +321,7 @@ test "a function of two dictionaries has a worker for the two instances together
   ]
 
 test "a call with its two givens swapped is not the worker's own" =
-  let otherKey = RKey "Step|Float|" [] [superRoute]
+  let otherKey = instanceRoute "Step|Float|" [] [superRoute]
   let p = withPair [RDict "$dict2", RDict "$dict"] [callPair [closed, otherKey]]
   let out = run p
   expectEqual (cprogramToSexp p) (cprogramToSexp out)
@@ -598,7 +602,7 @@ test "global, per-function, body, and added-node budgets stop workers" =
   }
   let twoInstances = programWith [
     oneCall,
-    callWalk (RKey "Step|Bool|" [] []) [CLit (LInt 1), CLit (LInt 2)],
+    callWalk (instanceRoute "Step|Bool|" [] []) [CLit (LInt 1), CLit (LInt 2)],
   ]
   let onePerFunction = SpecializeBudget {
     maxBodyExpressions = 100,
@@ -681,7 +685,10 @@ test "report distinguishes the three selection budgets and body eligibility" =
 test "report identifies unsupported evidence, partial calls and explicit exclusion" =
   let p = programWith [
     callWalk (RDict "callerDict") [CLit (LInt 1), CLit (LInt 2)],
-    callWalk (RKey "Step|Int|" [superRoute] []) [CLit (LInt 1), CLit (LInt 2)],
+    callWalk (instanceRoute "Step|Int|" [superRoute] []) [
+      CLit (LInt 1),
+      CLit (LInt 2),
+    ],
     callWalk closed [CLit (LInt 1)],
   ]
   let text = report defaultSpecializeBudget [] p
@@ -703,7 +710,7 @@ test "report identifies unsupported evidence, partial calls and explicit exclusi
 test "report records budget rejection in original selection order" =
   let p = programWith [
     oneCall,
-    callWalk (RKey "Step|Bool|" [] []) [CLit (LInt 1), CLit (LInt 2)],
+    callWalk (instanceRoute "Step|Bool|" [] []) [CLit (LInt 1), CLit (LInt 2)],
     oneCall,
   ]
   let budget = { defaultSpecializeBudget | maxWorkers = 1 }

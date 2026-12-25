@@ -30,14 +30,14 @@
 -- An engine arm that treats a value as a hole may consume only what this
 -- predicate flags; a value it lets through must keep a defined meaning there.
 --
--- Below the top.  The solver shares one sub-route between every path that reaches
--- it, so a walk of a row's routes can be exponential in their depth.  The judgment
--- therefore reads only a row's top-level routes and the words of their children,
--- and takes everything deeper from an `Inner` the solver noted while it built the
--- destination: whether an `RNone`, or an `RKey` naming a head, occurs below that
--- depth.  the sibling test derives the same summary by walking, for a row built by
--- hand.
+-- Below the top.  The judgment is made once per destination, and many destinations
+-- can hold one deep route.  It therefore reads only a row's top-level routes and the
+-- words of their children, and takes everything deeper from an `Inner` the solver
+-- noted while it built the destination: whether an `RNone`, or an `RKey` naming a
+-- head, occurs below that depth.  The sibling test derives the same summary by
+-- walking, for a row built by hand.
 
+import frontend.route.{anyRoute, routeWords}
 import frontend.ast.{Route(..)}
 import list.{drop, findIndex}
 import string.{contains, split}
@@ -176,13 +176,13 @@ isInstanceKey key = contains "|" key
 -- The routes directly inside [r]: an `RKey`'s dictionary lists, an
 -- `RProj`'s base.
 routeChildren : Route -> List Route
-routeChildren (RKey _ ds ms) = ds ++ ms
+routeChildren (RKey _ _ ds ms) = ds ++ ms
 routeChildren (RProj r _) = [r]
 routeChildren _ = []
 
 -- [r]'s own word names a head.
 wordNamesHead : Route -> Bool
-wordNamesHead (RKey key _ _) = not (isInstanceKey key)
+wordNamesHead (RKey _ key _ _) = not (isInstanceKey key)
 wordNamesHead _ = False
 
 -- [r]'s own word, or a child's, names a head.
@@ -194,33 +194,17 @@ shallowUnrouted : Route -> Bool
 shallowUnrouted r = anyList isUnrouted (routeChildren r)
 
 namesHead : Route -> Bool
-namesHead (RKey key ds ms) =
-  not (isInstanceKey key) || anyList namesHead ds || anyList namesHead ms
-namesHead (RProj r _) = namesHead r
-namesHead (RNone | RDict _ | RDictFwd _ | RScalar _) = False
+namesHead r = anyRoute wordNamesHead [r]
 
 hasUnroutedPart : Route -> Bool
-hasUnroutedPart (RKey _ ds ms) = anyList unroutedWithin (ds ++ ms)
-hasUnroutedPart (RProj r _) = unroutedWithin r
-hasUnroutedPart _ = False
-
--- [r] is `RNone` or has an unrouted part.
-unroutedWithin : Route -> Bool
-unroutedWithin r = isUnrouted r || hasUnroutedPart r
+hasUnroutedPart r = anyRoute isUnrouted (routeChildren r)
 
 -- The first type head named anywhere in [routes], unqualified.
 headOf : List Route -> String
-headOf routes = match firstHead routes
-  Some key => bareName "." key
-  None => "?"
-
-firstHead : List Route -> Option String
-firstHead [] = None
-firstHead ((RKey key ds ms) :: rest)
-  | not (isInstanceKey key) = Some key
-  | otherwise = firstHead (ds ++ ms ++ rest)
-firstHead ((RProj r _) :: rest) = firstHead (r :: rest)
-firstHead (_ :: rest) = firstHead rest
+headOf routes =
+  match find (word => not (isInstanceKey word)) (routeWords routes)
+    Some key => bareName "." key
+    None => "?"
 
 -- The last [sep]-separated segment of [word]: the unqualified name.
 bareName : String -> String -> String

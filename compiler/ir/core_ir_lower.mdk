@@ -1,4 +1,5 @@
 import support.symbol_encoding.{encodePair}
+import frontend.route.{instanceRoute, mapRoute}
 import types.symbol_origins.{
   SymbolOrigins, SymbolOrigin(..), CoreSymbolOrigins(..), originKey,
   functionOrigin, singleProgramOrigins
@@ -2026,7 +2027,7 @@ definedArityOf (env@(ArityEnv _ _ entries _)) scope expr = go expr
     go (CVar x _) = match omLookup x scope
       Some local => local
       None => globalArityOf env x
-    go (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
+    go (CMethod name (MethodEvidence _ _ (RKey _ key _ _) _ _)) =
       omLookup (entryArityKey name key) entries
     go (CDict name routes) = lessDicts (listLen routes) (go (CVar name AGlobal))
     go (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
@@ -2700,7 +2701,7 @@ indexTwinOf facts twins x0 = go x0
     go (EMethodAt "index" _ ev) =
       let evidence = facts.pfEvidence
       match evMethodRoutesIn evidence ev
-        (_, _, RKey key _ _, _, _) => omLookup key twins
+        (_, _, RKey _ key _ _, _, _) => omLookup key twins
         _ => None
     go _ = None
 
@@ -3678,7 +3679,7 @@ specializeRow row (CMethod name (MethodEvidence iface arity route implRoutes met
       (MethodEvidence
         iface
         arity
-        (RKey row.drWord [] row.drSupers)
+        (instanceRoute row.drWord [] row.drSupers)
         row.drReqs
         (map (renameReceiver row) methRoutes))
   else
@@ -3761,15 +3762,12 @@ isReceiverRoute row (RDictFwd d) = d == row.drSelf
 isReceiverRoute _ _ = False
 
 renameReceiver : DefaultRow -> Route -> Route
-renameReceiver row (RDict d) =
-  RDict (if d == row.drSelf then row.drReceiver else d)
-renameReceiver row (RDictFwd d) =
-  RDictFwd (if d == row.drSelf then row.drReceiver else d)
-renameReceiver row (RKey k reqs sups) =
-  RKey k (map (renameReceiver row) reqs) (map (renameReceiver row) sups)
-renameReceiver row (RProj r path) = RProj (renameReceiver row r) path
-renameReceiver _ RNone = RNone
-renameReceiver _ (RScalar t) = RScalar t
+renameReceiver row = mapRoute renamed
+  where
+    renamed (RDict d) = RDict (if d == row.drSelf then row.drReceiver else d)
+    renamed (RDictFwd d) =
+      RDictFwd (if d == row.drSelf then row.drReceiver else d)
+    renamed route = route
 
 -- Each instance's `requires` count, keyed by its word: the length of the segment its
 -- dictionary stores after its supers.  Built from every module's impls, because an

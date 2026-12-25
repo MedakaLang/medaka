@@ -65,6 +65,7 @@
 --
 -- `Ty` and the four types under it are reachable only through `PAnn`.
 
+import frontend.route.{instanceRoute}
 import test.{Expectation, expectAll, expectTrue, expectEqual}
 import frontend.ast.{
   Lit(..),
@@ -75,6 +76,7 @@ import frontend.ast.{
   EffAtomTy(..),
   EffParamTy(..),
   Route(..),
+  RouteId(..),
   BinderId(..),
   Addr(..),
   Pat(..),
@@ -228,14 +230,42 @@ test "addresses, binder ids and locations keep every field" = expectAll [
 
 test "every route form, nested" =
   let route =
-    RKey
+    instanceRoute
       "k|List"
-      [RDict "$dict_a", RProj (RKey "j" [] [RNone]) [0, -1, 2]]
+      [RDict "$dict_a", RProj (instanceRoute "j" [] [RNone]) [0, -1, 2]]
       [RDictFwd "fwd", RScalar "Int"]
   expectTrue (match roundExpr (CDict "d" [route, RNone, RProj RNone []])
-    Some (CDict "d" [RKey "k|List" [RDict "$dict_a", RProj (RKey "j" [] [RNone]) [0, n, 2]] [RDictFwd "fwd", RScalar "Int"], RNone, RProj RNone []]) =>
+    Some (CDict "d" [RKey _ "k|List" [RDict "$dict_a", RProj (RKey _ "j" [] [RNone]) [0, n, 2]] [RDictFwd "fwd", RScalar "Int"], RNone, RProj RNone []]) =>
       n == -1
     _ => False)
+
+routeId : Route -> Option Int
+routeId (RKey (RouteId n) _ _ _) = Some n
+routeId _ = None
+
+-- Two instances that each require both, [depth] levels deep: 2^depth paths, two nodes a
+-- level.
+sharedRoute : Int -> Route
+sharedRoute depth = fst (levels depth)
+  where
+    levels 0 = (RDict "a", RDict "b")
+    levels n =
+      let (a, b) = levels (n - 1)
+      (instanceRoute "A|T" [a, b] [], instanceRoute "B|T" [a] [b])
+
+test "a route's shared parts are written once and read back shared" =
+  let route = sharedRoute 40
+  let size n =
+    let body = CDict "d" [sharedRoute n, sharedRoute n]
+    stringLength
+      (encodeBodies [CBind "f" [CClause [] body] noDeclLoc noBinderId] [])
+  expectAll [
+    expectTrue (match roundExpr (CDict "d" [route, route])
+      Some (CDict "d" [first, second]) =>
+        map routeId [first, second] == map routeId [route, route]
+      _ => False),
+    expectEqual (size 40 - size 30) (size 30 - size 20),
+  ]
 
 test "method evidence keeps all five fields" =
   let ev = MethodEvidence {

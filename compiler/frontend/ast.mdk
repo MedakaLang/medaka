@@ -1570,13 +1570,19 @@ firstTyLocList (t :: rest) = orElseLoc (firstTyLoc t) (firstTyLocList rest)
 -- head through stampOpRouteVal: Int, Float, String, Bool, Char, U64, or I64.
 -- Tagged fixed-width operands use Int; boxed64 operands retain their signedness.
 -- Operands that stay polymorphic retain the structural or dictionary path.
+-- A route is a graph: equal `RKey`s are one node with one `RouteId`, which
+-- `frontend/route.mdk` gives it.  Only that module builds an `RKey` or a `RouteId`,
+-- and a reader that descends into a route goes through it, since the graph read as a
+-- tree is exponential in its depth.
 public export data Route =
   | RNone
-  | RKey String (List Route) (List Route)
+  | RKey RouteId String (List Route) (List Route)
   | RDict String
   | RDictFwd String
   | RScalar String
   | RProj Route (List Int)
+
+public export data RouteId = RouteId Int
 
 -- The fixed-width integer heads (`docs/design/INTEGER-TYPES-DESIGN.md` §2).  Each
 -- shares `Int`'s tagged word and holds a value in `0 .. 2^n - 1`; the static type

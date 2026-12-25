@@ -1,5 +1,5 @@
 # META
-source_lines=1399
+source_lines=1426
 stages=DESUGAR,MARK
 # SOURCE
 -- An exact text codec for Core IR function bodies, for the bodies a per-module
@@ -18,7 +18,9 @@ stages=DESUGAR,MARK
 -- type with several is its position in the declaration, counted from 0; a type
 -- with one constructor is just its fields.  A list is its length and then its
 -- elements, an `Option` is `0` or `1 <value>`, a `Bool` is `0` or `1`, and a
--- `Float` is the two 32-bit halves of its IEEE 754 bits.
+-- `Float` is the two 32-bit halves of its IEEE 754 bits.  A `Route` is a graph
+-- (`frontend/route.mdk`): an `RKey` with parts that the stream has already spelled is
+-- the constructor number after the last and that node's number.
 --
 -- Every writer match is exhaustive with no wildcard arm and binds every field
 -- by position, so a new field stops this module compiling and a new constructor
@@ -26,6 +28,10 @@ stages=DESUGAR,MARK
 -- later read is refused too; `decodeBodies` answers `Err` and discards the
 -- placeholder values.
 
+import frontend.route.{
+  instanceRoute, RoutesWritten, routesWritten, writtenNumber, noteWritten,
+  RoutesRead, routesRead, readBack, noteRead
+}
 import byte_builder as BB
 import bytes.{encodeUtf8, decodeUtf8Lossy}
 import hash_map.{HashMap, new, get, insertInPlace}
@@ -96,7 +102,7 @@ readBodies r =
 export
 encodeStream : String -> (Writer -> Unit) -> String
 encodeStream tag body =
-  let w = Writer (BB.new ()) (new ()) (Ref []) (Ref 0)
+  let w = Writer (BB.new ()) (new ()) (Ref []) (Ref 0) (routesWritten ())
   body w
   wInt w 0
   withTable tag w
@@ -107,19 +113,28 @@ decodeStream : String -> (Reader -> a) -> String -> Result String a
 decodeStream tag body text =
   let bytes = byteBlockFromString text
   let len = byteBlockLength bytes
-  let r = Reader bytes text len (Ref 0) (Ref 0) (Ref "") (Ref (arrayMake 0 ""))
+  let r =
+    Reader
+      bytes
+      text
+      len
+      (Ref 0)
+      (Ref 0)
+      (Ref "")
+      (Ref (arrayMake 0 ""))
+      (routesRead ())
   readHeader tag r
   let value = body r
   readEnd r
   match r
-    Reader _ _ _ _ _ err _ => if !err == "" then Ok value else Err !err
+    Reader _ _ _ _ _ err _ _ => if !err == "" then Ok value else Err !err
 
 -- ── the writer ──────────────────────────────────────────────────────────────
 
 -- The body bytes, the string table's index, its strings (last first) and its
--- size.
+-- size, and the routes written so far.
 export data Writer =
-  Writer BB.Builder (HashMap String Int) (Ref (List String)) (Ref Int)
+  Writer BB.Builder (HashMap String Int) (Ref (List String)) (Ref Int) RoutesWritten
 
 emitByte : BB.Builder -> Int -> Unit
 emitByte b c = BB.emitU8 (U8.truncate c) b
@@ -148,7 +163,7 @@ emitToken b n =
   emitDecimal b n
 
 withTable : String -> Writer -> String
-withTable tag (Writer body _ strings count) =
+withTable tag (Writer body _ strings count _) =
   let head = BB.new ()
   emitText head tag
   emitToken head !count
@@ -168,14 +183,14 @@ emitEntries b (s :: rest) =
 
 export
 wInt : Writer -> Int -> Unit
-wInt (Writer body _ _ _) n = emitToken body n
+wInt (Writer body _ _ _ _) n = emitToken body n
 
 export
 wStr : Writer -> String -> Unit
 wStr w s = wInt w (intern w s)
 
 intern : Writer -> String -> Int
-intern (Writer _ index strings count) s = match get s index
+intern (Writer _ index strings count _) s = match get s index
   Some i => i
   None =>
     let i = !count
@@ -287,11 +302,17 @@ wOrigin w (OriginModule mid) =
 export
 wRoute : Writer -> Route -> Unit
 wRoute w RNone = wInt w 0
-wRoute w (RKey key reqs sups) =
-  wInt w 1
-  wStr w key
-  wList wRoute w reqs
-  wList wRoute w sups
+wRoute (w@(Writer _ _ _ _ routes)) (route@(RKey _ key reqs sups)) =
+  match writtenNumber routes route
+    Some number =>
+      wInt w 6
+      wInt w number
+    None =>
+      wInt w 1
+      wStr w key
+      wList wRoute w reqs
+      wList wRoute w sups
+      noteWritten routes route
 wRoute w (RDict name) =
   wInt w 2
   wStr w name
@@ -733,11 +754,11 @@ wImplSym w (ImplSym tag iface key) =
 -- token's separator, the number of tokens read, the first refusal (`""` when
 -- there is none) and the string table.
 export data Reader =
-  Reader ByteBlock String Int (Ref Int) (Ref Int) (Ref String) (Ref (Array String))
+  Reader ByteBlock String Int (Ref Int) (Ref Int) (Ref String) (Ref (Array String)) RoutesRead
 
 export
 refuse : Reader -> String -> a -> a
-refuse (Reader _ _ len pos tokens err _) what placeholder =
+refuse (Reader _ _ len pos tokens err _ _) what placeholder =
   if !err == "" then
     err := "\{what} at token \{!tokens} (byte \{!pos})"
     pos := len
@@ -745,7 +766,7 @@ refuse (Reader _ _ len pos tokens err _) what placeholder =
 
 -- The byte at [p], or -1 past the end.
 byteAt : Reader -> Int -> Int
-byteAt (Reader bytes _ len _ _ _ _) p =
+byteAt (Reader bytes _ len _ _ _ _ _) p =
   if p < len then byteBlockGetUnsafe p bytes else -1
 
 isTokenEnd : Int -> Bool
@@ -756,7 +777,7 @@ isDigit c = c >= 48 && c <= 57
 
 export
 rInt : Reader -> Int
-rInt (r@(Reader _ _ _ pos _ _ _)) =
+rInt (r@(Reader _ _ _ pos _ _ _ _)) =
   let start = !pos
   if byteAt r start /= 32 then
     refuse r "truncated text or a missing separator" 0
@@ -772,7 +793,7 @@ rInt (r@(Reader _ _ _ pos _ _ _)) =
 -- Bound: a where-local go would close over the reader on the decode hot path.
 -- lint-disable-next-line rule-threaded-invariant
 rDigits : Reader -> Int -> Int -> Bool -> Int
-rDigits (r@(Reader _ _ _ pos tokens _ _)) p acc neg =
+rDigits (r@(Reader _ _ _ pos tokens _ _ _)) p acc neg =
   let c = byteAt r p
   if isDigit c then
     let d = c - 48
@@ -790,7 +811,7 @@ rDigits (r@(Reader _ _ _ pos tokens _ _)) p acc neg =
 
 -- The version, then the string table.
 readHeader : String -> Reader -> Unit
-readHeader tag (r@(Reader _ _ _ pos tokens _ strings)) =
+readHeader tag (r@(Reader _ _ _ pos tokens _ strings _)) =
   let magic = byteBlockFromString tag
   let after = byteBlockLength magic
   if not (matchesAt r magic 0) || not (isTokenEnd (byteAt r after)) then
@@ -811,7 +832,7 @@ matchesAt r magic start = go start
 -- A count of following items.  Each takes at least two bytes, which bounds the
 -- work a corrupt count can ask for.
 rLength : Reader -> Int
-rLength (r@(Reader _ _ len pos _ _ _)) =
+rLength (r@(Reader _ _ len pos _ _ _ _)) =
   let n = rInt r
   if n < 0 || n > (len - !pos) / 2 then refuse r "impossible length" 0 else n
 
@@ -824,7 +845,7 @@ rStrings r n acc =
     rStrings r (n - 1) (s :: acc)
 
 rTableEntry : Reader -> String
-rTableEntry (r@(Reader _ text len pos _ _ _)) =
+rTableEntry (r@(Reader _ text len pos _ _ _ _)) =
   let n = rInt r
   let colon = !pos
   if byteAt r colon /= 58 then
@@ -840,7 +861,7 @@ rTableEntry (r@(Reader _ text len pos _ _ _)) =
       stringSliceBytes start (start + n) text
 
 readEnd : Reader -> Unit
-readEnd (r@(Reader _ _ len pos _ _ _)) =
+readEnd (r@(Reader _ _ len pos _ _ _ _)) =
   if rInt r /= 0 then
     refuse r "missing end marker" ()
   else if !pos /= len then
@@ -848,7 +869,7 @@ readEnd (r@(Reader _ _ len pos _ _ _)) =
 
 export
 rStr : Reader -> String
-rStr (r@(Reader _ _ _ _ _ _ strings)) =
+rStr (r@(Reader _ _ _ _ _ _ strings _)) =
   let i = rInt r
   let table = !strings
   if i < 0 || i >= arrayLength table then
@@ -890,7 +911,7 @@ rList f r =
   rItems f r n []
 
 rItems : (Reader -> a) -> Reader -> Int -> List a -> List a
-rItems f (r@(Reader _ _ _ _ _ err _)) count items = go count items
+rItems f (r@(Reader _ _ _ _ _ err _ _)) count items = go count items
   where
     go n acc =
       if n <= 0 || !err /= "" then
@@ -970,7 +991,7 @@ rRoute r = match rInt r
     let key = rStr r
     let reqs = rList rRoute r
     let sups = rList rRoute r
-    RKey key reqs sups
+    noteRead (rRoutes r) (instanceRoute key reqs sups)
   2 => RDict (rStr r)
   3 => RDictFwd (rStr r)
   4 => RScalar (rStr r)
@@ -978,7 +999,13 @@ rRoute r = match rInt r
     let inner = rRoute r
     let path = rList rInt r
     RProj inner path
+  6 => match readBack (rRoutes r) (rInt r)
+    Some route => route
+    None => refuse r "bad Route number" RNone
   _ => refuse r "bad Route tag" RNone
+
+rRoutes : Reader -> RoutesRead
+rRoutes (Reader _ _ _ _ _ _ _ routes) = routes
 
 rPat : Reader -> Pat
 rPat r = match rInt r
@@ -1403,6 +1430,7 @@ rImplSym r =
   ImplSym tag iface key
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "RoutesWritten" false) (mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false) (mem "RoutesRead" false) (mem "routesRead" false) (mem "readBack" false) (mem "noteRead" false))))
 (DUse false (UseAlias ("byte_builder") "BB"))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8Lossy" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false))))
@@ -1419,10 +1447,10 @@ rImplSym r =
 (DTypeSig false "readBodies" (TyFun (TyCon "Reader") (TyTuple (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "readBodies" ((PVar "r")) (EBlock (DoLet false false (PVar "binds") (EApp (EApp (EVar "rList") (EVar "rBind")) (EVar "r"))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "rList") (EVar "rEntry")) (EVar "r"))) (DoExpr (ETuple (EVar "binds") (EVar "entries")))))
 (DTypeSig true "encodeStream" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Writer") (TyCon "Unit")) (TyCon "String"))))
-(DFunDef false "encodeStream" ((PVar "tag") (PVar "body")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EVar "Writer") (EApp (EVar "BB.new") (ELit LUnit))) (EApp (EVar "new") (ELit LUnit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "body") (EVar "w"))) (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "withTable") (EVar "tag")) (EVar "w")))))
+(DFunDef false "encodeStream" ((PVar "tag") (PVar "body")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EApp (EVar "Writer") (EApp (EVar "BB.new") (ELit LUnit))) (EApp (EVar "new") (ELit LUnit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "routesWritten") (ELit LUnit)))) (DoExpr (EApp (EVar "body") (EVar "w"))) (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "withTable") (EVar "tag")) (EVar "w")))))
 (DTypeSig true "decodeStream" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
-(DFunDef false "decodeStream" ((PVar "tag") (PVar "body") (PVar "text")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoLet false false (PVar "len") (EApp (EVar "byteBlockLength") (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Reader") (EVar "bytes")) (EVar "text")) (EVar "len")) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LString "")))) (EApp (EVar "Ref") (EApp (EApp (EVar "arrayMake") (ELit (LInt 0))) (ELit (LString "")))))) (DoExpr (EApp (EApp (EVar "readHeader") (EVar "tag")) (EVar "r"))) (DoLet false false (PVar "value") (EApp (EVar "body") (EVar "r"))) (DoExpr (EApp (EVar "readEnd") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild) () (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EApp (EVar "Ok") (EVar "value")) (EApp (EVar "Err") (EUnOp "!" (EVar "err")))))))))
-(DData Abstract "Writer" () ((variant "Writer" (ConPos (TyCon "BB.Builder") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DFunDef false "decodeStream" ((PVar "tag") (PVar "body") (PVar "text")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoLet false false (PVar "len") (EApp (EVar "byteBlockLength") (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Reader") (EVar "bytes")) (EVar "text")) (EVar "len")) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LString "")))) (EApp (EVar "Ref") (EApp (EApp (EVar "arrayMake") (ELit (LInt 0))) (ELit (LString ""))))) (EApp (EVar "routesRead") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "readHeader") (EVar "tag")) (EVar "r"))) (DoLet false false (PVar "value") (EApp (EVar "body") (EVar "r"))) (DoExpr (EApp (EVar "readEnd") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild PWild) () (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EApp (EVar "Ok") (EVar "value")) (EApp (EVar "Err") (EUnOp "!" (EVar "err")))))))))
+(DData Abstract "Writer" () ((variant "Writer" (ConPos (TyCon "BB.Builder") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "RoutesWritten")))) ())
 (DTypeSig false "emitByte" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "Int") (TyCon "Unit"))))
 (DFunDef false "emitByte" ((PVar "b") (PVar "c")) (EApp (EApp (EVar "BB.emitU8") (EApp (EVar "U8.truncate") (EVar "c"))) (EVar "b")))
 (DTypeSig false "emitText" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "String") (TyCon "Unit"))))
@@ -1434,16 +1462,16 @@ rImplSym r =
 (DTypeSig false "emitToken" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "Int") (TyCon "Unit"))))
 (DFunDef false "emitToken" ((PVar "b") (PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "emitByte") (EVar "b")) (ELit (LInt 32)))) (DoExpr (EApp (EApp (EVar "emitDecimal") (EVar "b")) (EVar "n")))))
 (DTypeSig false "withTable" (TyFun (TyCon "String") (TyFun (TyCon "Writer") (TyCon "String"))))
-(DFunDef false "withTable" ((PVar "tag") (PCon "Writer" (PVar "body") PWild (PVar "strings") (PVar "count"))) (EBlock (DoLet false false (PVar "head") (EApp (EVar "BB.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitText") (EVar "head")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "emitToken") (EVar "head")) (EUnOp "!" (EVar "count")))) (DoExpr (EApp (EApp (EVar "emitEntries") (EVar "head")) (EApp (EVar "reverse") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "head"))) (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "body"))))))))
+(DFunDef false "withTable" ((PVar "tag") (PCon "Writer" (PVar "body") PWild (PVar "strings") (PVar "count") PWild)) (EBlock (DoLet false false (PVar "head") (EApp (EVar "BB.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitText") (EVar "head")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "emitToken") (EVar "head")) (EUnOp "!" (EVar "count")))) (DoExpr (EApp (EApp (EVar "emitEntries") (EVar "head")) (EApp (EVar "reverse") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "head"))) (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "body"))))))))
 (DTypeSig false "emitEntries" (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "emitEntries" (PWild (PList)) (ELit LUnit))
 (DFunDef false "emitEntries" ((PVar "b") (PCons (PVar "s") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emitToken") (EVar "b")) (EApp (EVar "stringByteLength") (EVar "s")))) (DoExpr (EApp (EApp (EVar "emitByte") (EVar "b")) (ELit (LInt 58)))) (DoExpr (EApp (EApp (EVar "emitText") (EVar "b")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "emitEntries") (EVar "b")) (EVar "rest")))))
 (DTypeSig true "wInt" (TyFun (TyCon "Writer") (TyFun (TyCon "Int") (TyCon "Unit"))))
-(DFunDef false "wInt" ((PCon "Writer" (PVar "body") PWild PWild PWild) (PVar "n")) (EApp (EApp (EVar "emitToken") (EVar "body")) (EVar "n")))
+(DFunDef false "wInt" ((PCon "Writer" (PVar "body") PWild PWild PWild PWild) (PVar "n")) (EApp (EApp (EVar "emitToken") (EVar "body")) (EVar "n")))
 (DTypeSig true "wStr" (TyFun (TyCon "Writer") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "wStr" ((PVar "w") (PVar "s")) (EApp (EApp (EVar "wInt") (EVar "w")) (EApp (EApp (EVar "intern") (EVar "w")) (EVar "s"))))
 (DTypeSig false "intern" (TyFun (TyCon "Writer") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "intern" ((PCon "Writer" PWild (PVar "index") (PVar "strings") (PVar "count")) (PVar "s")) (EMatch (EApp (EApp (EVar "get") (EVar "s")) (EVar "index")) (arm (PCon "Some" (PVar "i")) () (EVar "i")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EVar "count"))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "s")) (EVar "i")) (EVar "index"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EBinOp "::" (EVar "s") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "count")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EVar "i"))))))
+(DFunDef false "intern" ((PCon "Writer" PWild (PVar "index") (PVar "strings") (PVar "count") PWild) (PVar "s")) (EMatch (EApp (EApp (EVar "get") (EVar "s")) (EVar "index")) (arm (PCon "Some" (PVar "i")) () (EVar "i")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EVar "count"))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "s")) (EVar "i")) (EVar "index"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EBinOp "::" (EVar "s") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "count")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EVar "i"))))))
 (DTypeSig true "wBool" (TyFun (TyCon "Writer") (TyFun (TyCon "Bool") (TyCon "Unit"))))
 (DFunDef false "wBool" ((PVar "w") (PVar "b")) (EApp (EApp (EVar "wInt") (EVar "w")) (EIf (EVar "b") (ELit (LInt 1)) (ELit (LInt 0)))))
 (DTypeSig false "wFloat" (TyFun (TyCon "Writer") (TyFun (TyCon "Float") (TyCon "Unit"))))
@@ -1480,7 +1508,7 @@ rImplSym r =
 (DFunDef false "wOrigin" ((PVar "w") (PCon "OriginModule" (PVar "mid"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "mid")))))
 (DTypeSig true "wRoute" (TyFun (TyCon "Writer") (TyFun (TyCon "Route") (TyCon "Unit"))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RNone")) (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 0))))
-(DFunDef false "wRoute" ((PVar "w") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "reqs"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "sups")))))
+(DFunDef false "wRoute" ((PAs "w" (PCon "Writer" PWild PWild PWild PWild (PVar "routes"))) (PAs "route" (PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups")))) (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "routes")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 6)))) (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (EVar "number"))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "reqs"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "sups"))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "routes")) (EVar "route")))))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RDict" (PVar "name"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name")))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RDictFwd" (PVar "name"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 3)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name")))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RScalar" (PVar "name"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 4)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name")))))
@@ -1602,33 +1630,33 @@ rImplSym r =
 (DFunDef false "wImplBody" ((PVar "w") (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") (PVar "sym") (PVar "positions") (PVar "pats") (PVar "body"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "iface"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key"))) (DoExpr (EApp (EApp (EVar "wImplSym") (EVar "w")) (EVar "sym"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wInt")) (EVar "w")) (EVar "positions"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wPat")) (EVar "w")) (EVar "pats"))) (DoExpr (EApp (EApp (EVar "wExpr") (EVar "w")) (EVar "body")))))
 (DTypeSig false "wImplSym" (TyFun (TyCon "Writer") (TyFun (TyCon "ImplSym") (TyCon "Unit"))))
 (DFunDef false "wImplSym" ((PVar "w") (PCon "ImplSym" (PVar "tag") (PVar "iface") (PVar "key"))) (EBlock (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "iface"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key")))))
-(DData Abstract "Reader" () ((variant "Reader" (ConPos (TyCon "ByteBlock") (TyCon "String") (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyCon "String")))))) ())
+(DData Abstract "Reader" () ((variant "Reader" (ConPos (TyCon "ByteBlock") (TyCon "String") (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyCon "String"))) (TyCon "RoutesRead")))) ())
 (DTypeSig true "refuse" (TyFun (TyCon "Reader") (TyFun (TyCon "String") (TyFun (TyVar "a") (TyVar "a")))))
-(DFunDef false "refuse" ((PCon "Reader" PWild PWild (PVar "len") (PVar "pos") (PVar "tokens") (PVar "err") PWild) (PVar "what") (PVar "placeholder")) (EBlock (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " at token "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "tokens")))) (ELit (LString " (byte "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "pos")))) (ELit (LString ")"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "len")))) (ELit LUnit))) (DoExpr (EVar "placeholder"))))
+(DFunDef false "refuse" ((PCon "Reader" PWild PWild (PVar "len") (PVar "pos") (PVar "tokens") (PVar "err") PWild PWild) (PVar "what") (PVar "placeholder")) (EBlock (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " at token "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "tokens")))) (ELit (LString " (byte "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "pos")))) (ELit (LString ")"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "len")))) (ELit LUnit))) (DoExpr (EVar "placeholder"))))
 (DTypeSig false "byteAt" (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "byteAt" ((PCon "Reader" (PVar "bytes") PWild (PVar "len") PWild PWild PWild PWild) (PVar "p")) (EIf (EBinOp "<" (EVar "p") (EVar "len")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "bytes")) (EUnOp "-" (ELit (LInt 1)))))
+(DFunDef false "byteAt" ((PCon "Reader" (PVar "bytes") PWild (PVar "len") PWild PWild PWild PWild PWild) (PVar "p")) (EIf (EBinOp "<" (EVar "p") (EVar "len")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "bytes")) (EUnOp "-" (ELit (LInt 1)))))
 (DTypeSig false "isTokenEnd" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTokenEnd" ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LInt 32))) (EBinOp "==" (EVar "c") (EUnOp "-" (ELit (LInt 1))))))
 (DTypeSig false "isDigit" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))))
 (DTypeSig true "rInt" (TyFun (TyCon "Reader") (TyCon "Int")))
-(DFunDef false "rInt" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") PWild PWild PWild))) (EBlock (DoLet false false (PVar "start") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "start")) (ELit (LInt 32))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "truncated text or a missing separator"))) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "neg") (EBinOp "==" (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (ELit (LInt 1)))) (ELit (LInt 45)))) (DoLet false false (PVar "first") (EIf (EVar "neg") (EBinOp "+" (EVar "start") (ELit (LInt 2))) (EBinOp "+" (EVar "start") (ELit (LInt 1))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "first")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected an integer"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EVar "first")) (ELit (LInt 0))) (EVar "neg")))))))))
+(DFunDef false "rInt" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "start") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "start")) (ELit (LInt 32))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "truncated text or a missing separator"))) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "neg") (EBinOp "==" (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (ELit (LInt 1)))) (ELit (LInt 45)))) (DoLet false false (PVar "first") (EIf (EVar "neg") (EBinOp "+" (EVar "start") (ELit (LInt 2))) (EBinOp "+" (EVar "start") (ELit (LInt 1))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "first")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected an integer"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EVar "first")) (ELit (LInt 0))) (EVar "neg")))))))))
 (DTypeSig false "rDigits" (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Int"))))))
-(DFunDef false "rDigits" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild PWild)) (PVar "p") (PVar "acc") (PVar "neg")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "p"))) (DoExpr (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "c") (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp "&&" (EBinOp "==" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp ">" (EVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "intMinBound") (ELit (LInt 10))))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))) (EVar "neg"))))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "neg")) (EBinOp "==" (EVar "acc") (EVar "intMinBound"))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (EBinOp "+" (EUnOp "!" (EVar "tokens")) (ELit (LInt 1))))) (DoExpr (EIf (EVar "neg") (EVar "acc") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))
+(DFunDef false "rDigits" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild PWild PWild)) (PVar "p") (PVar "acc") (PVar "neg")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "p"))) (DoExpr (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "c") (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp "&&" (EBinOp "==" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp ">" (EVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "intMinBound") (ELit (LInt 10))))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))) (EVar "neg"))))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "neg")) (EBinOp "==" (EVar "acc") (EVar "intMinBound"))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (EBinOp "+" (EUnOp "!" (EVar "tokens")) (ELit (LInt 1))))) (DoExpr (EIf (EVar "neg") (EVar "acc") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))
 (DTypeSig false "readHeader" (TyFun (TyCon "String") (TyFun (TyCon "Reader") (TyCon "Unit"))))
-(DFunDef false "readHeader" ((PVar "tag") (PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild (PVar "strings")))) (EBlock (DoLet false false (PVar "magic") (EApp (EVar "byteBlockFromString") (EVar "tag"))) (DoLet false false (PVar "after") (EApp (EVar "byteBlockLength") (EVar "magic"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EApp (EVar "matchesAt") (EVar "r")) (EVar "magic")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "after"))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (EBinOp "++" (EBinOp "++" (ELit (LString "not an ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " text")))) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "after"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (ELit (LInt 1)))) (DoLet false false (PVar "count") (EApp (EVar "rLength") (EVar "r"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "rStrings") (EVar "r")) (EVar "count")) (EListLit))))))))))
+(DFunDef false "readHeader" ((PVar "tag") (PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild (PVar "strings") PWild))) (EBlock (DoLet false false (PVar "magic") (EApp (EVar "byteBlockFromString") (EVar "tag"))) (DoLet false false (PVar "after") (EApp (EVar "byteBlockLength") (EVar "magic"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EApp (EVar "matchesAt") (EVar "r")) (EVar "magic")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "after"))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (EBinOp "++" (EBinOp "++" (ELit (LString "not an ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " text")))) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "after"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (ELit (LInt 1)))) (DoLet false false (PVar "count") (EApp (EVar "rLength") (EVar "r"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "rStrings") (EVar "r")) (EVar "count")) (EListLit))))))))))
 (DTypeSig false "matchesAt" (TyFun (TyCon "Reader") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "r") (PVar "magic") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "byteBlockLength") (EVar "magic"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "i")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "magic"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "start"))))
 (DTypeSig false "rLength" (TyFun (TyCon "Reader") (TyCon "Int")))
-(DFunDef false "rLength" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "/" (EBinOp "-" (EVar "len") (EUnOp "!" (EVar "pos"))) (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "impossible length"))) (ELit (LInt 0))) (EVar "n")))))
+(DFunDef false "rLength" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "/" (EBinOp "-" (EVar "len") (EUnOp "!" (EVar "pos"))) (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "impossible length"))) (ELit (LInt 0))) (EVar "n")))))
 (DTypeSig false "rStrings" (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rStrings" ((PVar "r") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "reverse") (EVar "acc")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "rTableEntry") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "rStrings") (EVar "r")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "s") (EVar "acc")))))))
 (DTypeSig false "rTableEntry" (TyFun (TyCon "Reader") (TyCon "String")))
-(DFunDef false "rTableEntry" ((PAs "r" (PCon "Reader" PWild (PVar "text") (PVar "len") (PVar "pos") PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "colon") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "colon")) (ELit (LInt 58))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected `:` after a string length"))) (ELit (LString ""))) (EBlock (DoLet false false (PVar "start") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "-" (EVar "len") (EVar "start")))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (EVar "n")))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad string length"))) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EBinOp "+" (EVar "start") (EVar "n")))) (DoExpr (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EBinOp "+" (EVar "start") (EVar "n"))) (EVar "text")))))))))))
+(DFunDef false "rTableEntry" ((PAs "r" (PCon "Reader" PWild (PVar "text") (PVar "len") (PVar "pos") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "colon") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "colon")) (ELit (LInt 58))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected `:` after a string length"))) (ELit (LString ""))) (EBlock (DoLet false false (PVar "start") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "-" (EVar "len") (EVar "start")))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (EVar "n")))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad string length"))) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EBinOp "+" (EVar "start") (EVar "n")))) (DoExpr (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EBinOp "+" (EVar "start") (EVar "n"))) (EVar "text")))))))))))
 (DTypeSig false "readEnd" (TyFun (TyCon "Reader") (TyCon "Unit")))
-(DFunDef false "readEnd" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild))) (EIf (EBinOp "/=" (EApp (EVar "rInt") (EVar "r")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "missing end marker"))) (ELit LUnit)) (EIf (EBinOp "/=" (EUnOp "!" (EVar "pos")) (EVar "len")) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "trailing text"))) (ELit LUnit)) (ELit LUnit))))
+(DFunDef false "readEnd" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild PWild))) (EIf (EBinOp "/=" (EApp (EVar "rInt") (EVar "r")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "missing end marker"))) (ELit LUnit)) (EIf (EBinOp "/=" (EUnOp "!" (EVar "pos")) (EVar "len")) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "trailing text"))) (ELit LUnit)) (ELit LUnit))))
 (DTypeSig true "rStr" (TyFun (TyCon "Reader") (TyCon "String")))
-(DFunDef false "rStr" ((PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild PWild (PVar "strings")))) (EBlock (DoLet false false (PVar "i") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "table") (EUnOp "!" (EVar "strings"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "table")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "string index out of range"))) (ELit (LString ""))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "table"))))))
+(DFunDef false "rStr" ((PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild PWild (PVar "strings") PWild))) (EBlock (DoLet false false (PVar "i") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "table") (EUnOp "!" (EVar "strings"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "table")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "string index out of range"))) (ELit (LString ""))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "table"))))))
 (DTypeSig true "rBool" (TyFun (TyCon "Reader") (TyCon "Bool")))
 (DFunDef false "rBool" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "False")) (arm (PLit (LInt 1)) () (EVar "True")) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Bool"))) (EVar "False")))))
 (DTypeSig false "rFloat" (TyFun (TyCon "Reader") (TyCon "Float")))
@@ -1636,7 +1664,7 @@ rImplSym r =
 (DTypeSig true "rList" (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "Reader") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "rList" ((PVar "f") (PVar "r")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rLength") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "rItems") (EVar "f")) (EVar "r")) (EVar "n")) (EListLit)))))
 (DTypeSig false "rItems" (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "rItems" ((PVar "f") (PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild)) (PVar "count") (PVar "items")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EBinOp "/=" (EUnOp "!" (EVar "err")) (ELit (LString "")))) (EApp (EVar "reverse") (EVar "acc")) (EBlock (DoLet false false (PVar "x") (EApp (EVar "f") (EVar "r"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "x") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EVar "count")) (EVar "items"))))
+(DFunDef false "rItems" ((PVar "f") (PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild PWild)) (PVar "count") (PVar "items")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EBinOp "/=" (EUnOp "!" (EVar "err")) (ELit (LString "")))) (EApp (EVar "reverse") (EVar "acc")) (EBlock (DoLet false false (PVar "x") (EApp (EVar "f") (EVar "r"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "x") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EVar "count")) (EVar "items"))))
 (DTypeSig true "rOpt" (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "Reader") (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "rOpt" ((PVar "f") (PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "None")) (arm (PLit (LInt 1)) () (EApp (EVar "Some") (EApp (EVar "f") (EVar "r")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Option"))) (EVar "None")))))
 (DTypeSig true "rLoc" (TyFun (TyCon "Reader") (TyCon "Loc")))
@@ -1650,7 +1678,9 @@ rImplSym r =
 (DTypeSig false "rOrigin" (TyFun (TyCon "Reader") (TyCon "TyConOrigin")))
 (DFunDef false "rOrigin" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "OriginUnresolved")) (arm (PLit (LInt 1)) () (EVar "OriginBuiltin")) (arm (PLit (LInt 2)) () (EApp (EVar "OriginModule") (EApp (EVar "rStr") (EVar "r")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad TyConOrigin tag"))) (EVar "OriginUnresolved")))))
 (DTypeSig true "rRoute" (TyFun (TyCon "Reader") (TyCon "Route")))
-(DFunDef false "rRoute" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "RNone")) (arm (PLit (LInt 1)) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "reqs") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoLet false false (PVar "sups") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EVar "reqs")) (EVar "sups"))))) (arm (PLit (LInt 2)) () (EApp (EVar "RDict") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "RDictFwd") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "RScalar") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 5)) () (EBlock (DoLet false false (PVar "inner") (EApp (EVar "rRoute") (EVar "r"))) (DoLet false false (PVar "path") (EApp (EApp (EVar "rList") (EVar "rInt")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "inner")) (EVar "path"))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Route tag"))) (EVar "RNone")))))
+(DFunDef false "rRoute" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "RNone")) (arm (PLit (LInt 1)) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "reqs") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoLet false false (PVar "sups") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "noteRead") (EApp (EVar "rRoutes") (EVar "r"))) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "key")) (EVar "reqs")) (EVar "sups")))))) (arm (PLit (LInt 2)) () (EApp (EVar "RDict") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "RDictFwd") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "RScalar") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 5)) () (EBlock (DoLet false false (PVar "inner") (EApp (EVar "rRoute") (EVar "r"))) (DoLet false false (PVar "path") (EApp (EApp (EVar "rList") (EVar "rInt")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "inner")) (EVar "path"))))) (arm (PLit (LInt 6)) () (EMatch (EApp (EApp (EVar "readBack") (EApp (EVar "rRoutes") (EVar "r"))) (EApp (EVar "rInt") (EVar "r"))) (arm (PCon "Some" (PVar "route")) () (EVar "route")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Route number"))) (EVar "RNone"))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Route tag"))) (EVar "RNone")))))
+(DTypeSig false "rRoutes" (TyFun (TyCon "Reader") (TyCon "RoutesRead")))
+(DFunDef false "rRoutes" ((PCon "Reader" PWild PWild PWild PWild PWild PWild PWild (PVar "routes"))) (EVar "routes"))
 (DTypeSig false "rPat" (TyFun (TyCon "Reader") (TyCon "Pat")))
 (DFunDef false "rPat" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "loc") (EApp (EVar "rLoc") (EVar "r"))) (DoLet false false (PVar "bid") (EApp (EVar "rBinderId") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "loc")) (EVar "bid"))))) (arm (PLit (LInt 1)) () (EVar "PWild")) (arm (PLit (LInt 2)) () (EApp (EVar "PLit") (EApp (EVar "rLit") (EVar "r")))) (arm (PLit (LInt 3)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoLet false false (PVar "ps") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "PCon") (EVar "name")) (EVar "origin")) (EVar "ps"))))) (arm (PLit (LInt 4)) () (EBlock (DoLet false false (PVar "h") (EApp (EVar "rPat") (EVar "r"))) (DoLet false false (PVar "t") (EApp (EVar "rPat") (EVar "r"))) (DoExpr (EApp (EApp (EVar "PCons") (EVar "h")) (EVar "t"))))) (arm (PLit (LInt 5)) () (EApp (EVar "PTuple") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r")))) (arm (PLit (LInt 6)) () (EApp (EVar "PList") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r")))) (arm (PLit (LInt 7)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "loc") (EApp (EVar "rLoc") (EVar "r"))) (DoLet false false (PVar "bid") (EApp (EVar "rBinderId") (EVar "r"))) (DoLet false false (PVar "inner") (EApp (EVar "rPat") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "name")) (EVar "loc")) (EVar "bid")) (EVar "inner"))))) (arm (PLit (LInt 8)) () (EApp (EVar "POr") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r")))) (arm (PLit (LInt 9)) () (EBlock (DoLet false false (PVar "lo") (EApp (EVar "rLit") (EVar "r"))) (DoLet false false (PVar "hi") (EApp (EVar "rLit") (EVar "r"))) (DoLet false false (PVar "inclusive") (EApp (EVar "rBool") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "inclusive"))))) (arm (PLit (LInt 10)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoLet false false (PVar "fields") (EApp (EApp (EVar "rList") (EVar "rRecField")) (EVar "r"))) (DoLet false false (PVar "rest") (EApp (EVar "rBool") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EVar "origin")) (EVar "fields")) (EVar "rest"))))) (arm (PLit (LInt 11)) () (EBlock (DoLet false false (PVar "inner") (EApp (EVar "rPat") (EVar "r"))) (DoLet false false (PVar "ty") (EApp (EVar "rTy") (EVar "r"))) (DoExpr (EApp (EApp (EVar "PAnn") (EVar "inner")) (EVar "ty"))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Pat tag"))) (EVar "PWild")))))
 (DTypeSig false "rRecField" (TyFun (TyCon "Reader") (TyCon "RecPatField")))
@@ -1701,6 +1731,7 @@ rImplSym r =
 (DFunDef false "rImplSym" ((PVar "r")) (EBlock (DoLet false false (PVar "tag") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "iface") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "key") (EApp (EVar "rStr") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "ImplSym") (EVar "tag")) (EVar "iface")) (EVar "key")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "RoutesWritten" false) (mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false) (mem "RoutesRead" false) (mem "routesRead" false) (mem "readBack" false) (mem "noteRead" false))))
 (DUse false (UseAlias ("byte_builder") "BB"))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8Lossy" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false))))
@@ -1717,10 +1748,10 @@ rImplSym r =
 (DTypeSig false "readBodies" (TyFun (TyCon "Reader") (TyTuple (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "readBodies" ((PVar "r")) (EBlock (DoLet false false (PVar "binds") (EApp (EApp (EVar "rList") (EVar "rBind")) (EVar "r"))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "rList") (EVar "rEntry")) (EVar "r"))) (DoExpr (ETuple (EVar "binds") (EVar "entries")))))
 (DTypeSig true "encodeStream" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Writer") (TyCon "Unit")) (TyCon "String"))))
-(DFunDef false "encodeStream" ((PVar "tag") (PVar "body")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EVar "Writer") (EApp (EVar "BB.new") (ELit LUnit))) (EApp (EVar "new") (ELit LUnit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "body") (EVar "w"))) (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "withTable") (EVar "tag")) (EVar "w")))))
+(DFunDef false "encodeStream" ((PVar "tag") (PVar "body")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EApp (EVar "Writer") (EApp (EVar "BB.new") (ELit LUnit))) (EApp (EVar "new") (ELit LUnit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "routesWritten") (ELit LUnit)))) (DoExpr (EApp (EVar "body") (EVar "w"))) (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "withTable") (EVar "tag")) (EVar "w")))))
 (DTypeSig true "decodeStream" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
-(DFunDef false "decodeStream" ((PVar "tag") (PVar "body") (PVar "text")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoLet false false (PVar "len") (EApp (EVar "byteBlockLength") (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Reader") (EVar "bytes")) (EVar "text")) (EVar "len")) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LString "")))) (EApp (EVar "Ref") (EApp (EApp (EVar "arrayMake") (ELit (LInt 0))) (ELit (LString "")))))) (DoExpr (EApp (EApp (EVar "readHeader") (EVar "tag")) (EVar "r"))) (DoLet false false (PVar "value") (EApp (EVar "body") (EVar "r"))) (DoExpr (EApp (EVar "readEnd") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild) () (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EApp (EVar "Ok") (EVar "value")) (EApp (EVar "Err") (EUnOp "!" (EVar "err")))))))))
-(DData Abstract "Writer" () ((variant "Writer" (ConPos (TyCon "BB.Builder") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
+(DFunDef false "decodeStream" ((PVar "tag") (PVar "body") (PVar "text")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoLet false false (PVar "len") (EApp (EVar "byteBlockLength") (EVar "bytes"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Reader") (EVar "bytes")) (EVar "text")) (EVar "len")) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LString "")))) (EApp (EVar "Ref") (EApp (EApp (EVar "arrayMake") (ELit (LInt 0))) (ELit (LString ""))))) (EApp (EVar "routesRead") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "readHeader") (EVar "tag")) (EVar "r"))) (DoLet false false (PVar "value") (EApp (EVar "body") (EVar "r"))) (DoExpr (EApp (EVar "readEnd") (EVar "r"))) (DoExpr (EMatch (EVar "r") (arm (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild PWild) () (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EApp (EVar "Ok") (EVar "value")) (EApp (EVar "Err") (EUnOp "!" (EVar "err")))))))))
+(DData Abstract "Writer" () ((variant "Writer" (ConPos (TyCon "BB.Builder") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "RoutesWritten")))) ())
 (DTypeSig false "emitByte" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "Int") (TyCon "Unit"))))
 (DFunDef false "emitByte" ((PVar "b") (PVar "c")) (EApp (EApp (EVar "BB.emitU8") (EApp (EVar "U8.truncate") (EVar "c"))) (EVar "b")))
 (DTypeSig false "emitText" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "String") (TyCon "Unit"))))
@@ -1732,16 +1763,16 @@ rImplSym r =
 (DTypeSig false "emitToken" (TyFun (TyCon "BB.Builder") (TyFun (TyCon "Int") (TyCon "Unit"))))
 (DFunDef false "emitToken" ((PVar "b") (PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "emitByte") (EVar "b")) (ELit (LInt 32)))) (DoExpr (EApp (EApp (EVar "emitDecimal") (EVar "b")) (EVar "n")))))
 (DTypeSig false "withTable" (TyFun (TyCon "String") (TyFun (TyCon "Writer") (TyCon "String"))))
-(DFunDef false "withTable" ((PVar "tag") (PCon "Writer" (PVar "body") PWild (PVar "strings") (PVar "count"))) (EBlock (DoLet false false (PVar "head") (EApp (EVar "BB.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitText") (EVar "head")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "emitToken") (EVar "head")) (EUnOp "!" (EDictApp "count")))) (DoExpr (EApp (EApp (EVar "emitEntries") (EVar "head")) (EApp (EVar "reverse") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "head"))) (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "body"))))))))
+(DFunDef false "withTable" ((PVar "tag") (PCon "Writer" (PVar "body") PWild (PVar "strings") (PVar "count") PWild)) (EBlock (DoLet false false (PVar "head") (EApp (EVar "BB.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "emitText") (EVar "head")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "emitToken") (EVar "head")) (EUnOp "!" (EDictApp "count")))) (DoExpr (EApp (EApp (EVar "emitEntries") (EVar "head")) (EApp (EVar "reverse") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "head"))) (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "BB.buildBytes") (EVar "body"))))))))
 (DTypeSig false "emitEntries" (TyFun (TyCon "BB.Builder") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "emitEntries" (PWild (PList)) (ELit LUnit))
 (DFunDef false "emitEntries" ((PVar "b") (PCons (PVar "s") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emitToken") (EVar "b")) (EApp (EVar "stringByteLength") (EVar "s")))) (DoExpr (EApp (EApp (EVar "emitByte") (EVar "b")) (ELit (LInt 58)))) (DoExpr (EApp (EApp (EVar "emitText") (EVar "b")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "emitEntries") (EVar "b")) (EVar "rest")))))
 (DTypeSig true "wInt" (TyFun (TyCon "Writer") (TyFun (TyCon "Int") (TyCon "Unit"))))
-(DFunDef false "wInt" ((PCon "Writer" (PVar "body") PWild PWild PWild) (PVar "n")) (EApp (EApp (EVar "emitToken") (EVar "body")) (EVar "n")))
+(DFunDef false "wInt" ((PCon "Writer" (PVar "body") PWild PWild PWild PWild) (PVar "n")) (EApp (EApp (EVar "emitToken") (EVar "body")) (EVar "n")))
 (DTypeSig true "wStr" (TyFun (TyCon "Writer") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "wStr" ((PVar "w") (PVar "s")) (EApp (EApp (EVar "wInt") (EVar "w")) (EApp (EApp (EVar "intern") (EVar "w")) (EVar "s"))))
 (DTypeSig false "intern" (TyFun (TyCon "Writer") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "intern" ((PCon "Writer" PWild (PVar "index") (PVar "strings") (PVar "count")) (PVar "s")) (EMatch (EApp (EApp (EVar "get") (EVar "s")) (EMethodRef "index")) (arm (PCon "Some" (PVar "i")) () (EVar "i")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EDictApp "count"))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "s")) (EVar "i")) (EMethodRef "index"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EBinOp "::" (EVar "s") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EDictApp "count")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EVar "i"))))))
+(DFunDef false "intern" ((PCon "Writer" PWild (PVar "index") (PVar "strings") (PVar "count") PWild) (PVar "s")) (EMatch (EApp (EApp (EVar "get") (EVar "s")) (EMethodRef "index")) (arm (PCon "Some" (PVar "i")) () (EVar "i")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EDictApp "count"))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "s")) (EVar "i")) (EMethodRef "index"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EBinOp "::" (EVar "s") (EUnOp "!" (EVar "strings"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EDictApp "count")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EVar "i"))))))
 (DTypeSig true "wBool" (TyFun (TyCon "Writer") (TyFun (TyCon "Bool") (TyCon "Unit"))))
 (DFunDef false "wBool" ((PVar "w") (PVar "b")) (EApp (EApp (EVar "wInt") (EVar "w")) (EIf (EVar "b") (ELit (LInt 1)) (ELit (LInt 0)))))
 (DTypeSig false "wFloat" (TyFun (TyCon "Writer") (TyFun (TyCon "Float") (TyCon "Unit"))))
@@ -1778,7 +1809,7 @@ rImplSym r =
 (DFunDef false "wOrigin" ((PVar "w") (PCon "OriginModule" (PVar "mid"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "mid")))))
 (DTypeSig true "wRoute" (TyFun (TyCon "Writer") (TyFun (TyCon "Route") (TyCon "Unit"))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RNone")) (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 0))))
-(DFunDef false "wRoute" ((PVar "w") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "reqs"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "sups")))))
+(DFunDef false "wRoute" ((PAs "w" (PCon "Writer" PWild PWild PWild PWild (PVar "routes"))) (PAs "route" (PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups")))) (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "routes")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 6)))) (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (EVar "number"))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "reqs"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRoute")) (EVar "w")) (EVar "sups"))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "routes")) (EVar "route")))))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RDict" (PVar "name"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name")))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RDictFwd" (PVar "name"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 3)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name")))))
 (DFunDef false "wRoute" ((PVar "w") (PCon "RScalar" (PVar "name"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 4)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name")))))
@@ -1900,33 +1931,33 @@ rImplSym r =
 (DFunDef false "wImplBody" ((PVar "w") (PCon "CImplDefault" (PVar "iface") (PVar "tag") (PVar "key") (PVar "sym") (PVar "positions") (PVar "pats") (PVar "body"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "iface"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key"))) (DoExpr (EApp (EApp (EVar "wImplSym") (EVar "w")) (EVar "sym"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wInt")) (EVar "w")) (EVar "positions"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wPat")) (EVar "w")) (EVar "pats"))) (DoExpr (EApp (EApp (EVar "wExpr") (EVar "w")) (EVar "body")))))
 (DTypeSig false "wImplSym" (TyFun (TyCon "Writer") (TyFun (TyCon "ImplSym") (TyCon "Unit"))))
 (DFunDef false "wImplSym" ((PVar "w") (PCon "ImplSym" (PVar "tag") (PVar "iface") (PVar "key"))) (EBlock (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "tag"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "iface"))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "key")))))
-(DData Abstract "Reader" () ((variant "Reader" (ConPos (TyCon "ByteBlock") (TyCon "String") (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyCon "String")))))) ())
+(DData Abstract "Reader" () ((variant "Reader" (ConPos (TyCon "ByteBlock") (TyCon "String") (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyCon "String"))) (TyCon "RoutesRead")))) ())
 (DTypeSig true "refuse" (TyFun (TyCon "Reader") (TyFun (TyCon "String") (TyFun (TyVar "a") (TyVar "a")))))
-(DFunDef false "refuse" ((PCon "Reader" PWild PWild (PVar "len") (PVar "pos") (PVar "tokens") (PVar "err") PWild) (PVar "what") (PVar "placeholder")) (EBlock (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " at token "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "tokens")))) (ELit (LString " (byte "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "pos")))) (ELit (LString ")"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "len")))) (ELit LUnit))) (DoExpr (EVar "placeholder"))))
+(DFunDef false "refuse" ((PCon "Reader" PWild PWild (PVar "len") (PVar "pos") (PVar "tokens") (PVar "err") PWild PWild) (PVar "what") (PVar "placeholder")) (EBlock (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "err")) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "err")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " at token "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "tokens")))) (ELit (LString " (byte "))) (EApp (EVar "$core.display") (EUnOp "!" (EVar "pos")))) (ELit (LString ")"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "len")))) (ELit LUnit))) (DoExpr (EVar "placeholder"))))
 (DTypeSig false "byteAt" (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "byteAt" ((PCon "Reader" (PVar "bytes") PWild (PVar "len") PWild PWild PWild PWild) (PVar "p")) (EIf (EBinOp "<" (EVar "p") (EVar "len")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "bytes")) (EUnOp "-" (ELit (LInt 1)))))
+(DFunDef false "byteAt" ((PCon "Reader" (PVar "bytes") PWild (PVar "len") PWild PWild PWild PWild PWild) (PVar "p")) (EIf (EBinOp "<" (EVar "p") (EVar "len")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "bytes")) (EUnOp "-" (ELit (LInt 1)))))
 (DTypeSig false "isTokenEnd" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTokenEnd" ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LInt 32))) (EBinOp "==" (EVar "c") (EUnOp "-" (ELit (LInt 1))))))
 (DTypeSig false "isDigit" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))))
 (DTypeSig true "rInt" (TyFun (TyCon "Reader") (TyCon "Int")))
-(DFunDef false "rInt" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") PWild PWild PWild))) (EBlock (DoLet false false (PVar "start") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "start")) (ELit (LInt 32))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "truncated text or a missing separator"))) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "neg") (EBinOp "==" (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (ELit (LInt 1)))) (ELit (LInt 45)))) (DoLet false false (PVar "first") (EIf (EVar "neg") (EBinOp "+" (EVar "start") (ELit (LInt 2))) (EBinOp "+" (EVar "start") (ELit (LInt 1))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "first")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected an integer"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EVar "first")) (ELit (LInt 0))) (EVar "neg")))))))))
+(DFunDef false "rInt" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "start") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "start")) (ELit (LInt 32))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "truncated text or a missing separator"))) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "neg") (EBinOp "==" (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (ELit (LInt 1)))) (ELit (LInt 45)))) (DoLet false false (PVar "first") (EIf (EVar "neg") (EBinOp "+" (EVar "start") (ELit (LInt 2))) (EBinOp "+" (EVar "start") (ELit (LInt 1))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "first")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected an integer"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EVar "first")) (ELit (LInt 0))) (EVar "neg")))))))))
 (DTypeSig false "rDigits" (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Int"))))))
-(DFunDef false "rDigits" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild PWild)) (PVar "p") (PVar "acc") (PVar "neg")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "p"))) (DoExpr (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "c") (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp "&&" (EBinOp "==" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp ">" (EVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "intMinBound") (ELit (LInt 10))))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))) (EVar "neg"))))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "neg")) (EBinOp "==" (EVar "acc") (EVar "intMinBound"))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (EBinOp "+" (EUnOp "!" (EVar "tokens")) (ELit (LInt 1))))) (DoExpr (EIf (EVar "neg") (EVar "acc") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))
+(DFunDef false "rDigits" ((PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild PWild PWild)) (PVar "p") (PVar "acc") (PVar "neg")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "p"))) (DoExpr (EIf (EApp (EVar "isDigit") (EVar "c")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "c") (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp "&&" (EBinOp "==" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp ">" (EVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "intMinBound") (ELit (LInt 10))))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "rDigits") (EVar "r")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))) (EVar "neg"))))) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "neg")) (EBinOp "==" (EVar "acc") (EVar "intMinBound"))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "integer out of range"))) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (EBinOp "+" (EUnOp "!" (EVar "tokens")) (ELit (LInt 1))))) (DoExpr (EIf (EVar "neg") (EVar "acc") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))
 (DTypeSig false "readHeader" (TyFun (TyCon "String") (TyFun (TyCon "Reader") (TyCon "Unit"))))
-(DFunDef false "readHeader" ((PVar "tag") (PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild (PVar "strings")))) (EBlock (DoLet false false (PVar "magic") (EApp (EVar "byteBlockFromString") (EVar "tag"))) (DoLet false false (PVar "after") (EApp (EVar "byteBlockLength") (EVar "magic"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EApp (EVar "matchesAt") (EVar "r")) (EVar "magic")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "after"))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (EBinOp "++" (EBinOp "++" (ELit (LString "not an ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " text")))) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "after"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (ELit (LInt 1)))) (DoLet false false (PVar "count") (EApp (EVar "rLength") (EVar "r"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "rStrings") (EVar "r")) (EDictApp "count")) (EListLit))))))))))
+(DFunDef false "readHeader" ((PVar "tag") (PAs "r" (PCon "Reader" PWild PWild PWild (PVar "pos") (PVar "tokens") PWild (PVar "strings") PWild))) (EBlock (DoLet false false (PVar "magic") (EApp (EVar "byteBlockFromString") (EVar "tag"))) (DoLet false false (PVar "after") (EApp (EVar "byteBlockLength") (EVar "magic"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EApp (EVar "matchesAt") (EVar "r")) (EVar "magic")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "after"))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (EBinOp "++" (EBinOp "++" (ELit (LString "not an ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " text")))) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EVar "after"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tokens")) (ELit (LInt 1)))) (DoLet false false (PVar "count") (EApp (EVar "rLength") (EVar "r"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "strings")) (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "rStrings") (EVar "r")) (EDictApp "count")) (EListLit))))))))))
 (DTypeSig false "matchesAt" (TyFun (TyCon "Reader") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "r") (PVar "magic") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "byteBlockLength") (EVar "magic"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "i")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "magic"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "start"))))
 (DTypeSig false "rLength" (TyFun (TyCon "Reader") (TyCon "Int")))
-(DFunDef false "rLength" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "/" (EBinOp "-" (EVar "len") (EUnOp "!" (EVar "pos"))) (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "impossible length"))) (ELit (LInt 0))) (EVar "n")))))
+(DFunDef false "rLength" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "/" (EBinOp "-" (EVar "len") (EUnOp "!" (EVar "pos"))) (ELit (LInt 2))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "impossible length"))) (ELit (LInt 0))) (EVar "n")))))
 (DTypeSig false "rStrings" (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rStrings" ((PVar "r") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "reverse") (EVar "acc")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "rTableEntry") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "rStrings") (EVar "r")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "s") (EVar "acc")))))))
 (DTypeSig false "rTableEntry" (TyFun (TyCon "Reader") (TyCon "String")))
-(DFunDef false "rTableEntry" ((PAs "r" (PCon "Reader" PWild (PVar "text") (PVar "len") (PVar "pos") PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "colon") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "colon")) (ELit (LInt 58))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected `:` after a string length"))) (ELit (LString ""))) (EBlock (DoLet false false (PVar "start") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "-" (EVar "len") (EVar "start")))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (EVar "n")))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad string length"))) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EBinOp "+" (EVar "start") (EVar "n")))) (DoExpr (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EBinOp "+" (EVar "start") (EVar "n"))) (EVar "text")))))))))))
+(DFunDef false "rTableEntry" ((PAs "r" (PCon "Reader" PWild (PVar "text") (PVar "len") (PVar "pos") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "colon") (EUnOp "!" (EVar "pos"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "byteAt") (EVar "r")) (EVar "colon")) (ELit (LInt 58))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "expected `:` after a string length"))) (ELit (LString ""))) (EBlock (DoLet false false (PVar "start") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp ">" (EVar "n") (EBinOp "-" (EVar "len") (EVar "start")))) (EApp (EVar "not") (EApp (EVar "isTokenEnd") (EApp (EApp (EVar "byteAt") (EVar "r")) (EBinOp "+" (EVar "start") (EVar "n")))))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad string length"))) (ELit (LString ""))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pos")) (EBinOp "+" (EVar "start") (EVar "n")))) (DoExpr (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EBinOp "+" (EVar "start") (EVar "n"))) (EVar "text")))))))))))
 (DTypeSig false "readEnd" (TyFun (TyCon "Reader") (TyCon "Unit")))
-(DFunDef false "readEnd" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild))) (EIf (EBinOp "/=" (EApp (EVar "rInt") (EVar "r")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "missing end marker"))) (ELit LUnit)) (EIf (EBinOp "/=" (EUnOp "!" (EVar "pos")) (EVar "len")) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "trailing text"))) (ELit LUnit)) (ELit LUnit))))
+(DFunDef false "readEnd" ((PAs "r" (PCon "Reader" PWild PWild (PVar "len") (PVar "pos") PWild PWild PWild PWild))) (EIf (EBinOp "/=" (EApp (EVar "rInt") (EVar "r")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "missing end marker"))) (ELit LUnit)) (EIf (EBinOp "/=" (EUnOp "!" (EVar "pos")) (EVar "len")) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "trailing text"))) (ELit LUnit)) (ELit LUnit))))
 (DTypeSig true "rStr" (TyFun (TyCon "Reader") (TyCon "String")))
-(DFunDef false "rStr" ((PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild PWild (PVar "strings")))) (EBlock (DoLet false false (PVar "i") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "table") (EUnOp "!" (EVar "strings"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "table")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "string index out of range"))) (ELit (LString ""))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "table"))))))
+(DFunDef false "rStr" ((PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild PWild (PVar "strings") PWild))) (EBlock (DoLet false false (PVar "i") (EApp (EVar "rInt") (EVar "r"))) (DoLet false false (PVar "table") (EUnOp "!" (EVar "strings"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "table")))) (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "string index out of range"))) (ELit (LString ""))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "table"))))))
 (DTypeSig true "rBool" (TyFun (TyCon "Reader") (TyCon "Bool")))
 (DFunDef false "rBool" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "False")) (arm (PLit (LInt 1)) () (EVar "True")) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Bool"))) (EVar "False")))))
 (DTypeSig false "rFloat" (TyFun (TyCon "Reader") (TyCon "Float")))
@@ -1934,7 +1965,7 @@ rImplSym r =
 (DTypeSig true "rList" (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "Reader") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "rList" ((PVar "f") (PVar "r")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "rLength") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "rItems") (EVar "f")) (EVar "r")) (EVar "n")) (EListLit)))))
 (DTypeSig false "rItems" (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "Reader") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "rItems" ((PVar "f") (PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild)) (PVar "count") (PVar "items")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EBinOp "/=" (EUnOp "!" (EVar "err")) (ELit (LString "")))) (EApp (EVar "reverse") (EVar "acc")) (EBlock (DoLet false false (PVar "x") (EApp (EVar "f") (EVar "r"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "x") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EDictApp "count")) (EVar "items"))))
+(DFunDef false "rItems" ((PVar "f") (PAs "r" (PCon "Reader" PWild PWild PWild PWild PWild (PVar "err") PWild PWild)) (PVar "count") (PVar "items")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "acc")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EBinOp "/=" (EUnOp "!" (EVar "err")) (ELit (LString "")))) (EApp (EVar "reverse") (EVar "acc")) (EBlock (DoLet false false (PVar "x") (EApp (EVar "f") (EVar "r"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EVar "x") (EVar "acc"))))))))) (EApp (EApp (EVar "go") (EDictApp "count")) (EVar "items"))))
 (DTypeSig true "rOpt" (TyFun (TyFun (TyCon "Reader") (TyVar "a")) (TyFun (TyCon "Reader") (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "rOpt" ((PVar "f") (PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "None")) (arm (PLit (LInt 1)) () (EApp (EVar "Some") (EApp (EVar "f") (EVar "r")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Option"))) (EVar "None")))))
 (DTypeSig true "rLoc" (TyFun (TyCon "Reader") (TyCon "Loc")))
@@ -1948,7 +1979,9 @@ rImplSym r =
 (DTypeSig false "rOrigin" (TyFun (TyCon "Reader") (TyCon "TyConOrigin")))
 (DFunDef false "rOrigin" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "OriginUnresolved")) (arm (PLit (LInt 1)) () (EVar "OriginBuiltin")) (arm (PLit (LInt 2)) () (EApp (EVar "OriginModule") (EApp (EVar "rStr") (EVar "r")))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad TyConOrigin tag"))) (EVar "OriginUnresolved")))))
 (DTypeSig true "rRoute" (TyFun (TyCon "Reader") (TyCon "Route")))
-(DFunDef false "rRoute" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "RNone")) (arm (PLit (LInt 1)) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "reqs") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoLet false false (PVar "sups") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EVar "reqs")) (EVar "sups"))))) (arm (PLit (LInt 2)) () (EApp (EVar "RDict") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "RDictFwd") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "RScalar") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 5)) () (EBlock (DoLet false false (PVar "inner") (EApp (EVar "rRoute") (EVar "r"))) (DoLet false false (PVar "path") (EApp (EApp (EVar "rList") (EVar "rInt")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "inner")) (EVar "path"))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Route tag"))) (EVar "RNone")))))
+(DFunDef false "rRoute" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EVar "RNone")) (arm (PLit (LInt 1)) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "reqs") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoLet false false (PVar "sups") (EApp (EApp (EVar "rList") (EVar "rRoute")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "noteRead") (EApp (EVar "rRoutes") (EVar "r"))) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "key")) (EVar "reqs")) (EVar "sups")))))) (arm (PLit (LInt 2)) () (EApp (EVar "RDict") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 3)) () (EApp (EVar "RDictFwd") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 4)) () (EApp (EVar "RScalar") (EApp (EVar "rStr") (EVar "r")))) (arm (PLit (LInt 5)) () (EBlock (DoLet false false (PVar "inner") (EApp (EVar "rRoute") (EVar "r"))) (DoLet false false (PVar "path") (EApp (EApp (EVar "rList") (EVar "rInt")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "inner")) (EVar "path"))))) (arm (PLit (LInt 6)) () (EMatch (EApp (EApp (EVar "readBack") (EApp (EVar "rRoutes") (EVar "r"))) (EApp (EVar "rInt") (EVar "r"))) (arm (PCon "Some" (PVar "route")) () (EVar "route")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Route number"))) (EVar "RNone"))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Route tag"))) (EVar "RNone")))))
+(DTypeSig false "rRoutes" (TyFun (TyCon "Reader") (TyCon "RoutesRead")))
+(DFunDef false "rRoutes" ((PCon "Reader" PWild PWild PWild PWild PWild PWild PWild (PVar "routes"))) (EVar "routes"))
 (DTypeSig false "rPat" (TyFun (TyCon "Reader") (TyCon "Pat")))
 (DFunDef false "rPat" ((PVar "r")) (EMatch (EApp (EVar "rInt") (EVar "r")) (arm (PLit (LInt 0)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "loc") (EApp (EVar "rLoc") (EVar "r"))) (DoLet false false (PVar "bid") (EApp (EVar "rBinderId") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "loc")) (EVar "bid"))))) (arm (PLit (LInt 1)) () (EVar "PWild")) (arm (PLit (LInt 2)) () (EApp (EVar "PLit") (EApp (EVar "rLit") (EVar "r")))) (arm (PLit (LInt 3)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoLet false false (PVar "ps") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "PCon") (EVar "name")) (EVar "origin")) (EVar "ps"))))) (arm (PLit (LInt 4)) () (EBlock (DoLet false false (PVar "h") (EApp (EVar "rPat") (EVar "r"))) (DoLet false false (PVar "t") (EApp (EVar "rPat") (EVar "r"))) (DoExpr (EApp (EApp (EVar "PCons") (EVar "h")) (EVar "t"))))) (arm (PLit (LInt 5)) () (EApp (EVar "PTuple") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r")))) (arm (PLit (LInt 6)) () (EApp (EVar "PList") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r")))) (arm (PLit (LInt 7)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "loc") (EApp (EVar "rLoc") (EVar "r"))) (DoLet false false (PVar "bid") (EApp (EVar "rBinderId") (EVar "r"))) (DoLet false false (PVar "inner") (EApp (EVar "rPat") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "name")) (EVar "loc")) (EVar "bid")) (EVar "inner"))))) (arm (PLit (LInt 8)) () (EApp (EVar "POr") (EApp (EApp (EVar "rList") (EVar "rPat")) (EVar "r")))) (arm (PLit (LInt 9)) () (EBlock (DoLet false false (PVar "lo") (EApp (EVar "rLit") (EVar "r"))) (DoLet false false (PVar "hi") (EApp (EVar "rLit") (EVar "r"))) (DoLet false false (PVar "inclusive") (EApp (EVar "rBool") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "inclusive"))))) (arm (PLit (LInt 10)) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "rStr") (EVar "r"))) (DoLet false false (PVar "origin") (EApp (EVar "rOrigin") (EVar "r"))) (DoLet false false (PVar "fields") (EApp (EApp (EVar "rList") (EVar "rRecField")) (EVar "r"))) (DoLet false false (PVar "rest") (EApp (EVar "rBool") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EVar "origin")) (EVar "fields")) (EVar "rest"))))) (arm (PLit (LInt 11)) () (EBlock (DoLet false false (PVar "inner") (EApp (EVar "rPat") (EVar "r"))) (DoLet false false (PVar "ty") (EApp (EVar "rTy") (EVar "r"))) (DoExpr (EApp (EApp (EVar "PAnn") (EVar "inner")) (EVar "ty"))))) (arm PWild () (EApp (EApp (EApp (EVar "refuse") (EVar "r")) (ELit (LString "bad Pat tag"))) (EVar "PWild")))))
 (DTypeSig false "rRecField" (TyFun (TyCon "Reader") (TyCon "RecPatField")))

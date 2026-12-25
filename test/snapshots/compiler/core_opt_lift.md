@@ -288,9 +288,9 @@ noteFree c acc (CMethod _ ev) =
   fold
     (noteName c False)
     acc
-    (flatMap givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
+    (givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
 noteFree c acc (CDict x routes) =
-  fold (noteName c False) (noteName c True acc x) (flatMap givenNames routes)
+  fold (noteName c False) (noteName c True acc x) (givenNames routes)
 noteFree _ acc _ = acc
 
 noteName : Ctx -> Bool -> OrdMap Bool -> String -> OrdMap Bool
@@ -745,8 +745,8 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "freeNames" ((PVar "clauses")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "noteFree")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty")))))) (EVar "acc")) (EVar "body")))) (EVar "omEmpty")) (EVar "clauses")))
 (DTypeSig false "noteFree" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Bool"))))))
 (DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CVar" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False")) (EVar "acc")) (EVar "x")))
-(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EVar "acc")) (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext"))))))
-(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CDict" (PVar "x") (PVar "routes"))) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EApp (EApp (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "True")) (EVar "acc")) (EVar "x"))) (EApp (EApp (EVar "flatMap") (EVar "givenNames")) (EVar "routes"))))
+(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EVar "acc")) (EApp (EVar "givenNames") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext"))))))
+(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CDict" (PVar "x") (PVar "routes"))) (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EApp (EApp (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "True")) (EVar "acc")) (EVar "x"))) (EApp (EVar "givenNames") (EVar "routes"))))
 (DFunDef false "noteFree" (PWild (PVar "acc") PWild) (EVar "acc"))
 (DTypeSig false "noteName" (TyFun (TyCon "Ctx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Bool")))))))
 (DFunDef false "noteName" ((PVar "c") (PVar "dictHead") (PVar "acc") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EBinOp "||" (EVar "dictHead") (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "acc")) (EApp (EVar "Some") (EVar "True"))))) (EVar "acc"))))
@@ -954,8 +954,8 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "freeNames" ((PVar "clauses")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "CClause" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "foldScoped") (EVar "noteFree")) (ERecordUpdate (EVar "rootCtx") ((fa "bound" (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "omEmpty")))))) (EVar "acc")) (EVar "body")))) (EVar "omEmpty")) (EVar "clauses")))
 (DTypeSig false "noteFree" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyApp (TyCon "OrdMap") (TyCon "Bool"))))))
 (DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CVar" (PVar "x") PWild)) (EApp (EApp (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False")) (EVar "acc")) (EVar "x")))
-(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EVar "acc")) (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext"))))))
-(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CDict" (PVar "x") (PVar "routes"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EApp (EApp (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "True")) (EVar "acc")) (EVar "x"))) (EApp (EApp (EDictApp "flatMap") (EVar "givenNames")) (EVar "routes"))))
+(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EVar "acc")) (EApp (EVar "givenNames") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext"))))))
+(DFunDef false "noteFree" ((PVar "c") (PVar "acc") (PCon "CDict" (PVar "x") (PVar "routes"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "False"))) (EApp (EApp (EApp (EApp (EVar "noteName") (EVar "c")) (EVar "True")) (EVar "acc")) (EVar "x"))) (EApp (EVar "givenNames") (EVar "routes"))))
 (DFunDef false "noteFree" (PWild (PVar "acc") PWild) (EVar "acc"))
 (DTypeSig false "noteName" (TyFun (TyCon "Ctx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Bool")))))))
 (DFunDef false "noteName" ((PVar "c") (PVar "dictHead") (PVar "acc") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "c") "bound")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EBinOp "||" (EVar "dictHead") (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "acc")) (EApp (EVar "Some") (EVar "True"))))) (EVar "acc"))))

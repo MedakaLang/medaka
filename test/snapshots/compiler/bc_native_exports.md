@@ -1,8 +1,9 @@
 # META
-source_lines=632
+source_lines=628
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
+import frontend.route.{routeWords}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
 import backend.package_plan.{bindingKind, PackageBindingKind(..)}
@@ -598,11 +599,6 @@ fieldRefs : RecPatField -> List String
 fieldRefs (RecPatField _ _ _ (Some p)) = patRefs p
 fieldRefs _ = []
 
-routeRefs : Route -> List String
-routeRefs (RKey word reqs sups) = word :: flatMap routeRefs (reqs ++ sups)
-routeRefs (RProj r _) = routeRefs r
-routeRefs _ = []
-
 armRefs : CArm -> List String
 armRefs (CArm p guards _) = patRefs p ++ flatMap guardRefs guards
 armRefs (CArmAlt p guards _) = patRefs p ++ flatMap guardRefs guards
@@ -627,8 +623,8 @@ nodeRefs (CRecord name _) = [name]
 nodeRefs (CVariantUpdate name _ _) = [name]
 nodeRefs (CBlock stmts) = flatMap stmtRefs stmts
 nodeRefs (CMethod _ ev) =
-  flatMap routeRefs (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
-nodeRefs (CDict name routes) = name :: flatMap routeRefs routes
+  routeWords (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+nodeRefs (CDict name routes) = name :: routeWords routes
 nodeRefs _ = []
 
 stmtRefs : CStmt -> List String
@@ -637,6 +633,7 @@ stmtRefs _ = []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true) (mem "EmitState" false) (mem "reference" false))))
+(DUse false (UseGroup ("frontend" "route") ((mem "routeWords" false))))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "layoutFunction" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "Reference" true))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "bindingKind" false) (mem "PackageBindingKind" true))))
@@ -758,10 +755,6 @@ stmtRefs _ = []
 (DTypeSig false "fieldRefs" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fieldRefs" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "fieldRefs" (PWild) (EListLit))
-(DTypeSig false "routeRefs" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "routeRefs" ((PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EBinOp "::" (EVar "word") (EApp (EApp (EVar "flatMap") (EVar "routeRefs")) (EBinOp "++" (EVar "reqs") (EVar "sups")))))
-(DFunDef false "routeRefs" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeRefs") (EVar "r")))
-(DFunDef false "routeRefs" (PWild) (EListLit))
 (DTypeSig false "armRefs" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "armRefs" ((PCon "CArm" (PVar "p") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patRefs") (EVar "p")) (EApp (EApp (EVar "flatMap") (EVar "guardRefs")) (EVar "guards"))))
 (DFunDef false "armRefs" ((PCon "CArmAlt" (PVar "p") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patRefs") (EVar "p")) (EApp (EApp (EVar "flatMap") (EVar "guardRefs")) (EVar "guards"))))
@@ -778,8 +771,8 @@ stmtRefs _ = []
 (DFunDef false "nodeRefs" ((PCon "CRecord" (PVar "name") PWild)) (EListLit (EVar "name")))
 (DFunDef false "nodeRefs" ((PCon "CVariantUpdate" (PVar "name") PWild PWild)) (EListLit (EVar "name")))
 (DFunDef false "nodeRefs" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "stmtRefs")) (EVar "stmts")))
-(DFunDef false "nodeRefs" ((PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EVar "flatMap") (EVar "routeRefs")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
-(DFunDef false "nodeRefs" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "routeRefs")) (EVar "routes"))))
+(DFunDef false "nodeRefs" ((PCon "CMethod" PWild (PVar "ev"))) (EApp (EVar "routeWords") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
+(DFunDef false "nodeRefs" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EVar "name") (EApp (EVar "routeWords") (EVar "routes"))))
 (DFunDef false "nodeRefs" (PWild) (EListLit))
 (DTypeSig false "stmtRefs" (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "stmtRefs" ((PCon "CSLet" PWild (PVar "p") PWild)) (EApp (EVar "patRefs") (EVar "p")))
@@ -787,6 +780,7 @@ stmtRefs _ = []
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitFault" true) (mem "EmitState" false) (mem "reference" false))))
+(DUse false (UseGroup ("frontend" "route") ((mem "routeWords" false))))
 (DUse false (UseGroup ("backend" "bc_frames") ((mem "layoutFunction" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "Reference" true))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "bindingKind" false) (mem "PackageBindingKind" true))))
@@ -908,10 +902,6 @@ stmtRefs _ = []
 (DTypeSig false "fieldRefs" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fieldRefs" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "fieldRefs" (PWild) (EListLit))
-(DTypeSig false "routeRefs" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "routeRefs" ((PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EBinOp "::" (EVar "word") (EApp (EApp (EDictApp "flatMap") (EVar "routeRefs")) (EBinOp "++" (EVar "reqs") (EVar "sups")))))
-(DFunDef false "routeRefs" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeRefs") (EVar "r")))
-(DFunDef false "routeRefs" (PWild) (EListLit))
 (DTypeSig false "armRefs" (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "armRefs" ((PCon "CArm" (PVar "p") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patRefs") (EVar "p")) (EApp (EApp (EDictApp "flatMap") (EVar "guardRefs")) (EVar "guards"))))
 (DFunDef false "armRefs" ((PCon "CArmAlt" (PVar "p") (PVar "guards") PWild)) (EBinOp "++" (EApp (EVar "patRefs") (EVar "p")) (EApp (EApp (EDictApp "flatMap") (EVar "guardRefs")) (EVar "guards"))))
@@ -928,8 +918,8 @@ stmtRefs _ = []
 (DFunDef false "nodeRefs" ((PCon "CRecord" (PVar "name") PWild)) (EListLit (EVar "name")))
 (DFunDef false "nodeRefs" ((PCon "CVariantUpdate" (PVar "name") PWild PWild)) (EListLit (EVar "name")))
 (DFunDef false "nodeRefs" ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "stmtRefs")) (EVar "stmts")))
-(DFunDef false "nodeRefs" ((PCon "CMethod" PWild (PVar "ev"))) (EApp (EApp (EDictApp "flatMap") (EVar "routeRefs")) (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
-(DFunDef false "nodeRefs" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "routeRefs")) (EVar "routes"))))
+(DFunDef false "nodeRefs" ((PCon "CMethod" PWild (PVar "ev"))) (EApp (EVar "routeWords") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))
+(DFunDef false "nodeRefs" ((PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EVar "name") (EApp (EVar "routeWords") (EVar "routes"))))
 (DFunDef false "nodeRefs" (PWild) (EListLit))
 (DTypeSig false "stmtRefs" (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "stmtRefs" ((PCon "CSLet" PWild (PVar "p") PWild)) (EApp (EVar "patRefs") (EVar "p")))

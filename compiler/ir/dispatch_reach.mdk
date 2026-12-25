@@ -3,6 +3,7 @@ import support.symbol_encoding.{encodePair}
 -- Callers supply strict value-initializer roots and build emission plans over
 -- the filtered program. Constructor facts remain intact for stable identities.
 
+import frontend.route.{routeWords}
 import frontend.ast.{Route(..)}
 import ir.core_ir.{
   CProgram(..),
@@ -87,12 +88,13 @@ markBodies reach = fold (foldExpr (markRefs reach))
 markRefs : Reach -> List Reached -> CExpr -> List Reached
 markRefs reach work (CVar name _) = markFunction reach work name
 markRefs reach work (CDict name routes) =
-  fold (markRoute reach) (markFunction reach work name) routes
+  fold (markInstance reach) (markFunction reach work name) (routeWords routes)
 markRefs reach work (CMethod _ evidence) =
   fold
-    (markRoute reach)
+    (markInstance reach)
     work
-    (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
+    (routeWords
+      (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext))
 markRefs _ work _ = work
 
 -- [work] with the binding [name] reads, when it is one not marked before.
@@ -103,17 +105,6 @@ markFunction reach work name =
       insertInPlace binding () reach.markedFunctions
       Function binding :: work
     _ => work
-
-markRoute : Reach -> List Reached -> Route -> List Reached
-markRoute reach = go
-  where
-    go work (RKey key reqs supers) =
-      fold go (markInstance reach work key) (reqs ++ supers)
-    go work (RProj route _) = go work route
-    go work RNone = work
-    go work (RDict _) = work
-    go work (RDictFwd _) = work
-    go work (RScalar _) = work
 
 markInstance : Reach -> List Reached -> String -> List Reached
 markInstance reach work key

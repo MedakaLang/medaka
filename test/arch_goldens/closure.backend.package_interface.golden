@@ -17,6 +17,7 @@ backend.wasm_symbol_names
 backend.wasm_symbols
 frontend.ast
 frontend.exhaust
+frontend.route
 frontend.runtime_constructors
 frontend.visibility
 ir.constructor_facts

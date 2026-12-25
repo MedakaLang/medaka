@@ -8,6 +8,7 @@ frontend.marker
 frontend.name_scope
 frontend.resolve
 frontend.resolved_check
+frontend.route
 frontend.runtime_constructors
 frontend.visibility
 support.char

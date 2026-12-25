@@ -1,7 +1,9 @@
 import frontend.ast.{
   Addr(..), BinderId(..), Loc(..), Pat(..), Route(..), noBinderId, noDeclLoc
 }
+import frontend.route.{anyRoute}
 import ir.core_ir.{
+  isGivenRooted,
   BinderSite(..),
   CBind(..),
   CClause(..),
@@ -178,7 +180,7 @@ foreignReads binds impls =
 noteRead : List Read -> CExpr -> List Read
 noteRead acc (CVar f _) = ReadName f :: acc
 noteRead acc (CMethod m ev) = match ev.meDispatch
-  RKey word _ _ => ReadRow m word :: acc
+  RKey _ word _ _ => ReadRow m word :: acc
   _ => acc
 noteRead acc _ = acc
 
@@ -360,10 +362,9 @@ readsDictionaryBesides params body =
         || (match e
           CMethod _ ev =>
             any
-              (r => any (n => not (elem n params)) (givenNames r))
-              (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
-          CDict _ routes =>
-            any (r => any (n => not (elem n params)) (givenNames r)) routes
+              (n => not (elem n params))
+              (givenNames (ev.meDispatch :: ev.mePrereqs ++ ev.meContext))
+          CDict _ routes => any (n => not (elem n params)) (givenNames routes)
           _ => False))
     False
     body
@@ -561,7 +562,7 @@ isSelfRef _ _ _ = False
 -- Evidence that selects its instance statically and supplies no dictionary.
 closedEvidence : MethodEvidence -> Bool
 closedEvidence ev = match ev.meDispatch
-  RKey _ _ _ => isEmpty ev.mePrereqs && isEmpty ev.meContext
+  RKey _ _ _ _ => isEmpty ev.mePrereqs && isEmpty ev.meContext
   _ => False
 
 -- What tells a known function from an expression that computes one.
@@ -692,7 +693,7 @@ targetAt : OrdMap Target -> OrdMap Unit -> CExpr -> Option Target
 targetAt table scope (CVar f _) =
   if omHasKey f scope then None else omLookup f table
 targetAt table _ (CMethod m ev) = match ev.meDispatch
-  RKey word _ _ if closedEvidence ev => omLookup (rowKey m word) table
+  RKey _ word _ _ if closedEvidence ev => omLookup (rowKey m word) table
   _ => None
 targetAt _ _ _ = None
 
@@ -750,9 +751,8 @@ readsGivenOrAssigns e = foldExpr (acc n => acc || givenOrAssign n) False e
 
 givenOrAssign : CExpr -> Bool
 givenOrAssign (CMethod _ ev) =
-  not (isEmpty (givenNames ev.meDispatch))
-    || any (r => not (isEmpty (givenNames r))) (ev.mePrereqs ++ ev.meContext)
-givenOrAssign (CDict _ routes) = any (r => not (isEmpty (givenNames r))) routes
+  anyRoute isGivenRooted (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+givenOrAssign (CDict _ routes) = anyRoute isGivenRooted routes
 givenOrAssign (CBlock stmts) = any isAssign stmts
 givenOrAssign _ = False
 
