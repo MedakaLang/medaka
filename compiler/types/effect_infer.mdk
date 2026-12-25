@@ -6,12 +6,13 @@ import types.effect_domain.{
 }
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authAppend, authWidenValue,
-  authDomainTop, authRetag
+  authDomainTop, authInOrder, authIsTop, authRetag
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
   Expr(..), Lit(..), Pat(..), Arm(..), Guard(..), LetBind(..), FunClause(..),
-  DoStmt(..), TyConOrigin(..), patBoundNames, sameTyConHead, preludeQualified
+  DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
+  preludeQualified
 }
 import support.util.{listLen, reverseL, mapOption}
 import list.{take}
@@ -129,8 +130,10 @@ alphaSyntax : Param ->
   Option Authority
 alphaSyntax top env lets (ELoc _ e) = alphaSyntax top env lets e
 alphaSyntax top env lets (EDoOrigin _ e) = alphaSyntax top env lets e
-alphaSyntax top env lets (EAnnot e _) = alphaSyntax top env lets e
-alphaSyntax top env lets (EHeadAnnot e _) = alphaSyntax top env lets e
+alphaSyntax top env lets (EAnnot e ty) =
+  underAnnotation top ty (alphaSyntax top env lets e)
+alphaSyntax top env lets (EHeadAnnot e ty) =
+  underAnnotation top ty (alphaSyntax top env lets e)
 alphaSyntax top _ _ (ELit (LString s)) = Some (literalAuthority top s)
 alphaSyntax top env lets (e@(EBinOp op a b _))
   | op == "++" = match exactString env lets e
@@ -338,6 +341,17 @@ exactString env lets x0 = go x0
       | displayHead env lets f = go x
     go (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EApp _ _ | EBinOp _ _ _ _) =
       None
+
+-- An annotated expression has its declared type, and its own reading is
+-- within the qualifier that type states, in the qualifier's order.  Read at a
+-- label of another order the expression can be the whole domain where the
+-- written bound is not (a value of a text-indexed type at a path label: its
+-- variable stands for the whole domain there, `authInOrder`), so a reading
+-- that is the whole domain is left to the checked type.
+underAnnotation : Param -> Ty -> Option Authority -> Option Authority
+underAnnotation top (TyQual _ _ _) (Some q)
+  | authIsTop (authInOrder top q) = None
+underAnnotation _ _ q = q
 
 -- An operand that is exactly the empty string: appending it on either side
 -- leaves the other operand's value, and so its authority, unchanged. String

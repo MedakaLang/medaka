@@ -1,0 +1,5 @@
+-- An unlabelled literal is text, so it is no term of a join of paths.
+f : String @(FileRead "a/*" | "b/*")
+f = "a/x"
+
+main = println f

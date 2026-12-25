@@ -1,0 +1,5 @@
+-- Under its label a pattern with no `/` names programs, and a path is none.
+named : Unit -> String @Exec "usr*"
+named _ = "usr/x"
+
+main = println (named ())

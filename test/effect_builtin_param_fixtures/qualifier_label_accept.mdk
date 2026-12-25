@@ -1,0 +1,57 @@
+-- A qualifier names no label, so its literal is text.  A label before the
+-- literal reads it in that label's domain: a path under `FileRead` or
+-- `FileWrite`, a program name under `Exec`.
+effect Store Prefix
+
+data H (p : Authority FileRead) = H (String @p)
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H ".//a/x"
+
+held : List (String @FileRead "a/*")
+held = [un h]
+
+maybe : Option (String @FileRead "a/*")
+maybe = Some (un h)
+
+cell : Unit -> Ref (String @FileRead "a/*")
+cell () = Ref (un h)
+
+first : Unit -> <FileRead "a/*"> String
+first () = match held
+  x :: _ => debug (readFile x)
+  [] => ""
+
+either : Bool -> String @(FileRead "a/*" | FileRead "b/*")
+either True = "a/x"
+either False = "b/y"
+
+inferred b = if b then un h else un (H "b/y" : H "b/*")
+
+written : String @FileWrite "a/*"
+written = un h
+
+tool : String @Exec "git"
+tool = "git"
+
+version : Unit -> <Exec "git"> String
+version () = debug (runCommand tool ["--version"])
+
+data Job = Job { input : String @FileRead "a/*", program : String @Exec "git" }
+
+job : Job
+job = Job { input = "a/x", program = "git" }
+
+stored : String @Store "a/*"
+stored = "a/x"
+
+text : String @"a/*"
+text = stored
+
+main : <FileRead "a/*", Exec "git", Stdout> Unit
+main =
+  println (first ())
+  println (version ())

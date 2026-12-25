@@ -1,0 +1,9 @@
+#!/bin/sh
+# usage: ab.sh <medaka binary> <label>
+# One `check` of the snapshot tree with collections off: mutator instructions.
+BIN=$1; LABEL=$2
+T=/var/tmp/medaka-scratch/claude-0/s/494135885529/gc-base
+OUT=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/m.ab.$LABEL
+GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=12884901888 systemd-run --quiet --scope -p MemoryMax=18G -p MemorySwapMax=0 timeout 600 \
+  perf stat -x, -e instructions:u -o $OUT.stat /usr/bin/time -f "%M KB %e s" -o $OUT.time "$BIN" check "$T/compiler/driver/medaka_cli.mdk" > $OUT.out 2> $OUT.err
+echo "$LABEL exit=$? $(awk -F, '$3 ~ /instructions/{printf "%.3f G", $1/1e9}' $OUT.stat) $(cat $OUT.time) $(tail -1 $OUT.out | cut -c1-80)"

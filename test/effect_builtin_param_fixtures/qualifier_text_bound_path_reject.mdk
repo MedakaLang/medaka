@@ -1,0 +1,21 @@
+-- A path authority does not lie within a text bound of the same spelling:
+-- `"a/*"` admits `.//a/x` as a path, and that text does not begin with `a/`.
+-- Under a type constructor as at the top of a type.
+effect Store Prefix
+
+st : (p : String) -> <Store p> String
+st p = p
+
+data H (p : Authority FileRead) = H (String @p)
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H ".//a/x"
+
+xs : List (String @"a/*")
+xs = [un h]
+
+main : <Store "a/*", Stdout> Unit
+main = each (x => println (st x)) xs

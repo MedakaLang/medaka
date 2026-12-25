@@ -21,7 +21,7 @@ HERE="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 VERSION=8.2.8
 TARBALL="$HERE/gc-$VERSION.tar.gz"
 TARBALL_SHA256=7649020621cb26325e1fb5c8742590d92fb48ce5c259b502faf7d9fb5dabb160
-PATCHES="skip-empty-block-lists.patch collection-headroom.patch reuse-busy-empty-blocks.patch initial-mark-stack.patch"
+PATCHES="skip-empty-block-lists.patch collection-headroom.patch reuse-busy-empty-blocks.patch initial-mark-stack.patch many-under-manual-vdb.patch"
 PREFIX="$HERE/prefix"
 CC="${CC:-cc}"
 export CC

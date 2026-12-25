@@ -1,5 +1,5 @@
 # META
-source_lines=2083
+source_lines=2144
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -84,6 +84,7 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, take}
+import string.{trimLeft}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
@@ -109,7 +110,9 @@ import types.effect_rows.{
   effLabelOrigin, Effvar(..), renderAtoms
 }
 import types.effect_authority.{authConsts, authIsTop, Authority(..)}
-import types.effect_domain.{PathRefusal(..), pathRefusal}
+import types.effect_domain.{
+  Param, PathRefusal(..), drender, isSubTop, pathRefusal, orderKey, orderLabel
+}
 
 -- The directed judgment `required <= allowed` failed against an allowed row the
 -- body cannot solve: a signature's own row variable, or a row the caller
@@ -451,6 +454,17 @@ authorityIndexMsg a b =
   let (x, y) = if sa <= sb then (sa, sb) else (sb, sa)
   "authority index mismatch: \{x} vs \{y}; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`"
 
+-- Two indices that an equation would make one authority, of different orders.
+-- [orders]: the order key of each (`orderKey`), in the terms' own order.
+export
+authorityOrderMsg : Authority -> Authority -> (String, String) -> String
+authorityOrderMsg a b (oa, ob) =
+  let ctx = Ref noTypeNames
+  let cnt = Ref 0
+  let sa = authorityTermTextIn ctx cnt a
+  let sb = authorityTermTextIn ctx cnt b
+  "authority index mismatch: \{sa} compares \{orderWord oa} and \{sb} compares \{orderWord ob}; one pattern admits different strings in each, so the two are different authorities however they are spelt"
+
 -- An index row's atom its other side cannot absorb must lie within that
 -- side's authority for the label: coverage, not equality.
 export
@@ -718,6 +732,46 @@ authorityPathRefusal lower upper = do
     None
   else
     findMap (lo => findMap (pathRefusal lo) his) los
+
+-- The element of [lower] that the bound [upper] cannot admit because the two
+-- compare in different orders (`dsubN`); None when the two compare one way,
+-- or [upper] is a whole domain.  A whole domain in [lower] is no such
+-- element: it is outside any narrower bound in every order.
+export
+orderRefusal : Authority -> Authority -> Option Param
+orderRefusal lower upper = match (authConsts lower, authConsts upper)
+  (Some los, Some (his@(_ :: _))) =>
+    let foreign =
+      p =>
+        orderKey p /= ""
+          && not (isSubTop p)
+          && not (anyList (h => orderKey h == orderKey p) his)
+    findMap (p => if foreign p then Some p else None) los
+  _ => None
+
+-- [hi]: the bound as it renders; [upper] one of its elements.
+export
+orderRefusalMsg : String -> String -> Param -> Param -> String
+orderRefusalMsg name hi upper p =
+  let lo = trimLeft (drender p)
+  let remedy =
+    if orderKey upper == "" then match orderLabel p
+      Some l =>
+        "so name the label in the bound, as in `@\{l} \{trimLeft (drender upper)}`"
+      None => "so a value of one is not within the other"
+    else
+      "so a value of one is not within the other"
+  "`\{name}` reaches \{lo}, which compares \{orderWord (orderKey p)}, where its declared bound \{hi} compares \{orderWord (orderKey upper)}; one pattern admits different strings in each, \{remedy}"
+
+-- A qualifier's labelled literal whose label reads its pattern another way
+-- than the qualifier's other terms do.
+export
+qualifierLabelOrderMsg : String -> Param -> Param -> String
+qualifierLabelOrderMsg l own top
+  | orderKey own == orderKey top =
+    "`\{l}` and the qualifier's other terms are of different domains; a qualifier's terms are of one label's domain"
+  | otherwise =
+    "`\{l}` compares \{orderWord (orderKey own)} and the qualifier's other terms compare \{orderWord (orderKey top)}; a qualifier's terms are of one label's domain"
 
 export
 pathRefusalText : PathRefusal -> String
@@ -1581,10 +1635,17 @@ implSubject iface mname = "impl of `\{mname}` for `\{iface}`"
 defaultSubject : String -> String -> String
 defaultSubject iface mname = "default body of `\{mname}` in `\{iface}`"
 
+-- [writable] is false where the narrower head has no spelling: a row is not written in
+-- a type an impl head applies to fewer arguments than it takes.
 export
-narrowsImplHeadMsg : String -> List String -> String -> String
-narrowsImplHeadMsg subject narrowed head =
-  "\{subject} fixes the instance-head type \{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every type in their place; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
+narrowsImplHeadMsg : String -> List String -> String -> Bool -> String
+narrowsImplHeadMsg subject narrowed head writable =
+  let fault =
+    "\{subject} fixes the instance-head type \{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every type in their place"
+  if writable then
+    "\{fault}; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
+  else
+    "\{fault}, and `\{head}` is not a head an impl can write; make the body parametric in \{quotedNames narrowed}"
 
 export
 indexEagerMsg : String -> String -> String
@@ -2095,12 +2156,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "Authority" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "pathRefusal" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false) (mem "PathRefusal" true) (mem "drender" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "orderLabel" false))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") (PVar "escaping") (PList (PVar "required") (PVar "allowed"))) (EIf (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "renderAtoms") (EVar "escaping"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EVar "labels"))) (ELit (LString "> on a caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "declareRemedy") (EVar "labels")) (EVar "allowed")))) (ELit (LString ", or perform it through an argument"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` runs the caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " where only "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString " is allowed; declare it on the arrow that runs it, `-> "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " ...`")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") PWild (PVar "rows")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot prove effect row inclusion in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString ""))))
@@ -2220,6 +2282,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "tcDiagGoalKey" ((PTuple (PVar "mid") (PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locGoalKey") (EVar "loc")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig true "authorityIndexMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "authorityIndexMsg" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "b"))) (DoLet false false (PTuple (PVar "x") (PVar "y")) (EIf (EBinOp "<=" (EVar "sa") (EVar "sb")) (ETuple (EVar "sa") (EVar "sb")) (ETuple (EVar "sb") (EVar "sa")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString "; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`"))))))
+(DTypeSig true "authorityOrderMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "authorityOrderMsg" ((PVar "a") (PVar "b") (PTuple (PVar "oa") (PVar "ob"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "oa")))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "ob")))) (ELit (LString "; one pattern admits different strings in each, so the two are different authorities however they are spelt"))))))
 (DTypeSig true "authorityCoverMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "authorityCoverMsg" ((PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "lo") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "lower"))) (DoLet false false (PVar "hi") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "upper"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString " is not covered by "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString "; stay within "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString ", or widen the row's authority for the label"))))))
 (DTypeSig true "authorityTermTextIn" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
@@ -2276,6 +2340,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "pathRefusalClause" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "refusalIn") (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "find") (ELam ((PVar "y")) (EBinOp "==" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "atomKey") (EVar "y"))))) (EVar "ys"))) (ELam ((PVar "y")) (EApp (EApp (EVar "authorityPathRefusal") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y"))))))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EVar "refusalIn")) (EVar "xs")) (arm (PCon "Some" (PVar "why")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig true "authorityPathRefusal" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "PathRefusal")))))
 (DFunDef false "authorityPathRefusal" ((PVar "lower") (PVar "upper")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "authConsts") (EVar "lower"))) (ELam ((PVar "los")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "authConsts") (EVar "upper"))) (ELam ((PVar "his")) (EIf (EApp (EVar "isEmptyL") (EVar "his")) (EVar "None") (EApp (EApp (EVar "findMap") (ELam ((PVar "lo")) (EApp (EApp (EVar "findMap") (EApp (EVar "pathRefusal") (EVar "lo"))) (EVar "his")))) (EVar "los"))))))))
+(DTypeSig true "orderRefusal" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Param")))))
+(DFunDef false "orderRefusal" ((PVar "lower") (PVar "upper")) (EMatch (ETuple (EApp (EVar "authConsts") (EVar "lower")) (EApp (EVar "authConsts") (EVar "upper"))) (arm (PTuple (PCon "Some" (PVar "los")) (PCon "Some" (PAs "his" (PCons PWild PWild)))) () (EBlock (DoLet false false (PVar "foreign") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EApp (EVar "orderKey") (EVar "p")) (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isSubTop") (EVar "p")))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EBinOp "==" (EApp (EVar "orderKey") (EVar "h")) (EApp (EVar "orderKey") (EVar "p"))))) (EVar "his")))))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "p")) (EIf (EApp (EVar "foreign") (EVar "p")) (EApp (EVar "Some") (EVar "p")) (EVar "None")))) (EVar "los"))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "orderRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String"))))))
+(DFunDef false "orderRefusalMsg" ((PVar "name") (PVar "hi") (PVar "upper") (PVar "p")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoLet false false (PVar "remedy") (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "upper")) (ELit (LString ""))) (EMatch (EApp (EVar "orderLabel") (EVar "p")) (arm (PCon "Some" (PVar "l")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "so name the label in the bound, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "upper"))))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "so a value of one is not within the other")))) (ELit (LString "so a value of one is not within the other")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` reaches "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; one pattern admits different strings in each, "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig true "qualifierLabelOrderMsg" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))
+(DFunDef false "qualifierLabelOrderMsg" ((PVar "l") (PVar "own") (PVar "top")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "own")) (EApp (EVar "orderKey") (EVar "top"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` and the qualifier's other terms are of different domains; a qualifier's terms are of one label's domain"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "own"))))) (ELit (LString " and the qualifier's other terms compare "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "top"))))) (ELit (LString "; a qualifier's terms are of one label's domain"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "pathRefusalText" ((PCon "ClimbsOut")) (ELit (LString "a `..` after a named directory is not resolved, because the directory can be a symlink")))
 (DFunDef false "pathRefusalText" ((PCon "FinalDots" (PVar "dots"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the path's last component `")) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "` names a directory, not a file whose name begins with `"))) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "`"))))
@@ -2552,8 +2622,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "implSubject" ((PVar "iface") (PVar "mname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl of `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`"))))
 (DTypeSig false "defaultSubject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "defaultSubject" ((PVar "iface") (PVar "mname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default body of `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`"))))
-(DTypeSig true "narrowsImplHeadMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "narrowsImplHeadMsg" ((PVar "subject") (PVar "narrowed") (PVar "head")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " fixes the instance-head type "))) (EApp (EVar "$core.display") (EApp (EVar "tyVarNoun") (EVar "narrowed")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ", but the impl is declared for every type in their place; narrow the head to `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`, or make the body parametric in "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ""))))
+(DTypeSig true "narrowsImplHeadMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String"))))))
+(DFunDef false "narrowsImplHeadMsg" ((PVar "subject") (PVar "narrowed") (PVar "head") (PVar "writable")) (EBlock (DoLet false false (PVar "fault") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " fixes the instance-head type "))) (EApp (EVar "$core.display") (EApp (EVar "tyVarNoun") (EVar "narrowed")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ", but the impl is declared for every type in their place")))) (DoExpr (EIf (EVar "writable") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "; narrow the head to `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`, or make the body parametric in "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is not a head an impl can write; make the body parametric in "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString "")))))))
 (DTypeSig true "indexEagerMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "indexEagerMsg" ((PVar "subject") (PVar "evar")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " performs the effect variable <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> at call time, but the signature charges <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> only in a result index, `f "))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString " ...`; defer it under the container's own <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> thunk, or charge the method's arrow, `-> <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> ...`"))))
 (DTypeSig false "tyVarNoun" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -2734,12 +2804,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "Authority" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "PathRefusal" true) (mem "pathRefusal" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false) (mem "PathRefusal" true) (mem "drender" false) (mem "isSubTop" false) (mem "pathRefusal" false) (mem "orderKey" false) (mem "orderLabel" false))))
 (DTypeSig true "effectInclusionMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") (PVar "escaping") (PList (PVar "required") (PVar "allowed"))) (EIf (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EBlock (DoLet false false (PVar "labels") (EApp (EVar "renderAtoms") (EVar "escaping"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EVar "labels"))) (ELit (LString "> on a caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "declareRemedy") (EVar "labels")) (EVar "allowed")))) (ELit (LString ", or perform it through an argument"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` runs the caller-chosen row "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " where only "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "allowed")))) (ELit (LString " is allowed; declare it on the arrow that runs it, `-> "))) (EApp (EVar "$core.display") (EApp (EVar "rowText") (EVar "required")))) (ELit (LString " ...`")))))
 (DFunDef false "effectInclusionMsg" ((PVar "name") PWild (PVar "rows")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot prove effect row inclusion in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rows")))) (ELit (LString ""))))
@@ -2859,6 +2930,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "tcDiagGoalKey" ((PTuple (PVar "mid") (PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locGoalKey") (EVar "loc")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig true "authorityIndexMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "authorityIndexMsg" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "b"))) (DoLet false false (PTuple (PVar "x") (PVar "y")) (EIf (EBinOp "<=" (EVar "sa") (EVar "sb")) (ETuple (EVar "sa") (EVar "sb")) (ETuple (EVar "sb") (EVar "sa")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString "; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`"))))))
+(DTypeSig true "authorityOrderMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "authorityOrderMsg" ((PVar "a") (PVar "b") (PTuple (PVar "oa") (PVar "ob"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "oa")))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "ob")))) (ELit (LString "; one pattern admits different strings in each, so the two are different authorities however they are spelt"))))))
 (DTypeSig true "authorityCoverMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "authorityCoverMsg" ((PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "lo") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "lower"))) (DoLet false false (PVar "hi") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "upper"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString " is not covered by "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString "; stay within "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString ", or widen the row's authority for the label"))))))
 (DTypeSig true "authorityTermTextIn" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
@@ -2915,6 +2988,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "pathRefusalClause" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "refusalIn") (ELam ((PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EDictApp "find") (ELam ((PVar "y")) (EBinOp "==" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "atomKey") (EVar "y"))))) (EVar "ys"))) (ELam ((PVar "y")) (EApp (EApp (EVar "authorityPathRefusal") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y"))))))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EVar "refusalIn")) (EVar "xs")) (arm (PCon "Some" (PVar "why")) () (EBinOp "++" (EBinOp "++" (ELit (LString "; ")) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig true "authorityPathRefusal" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "PathRefusal")))))
 (DFunDef false "authorityPathRefusal" ((PVar "lower") (PVar "upper")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "authConsts") (EVar "lower"))) (ELam ((PVar "los")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "authConsts") (EVar "upper"))) (ELam ((PVar "his")) (EIf (EApp (EVar "isEmptyL") (EVar "his")) (EVar "None") (EApp (EApp (EVar "findMap") (ELam ((PVar "lo")) (EApp (EApp (EVar "findMap") (EApp (EVar "pathRefusal") (EVar "lo"))) (EVar "his")))) (EVar "los"))))))))
+(DTypeSig true "orderRefusal" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Param")))))
+(DFunDef false "orderRefusal" ((PVar "lower") (PVar "upper")) (EMatch (ETuple (EApp (EVar "authConsts") (EVar "lower")) (EApp (EVar "authConsts") (EVar "upper"))) (arm (PTuple (PCon "Some" (PVar "los")) (PCon "Some" (PAs "his" (PCons PWild PWild)))) () (EBlock (DoLet false false (PVar "foreign") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EApp (EVar "orderKey") (EVar "p")) (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isSubTop") (EVar "p")))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EBinOp "==" (EApp (EVar "orderKey") (EVar "h")) (EApp (EVar "orderKey") (EVar "p"))))) (EVar "his")))))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "p")) (EIf (EApp (EVar "foreign") (EVar "p")) (EApp (EVar "Some") (EVar "p")) (EVar "None")))) (EVar "los"))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "orderRefusalMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String"))))))
+(DFunDef false "orderRefusalMsg" ((PVar "name") (PVar "hi") (PVar "upper") (PVar "p")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))) (DoLet false false (PVar "remedy") (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "upper")) (ELit (LString ""))) (EMatch (EApp (EVar "orderLabel") (EVar "p")) (arm (PCon "Some" (PVar "l")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "so name the label in the bound, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "upper"))))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "so a value of one is not within the other")))) (ELit (LString "so a value of one is not within the other")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` reaches "))) (EApp (EVar "$core.display") (EVar "lo"))) (ELit (LString ", which compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "p"))))) (ELit (LString ", where its declared bound "))) (EApp (EVar "$core.display") (EVar "hi"))) (ELit (LString " compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "upper"))))) (ELit (LString "; one pattern admits different strings in each, "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig true "qualifierLabelOrderMsg" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))
+(DFunDef false "qualifierLabelOrderMsg" ((PVar "l") (PVar "own") (PVar "top")) (EIf (EBinOp "==" (EApp (EVar "orderKey") (EVar "own")) (EApp (EVar "orderKey") (EVar "top"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` and the qualifier's other terms are of different domains; a qualifier's terms are of one label's domain"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "own"))))) (ELit (LString " and the qualifier's other terms compare "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EApp (EVar "orderKey") (EVar "top"))))) (ELit (LString "; a qualifier's terms are of one label's domain"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "pathRefusalText" ((PCon "ClimbsOut")) (ELit (LString "a `..` after a named directory is not resolved, because the directory can be a symlink")))
 (DFunDef false "pathRefusalText" ((PCon "FinalDots" (PVar "dots"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the path's last component `")) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "` names a directory, not a file whose name begins with `"))) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "`"))))
@@ -3191,8 +3270,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "implSubject" ((PVar "iface") (PVar "mname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl of `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`"))))
 (DTypeSig false "defaultSubject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "defaultSubject" ((PVar "iface") (PVar "mname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "default body of `")) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`"))))
-(DTypeSig true "narrowsImplHeadMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "narrowsImplHeadMsg" ((PVar "subject") (PVar "narrowed") (PVar "head")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " fixes the instance-head type "))) (EApp (EVar "$core.display") (EApp (EVar "tyVarNoun") (EVar "narrowed")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ", but the impl is declared for every type in their place; narrow the head to `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`, or make the body parametric in "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ""))))
+(DTypeSig true "narrowsImplHeadMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String"))))))
+(DFunDef false "narrowsImplHeadMsg" ((PVar "subject") (PVar "narrowed") (PVar "head") (PVar "writable")) (EBlock (DoLet false false (PVar "fault") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " fixes the instance-head type "))) (EApp (EVar "$core.display") (EApp (EVar "tyVarNoun") (EVar "narrowed")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ", but the impl is declared for every type in their place")))) (DoExpr (EIf (EVar "writable") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "; narrow the head to `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`, or make the body parametric in "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is not a head an impl can write; make the body parametric in "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "narrowed")))) (ELit (LString "")))))))
 (DTypeSig true "indexEagerMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "indexEagerMsg" ((PVar "subject") (PVar "evar")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " performs the effect variable <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> at call time, but the signature charges <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> only in a result index, `f "))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString " ...`; defer it under the container's own <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> thunk, or charge the method's arrow, `-> <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> ...`"))))
 (DTypeSig false "tyVarNoun" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))

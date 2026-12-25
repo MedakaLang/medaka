@@ -4717,3 +4717,24 @@ corpus = ["test/stack_fixtures", "test/llvm_fixtures_typed", "test/bench_fixture
 toolchain = ["clang"]
 prepare = []
 link = "production"
+
+[[gate]]
+name = "gc_generational"
+area = "backend"
+shard = "other-job"
+project = "compiler"
+tiers = ["nightly"]
+# The collector's generational mode is off unless the environment asks for it,
+# so no other gate runs a partial collection. Reachability: the
+# `compiler-breadth` job in .github/workflows/nightly.yml, a
+# `medaka test --native` step.
+cost = "cheap"
+kind = "native"
+migration = "done"
+run = "test/gc_generational_test.mdk"
+oracles = []
+sources = ["runtime/medaka_rt.c", "runtime/medaka_process.c", "runtime/medaka_stdio.c", "runtime/bdwgc/*", "compiler/backend/llvm_emit.mdk"]
+corpus = ["test/gc_generational_fixtures"]
+toolchain = ["clang"]
+prepare = []
+link = "production"

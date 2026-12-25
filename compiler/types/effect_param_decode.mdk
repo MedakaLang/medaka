@@ -134,6 +134,10 @@ effectParamProblems _ (PProduct schema) (EPProduct axes) =
 effectParamProblems l PUnit (EPProduct _) = [atomicLabelParamText l]
 effectParamProblems l _ (EPProduct _) =
   ["label `\{l}` is not a product domain and takes no axes"]
+-- A qualifier's labelled literal is read as its label's own parameter
+-- (`unlabelledTerm`), so none reaches an atom.
+effectParamProblems l _ (EPIn other _ _) =
+  ["label `\{l}` takes no literal under another label, `\{other}`"]
 
 -- A written parameter as an element of [label]'s declared domain, or the
 -- first problem that keeps it from being one (`effectParamMsg`'s wording).

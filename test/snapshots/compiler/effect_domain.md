@@ -1,5 +1,5 @@
 # META
-source_lines=1078
+source_lines=1093
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -411,6 +411,15 @@ orderKey (PPath _) = "path"
 orderKey (PProgram _) = "program"
 orderKey _ = ""
 
+-- The built-in label a literal of [p]'s order is written under where nothing
+-- else names its label, a qualifier's `@FileRead "a/*"`; None for text, which
+-- an unlabelled literal already is.
+export
+orderLabel : Param -> Option String
+orderLabel (PPath _) = Some "FileRead"
+orderLabel (PProgram _) = Some "Exec"
+orderLabel _ = None
+
 -- A group: its other axes (as a key that cannot collide, and as axes), its
 -- members on the regroup axis, `None` for the whole axis, and the axes of
 -- its first tuple, in schema order, that it is rebuilt in.
@@ -649,15 +658,16 @@ dsubN (PPrefix None) (PPrefix (Some _)) = False
 dsubN _ (PPath None) = True
 dsubN (PPath (Some a)) (PPath (Some b)) = pathSub (pathKey a) (pathKey b)
 dsubN (PPrefix (Some a)) (PPath (Some b)) = pathSub (pathKey a) (pathKey b)
-dsubN (PPath (Some a)) (PPrefix (Some b)) =
-  dsubN (PPrefix (Some a)) (PPrefix (Some b))
+-- A path element admits every spelling of its paths (`.//a/x` under `a/*`)
+-- and a text element only the strings it begins, so no path or program
+-- element lies within a text one.
+dsubN (PPath (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PProgram None) = True
 dsubN (PProgram (Some a)) (PProgram (Some b)) =
   pathSub (programKey a) (programKey b)
 dsubN (PPrefix (Some a)) (PProgram (Some b)) =
   pathSub (programKey a) (programKey b)
-dsubN (PProgram (Some a)) (PPrefix (Some b)) =
-  dsubN (PPrefix (Some a)) (PPrefix (Some b))
+dsubN (PProgram (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PSet None) = True
 dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
 dsubN (PSet None) (PSet (Some _)) = False
@@ -1074,11 +1084,16 @@ pathClimbs _ = False
 
 -- A Prefix term read at a label of [top]'s domain takes that label's order: a
 -- constant written without a label (a qualifier's literal) becomes a path
--- element at a path label and a program element at a program one.
+-- element at a path label and a program element at a program one.  A text
+-- pattern with no `/` holds names and paths alike (`"usr*"` holds `"usr-x"`
+-- and `"usr/x"`), and no program element does, a name pattern admitting no
+-- path: at a program label it is the whole domain.
 export
 retagParam : Param -> Param -> Param
 retagParam (PPath _) (PPrefix (Some s)) = canonParam (PPath (Some s))
-retagParam (PProgram _) (PPrefix (Some s)) = canonParam (PProgram (Some s))
+retagParam (PProgram _) (PPrefix (Some s))
+  | s /= "*" && isProgramName s && isPrefixPattern s = PProgram None
+  | otherwise = canonParam (PProgram (Some s))
 retagParam _ p = p
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -1196,6 +1211,10 @@ retagParam _ p = p
 (DFunDef false "orderKey" ((PCon "PPath" PWild)) (ELit (LString "path")))
 (DFunDef false "orderKey" ((PCon "PProgram" PWild)) (ELit (LString "program")))
 (DFunDef false "orderKey" (PWild) (ELit (LString "")))
+(DTypeSig true "orderLabel" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "orderLabel" ((PCon "PPath" PWild)) (EApp (EVar "Some") (ELit (LString "FileRead"))))
+(DFunDef false "orderLabel" ((PCon "PProgram" PWild)) (EApp (EVar "Some") (ELit (LString "Exec"))))
+(DFunDef false "orderLabel" (PWild) (EVar "None"))
 (DData Private "PGroup" () ((variant "PGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig false "addGroup" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "PGroup")) (TyApp (TyCon "List") (TyCon "PGroup"))))))
 (DFunDef false "addGroup" ((PVar "axis") (PVar "p") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PVar "gs")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "otherAxes") (EVar "axis")) (EVar "p"))) (DoLet false false (PVar "key") (EApp (EVar "axesKey") (EVar "others"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "axisMembers") (EVar "axis")) (EVar "p"))) (DoExpr (EMatch (EVar "gs") (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "key")) (EVar "others")) (EVar "members")) (EApp (EVar "productAxes") (EVar "p"))))) (arm (PCons (PCon "PGroup" (PVar "k") (PVar "o") (PVar "ms") (PVar "t")) (PVar "rest")) () (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "unionMembers") (EVar "ms")) (EVar "members"))) (EVar "t")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EVar "ms")) (EVar "t")) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "gs0"))))
@@ -1306,11 +1325,11 @@ retagParam _ p = p
 (DFunDef false "dsubN" (PWild (PCon "PPath" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" (PVar "a"))) (PCon "PPath" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "pathKey") (EVar "a"))) (EApp (EVar "pathKey") (EVar "b"))))
 (DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPath" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "pathKey") (EVar "a"))) (EApp (EVar "pathKey") (EVar "b"))))
-(DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "dsubN") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a")))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "b")))))
+(DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PProgram" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
 (DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
-(DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "dsubN") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a")))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "b")))))
+(DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PSet" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "subsetStr") (EVar "a")) (EVar "b")))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "None")) (PCon "PSet" (PCon "Some" PWild))) (EVar "False"))
@@ -1443,7 +1462,7 @@ retagParam _ p = p
 (DFunDef false "pathClimbs" (PWild) (EVar "False"))
 (DTypeSig true "retagParam" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "retagParam" ((PCon "PPath" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))
-(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))
+(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "s") (ELit (LString "*"))) (EApp (EVar "isProgramName") (EVar "s"))) (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "PProgram") (EVar "None")) (EIf (EVar "otherwise") (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "retagParam" (PWild (PVar "p")) (EVar "p"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -1561,6 +1580,10 @@ retagParam _ p = p
 (DFunDef false "orderKey" ((PCon "PPath" PWild)) (ELit (LString "path")))
 (DFunDef false "orderKey" ((PCon "PProgram" PWild)) (ELit (LString "program")))
 (DFunDef false "orderKey" (PWild) (ELit (LString "")))
+(DTypeSig true "orderLabel" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "orderLabel" ((PCon "PPath" PWild)) (EApp (EVar "Some") (ELit (LString "FileRead"))))
+(DFunDef false "orderLabel" ((PCon "PProgram" PWild)) (EApp (EVar "Some") (ELit (LString "Exec"))))
+(DFunDef false "orderLabel" (PWild) (EVar "None"))
 (DData Private "PGroup" () ((variant "PGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig false "addGroup" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "PGroup")) (TyApp (TyCon "List") (TyCon "PGroup"))))))
 (DFunDef false "addGroup" ((PVar "axis") (PVar "p") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PVar "gs")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "otherAxes") (EVar "axis")) (EVar "p"))) (DoLet false false (PVar "key") (EApp (EVar "axesKey") (EVar "others"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "axisMembers") (EVar "axis")) (EVar "p"))) (DoExpr (EMatch (EVar "gs") (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "key")) (EVar "others")) (EVar "members")) (EApp (EVar "productAxes") (EVar "p"))))) (arm (PCons (PCon "PGroup" (PVar "k") (PVar "o") (PVar "ms") (PVar "t")) (PVar "rest")) () (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "unionMembers") (EVar "ms")) (EVar "members"))) (EVar "t")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EVar "ms")) (EVar "t")) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "gs0"))))
@@ -1671,11 +1694,11 @@ retagParam _ p = p
 (DFunDef false "dsubN" (PWild (PCon "PPath" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" (PVar "a"))) (PCon "PPath" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "pathKey") (EVar "a"))) (EApp (EVar "pathKey") (EVar "b"))))
 (DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPath" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "pathKey") (EVar "a"))) (EApp (EVar "pathKey") (EVar "b"))))
-(DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "dsubN") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a")))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "b")))))
+(DFunDef false "dsubN" ((PCon "PPath" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PProgram" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
 (DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PProgram" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b"))))
-(DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "dsubN") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "a")))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "b")))))
+(DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PSet" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "subsetStr") (EVar "a")) (EVar "b")))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "None")) (PCon "PSet" (PCon "Some" PWild))) (EVar "False"))
@@ -1808,5 +1831,5 @@ retagParam _ p = p
 (DFunDef false "pathClimbs" (PWild) (EVar "False"))
 (DTypeSig true "retagParam" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "retagParam" ((PCon "PPath" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))
-(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))
+(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "s") (ELit (LString "*"))) (EApp (EVar "isProgramName") (EVar "s"))) (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "PProgram") (EVar "None")) (EIf (EVar "otherwise") (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "retagParam" (PWild (PVar "p")) (EVar "p"))

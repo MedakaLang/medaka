@@ -81,6 +81,7 @@ importedCalleeHelp : DynCtx -> Option String
 importsByName : String -> List Decl -> Bool
 indexAtomsCovered : ModuleCtx -> List Atom -> List Atom -> List Atom
 indexOpenClosed : ModuleCtx -> List Atom -> Ref Effvar -> List Atom -> Unit
+indexOrders : Authority -> Authority -> Option (String, String)
 indexOutsidePatterns : ModuleCtx -> Authority -> List Authority
 indexRowEqCheck : ModuleCtx -> List Atom -> List Atom -> List Atom -> List Atom -> Unit
 indexRowEquate : ModuleCtx -> List Atom -> List Atom -> Unit
@@ -193,6 +194,7 @@ settleShapedJoins : DynCtx -> List PendingJoin -> Unit
 sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)
 sharedAtomRests : ModuleCtx -> List Atom -> List Atom -> List (Option Atom)
 slotLabelsNaming : String -> List Kind -> List Ty -> List String
+slotOrderRefusal : Mono -> Authority -> Authority -> Option (Param, Param)
 slotVariance : ModuleCtx -> Mono -> SlotVariance
 solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
 solvedUpper : ModuleCtx -> Option Authority -> Bool
@@ -216,6 +218,7 @@ unifyAll : DynCtx -> Mono -> List Mono -> Unit
 unifyIn : DynCtx -> Mono -> Mono -> Unit
 unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
 unifyIndexAtomAuthorities : ModuleCtx -> List Atom -> List Atom -> Unit
+unifyIndexInOrder : ModuleCtx -> Authority -> Authority -> Unit
 unifyIndexRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowPlain : DynCtx -> EffRow -> EffRow -> Unit
@@ -229,6 +232,7 @@ unifyJoinRows : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 unifyN : DynCtx -> Mono -> Mono -> Unit
 unifyOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
 unifyParamsExpected : DynCtx -> List Mono -> List Mono -> Unit
+unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
 unifyRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
@@ -243,6 +247,7 @@ wantAuthorityFrom : ModuleCtx -> Option String -> Bool -> Authority -> Authority
 wantAuthorityOne : ModuleCtx -> Option String -> Bool -> Bool -> Authority -> Authority -> Unit
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantIndexCovered : ModuleCtx -> Authority -> Authority -> Unit
+wantSlotAuthority : ModuleCtx -> Mono -> Authority -> Authority -> Unit
 widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
 withWrittenDomain : List (String, Option EffAtomTy) -> (String, Ref Authvar) -> (String, Ref Authvar)
 withoutVar : Ref Authvar -> Authority -> List Authority

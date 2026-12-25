@@ -1,0 +1,28 @@
+-- A text variable at a path index is that index's whole domain: what the
+-- variable comes to stand for is not known where the index is solved.  The
+-- value still fits its own type; a bound survives the move only where a
+-- signature writes it.
+effect Store Prefix
+
+data Key (p : Authority Store) = Key (String @p)
+
+data Dir (p : Authority FileRead) = Dir (String @p)
+
+size : Dir p -> Int
+size _ = 1
+
+viaLet : (s : String @Net) -> Int
+viaLet s =
+  let d = Dir s
+  size d
+
+asDir : Key "a/*" -> Dir "a/*"
+asDir (Key s) = Dir s
+
+key : Key "a/*"
+key = Key "a/x"
+
+dir : Dir "a/*"
+dir = asDir key
+
+main = println (size dir + viaLet "example.com")

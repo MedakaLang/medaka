@@ -142,6 +142,8 @@ runtimeDecls = [
   fn "void" "mdk_register_tail_vectors" ["ptr", "i64"],
   fn "void" "mdk_register_static_cells" ["ptr", "i64"],
   fn "ptr" "mdk_array_alloc" ["i64"],
+  fn "void" "mdk_gc_barriers_emitted" [],
+  fn "void" "mdk_gc_wb_val" ["ptr", "i64"],
   noReturn "mdk_oob" [],
   -- #1787: the same coded E-INDEX-OOB abort, carrying the offending index (raw
   -- i64, as in @mdk_slice_oob) so the message matches what `run` prints.

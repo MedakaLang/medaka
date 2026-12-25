@@ -87,6 +87,7 @@ import frontend.ast.{
   Decl(..),
   ExternDecl(..),
   authTermNames,
+  qualTermLabels,
   effParamNames,
   implIfaceLoc,
 }
@@ -933,7 +934,8 @@ checkTypeGo at0 bound0 cur env x0 = go at0 bound0 x0
         e1
           ++ flatMap
             (checkAuthorityName b1 (orElseLoc l cur))
-            (authTermNames ps),
+            (authTermNames ps)
+          ++ flatMap (checkEffect (orElseLoc l cur) env) (qualTermLabels ps),
         b1,
       )
     go at bound (TyConstrained cs t) =
@@ -6082,10 +6084,23 @@ stampTyHead _ answer (TyRow atoms tail l) =
 stampTyHead _ answer (TyNamed n t (Some a)) = match stampEffAtoms answer [a]
   ([a2], changed) => (TyNamed n t (Some a2), changed)
   _ => (TyNamed n t (Some a), False)
+stampTyHead _ answer (TyQual t ps l) =
+  let ps2 = map (stampQualTerm answer) ps
+  (TyQual t ps2 l, anyList isLabelledTerm ps)
 stampTyHead [] _ (t@(TyConstrained _ _)) = (t, False)
 stampTyHead aliases answer (TyConstrained cs t) =
   (TyConstrained (map (unqualConstraint (aliasCtx aliases answer)) cs) t, True)
 stampTyHead _ _ t = (t, False)
+
+-- A qualifier's labelled literal acquires its label's identity as an atom does.
+stampQualTerm : ScopeAnswer -> EffParamTy -> EffParamTy
+stampQualTerm answer (EPIn l OriginUnresolved s) =
+  EPIn l (headOrigin (answer NsEffect) l OriginUnresolved) s
+stampQualTerm _ p = p
+
+isLabelledTerm : EffParamTy -> Bool
+isLabelledTerm (EPIn _ _ _) = True
+isLabelledTerm _ = False
 
 stampEffAtoms : ScopeAnswer -> List EffAtomTy -> (List EffAtomTy, Bool)
 stampEffAtoms _ [] = ([], False)

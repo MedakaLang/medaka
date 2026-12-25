@@ -1,5 +1,5 @@
 # META
-source_lines=5971
+source_lines=6031
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -2939,11 +2939,16 @@ tyQualTailFor ty TAt TLParen = defer
   s <- getPos
   advance
   advance
-  first <- authTermP
-  rest <- authJoinTail
+  first <- qualTermP
+  rest <- qualJoinTail
   expectTok TRParen
   q <- getPos
   tyQualDone (TyQual ty (first :: rest) (Some (locOfSpan ctx s q)))
+-- `T @Label "pattern"`: the literal read in the label's domain.  A label with
+-- no literal after it is a binder's domain (`binderDomainP`), not a qualifier.
+tyQualTailFor ty TAt (TUpper _) = defer
+  t3 <- peek3P
+  tyQualLabelled ty t3
 tyQualTailFor _ TAsAt (TIdent n) = defer
   pos <- getPos
   fatalAtP
@@ -2960,6 +2965,61 @@ tyQualTailFor _ TAsAt TLParen = defer
     "an authority qualifier needs a space before `@`; write `String @(...)`"
     pos
 tyQualTailFor ty _ _ = deferPure ty
+
+tyQualLabelled : Ty -> Token -> Parser Ty
+tyQualLabelled ty (TString _) = defer
+  ctx <- contextP
+  s <- getPos
+  advance
+  p <- labelledTermP
+  q <- getPos
+  tyQualDone (TyQual ty [p] (Some (locOfSpan ctx s q)))
+tyQualLabelled ty _ = deferPure ty
+
+-- `Label "pattern"`, one term of a qualifier.
+labelledTermP : Parser EffParamTy
+labelledTermP = defer
+  l <- upperNameP
+  t <- peekP
+  labelledLiteralFor l t
+
+labelledLiteralFor : String -> Token -> Parser EffParamTy
+labelledLiteralFor l (TString s) = defer
+  pos <- getPos
+  advance
+  if s == "_" then
+    fatalAtP effHoleRetiredMsg pos
+  else
+    deferPure (EPIn l OriginUnresolved s)
+labelledLiteralFor l _ =
+  failP
+    "a label in a qualifier is followed by the pattern it reads, as in `@\{l} \"config/*\"`"
+
+-- One term of a qualifier's join: an authority term, or a literal under the
+-- label whose domain it is read in.
+qualTermP : Parser EffParamTy
+qualTermP = defer
+  t <- peekP
+  t2 <- peek2P
+  qualTermFor t t2
+
+qualTermFor : Token -> Token -> Parser EffParamTy
+qualTermFor (t@(TUpper _)) TEqual = authTermFor t TEqual
+qualTermFor (TUpper _) _ = labelledTermP
+qualTermFor t t2 = authTermFor t t2
+
+qualJoinTail : Parser (List EffParamTy)
+qualJoinTail = defer
+  t <- peekP
+  qualJoinTailFor t
+
+qualJoinTailFor : Token -> Parser (List EffParamTy)
+qualJoinTailFor TPipe = defer
+  advance
+  p <- qualTermP
+  rest <- qualJoinTail
+  deferPure (p :: rest)
+qualJoinTailFor _ = deferPure []
 
 -- A second `@` directly after a qualifier is refused at that `@`.  Left in the
 -- stream it would be read as a declaration attribute on the next declaration,
@@ -6903,11 +6963,31 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "tyQualTailFor" (TyFun (TyCon "Ty") (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))))
 (DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TIdent" (PVar "n"))) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EListLit (EApp (EVar "EPName") (EVar "n")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))
 (DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TString" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "authTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EListLit (EVar "p"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))
-(DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TLParen")) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "authTermP")) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EVar "authJoinTail")) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))))))))
+(DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TLParen")) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "qualTermP")) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EVar "qualJoinTail")) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))))))))
+(DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TUpper" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "peek3P")) (ELam ((PVar "t3")) (EApp (EApp (EVar "tyQualLabelled") (EVar "ty")) (EVar "t3")))))
 (DFunDef false "tyQualTailFor" (PWild (PCon "TAsAt") (PCon "TIdent" (PVar "n"))) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "fatalAtP") (EBinOp "++" (EBinOp "++" (ELit (LString "an authority qualifier needs a space before `@`; write `String @")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (EVar "pos")))))
 (DFunDef false "tyQualTailFor" (PWild (PCon "TAsAt") (PCon "TString" (PVar "s"))) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "fatalAtP") (EBinOp "++" (EBinOp "++" (ELit (LString "an authority qualifier needs a space before `@`; write `String @\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\"`")))) (EVar "pos")))))
 (DFunDef false "tyQualTailFor" (PWild (PCon "TAsAt") (PCon "TLParen")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "fatalAtP") (ELit (LString "an authority qualifier needs a space before `@`; write `String @(...)`"))) (EVar "pos")))))
 (DFunDef false "tyQualTailFor" ((PVar "ty") PWild PWild) (EApp (EVar "deferPure") (EVar "ty")))
+(DTypeSig false "tyQualLabelled" (TyFun (TyCon "Ty") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))
+(DFunDef false "tyQualLabelled" ((PVar "ty") (PCon "TString" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "labelledTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EListLit (EVar "p"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))
+(DFunDef false "tyQualLabelled" ((PVar "ty") PWild) (EApp (EVar "deferPure") (EVar "ty")))
+(DTypeSig false "labelledTermP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
+(DFunDef false "labelledTermP" () (EApp (EApp (EVar "$core.deferThen") (EVar "upperNameP")) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "labelledLiteralFor") (EVar "l")) (EVar "t")))))))
+(DTypeSig false "labelledLiteralFor" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
+(DFunDef false "labelledLiteralFor" ((PVar "l") (PCon "TString" (PVar "s"))) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EIf (EBinOp "==" (EVar "s") (ELit (LString "_"))) (EApp (EApp (EVar "fatalAtP") (EVar "effHoleRetiredMsg")) (EVar "pos")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "OriginUnresolved")) (EVar "s")))))))))
+(DFunDef false "labelledLiteralFor" ((PVar "l") PWild) (EApp (EVar "failP") (EBinOp "++" (EBinOp "++" (ELit (LString "a label in a qualifier is followed by the pattern it reads, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " \"config/*\"`")))))
+(DTypeSig false "qualTermP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
+(DFunDef false "qualTermP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EApp (EVar "qualTermFor") (EVar "t")) (EVar "t2")))))))
+(DTypeSig false "qualTermFor" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
+(DFunDef false "qualTermFor" ((PAs "t" (PCon "TUpper" PWild)) (PCon "TEqual")) (EApp (EApp (EVar "authTermFor") (EVar "t")) (EVar "TEqual")))
+(DFunDef false "qualTermFor" ((PCon "TUpper" PWild) PWild) (EVar "labelledTermP"))
+(DFunDef false "qualTermFor" ((PVar "t") (PVar "t2")) (EApp (EApp (EVar "authTermFor") (EVar "t")) (EVar "t2")))
+(DTypeSig false "qualJoinTail" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "qualJoinTail" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "qualJoinTailFor") (EVar "t")))))
+(DTypeSig false "qualJoinTailFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
+(DFunDef false "qualJoinTailFor" ((PCon "TPipe")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "qualTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "qualJoinTail")) (ELam ((PVar "rest")) (EApp (EVar "deferPure") (EBinOp "::" (EVar "p") (EVar "rest"))))))))))
+(DFunDef false "qualJoinTailFor" (PWild) (EApp (EVar "deferPure") (EListLit)))
 (DTypeSig false "tyQualDone" (TyFun (TyCon "Ty") (TyApp (TyCon "Parser") (TyCon "Ty"))))
 (DFunDef false "tyQualDone" ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "tyQualDoneFor") (EVar "ty")) (EVar "t")))))
 (DTypeSig false "tyQualDoneFor" (TyFun (TyCon "Ty") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))
@@ -8586,11 +8666,31 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "tyQualTailFor" (TyFun (TyCon "Ty") (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))))
 (DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TIdent" (PVar "n"))) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EListLit (EApp (EVar "EPName") (EVar "n")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))
 (DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TString" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "authTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EListLit (EVar "p"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))
-(DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TLParen")) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "authTermP")) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EVar "authJoinTail")) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))))))))
+(DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TLParen")) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "qualTermP")) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EVar "qualJoinTail")) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRParen"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))))))))
+(DFunDef false "tyQualTailFor" ((PVar "ty") (PCon "TAt") (PCon "TUpper" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "peek3P")) (ELam ((PVar "t3")) (EApp (EApp (EVar "tyQualLabelled") (EVar "ty")) (EVar "t3")))))
 (DFunDef false "tyQualTailFor" (PWild (PCon "TAsAt") (PCon "TIdent" (PVar "n"))) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "fatalAtP") (EBinOp "++" (EBinOp "++" (ELit (LString "an authority qualifier needs a space before `@`; write `String @")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (EVar "pos")))))
 (DFunDef false "tyQualTailFor" (PWild (PCon "TAsAt") (PCon "TString" (PVar "s"))) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "fatalAtP") (EBinOp "++" (EBinOp "++" (ELit (LString "an authority qualifier needs a space before `@`; write `String @\"")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString "\"`")))) (EVar "pos")))))
 (DFunDef false "tyQualTailFor" (PWild (PCon "TAsAt") (PCon "TLParen")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "fatalAtP") (ELit (LString "an authority qualifier needs a space before `@`; write `String @(...)`"))) (EVar "pos")))))
 (DFunDef false "tyQualTailFor" ((PVar "ty") PWild PWild) (EApp (EMethodRef "deferPure") (EVar "ty")))
+(DTypeSig false "tyQualLabelled" (TyFun (TyCon "Ty") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))
+(DFunDef false "tyQualLabelled" ((PVar "ty") (PCon "TString" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "labelledTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EVar "tyQualDone") (EApp (EApp (EApp (EVar "TyQual") (EVar "ty")) (EListLit (EVar "p"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q"))))))))))))))))
+(DFunDef false "tyQualLabelled" ((PVar "ty") PWild) (EApp (EMethodRef "deferPure") (EVar "ty")))
+(DTypeSig false "labelledTermP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
+(DFunDef false "labelledTermP" () (EApp (EApp (EVar "$core.deferThen") (EVar "upperNameP")) (ELam ((PVar "l")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "labelledLiteralFor") (EVar "l")) (EVar "t")))))))
+(DTypeSig false "labelledLiteralFor" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
+(DFunDef false "labelledLiteralFor" ((PVar "l") (PCon "TString" (PVar "s"))) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "pos")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EIf (EBinOp "==" (EVar "s") (ELit (LString "_"))) (EApp (EApp (EVar "fatalAtP") (EVar "effHoleRetiredMsg")) (EVar "pos")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "OriginUnresolved")) (EVar "s")))))))))
+(DFunDef false "labelledLiteralFor" ((PVar "l") PWild) (EApp (EVar "failP") (EBinOp "++" (EBinOp "++" (ELit (LString "a label in a qualifier is followed by the pattern it reads, as in `@")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " \"config/*\"`")))))
+(DTypeSig false "qualTermP" (TyApp (TyCon "Parser") (TyCon "EffParamTy")))
+(DFunDef false "qualTermP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EApp (EVar "qualTermFor") (EVar "t")) (EVar "t2")))))))
+(DTypeSig false "qualTermFor" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "EffParamTy")))))
+(DFunDef false "qualTermFor" ((PAs "t" (PCon "TUpper" PWild)) (PCon "TEqual")) (EApp (EApp (EVar "authTermFor") (EVar "t")) (EVar "TEqual")))
+(DFunDef false "qualTermFor" ((PCon "TUpper" PWild) PWild) (EVar "labelledTermP"))
+(DFunDef false "qualTermFor" ((PVar "t") (PVar "t2")) (EApp (EApp (EVar "authTermFor") (EVar "t")) (EVar "t2")))
+(DTypeSig false "qualJoinTail" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "qualJoinTail" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "qualJoinTailFor") (EVar "t")))))
+(DTypeSig false "qualJoinTailFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
+(DFunDef false "qualJoinTailFor" ((PCon "TPipe")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "qualTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "qualJoinTail")) (ELam ((PVar "rest")) (EApp (EMethodRef "deferPure") (EBinOp "::" (EVar "p") (EVar "rest"))))))))))
+(DFunDef false "qualJoinTailFor" (PWild) (EApp (EMethodRef "deferPure") (EListLit)))
 (DTypeSig false "tyQualDone" (TyFun (TyCon "Ty") (TyApp (TyCon "Parser") (TyCon "Ty"))))
 (DFunDef false "tyQualDone" ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "tyQualDoneFor") (EVar "ty")) (EVar "t")))))
 (DTypeSig false "tyQualDoneFor" (TyFun (TyCon "Ty") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))

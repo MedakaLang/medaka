@@ -2935,11 +2935,16 @@ tyQualTailFor ty TAt TLParen = defer
   s <- getPos
   advance
   advance
-  first <- authTermP
-  rest <- authJoinTail
+  first <- qualTermP
+  rest <- qualJoinTail
   expectTok TRParen
   q <- getPos
   tyQualDone (TyQual ty (first :: rest) (Some (locOfSpan ctx s q)))
+-- `T @Label "pattern"`: the literal read in the label's domain.  A label with
+-- no literal after it is a binder's domain (`binderDomainP`), not a qualifier.
+tyQualTailFor ty TAt (TUpper _) = defer
+  t3 <- peek3P
+  tyQualLabelled ty t3
 tyQualTailFor _ TAsAt (TIdent n) = defer
   pos <- getPos
   fatalAtP
@@ -2956,6 +2961,61 @@ tyQualTailFor _ TAsAt TLParen = defer
     "an authority qualifier needs a space before `@`; write `String @(...)`"
     pos
 tyQualTailFor ty _ _ = deferPure ty
+
+tyQualLabelled : Ty -> Token -> Parser Ty
+tyQualLabelled ty (TString _) = defer
+  ctx <- contextP
+  s <- getPos
+  advance
+  p <- labelledTermP
+  q <- getPos
+  tyQualDone (TyQual ty [p] (Some (locOfSpan ctx s q)))
+tyQualLabelled ty _ = deferPure ty
+
+-- `Label "pattern"`, one term of a qualifier.
+labelledTermP : Parser EffParamTy
+labelledTermP = defer
+  l <- upperNameP
+  t <- peekP
+  labelledLiteralFor l t
+
+labelledLiteralFor : String -> Token -> Parser EffParamTy
+labelledLiteralFor l (TString s) = defer
+  pos <- getPos
+  advance
+  if s == "_" then
+    fatalAtP effHoleRetiredMsg pos
+  else
+    deferPure (EPIn l OriginUnresolved s)
+labelledLiteralFor l _ =
+  failP
+    "a label in a qualifier is followed by the pattern it reads, as in `@\{l} \"config/*\"`"
+
+-- One term of a qualifier's join: an authority term, or a literal under the
+-- label whose domain it is read in.
+qualTermP : Parser EffParamTy
+qualTermP = defer
+  t <- peekP
+  t2 <- peek2P
+  qualTermFor t t2
+
+qualTermFor : Token -> Token -> Parser EffParamTy
+qualTermFor (t@(TUpper _)) TEqual = authTermFor t TEqual
+qualTermFor (TUpper _) _ = labelledTermP
+qualTermFor t t2 = authTermFor t t2
+
+qualJoinTail : Parser (List EffParamTy)
+qualJoinTail = defer
+  t <- peekP
+  qualJoinTailFor t
+
+qualJoinTailFor : Token -> Parser (List EffParamTy)
+qualJoinTailFor TPipe = defer
+  advance
+  p <- qualTermP
+  rest <- qualJoinTail
+  deferPure (p :: rest)
+qualJoinTailFor _ = deferPure []
 
 -- A second `@` directly after a qualifier is refused at that `@`.  Left in the
 -- stream it would be read as a declaration attribute on the next declaration,

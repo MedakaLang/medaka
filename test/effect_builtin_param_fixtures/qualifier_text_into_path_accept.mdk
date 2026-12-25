@@ -1,0 +1,18 @@
+-- A text authority read at a path index is read in the path order, where the
+-- same literal written as a path is the same index.
+data HO (p : Authority FileRead) = HO (Option (String @p))
+
+rd : HO p -> <FileRead p> String
+rd (HO (Some s)) = debug (readFile s)
+rd (HO None) = ""
+
+name : String @"a/*"
+name = "a/x"
+
+ho0 = HO (Some name)
+
+ho : HO "a/*"
+ho = ho0
+
+main : <FileRead "a/*", Stdout> Unit
+main = println (rd ho)

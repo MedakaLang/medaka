@@ -2069,6 +2069,149 @@ test "a private name is indexed again for its module's test sibling, and for no 
       ),
     ])
 
+grownFiles : List (String, String)
+grownFiles = [
+  (
+    "sub.mdk",
+    "export shown : Int\nshown = inner + 1\n\ninner : Int\ninner = 1\n",
+  ),
+  ("user.mdk", "import sub.{shown}\n\nexport used : Int\nused = shown\n"),
+  ("waits.mdk", "import later.{late}\n\nexport waited : Int\nwaited = late\n"),
+  ("named.mdk", "import sub.shown\n\nexport viaName : Int\nviaName = shown\n"),
+  (
+    "lists.mdk",
+    "import list.{reverse}\n\nexport turned : List Int\nturned = reverse [1, 2]\n",
+  ),
+  ("main.mdk", "import user.{used}\n\nmain = used\n"),
+]
+
+test "a file more or fewer is indexed with the files it changes the reading of, and no other" = inProject
+  grownFiles
+  (dir =>
+    let session = newSession ()
+    let warm () = openSnapshot session (library ()) "\{dir}/main.mdk"
+    let cold () = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let prelude = ["core.mdk", "runtime.mdk"]
+    -- make the change, then what the next build indexed and whether it answers as
+    -- a build from nothing does
+    let step label change =
+      let made = change ()
+      let after = warm ()
+      (
+        indexedFor after,
+        [
+          ("\{label}: the change is made", expectTrue made),
+          (
+            "\{label}: the answers are those of a build from nothing",
+            expectEqual (everythingIn (cold ())) (everythingIn after),
+          ),
+        ],
+      )
+    let add name text _ = writeIn dir (name, text)
+    let remove name _ = isOk (removeFile "\{dir}/\{name}")
+    let first = length (indexedFor (warm ()))
+    let (apart, apartAgrees) =
+      step
+        "a file nothing names"
+        (add "apart.mdk" "export apart : Int\napart = 1\n")
+    let (sibling, siblingAgrees) =
+      step
+        "a test sibling"
+        (add
+          "sub_test.mdk"
+          "import sub.{shown, inner}\n\nboth : Int\nboth = shown + inner\n")
+    let (later, laterAgrees) =
+      step
+        "the module an import was waiting for"
+        (add "later.mdk" "export late : Int\nlate = 3\n")
+    let (nested, nestedAgrees) =
+      step
+        "a module where an import named a name"
+        (add "sub/shown.mdk" "export shown : Int\nshown = 5\n")
+    let (shadow, shadowAgrees) =
+      step
+        "a module of the library's name"
+        (add "list.mdk" "export reverse : List a -> List a\nreverse xs = xs\n")
+    let (unshadowed, unshadowedAgrees) =
+      step "the library's module again" (remove "list.mdk")
+    let (unnested, unnestedAgrees) =
+      step "the name again" (remove "sub/shown.mdk")
+    let (waiting, waitingAgrees) =
+      step "an import waiting again" (remove "later.mdk")
+    let (alone, aloneAgrees) = step "no test sibling" (remove "sub_test.mdk")
+    let (gone, goneAgrees) =
+      step "the file nothing names, gone" (remove "apart.mdk")
+    let (moved, movedAgrees) = step "a module in another directory" (_ =>
+      isOk (removeFile "\{dir}/user.mdk")
+        && writeIn dir (
+          "deep/user.mdk",
+          "import sub.{shown}\n\nexport used : Int\nused = shown\n",
+        ))
+    [
+        ("the first build indexes every file", expectTrue (first > 8)),
+        (
+          "a file nothing names is indexed alone, beside the prelude",
+          expectEqual ("apart.mdk" :: prelude) apart,
+        ),
+        (
+          "a test sibling is indexed with its module, whose own names it reads",
+          expectEqual (prelude ++ ["sub.mdk", "sub_test.mdk"]) sibling,
+        ),
+        (
+          "a module is indexed with the file whose import found none",
+          expectEqual
+            ["core.mdk", "later.mdk", "runtime.mdk", "waits.mdk"]
+            later,
+        ),
+        (
+          "a module is indexed with the file whose import named a name of another",
+          expectEqual
+            ["core.mdk", "named.mdk", "runtime.mdk", "shown.mdk"]
+            nested,
+        ),
+        (
+          "a module of the library's name is indexed with the file that imports it",
+          expectEqual
+            (True, True)
+            (any (== "lists.mdk") shadow, any (== "list.mdk") shadow),
+        ),
+        (
+          "without it the file that imported it is indexed again",
+          expectTrue (any (== "lists.mdk") unshadowed),
+        ),
+        (
+          "a module gone, the file that named it is indexed",
+          expectEqual ["core.mdk", "named.mdk", "runtime.mdk"] unnested,
+        ),
+        (
+          "a module gone, the file that imported it is indexed",
+          expectEqual (prelude ++ ["waits.mdk"]) waiting,
+        ),
+        (
+          "a test sibling gone, its module is indexed",
+          expectEqual (prelude ++ ["sub.mdk"]) alone,
+        ),
+        (
+          "a file nothing names gone, the prelude alone is indexed",
+          expectEqual prelude gone,
+        ),
+        (
+          "a module moved is indexed with the file that imported it",
+          expectEqual ["core.mdk", "main.mdk", "runtime.mdk", "user.mdk"] moved,
+        ),
+      ]
+      ++ apartAgrees
+      ++ siblingAgrees
+      ++ laterAgrees
+      ++ nestedAgrees
+      ++ shadowAgrees
+      ++ unshadowedAgrees
+      ++ unnestedAgrees
+      ++ waitingAgrees
+      ++ aloneAgrees
+      ++ goneAgrees
+      ++ movedAgrees)
+
 cycleFiles : List (String, String)
 cycleFiles = [
   (
@@ -2410,8 +2553,8 @@ test "a build that reads a store answers as one from nothing, and indexes what t
           ),
           ("a new export under an import of everything", wildAgrees),
           (
-            "another set of files: every file is indexed",
-            expectEqual (length first + 1) (length afterFresh),
+            "a file more is indexed alone, beside the prelude",
+            expectEqual ["core.mdk", "fresh.mdk", "runtime.mdk"] afterFresh,
           ),
           ("a file more", freshAgrees),
           (
@@ -2419,8 +2562,8 @@ test "a build that reads a store answers as one from nothing, and indexes what t
             expectEqual (length before + 1) (length withFresh),
           ),
           (
-            "a file fewer: every file is indexed",
-            expectEqual (length first) (length afterGone),
+            "a file fewer: the prelude alone is indexed",
+            expectEqual prelude afterGone,
           ),
           ("a file fewer", goneAgrees),
           ("and its entry is gone from the store", expectEqual before after),

@@ -631,6 +631,18 @@ declRows modId src = match lintParseSource src
   Err _ => Err "\{modId} does not parse"
   Ok (decls, _) => Ok (rowsOfDecls modId decls)
 
+-- A qualifier's labelled literal, `String @Label "pattern"`, names its label.
+test "rule-unused-import keeps an import a qualifier names as a label" =
+  expectEqual
+    (Ok [])
+    (unusedImportLines
+      """
+import conf.{Config}
+k : String @Config "k/*"
+k = "k/1"
+main = k
+""")
+
 -- `check` resolves the field of `{ r | f = v }`, and of `r.f` for an `r` of no
 -- known type, among the records of the modules the file imports, so the last
 -- import of such a module is needed without its type being named.
