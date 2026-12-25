@@ -1,0 +1,38 @@
+-- The goal beside `Conv`'s rules out `impl Conv Int a a`, so the element is a `Bool`, and
+-- the instance that is left holds at one row and at one authority.
+quietly : Unit -> <> Int
+quietly () = 7
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv Bool a a where
+  conv _ x = x
+
+impl Conv Int a a where
+  conv _ x = x
+
+interface Size k where
+  size : List k -> Int
+
+impl Size Bool where
+  size _ = 100
+
+run : (Unit -> <> Int) -> Int
+run f = f ()
+
+ev n ks = if n == 0 then size ks + run (conv ks quietly) else od (n - 1)
+od n = ev n []
+
+narrow : List (String @FileRead "a/*") -> Int
+narrow names = length names
+
+inside : List (String @FileRead "a/*")
+inside = ["a/b", "a/c"]
+
+evA n ks = if n == 0 then size ks + narrow (conv ks inside) else odA (n - 1)
+odA n = evA n []
+
+main =
+  println (od 3)
+  println (odA 3)

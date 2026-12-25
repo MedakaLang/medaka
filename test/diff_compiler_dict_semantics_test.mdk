@@ -7170,12 +7170,12 @@ table = [
   Row {
     entry = "index-element-field-read.mdk",
     label =
-      "§3 improvement: a field two records declare is read off the element the one `Index` instance determines, at a signed function, through two indexes, through joins of elements and in an impl body. Hand-derived: 4 + 1, 2, 8, 3 * 10 + 1.",
+      "§3 improvement: a field two records declare is read off the element the one `Index` instance determines, at a signed function, through two indexes, through joins of elements, in an impl body and along a chain of reads. Hand-derived: 4 + 1, 2, 8, 3 * 10 + 1, 6, 6 + 1.",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "5\n2\n8\n31\n",
+    pinned = "5\n2\n8\n31\n6\n7\n",
     codes = [],
   },
   Row {

@@ -198,6 +198,7 @@ resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleIndexDiscards : ModuleCtx -> Bool -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
+settledInBinding : ModuleCtx -> (Unit -> Unit) -> Unit -> Unit
 someNewHead : Map String Unit -> Pat -> Bool
 sourceBindingArity : Expr -> Int
 standsAtLevel : Int -> Mono -> Bool
