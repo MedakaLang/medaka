@@ -23,6 +23,14 @@ inputs:
       'false'.
     required: false
     default: 'false'
+  system-libgc:
+    description: >-
+      'false' to leave the distribution's libgc-dev out. Only for a job that
+      builds the vendored libgc (runtime/bdwgc) or is handed its prefix, and
+      links nothing else: ci.yml's `seed-health` and `build`. With it, such a job
+      needs no package the runner image lacks, and installs none.
+    required: false
+    default: 'true'
   valgrind:
     description: >-
       'true' to also install valgrind, and strace beside it (sqlite3/test/db_open
@@ -110,13 +118,37 @@ runs:
       run: |
         # if/then, NOT `[ … ] && pkgs=…`: Actions runs this with `bash -e`, where a
         # false test as the last command of an `&&` list aborts the whole step.
-        pkgs="clang-21 lld-21 llvm-21 libgc-dev"
+        pkgs="clang-21 lld-21 llvm-21"
+        if [ "${{ inputs.system-libgc }}" = "true" ]; then pkgs="$pkgs libgc-dev"; fi
         if [ "${{ inputs.sqlite }}" = "true" ]; then pkgs="$pkgs sqlite3"; fi
         if [ "${{ inputs.valgrind }}" = "true" ]; then pkgs="$pkgs valgrind strace"; fi
-        # This fails when any one source does, and the runner image lists some that
-        # nothing here comes from: Microsoft's answers 403 at times. When a source
-        # that is needed is the one missing, the install below fails and names it.
-        sudo apt-get update -qq || echo "::warning::apt-get update: a package source did not answer"
+        # The package indexes are read beside the checkout when the job began with
+        # ci.yml's MEDAKA_APT_BESIDE, and here otherwise. Either way the install
+        # below sees current indexes, so every job of a run takes the same newest
+        # compiler packages whatever runner image it landed on.
+        #
+        # Reading them fails when any one source does, and the runner image lists
+        # some that nothing here comes from: Microsoft's answers 403 at times. When a
+        # source that is needed is the one missing, the install below fails and
+        # names it.
+        beside="$RUNNER_TEMP/medaka-apt-update"
+        read_here=true
+        if [ -f "$beside.pid" ]; then
+          pid="$(cat "$beside.pid")"
+          waited=0
+          while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 120 ]; do
+            sleep 1
+            waited=$((waited + 1))
+          done
+          cat "$beside.log" 2>/dev/null || true
+          if [ "$(cat "$beside.rc" 2>/dev/null || true)" = 0 ]; then
+            read_here=false
+            echo "package indexes: read beside the checkout (waited ${waited}s here)."
+          fi
+        fi
+        if [ "$read_here" = true ]; then
+          sudo apt-get update -qq || echo "::warning::apt-get update: a package source did not answer"
+        fi
         apt_cache="$RUNNER_TEMP/medaka-apt"
         mkdir -p "$apt_cache"
         cache_args=(-o "Dir::Cache::archives=$apt_cache" -o APT::Keep-Downloaded-Packages=true)
@@ -132,8 +164,8 @@ runs:
           # this job ends, and a slow mirror took five minutes here ahead of the
           # build (2026-12-24, 118 kB/s).
           printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$apt_cache/runner-image.txt"
-          # shellcheck disable=SC2086
-          nohup sudo apt-get "${cache_args[@]}" --no-install-recommends --download-only install -y $pkgs sqlite3 valgrind strace \
+          nohup sudo apt-get "${cache_args[@]}" --no-install-recommends --download-only install -y \
+            clang-21 lld-21 llvm-21 libgc-dev sqlite3 valgrind strace \
             > "$RUNNER_TEMP/medaka-apt-fetch.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/medaka-apt-fetch.pid"
         fi
@@ -190,12 +222,13 @@ runs:
       shell: bash
       run: |
         set -eu
-        gc_libdir="$(pkg-config --variable=libdir bdw-gc 2>/dev/null || true)"
-        gc_archive="$gc_libdir/libgc.a"
+        # The libgc a build links is the vendored one, named here by its sources;
+        # the distribution's archive is not on a runner that asked for no
+        # system-libgc.
         if [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ] && \
-           [ -f "$CC" ] && [ -f "$MEDAKA_LLVM_BINDIR/ld.lld" ] && [ -f "$gc_archive" ]; then
+           [ -f "$CC" ] && [ -f "$MEDAKA_LLVM_BINDIR/ld.lld" ]; then
           if identity="$( { printf '%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH"; \
-            sha256sum "$CC" "$MEDAKA_LLVM_BINDIR/ld.lld" "$gc_archive" \
+            sha256sum "$CC" "$MEDAKA_LLVM_BINDIR/ld.lld" \
               runtime/bdwgc/build.sh runtime/bdwgc/*.patch runtime/bdwgc/*.tar.gz; } | sha256sum | cut -d' ' -f1 )"; then
             echo "key=$identity" >> "$GITHUB_OUTPUT"
           else

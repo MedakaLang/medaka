@@ -836,6 +836,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # A job on the run's critical path that installs packages begins with this
+      # step (`*read_indexes_beside`): the package indexes are read in the background
+      # while the checkout runs, and the setup action waits for that read and
+      # repeats it when it failed. The read took 6 to 9 s of every such job on
+      # 2026-12-25, and a checkout takes as long. It is inline because no file of
+      # the repository is on the runner yet, and the workflow's `env` may hold
+      # nothing a privileged step could read
+      # (test/diff_compiler_ci_guard_failsafe.sh).
+      - &read_indexes_beside
+        name: Read the package indexes beside the checkout
+        run: |
+          nohup sh -c 'sudo apt-get update -qq > "$1.log" 2>&1; echo "$?" > "$1.rc"' sh "$RUNNER_TEMP/medaka-apt-update" > /dev/null 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/medaka-apt-update.pid"
+
       - uses: actions/checkout@v4
 
       - name: Download the independently bootstrapped seed emitter
@@ -873,6 +887,8 @@ jobs:
           binary: build
           build-cache: 'true'
           package-artifact: produce
+          # The build links the vendored libgc, which seed-health built.
+          system-libgc: 'false'
 
       # Both stamps are HIDDEN files, so `include-hidden-files: true` is mandatory —
       # upload-artifact@v4 silently drops dotfiles without it (a warning in the log,
@@ -941,6 +957,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - *read_indexes_beside
+
       - uses: actions/checkout@v4
 
       - name: Setup medaka (toolchain + downloaded binary)
@@ -1183,6 +1201,8 @@ jobs:
     # The anchor is what `gates-early` runs: one step list for both jobs, so a
     # row behaves the same whichever job holds it.
     steps: &gate_row_steps
+      - *read_indexes_beside
+
       - uses: actions/checkout@v4
 
       # ── WHAT DOES *THIS* SHARD ACTUALLY HAVE TO DO? ───────────────────────────────
@@ -1973,10 +1993,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - *read_indexes_beside
+
       - uses: actions/checkout@v4
       - name: Setup medaka (toolchain only)
         if: needs.detect.outputs.docs_only != 'true'
         uses: ./.github/actions/setup-medaka
+        with:
+          # bootstrap_from_seed.sh builds the vendored libgc and links it.
+          system-libgc: 'false'
       - name: Seed must still build a working emitter (drift only warns)
         if: needs.detect.outputs.docs_only != 'true'
         env:
@@ -2039,6 +2064,8 @@ jobs:
       matrix:
         shard: ['1/5', '2/5', '3/5', '4/5', '5/5']
     steps:
+      - *read_indexes_beside
+
       - uses: actions/checkout@v4
       # #1931. The job-level `if:` stays `!cancelled()` — NEVER a job-level skip, or
       # the required context deadlocks. The narrowing is at the STEP level, and it is
@@ -2128,6 +2155,8 @@ jobs:
     # the same toolchain for the 3-engine differential's T2/T3 arms (#597). Do not
     # override either here; that is precisely the drift the single source prevents.
     steps:
+      - *read_indexes_beside
+
       - uses: actions/checkout@v4
 
       # node >= 22 is required for the finalized WasmGC 3.0 GC encoding these gates emit
