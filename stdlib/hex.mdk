@@ -14,11 +14,11 @@
 
 import array.{fromList, get as arrGet}
 import bytes.{
-  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array,
+  Bytes, decodeUtf8, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array,
   lendByteBlockUnsafe, length as byteLength, toArray
 }
 import list.{reverse}
-import string.{fromUtf8, toChars}
+import string.{toChars}
 import char as Char
 
 -- In-bounds indexing via the safe `Array.get`, panicking on a miss.  Every
@@ -132,11 +132,17 @@ decode s =
 
 {- | The string whose UTF-8 bytes are written in a hex string.
 
+   Bytes that are not UTF-8 are an `Err`; read them with `decode`.
+
    > decodeString "48656c6c6f"
-   Ok "Hello" -}
+   Ok "Hello"
+   > decodeString "fffe"
+   Err "hex.decode: the bytes are not UTF-8 text" -}
 export
 decodeString : String -> Result String String
-decodeString s = map (bs => fromUtf8 (toArray bs)) (decode s)
+decodeString s = do
+  bytes <- decode s
+  okOr "hex.decode: the bytes are not UTF-8 text" (decodeUtf8 bytes)
 
 -- ── Properties ──────────────────────────────────────────────────────────────
 

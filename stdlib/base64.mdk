@@ -22,12 +22,12 @@
 import array.{get}
 import bytes as B
 import bytes.{
-  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
+  Bytes, decodeUtf8, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
 }
 import list.{reverse}
 import int.{floorMod}
 import string as S
-import string.{fromUtf8, toChars}
+import string.{toChars}
 import u8 as U8
 
 -- In-bounds indexing via the safe `bytes.get`, panicking on a miss.  Every
@@ -333,11 +333,17 @@ decodeUrlSafeUnpadded s =
 
 {- | The string whose UTF-8 bytes are written in standard base64.
 
+   Bytes that are not UTF-8 are an `Err`; read them with `decode`.
+
    > decodeString "Zm9v"
-   Ok "foo" -}
+   Ok "foo"
+   > decodeString "//4="
+   Err "base64.decode: the bytes are not UTF-8 text" -}
 export
 decodeString : String -> Result String String
-decodeString s = map (bs => fromUtf8 (toArray bs)) (decode s)
+decodeString s = do
+  bytes <- decode s
+  okOr "base64.decode: the bytes are not UTF-8 text" (decodeUtf8 bytes)
 
 -- ── Properties ──────────────────────────────────────────────────────────────
 
