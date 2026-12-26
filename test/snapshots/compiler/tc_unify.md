@@ -1,5 +1,5 @@
 # META
-source_lines=3882
+source_lines=3880
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -294,7 +294,6 @@ exitLevel mctx _ =
 -- #821: a rigid method effect variable (its cell id is in the current impl
 -- body's rigid set) must never be identified with another tail; two such tails
 -- meeting in an ambient row JOIN instead.
-export
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
 isRigidCell mctx cell =
   IdMap.has (effvarId cell) mctx.mcCells.rigidEffvarsRef.value
@@ -631,7 +630,6 @@ headRowName watch cell =
 -- Solves a flexible cell.  The solution takes the cell's level, as a type
 -- variable's does (`occursAdjust`): a row that reaches an older binding belongs
 -- to that binding, so no inner scope quantifies what it holds.
-export
 bindRow : Ref Effvar -> EffRow -> Unit
 bindRow cell row =
   lowerRowLevels (effvarLevel cell) row
@@ -3935,7 +3933,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "enterLevel" ((PVar "mctx") PWild) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "+" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))))
 (DTypeSig true "exitLevel" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "exitLevel" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "outer") (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EApp (EApp (EVar "refReadClosing") (EVar "outer")) (EVar "read")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (DoExpr (EApp (EVar "keepFieldReadsMonomorphic") (EVar "mctx"))) (DoExpr (EApp (EVar "keepIndexDiscardsMonomorphic") (EVar "mctx")))))
-(DTypeSig true "isRigidCell" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
+(DTypeSig false "isRigidCell" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
 (DFunDef false "isRigidCell" ((PVar "mctx") (PVar "cell")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "effvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")))
 (DTypeSig true "performEffect" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "performEffect" ((PVar "mctx") (PVar "cur") (PVar "eff")) (EBlock (DoExpr (EApp (EApp (EVar "recordEffectSites") (EVar "mctx")) (EVar "eff"))) (DoExpr (EApp (EApp (EVar "recordEffect") (EVar "cur")) (EVar "eff")))))
@@ -3991,7 +3989,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "fixesRowOf" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "headRowName" (TyFun (TyCon "PinWatch") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "headRowName" ((PVar "watch") (PVar "cell")) (EBlock (DoLet false true (PVar "isHere") (ELam ((PVar "bound")) (EMatch (EApp (EVar "rowFlat") (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "bound")))) (arm (PTuple (PList) (PList (PVar "root"))) () (EBinOp "==" (EApp (EVar "effvarId") (EVar "root")) (EApp (EVar "effvarId") (EVar "cell")))) (arm PWild () (EVar "False"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "find") (ELam ((PVar "named")) (EApp (EVar "isHere") (EApp (EVar "snd") (EVar "named"))))) (EFieldAccess (EVar "watch") "pwRows"))))))
-(DTypeSig true "bindRow" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
+(DTypeSig false "bindRow" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "bindRow" ((PVar "cell") (PVar "row")) (EBlock (DoExpr (EApp (EApp (EVar "lowerRowLevels") (EApp (EVar "effvarLevel") (EVar "cell"))) (EVar "row"))) (DoExpr (EApp (EApp (EVar "linkRow") (EVar "cell")) (EVar "row")))))
 (DTypeSig false "bindEach" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "bindEach" ((PList) PWild) (ELit LUnit))
@@ -4615,7 +4613,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "enterLevel" ((PVar "mctx") PWild) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "+" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))))
 (DTypeSig true "exitLevel" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "exitLevel" ((PVar "mctx") PWild) (EBlock (DoLet false false (PVar "outer") (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1)))) (DoExpr (EApp (EApp (EVar "settleFieldReadsWhere") (EVar "mctx")) (ELam ((PVar "read")) (EBinOp "||" (EApp (EVar "heldReceiverKnown") (EVar "read")) (EApp (EApp (EVar "refReadClosing") (EVar "outer")) (EVar "read")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel")) (EBinOp "-" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (DoExpr (EApp (EVar "keepFieldReadsMonomorphic") (EVar "mctx"))) (DoExpr (EApp (EVar "keepIndexDiscardsMonomorphic") (EVar "mctx")))))
-(DTypeSig true "isRigidCell" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
+(DTypeSig false "isRigidCell" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
 (DFunDef false "isRigidCell" ((PVar "mctx") (PVar "cell")) (EApp (EApp (EVar "IdMap.has") (EApp (EVar "effvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")))
 (DTypeSig true "performEffect" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "performEffect" ((PVar "mctx") (PVar "cur") (PVar "eff")) (EBlock (DoExpr (EApp (EApp (EVar "recordEffectSites") (EVar "mctx")) (EVar "eff"))) (DoExpr (EApp (EApp (EVar "recordEffect") (EVar "cur")) (EVar "eff")))))
@@ -4671,7 +4669,7 @@ unifySourceDomains dyn meeting arity owned actual =
 (DFunDef false "fixesRowOf" (PWild PWild PWild PWild) (EVar "False"))
 (DTypeSig false "headRowName" (TyFun (TyCon "PinWatch") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "headRowName" ((PVar "watch") (PVar "cell")) (EBlock (DoLet false true (PVar "isHere") (ELam ((PVar "bound")) (EMatch (EApp (EVar "rowFlat") (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "bound")))) (arm (PTuple (PList) (PList (PVar "root"))) () (EBinOp "==" (EApp (EVar "effvarId") (EVar "root")) (EApp (EVar "effvarId") (EVar "cell")))) (arm PWild () (EVar "False"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EDictApp "find") (ELam ((PVar "named")) (EApp (EVar "isHere") (EApp (EVar "snd") (EVar "named"))))) (EFieldAccess (EVar "watch") "pwRows"))))))
-(DTypeSig true "bindRow" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
+(DTypeSig false "bindRow" (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "bindRow" ((PVar "cell") (PVar "row")) (EBlock (DoExpr (EApp (EApp (EVar "lowerRowLevels") (EApp (EVar "effvarLevel") (EVar "cell"))) (EVar "row"))) (DoExpr (EApp (EApp (EVar "linkRow") (EVar "cell")) (EVar "row")))))
 (DTypeSig false "bindEach" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "bindEach" ((PList) PWild) (ELit LUnit))
