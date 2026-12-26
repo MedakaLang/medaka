@@ -1017,7 +1017,7 @@ checkRoute foreignOf plan inputs typesMode allowInternal trusted classes roots r
   let drive = match plan.ckPending
     Some seeded =>
       checkFrontDriveWith
-        (StoreSteps seeded.cpSeeded seeded.cpContent)
+        (StoreSteps seeded.cpSeeded seeded.cpContent seeded.cpExpected)
         target
         roots
     None => checkFrontDrive target roots

@@ -1,0 +1,22 @@
+#!/bin/sh
+# errs.sh ARM: after a cold check into an empty store, put an error in one module at a time
+# (restoring it after) and report instructions and the modules typechecked.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+A=$1; P=$S/imp/eproj.$A; F=$P/compiler/driver/medaka_cli.mdk
+run() {
+  perf stat -x, -e instructions:u -o /dev/shm/er.$$ env MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$S/imp/estore.$A MEDAKA_STAGE_COUNTS=1 $S/$A/medaka check $F > $S/imp/er.$A.out 2>&1
+  rc=$?
+  grep -v '^\[stage\]' $S/imp/er.$A.out | sed "s#$P#P#g" > "$S/imp/er.$A.$2.said"
+  printf '%-46s rc=%s %7s G checked=%s parsed=%s errors=%s\n' "$1" "$rc" "$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' /dev/shm/er.$$)" "$(awk '$2=="typecheck.module"{print $3}' $S/imp/er.$A.out)" "$(awk '$2=="lex.pairs"{print $3}' $S/imp/er.$A.out)" "$(grep -c '^error' $S/imp/er.$A.out)"
+}
+rm -rf $S/imp/estore.$A $P; mkdir -p $P; cp -r $S/$A/compiler $P/compiler
+run "store empty" cold; run "warm" warm
+for m in frontend/parser frontend/ast types/repr tools/fmt; do
+  cp $P/compiler/$m.mdk $S/imp/keep.$A.mdk
+  n=$(echo $m | tr '/' '_')
+  printf '\nbrokenProbe : Int -> Int\nbrokenProbe n = n ++ "x"\n' >> $P/compiler/$m.mdk; run "type error in a private body of $m" err1.$n
+  run "the same again" err1b.$n
+  cp $S/imp/keep.$A.mdk $P/compiler/$m.mdk
+  printf '\nbrokenProbe : Int -> Int\nbrokenProbe n = "x"\n' >> $P/compiler/$m.mdk; run "mismatch only in $m" err2.$n
+  cp $S/imp/keep.$A.mdk $P/compiler/$m.mdk; run "restored" ok.$n
+done

@@ -871,7 +871,8 @@ emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
             RecordingForFiles
               (graphIdOf d.fdMods).giSteps
               pending.spSeeded
-              pending.spContent)
+              pending.spContent
+              omEmpty)
           (resolvedPreludeKey d.fdResolved)
       (keys, map (_ => pending) keys)
     None =>

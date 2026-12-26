@@ -1,0 +1,11 @@
+r = Ref []
+
+ground : Unit -> Unit
+ground _ = setRef r ["a"]
+
+export
+bad : Int
+bad = "x"
+
+export
+peek u = r.value
