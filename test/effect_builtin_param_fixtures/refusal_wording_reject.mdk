@@ -1,0 +1,22 @@
+-- What a refusal says where there is no binding to name, and what a mismatch
+-- prints of a type whose authority is not what differs.
+type Cfg = String @FileRead "cfg/*"
+
+size : Cfg -> Int
+size _ = 1
+
+prop "any text is a path" (s : String) = size s == 1
+
+-- The parameter is a `String` at the authority `readFile` takes, and no `Bool`
+-- at any authority.
+paired _ = (p => (readFile p, p && True)) "x"
+
+numbered _ = map (p => readFile p) [1, 2]
+
+summed _ =
+  (p => match readFile p
+      _ => p + 1)
+    "x"
+
+main : <Stdout> Unit
+main = println 1
