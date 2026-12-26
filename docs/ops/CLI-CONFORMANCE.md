@@ -527,7 +527,14 @@ is 11. The index line repeats the header's high-water, which the header's digest
 header whose `(high n)` is not the index's is refused (`stale: file`) before any section is read.
 
 Each module's `.mdkd` holds the located declarations returned by the parser before the loader
-resolves imports. Both forms of `check` and plain `run` on either engine read this file for
+resolves imports, in three parts, each a line of its own with its own digest: the module's
+imports, its heads (every declaration, a body an importer does not read replaced) and the whole.
+A reader takes one part and neither hashes nor decodes the others: plain `check` takes the heads
+of each stdlib module it serves from its interface file, a `run` that may be answered from its
+kept object takes the imports (the heads under `--policy`), and every other reader the whole. A
+load that took parts and then needs a body (a module `check` turns out to check, a `run` with
+nothing kept) is taken again whole, each module parsed once. Both forms of `check` and plain
+`run` on either engine read this file for
 sources in the physical stdlib directory. Its header identifies the module, exact source bytes,
 format and compiler. A missing
 file or a different source text falls back to parsing. A misplaced or damaged file produces a

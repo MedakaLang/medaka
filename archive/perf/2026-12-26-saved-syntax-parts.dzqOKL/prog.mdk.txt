@@ -1,0 +1,10 @@
+import fs
+import regex
+import json
+import map as M
+import string as Str
+
+main =
+  let m = M.insert "a" 1 (M.insert "b" 2 M.empty)
+  println (M.size m)
+  println (Str.toUpper "hello")

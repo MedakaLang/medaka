@@ -1,0 +1,12 @@
+#!/bin/sh
+# usage: diff_fixtures.sh VERB-ARGS... ; reads fixture paths (relative to a tree) on stdin
+S=$S
+ulimit -v 6000000
+same=0; diff=0
+while read -r rel; do
+  a=$( cd $S/im && timeout 30 ./medaka "$@" "$rel" 2>&1 </dev/null; echo "rc=$?" )
+  b=$( cd $S/hd && timeout 30 ./medaka "$@" "$rel" 2>&1 </dev/null; echo "rc=$?" )
+  b2=$( cd $S/hd && timeout 30 ./medaka "$@" "$rel" 2>&1 </dev/null; echo "rc=$?" )
+  if [ "$a" = "$b" ] && [ "$b" = "$b2" ]; then same=$((same+1)); else diff=$((diff+1)); echo "DIFF $rel"; echo "$a" | head -3 | cut -c1-160; echo "--- candidate"; echo "$b" | head -3 | cut -c1-160; echo "--- candidate again"; echo "$b2" | head -3 | cut -c1-160; fi
+done
+echo "same=$same diff=$diff ($*)"

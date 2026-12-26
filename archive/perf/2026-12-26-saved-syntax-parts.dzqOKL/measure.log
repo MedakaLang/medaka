@@ -1,0 +1,12 @@
+startup0 imb | check 89.3 M 25.6 ms | run first 239.0 M | run again 42.8 M 21.1 ms | run uncached 238.2 M 50.2 ms
+startup0 hd | check 89.3 M 27.6 ms | run first 239.1 M | run again 42.8 M 18.7 ms | run uncached 238.1 M 53.3 ms
+startup0 imb | check 89.3 M 27.6 ms | run first 239.0 M | run again 42.8 M 18.0 ms | run uncached 238.2 M 55.2 ms
+startup0 hd | check 89.3 M 27.6 ms | run first 239.0 M | run again 42.7 M 18.4 ms | run uncached 238.3 M 53.7 ms
+startup4 imb | check 361.5 M 71.2 ms | run first 638.3 M | run again 179.1 M 37.3 ms | run uncached 637.1 M 134.3 ms
+startup4 hd | check 286.0 M 62.7 ms | run first 647.5 M | run again 54.7 M 24.6 ms | run uncached 640.0 M 143.9 ms
+startup4 imb | check 361.5 M 80.4 ms | run first 638.3 M | run again 179.1 M 44.0 ms | run uncached 636.8 M 155.5 ms
+startup4 hd | check 286.0 M 71.5 ms | run first 647.5 M | run again 54.6 M 29.3 ms | run uncached 640.0 M 150.6 ms
+prog imb | check 368.9 M 83.9 ms | run first 648.7 M | run again 179.3 M 41.6 ms | run uncached 647.5 M 175.3 ms
+prog hd | check 293.3 M 90.5 ms | run first 658.1 M | run again 54.7 M 28.6 ms | run uncached 650.5 M 189.1 ms
+prog imb | check 368.9 M 80.6 ms | run first 648.8 M | run again 179.3 M 41.8 ms | run uncached 647.5 M 132.8 ms
+prog hd | check 293.3 M 88.3 ms | run first 658.0 M | run again 54.9 M 34.2 ms | run uncached 650.4 M 149.4 ms
