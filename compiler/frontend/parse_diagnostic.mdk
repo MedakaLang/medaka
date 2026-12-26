@@ -70,6 +70,7 @@ public export data ParseDiagnosticKind =
   | WidePattern String
   | MalformedRadix String String String
   | MalformedFloat String String Bool
+  | GluedNumber String String
   | ForeignKeyword String
   | MissingWhere String
   | WhereSameLine String
@@ -126,6 +127,7 @@ problemCode (ByteLikeIdent _ _) = LByteLiteralIdent
 problemCode (WidePattern _) = LIntOverflow
 problemCode (MalformedRadix _ _ _) = LMalformedRadix
 problemCode (MalformedFloat _ _ _) = LMalformedFloat
+problemCode (GluedNumber _ _) = LGluedNumber
 problemCode (MissingWhere _) = PMissingWhere
 problemCode (WhereSameLine _) = PWhereBodySameLine
 problemCode (BlockEndsBinding _) = PDoEndsInBinding
@@ -234,6 +236,8 @@ renderParseProblem (MalformedRadix bad prefix digits)
 renderParseProblem (MalformedFloat bad good leading) =
   let side = if leading then "precede" else "follow"
   "malformed float literal `\{bad}`: a digit must \{side} the decimal point; write `\{good}`"
+renderParseProblem (GluedNumber number rest) =
+  "`\{number}\{rest}` is not a number: `\{rest}` follows `\{number}` with no space between"
 renderParseProblem (ForeignKeyword word) = foreignKeywordMessage word
 renderParseProblem (MissingWhere header) =
   let members = if header == "impl" then "methods" else "members"
@@ -323,6 +327,8 @@ problemHelp (MalformedRadix _ _ _) =
   Some "the digit separator `_` may only appear between digits"
 problemHelp (MalformedFloat _ _ _) =
   Some "a float literal needs a digit on both sides of the decimal point"
+problemHelp (GluedNumber _ _) =
+  Some "a name cannot begin with a digit, and a number takes no suffix"
 problemHelp (ReservedKeyword w) =
   Some "rename it to `\{w}_`; any reserved word plus `_` is a valid identifier"
 problemHelp (PublicDataOnly _) =

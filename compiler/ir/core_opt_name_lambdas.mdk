@@ -36,9 +36,12 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 --
 -- Each group holds the statements after it, and the passes on groups read a
 -- group's body once a group, so a block that binds more than `maxNamed` lambdas
--- is left alone.
+-- is left alone, and so is every `let … in` of a definition that binds more than
+-- that many with one: each holds the next in its body, directly or as a step of a
+-- `do`.
 
--- The most lambdas a block may bind for the pass to name them.
+-- The most lambdas a block, or a definition's `let … in`s, may bind for the pass
+-- to name them.
 maxNamed : Int
 maxNamed = 64
 
@@ -51,15 +54,21 @@ data Uses = Uses { reads : Int, applied : Int, most : Int }
 export
 nameLocalLambdas : (Pat -> Bool) -> CProgram -> CProgram
 nameLocalLambdas canMiss = mapBodies (_ body =>
-  if foldExpr (found e => found || bindsLambda e) False body then
-    rewriteExpr (nameLambda canMiss (foldExpr noteUses omEmpty body)) body
+  let inLets = foldExpr (n e => if letsLambda e then n + 1 else n) 0 body
+  if inLets > 0
+    || foldExpr (found e => found || blockLetsLambda e) False body then
+    let uses = foldExpr noteUses omEmpty body
+    rewriteExpr (nameLambda canMiss (inLets <= maxNamed) uses) body
   else
     body)
 
-bindsLambda : CExpr -> Bool
-bindsLambda (CLet _ (PVar _ _ _) (CLam _ _) _) = True
-bindsLambda (CBlock stmts) = any isLambdaLet stmts
-bindsLambda _ = False
+letsLambda : CExpr -> Bool
+letsLambda (CLet _ (PVar _ _ _) (CLam _ _) _) = True
+letsLambda _ = False
+
+blockLetsLambda : CExpr -> Bool
+blockLetsLambda (CBlock stmts) = any isLambdaLet stmts
+blockLetsLambda _ = False
 
 isLambdaLet : CStmt -> Bool
 isLambdaLet (CSLet _ (PVar _ _ _) (CLam _ _)) = True
@@ -82,9 +91,11 @@ noteUses acc e = match e
           (optionOr Uses { reads = 0, applied = 0, most = 0 } (omLookup x acc)))
         acc
 
-nameLambda : (Pat -> Bool) -> OrdMap Uses -> CExpr -> CExpr
-nameLambda canMiss uses e = match e
-  CLet isRec pat rhs body =>
+-- [e] with the functions it binds named, those of a `let … in` only when
+-- [namesLets].
+nameLambda : (Pat -> Bool) -> Bool -> OrdMap Uses -> CExpr -> CExpr
+nameLambda canMiss namesLets uses e = match e
+  CLet isRec pat rhs body if namesLets =>
     optionOr e (map (b => CLetGroup [b] body) (functionOf isRec pat rhs))
   CBlock stmts if namesBlock stmts => CBlock (nameStmts stmts)
   _ => e

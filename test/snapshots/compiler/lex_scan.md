@@ -1,5 +1,5 @@
 # META
-source_lines=1183
+source_lines=1211
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
@@ -500,9 +500,37 @@ radixTok ctx src _len pos e k depth id
 
 scanNumber : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 scanNumber ctx src len pos depth id
-  | isRadixPrefix src len pos = scanRadix ctx src len pos depth id
+  | isRadixPrefix src len pos && not (isGlued src len (numberEnd src len pos)) =
+    scanRadix ctx src len pos depth id
   | isMalformedRadixPrefix src len pos = malformedRadixTok ctx src len pos
+  | isGlued src len (numberEnd src len pos) =
+    gluedNumberTok ctx src len pos (numberEnd src len pos)
   | otherwise = numFinish ctx src len pos (digitsEnd src len pos) depth id
+
+-- The position after the number that begins at [pos], in any of its forms.
+numberEnd : Array Char -> Int -> Int -> Int
+numberEnd src len pos
+  | isRadixPrefix src len pos = radixEnd src len (pos + 2) (at src (pos + 1))
+  | otherwise =
+    let whole = digitsEnd src len pos
+    expEnd src len (if isFloatAt src len whole then
+      digitsEnd src len (whole + 1)
+    else
+      whole)
+
+-- Does a letter or `_` follow a number that ends at [e] with nothing between?
+-- `1a` would otherwise be the two arguments `1` and `a`.
+isGlued : Array Char -> Int -> Int -> Bool
+isGlued src len e = e < len && isAlnum (at src e)
+
+gluedNumberTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok
+gluedNumberTok ctx src len pos e =
+  let end = identEnd src len e
+  lexErrorTok
+    ctx
+    pos
+    end
+    (GluedNumber (copyCharRange src pos e) (copyCharRange src e end))
 
 -- `0x`/`0b`/`0o` immediately followed by the digit separator `_` (#677):
 -- `isRadixPrefix` already requires a VALID digit right after the prefix, so
@@ -1334,7 +1362,13 @@ emitOne cursor token next depth frame =
 (DTypeSig false "radixTok" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))))
 (DFunDef false "radixTok" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "e") (PVar "k") (PVar "depth") (PVar "id")) (EIf (EApp (EApp (EApp (EApp (EVar "radixLitOverflows") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "e")) (EVar "k")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wideIntTok") (EVar "ctx")) (EVar "src")) (EVar "pos")) (EVar "e")) (EVar "depth")) (EVar "id")) (EApp (EApp (EApp (EVar "sigRadixDigits") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "e"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EApp (EApp (EVar "TInt") (EApp (EApp (EApp (EApp (EApp (EVar "parseRadix") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "e")) (EApp (EVar "radixBase") (EVar "k"))) (ELit (LInt 0)))) (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "pos")) (EVar "e")))) (EVar "pos")) (EVar "e"))) (EVar "e")) (EVar "depth")) (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "scanNumber" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
-(DFunDef false "scanNumber" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "depth") (PVar "id")) (EIf (EApp (EApp (EApp (EVar "isRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanRadix") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EIf (EApp (EApp (EApp (EVar "isMalformedRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "malformedRadixTok") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "numFinish") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EVar "depth")) (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "scanNumber" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "depth") (PVar "id")) (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "isRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "isGlued") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "numberEnd") (EVar "src")) (EVar "len")) (EVar "pos"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanRadix") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EIf (EApp (EApp (EApp (EVar "isMalformedRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "malformedRadixTok") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EIf (EApp (EApp (EApp (EVar "isGlued") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "numberEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EApp (EApp (EApp (EApp (EApp (EVar "gluedNumberTok") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EVar "numberEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "numFinish") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EVar "depth")) (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "numberEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "numberEnd" ((PVar "src") (PVar "len") (PVar "pos")) (EIf (EApp (EApp (EApp (EVar "isRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "radixEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (DoExpr (EApp (EApp (EApp (EVar "expEnd") (EVar "src")) (EVar "len")) (EIf (EApp (EApp (EApp (EVar "isFloatAt") (EVar "src")) (EVar "len")) (EVar "whole")) (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "whole") (ELit (LInt 1)))) (EVar "whole"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isGlued" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "isGlued" ((PVar "src") (PVar "len") (PVar "e")) (EBinOp "&&" (EBinOp "<" (EVar "e") (EVar "len")) (EApp (EVar "isAlnum") (EApp (EApp (EVar "at") (EVar "src")) (EVar "e")))))
+(DTypeSig false "gluedNumberTok" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "RawTok")))))))
+(DFunDef false "gluedNumberTok" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "e")) (EBlock (DoLet false false (PVar "end") (EApp (EApp (EApp (EVar "identEnd") (EVar "src")) (EVar "len")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EVar "end")) (EApp (EApp (EVar "GluedNumber") (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "pos")) (EVar "e"))) (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "e")) (EVar "end")))))))
 (DTypeSig false "isMalformedRadixPrefix" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "isMalformedRadixPrefix" ((PVar "src") (PVar "len") (PVar "pos")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EVar "pos")) (ELit (LChar "0"))) (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "len"))) (EApp (EVar "radixKind") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (ELit (LChar "_")))))
 (DTypeSig false "malformedRadixTok" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "RawTok"))))))
@@ -1654,7 +1688,13 @@ emitOne cursor token next depth frame =
 (DTypeSig false "radixTok" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))))
 (DFunDef false "radixTok" ((PVar "ctx") (PVar "src") (PVar "_len") (PVar "pos") (PVar "e") (PVar "k") (PVar "depth") (PVar "id")) (EIf (EApp (EApp (EApp (EApp (EVar "radixLitOverflows") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "e")) (EVar "k")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wideIntTok") (EVar "ctx")) (EVar "src")) (EVar "pos")) (EVar "e")) (EVar "depth")) (EVar "id")) (EApp (EApp (EApp (EVar "sigRadixDigits") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "e"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "emitOne") (EVar "ctx")) (EApp (EApp (EApp (EVar "RTok") (EApp (EApp (EVar "TInt") (EApp (EApp (EApp (EApp (EApp (EVar "parseRadix") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "e")) (EApp (EVar "radixBase") (EVar "k"))) (ELit (LInt 0)))) (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "pos")) (EVar "e")))) (EVar "pos")) (EVar "e"))) (EVar "e")) (EVar "depth")) (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "scanNumber" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok"))))))))
-(DFunDef false "scanNumber" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "depth") (PVar "id")) (EIf (EApp (EApp (EApp (EVar "isRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanRadix") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EIf (EApp (EApp (EApp (EVar "isMalformedRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "malformedRadixTok") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "numFinish") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EVar "depth")) (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "scanNumber" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "depth") (PVar "id")) (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "isRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "isGlued") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "numberEnd") (EVar "src")) (EVar "len")) (EVar "pos"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanRadix") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EVar "depth")) (EVar "id")) (EIf (EApp (EApp (EApp (EVar "isMalformedRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "malformedRadixTok") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EIf (EApp (EApp (EApp (EVar "isGlued") (EVar "src")) (EVar "len")) (EApp (EApp (EApp (EVar "numberEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EApp (EApp (EApp (EApp (EApp (EVar "gluedNumberTok") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EVar "numberEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "numFinish") (EVar "ctx")) (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (EVar "depth")) (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "numberEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "numberEnd" ((PVar "src") (PVar "len") (PVar "pos")) (EIf (EApp (EApp (EApp (EVar "isRadixPrefix") (EVar "src")) (EVar "len")) (EVar "pos")) (EApp (EApp (EApp (EApp (EVar "radixEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EVar "pos"))) (DoExpr (EApp (EApp (EApp (EVar "expEnd") (EVar "src")) (EVar "len")) (EIf (EApp (EApp (EApp (EVar "isFloatAt") (EVar "src")) (EVar "len")) (EVar "whole")) (EApp (EApp (EApp (EVar "digitsEnd") (EVar "src")) (EVar "len")) (EBinOp "+" (EVar "whole") (ELit (LInt 1)))) (EVar "whole"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isGlued" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "isGlued" ((PVar "src") (PVar "len") (PVar "e")) (EBinOp "&&" (EBinOp "<" (EVar "e") (EVar "len")) (EApp (EVar "isAlnum") (EApp (EApp (EVar "at") (EVar "src")) (EVar "e")))))
+(DTypeSig false "gluedNumberTok" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "RawTok")))))))
+(DFunDef false "gluedNumberTok" ((PVar "ctx") (PVar "src") (PVar "len") (PVar "pos") (PVar "e")) (EBlock (DoLet false false (PVar "end") (EApp (EApp (EApp (EVar "identEnd") (EVar "src")) (EVar "len")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "lexErrorTok") (EVar "ctx")) (EVar "pos")) (EVar "end")) (EApp (EApp (EVar "GluedNumber") (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "pos")) (EVar "e"))) (EApp (EApp (EApp (EVar "copyCharRange") (EVar "src")) (EVar "e")) (EVar "end")))))))
 (DTypeSig false "isMalformedRadixPrefix" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "isMalformedRadixPrefix" ((PVar "src") (PVar "len") (PVar "pos")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EVar "pos")) (ELit (LChar "0"))) (EBinOp "<" (EBinOp "+" (EVar "pos") (ELit (LInt 2))) (EVar "len"))) (EApp (EVar "radixKind") (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))) (EBinOp "==" (EApp (EApp (EVar "at") (EVar "src")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (ELit (LChar "_")))))
 (DTypeSig false "malformedRadixTok" (TyFun (TyCon "ScanCursor") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "RawTok"))))))

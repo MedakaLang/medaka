@@ -22,6 +22,7 @@ expEnd : Array Char -> Int -> Int -> Int
 floatIsFinite : Float -> Bool
 floatTok : ScanCursor -> Array Char -> Int -> Int -> Int -> Int -> LexFrame -> RawTok
 floatTokEnd : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
+gluedNumberTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok
 handleNewline : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 identEnd : Array Char -> Int -> Int -> Int
 identToken : Array Char -> Int -> Int -> Token
@@ -33,6 +34,7 @@ isContinued : LiteralPart -> Bool
 isExpMarker : Char -> Bool
 isExprEnd : Char -> Bool
 isFloatAt : Array Char -> Int -> Int -> Bool
+isGlued : Array Char -> Int -> Int -> Bool
 isMalformedExpDot : Array Char -> Int -> Int -> Bool
 isMalformedLeadingDot : Array Char -> Int -> Int -> Bool
 isMalformedRadixPrefix : Array Char -> Int -> Int -> Bool
@@ -55,6 +57,7 @@ malformedTrailingDotTok : ScanCursor -> Array Char -> Int -> Int -> RawTok
 minusTok : Array Char -> Int -> Int -> Token
 nextIsComment : Array Char -> Int -> Int -> Bool
 numFinish : ScanCursor -> Array Char -> Int -> Int -> Int -> Int -> LexFrame -> RawTok
+numberEnd : Array Char -> Int -> Int -> Int
 openBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 opensByteLiteral : Array Char -> Int -> Int -> Bool
 opensRawLiteral : Array Char -> Int -> Int -> Bool

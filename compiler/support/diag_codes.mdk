@@ -61,6 +61,7 @@ public export data DiagCode =
   | LByteLiteralIdent
   | LByteNonAscii
   | LFloatOverflow
+  | LGluedNumber
   | LHsDollar
   | LHsLambda
   | LIntOverflow
@@ -283,6 +284,7 @@ codeText LBlockcomment = "L-BLOCKCOMMENT"
 codeText LByteLiteralIdent = "L-BYTE-LITERAL-IDENT"
 codeText LByteNonAscii = "L-BYTE-NON-ASCII"
 codeText LFloatOverflow = "L-FLOAT-OVERFLOW"
+codeText LGluedNumber = "L-GLUED-NUMBER"
 codeText LHsDollar = "L-HS-DOLLAR"
 codeText LHsLambda = "L-HS-LAMBDA"
 codeText LIntOverflow = "L-INT-OVERFLOW"
@@ -503,8 +505,8 @@ allDiagCodes = [
   EStackOverflow, EVariantUpdateMiss, EVmFailure, EWasmNoBinding,
   LBadByteLiteral, LBadChar, LBadCharLiteral, LBadEscape, LBadUnicodeEscape,
   LBareUnicodeEscape, LBlockcomment, LByteLiteralIdent, LByteNonAscii,
-  LFloatOverflow, LHsDollar, LHsLambda, LIntOverflow, LMalformedFloat,
-  LMalformedRadix, LQuoteAfterBlock, LRawEndsEarly, LSemicolon,
+  LFloatOverflow, LGluedNumber, LHsDollar, LHsLambda, LIntOverflow,
+  LMalformedFloat, LMalformedRadix, LQuoteAfterBlock, LRawEndsEarly, LSemicolon,
   LUnterminatedComment, LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword,
   PDoEndsInBinding, PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase,
   PHsOperator, PHsSig, PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse,
