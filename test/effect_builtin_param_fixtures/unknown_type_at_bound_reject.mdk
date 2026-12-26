@@ -1,0 +1,75 @@
+-- The authority a still-open type takes at a bounded slot is held to the
+-- slot's bound, so what reaches it later is refused where it is passed: a
+-- literal outside the bound, unbounded text, a path of another bound.
+type Cfg = String @FileRead "cfg/*"
+
+type Etc = String @FileRead "etc/*"
+
+data Job = Job { name : String, etc : Etc }
+
+size : Cfg -> Int
+size _ = 1
+
+sizeEtc : Etc -> Int
+sizeEtc _ = 2
+
+texts : List String
+texts = ["x"]
+
+localRead : Unit -> <FileRead "cfg/*"> Result String String
+localRead _ =
+  let read = p => readFile p
+  read "etc/passwd"
+
+localSize : Unit -> Int
+localSize _ =
+  let measure = p => size p
+  measure "etc/passwd"
+
+unsigned p = size p
+
+viaUnsigned : Unit -> Int
+viaUnsigned _ = unsigned "etc/x"
+
+twice : Unit -> (Int, Int)
+twice _ =
+  let measure = p => size p
+  (measure "cfg/a", measure "etc/b")
+
+overText : Unit -> List Int
+overText _ = map (p => size p) texts
+
+readText : List String -> <FileRead "cfg/*"> List (Result String String)
+readText ss = map (p => readFile p) ss
+
+readLiteral : Unit -> <FileRead "cfg/*"> List (Result String String)
+readLiteral _ = map (p => readFile p) ["etc/a"]
+
+plainField : Job -> Int
+plainField j = (r => size r.name) j
+
+otherField : Job -> Int
+otherField j = (r => size r.etc) j
+
+bothBounds : String -> (Int, Int)
+bothBounds s = (p => (size p, sizeEtc p)) s
+
+kept = Ref None
+
+readKept : Unit -> Int
+readKept _ = match !kept
+  Some p => size p
+  None => 0
+
+keep : Unit -> Unit
+keep _ = kept := Some "etc/x"
+
+held = Ref None
+
+-- The authority of a cell nothing has written is not known yet, so the row a
+-- signature must declare for a read of it is the label's whole domain.
+undeclared : Unit -> Option (Result String String)
+undeclared _ = map (p => readFile p) !held
+
+main : <Stdout> Unit
+main = println 1

@@ -222,8 +222,12 @@ test "a wrapper publishes its argument's authority, not a fresh universal" = exp
     expectEqual
       "(path : String) -> <Store path> Int"
       (schemeOf "ld = load\n" "ld"),
-    -- an unsigned wrapper of an unqualified argument reads any path
-    expectEqual "String -> <Store> Int" (schemeOf "w p = load p\n" "w"),
+    -- an unsigned wrapper's parameter takes the type `load` declares for it
+    expectEqual "(a : String) -> <Store a> Int" (schemeOf "w p = load p\n" "w"),
+    -- one whose argument is text first reads any path
+    expectEqual
+      "String -> <Store> Int"
+      (schemeOf "w p = load (p ++ \"\")\n" "w"),
   ]
 
 test "branches join and a let-bound literal is seen through" = expectAll [
@@ -529,7 +533,12 @@ test "a qualified field is a proof source: construction checks the stored value"
           open path = H path
           """)
         "open"),
-    expectEqual "String -> H *" (schemeOf (handle ++ "anyH s = H s\n") "anyH"),
+    expectEqual
+      "(a : String) -> H a"
+      (schemeOf (handle ++ "anyH s = H s\n") "anyH"),
+    expectEqual
+      "String -> H *"
+      (schemeOf (handle ++ "anyH s = H (s ++ \"\")\n") "anyH"),
   ]
 
 test "matching recovers the declared qualifier and nothing more" = expectAll [
@@ -2118,7 +2127,8 @@ test "an authority bounded below by the top is solved, not kept" =
   expectEqual
     "Bool -> String -> String -> Dir * -> Dir *"
     (schemeOf
-      (residual "pickPath c a b h = sub h (if c then a else b)\n")
+      (residual
+        "pickPath c a b h = sub h (if c then a ++ \"\" else b ++ \"\")\n")
       "pickPath")
 
 aliasResidualLine : Option Int

@@ -1,5 +1,5 @@
 # META
-source_lines=3811
+source_lines=3861
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -152,6 +152,7 @@ import types.tc_unify.{
   optionOrFresh,
   performEffect,
   poisonMismatchVars,
+  unknownAtSlot,
   predicateSlotArgs,
   predicateSlotCSlots,
   recordFileValueFlow,
@@ -483,7 +484,16 @@ infer env (ELoc l e) =
 -- error (see typeMismatch).  The chain's walk gets its own context; an inline
 -- nested `do` block (`a <- (do ...)`) mints another, so its first report never
 -- un-blames a LATER statement of the outer chain (#894 review finding 2).
-infer env (EDoOrigin l e) =
+infer env (EDoOrigin l e) = infer (inDoChain env l e) e
+
+-- A pattern written as an expression, which resolve refuses.  An editor's drive types a
+-- refused module too, and its other names keep their types.
+infer env (EAsPat _ _ | EOrPat _) = freshVar env.teDyn.dcModule ()
+infer _env _ = panic "typecheck: unsupported expression"
+
+-- [env] for the walk of the do-lowered chain [e], whose block is at [l].
+inDoChain : TcEnv -> Loc -> Expr -> TcEnv
+inDoChain env l e =
   if isDoLoweredAndThenCalleeExpr (EDoOrigin l e) then noteDoStatement env.teDyn
   -- #824: the lowered chain's synthesized callee names the herald
   -- (`deferThen` for a `defer` block), so the "requires a monad" reframe can
@@ -494,12 +504,7 @@ infer env (EDoOrigin l e) =
     doReported = Ref False,
     doUnitReported = Ref False,
   }
-  infer { env | teDyn = { env.teDyn | dcDo = Some doCtx } } e
-
--- A pattern written as an expression, which resolve refuses.  An editor's drive types a
--- refused module too, and its other names keep their types.
-infer env (EAsPat _ _ | EOrPat _) = freshVar env.teDyn.dcModule ()
-infer _env _ = panic "typecheck: unsupported expression"
+  { env | teDyn = { env.teDyn | dcDo = Some doCtx } }
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
 -- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the
@@ -1859,6 +1864,21 @@ inferExpected env (EBinOp "::" h t (OpPlace decl ev)) expected =
     binopOf env ev "::" h t dref ht tt
   else
     infer env (EBinOp "::" h t (OpPlace decl ev))
+-- `x |> f` is `f x`: the function is read against an arrow to [expected] and
+-- the argument against the parameter that leaves, as that application's are.
+inferExpected env (EBinOp "|>" x f (OpPlace decl ev)) expected
+  | monoHasQualifier expected =
+    let mctx = env.teDyn.dcModule
+    let arrow = TFun (freshVar mctx ()) (openRow mctx ()) expected
+    let ft = inferExpected env f arrow
+    let xt = pipedArgument env x ft expected
+    binopOf env ev "|>" x f (siteRouteCell mctx.mcGraph ev) xt ft
+  | otherwise = infer env (EBinOp "|>" x f (OpPlace decl ev))
+-- A `do` block is the chain of binds it lowers to, read against [expected] as
+-- that application is.  The marker on a bind's own callee is no chain.
+inferExpected env (EDoOrigin l e) expected
+  | isDoLoweredAndThenCalleeExpr (EDoOrigin l e) = infer env (EDoOrigin l e)
+  | otherwise = inferExpected (inDoChain env l e) e expected
 inferExpected env (ETuple es) expected =
   let slots = map (_ => freshVar env.teDyn.dcModule ()) es
   if builtAt env (tupleMono slots) expected then
@@ -1872,8 +1892,8 @@ inferExpected env e expected
   | otherwise = inferResultFirst env e expected
 
 -- ── A new value meets a declared qualifier (EFFECTS-SEMANTICS §4.1) ───────
--- A list, a tuple and a constructor application build a value nothing else
--- holds yet, so the declared type chooses the type each part is stored at
+-- A list, a tuple and an application build a value nothing else holds yet, so
+-- the declared type chooses the type each part is stored at
 -- before the parts are inferred, and each part then flows into its slot as an
 -- argument flows into a parameter: a literal under `List (String @"a/*")` is
 -- held to the bound by its own text.  Inferred parts first, the literal is a
@@ -1886,9 +1906,7 @@ inferExpected env e expected
 -- own check reports a mismatch as it always did.
 builtAt : TcEnv -> Mono -> Mono -> Bool
 builtAt env built expected =
-  if monoHasQualifier expected
-    && isSome (headTyconNameMono expected)
-    && not (spineHeadsClash built expected) then
+  if monoHasQualifier expected && meetsBuilt built expected then
     unifyIn env.teDyn built expected
     True
   else
@@ -1935,25 +1953,20 @@ partInto env e slot actual = match normalize actual
   TQual _ _ | TVar _ => actual
   _ => checkedInto env e slot actual
 
--- Whether [e] builds a new value: a list, a cons, a tuple, or a constructor
--- applied.
+-- Whether [e] builds a new value: a list, a cons, a tuple, or an application,
+-- whose result nothing else holds yet (a pipe is an application, and a `do`
+-- block the one it lowers to).
 buildsValue : Expr -> Bool
 buildsValue (ELoc _ inner) = buildsValue inner
 buildsValue (EListLit _) = True
 buildsValue (EBinOp "::" _ _ _) = True
 buildsValue (ETuple _) = True
-buildsValue (EApp f _) = constructorHead (appHead f)
+buildsValue (EApp _ _) = True
+buildsValue (EBinOp "|>" _ _ _) = True
+buildsValue (EDoOrigin _ inner) = buildsValue inner
 -- Every other form names or computes a value that exists already.
 -- lint-disable-next-line rule-walker-wildcard
 buildsValue _ = False
-
--- The head of an application spine.
-appHead : Expr -> Expr
-appHead (EApp f _) = appHead f
-appHead (ELoc _ (EApp f _)) = appHead f
--- Any other form is the head itself.
--- lint-disable-next-line rule-walker-wildcard
-appHead e = e
 
 -- An argument that builds a new value meets the qualifier its parameter
 -- declares as a declared binding's right-hand side meets its own.
@@ -1968,35 +1981,27 @@ inferArgumentAt env x domain
   | endsIn buildsValue x && monoHasQualifier domain = inferExpected env x domain
   | otherwise = infer env x
 
--- Whether [e] is a data constructor, by the namespace resolve stamped on it.
-constructorHead : Expr -> Bool
-constructorHead (ELoc _ inner) = constructorHead inner
-constructorHead (ERef _ (Global (Ident NsCtor _ _))) = True
--- Every other head is a function or a value, whose result is its own.
--- lint-disable-next-line rule-walker-wildcard
-constructorHead _ = False
-
--- A constructor applied to [args], read against [expected].  An argument the
--- constructor stores at one of its type's parameters is read against the type
--- [expected] gives that parameter (`slotFor`) and judged as a part is; any
--- other argument is read against the type the constructor declares for it,
--- with each parameter in that type at what [expected] gives it (`atSlots`): a
--- field `List a` is read as the list [expected] says it is, whichever
--- argument would have fixed `a` first.
+-- A constructor or a function applied to [args], read against [expected].  An
+-- argument stored at one of the parameters of the type the application builds
+-- is read against the type [expected] gives that parameter (`slotFor`) and
+-- judged as a part is; any other argument is read against the type declared
+-- for it, with each parameter in that type at what [expected] gives it
+-- (`atSlots`): a field `List a` is read as the list [expected] says it is,
+-- whichever argument would have fixed `a` first.
 inferBuiltAt : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferBuiltAt env hd args expected =
   let ft = infer env hd
   let built = match resultAfterArrows (listLen args) ft
-    Some res if isSome (headTyconNameMono expected)
-      && not (spineHeadsClash res expected) => Some res
+    Some res if meetsBuilt res expected => Some res
     _ => None
   snd (fold (builtArgument env built expected) (hd, ft) args)
 
--- One more argument of a constructor read against [expected]: the application
--- so far and its type, before and after.  Only an argument stored at a type
--- parameter has a slot.  A lambda, and any argument without one, is read as
--- `inferAppExpr` reads an argument, with the arguments before it applied: a
--- lambda's parameter may be typed by an earlier argument alone.
+-- One more argument of an application read against [expected]: the
+-- application so far and its type, before and after.  Only an argument stored
+-- at a type parameter has a slot.  A lambda is read against its parameter's
+-- type with the arguments before it applied, which may alone type its
+-- parameter, and returns at what [expected] gives (`returningAtSlots`); any
+-- other argument without a slot is read as `inferAppExpr` reads one.
 builtArgument : TcEnv ->
   Option Mono ->
   Mono ->
@@ -2007,7 +2012,8 @@ builtArgument env built expected (appSoFar, ft) x =
   let dom = funDomain env.teDyn.dcModule (normalize ft)
   let res = match (lamUnderLoc x, parameterSlot dom built expected)
     (Some (loc, pats, body), _) =>
-      let xt = inferLamChecked (envAtIfSome loc env) (Some dom) pats body
+      let want = returningAtSlots built expected dom
+      let xt = inferLamChecked (envAtIfSome loc env) (Some want) pats body
       inferApp env (EApp appSoFar x) ft xt
     (None, Some slot) => inferCall env appSoFar x ft (inferPart env x slot)
     (None, None) =>
@@ -2017,6 +2023,49 @@ builtArgument env built expected (appSoFar, ft) x =
       inferCall env appSoFar x ft (inferArgumentAt env x declared)
   settleFieldReads env.teDyn.dcModule False
   (EApp appSoFar x, res)
+
+-- The argument of a pipe into a function of type [ft], read as the one
+-- argument of that application is (`builtArgument`).
+pipedArgument : TcEnv -> Expr -> Mono -> Mono -> Mono
+pipedArgument env x ft expected = match normalize ft
+  TFun dom _ res if meetsBuilt
+    res
+    expected => match parameterSlot dom (Some res) expected
+    Some slot => inferPart env x slot
+    None => inferArgumentAt env x (atSlots res expected dom)
+  _ => infer env x
+
+-- Whether [res], the type an application builds, can be read against
+-- [expected]: the two have one head, [res] is still a parameter, or both are
+-- functions whose results can.
+meetsBuilt : Mono -> Mono -> Bool
+meetsBuilt res expected = match (normalize res, normalize expected)
+  (TFun _ _ a, TFun _ _ b) => meetsBuilt a b
+  _ =>
+    (isSome (headTyconNameMono expected) || isApplied expected)
+      && not (spineHeadsClash res expected)
+
+-- A type applied to an argument, whatever its head: `f a` with `f` still open.
+isApplied : Mono -> Bool
+isApplied t = match normalize t
+  TApp _ _ => True
+  _ => False
+
+-- [dom], the type of a parameter that is a function, with the type it returns
+-- read at what [expected] gives each parameter of the type the application
+-- builds (`atSlots`): the lambda passed for it returns a value the application
+-- stores there.  A parameter that is itself one of those parameters stays
+-- open, so the lambda keeps parameters of its own and joins a named function
+-- stored beside it.
+returningAtSlots : Option Mono -> Mono -> Mono -> Mono
+returningAtSlots None _ dom = dom
+returningAtSlots (Some res) expected dom = match normalize dom
+  TFun a row b => TFun a row (returning b)
+  _ => dom
+  where
+    returning t = match normalize t
+      TFun a row b => TFun a row (returning b)
+      other => atSlots res expected other
 
 -- The type [expected] gives a constructor's parameter [dom], when [dom] is
 -- still one of the parameters of the type the constructor builds.
@@ -2091,9 +2140,7 @@ inferResultFirst env e expected =
         inferAppResultFirst env hd args expected
   else match appSpineExpr e
     (hd, args) =>
-      if isNonEmptyL args
-        && constructorHead hd
-        && monoHasQualifier expected then
+      if isNonEmptyL args && monoHasQualifier expected then
         inferBuiltAt env hd args expected
       else
         infer env e
@@ -2236,11 +2283,13 @@ inferCall env f x ft xt = match tupleCallShapeHint f x ft
         (res, help, fix) :: mctx.mcCells.tupleCallCandidates.value
       res
 
--- peek through an ELoc wrapper to a lambda; returns its loc, params and body.
--- Non-lambda arguments (the common case) take the ordinary inference path.
+-- A lambda under its location wrappers, with the innermost location, its
+-- parameters and its body.  A parenthesised lambda is under two: the atom's
+-- and the lambda's own.  Any other argument takes the ordinary path.
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 lamUnderLoc (ELam pats body) = Some (None, pats, body)
 lamUnderLoc (ELoc l (ELam pats body)) = Some (Some l, pats, body)
+lamUnderLoc (ELoc _ (inner@(ELoc _ _))) = lamUnderLoc inner
 lamUnderLoc _ = None
 
 -- the function's first parameter type (the lambda's expected type), or a fresh
@@ -2526,6 +2575,7 @@ argumentIntoOrd valueFirst env arg dom xt =
     None => ()
   match normalize dom
     TQual d q =>
+      unknownAtSlot env.teDyn xt d q
       -- A value of another type is reported as that, and has no authority to
       -- hold to the slot's.
       let (mistyped, _) = erredDuring env.teDyn.dcModule (_ =>
@@ -3823,7 +3873,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalLet" false) (mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "noteExprPart" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "ppTypeHere" false) (mem "recordTypeError" false) (mem "wholeExprOf" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "settlePendingJoins" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantSlotAuthority" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "unknownAtSlot" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "settlePendingJoins" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantSlotAuthority" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "declaredVarMonos" false) (mem "sigVarsIn" false) (mem "instantiateSigTracked" false) (mem "sigToSchemeTvs" false) (mem "headAnnotTy" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "improveAnnotatedGoals" false) (mem "isLocalAbsName" false) (mem "pushLocalDictApp" false))))
@@ -3887,9 +3937,11 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "infer" ((PVar "env") (PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EApp (EApp (EVar "inferIntRange") (EVar "env")) (EVar "lo")) (EVar "hi")) (EApp (EVar "tconBuiltin") (ELit (LString "Array")))))
 (DFunDef false "infer" ((PVar "env") (PCon "EHeadAnnot" (PVar "e") (PVar "ty"))) (EApp (EApp (EApp (EVar "inferHeadAnnot") (EVar "env")) (EVar "e")) (EVar "ty")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "envAt") (EApp (EVar "Some") (EVar "l"))) (EVar "env"))) (DoLet false false (PVar "ty") (EApp (EApp (EVar "infer") (EVar "at")) (EVar "e"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "name")) (EApp (EApp (EApp (EApp (EVar "recordOccurrenceFileBound") (EVar "at")) (EApp (EApp (EVar "ELoc") (EVar "l")) (EVar "e"))) (EVar "name")) (EVar "ty")))) (EApp (EVar "occurrenceName") (EVar "e")))) (DoExpr (EVar "ty"))))
-(DFunDef false "infer" ((PVar "env") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EBlock (DoExpr (EIf (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EApp (EVar "noteDoStatement") (EFieldAccess (EVar "env") "teDyn")) (ELit LUnit))) (DoLet false false (PVar "doCtx") (ERecordCreate "DoCtx" ((fa "doLoc" (EVar "l")) (fa "doDeferred" (EApp (EVar "doChainIsDeferred") (EVar "e"))) (fa "doReported" (EApp (EVar "Ref") (EVar "False"))) (fa "doUnitReported" (EApp (EVar "Ref") (EVar "False")))))) (DoExpr (EApp (EApp (EVar "infer") (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcDo" (EApp (EVar "Some") (EVar "doCtx"))))))))) (EVar "e")))))
+(DFunDef false "infer" ((PVar "env") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "infer") (EApp (EApp (EApp (EVar "inDoChain") (EVar "env")) (EVar "l")) (EVar "e"))) (EVar "e")))
 (DFunDef false "infer" ((PVar "env") (POr (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild))) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit)))
 (DFunDef false "infer" ((PVar "_env") PWild) (EApp (EVar "panic") (ELit (LString "typecheck: unsupported expression"))))
+(DTypeSig false "inDoChain" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))
+(DFunDef false "inDoChain" ((PVar "env") (PVar "l") (PVar "e")) (EBlock (DoExpr (EIf (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EApp (EVar "noteDoStatement") (EFieldAccess (EVar "env") "teDyn")) (ELit LUnit))) (DoLet false false (PVar "doCtx") (ERecordCreate "DoCtx" ((fa "doLoc" (EVar "l")) (fa "doDeferred" (EApp (EVar "doChainIsDeferred") (EVar "e"))) (fa "doReported" (EApp (EVar "Ref") (EVar "False"))) (fa "doUnitReported" (EApp (EVar "Ref") (EVar "False")))))) (DoExpr (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcDo" (EApp (EVar "Some") (EVar "doCtx")))))))))))
 (DTypeSig false "doChainIsDeferred" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "doChainIsDeferred" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "doChainIsDeferred") (EVar "f")))
 (DFunDef false "doChainIsDeferred" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "doChainIsDeferred") (EVar "e")))
@@ -4132,10 +4184,12 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "inferExpected" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body")) (PVar "expected")) (EMatch (EApp (EVar "normalize") (EVar "expected")) (arm (PCon "TFun" PWild PWild PWild) () (EApp (EApp (EApp (EApp (EVar "inferLamChecked") (EApp (EApp (EVar "envAtIfSome") (EApp (EVar "exprLoc") (EVar "body"))) (EVar "env"))) (EApp (EVar "Some") (EApp (EVar "normalize") (EVar "expected")))) (EVar "pats")) (EVar "body"))) (arm (PVar "want") () (EMatch (EApp (EVar "headTyconNameMono") (EVar "want")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "inferLamWhereValue") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "want"))) (arm (PCon "None") () (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EVar "ELam") (EVar "pats")) (EVar "body"))))))))
 (DFunDef false "inferExpected" ((PVar "env") (PCon "EListLit" (PVar "es")) (PVar "expected")) (EBlock (DoLet false false (PVar "elem") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "es")) (EApp (EApp (EApp (EVar "builtAt") (EVar "env")) (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "List")))) (EVar "elem"))) (EVar "expected"))) (EApp (EApp (EApp (EVar "inferListLitAt") (EVar "env")) (EVar "es")) (EVar "elem")) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EVar "EListLit") (EVar "es")))))))
 (DFunDef false "inferExpected" ((PVar "env") (PCon "EBinOp" (PLit (LString "::")) (PVar "h") (PVar "t") (PCon "OpPlace" (PVar "decl") (PVar "ev"))) (PVar "expected")) (EBlock (DoLet false false (PVar "elem") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false false (PVar "list") (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "List")))) (EVar "elem"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "builtAt") (EVar "env")) (EVar "list")) (EVar "expected")) (EBlock (DoLet false false (PVar "dref") (EApp (EApp (EVar "siteRouteCell") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "ev"))) (DoLet false false (PVar "ht") (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "h")) (EVar "elem"))) (DoLet false false (PVar "tt") (EApp (EApp (EApp (EVar "inferExpected") (EVar "env")) (EVar "t")) (EVar "list"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "binopOf") (EVar "env")) (EVar "ev")) (ELit (LString "::"))) (EVar "h")) (EVar "t")) (EVar "dref")) (EVar "ht")) (EVar "tt")))) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "::"))) (EVar "h")) (EVar "t")) (EApp (EApp (EVar "OpPlace") (EVar "decl")) (EVar "ev"))))))))
+(DFunDef false "inferExpected" ((PVar "env") (PCon "EBinOp" (PLit (LString "|>")) (PVar "x") (PVar "f") (PCon "OpPlace" (PVar "decl") (PVar "ev"))) (PVar "expected")) (EIf (EApp (EVar "monoHasQualifier") (EVar "expected")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "arrow") (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (EApp (EApp (EVar "openRow") (EVar "mctx")) (ELit LUnit))) (EVar "expected"))) (DoLet false false (PVar "ft") (EApp (EApp (EApp (EVar "inferExpected") (EVar "env")) (EVar "f")) (EVar "arrow"))) (DoLet false false (PVar "xt") (EApp (EApp (EApp (EApp (EVar "pipedArgument") (EVar "env")) (EVar "x")) (EVar "ft")) (EVar "expected"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "binopOf") (EVar "env")) (EVar "ev")) (ELit (LString "|>"))) (EVar "x")) (EVar "f")) (EApp (EApp (EVar "siteRouteCell") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ev"))) (EVar "xt")) (EVar "ft")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "|>"))) (EVar "x")) (EVar "f")) (EApp (EApp (EVar "OpPlace") (EVar "decl")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "inferExpected" ((PVar "env") (PCon "EDoOrigin" (PVar "l") (PVar "e")) (PVar "expected")) (EIf (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "inferExpected") (EApp (EApp (EApp (EVar "inDoChain") (EVar "env")) (EVar "l")) (EVar "e"))) (EVar "e")) (EVar "expected")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "inferExpected" ((PVar "env") (PCon "ETuple" (PVar "es")) (PVar "expected")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit)))) (EVar "es"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "builtAt") (EVar "env")) (EApp (EVar "tupleMono") (EVar "slots"))) (EVar "expected")) (EApp (EApp (EApp (EVar "inferTupleAt") (EVar "env")) (EVar "es")) (EVar "slots")) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EVar "ETuple") (EVar "es")))))))
 (DFunDef false "inferExpected" ((PVar "env") (PVar "e") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "isArrow") (EVar "expected")) (EApp (EVar "endsInLambda") (EVar "e"))) (EApp (EApp (EApp (EVar "inferTails") (EVar "env")) (EApp (EVar "Some") (EVar "expected"))) (EVar "e")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "buildsValue") (EVar "e"))) (EApp (EApp (EVar "endsIn") (EVar "buildsValue")) (EVar "e"))) (EApp (EVar "monoHasQualifier") (EVar "expected"))) (EApp (EApp (EApp (EVar "inferTails") (EVar "env")) (EApp (EVar "Some") (EVar "expected"))) (EVar "e")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "inferResultFirst") (EVar "env")) (EVar "e")) (EVar "expected")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "builtAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))
-(DFunDef false "builtAt" ((PVar "env") (PVar "built") (PVar "expected")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "monoHasQualifier") (EVar "expected")) (EApp (EVar "isSome") (EApp (EVar "headTyconNameMono") (EVar "expected")))) (EApp (EVar "not") (EApp (EApp (EVar "spineHeadsClash") (EVar "built")) (EVar "expected")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "built")) (EVar "expected"))) (DoExpr (EVar "True"))) (EVar "False")))
+(DFunDef false "builtAt" ((PVar "env") (PVar "built") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "monoHasQualifier") (EVar "expected")) (EApp (EApp (EVar "meetsBuilt") (EVar "built")) (EVar "expected"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "built")) (EVar "expected"))) (DoExpr (EVar "True"))) (EVar "False")))
 (DTypeSig false "inferListLitAt" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "inferListLitAt" ((PVar "env") (PVar "es") (PVar "elem")) (EBlock (DoLet false false (PVar "produced") (EApp (EApp (EApp (EVar "checkedEach") (EVar "env")) (EVar "es")) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "elem"))) (EVar "es")))) (DoLet false false (PVar "joined") (EApp (EApp (EApp (EVar "joinValueTypes") (EFieldAccess (EVar "env") "teDyn")) (EVar "JoinList")) (EVar "produced"))) (DoExpr (EApp (EApp (EApp (EVar "storedAt") (EVar "env")) (EApp (EApp (EVar "zipL") (EVar "es")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "produced")))) (EVar "joined"))) (DoExpr (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "List")))) (EVar "joined")))))
 (DTypeSig false "inferTupleAt" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono")))))
@@ -4152,24 +4206,27 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "buildsValue" ((PCon "EListLit" PWild)) (EVar "True"))
 (DFunDef false "buildsValue" ((PCon "EBinOp" (PLit (LString "::")) PWild PWild PWild)) (EVar "True"))
 (DFunDef false "buildsValue" ((PCon "ETuple" PWild)) (EVar "True"))
-(DFunDef false "buildsValue" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "constructorHead") (EApp (EVar "appHead") (EVar "f"))))
+(DFunDef false "buildsValue" ((PCon "EApp" PWild PWild)) (EVar "True"))
+(DFunDef false "buildsValue" ((PCon "EBinOp" (PLit (LString "|>")) PWild PWild PWild)) (EVar "True"))
+(DFunDef false "buildsValue" ((PCon "EDoOrigin" PWild (PVar "inner"))) (EApp (EVar "buildsValue") (EVar "inner")))
 (DFunDef false "buildsValue" (PWild) (EVar "False"))
-(DTypeSig false "appHead" (TyFun (TyCon "Expr") (TyCon "Expr")))
-(DFunDef false "appHead" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "appHead") (EVar "f")))
-(DFunDef false "appHead" ((PCon "ELoc" PWild (PCon "EApp" (PVar "f") PWild))) (EApp (EVar "appHead") (EVar "f")))
-(DFunDef false "appHead" ((PVar "e")) (EVar "e"))
 (DTypeSig false "inferArgument" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "inferArgument" ((PVar "env") (PVar "x") (PVar "ft")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "domain") PWild PWild) () (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EVar "domain"))) (arm PWild () (EApp (EApp (EVar "infer") (EVar "env")) (EVar "x")))))
 (DTypeSig false "inferArgumentAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "inferArgumentAt" ((PVar "env") (PVar "x") (PVar "domain")) (EIf (EBinOp "&&" (EApp (EApp (EVar "endsIn") (EVar "buildsValue")) (EVar "x")) (EApp (EVar "monoHasQualifier") (EVar "domain"))) (EApp (EApp (EApp (EVar "inferExpected") (EVar "env")) (EVar "x")) (EVar "domain")) (EIf (EVar "otherwise") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "x")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "constructorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "constructorHead" ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "constructorHead") (EVar "inner")))
-(DFunDef false "constructorHead" ((PCon "ERef" PWild (PCon "Global" (PCon "Ident" (PCon "NsCtor") PWild PWild)))) (EVar "True"))
-(DFunDef false "constructorHead" (PWild) (EVar "False"))
 (DTypeSig false "inferBuiltAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Mono"))))))
-(DFunDef false "inferBuiltAt" ((PVar "env") (PVar "hd") (PVar "args") (PVar "expected")) (EBlock (DoLet false false (PVar "ft") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "hd"))) (DoLet false false (PVar "built") (EMatch (EApp (EApp (EVar "resultAfterArrows") (EApp (EVar "listLen") (EVar "args"))) (EVar "ft")) (arm (PCon "Some" (PVar "res")) ((GBool (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "headTyconNameMono") (EVar "expected"))) (EApp (EVar "not") (EApp (EApp (EVar "spineHeadsClash") (EVar "res")) (EVar "expected")))))) (EApp (EVar "Some") (EVar "res"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EApp (EVar "builtArgument") (EVar "env")) (EVar "built")) (EVar "expected"))) (ETuple (EVar "hd") (EVar "ft"))) (EVar "args"))))))
+(DFunDef false "inferBuiltAt" ((PVar "env") (PVar "hd") (PVar "args") (PVar "expected")) (EBlock (DoLet false false (PVar "ft") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "hd"))) (DoLet false false (PVar "built") (EMatch (EApp (EApp (EVar "resultAfterArrows") (EApp (EVar "listLen") (EVar "args"))) (EVar "ft")) (arm (PCon "Some" (PVar "res")) ((GBool (EApp (EApp (EVar "meetsBuilt") (EVar "res")) (EVar "expected")))) (EApp (EVar "Some") (EVar "res"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EApp (EVar "builtArgument") (EVar "env")) (EVar "built")) (EVar "expected"))) (ETuple (EVar "hd") (EVar "ft"))) (EVar "args"))))))
 (DTypeSig false "builtArgument" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyFun (TyTuple (TyCon "Expr") (TyCon "Mono")) (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyCon "Mono"))))))))
-(DFunDef false "builtArgument" ((PVar "env") (PVar "built") (PVar "expected") (PTuple (PVar "appSoFar") (PVar "ft")) (PVar "x")) (EBlock (DoLet false false (PVar "dom") (EApp (EApp (EVar "funDomain") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EVar "normalize") (EVar "ft")))) (DoLet false false (PVar "res") (EMatch (ETuple (EApp (EVar "lamUnderLoc") (EVar "x")) (EApp (EApp (EApp (EVar "parameterSlot") (EVar "dom")) (EVar "built")) (EVar "expected"))) (arm (PTuple (PCon "Some" (PTuple (PVar "loc") (PVar "pats") (PVar "body"))) PWild) () (EBlock (DoLet false false (PVar "xt") (EApp (EApp (EApp (EApp (EVar "inferLamChecked") (EApp (EApp (EVar "envAtIfSome") (EVar "loc")) (EVar "env"))) (EApp (EVar "Some") (EVar "dom"))) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "slot"))) () (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "x")) (EVar "slot")))) (arm (PTuple (PCon "None") (PCon "None")) () (EBlock (DoLet false false (PVar "declared") (EMatch (EVar "built") (arm (PCon "Some" (PVar "res")) () (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "dom"))) (arm (PCon "None") () (EVar "dom")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EVar "declared")))))))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "False"))) (DoExpr (ETuple (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x")) (EVar "res")))))
+(DFunDef false "builtArgument" ((PVar "env") (PVar "built") (PVar "expected") (PTuple (PVar "appSoFar") (PVar "ft")) (PVar "x")) (EBlock (DoLet false false (PVar "dom") (EApp (EApp (EVar "funDomain") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EVar "normalize") (EVar "ft")))) (DoLet false false (PVar "res") (EMatch (ETuple (EApp (EVar "lamUnderLoc") (EVar "x")) (EApp (EApp (EApp (EVar "parameterSlot") (EVar "dom")) (EVar "built")) (EVar "expected"))) (arm (PTuple (PCon "Some" (PTuple (PVar "loc") (PVar "pats") (PVar "body"))) PWild) () (EBlock (DoLet false false (PVar "want") (EApp (EApp (EApp (EVar "returningAtSlots") (EVar "built")) (EVar "expected")) (EVar "dom"))) (DoLet false false (PVar "xt") (EApp (EApp (EApp (EApp (EVar "inferLamChecked") (EApp (EApp (EVar "envAtIfSome") (EVar "loc")) (EVar "env"))) (EApp (EVar "Some") (EVar "want"))) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "slot"))) () (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "x")) (EVar "slot")))) (arm (PTuple (PCon "None") (PCon "None")) () (EBlock (DoLet false false (PVar "declared") (EMatch (EVar "built") (arm (PCon "Some" (PVar "res")) () (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "dom"))) (arm (PCon "None") () (EVar "dom")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EVar "declared")))))))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "False"))) (DoExpr (ETuple (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x")) (EVar "res")))))
+(DTypeSig false "pipedArgument" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
+(DFunDef false "pipedArgument" ((PVar "env") (PVar "x") (PVar "ft") (PVar "expected")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "dom") PWild (PVar "res")) ((GBool (EApp (EApp (EVar "meetsBuilt") (EVar "res")) (EVar "expected")))) (EMatch (EApp (EApp (EApp (EVar "parameterSlot") (EVar "dom")) (EApp (EVar "Some") (EVar "res"))) (EVar "expected")) (arm (PCon "Some" (PVar "slot")) () (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "x")) (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "dom")))))) (arm PWild () (EApp (EApp (EVar "infer") (EVar "env")) (EVar "x")))))
+(DTypeSig false "meetsBuilt" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "meetsBuilt" ((PVar "res") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "res")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TFun" PWild PWild (PVar "a")) (PCon "TFun" PWild PWild (PVar "b"))) () (EApp (EApp (EVar "meetsBuilt") (EVar "a")) (EVar "b"))) (arm PWild () (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "headTyconNameMono") (EVar "expected"))) (EApp (EVar "isApplied") (EVar "expected"))) (EApp (EVar "not") (EApp (EApp (EVar "spineHeadsClash") (EVar "res")) (EVar "expected")))))))
+(DTypeSig false "isApplied" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "isApplied" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "returningAtSlots" (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))
+(DFunDef false "returningAtSlots" ((PCon "None") PWild (PVar "dom")) (EVar "dom"))
+(DFunDef false "returningAtSlots" ((PCon "Some" (PVar "res")) (PVar "expected") (PVar "dom")) (ELetGroup ((lgb "returning" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EVar "a")) (EVar "row")) (EApp (EVar "returning") (EVar "b")))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "other"))))))) (EMatch (EApp (EVar "normalize") (EVar "dom")) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EVar "a")) (EVar "row")) (EApp (EVar "returning") (EVar "b")))) (arm PWild () (EVar "dom")))))
 (DTypeSig false "parameterSlot" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
 (DFunDef false "parameterSlot" ((PVar "dom") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "dom")) (EVar "built")) (arm (PTuple (PCon "TVar" (PVar "cell")) (PCon "Some" (PVar "res"))) () (EApp (EApp (EApp (EVar "slotFor") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "res")) (EVar "expected"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "inferTails" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Expr") (TyCon "Mono")))))
@@ -4199,7 +4256,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DTypeSig false "isArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "isArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "inferResultFirst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))
-(DFunDef false "inferResultFirst" ((PVar "env") (PVar "e") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "monoHasArrowInSlot") (EVar "expected")) (EApp (EApp (EVar "monoHasNonCovariantSlot") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "expected"))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "args")) (EApp (EVar "not") (EApp (EVar "plainAppHead") (EVar "hd")))) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "inferAppResultFirst") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected"))))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "args")) (EApp (EVar "constructorHead") (EVar "hd"))) (EApp (EVar "monoHasQualifier") (EVar "expected"))) (EApp (EApp (EApp (EApp (EVar "inferBuiltAt") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))))))
+(DFunDef false "inferResultFirst" ((PVar "env") (PVar "e") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "monoHasArrowInSlot") (EVar "expected")) (EApp (EApp (EVar "monoHasNonCovariantSlot") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "expected"))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "args")) (EApp (EVar "not") (EApp (EVar "plainAppHead") (EVar "hd")))) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "inferAppResultFirst") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected"))))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "args")) (EApp (EVar "monoHasQualifier") (EVar "expected"))) (EApp (EApp (EApp (EApp (EVar "inferBuiltAt") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))))))
 (DTypeSig false "inferLamWhereValue" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
 (DFunDef false "inferLamWhereValue" ((PVar "env") (PVar "pats") (PVar "body") (PVar "want")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "lambdaWhereValueMsg") (EApp (EVar "plainParameters") (EVar "pats"))) (EApp (EVar "listLen") (EVar "pats"))) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "want")))) (DoExpr (EMatch (EApp (EApp (EVar "callMeantHelp") (EVar "env")) (EVar "pats")) (arm (PCon "Some" (PVar "help")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TTypeMismatch")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EVar "help")) (EVar "None"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "msg"))))) (DoLet false false PWild (EApp (EApp (EApp (EVar "inferLam") (EVar "env")) (EVar "pats")) (EVar "body"))) (DoExpr (EVar "want"))))
 (DTypeSig false "plainParameters" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
@@ -4237,6 +4294,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DTypeSig false "lamUnderLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
 (DFunDef false "lamUnderLoc" ((PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EVar "Some") (ETuple (EVar "None") (EVar "pats") (EVar "body"))))
 (DFunDef false "lamUnderLoc" ((PCon "ELoc" (PVar "l") (PCon "ELam" (PVar "pats") (PVar "body")))) (EApp (EVar "Some") (ETuple (EApp (EVar "Some") (EVar "l")) (EVar "pats") (EVar "body"))))
+(DFunDef false "lamUnderLoc" ((PCon "ELoc" PWild (PAs "inner" (PCon "ELoc" PWild PWild)))) (EApp (EVar "lamUnderLoc") (EVar "inner")))
 (DFunDef false "lamUnderLoc" (PWild) (EVar "None"))
 (DTypeSig false "funDomain" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "funDomain" ((PVar "_mctx") (PCon "TFun" (PVar "a") PWild PWild)) (EVar "a"))
@@ -4280,7 +4338,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DTypeSig false "argumentInto" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
 (DFunDef false "argumentInto" ((PVar "env") (PVar "arg") (PVar "dom") (PVar "xt")) (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "False")) (EVar "env")) (EVar "arg")) (EVar "dom")) (EVar "xt")))
 (DTypeSig false "argumentIntoOrd" (TyFun (TyCon "Bool") (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))))
-(DFunDef false "argumentIntoOrd" ((PVar "valueFirst") (PVar "env") (PVar "arg") (PVar "dom") (PVar "xt")) (EBlock (DoExpr (EMatch (EVar "arg") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "dom")) (EVar "xt"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "dom")) (arm (PCon "TQual" (PVar "d") (PVar "q")) () (EBlock (DoLet false false (PTuple (PVar "mistyped") PWild) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "d")) (EVar "xt"))))) (DoExpr (EIf (EApp (EVar "not") (EVar "mistyped")) (EApp (EApp (EApp (EApp (EVar "wantSlotAuthority") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "xt")) (EApp (EApp (EApp (EApp (EApp (EVar "argumentAuthority") (EApp (EVar "fieldTypeOf") (EFieldAccess (EVar "env") "teDyn"))) (EVar "env")) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "arg")) (EVar "xt"))) (EVar "q")) (ELit LUnit))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "dom")) (EVar "xt")))))))
+(DFunDef false "argumentIntoOrd" ((PVar "valueFirst") (PVar "env") (PVar "arg") (PVar "dom") (PVar "xt")) (EBlock (DoExpr (EMatch (EVar "arg") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "dom")) (EVar "xt"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "dom")) (arm (PCon "TQual" (PVar "d") (PVar "q")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "unknownAtSlot") (EFieldAccess (EVar "env") "teDyn")) (EVar "xt")) (EVar "d")) (EVar "q"))) (DoLet false false (PTuple (PVar "mistyped") PWild) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "d")) (EVar "xt"))))) (DoExpr (EIf (EApp (EVar "not") (EVar "mistyped")) (EApp (EApp (EApp (EApp (EVar "wantSlotAuthority") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "xt")) (EApp (EApp (EApp (EApp (EApp (EVar "argumentAuthority") (EApp (EVar "fieldTypeOf") (EFieldAccess (EVar "env") "teDyn"))) (EVar "env")) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "arg")) (EVar "xt"))) (EVar "q")) (ELit LUnit))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "dom")) (EVar "xt")))))))
 (DTypeSig false "checkedInto" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
 (DFunDef false "checkedInto" ((PVar "env") (PVar "e") (PVar "expected") (PVar "actual")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "expected")) (EVar "actual"))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "expected")) (arm (PCon "TQual" PWild PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "argumentInto") (EApp (EApp (EVar "envAtIfSome") (EApp (EVar "exprLoc") (EVar "e"))) (EVar "env"))) (EApp (EVar "Some") (EVar "e"))) (EVar "expected")) (EVar "actual"))) (DoExpr (EVar "expected")))) (arm PWild () (EVar "actual"))))))
 (DTypeSig false "inferChecked" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))
@@ -4482,7 +4540,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalLet" false) (mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "noteExprPart" false) (mem "noteTypeErrorDetected" false) (mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "ppTypeHere" false) (mem "recordTypeError" false) (mem "wholeExprOf" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "settlePendingJoins" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantSlotAuthority" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "unknownAtSlot" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "settlePendingJoins" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantSlotAuthority" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "declaredVarMonos" false) (mem "sigVarsIn" false) (mem "instantiateSigTracked" false) (mem "sigToSchemeTvs" false) (mem "headAnnotTy" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "improveAnnotatedGoals" false) (mem "isLocalAbsName" false) (mem "pushLocalDictApp" false))))
@@ -4546,9 +4604,11 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "infer" ((PVar "env") (PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EApp (EApp (EVar "inferIntRange") (EVar "env")) (EVar "lo")) (EVar "hi")) (EApp (EVar "tconBuiltin") (ELit (LString "Array")))))
 (DFunDef false "infer" ((PVar "env") (PCon "EHeadAnnot" (PVar "e") (PVar "ty"))) (EApp (EApp (EApp (EVar "inferHeadAnnot") (EVar "env")) (EVar "e")) (EVar "ty")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "envAt") (EApp (EVar "Some") (EVar "l"))) (EVar "env"))) (DoLet false false (PVar "ty") (EApp (EApp (EVar "infer") (EVar "at")) (EVar "e"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "name")) (EApp (EApp (EApp (EApp (EVar "recordOccurrenceFileBound") (EVar "at")) (EApp (EApp (EVar "ELoc") (EVar "l")) (EVar "e"))) (EVar "name")) (EVar "ty")))) (EApp (EVar "occurrenceName") (EVar "e")))) (DoExpr (EVar "ty"))))
-(DFunDef false "infer" ((PVar "env") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EBlock (DoExpr (EIf (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EApp (EVar "noteDoStatement") (EFieldAccess (EVar "env") "teDyn")) (ELit LUnit))) (DoLet false false (PVar "doCtx") (ERecordCreate "DoCtx" ((fa "doLoc" (EVar "l")) (fa "doDeferred" (EApp (EVar "doChainIsDeferred") (EVar "e"))) (fa "doReported" (EApp (EVar "Ref") (EVar "False"))) (fa "doUnitReported" (EApp (EVar "Ref") (EVar "False")))))) (DoExpr (EApp (EApp (EVar "infer") (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcDo" (EApp (EVar "Some") (EVar "doCtx"))))))))) (EVar "e")))))
+(DFunDef false "infer" ((PVar "env") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "infer") (EApp (EApp (EApp (EVar "inDoChain") (EVar "env")) (EVar "l")) (EVar "e"))) (EVar "e")))
 (DFunDef false "infer" ((PVar "env") (POr (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild))) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit)))
 (DFunDef false "infer" ((PVar "_env") PWild) (EApp (EVar "panic") (ELit (LString "typecheck: unsupported expression"))))
+(DTypeSig false "inDoChain" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyCon "TcEnv")))))
+(DFunDef false "inDoChain" ((PVar "env") (PVar "l") (PVar "e")) (EBlock (DoExpr (EIf (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EApp (EVar "noteDoStatement") (EFieldAccess (EVar "env") "teDyn")) (ELit LUnit))) (DoLet false false (PVar "doCtx") (ERecordCreate "DoCtx" ((fa "doLoc" (EVar "l")) (fa "doDeferred" (EApp (EVar "doChainIsDeferred") (EVar "e"))) (fa "doReported" (EApp (EVar "Ref") (EVar "False"))) (fa "doUnitReported" (EApp (EVar "Ref") (EVar "False")))))) (DoExpr (ERecordUpdate (EVar "env") ((fa "teDyn" (ERecordUpdate (EFieldAccess (EVar "env") "teDyn") ((fa "dcDo" (EApp (EVar "Some") (EVar "doCtx")))))))))))
 (DTypeSig false "doChainIsDeferred" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "doChainIsDeferred" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "doChainIsDeferred") (EVar "f")))
 (DFunDef false "doChainIsDeferred" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "doChainIsDeferred") (EVar "e")))
@@ -4791,10 +4851,12 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "inferExpected" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body")) (PVar "expected")) (EMatch (EApp (EVar "normalize") (EVar "expected")) (arm (PCon "TFun" PWild PWild PWild) () (EApp (EApp (EApp (EApp (EVar "inferLamChecked") (EApp (EApp (EVar "envAtIfSome") (EApp (EVar "exprLoc") (EVar "body"))) (EVar "env"))) (EApp (EVar "Some") (EApp (EVar "normalize") (EVar "expected")))) (EVar "pats")) (EVar "body"))) (arm (PVar "want") () (EMatch (EApp (EVar "headTyconNameMono") (EVar "want")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "inferLamWhereValue") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "want"))) (arm (PCon "None") () (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EVar "ELam") (EVar "pats")) (EVar "body"))))))))
 (DFunDef false "inferExpected" ((PVar "env") (PCon "EListLit" (PVar "es")) (PVar "expected")) (EBlock (DoLet false false (PVar "elem") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "es")) (EApp (EApp (EApp (EVar "builtAt") (EVar "env")) (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "List")))) (EDictApp "elem"))) (EVar "expected"))) (EApp (EApp (EApp (EVar "inferListLitAt") (EVar "env")) (EVar "es")) (EDictApp "elem")) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EVar "EListLit") (EVar "es")))))))
 (DFunDef false "inferExpected" ((PVar "env") (PCon "EBinOp" (PLit (LString "::")) (PVar "h") (PVar "t") (PCon "OpPlace" (PVar "decl") (PVar "ev"))) (PVar "expected")) (EBlock (DoLet false false (PVar "elem") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false false (PVar "list") (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "List")))) (EDictApp "elem"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "builtAt") (EVar "env")) (EVar "list")) (EVar "expected")) (EBlock (DoLet false false (PVar "dref") (EApp (EApp (EVar "siteRouteCell") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "ev"))) (DoLet false false (PVar "ht") (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "h")) (EDictApp "elem"))) (DoLet false false (PVar "tt") (EApp (EApp (EApp (EVar "inferExpected") (EVar "env")) (EVar "t")) (EVar "list"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "binopOf") (EVar "env")) (EVar "ev")) (ELit (LString "::"))) (EVar "h")) (EVar "t")) (EVar "dref")) (EVar "ht")) (EVar "tt")))) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "::"))) (EVar "h")) (EVar "t")) (EApp (EApp (EVar "OpPlace") (EVar "decl")) (EVar "ev"))))))))
+(DFunDef false "inferExpected" ((PVar "env") (PCon "EBinOp" (PLit (LString "|>")) (PVar "x") (PVar "f") (PCon "OpPlace" (PVar "decl") (PVar "ev"))) (PVar "expected")) (EIf (EApp (EVar "monoHasQualifier") (EVar "expected")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "arrow") (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (EApp (EApp (EVar "openRow") (EVar "mctx")) (ELit LUnit))) (EVar "expected"))) (DoLet false false (PVar "ft") (EApp (EApp (EApp (EVar "inferExpected") (EVar "env")) (EVar "f")) (EVar "arrow"))) (DoLet false false (PVar "xt") (EApp (EApp (EApp (EApp (EVar "pipedArgument") (EVar "env")) (EVar "x")) (EVar "ft")) (EVar "expected"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "binopOf") (EVar "env")) (EVar "ev")) (ELit (LString "|>"))) (EVar "x")) (EVar "f")) (EApp (EApp (EVar "siteRouteCell") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ev"))) (EVar "xt")) (EVar "ft")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString "|>"))) (EVar "x")) (EVar "f")) (EApp (EApp (EVar "OpPlace") (EVar "decl")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "inferExpected" ((PVar "env") (PCon "EDoOrigin" (PVar "l") (PVar "e")) (PVar "expected")) (EIf (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "e"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "inferExpected") (EApp (EApp (EApp (EVar "inDoChain") (EVar "env")) (EVar "l")) (EVar "e"))) (EVar "e")) (EVar "expected")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "inferExpected" ((PVar "env") (PCon "ETuple" (PVar "es")) (PVar "expected")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit)))) (EVar "es"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "builtAt") (EVar "env")) (EApp (EVar "tupleMono") (EVar "slots"))) (EVar "expected")) (EApp (EApp (EApp (EVar "inferTupleAt") (EVar "env")) (EVar "es")) (EVar "slots")) (EApp (EApp (EVar "infer") (EVar "env")) (EApp (EVar "ETuple") (EVar "es")))))))
 (DFunDef false "inferExpected" ((PVar "env") (PVar "e") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "isArrow") (EVar "expected")) (EApp (EVar "endsInLambda") (EVar "e"))) (EApp (EApp (EApp (EVar "inferTails") (EVar "env")) (EApp (EVar "Some") (EVar "expected"))) (EVar "e")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "buildsValue") (EVar "e"))) (EApp (EApp (EVar "endsIn") (EVar "buildsValue")) (EVar "e"))) (EApp (EVar "monoHasQualifier") (EVar "expected"))) (EApp (EApp (EApp (EVar "inferTails") (EVar "env")) (EApp (EVar "Some") (EVar "expected"))) (EVar "e")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "inferResultFirst") (EVar "env")) (EVar "e")) (EVar "expected")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "builtAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))
-(DFunDef false "builtAt" ((PVar "env") (PVar "built") (PVar "expected")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "monoHasQualifier") (EVar "expected")) (EApp (EVar "isSome") (EApp (EVar "headTyconNameMono") (EVar "expected")))) (EApp (EVar "not") (EApp (EApp (EVar "spineHeadsClash") (EVar "built")) (EVar "expected")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "built")) (EVar "expected"))) (DoExpr (EVar "True"))) (EVar "False")))
+(DFunDef false "builtAt" ((PVar "env") (PVar "built") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "monoHasQualifier") (EVar "expected")) (EApp (EApp (EVar "meetsBuilt") (EVar "built")) (EVar "expected"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "built")) (EVar "expected"))) (DoExpr (EVar "True"))) (EVar "False")))
 (DTypeSig false "inferListLitAt" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "inferListLitAt" ((PVar "env") (PVar "es") (PVar "elem")) (EBlock (DoLet false false (PVar "produced") (EApp (EApp (EApp (EVar "checkedEach") (EVar "env")) (EVar "es")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EDictApp "elem"))) (EVar "es")))) (DoLet false false (PVar "joined") (EApp (EApp (EApp (EVar "joinValueTypes") (EFieldAccess (EVar "env") "teDyn")) (EVar "JoinList")) (EVar "produced"))) (DoExpr (EApp (EApp (EApp (EVar "storedAt") (EVar "env")) (EApp (EApp (EVar "zipL") (EVar "es")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "produced")))) (EVar "joined"))) (DoExpr (EApp (EApp (EVar "TApp") (EApp (EVar "tconBuiltin") (ELit (LString "List")))) (EVar "joined")))))
 (DTypeSig false "inferTupleAt" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono")))))
@@ -4811,24 +4873,27 @@ peelOntoParams env (Some src) patTypes pats =
 (DFunDef false "buildsValue" ((PCon "EListLit" PWild)) (EVar "True"))
 (DFunDef false "buildsValue" ((PCon "EBinOp" (PLit (LString "::")) PWild PWild PWild)) (EVar "True"))
 (DFunDef false "buildsValue" ((PCon "ETuple" PWild)) (EVar "True"))
-(DFunDef false "buildsValue" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "constructorHead") (EApp (EVar "appHead") (EVar "f"))))
+(DFunDef false "buildsValue" ((PCon "EApp" PWild PWild)) (EVar "True"))
+(DFunDef false "buildsValue" ((PCon "EBinOp" (PLit (LString "|>")) PWild PWild PWild)) (EVar "True"))
+(DFunDef false "buildsValue" ((PCon "EDoOrigin" PWild (PVar "inner"))) (EApp (EVar "buildsValue") (EVar "inner")))
 (DFunDef false "buildsValue" (PWild) (EVar "False"))
-(DTypeSig false "appHead" (TyFun (TyCon "Expr") (TyCon "Expr")))
-(DFunDef false "appHead" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "appHead") (EVar "f")))
-(DFunDef false "appHead" ((PCon "ELoc" PWild (PCon "EApp" (PVar "f") PWild))) (EApp (EVar "appHead") (EVar "f")))
-(DFunDef false "appHead" ((PVar "e")) (EVar "e"))
 (DTypeSig false "inferArgument" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "inferArgument" ((PVar "env") (PVar "x") (PVar "ft")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "domain") PWild PWild) () (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EVar "domain"))) (arm PWild () (EApp (EApp (EVar "infer") (EVar "env")) (EVar "x")))))
 (DTypeSig false "inferArgumentAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "inferArgumentAt" ((PVar "env") (PVar "x") (PVar "domain")) (EIf (EBinOp "&&" (EApp (EApp (EVar "endsIn") (EVar "buildsValue")) (EVar "x")) (EApp (EVar "monoHasQualifier") (EVar "domain"))) (EApp (EApp (EApp (EVar "inferExpected") (EVar "env")) (EVar "x")) (EVar "domain")) (EIf (EVar "otherwise") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "x")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "constructorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "constructorHead" ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "constructorHead") (EVar "inner")))
-(DFunDef false "constructorHead" ((PCon "ERef" PWild (PCon "Global" (PCon "Ident" (PCon "NsCtor") PWild PWild)))) (EVar "True"))
-(DFunDef false "constructorHead" (PWild) (EVar "False"))
 (DTypeSig false "inferBuiltAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Mono"))))))
-(DFunDef false "inferBuiltAt" ((PVar "env") (PVar "hd") (PVar "args") (PVar "expected")) (EBlock (DoLet false false (PVar "ft") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "hd"))) (DoLet false false (PVar "built") (EMatch (EApp (EApp (EVar "resultAfterArrows") (EApp (EVar "listLen") (EVar "args"))) (EVar "ft")) (arm (PCon "Some" (PVar "res")) ((GBool (EBinOp "&&" (EApp (EVar "isSome") (EApp (EVar "headTyconNameMono") (EVar "expected"))) (EApp (EVar "not") (EApp (EApp (EVar "spineHeadsClash") (EVar "res")) (EVar "expected")))))) (EApp (EVar "Some") (EVar "res"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EApp (EVar "builtArgument") (EVar "env")) (EVar "built")) (EVar "expected"))) (ETuple (EVar "hd") (EVar "ft"))) (EVar "args"))))))
+(DFunDef false "inferBuiltAt" ((PVar "env") (PVar "hd") (PVar "args") (PVar "expected")) (EBlock (DoLet false false (PVar "ft") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "hd"))) (DoLet false false (PVar "built") (EMatch (EApp (EApp (EVar "resultAfterArrows") (EApp (EVar "listLen") (EVar "args"))) (EVar "ft")) (arm (PCon "Some" (PVar "res")) ((GBool (EApp (EApp (EVar "meetsBuilt") (EVar "res")) (EVar "expected")))) (EApp (EVar "Some") (EVar "res"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EApp (EVar "builtArgument") (EVar "env")) (EVar "built")) (EVar "expected"))) (ETuple (EVar "hd") (EVar "ft"))) (EVar "args"))))))
 (DTypeSig false "builtArgument" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyFun (TyTuple (TyCon "Expr") (TyCon "Mono")) (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyCon "Mono"))))))))
-(DFunDef false "builtArgument" ((PVar "env") (PVar "built") (PVar "expected") (PTuple (PVar "appSoFar") (PVar "ft")) (PVar "x")) (EBlock (DoLet false false (PVar "dom") (EApp (EApp (EVar "funDomain") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EVar "normalize") (EVar "ft")))) (DoLet false false (PVar "res") (EMatch (ETuple (EApp (EVar "lamUnderLoc") (EVar "x")) (EApp (EApp (EApp (EVar "parameterSlot") (EVar "dom")) (EVar "built")) (EVar "expected"))) (arm (PTuple (PCon "Some" (PTuple (PVar "loc") (PVar "pats") (PVar "body"))) PWild) () (EBlock (DoLet false false (PVar "xt") (EApp (EApp (EApp (EApp (EVar "inferLamChecked") (EApp (EApp (EVar "envAtIfSome") (EVar "loc")) (EVar "env"))) (EApp (EVar "Some") (EVar "dom"))) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "slot"))) () (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "x")) (EVar "slot")))) (arm (PTuple (PCon "None") (PCon "None")) () (EBlock (DoLet false false (PVar "declared") (EMatch (EVar "built") (arm (PCon "Some" (PVar "res")) () (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "dom"))) (arm (PCon "None") () (EVar "dom")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EVar "declared")))))))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "False"))) (DoExpr (ETuple (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x")) (EVar "res")))))
+(DFunDef false "builtArgument" ((PVar "env") (PVar "built") (PVar "expected") (PTuple (PVar "appSoFar") (PVar "ft")) (PVar "x")) (EBlock (DoLet false false (PVar "dom") (EApp (EApp (EVar "funDomain") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EVar "normalize") (EVar "ft")))) (DoLet false false (PVar "res") (EMatch (ETuple (EApp (EVar "lamUnderLoc") (EVar "x")) (EApp (EApp (EApp (EVar "parameterSlot") (EVar "dom")) (EVar "built")) (EVar "expected"))) (arm (PTuple (PCon "Some" (PTuple (PVar "loc") (PVar "pats") (PVar "body"))) PWild) () (EBlock (DoLet false false (PVar "want") (EApp (EApp (EApp (EVar "returningAtSlots") (EVar "built")) (EVar "expected")) (EVar "dom"))) (DoLet false false (PVar "xt") (EApp (EApp (EApp (EApp (EVar "inferLamChecked") (EApp (EApp (EVar "envAtIfSome") (EVar "loc")) (EVar "env"))) (EApp (EVar "Some") (EVar "want"))) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "inferApp") (EVar "env")) (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x"))) (EVar "ft")) (EVar "xt"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "slot"))) () (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "x")) (EVar "slot")))) (arm (PTuple (PCon "None") (PCon "None")) () (EBlock (DoLet false false (PVar "declared") (EMatch (EVar "built") (arm (PCon "Some" (PVar "res")) () (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "dom"))) (arm (PCon "None") () (EVar "dom")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferCall") (EVar "env")) (EVar "appSoFar")) (EVar "x")) (EVar "ft")) (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EVar "declared")))))))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "False"))) (DoExpr (ETuple (EApp (EApp (EVar "EApp") (EVar "appSoFar")) (EVar "x")) (EVar "res")))))
+(DTypeSig false "pipedArgument" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
+(DFunDef false "pipedArgument" ((PVar "env") (PVar "x") (PVar "ft") (PVar "expected")) (EMatch (EApp (EVar "normalize") (EVar "ft")) (arm (PCon "TFun" (PVar "dom") PWild (PVar "res")) ((GBool (EApp (EApp (EVar "meetsBuilt") (EVar "res")) (EVar "expected")))) (EMatch (EApp (EApp (EApp (EVar "parameterSlot") (EVar "dom")) (EApp (EVar "Some") (EVar "res"))) (EVar "expected")) (arm (PCon "Some" (PVar "slot")) () (EApp (EApp (EApp (EVar "inferPart") (EVar "env")) (EVar "x")) (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferArgumentAt") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "dom")))))) (arm PWild () (EApp (EApp (EVar "infer") (EVar "env")) (EVar "x")))))
+(DTypeSig false "meetsBuilt" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "meetsBuilt" ((PVar "res") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "res")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TFun" PWild PWild (PVar "a")) (PCon "TFun" PWild PWild (PVar "b"))) () (EApp (EApp (EVar "meetsBuilt") (EVar "a")) (EVar "b"))) (arm PWild () (EBinOp "&&" (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "headTyconNameMono") (EVar "expected"))) (EApp (EVar "isApplied") (EVar "expected"))) (EApp (EVar "not") (EApp (EApp (EVar "spineHeadsClash") (EVar "res")) (EVar "expected")))))))
+(DTypeSig false "isApplied" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "isApplied" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "returningAtSlots" (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))
+(DFunDef false "returningAtSlots" ((PCon "None") PWild (PVar "dom")) (EVar "dom"))
+(DFunDef false "returningAtSlots" ((PCon "Some" (PVar "res")) (PVar "expected") (PVar "dom")) (ELetGroup ((lgb "returning" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EVar "a")) (EVar "row")) (EApp (EVar "returning") (EVar "b")))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "atSlots") (EVar "res")) (EVar "expected")) (EVar "other"))))))) (EMatch (EApp (EVar "normalize") (EVar "dom")) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EVar "a")) (EVar "row")) (EApp (EVar "returning") (EVar "b")))) (arm PWild () (EVar "dom")))))
 (DTypeSig false "parameterSlot" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
 (DFunDef false "parameterSlot" ((PVar "dom") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "dom")) (EVar "built")) (arm (PTuple (PCon "TVar" (PVar "cell")) (PCon "Some" (PVar "res"))) () (EApp (EApp (EApp (EVar "slotFor") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "res")) (EVar "expected"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "inferTails" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Mono")) (TyFun (TyCon "Expr") (TyCon "Mono")))))
@@ -4858,7 +4923,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DTypeSig false "isArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "isArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "inferResultFirst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))
-(DFunDef false "inferResultFirst" ((PVar "env") (PVar "e") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "monoHasArrowInSlot") (EVar "expected")) (EApp (EApp (EVar "monoHasNonCovariantSlot") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "expected"))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "args")) (EApp (EVar "not") (EApp (EVar "plainAppHead") (EVar "hd")))) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "inferAppResultFirst") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected"))))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "args")) (EApp (EVar "constructorHead") (EVar "hd"))) (EApp (EVar "monoHasQualifier") (EVar "expected"))) (EApp (EApp (EApp (EApp (EVar "inferBuiltAt") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))))))
+(DFunDef false "inferResultFirst" ((PVar "env") (PVar "e") (PVar "expected")) (EIf (EBinOp "&&" (EApp (EVar "monoHasArrowInSlot") (EVar "expected")) (EApp (EApp (EVar "monoHasNonCovariantSlot") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "expected"))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "args")) (EApp (EVar "not") (EApp (EVar "plainAppHead") (EVar "hd")))) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "inferAppResultFirst") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected"))))) (EMatch (EApp (EVar "appSpineExpr") (EVar "e")) (arm (PTuple (PVar "hd") (PVar "args")) () (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "args")) (EApp (EVar "monoHasQualifier") (EVar "expected"))) (EApp (EApp (EApp (EApp (EVar "inferBuiltAt") (EVar "env")) (EVar "hd")) (EVar "args")) (EVar "expected")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))))))
 (DTypeSig false "inferLamWhereValue" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
 (DFunDef false "inferLamWhereValue" ((PVar "env") (PVar "pats") (PVar "body") (PVar "want")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "msg") (EApp (EApp (EApp (EVar "lambdaWhereValueMsg") (EApp (EVar "plainParameters") (EVar "pats"))) (EApp (EVar "listLen") (EVar "pats"))) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "want")))) (DoExpr (EMatch (EApp (EApp (EVar "callMeantHelp") (EVar "env")) (EVar "pats")) (arm (PCon "Some" (PVar "help")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TTypeMismatch")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EVar "help")) (EVar "None"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeMismatch")) (EVar "msg"))))) (DoLet false false PWild (EApp (EApp (EApp (EVar "inferLam") (EVar "env")) (EVar "pats")) (EVar "body"))) (DoExpr (EVar "want"))))
 (DTypeSig false "plainParameters" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
@@ -4896,6 +4961,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DTypeSig false "lamUnderLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
 (DFunDef false "lamUnderLoc" ((PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EVar "Some") (ETuple (EVar "None") (EVar "pats") (EVar "body"))))
 (DFunDef false "lamUnderLoc" ((PCon "ELoc" (PVar "l") (PCon "ELam" (PVar "pats") (PVar "body")))) (EApp (EVar "Some") (ETuple (EApp (EVar "Some") (EVar "l")) (EVar "pats") (EVar "body"))))
+(DFunDef false "lamUnderLoc" ((PCon "ELoc" PWild (PAs "inner" (PCon "ELoc" PWild PWild)))) (EApp (EVar "lamUnderLoc") (EVar "inner")))
 (DFunDef false "lamUnderLoc" (PWild) (EVar "None"))
 (DTypeSig false "funDomain" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "funDomain" ((PVar "_mctx") (PCon "TFun" (PVar "a") PWild PWild)) (EVar "a"))
@@ -4939,7 +5005,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DTypeSig false "argumentInto" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
 (DFunDef false "argumentInto" ((PVar "env") (PVar "arg") (PVar "dom") (PVar "xt")) (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "False")) (EVar "env")) (EVar "arg")) (EVar "dom")) (EVar "xt")))
 (DTypeSig false "argumentIntoOrd" (TyFun (TyCon "Bool") (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))))
-(DFunDef false "argumentIntoOrd" ((PVar "valueFirst") (PVar "env") (PVar "arg") (PVar "dom") (PVar "xt")) (EBlock (DoExpr (EMatch (EVar "arg") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "dom")) (EVar "xt"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "dom")) (arm (PCon "TQual" (PVar "d") (PVar "q")) () (EBlock (DoLet false false (PTuple (PVar "mistyped") PWild) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "d")) (EVar "xt"))))) (DoExpr (EIf (EApp (EVar "not") (EVar "mistyped")) (EApp (EApp (EApp (EApp (EVar "wantSlotAuthority") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "xt")) (EApp (EApp (EApp (EApp (EApp (EVar "argumentAuthority") (EApp (EVar "fieldTypeOf") (EFieldAccess (EVar "env") "teDyn"))) (EVar "env")) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "arg")) (EVar "xt"))) (EVar "q")) (ELit LUnit))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "dom")) (EVar "xt")))))))
+(DFunDef false "argumentIntoOrd" ((PVar "valueFirst") (PVar "env") (PVar "arg") (PVar "dom") (PVar "xt")) (EBlock (DoExpr (EMatch (EVar "arg") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "dom")) (EVar "xt"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "dom")) (arm (PCon "TQual" (PVar "d") (PVar "q")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "unknownAtSlot") (EFieldAccess (EVar "env") "teDyn")) (EVar "xt")) (EVar "d")) (EVar "q"))) (DoLet false false (PTuple (PVar "mistyped") PWild) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "d")) (EVar "xt"))))) (DoExpr (EIf (EApp (EVar "not") (EVar "mistyped")) (EApp (EApp (EApp (EApp (EVar "wantSlotAuthority") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "xt")) (EApp (EApp (EApp (EApp (EApp (EVar "argumentAuthority") (EApp (EVar "fieldTypeOf") (EFieldAccess (EVar "env") "teDyn"))) (EVar "env")) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "arg")) (EVar "xt"))) (EVar "q")) (ELit LUnit))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "unifyIntoOrd") (EFieldAccess (EVar "env") "teDyn")) (EVar "valueFirst")) (EVar "True")) (EVar "dom")) (EVar "xt")))))))
 (DTypeSig false "checkedInto" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))))
 (DFunDef false "checkedInto" ((PVar "env") (PVar "e") (PVar "expected") (PVar "actual")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "expected")) (EVar "actual"))) (DoExpr (EMatch (EApp (EVar "normalize") (EVar "expected")) (arm (PCon "TQual" PWild PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "argumentInto") (EApp (EApp (EVar "envAtIfSome") (EApp (EVar "exprLoc") (EVar "e"))) (EVar "env"))) (EApp (EVar "Some") (EVar "e"))) (EVar "expected")) (EVar "actual"))) (DoExpr (EVar "expected")))) (arm PWild () (EVar "actual"))))))
 (DTypeSig false "inferChecked" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Mono")))))

@@ -1,7 +1,6 @@
 appArgExpr : Expr -> Option Expr
 appArgLoc : Expr -> Option Loc
 appCalleeExpr : Expr -> Option Expr
-appHead : Expr -> Expr
 appSpanLoc : Option Loc -> Expr -> Option Loc
 appSpineExpr : Expr -> (Expr, List Expr)
 appSpineExprGo : Expr -> List Expr -> (Expr, List Expr)
@@ -47,7 +46,6 @@ composeOp : DynCtx -> Mono -> Mono -> Bool -> Mono
 composedCallAt : TcEnv -> Expr -> Mono -> Unit
 composedSlot : String -> Expr -> Expr -> Mono -> Mono -> Option (Expr, Mono, Mono)
 consOp : DynCtx -> Mono -> Mono -> Mono
-constructorHead : Expr -> Bool
 containerParamIsThenable : TcEnv -> Mono -> Bool
 contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
 declareQuantified : ModuleCtx -> Scheme -> Unit
@@ -70,6 +68,7 @@ headsLeaveRoom : Option (Option Int) -> Map String Unit -> Bool
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inBodyOf : List Pat -> TcEnv -> TcEnv
+inDoChain : TcEnv -> Loc -> Expr -> TcEnv
 inPlaceIndexMutTypes : List (Option HeadKey)
 infer : TcEnv -> Expr -> Mono
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
@@ -146,6 +145,7 @@ inferVarId : TcEnv -> String -> Int -> Mono
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
 inferVariantUpdate : TcEnv -> String -> TyConOrigin -> Expr -> List FieldAssign -> Mono
+isApplied : Mono -> Bool
 isArrow : Mono -> Bool
 isBinderArms : List Arm -> Bool
 isDoBindMethod : String -> Bool
@@ -159,6 +159,7 @@ isTestExpectation : Mono -> Bool
 judgeIndexDiscard : (Mono, ModuleCtx, Expr) -> Unit
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
+meetsBuilt : Mono -> Mono -> Bool
 negateOp : DynCtx -> Mono -> Mono
 nonExhaustiveMsg : ModuleCtx -> Oracle -> Mono -> List (List Pat) -> Bool -> (String, Option String)
 nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
@@ -178,6 +179,7 @@ partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 patIsVar : Pat -> Bool
 peelOntoParams : TcEnv -> Option Mono -> List Mono -> List Pat -> List Mono
 pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
+pipedArgument : TcEnv -> Expr -> Mono -> Mono -> Mono
 plainAppHead : Expr -> Bool
 plainParameters : List Pat -> Option (List String)
 preunifySigsEx : ModuleCtx -> List ScopedMember -> (List ConstraintReg, List (String, Ty, List (String, Mono)))
@@ -195,6 +197,7 @@ registerLocalContext : ModuleCtx -> String -> Scheme -> (List Int -> List VecObl
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List VecObl
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
+returningAtSlots : Option Mono -> Mono -> Mono -> Mono
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleIndexDiscards : ModuleCtx -> Bool -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit

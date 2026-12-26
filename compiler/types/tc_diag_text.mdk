@@ -102,8 +102,8 @@ import support.util.{
   startsWith,
 }
 import types.effect_rows.{
-  originPhrase, Atom(..), atomAuth, atomKey, atomLabel, atomLabelOf,
-  effLabelName, effLabelOrigin, Effvar(..), renderAtoms
+  atomsAsWritten, originPhrase, Atom(..), atomAuth, atomKey, atomLabel,
+  atomLabelOf, effLabelName, effLabelOrigin, Effvar(..), renderAtoms
 }
 import types.effect_authority.{authConsts, authIsTop, Authority(..)}
 import types.effect_domain.{
@@ -1748,9 +1748,9 @@ effectEscapeMsg name declared tail extras =
 export
 signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
 signatureRowHelp name [] extras None =
-  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)}>` before its result type, or leave the signature off"
 signatureRowHelp name [] extras (Some row) =
-  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms (atomsAsWritten extras)} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
 signatureRowHelp name declared extras _ = match sharedLabel extras declared
   Some (_, y) =>
     "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"

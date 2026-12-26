@@ -1,0 +1,60 @@
+-- A literal passed through a function meets the declared bound the result is
+-- read against, as it does written where the bound is declared: an argument
+-- stored at a parameter of the result's type is read at what the declared
+-- type gives that parameter, and so is the result of a lambda passed for a
+-- function-typed one.  A pipe is its application, a `do` block the chain of
+-- binds it lowers to.
+type Cfg = String @FileRead "cfg/*"
+
+choose : (Int -> b) -> b
+choose f = f 1
+
+wrap : (Int -> b) -> Option b
+wrap f = Some (f 1)
+
+takes : (Int -> Cfg) -> Int
+takes _ = 1
+
+piped : Cfg
+piped = "cfg/a" |> identity
+
+defaulted : Option Cfg -> Cfg
+defaulted o = optionOr "cfg/a" o
+
+lifted : Option Cfg
+lifted = pure "cfg/a"
+
+bound : Option Cfg
+bound = do
+  _ <- Some 1
+  pure "cfg/a"
+
+chained : Unit -> Option Cfg
+chained _ = do
+  _ <- Some 1
+  _ <- Some 2
+  Some "cfg/a"
+
+explicit : Option Cfg
+explicit = andThen (Some 1) (_ => Some "cfg/a")
+
+mapped : List Cfg
+mapped = map (_ => "cfg/a") [1, 2]
+
+chosen : Cfg
+chosen = choose (_ => "cfg/a")
+
+wrapped : Option Cfg
+wrapped = wrap (_ => "cfg/a")
+
+declared : Int
+declared = takes (_ => "cfg/a")
+
+twice : Cfg
+twice = "cfg/a" |> identity |> identity
+
+inside : Option Cfg
+inside = Some ("cfg/a" |> identity)
+
+main : <Stdout> Unit
+main = println (debug (mapped, bound))

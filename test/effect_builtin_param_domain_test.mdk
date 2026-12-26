@@ -1346,6 +1346,66 @@ test "a part under a container field is read against the declared type" = expect
     ),
   ]
 
+test "a still-open type takes the type of the bounded slot it meets" = expectEach
+  [
+    (
+      "a lambda's parameter, a local and an unsigned function, a field, a pattern's part and a cell, each passed to a bounded slot",
+      expectCheckAccept (fixture "unknown_type_at_bound_accept.mdk"),
+    ),
+    (
+      "what is passed for it later is held to the bound, and plain text or another bound is refused",
+      expectCheckReject (fixture "unknown_type_at_bound_reject.mdk") [
+        "unknown_type_at_bound_reject.mdk:21:27: performs <FileRead \"etc/passwd\"> where only <FileRead \"cfg/*\"> is allowed",
+        "unknown_type_at_bound_reject.mdk:27:2: `measure` needs \"etc/passwd\" to lie within \"cfg/*\" here",
+        "unknown_type_at_bound_reject.mdk:32:16: `unsigned` needs \"etc/x\" to lie within \"cfg/*\" here",
+        "unknown_type_at_bound_reject.mdk:37:20: `measure` needs \"etc/b\" to lie within \"cfg/*\" here",
+        "unknown_type_at_bound_reject.mdk:40:28: `overText` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+        "unknown_type_at_bound_reject.mdk:43:33: performs <FileRead> where only <FileRead \"cfg/*\"> is allowed",
+        "unknown_type_at_bound_reject.mdk:46:35: performs <FileRead \"etc/a\"> where only <FileRead \"cfg/*\"> is allowed",
+        "unknown_type_at_bound_reject.mdk:49:26: `plainField` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+        "unknown_type_at_bound_reject.mdk:52:26: `otherField` reaches \"etc/*\" where its declared bound admits only \"cfg/*\"",
+        "unknown_type_at_bound_reject.mdk:55:27: `bothBounds` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+        "unknown_type_at_bound_reject.mdk:55:38: `bothBounds` reaches the whole domain where its declared bound admits only \"etc/*\"",
+        "unknown_type_at_bound_reject.mdk:61:17: `readKept` reaches \"etc/x\" where its declared bound admits only \"cfg/*\"",
+        "unknown_type_at_bound_reject.mdk:72:34: performs <FileRead> where only <> is allowed",
+        "write `<FileRead>` before its result type",
+      ],
+    ),
+    (
+      "an unsigned exported function publishes the bound its parameter took",
+      expectCheckAccept (fixture "unknown_type_exported_accept.mdk"),
+    ),
+    (
+      "and an importer's use outside it is refused",
+      expectCheckReject (fixture "unknown_type_exported_reject.mdk") [
+        "unknown_type_exported_reject.mdk:4:17: performs <FileRead \"etc/x\"> where only <FileRead \"cfg/*\"> is allowed",
+        "unknown_type_exported_reject.mdk:7:16: `measure` needs \"etc/x\" to lie within \"cfg/*\" here",
+      ],
+    ),
+  ]
+
+test "a literal passed through an application meets the declared bound" = expectEach
+  [
+    (
+      "a function's argument, a pipe and a chain of them, a `do` block and the result of a lambda passed for a function",
+      expectCheckAccept (fixture "application_declared_bound_accept.mdk"),
+    ),
+    (
+      "each is refused at a literal outside the bound, which the refusal names",
+      expectCheckReject (fixture "application_declared_bound_reject.mdk") [
+        "application_declared_bound_reject.mdk:12:8: `piped` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:15:23: `defaulted` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:20:7: `bound` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:23:39: `explicit` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:26:19: `mapped` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:29:22: `chosen` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:32:23: `declared` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:35:8: `twice` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+        "application_declared_bound_reject.mdk:38:15: `inside` reaches \"etc/a\" where its declared bound admits only \"cfg/*\"",
+      ],
+    ),
+  ]
+
 test "a method body's own authority is settled where the body closes" = expectEach
   [
     (

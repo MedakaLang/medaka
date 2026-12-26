@@ -1,0 +1,10 @@
+-- An unsigned exported function whose parameter is typed by a bounded slot
+-- publishes the bound with its type.
+export type Cfg = String @FileRead "cfg/*"
+
+size : Cfg -> Int
+size _ = 1
+
+export measure p = size p
+
+export read = p => readFile p
