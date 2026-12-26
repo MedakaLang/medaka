@@ -178,6 +178,7 @@ import types.repr.{
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
+  authTermNames,
   binderDomainSurface,
   identOriginFold,
   EffParamTy(..),
@@ -1650,7 +1651,11 @@ boundFailureMsg mctx name label lower lo hi upper written =
       let why = match authorityPathRefusal lower upper
         Some refusal => "; \{pathRefusalText refusal}"
         None => ""
-      "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
+      if indexFixedUpper mctx written
+        && not (signatureWritesIndex mctx name) then
+        "\{refusalSubject name} reaches \{lo} where the value's type has the index \{hi}; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from\{why}"
+      else
+        "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
 
 -- An ordinary binder: an extension of it is the whole domain.  The `*` is
 -- offered, spelled with the program's own label, only when the body
@@ -1743,6 +1748,32 @@ solvedUpper mctx (Some (AVar cell)) = match !cell
     not (IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value)
   AUnbound _ _ _ _ _ => False
 solvedUpper _mctx _ = False
+
+-- The upper term was recorded as a variable and an index equality has since
+-- given it a determined term: the bound is the index of the type the value is
+-- used at, written there or inferred for another value of that type.
+indexFixedUpper : ModuleCtx -> Option Authority -> Bool
+indexFixedUpper mctx (Some (AVar cell)) = match !cell
+  ALink _ _ _ _ =>
+    IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value
+  AUnbound _ _ _ _ _ => False
+indexFixedUpper _mctx _ = False
+
+-- Whether the signature of [fn] writes a constant in an `Authority` index
+-- slot: an index that failed under it is then read as the bound [fn] declared.
+signatureWritesIndex : ModuleCtx -> String -> Bool
+signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
+  Some ty => isNonEmptyL (authSlotNamesIn mctx writtenIndexSlots ty)
+  None => False
+
+writtenIndexSlots : List Kind -> List Ty -> List Unit
+writtenIndexSlots ((KAuth _ _) :: ks) ((TyAuth ps _) :: as2) =
+  if listLen (authTermNames ps) < listLen ps then
+    () :: writtenIndexSlots ks as2
+  else
+    writtenIndexSlots ks as2
+writtenIndexSlots (_ :: ks) (_ :: as2) = writtenIndexSlots ks as2
+writtenIndexSlots _ _ = []
 
 -- ── the per-parameter VARIANCE gate (#1098, #1121) ─────────────
 -- The arrow-row unifier's closed~closed arm demands equality, and a seam that

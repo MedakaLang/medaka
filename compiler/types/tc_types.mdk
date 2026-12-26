@@ -2668,10 +2668,14 @@ public export data DoCtx = DoCtx {
 --   gcDeferredEscapes — each member with the atoms its body performs at an
 --     authority the walk could not yet read.  The walk says nothing of them;
 --     the solver's report reads them to learn the body performed the label.
+--   gcDeclared — each member with the variables its signature names
+--     (`smDeclaredVars`, as it stands when the group's signatures have been
+--     read), so a report prints a row under the name written.
 public export data GroupCtx = GroupCtx {
   gcPendingEscapes : Ref (List PendingEscape),
   gcDeferredEscapes : Ref (List (String, List Atom)),
   gcBodyRows : Ref (List (String, (Ty, EffRow))),
+  gcDeclared : List (String, List (String, Mono)),
 }
 
 -- One finding of the escape walk: the member, where it is reported, the

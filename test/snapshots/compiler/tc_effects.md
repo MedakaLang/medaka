@@ -1,5 +1,5 @@
 # META
-source_lines=1857
+source_lines=1875
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -136,12 +136,13 @@ import types.effect_rows.{
   atomKey,
   atomsDiff,
   effrowLabels,
+  effvarId,
   findAtom,
   rowFlat,
 }
 import types.repr.{
-  noTypeNames, AuthResidual(..), Mono(..), Scheme(..), ppEachShared,
-  IfaceRef(..)
+  AuthResidual(..), Mono(..), Scheme(..), ppEachShared, IfaceRef(..), TypeNames,
+  typeNamesOf, effvarNameKey
 }
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import frontend.ast.{
@@ -591,8 +592,9 @@ reportRowFailure : ModuleCtx ->
 reportRowFailure mctx group failure =
   let (upper, upperCells) = rowFlat failure.esfUpper
   let escaping = atomsEscape mctx.mcGraph (fst (rowFlat failure.esfLower)) upper
+  let names = declaredRowNames group failure.esfContext.osFn
   if failure.esfExact then
-    let rows = ppEachShared (Ref noTypeNames) (Ref 0) [
+    let rows = ppEachShared (Ref names) (Ref 0) [
       TEff failure.esfLower,
       TEff failure.esfUpper,
     ]
@@ -611,7 +613,7 @@ reportRowFailure mctx group failure =
     pushTypeErrorHelp mctx TEffectLaunder (effectInclusionMsg
       fn
       escaping
-      (ppEachShared (Ref noTypeNames) (Ref 0) [
+      (ppEachShared (Ref names) (Ref 0) [
         TEff failure.esfLower,
         TEff failure.esfUpper,
       ])) (if storesFunction then
@@ -619,6 +621,22 @@ reportRowFailure mctx group failure =
     else
       "")
   ()
+
+-- The names the signature of [fn] gives its row variables, each for the cell
+-- the variable is while the body is checked.  A variable the check has since
+-- solved to a row with atoms, or to several tails, has no one name.
+declaredRowNames : Option GroupCtx -> String -> TypeNames
+declaredRowNames group fn =
+  let declared = do
+    ctx <- group
+    lookupAssoc fn ctx.gcDeclared
+  typeNamesOf (filterMap declaredRowName (optionOr [] declared))
+
+declaredRowName : (String, Mono) -> Option (Int, String)
+declaredRowName (name, TEff row) = match rowFlat row
+  ([], [cell]) => Some (effvarNameKey (effvarId cell), name)
+  _ => None
+declaredRowName _ = None
 
 export
 borrowedEffectCells : ModuleCtx ->
@@ -1873,8 +1891,8 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "krowArgVarAtoms" false) (mem "paramRowAtomsOf" false) (mem "rowArgAtomsIn" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleScopeQualifiers" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "findAtom" false) (mem "rowFlat" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "findAtom" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true) (mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true) (mem "newBindingSummary" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "firstTyLoc" false) (mem "orElseLoc" false) (mem "Lit" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -1948,7 +1966,12 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "reportRowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))))
 (DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "signatureRow") (EVar "mctx")) (EVar "group")) (EVar "fn")) (EVar "escaping")) (EVar "upper")) (arm (PCon "Some" (PTuple (PVar "declared") (PVar "passed"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "effectLeakMsg") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "upper")) (EVar "escaping"))) (EApp (EApp (EApp (EApp (EVar "signatureRowHelp") (EVar "fn")) (EVar "declared")) (EVar "escaping")) (EVar "passed")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "effectLeakCheck") (EVar "mctx")) (EVar "escaping")) (EVar "upper")))))
 (DTypeSig false "reportRowFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
-(DFunDef false "reportRowFailure" ((PVar "mctx") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PTuple (PVar "upper") (PVar "upperCells")) (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))) (DoLet false false (PVar "escaping") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfLower")))) (EVar "upper"))) (DoExpr (EIf (EFieldAccess (EVar "failure") "esfExact") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper"))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " vs "))) (EVar "rows"))) (ELit (LString "; an effect row in a type argument is invariant, so write the same row on both sides")))))) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upperCells"))) (EApp (EApp (EApp (EApp (EApp (EVar "reportRowLeak") (EVar "mctx")) (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (EVar "escaping")) (EVar "upper")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "storesFunction") (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upper"))) (EApp (EVar "isEmptyL") (EVar "upperCells")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLaunder")) (EApp (EApp (EApp (EVar "effectInclusionMsg") (EVar "fn")) (EVar "escaping")) (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper")))))) (EIf (EVar "storesFunction") (EApp (EVar "storedFunctionHelp") (EVar "fn")) (ELit (LString ""))))))))) (DoExpr (ELit LUnit))))
+(DFunDef false "reportRowFailure" ((PVar "mctx") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PTuple (PVar "upper") (PVar "upperCells")) (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))) (DoLet false false (PVar "escaping") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfLower")))) (EVar "upper"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "declaredRowNames") (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn"))) (DoExpr (EIf (EFieldAccess (EVar "failure") "esfExact") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper"))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " vs "))) (EVar "rows"))) (ELit (LString "; an effect row in a type argument is invariant, so write the same row on both sides")))))) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upperCells"))) (EApp (EApp (EApp (EApp (EApp (EVar "reportRowLeak") (EVar "mctx")) (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (EVar "escaping")) (EVar "upper")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "storesFunction") (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upper"))) (EApp (EVar "isEmptyL") (EVar "upperCells")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLaunder")) (EApp (EApp (EApp (EVar "effectInclusionMsg") (EVar "fn")) (EVar "escaping")) (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper")))))) (EIf (EVar "storesFunction") (EApp (EVar "storedFunctionHelp") (EVar "fn")) (ELit (LString ""))))))))) (DoExpr (ELit LUnit))))
+(DTypeSig false "declaredRowNames" (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyCon "TypeNames"))))
+(DFunDef false "declaredRowNames" ((PVar "group") (PVar "fn")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "$core.andThen") (EVar "group")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "lookupAssoc") (EVar "fn")) (EFieldAccess (EVar "ctx") "gcDeclared"))))) (DoExpr (EApp (EVar "typeNamesOf") (EApp (EApp (EVar "filterMap") (EVar "declaredRowName")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "declared")))))))
+(DTypeSig false "declaredRowName" (TyFun (TyTuple (TyCon "String") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "declaredRowName" ((PTuple (PVar "name") (PCon "TEff" (PVar "row")))) (EMatch (EApp (EVar "rowFlat") (EVar "row")) (arm (PTuple (PList) (PList (PVar "cell"))) () (EApp (EVar "Some") (ETuple (EApp (EVar "effvarNameKey") (EApp (EVar "effvarId") (EVar "cell"))) (EVar "name")))) (arm PWild () (EVar "None"))))
+(DFunDef false "declaredRowName" (PWild) (EVar "None"))
 (DTypeSig true "borrowedEffectCells" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "borrowedEffectCells" ((PVar "mctx") (PVar "mono") (PVar "cells")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "input")) (EApp (EApp (EVar "effectCells") (EVar "input")) (EVar "acc")))) (EVar "cells")) (EApp (EApp (EVar "producedInputTypes") (EApp (EVar "producedSlotCovariants") (EVar "mctx"))) (EVar "mono"))))
 (DData Abstract "EffectContract" () ((variant "EffectContract" (ConNamed (field "ecRigidRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecRigidAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecForce" (TyCon "EffRow")) (field "ecValue" (TyCon "Mono"))))) ())
@@ -2148,8 +2171,8 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "krowArgVarAtoms" false) (mem "paramRowAtomsOf" false) (mem "rowArgAtomsIn" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleScopeQualifiers" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "findAtom" false) (mem "rowFlat" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "findAtom" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true) (mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true) (mem "newBindingSummary" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "firstTyLoc" false) (mem "orElseLoc" false) (mem "Lit" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -2223,7 +2246,12 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "reportRowLeak" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))))
 (DFunDef false "reportRowLeak" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "signatureRow") (EVar "mctx")) (EVar "group")) (EVar "fn")) (EVar "escaping")) (EVar "upper")) (arm (PCon "Some" (PTuple (PVar "declared") (PVar "passed"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLeak")) (EApp (EApp (EApp (EVar "effectLeakMsg") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "upper")) (EVar "escaping"))) (EApp (EApp (EApp (EApp (EVar "signatureRowHelp") (EVar "fn")) (EVar "declared")) (EVar "escaping")) (EVar "passed")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "effectLeakCheck") (EVar "mctx")) (EVar "escaping")) (EVar "upper")))))
 (DTypeSig false "reportRowFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
-(DFunDef false "reportRowFailure" ((PVar "mctx") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PTuple (PVar "upper") (PVar "upperCells")) (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))) (DoLet false false (PVar "escaping") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfLower")))) (EVar "upper"))) (DoExpr (EIf (EFieldAccess (EVar "failure") "esfExact") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper"))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " vs "))) (EVar "rows"))) (ELit (LString "; an effect row in a type argument is invariant, so write the same row on both sides")))))) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upperCells"))) (EApp (EApp (EApp (EApp (EApp (EVar "reportRowLeak") (EVar "mctx")) (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (EVar "escaping")) (EVar "upper")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "storesFunction") (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upper"))) (EApp (EVar "isEmptyL") (EVar "upperCells")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLaunder")) (EApp (EApp (EApp (EVar "effectInclusionMsg") (EVar "fn")) (EVar "escaping")) (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper")))))) (EIf (EVar "storesFunction") (EApp (EVar "storedFunctionHelp") (EVar "fn")) (ELit (LString ""))))))))) (DoExpr (ELit LUnit))))
+(DFunDef false "reportRowFailure" ((PVar "mctx") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PTuple (PVar "upper") (PVar "upperCells")) (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))) (DoLet false false (PVar "escaping") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfLower")))) (EVar "upper"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "declaredRowNames") (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn"))) (DoExpr (EIf (EFieldAccess (EVar "failure") "esfExact") (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper"))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectIndexMismatch")) (EBinOp "++" (EBinOp "++" (ELit (LString "effect index mismatch: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " vs "))) (EVar "rows"))) (ELit (LString "; an effect row in a type argument is invariant, so write the same row on both sides")))))) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upperCells"))) (EApp (EApp (EApp (EApp (EApp (EVar "reportRowLeak") (EVar "mctx")) (EVar "group")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (EVar "escaping")) (EVar "upper")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "storesFunction") (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "escaping")) (EApp (EVar "isEmptyL") (EVar "upper"))) (EApp (EVar "isEmptyL") (EVar "upperCells")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelp") (EVar "mctx")) (EVar "TEffectLaunder")) (EApp (EApp (EApp (EVar "effectInclusionMsg") (EVar "fn")) (EVar "escaping")) (EApp (EApp (EApp (EVar "ppEachShared") (EApp (EVar "Ref") (EVar "names"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EListLit (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfLower")) (EApp (EVar "TEff") (EFieldAccess (EVar "failure") "esfUpper")))))) (EIf (EVar "storesFunction") (EApp (EVar "storedFunctionHelp") (EVar "fn")) (ELit (LString ""))))))))) (DoExpr (ELit LUnit))))
+(DTypeSig false "declaredRowNames" (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyCon "TypeNames"))))
+(DFunDef false "declaredRowNames" ((PVar "group") (PVar "fn")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "$core.andThen") (EVar "group")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "lookupAssoc") (EVar "fn")) (EFieldAccess (EVar "ctx") "gcDeclared"))))) (DoExpr (EApp (EVar "typeNamesOf") (EApp (EApp (EMethodRef "filterMap") (EVar "declaredRowName")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "declared")))))))
+(DTypeSig false "declaredRowName" (TyFun (TyTuple (TyCon "String") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "declaredRowName" ((PTuple (PVar "name") (PCon "TEff" (PVar "row")))) (EMatch (EApp (EVar "rowFlat") (EVar "row")) (arm (PTuple (PList) (PList (PVar "cell"))) () (EApp (EVar "Some") (ETuple (EApp (EVar "effvarNameKey") (EApp (EVar "effvarId") (EVar "cell"))) (EVar "name")))) (arm PWild () (EVar "None"))))
+(DFunDef false "declaredRowName" (PWild) (EVar "None"))
 (DTypeSig true "borrowedEffectCells" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar")))))))
 (DFunDef false "borrowedEffectCells" ((PVar "mctx") (PVar "mono") (PVar "cells")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "input")) (EApp (EApp (EVar "effectCells") (EVar "input")) (EVar "acc")))) (EVar "cells")) (EApp (EApp (EVar "producedInputTypes") (EApp (EVar "producedSlotCovariants") (EVar "mctx"))) (EVar "mono"))))
 (DData Abstract "EffectContract" () ((variant "EffectContract" (ConNamed (field "ecRigidRows" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecRigidAuths" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "ecForce" (TyCon "EffRow")) (field "ecValue" (TyCon "Mono"))))) ())
