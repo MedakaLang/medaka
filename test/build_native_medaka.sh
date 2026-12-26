@@ -163,7 +163,7 @@ BUILDER_UNTRIED="$BUILDER_DIR/untried"
 # only a tree with no builder of its own gains from does not need one: such a tree
 # takes the box's builder, and main moves the code generator's sources, and with them
 # BUILDER_KEY, about once an hour.
-BUILDER_GENERATION=6
+BUILDER_GENERATION=7
 BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
 # The stdlib package object of the last build and the key it was emitted under: a
 # one-stage link needs a package before the binary that emits this tree's exists.
@@ -2031,7 +2031,7 @@ unit_link() {
   # is found by (<weak key>.keys) is not named by the manifest; one that goes is
   # written again by the next lowering of its unit.
   if [ -n "$UNIT_STORE" ]; then
-    sed -n 's/\.ll$//p' "$UNIT_DIR/manifest" | awk '{ print $0 ".ll"; print $0 ".rows"; print $0 ".facts"; print $0 ".iface"; print $0 ".reads"; print $0 ".sum" }' \
+    sed -n 's/\.ll$//p' "$UNIT_DIR/manifest" | awk '{ print $0 ".ll"; print $0 ".rows"; print $0 ".facts"; print $0 ".iface"; print $0 ".reads"; print $0 ".sum"; print $0 ".kept" }' \
       | xargs touch -a -c 2>/dev/null || true
   fi
   return 0
@@ -3185,8 +3185,37 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
   fi
 fi
 
+# probe_env_keep: what `medaka test` hands the builder when it emits the probe of
+# a test of a module of this tree (compiler/driver/build_cmd.mdk, `builderProbe`):
+# the environment builder_emit gives it for the compiler's own units, so that the
+# unit this build made of a module is the one such a probe is linked from. Without
+# units or a builder there is none, and a probe is built whole by this tree's own
+# emitter. So it is while the builder's code generator is not this tree's
+# (BUILDER_STAMP): a tree that edits the backend or the runtime runs its tests
+# through what it edited.
+probe_env_keep() {
+  if [ "$UNITS" = "1" ] && [ -n "$UNIT_STORE" ] && [ -f "$BUILDER" ] \
+     && [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; then
+    {
+      printf 'MEDAKA_MODULE_STORE=%s\n' "${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}"
+      printf 'MEDAKA_STORE_CUTOFF=%s\n' "$STORE_CUTOFF"
+      printf 'MEDAKA_UNIT_STORE=%s\n' "$UNIT_STORE"
+      printf 'MEDAKA_UNIT_COMPILER=\n'
+      printf 'MEDAKA_UNIT_JOBS=%s\n' "$MEDAKA_UNIT_JOBS"
+      printf 'MEDAKA_UNIT_BASE=%s\n' "$UNIT_BASE"
+      printf 'MEDAKA_CORE_LINT=%s\n' "${MEDAKA_CORE_LINT:-0}"
+      printf 'MEDAKA_EMIT_AUDIT=%s\n' "${MEDAKA_EMIT_AUDIT:-0}"
+      printf 'MEDAKA_EMITTER_MODE=1\n'
+    } > "$BUILDER_DIR/probe.env.new.$$" 2>/dev/null \
+      && mv -f "$BUILDER_DIR/probe.env.new.$$" "$BUILDER_DIR/probe.env"
+  else
+    rm -f "$BUILDER_DIR/probe.env"
+  fi
+}
+
 pcg_evict_objects
 pair_keep
+probe_env_keep
 [ "$ONE_STAGE" = "1" ] && module_store_evict
 [ "$UNITS" = "1" ] && unit_store_evict
 

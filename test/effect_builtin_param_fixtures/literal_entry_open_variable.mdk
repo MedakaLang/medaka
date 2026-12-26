@@ -1,0 +1,31 @@
+-- A container literal read against a type one of whose variables has no type
+-- yet commits to no instance: what is read after it can still give that
+-- variable a type a second instance needs.  `b` is `Int` only once the second
+-- argument is read, and the instance at `Int` is then the one that answers.
+type C = String @FileRead "cfg/*"
+
+data Two p a = Two String
+
+impl FromEntries (Two p a) (Float, a) where
+  fromEntries _ = Two "general"
+
+impl FromEntries (Two p Int) (Int, Int) where
+  fromEntries _ = Two "specific"
+
+data Tag p a = Tag String
+
+impl FromEntries (Tag p a) (Int, a) where
+  fromEntries _ = Tag "pairs"
+
+impl FromEntries (Tag p Int) String where
+  fromEntries _ = Tag "names"
+
+showTwo : Two C b -> b -> <Stdout> Unit
+showTwo (Two name) _ = println name
+
+showTag : Tag C b -> b -> <Stdout> Unit
+showTag (Tag name) _ = println name
+
+main =
+  showTwo Two { (1, 5) } 1
+  showTag Tag { "s" } 1

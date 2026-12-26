@@ -1461,6 +1461,18 @@ determineByUniqueInstance mctx rigidIds obls =
     HeldVars { hvConstant = rigidIds, hvRigid = rigidIds }
     obls
 
+-- Determination of the goals [obls] before their boundary closes, where the rest
+-- of the program has yet to be read.  No commit binds one of [keptIds], and none of
+-- them is rigid: what is still to be read can give one a type, so an instance that
+-- needs it to is a candidate, and a goal with two candidates is left as it is.
+export
+determineKeeping : ModuleCtx -> OrdMap Unit -> List UObligation -> Unit
+determineKeeping mctx keptIds obls =
+  determineHolding
+    mctx
+    HeldVars { hvConstant = keptIds, hvRigid = omEmpty }
+    obls
+
 -- The field reads still held where a boundary closes, whose receiver can be a type only
 -- the instance of a goal gives: in `rows[0].name` it is the element `Index` determines.
 -- Improvement and determination run over the boundary's own [goals], as they will once

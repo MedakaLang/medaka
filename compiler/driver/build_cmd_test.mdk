@@ -11,7 +11,7 @@ import driver.build_cmd.{
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
   missingLibMsg, scratchManifestText, scratchProbeManifest, detectGC,
   detectGCPrefix, outputPathFault, keptBySystem, lldBeside, makeScratchIn,
-  ltoCacheFlags
+  isBuilderSetting, ltoCacheFlags
 }
 import driver.cc_version.{installedDir}
 import string.{contains}
@@ -424,4 +424,26 @@ test "a link with no lld, no LTO, no object cache or a comma in the cache path k
     expectEqual [] (ltoCacheFlags None "/home/u/.cache/medaka"),
     expectEqual [] (ltoCacheFlags (Some ["-fuse-ld=lld"]) ""),
     expectEqual [] (ltoCacheFlags (Some ["-fuse-ld=lld"]) "/home/a,b/medaka"),
+  ]
+
+-- A line of the builder's environment file is handed to `env` before the
+-- builder's own path, where anything that is not an assignment would be run
+-- as the command.
+test "only an assignment of one of the compiler's variables is taken from the builder's environment file" = expectAll
+  [
+    expectEqual
+      [True, True, True]
+      (map isBuilderSetting [
+        "MEDAKA_UNIT_STORE=/s", "MEDAKA_MODULE_STORE=", "MEDAKA_A_1=x=y"
+      ]),
+    expectEqual
+      [False, False, False, False, False, False]
+      (map isBuilderSetting [
+        "",
+        "PATH=/nowhere",
+        "rm -rf x",
+        "MEDAKA_UNIT_STORE",
+        "MEDAKA_unit=1",
+        "-u MEDAKA_X=1",
+      ]),
   ]

@@ -17,6 +17,7 @@ determineByUniqueInstanceGo : ModuleCtx -> HeldVars -> GoalWindow -> Bool -> Lis
 determineGoal : ModuleCtx -> HeldVars -> GoalWindow -> UObligation -> List Mono -> Bool
 determineHeldGoal : ModuleCtx -> HeldVars -> GoalWindow -> UObligation -> List Mono -> Bool
 determineHolding : ModuleCtx -> HeldVars -> List UObligation -> Unit
+determineKeeping : ModuleCtx -> Map String Unit -> List UObligation -> Unit
 determinePrerequisite : ModuleCtx -> Map String Unit -> List GoalWindow -> (Unit -> Bool) -> UObligation -> Bool
 determineSettlingReads : DynCtx -> (Unit -> Map String Unit) -> List UObligation -> Unit
 determineSweeps : ModuleCtx -> HeldVars -> GoalWindow -> Int -> Unit

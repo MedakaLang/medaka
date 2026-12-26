@@ -187,6 +187,8 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
 - **[B-UNITS]** Outside CI `./medaka` is linked from units, one LLVM module a source module,
   so an edit rebuilds only the units it reaches. CI and a release link the whole program;
   `MEDAKA_BUILD_UNITS=0 make medaka` gives that binary (`docs/design/SEPARATE-COMPILATION-DESIGN.md`).
+  There `medaka test` of a `compiler/` file links its probe from those units, emitted by the
+  builder; `MEDAKA_TEST_BUILDER=0` builds the probe whole with the tree's own emitter, as CI does.
 - 🚨 **[B-NO-EDIT-DURING-BUILD]** The fingerprint is baked when stage A starts. Edits made
   during `make medaka` are silently missing from the binary.
 - **[G-BUILD-RACE]** Concurrent `medaka build` is safe. Two `make medaka` runs in the same

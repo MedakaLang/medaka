@@ -8,7 +8,7 @@ appSpineName	Expr	9/43
 argDispatchOfDecl	Decl	2/14
 argDispatchOfDeclById	Decl	2/14
 bareDecl	Decl	1/14
-buildsValue	Expr	6/43
+buildsValue	Expr	7/43
 checkDeclAuthorityUsesDecl	Decl	1/14
 checkEffectParamsDecl	Decl	2/14
 checkExternAliasesDecl	Decl	1/14
@@ -54,7 +54,7 @@ importLocOf	Decl	1/14
 importLocReaching	Decl	1/14
 importedContextRows	Decl	2/14
 infer	Expr	31/43
-inferExpected	Expr	5/43
+inferExpected	Expr	6/43
 inferOneIfaceDefaults	Decl	2/14
 inferTails	Expr	6/43
 interfaceRow	Decl	2/14

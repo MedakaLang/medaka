@@ -153,6 +153,15 @@ which takes its own settings:
 - `MEDAKA_TEST_GROUP_NOTES=1` prints a note, with the build's report, for each
   group probe that did not build. Without it such a group is silent: its files
   build their own probes, as they do with grouping off.
+- `MEDAKA_TEST_BUILDER=0` has every probe built whole by the tree's own
+  emitter. Without it, in a development tree built from units (`make medaka`
+  outside CI), the probe of a test of a compiler module is emitted by the
+  tree's builder and linked from the units the build stored, so a run lowers
+  and compiles the test's own modules alone
+  ([design](../design/SEPARATE-COMPILATION-DESIGN.md), §7.3). Naming an emitter
+  (`MEDAKA_EMITTER`), `MEDAKA_BUILD_UNITS` or `MEDAKA_NO_OBJ_CACHE` selects the
+  whole build too, and so does a builder that fails on the probe, after a line
+  on stderr.
 - `MEDAKA_PERF=1` on a run over several files also prints the timing rows of
   each child that passed, after that child's output. A child whose group
   stands for its typecheck prints no `test-gate … elaborate` row.

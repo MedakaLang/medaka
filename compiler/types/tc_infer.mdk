@@ -179,6 +179,7 @@ import types.tc_decls.{
   headAnnotTy,
 }
 import types.tc_solve.{
+  determineKeeping,
   goalsMark,
   improveAnnotatedGoals,
   isLocalAbsName,
@@ -1939,6 +1940,7 @@ inferExpected env (ETuple es) expected =
     inferTupleAt env es slots
   else
     infer env (ETuple es)
+inferExpected env (EHeadAnnot e ty) expected = inferPinnedAt env e ty expected
 inferExpected env e expected
   | isArrow expected && endsInLambda e = inferTails env (Some expected) e
   | not (buildsValue e) && endsIn buildsValue e && monoHasQualifier expected =
@@ -2020,8 +2022,8 @@ inArgumentBuilt env = match env.teDyn.dcBuilding
   None => env
 
 -- Whether [e] builds a new value: a list, a cons, a tuple, or an application,
--- whose result nothing else holds yet (a pipe is an application, and a `do`
--- block the one it lowers to).
+-- whose result nothing else holds yet (a pipe is an application, a `do`
+-- block the one it lowers to, and a container literal the one its pin holds).
 buildsValue : Expr -> Bool
 buildsValue (ELoc _ inner) = buildsValue inner
 buildsValue (EListLit _) = True
@@ -2030,6 +2032,7 @@ buildsValue (ETuple _) = True
 buildsValue (EApp _ _) = True
 buildsValue (EBinOp "|>" _ _ _) = True
 buildsValue (EDoOrigin _ inner) = buildsValue inner
+buildsValue (EHeadAnnot inner _) = buildsValue inner
 -- Every other form names or computes a value that exists already.
 -- lint-disable-next-line rule-walker-wildcard
 buildsValue _ = False
@@ -3240,6 +3243,45 @@ inferHeadAnnot env e ty =
   let annot = headAnnotTy env.teDyn.dcModule ty
   unifyIn env.teDyn t annot
   t
+
+-- A container literal read against a declared type that writes a qualifier:
+-- `m : Map Int (String @"cfg/*")` with `m = Map { 1 => "cfg/x" }`.  The pin
+-- and [expected] name one container, so its type is known before the entries
+-- are read, and the one instance whose head unifies with the goal the builder
+-- poses is the only type the entries can have (DICT-SEMANTICS §3,
+-- determination).  It is taken here, and each entry then meets its slot as a
+-- part of a list does.  Left to the boundary's close, the entries are read
+-- first, and a literal among them is a plain `String` by then.
+--
+-- Nothing of [expected] is bound by the commit: its variables are the
+-- context's.  One of them that has no type yet can still take any, so an
+-- instance that needs it at some type is a candidate too
+-- (`determineKeeping`): the commit is made only where no later reading can
+-- bring a second instance.  With no candidate or with two, nothing is
+-- committed and the entries are read as they always were.
+inferPinnedAt : TcEnv -> Expr -> Ty -> Mono -> Mono
+inferPinnedAt env e ty expected =
+  let mctx = env.teDyn.dcModule
+  let annot = headAnnotTy mctx ty
+  match appSpineExpr e
+    (hd, [x]) if builtAt env annot expected =>
+      let oblN0 = wMark mctx.mcCells.implObls
+      let callN0 = wMark mctx.mcCells.obls
+      let ft = infer env hd
+      match resultAfterArrows 1 ft
+        Some res =>
+          unifyIn env.teDyn res annot
+          determineKeeping
+            mctx
+            (omFromNames (map intToString (monoUnboundIds annot)) omEmpty)
+            (wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0)
+        None => ()
+      let dom = funDomain mctx (normalize ft)
+      let t =
+        inferCall env hd x ft (inferArgumentAt env (calleeName env hd) x dom)
+      unifyIn env.teDyn t annot
+      t
+    _ => inferHeadAnnot env e ty
 
 inferMatch : TcEnv -> Option Mono -> Expr -> List Arm -> Mono
 inferMatch env want scrut arms =
