@@ -1,0 +1,135 @@
+-- compiler/tools/lsp_folding.mdk — what an editor may fold: a declaration and each block
+-- in it, a bracket and a string over several lines, a comment, and the imports.  It is
+-- read off the tokens, so a source in the middle of an edit has its folds too.
+
+import frontend.lexer.{
+  Token(..), collectComments, commentCol, commentLine, commentText,
+  tokenizeWithOffsetPairs
+}
+import json.{Json(..), jArray, jObject}
+import list.{sortOn, uniqueOn, zip}
+import string.{split}
+import support.source_index.{lineStartIndex, lineStartsOfChars}
+
+{- | Lines of a source, from 0, the last included.  [foKind] is the kind an editor has a
+   command for: `comment` or `imports`. -}
+public export data Fold = Fold {
+  foFirst : Int,
+  foLast : Int,
+  foKind : Option String,
+} deriving (Eq, Debug)
+
+{- | The folds of [src] by their first line, of which each has one.
+
+   > map (f => (f.foFirst, f.foLast)) (foldsOf "f x =\n  let y = [\n    1,\n  ]\n  y\n\na = 1\n")
+   [(0, 4), (1, 3)] -}
+export
+foldsOf : String -> List Fold
+foldsOf src =
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  let starts = lineStartsOfChars (stringToChars src)
+  let line offset = lineStartIndex starts offset
+  let placed =
+    map
+      ((token, (start, end)) => (token, line start, line (max start (end - 1))))
+      (zip tokens offsets)
+  byLine (importFolds placed ++ blockFolds placed ++ commentFolds src)
+
+-- Those of [folds] over several lines, of each first line the longest.
+byLine : List Fold -> List Fold
+byLine folds =
+  folds
+    |> filter (f => f.foLast > f.foFirst)
+    |> sortOn (f => (f.foFirst, 0 - f.foLast))
+    |> uniqueOn (f => f.foFirst)
+
+-- A token with the lines it starts and ends on.
+type Placed = (Token, Int, Int)
+
+plain : Int -> Int -> Fold
+plain first last' = Fold { foFirst = first, foLast = last', foKind = None }
+
+-- The folds of the indentations, the brackets and the strings.  An open one is held by
+-- the line that leads to it; one that nothing closes yet has no fold.
+blockFolds : List Placed -> List Fold
+blockFolds tokens = go [] 0 [] tokens
+  where
+    go _ _ folds [] = folds
+    go opened before folds ((token, first, last') :: rest) = match token
+      TIndent => go ((False, before) :: opened) before folds rest
+      TLParen | TLBracket | TLBracketTight | TLBrace | TDotLBrace | TLArray | TInterpOpen _ =>
+        go ((True, first) :: opened) last' folds rest
+      TDedent => match opened
+        (False, from) :: outer =>
+          go outer before (plain from before :: folds) rest
+        _ => go opened before folds rest
+      TRParen | TRBracket | TRBrace | TRArray | TInterpEnd _ =>
+        match dropBlocks opened
+          (_, from) :: outer => go outer last' (plain from last' :: folds) rest
+          [] => go opened last' folds rest
+      TString _ => go opened last' (plain first last' :: folds) rest
+      TNewline | TEof => go opened before folds rest
+      _ => go opened last' folds rest
+    dropBlocks ((False, _) :: rest) = dropBlocks rest
+    dropBlocks opened = opened
+
+-- The imports that follow one another, as one fold.
+importFolds : List Placed -> List Fold
+importFolds = go None
+  where
+    go held [] = toList held
+    go held ((token, first, _) :: rest) = match token
+      TImport =>
+        let (end, after) = statementEnd first rest
+        go (Some (grown held first end)) after
+      TExport if startsImport rest => match rest
+        (_, line, _) :: more =>
+          let (end, after) = statementEnd line more
+          go (Some (grown held first end)) after
+        [] => toList held
+      TNewline => go held rest
+      _ => toList held
+    startsImport ((TImport, _, _) :: _) = True
+    startsImport _ = False
+    grown held first end = Fold {
+      foFirst = option first (f => f.foFirst) held,
+      foLast = end,
+      foKind = Some "imports",
+    }
+
+-- The line a statement ends on, and the tokens after it.
+statementEnd : Int -> List Placed -> (Int, List Placed)
+statementEnd end ((token, _, last') :: rest)
+  | token == TNewline || token == TEof = (end, rest)
+  | otherwise = statementEnd last' rest
+statementEnd end [] = (end, [])
+
+-- Comment lines that follow one another, and each comment over several lines.
+commentFolds : String -> List Fold
+commentFolds src = go None (collectComments src)
+  where
+    go held [] = toList (map snd held)
+    go held (c :: rest) =
+      let first = commentLine c - 1
+      let end = first + length (split "\n" (commentText c)) - 1
+      match held
+        Some (col, fold') if col == commentCol c && fold'.foLast + 1 == first =>
+          go (Some (col, { fold' | foLast = end })) rest
+        _ =>
+          let made =
+            Fold { foFirst = first, foLast = end, foKind = Some "comment" }
+          toList (map snd held) ++ go (Some (commentCol c, made)) rest
+
+{- | The folds of a document as the `FoldingRange[]` of the protocol.  [texts] are its
+   text and that text with what does not parse left out: a bracket that nothing closes
+   takes the layout from what is below it. -}
+export
+foldingRanges : List String -> Json
+foldingRanges texts =
+  jArray
+    (map
+      (f =>
+        jObject
+          ([("startLine", JInt f.foFirst), ("endLine", JInt f.foLast)]
+            ++ map (kind => ("kind", JString kind)) (toList f.foKind)))
+      (byLine (flatMap foldsOf texts)))

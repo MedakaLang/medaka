@@ -1,0 +1,111 @@
+-- compiler/tools/rename_check.mdk — a rename the index plans (`tools/agent_rename.mdk`)
+-- and the compiler checks, for `medaka mcp` and for the language server, so that an
+-- agent and an editor are given the same edits and the same refusals.
+
+import driver.diagnostics.{diagIsError}
+import frontend.ast.{Loc}
+import list.{lookup}
+import tools.agent_rename.{Refusal, Rename(..), planRename, readersOf}
+import tools.agent_symbols.{Site, Snapshot, Target}
+import tools.change_check.{ChangeCheck(..), Toolchain(..), checkAfterFirst}
+import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..), mistakes}
+import tools.field_uses.{FieldCheck(..)}
+import tools.text_edits.{FileEdit(..), renamedLocs}
+
+{- | The rename of [target] to [new] over the project of [snap], with what [prose] makes
+   of the comments that name it, and the check of the project so renamed.  The checks
+   load about [limit] files. -}
+export
+checkedRename : Toolchain ->
+  Snapshot ->
+  Int ->
+  (Rename -> Rename) ->
+  Target ->
+  String ->
+  <IO> Result Refusal (Rename, ChangeCheck)
+checkedRename toolchain snap limit prose target new =
+  let check = renameCheck toolchain snap limit (Ref None)
+  do
+    found <- planRename
+      (fieldCheck << check)
+      toolchain.tcStdlibDir
+      snap
+      target
+      new
+    let plan = prose found
+    Ok (plan, check plan.rnEdits)
+
+{- | The errors the renamed project would have and this one may not: with any, the rename
+   is not to be made. -}
+export
+errorsAfter : ChangeCheck -> List Finding
+errorsAfter check =
+  errorsAmong
+    (check.ccDelta.dlNew ++ flatMap (u => u.ucAfter) check.ccDelta.dlUnclear)
+
+{- | The uses that read the field of [target], among those of its name that the index
+   cannot tell from another record's, by the checks a rename of the field makes.
+   `None` where they decide nothing: the project has errors, or a use is in a file no
+   check reads. -}
+export
+fieldReaders : Toolchain -> Snapshot -> Int -> Target -> <IO> Option (List Site)
+fieldReaders toolchain snap limit target =
+  let check = renameCheck toolchain snap limit (Ref None)
+  readersOf (fieldCheck << check) snap target
+
+-- The check of a rename's edits.  A rename of a field asks for the check of several
+-- sets of edits, and the answer needs that of the last, which [last] keeps.
+renameCheck : Toolchain ->
+  Snapshot ->
+  Int ->
+  Ref (Option (List (String, String), ChangeCheck)) ->
+  List FileEdit ->
+  <IO> ChangeCheck
+renameCheck toolchain snap limit last edits =
+  let texts = map (e => (e.fePath, e.feAfter)) edits
+  match !last
+    Some (held, check) if held == texts => check
+    _ =>
+      let check = checkAfterFirst toolchain snap limit (movesOf edits) edits
+      last := Some (texts, check)
+      check
+
+-- Where a place of a file may be once [edits] rename in it.
+movesOf : List FileEdit -> String -> Loc -> List Loc
+movesOf edits =
+  let moves = map (e => (e.fePath, renamedLocs e)) edits
+  path loc => match lookup path moves
+    Some move => move loc
+    None => [loc]
+
+errorsAmong : List Finding -> List Finding
+errorsAmong = filter (f => diagIsError f.fdDiag)
+
+-- What a check says to the question of which uses read a renamed field.  Its errors
+-- tell only when they are all the rename's.  A file whose names do not resolve has no
+-- types checked, which is one round's state while the check has errors, and a file
+-- that went unread when it has none.
+fieldCheck : ChangeCheck -> FieldCheck
+fieldCheck check =
+  let delta = check.ccDelta
+  let before =
+    errorsAmong
+      (map fst delta.dlKept
+        ++ delta.dlGone
+        ++ check.ccUnknown
+        ++ flatMap (u => u.ucBefore) delta.dlUnclear)
+  let errors = errorsAfter check
+  let untyped =
+    if isEmpty errors then check.ccUntypedBefore ++ check.ccUntypedAfter else []
+  let whyNot =
+    if isEmpty before then
+      None
+    else
+      let n = mistakes before
+      Some
+        "the project has \{intToString n} \{if n == 1 then "error" else "errors"} now, so the errors of a check would not tell: correct them and call again"
+  FieldCheck {
+    fcErrors = errors,
+    fcWhyNot = whyNot,
+    fcUnread = check.ccUnchecked ++ untyped,
+  }

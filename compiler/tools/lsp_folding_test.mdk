@@ -1,0 +1,66 @@
+import string.{join, replaceAll}
+import test.{expectEach, expectEqual}
+import tools.lsp_folding.{Fold(..), foldsOf}
+
+shown : String -> List (Int, Int, String)
+shown src = map (f => (f.foFirst, f.foLast, optionOr "" f.foKind)) (foldsOf src)
+
+source : String
+source = join "\n" [
+  "-- one",
+  "-- two",
+  "",
+  "import a.{b}",
+  "import c.{",
+  "  d,",
+  "}",
+  "export import e",
+  "",
+  "{- doc",
+  "   é😀 -}",
+  "f : Int ->",
+  "  Int",
+  "f x = match x",
+  "  0 => \"",
+  "  1 =>",
+  "    let y = g",
+  "      x",
+  "      [",
+  "        1,",
+  "      ]",
+  "    y",
+  "  _ => 2",
+  "",
+  "s = \"\"\"",
+  "  a",
+  "  \"\"\"",
+  "one = 1",
+  "",
+]
+
+test "folds" =
+  let good = replaceAll "0 => \"" "0 => 1" source
+  let want = [
+    (0, 1, "comment"),
+    (3, 7, "imports"),
+    (4, 6, ""),
+    (9, 10, "comment"),
+    (11, 12, ""),
+    (13, 22, ""),
+    (15, 21, ""),
+    (18, 20, ""),
+    (24, 26, ""),
+  ]
+  expectEach [
+    ("a source", expectEqual want (shown good)),
+    ("of CRLF lines", expectEqual want (shown (replaceAll "\n" "\r\n" good))),
+    (
+      "with a tab",
+      expectEqual [(0, 1, "")] (shown "f x =\n\tx\na = 1\n"),
+    ),
+    (
+      "with a bracket nothing closes",
+      expectEqual [(0, 1, "")] (shown "f x =\n  x\na = (1\nb =\n  2\n"),
+    ),
+    ("nothing", expectEqual [] (shown "")),
+  ]

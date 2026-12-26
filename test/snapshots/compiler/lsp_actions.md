@@ -1,5 +1,5 @@
 # META
-source_lines=233
+source_lines=237
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lsp_actions.mdk — the code actions of a document that parses: a
@@ -42,6 +42,7 @@ import tools.source_snapshot.{
   SnapshotId, SourceSnapshot(..), matchesSnapshot, snapshotId
 }
 
+export
 quickFixKind : String
 quickFixKind = "quickfix"
 
@@ -94,6 +95,8 @@ documentActions kept snapshot path diags range context =
     _ => []
   (quick ++ all, orElse linted kept)
 
+{- | The part of the document a request's `range` is, in offsets. -}
+export
 requestSpan : SourceSnapshot -> Json -> Option SourceSpan
 requestSpan (SourceSnapshot _ _ _ _ index) range = do
   start <- get "start" range
@@ -105,6 +108,7 @@ requestSpan (SourceSnapshot _ _ _ _ index) range = do
 
 -- Whether [loc] and the span share a place, an end of either included, so a caret
 -- at the edge of a name is on it.
+export
 touches : SourceIndex -> SourceSpan -> Loc -> Bool
 touches index (SourceSpan lo hi) loc = match locSpan index loc
   Some (SourceSpan start end) => start <= hi && lo <= end
@@ -254,7 +258,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DUse false (UseGroup ("tools" "lsp_diagnostics") ((mem "diagnosticJsonOr" false) (mem "editAction" false) (mem "locSpan" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "lspPositionToOffset" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SnapshotId" false) (mem "SourceSnapshot" true) (mem "matchesSnapshot" false) (mem "snapshotId" false))))
-(DTypeSig false "quickFixKind" (TyCon "String"))
+(DTypeSig true "quickFixKind" (TyCon "String"))
 (DFunDef false "quickFixKind" () (ELit (LString "quickfix")))
 (DTypeSig false "fixAllKind" (TyCon "String"))
 (DFunDef false "fixAllKind" () (ELit (LString "source.fixAll.medaka")))
@@ -264,9 +268,9 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DFunDef false "kindAsked" ((PVar "context") (PVar "kind")) (EMatch (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "only"))) (EVar "context"))) (EVar "asArray")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "only")) () (EApp (EApp (EVar "any") (ELam ((PVar "o")) (EMatch (EApp (EVar "asString") (EVar "o")) (arm (PCon "Some" (PVar "name")) () (EBinOp "||" (EBinOp "==" (EVar "kind") (EVar "name")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EVar "name") (ELit (LString ".")))) (EVar "kind")))) (arm (PCon "None") () (EVar "False"))))) (EApp (EVar "toList") (EVar "only"))))))
 (DTypeSig true "documentActions" (TyFun (TyApp (TyCon "Option") (TyCon "KeptLint")) (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "Option") (TyCon "KeptLint")))))))))))
 (DFunDef false "documentActions" ((PVar "kept") (PVar "snapshot") (PVar "path") (PVar "diags") (PVar "range") (PVar "context")) (EBlock (DoLet false false (PVar "quickAsked") (EApp (EApp (EVar "kindAsked") (EVar "context")) (EVar "quickFixKind"))) (DoLet false false (PVar "allAsked") (EApp (EApp (EVar "kindAsked") (EVar "context")) (EVar "fixAllKind"))) (DoLet false false (PVar "linted") (EMatch (EVar "path") (arm (PCon "Some" (PVar "file")) ((GBool (EBinOp "||" (EVar "quickAsked") (EVar "allAsked")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "lintOf") (EVar "kept")) (EVar "snapshot")) (EVar "file")))) (arm PWild () (EVar "None")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "optionOr") (EVar "noLint")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EFieldAccess (EVar "k") "klResult"))) (EVar "linted")))) (DoLet false false (PVar "quick") (EMatch (EApp (EApp (EVar "requestSpan") (EVar "snapshot")) (EVar "range")) (arm (PCon "Some" (PVar "span")) ((GBool (EVar "quickAsked"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "diagnosticAction") (EVar "snapshot")) (EVar "span"))) (EApp (EApp (EVar "flatMap") (EVar "eachPlace")) (EVar "diags"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "findingAction") (EVar "snapshot")) (EVar "span"))) (EFieldAccess (EVar "result") "lrFindings")))) (arm PWild () (EListLit)))) (DoLet false false (PVar "all") (EMatch (EVar "path") (arm (PCon "Some" (PVar "file")) ((GBool (EVar "allAsked"))) (EApp (EApp (EApp (EVar "fixAllAction") (EVar "snapshot")) (EVar "file")) (EFieldAccess (EVar "result") "lrFixed"))) (arm PWild () (EListLit)))) (DoExpr (ETuple (EBinOp "++" (EVar "quick") (EVar "all")) (EApp (EApp (EVar "orElse") (EVar "linted")) (EVar "kept"))))))
-(DTypeSig false "requestSpan" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "SourceSpan")))))
+(DTypeSig true "requestSpan" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "SourceSpan")))))
 (DFunDef false "requestSpan" ((PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index")) (PVar "range")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "start"))) (EVar "range"))) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "end"))) (EVar "range"))) (ELam ((PVar "end")) (EApp (EApp (EApp (EVar "map2") (EVar "SourceSpan")) (EApp (EApp (EVar "lspPositionToOffset") (EVar "index")) (EVar "start"))) (EApp (EApp (EVar "lspPositionToOffset") (EVar "index")) (EVar "end"))))))))
-(DTypeSig false "touches" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "SourceSpan") (TyFun (TyCon "Loc") (TyCon "Bool")))))
+(DTypeSig true "touches" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "SourceSpan") (TyFun (TyCon "Loc") (TyCon "Bool")))))
 (DFunDef false "touches" ((PVar "index") (PCon "SourceSpan" (PVar "lo") (PVar "hi")) (PVar "loc")) (EMatch (EApp (EApp (EVar "locSpan") (EVar "index")) (EVar "loc")) (arm (PCon "Some" (PCon "SourceSpan" (PVar "start") (PVar "end"))) () (EBinOp "&&" (EBinOp "<=" (EVar "start") (EVar "hi")) (EBinOp "<=" (EVar "lo") (EVar "end")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "diagnosticAction" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "SourceSpan") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyCon "Json"))))))
 (DFunDef false "diagnosticAction" ((PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index"))) (PVar "span") (PAs "diag" (PCon "Diag" PWild PWild PWild (PVar "loc") PWild (PCon "Some" (PCon "Fix" (PVar "fixLoc") (PVar "replacement"))) PWild))) (EIf (EApp (EApp (EVar "any") (EApp (EApp (EVar "touches") (EVar "index")) (EVar "span"))) (EBinOp "::" (EVar "fixLoc") (EApp (EVar "toList") (EVar "loc")))) (EBlock (DoLet false false (PVar "title") (EIf (EBinOp "==" (EVar "replacement") (ELit (LString ""))) (ELit (LString "Remove this text")) (EBinOp "++" (ELit (LString "Replace with ")) (EVar "replacement")))) (DoExpr (EApp (EVar "toList") (EApp (EApp (EApp (EApp (EApp (EVar "editAction") (EVar "snapshot")) (EVar "title")) (EVar "quickFixKind")) (EListLit (ETuple (EVar "fixLoc") (EVar "None") (EVar "replacement")))) (EListLit (ETuple (ELit (LString "isPreferred")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "jArray") (EListLit (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EVar "index")) (EVar "JNull")) (EVar "diag")))))))))) (EListLit)))
@@ -308,7 +312,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DUse false (UseGroup ("tools" "lsp_diagnostics") ((mem "diagnosticJsonOr" false) (mem "editAction" false) (mem "locSpan" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "lspPositionToOffset" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SnapshotId" false) (mem "SourceSnapshot" true) (mem "matchesSnapshot" false) (mem "snapshotId" false))))
-(DTypeSig false "quickFixKind" (TyCon "String"))
+(DTypeSig true "quickFixKind" (TyCon "String"))
 (DFunDef false "quickFixKind" () (ELit (LString "quickfix")))
 (DTypeSig false "fixAllKind" (TyCon "String"))
 (DFunDef false "fixAllKind" () (ELit (LString "source.fixAll.medaka")))
@@ -318,9 +322,9 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 (DFunDef false "kindAsked" ((PVar "context") (PVar "kind")) (EMatch (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "only"))) (EVar "context"))) (EVar "asArray")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "only")) () (EApp (EApp (EDictApp "any") (ELam ((PVar "o")) (EMatch (EApp (EVar "asString") (EVar "o")) (arm (PCon "Some" (PVar "name")) () (EBinOp "||" (EBinOp "==" (EVar "kind") (EVar "name")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EVar "name") (ELit (LString ".")))) (EVar "kind")))) (arm (PCon "None") () (EVar "False"))))) (EApp (EMethodRef "toList") (EVar "only"))))))
 (DTypeSig true "documentActions" (TyFun (TyApp (TyCon "Option") (TyCon "KeptLint")) (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "Option") (TyCon "KeptLint")))))))))))
 (DFunDef false "documentActions" ((PVar "kept") (PVar "snapshot") (PVar "path") (PVar "diags") (PVar "range") (PVar "context")) (EBlock (DoLet false false (PVar "quickAsked") (EApp (EApp (EVar "kindAsked") (EVar "context")) (EVar "quickFixKind"))) (DoLet false false (PVar "allAsked") (EApp (EApp (EVar "kindAsked") (EVar "context")) (EVar "fixAllKind"))) (DoLet false false (PVar "linted") (EMatch (EVar "path") (arm (PCon "Some" (PVar "file")) ((GBool (EBinOp "||" (EVar "quickAsked") (EVar "allAsked")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "lintOf") (EVar "kept")) (EVar "snapshot")) (EVar "file")))) (arm PWild () (EVar "None")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "optionOr") (EVar "noLint")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EFieldAccess (EVar "k") "klResult"))) (EVar "linted")))) (DoLet false false (PVar "quick") (EMatch (EApp (EApp (EVar "requestSpan") (EVar "snapshot")) (EVar "range")) (arm (PCon "Some" (PVar "span")) ((GBool (EVar "quickAsked"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "diagnosticAction") (EVar "snapshot")) (EVar "span"))) (EApp (EApp (EDictApp "flatMap") (EVar "eachPlace")) (EVar "diags"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "findingAction") (EVar "snapshot")) (EVar "span"))) (EFieldAccess (EVar "result") "lrFindings")))) (arm PWild () (EListLit)))) (DoLet false false (PVar "all") (EMatch (EVar "path") (arm (PCon "Some" (PVar "file")) ((GBool (EVar "allAsked"))) (EApp (EApp (EApp (EVar "fixAllAction") (EVar "snapshot")) (EVar "file")) (EFieldAccess (EVar "result") "lrFixed"))) (arm PWild () (EListLit)))) (DoExpr (ETuple (EBinOp "++" (EVar "quick") (EDictApp "all")) (EApp (EApp (EMethodRef "orElse") (EVar "linted")) (EVar "kept"))))))
-(DTypeSig false "requestSpan" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "SourceSpan")))))
+(DTypeSig true "requestSpan" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "SourceSpan")))))
 (DFunDef false "requestSpan" ((PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index")) (PVar "range")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "start"))) (EVar "range"))) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "end"))) (EVar "range"))) (ELam ((PVar "end")) (EApp (EApp (EApp (EDictApp "map2") (EVar "SourceSpan")) (EApp (EApp (EVar "lspPositionToOffset") (EMethodRef "index")) (EVar "start"))) (EApp (EApp (EVar "lspPositionToOffset") (EMethodRef "index")) (EVar "end"))))))))
-(DTypeSig false "touches" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "SourceSpan") (TyFun (TyCon "Loc") (TyCon "Bool")))))
+(DTypeSig true "touches" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "SourceSpan") (TyFun (TyCon "Loc") (TyCon "Bool")))))
 (DFunDef false "touches" ((PVar "index") (PCon "SourceSpan" (PVar "lo") (PVar "hi")) (PVar "loc")) (EMatch (EApp (EApp (EVar "locSpan") (EMethodRef "index")) (EVar "loc")) (arm (PCon "Some" (PCon "SourceSpan" (PVar "start") (PVar "end"))) () (EBinOp "&&" (EBinOp "<=" (EVar "start") (EVar "hi")) (EBinOp "<=" (EVar "lo") (EVar "end")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "diagnosticAction" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "SourceSpan") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyCon "Json"))))))
 (DFunDef false "diagnosticAction" ((PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index"))) (PVar "span") (PAs "diag" (PCon "Diag" PWild PWild PWild (PVar "loc") PWild (PCon "Some" (PCon "Fix" (PVar "fixLoc") (PVar "replacement"))) PWild))) (EIf (EApp (EApp (EDictApp "any") (EApp (EApp (EVar "touches") (EMethodRef "index")) (EVar "span"))) (EBinOp "::" (EVar "fixLoc") (EApp (EMethodRef "toList") (EVar "loc")))) (EBlock (DoLet false false (PVar "title") (EIf (EBinOp "==" (EVar "replacement") (ELit (LString ""))) (ELit (LString "Remove this text")) (EBinOp "++" (ELit (LString "Replace with ")) (EVar "replacement")))) (DoExpr (EApp (EMethodRef "toList") (EApp (EApp (EApp (EApp (EApp (EVar "editAction") (EVar "snapshot")) (EVar "title")) (EVar "quickFixKind")) (EListLit (ETuple (EVar "fixLoc") (EVar "None") (EVar "replacement")))) (EListLit (ETuple (ELit (LString "isPreferred")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "jArray") (EListLit (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EMethodRef "index")) (EVar "JNull")) (EVar "diag")))))))))) (EListLit)))

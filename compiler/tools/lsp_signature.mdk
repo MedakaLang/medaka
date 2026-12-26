@@ -1,0 +1,95 @@
+-- compiler/tools/lsp_signature.mdk — the `SignatureHelp` an editor shows inside an
+-- application: what is applied with its type, and the parameter the cursor is at.
+
+import array.{get as arrayAt}
+import json.{Json(..), jArray, jObject}
+import list.{reverse}
+
+{- | The parameters a type as it is printed takes, each from one character up to another.
+   A constraint before `=>` is none.
+
+   > map ((a, b) => stringSlice a b "Eq a => a -> (b -> <IO> c) -> d") (parametersOf "Eq a => a -> (b -> <IO> c) -> d")
+   ["a", "(b -> <IO> c)"]
+
+   > parametersOf "List Int"
+   [] -}
+export
+parametersOf : String -> List (Int, Int)
+parametersOf type' =
+  let chars = stringToChars type'
+  let at i = optionOr ' ' (arrayAt i chars)
+  -- [from] is where the part being read starts, and [depth] how many brackets hold it
+  let go i from depth found =
+    if i >= arrayLength chars then
+      found
+    else match (at i, at (i + 1))
+      ('-', '>') =>
+        if depth == 0 then
+          go (i + 2) (i + 2) depth ((from, i) :: found)
+        else
+          go (i + 2) from depth found
+      ('=', '>') => go (i + 2) (if depth == 0 then i + 2 else from) depth found
+      ('(' | '[' | '{' | '<', _) => go (i + 1) from (depth + 1) found
+      (')' | ']' | '}' | '>', _) => go (i + 1) from (depth - 1) found
+      ('"', _) => go (stringEnd chars (i + 1)) from depth found
+      _ => go (i + 1) from depth found
+  map (trimmed at) (reverse (go 0 0 0 []))
+
+-- Where the string that is open at [i] ends.
+stringEnd : Array Char -> Int -> Int
+stringEnd chars start = go start
+  where
+    go i = match arrayAt i chars
+      None | Some '"' => i + 1
+      Some '\\' => go (i + 2)
+      Some _ => go (i + 1)
+
+-- A part without the spaces around it.
+trimmed : (Int -> Char) -> (Int, Int) -> (Int, Int)
+trimmed at (from, to)
+  | from < to && at from == ' ' = trimmed at (from + 1, to)
+  | from < to && at (to - 1) == ' ' = trimmed at (from, to - 1)
+  | otherwise = (from, to)
+
+{- | The help for the argument numbered [argument] of [name], whose type prints as
+   [type'], or `None` when the type takes no such argument.  With [offsets] a parameter is
+   given by its place in the label, else by its text. -}
+export
+signatureHelp : Bool -> String -> String -> Int -> Option Json
+signatureHelp offsets name type' argument =
+  let label = "\{name} : \{type'}"
+  let before = stringLength label - stringLength type'
+  let parameters = map ((a, b) => (before + a, before + b)) (parametersOf type')
+  let parameter (from, to) =
+    if offsets then
+      jArray [JInt (units label from), JInt (units label to)]
+    else
+      JString (stringSlice from to label)
+  if argument >= length parameters then
+    None
+  else
+    Some
+      (jObject [
+        (
+          "signatures",
+          jArray [
+            jObject [
+              ("label", JString label),
+              (
+                "parameters",
+                jArray (map (p => jObject [("label", parameter p)]) parameters),
+              ),
+            ],
+          ],
+        ),
+        ("activeSignature", JInt 0),
+        ("activeParameter", JInt argument),
+      ])
+
+-- The place [at] of [text] as an editor counts it, in UTF-16 code units.
+units : String -> Int -> Int
+units text at =
+  fold
+    (n c => n + (if charCode c > 0xFFFF then 2 else 1))
+    0
+    (stringToChars (stringSlice 0 at text))

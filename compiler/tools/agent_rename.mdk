@@ -151,6 +151,14 @@ readOnce check snap target (old, new) undecided =
         (None, Some r) => Err r
         (None, None) => fresh ()
 
+{- | Whether [target] may be renamed at all, whatever its new name: it is declared in the
+   project, and nothing but the project's sources goes by its name. -}
+export
+mayRename : Snapshot -> Target -> Result Refusal Unit
+mayRename snap target = do
+  checkOwned snap (withTwin snap target)
+  checkFixedNames snap (withTwin snap target) (nameOf target)
+
 -- The rename of [target] to [new] over the project of [snap], whose standard library is
 -- at [stdlibDir].  [check] is the compiler's word on the project with edits made, which
 -- decides the uses of a field that the index cannot (`tools.field_uses`).
@@ -292,6 +300,7 @@ startAfter edits =
 
 -- ── what is renamed ──────────────────────────────────────────────────────────
 
+export
 nameOf : Target -> String
 nameOf (OfSymbol s) = s.syName
 nameOf (OfLocal _ name) = name

@@ -148,7 +148,7 @@ Support files:
 | `compiler/types/annotate.mdk` | Type annotation helpers |
 | `compiler/types/repr.mdk` | The type representation (`Mono`/`Tyvar`/`EffRow`/`Scheme`/`IfaceRef`), `normalize`, the row-atom algebra and every renderer (`ppMono`/`ppScheme`/`ppTy`) — reads no typechecker state; the first extraction under #2586 |
 | `compiler/tools/printer.mdk` / `fmt.mdk` | AST→source round-trip / comment-preserving formatter |
-| `compiler/tools/lsp.mdk` | LSP/stdio: diagnostics/fmt/symbols/hover/definition/highlight/completion/inlay |
+| `compiler/tools/lsp.mdk` | LSP/stdio: diagnostics/fmt/symbols/hover/definition/references/rename/highlight/completion/signature help/code actions/folding/inlay |
 | `compiler/tools/mcp.mdk` | `medaka mcp` — MCP stdio, 9 tools (check/type_at/explain_dispatch/symbols/definition/references/fmt/lint/test). **Prefer over grep/Bash.** `docs/ops/MCP.md` |
 | `compiler/tools/lint.mdk` | `medaka lint` — AST linter, RAW pre-desugar AST; `Rule`/`ProjectRule`; `--fix`/`--deny`/`--disable`/`--only` |
 | `compiler/tools/doctest.mdk` | Doctest extraction. One file has one id as target, entry and import (`singleRootId`, `mintEntry`; pinned in `compiler/driver/loader_test.mdk`). |

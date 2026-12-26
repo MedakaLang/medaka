@@ -23,10 +23,12 @@ settings to the full path.
 
 The server runs as `medaka lsp` over stdio. The native `medaka lsp` server
 advertises and implements diagnostics, hover (inferred types for top-level and
-local bindings), completion (prefix-filtered names from the typecheck env),
-go-to-definition, document highlight, inlay hints, and code actions: a quick fix
-for each diagnostic or lint finding that carries one, and `source.fixAll.medaka`,
-which applies every safe lint fix. Lint findings themselves are not published as
+local bindings), signature help, completion (names in scope, and after a `.` the
+fields of a value or the exports of a module), go-to-definition, references,
+rename over the project, document highlight, workspace symbols, inlay hints,
+folding, formatting of a file or a selection, and code actions: a quick fix
+for each diagnostic or lint finding that carries one, an import for a missing
+name, and `source.fixAll.medaka`, which applies every safe lint fix. Lint findings themselves are not published as
 diagnostics. The client starts the server and negotiates capabilities
 automatically.
 

@@ -28,9 +28,10 @@ import tools.agent_symbols.{
 import tools.agent_symbols_test.{placeOf, shown, utf16Column}
 import tools.change_check.{Toolchain(..)}
 import tools.field_uses.{FieldCheck(..)}
-import tools.mcp_edits.{fieldReaders, renameReply}
+import tools.mcp_edits.{renameReply}
 import tools.mcp_edits_test.{writeIn}
 import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
+import tools.rename_check.{fieldReaders}
 import tools.text_edits.{FileEdit(..)}
 
 -- ── the project ──────────────────────────────────────────────────────────────
@@ -1308,7 +1309,7 @@ test "the uses of a field decided for a search are not decided again for its ren
       match targetIn snap dir place
         None => [("the place", fail "names nothing: \{place}")]
         Some target =>
-          let read = fieldReaders (toolchainHere ()) snap target
+          let read = fieldReaders (toolchainHere ()) snap 5000 target
           -- `unasked` decides nothing, so a plan that asks it is refused.
           let plan = planRename unasked (library ()) snap target "x"
           [

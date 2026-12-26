@@ -1,0 +1,71 @@
+-- compiler/tools/lsp_client.mdk — what a client says of itself in its first request, as
+-- far as the server's answers depend on it.
+
+import json.{Json(..), asArray, asString, get, jArray, jObject}
+
+{- | [clOffsets] is whether a parameter of a signature may be given by its place in the
+   label, [clWatches] whether the client reports changed files to a server that asks,
+   and [clFolders] the URIs of the folders it has open. -}
+public export data Client = Client {
+  clOffsets : Bool,
+  clWatches : Bool,
+  clFolders : List String,
+}
+
+{- | A client that says nothing. -}
+export
+plainClient : Client
+plainClient = Client { clOffsets = False, clWatches = False, clFolders = [] }
+
+{- | The client that starts a session with [params]. -}
+export
+clientOf : Json -> Client
+clientOf params =
+  let has path = at (["capabilities"] ++ path) params == Some (JBool True)
+  let folders =
+    andThen (at ["workspaceFolders"] params) asArray
+      |> option [] toList
+      |> filterMap (folder => andThen (get "uri" folder) asString)
+  let root = andThen (at ["rootUri"] params) asString
+  Client {
+    clOffsets = has [
+      "textDocument",
+      "signatureHelp",
+      "signatureInformation",
+      "parameterInformation",
+      "labelOffsetSupport",
+    ],
+    clWatches =
+      has ["workspace", "didChangeWatchedFiles", "dynamicRegistration"],
+    clFolders = if isEmpty folders then toList root else folders,
+  }
+
+at : List String -> Json -> Option Json
+at path json = fold (found key => andThen found (get key)) (Some json) path
+
+{- | The `client/registerCapability` parameters that ask for the changes of sources and
+   manifests. -}
+export
+watchRegistration : Json
+watchRegistration =
+  let watcher glob = jObject [("globPattern", JString glob)]
+  jObject [
+    (
+      "registrations",
+      jArray [
+        jObject [
+          ("id", JString "medaka-watched-files"),
+          ("method", JString "workspace/didChangeWatchedFiles"),
+          (
+            "registerOptions",
+            jObject [
+              (
+                "watchers",
+                jArray (map watcher ["**/*.mdk", "**/medaka.toml"]),
+              ),
+            ],
+          ),
+        ],
+      ],
+    ),
+  ]

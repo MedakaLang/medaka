@@ -7,6 +7,7 @@
 -- an answer about the source.
 
 import array.{get as arrayAt}
+import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{parseErrorDiagnostic, parseLocatedResult}
 import frontend.parse_diagnostic.{diagnosticLoc}
@@ -213,6 +214,48 @@ blankLines isOut text =
     else
       line
   join "\n" (map blank (indexed (split "\n" text)))
+
+{- | [src] with a `panic` for the body of each function that has a signature, but for the
+   declaration that has [line], counted from 1.  The names and the types of what is left
+   are those of [src], and a check of it does not read the bodies.
+
+   > signaturesBut 5 "f : Int -> Int\nf 0 = 1\nf x =\n  x\na = f\n"
+   "f : Int -> Int\nf = panic \"\"\n     \n   \na = f\n" -}
+export
+signaturesBut : Int -> String -> String
+signaturesBut line src =
+  let rows = split "\n" src
+  let signed = hmNew ()
+  let written = hmNew ()
+  each
+    (row => match split " " (optionOr row (stripPrefix "export " row))
+      name :: ":" :: _ if startsChunk name => hmSet name () signed
+      _ => ())
+    rows
+  let out = hmNew ()
+  each
+    (chunk =>
+      let isOwn = chunk.chFirst <= line - 1 && line - 1 <= chunk.chLast
+      match split " " (firstLine chunk.chText)
+        name :: next :: _ if not isOwn
+          && next /= ":"
+          && isSome (hmGet name signed) =>
+          each (i => hmSet i "" out) [chunk.chFirst..=chunk.chLast]
+          if isNone (hmGet name written) then
+            hmSet name () written
+            hmSet chunk.chFirst "\{name} = panic \"\"" out
+        _ => ())
+    (chunksOf src)
+  let row (i, text) = match hmGet i out
+    None => text
+    Some "" =>
+      stringFromChars
+        (map (c => if c == '\r' then c else ' ') (stringToChars text))
+    Some stub => stub
+  join "\n" (map row (indexed rows))
+
+firstLine : String -> String
+firstLine text = option text fst (splitOnce "\n" text)
 
 {- | [src] with blanks for all but the declaration that has [line], counted from 1.
 

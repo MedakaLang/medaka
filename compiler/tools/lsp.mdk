@@ -32,21 +32,10 @@ import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 --  drags tools.fmt + io into that entry's graph and trips a pre-existing
 --  multi-module flat-union conflation.  The duplication is deliberate; see the
 --  note atop playground_main.mdk.)
--- compiler/tools/lsp.mdk — self-hosted Language Server (Stage 4 Phase B.10)
---
--- Slices B.10.0 + B.10.1:
---   B.10.0 — JSON-RPC-over-stdio skeleton: Content-Length framing, the
---            `initialize` handshake, `shutdown`, `exit`.
---   B.10.1 — textDocument/didOpen + didChange → publishDiagnostics
---            (decl-level fidelity; the compiler AST is location-stripped so
---            resolve/typecheck diagnostics span the whole document, parse
---            errors use parseResult's located line/col).
---
--- Framing (`Content-Length: N\r\n\r\n` then exactly
--- N body bytes) and the initialize capability set, but only advertises
--- what B.10 implements: textDocumentSync = Full (1).  Hover/completion/
--- definition/symbols/highlight/inlay and the ELoc expr-level ranges are LATER
--- slices and are deliberately NOT advertised here.
+-- compiler/tools/lsp.mdk — the language server `medaka lsp`: JSON-RPC over stdio, the
+-- open documents with what the last check of each kept, and a handler for each request.
+-- `initializeResultFor` lists what is advertised.  Every change of a document sends its
+-- whole text.
 --
 -- The runtime/core prelude sources are threaded in from the driver
 -- (lsp_main.mdk reads them once at startup) so `analyze` can run the full
@@ -106,7 +95,16 @@ import support.ordmap.{
 }
 import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
 import support.manifest.{manifestThere}
-import tools.lsp_actions.{KeptLint, codeActionKinds, documentActions, kindAsked}
+import tools.lsp_actions.{
+  KeptLint, codeActionKinds, documentActions, kindAsked, quickFixKind
+}
+import tools.lsp_imports.{importActions}
+import tools.format_range.{rangeEdits}
+import tools.lsp_client.{Client(..), clientOf, plainClient, watchRegistration}
+import tools.lsp_folding.{foldingRanges}
+import tools.lsp_signature.{signatureHelp}
+import tools.lsp_symbols.{workspaceSymbols}
+import tools.signature_site.{CallSite(..), callSiteAt}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
   readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners, shownTo
@@ -115,7 +113,10 @@ import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
   offsetToUtf16Position
 }
-import tools.lsp_positions.{locToLspRange, lspPositionToOffset}
+import tools.lsp_positions.{jRangeOfLoc, locToLspRange, lspPositionToOffset}
+import tools.lsp_rename.{documentEdit, renamable, renameEdits}
+import tools.change_check.{Toolchain(..)}
+import tools.text_edits.{FileEdit(..)}
 import driver.profile_select.{carryManifestProfileIn}
 import frontend.parser.{
   ParseError,
@@ -135,7 +136,7 @@ import frontend.resolve.{
 import support.char.{isIdentChar}
 import support.display_text.{displayText}
 import support.util.{utf8Len, startsWith, allList, preludeModuleId}
-import string.{splitOnce, stripCR, stripPrefix, indexOf}
+import string.{endsWith, split, splitOnce, stripCR, stripPrefix, indexOf}
 import int as Int
 import array.{get as arrayAt}
 import regex.{Regex, compileOrPanic, find}
@@ -171,18 +172,22 @@ import tools.agent_symbols.{
   Session, Site(..), SymbolKind(..), flushStores, newSession
 }
 import tools.lsp_names.{
-  Asked, ProjectDocument(..), askedAt, askedPath, askedText, definitionSites,
-  RecordType(..), describedAt, importedAs, highlightSites, moduleMembers,
-  recordFields, referenceSites, undecidedReads, withReads
+  Asked, ProjectDocument(..), askedAt, askedLoc, askedPath, askedText,
+  definitionSites, RecordType(..), describedAt, importedAs, highlightSites,
+  moduleMembers, recordFields, referenceSites, snapshotOfDocument,
+  undecidedReads, withReads
 }
-import tools.receivers.{receivedValue, withReceivers}
-import tools.source_repair.{namesText, repairedText}
+import tools.receivers.{
+  Receiver(..), boundReceiver, receivedValue, withReceivers
+}
+import tools.source_repair.{namesText, repairedText, signaturesBut}
 import types.type_spelling.{anyScope}
 import tools.completion_site.{
   CompletionSite(..), Wanted(..), completionSiteAt, localsInScope, receiverText
 }
 import list.{
-  head, take, unique, zip, uniqueOn, maximumBy, partition, findMap, reverse
+  dropWhile, head, take, unique, zip, uniqueOn, maximumBy, partition, findMap,
+  reverse
 }
 import frontend.ast.{
   TyConOrigin(..),
@@ -213,6 +218,7 @@ export data EditorCache = {
   ecLint : Option KeptLint,
   ecSymbols : Session,
   ecRepaired : Ref (OrdMap (String, String)),
+  ecClient : Client,
 }
 
 -- What the last publish of a buffer kept, with the buffer source it analyzed.
@@ -235,6 +241,7 @@ docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
   ecLint = None,
   ecSymbols = newSession (),
   ecRepaired = Ref omEmpty,
+  ecClient = plainClient,
 }
 
 export
@@ -1049,11 +1056,19 @@ completionFor : String ->
 completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
   match lspPositionToOffset (indexSource src) (fieldOr "position" params)
     None => JNull
+    -- the second `.` of a range asks for nothing
+    Some offset if isTyped "." params
+      && stringSlice (max 0 (offset - 2)) offset src == ".." => jArray []
     Some offset =>
       let site = completionSiteAt src offset
       let (scope, offers) =
         offersFor runtimeSrc coreSrc stdlibDir uri src site docs
       jArray (filterCompletions scope site.stPrefix offers)
+
+-- Whether an editor asks by itself, because [char] was typed.
+isTyped : String -> Json -> Bool
+isTyped char params =
+  andThen (get "context" params) (fieldStr "triggerCharacter") == Some char
 
 -- The offers at [site] of the buffer [src], with the scope their types are shown in.
 offersFor : String ->
@@ -1067,7 +1082,9 @@ offersFor : String ->
 offersFor runtimeSrc coreSrc stdlibDir uri src site docs =
   let (document, _) = projectDocument stdlibDir uri src docs
   let session = (editorCache docs).ecSymbols
-  let whole = if isOk (bufferDecls src) then src else repairedSource site.stText
+  -- the text to check when the last check did not read the source
+  let checked text = signaturesBut (fst site.stAt) (repairedSource text)
+  let whole = if isChecked uri src docs then src else checked site.stText
   let envOf _ = readAs uri whole docs (text held =>
     completionEnvFor runtimeSrc coreSrc stdlibDir uri text held)
   let fieldsOf record =
@@ -1083,8 +1100,7 @@ offersFor runtimeSrc coreSrc stdlibDir uri src site docs =
     LabelOf constructor => (anyScope, fieldsOf (Written constructor))
     FieldOf receiver =>
       let record = andThen (receiverText site receiver) (text =>
-        boundRecords runtimeSrc coreSrc stdlibDir uri docs (repairedSource
-            text) [
+        boundRecords runtimeSrc coreSrc stdlibDir uri docs (checked text) [
             receivedValue 0,
           ]
           |> head
@@ -1104,6 +1120,12 @@ offersFor runtimeSrc coreSrc stdlibDir uri src site docs =
           env.heTypeScope,
           option offered (q => qualifiedOffers q offered) qualifier,
         )
+
+-- Whether the last check of the document [uri] was of the text [src], and kept its types.
+isChecked : String -> String -> Docs -> Bool
+isChecked uri src docs = match docsKept uri docs
+  Some (KeptOne text _ | KeptGraph text _ _) => text == src
+  None => False
 
 -- The qualifiers some of [offers] are written under.
 qualifiersOf : List Offer -> List Offer
@@ -1209,6 +1231,80 @@ handleCompletion runtimeSrc coreSrc stdlibDir idJson params docs =
         selectProfileOf (placementOf stdlibDir uri)
         completionFor runtimeSrc coreSrc stdlibDir uri src params docs
   writeMessage (responseMsg idJson result)
+
+-- ── textDocument/signatureHelp ─────────────────────────────────────────────
+-- What the application around the cursor is of, with its type and the parameter the
+-- cursor is at; null where there is none, or its type is not known.
+handleSignatureHelp : String ->
+  String ->
+  String ->
+  Json ->
+  Json ->
+  Docs ->
+  <IO> Unit
+handleSignatureHelp runtimeSrc coreSrc stdlibDir idJson params docs =
+  let result = do
+    uri <- requestUri params
+    src <- docsGet uri docs
+    offset <- lspPositionToOffset (indexSource src) (fieldOr "position" params)
+    call <- callSiteAt src offset
+    let _ = selectProfileOf (placementOf stdlibDir uri)
+    type' <- calledType runtimeSrc coreSrc stdlibDir uri src offset call docs
+    signatureHelp
+      (editorCache docs).ecClient.clOffsets
+      (stringSlice call.caFrom call.caTo src)
+      type'
+      call.caArgument
+  writeMessage (responseMsg idJson (optionOr JNull result))
+
+-- The type of what [call] applies, as hover shows it.  The text the last check read
+-- answers for a name; else the application is replaced by what it applies, bound to a
+-- name, which parses whatever is missing after it.
+calledType : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  CallSite ->
+  Docs ->
+  <IO> Option String
+calledType runtimeSrc coreSrc stdlibDir uri src offset call docs = do
+  (line, col) <- offsetToSourcePosition (indexSource src) call.caTo
+  let isName = isWrittenName (stringSlice call.caFrom call.caTo src)
+  (text, moved) <- if isName && isChecked uri src docs then
+    Some (src, 0)
+  else
+    let applied = Receiver {
+      reWhole = call.caFrom,
+      reFrom = call.caFrom,
+      reTo = call.caTo,
+    }
+    map
+      (bound => (
+        signaturesBut line (repairedSource bound),
+        stringLength (boundReceiver 0 "") - 2,
+      ))
+      (receiverText (completionSiteAt src offset) applied)
+  env <- readAs uri text docs (held docs2 =>
+    hoverEnvFor runtimeSrc coreSrc stdlibDir uri held docs2)
+  let scopes = scopesOfSource text
+  hit <- if isName then
+    andThen
+      (writtenNameAt (placedCode text) (line - 1, col + moved))
+      (hoverSchemeAt scopes env)
+  else do
+    seen <- scopes
+    binder <- head (bindersNamed seen (receivedValue 0))
+    map LocalHit (binderScheme binder env.heLocals)
+  Some (displayText (ppHoverScheme env.heTypeScope hit))
+
+-- Whether [text] is a name, bare or under a qualifier.
+isWrittenName : String -> Bool
+isWrittenName text = match reverse (split "." text)
+  name :: qualifiers =>
+    all isIdentChar (toList (stringToChars name)) && all isUpperName qualifiers
+  [] => False
 
 -- ── textDocument/inlayHint ──────────────────────────────────────────────────
 -- For each top-level decl that
@@ -1761,12 +1857,23 @@ initializeResultFor serverVersion = jObject [
         jObject [("codeActionKinds", jArray (map JString codeActionKinds))],
       ),
       ("documentFormattingProvider", JBool True),
+      ("documentRangeFormattingProvider", JBool True),
+      ("foldingRangeProvider", JBool True),
+      ("workspaceSymbolProvider", JBool True),
+      (
+        "signatureHelpProvider",
+        jObject [("triggerCharacters", jArray [JString " ", JString "("])],
+      ),
       ("documentSymbolProvider", JBool True),
       ("definitionProvider", JBool True),
       ("documentHighlightProvider", JBool True),
       ("referencesProvider", JBool True),
+      ("renameProvider", jObject [("prepareProvider", JBool True)]),
       ("hoverProvider", JBool True),
-      ("completionProvider", jObject []),
+      (
+        "completionProvider",
+        jObject [("triggerCharacters", jArray [JString "."])],
+      ),
       ("inlayHintProvider", JBool True),
       ("semanticTokensProvider", semanticTokensOptions),
     ],
@@ -2404,6 +2511,30 @@ handleDidClose runtimeSrc coreSrc stdlibDir uri docs =
   let (Docs xs _ _ _ _ _ _) = closed
   analyseReaders runtimeSrc coreSrc stdlibDir (openTable xs) readers closed
 
+-- What another program did to files: each open document that read one of them is
+-- analysed again, and all of them when a file came or went or a manifest changed, since
+-- what an import finds is then another matter.  A file open in the editor is read from
+-- its buffer whatever is on disk.
+handleWatchedFiles : String -> String -> String -> Json -> Docs -> <IO> Docs
+handleWatchedFiles runtimeSrc coreSrc stdlibDir params docs =
+  let (Docs xs ledger _ _ _ _ _) = docs
+  let table = openTable xs
+  let changes =
+    option [] toList (asArray (fieldOr "changes" params))
+      |> filterMap (change => do
+        uri <- fieldStr "uri" change
+        kind <- asInt (fieldOr "type" change)
+        Some (uri, documentKey uri, kind))
+      |> filter ((_, key, _) => isNone (docsLookup key table))
+  let moves (uri, _, kind) = kind /= 2 || endsWith "/medaka.toml" uri
+  let open = map fst xs
+  let readers =
+    if any moves changes then
+      open
+    else
+      unique (flatMap ((uri, key, _) => readersOf uri key open ledger) changes)
+  analyseReaders runtimeSrc coreSrc stdlibDir table readers docs
+
 -- Each of [readers] still open in [docs], analysed again as an edit analyses
 -- it, in order.
 analyseReaders : String ->
@@ -2600,30 +2731,43 @@ actionDiagnosticMatches snapshot code range diagnostic =
     && sameRange (fieldOr "range" diagnostic) range
 
 -- The Docs store it leaves holds the lint result the next request may reuse.
-handleCodeAction : Json -> Json -> Docs -> <IO> Docs
-handleCodeAction id params docs =
-  let (actions, left) = codeActionsFor params docs
+handleCodeAction : String -> Json -> Json -> Docs -> <IO> Docs
+handleCodeAction stdlibDir id params docs =
+  let (actions, left) = codeActionsFor stdlibDir params docs
   writeMessage (responseMsg id (jArray actions))
   left
 
-codeActionsFor : Json -> Docs -> <IO> (List Json, Docs)
-codeActionsFor params docs = match requestUri params
+codeActionsFor : String -> Json -> Docs -> <IO> (List Json, Docs)
+codeActionsFor stdlibDir params docs = match requestUri params
   None => ([], docs)
   Some uri => match (docsGet uri docs, docsSnapshot uri docs)
     (Some text, Some snapshot) => match bufferDecls text
       Err e => (parseErrorActions params snapshot text e, docs)
       Ok _ =>
         let (Docs xs ledger kept versions generations next cache) = docs
+        let shown = shownTo uri (documentKey uri) ledger
+        let range = fieldOr "range" params
+        let context = fieldOr "context" params
+        let imports =
+          if kindAsked context quickFixKind then
+            importActions
+              cache.ecSymbols
+              (_ => fst (projectDocument stdlibDir uri text docs))
+              snapshot
+              shown
+              range
+          else
+            []
         let (actions, linted) =
           documentActions
             cache.ecLint
             snapshot
             (pathOfUri uri)
-            (shownTo uri (documentKey uri) ledger)
-            (fieldOr "range" params)
-            (fieldOr "context" params)
+            shown
+            range
+            context
         (
-          actions,
+          imports ++ actions,
           Docs xs ledger kept versions generations next { cache |
             ecLint = linted,
           },
@@ -2668,6 +2812,84 @@ handleFormatting idJson params docs = match requestUri params
         Some refusal => writeMessage (errorMsg idJson (-32803) refusal)
         None => writeMessage (responseMsg idJson (jArray edits))
 
+-- textDocument/rangeFormatting → the edits that format the declarations on the lines of
+-- the range as formatting the document does.
+handleRangeFormatting : Json -> Json -> Docs -> <IO> Unit
+handleRangeFormatting idJson params docs =
+  let edits = do
+    src <- andThen (requestUri params) (uri => docsGet uri docs)
+    let range = fieldOr "range" params
+    first <- asInt (fieldOr "line" (fieldOr "start" range))
+    last' <- asInt (fieldOr "line" (fieldOr "end" range))
+    -- a range that ends at the start of a line does not have the line
+    let isBefore = asInt (fieldOr "character" (fieldOr "end" range)) == Some 0
+    let end = if isBefore && last' > first then last' else last' + 1
+    Some (src, rangeEdits src (first + 1) end)
+  let refusal = andThen (requestUri params) pinnedFormatRefusal
+  match (edits, refusal)
+    (None, _) => writeMessage (responseMsg idJson JNull)
+    (Some (_, _ :: _), Some why) => writeMessage (errorMsg idJson (-32803) why)
+    (Some (src, found), _) =>
+      let index = indexSource src
+      let place offset =
+        option
+          JNull
+          (at => uncurry jPosition at)
+          (offsetToUtf16Position index offset)
+      writeMessage
+        (responseMsg
+          idJson
+          (jArray
+            (map
+              ((from, to, new) => jObject [
+                ("range", jObject [("start", place from), ("end", place to)]),
+                ("newText", JString new),
+              ])
+              found)))
+
+-- textDocument/foldingRange → FoldingRange[].
+handleFoldingRange : Json -> Json -> Docs -> <IO> Unit
+handleFoldingRange idJson params docs =
+  let texts = do
+    uri <- requestUri params
+    src <- docsGet uri docs
+    Some (unique (src :: toList (docsRepaired uri docs)))
+  writeMessage (responseMsg idJson (option JNull foldingRanges texts))
+
+-- workspace/symbol → SymbolInformation[], of the projects of the open documents and of
+-- the folders the client has open.
+handleWorkspaceSymbol : String -> Json -> Json -> Docs -> <IO> Unit
+handleWorkspaceSymbol stdlibDir idJson params docs =
+  let query = optionOr "" (fieldStr "query" params)
+  let cache = editorCache docs
+  let opened =
+    map ((uri, src) => projectDocument stdlibDir uri src docs) (openDocs docs)
+  let blank = ProjectDocument {
+    prStdlib = stdlibDir,
+    prRoot = "",
+    prFile = "",
+    prText = "",
+    prBuffers = [],
+  }
+  let (anyDocument, names) = optionOr (blank, []) (head opened)
+  let folders =
+    filterMap
+      (folder => match pathOfUri folder
+        Some dir if manifestThere dir =>
+          Some ({ anyDocument | prRoot = canonicalOrSelf dir })
+        _ => None)
+      cache.ecClient.clFolders
+  let projects = uniqueOn (d => d.prRoot) (map fst opened ++ folders)
+  let found =
+    flatMap
+      (project =>
+        workspaceSymbols
+          (snapshotOfDocument cache.ecSymbols project)
+          (nameOfPath names)
+          query)
+      projects
+  writeMessage (responseMsg idJson (jArray found))
+
 -- The refusal for a document whose local file is byte-pinned.  A path that is
 -- not on disk yet cannot be listed, so it is not consulted.
 pinnedFormatRefusal : String -> <IO> Option String
@@ -2703,10 +2925,22 @@ askedOf : String ->
 askedOf runtimeSrc coreSrc stdlibDir params docs = do
   uri <- requestUri params
   src <- docsGet uri docs
-  (line, col) <- lspCursor params
   let (document, names) = projectDocument stdlibDir uri src docs
+  asked <- askedIn runtimeSrc coreSrc stdlibDir uri document params docs
+  Some (asked, names)
+
+askedIn : String ->
+  String ->
+  String ->
+  String ->
+  ProjectDocument ->
+  Json ->
+  Docs ->
+  <IO> Option Asked
+askedIn runtimeSrc coreSrc stdlibDir uri document params docs = do
+  (line, col) <- lspCursor params
   asked <- askedAt (editorCache docs).ecSymbols document line col
-  Some (withReadType runtimeSrc coreSrc stdlibDir uri docs asked, names)
+  Some (withReadType runtimeSrc coreSrc stdlibDir uri docs asked)
 
 -- [asked] with the types of the records that the field it is about is read from in the
 -- document, where the name may be several fields and the type is known.
@@ -2780,7 +3014,16 @@ projectDocument : String ->
   String ->
   Docs ->
   <IO> (ProjectDocument, List (String, String))
-projectDocument stdlibDir uri src docs =
+projectDocument = projectDocumentOf docsRepaired
+
+-- `projectDocument` with the text of each open file as [textIn] gives it.
+projectDocumentOf : (String -> Docs -> <IO> Option String) ->
+  String ->
+  String ->
+  String ->
+  Docs ->
+  <IO> (ProjectDocument, List (String, String))
+projectDocumentOf textIn stdlibDir uri src docs =
   let (root, file) = match placementOf stdlibDir uri
     OnDisk path derived => (projectDirOf derived, ledgerKey path)
     NoFile _ => (unplacedRoot, unplacedFile)
@@ -2790,7 +3033,7 @@ projectDocument stdlibDir uri src docs =
       ((key, name) =>
         map
           (text => (if name == uri then file else key, text))
-          (docsRepaired name docs))
+          (textIn name docs))
       -- a file open under two names is read as [uri] names it
       (uniqueOn fst names)
   let document = ProjectDocument {
@@ -2915,6 +3158,85 @@ handleHighlight runtimeSrc coreSrc stdlibDir idJson params docs =
       jArray (map (range => jObject [("range", range)]) ranges)
   writeMessage (responseMsg idJson result)
 
+-- textDocument/prepareRename → the range and the text of the name, null where there is
+-- none, or an error that says why the name cannot be changed.
+handlePrepareRename : String ->
+  String ->
+  String ->
+  Json ->
+  Json ->
+  Docs ->
+  <IO> Unit
+handlePrepareRename runtimeSrc coreSrc stdlibDir idJson params docs =
+  let answer = do
+    (_, asked, _) <- renameAsked runtimeSrc coreSrc stdlibDir params docs
+    name <- renamable asked
+    let text = optionOr "" (askedText asked (askedPath asked))
+    Ok
+      (jObject [
+        ("range", jRangeOfLoc (indexSource text) (askedLoc asked)),
+        ("placeholder", JString name),
+      ])
+  match answer
+    Ok result => writeMessage (responseMsg idJson result)
+    Err None => writeMessage (responseMsg idJson JNull)
+    Err (Some why) => writeMessage (renameRefusal idJson why)
+
+-- textDocument/rename → a WorkspaceEdit over the project, or an error that says why the
+-- name keeps its spelling.
+handleRename : String -> String -> String -> Json -> Json -> Docs -> <IO> Unit
+handleRename runtimeSrc coreSrc stdlibDir idJson params docs =
+  let profile = !selectedProfile
+  let toolchain = Toolchain {
+    tcStdlibDir = stdlibDir,
+    tcRuntimeSrc = runtimeSrc,
+    tcCoreSrc = coreSrc,
+  }
+  let answer = do
+    (document, asked, names) <- mapErr
+      (optionOr "no name of the program is there")
+      (renameAsked runtimeSrc coreSrc stdlibDir params docs)
+    let new = optionOr "" (fieldStr "newName" params)
+    edits <- renameEdits
+      toolchain
+      (editorCache docs).ecSymbols
+      document
+      asked
+      new
+    let ofFile edit =
+      let uri = nameOfPath names edit.fePath
+      documentEdit uri (docsVersion uri docs) edit
+    Ok (jObject [("documentChanges", jArray (map ofFile edits))])
+  selectedProfile := profile
+  match answer
+    Ok result => writeMessage (responseMsg idJson result)
+    Err why => writeMessage (renameRefusal idJson why)
+
+renameRefusal : Json -> String -> Json
+renameRefusal idJson why = errorMsg idJson (-32803) "Cannot rename: \{why}."
+
+-- The name to rename, in the project with the open texts as they are: an edit is made
+-- to the text the editor has, not to what was understood of it.
+renameAsked : String ->
+  String ->
+  String ->
+  Json ->
+  Docs ->
+  <IO> Result (Option String) (ProjectDocument, Asked, List (String, String))
+renameAsked runtimeSrc coreSrc stdlibDir params docs = do
+  uri <- okOr None (requestUri params)
+  src <- okOr None (docsGet uri docs)
+  _ <- mapErr
+    (_ =>
+      Some
+        "the file does not parse as it is, so not every use of the name can be found: correct it first")
+    (bufferDecls src)
+  let (document, names) = projectDocumentOf docsGet stdlibDir uri src docs
+  asked <- okOr
+    None
+    (askedIn runtimeSrc coreSrc stdlibDir uri document params docs)
+  Ok (document, asked, names)
+
 -- `params.context.includeDeclaration` (LSP `ReferenceContext`). Missing
 -- `context`/field, or a non-bool value, defaults to `True` (F6, locked).
 includeDeclarationOf : Json -> Bool
@@ -3001,6 +3323,18 @@ handleNotification : String -> String -> String -> Json -> Docs -> <IO> Docs
 handleNotification runtimeSrc coreSrc stdlibDir msg docs =
   let params = fieldOr "params" msg
   match methodOf msg
+    Some "initialized" =>
+      if (editorCache docs).ecClient.clWatches then
+        writeMessage
+          (jObject [
+            ("jsonrpc", JString "2.0"),
+            ("id", JString "medaka-watched-files"),
+            ("method", JString "client/registerCapability"),
+            ("params", watchRegistration),
+          ])
+      docs
+    Some "workspace/didChangeWatchedFiles" =>
+      handleWatchedFiles runtimeSrc coreSrc stdlibDir params docs
     Some "textDocument/didOpen" =>
       handleDidOpen runtimeSrc coreSrc stdlibDir params docs
     Some "textDocument/didChange" =>
@@ -3037,10 +3371,26 @@ handleRequest runtimeSrc coreSrc stdlibDir serverVersion idJson msg docs =
   match methodOf msg
     Some "initialize" =>
       writeMessage (responseMsg idJson (initializeResultFor serverVersion))
-      docs
-    Some "textDocument/codeAction" => handleCodeAction idJson params docs
+      let (Docs xs ledger kept versions generations next cache) = docs
+      Docs xs ledger kept versions generations next { cache |
+        ecClient = clientOf params,
+      }
+    Some "textDocument/codeAction" =>
+      handleCodeAction stdlibDir idJson params docs
     Some "textDocument/formatting" =>
       handleFormatting idJson params docs
+      docs
+    Some "textDocument/rangeFormatting" =>
+      handleRangeFormatting idJson params docs
+      docs
+    Some "textDocument/foldingRange" =>
+      handleFoldingRange idJson params docs
+      docs
+    Some "workspace/symbol" =>
+      handleWorkspaceSymbol stdlibDir idJson params docs
+      docs
+    Some "textDocument/signatureHelp" =>
+      handleSignatureHelp runtimeSrc coreSrc stdlibDir idJson params docs
       docs
     Some "textDocument/documentSymbol" =>
       handleDocumentSymbol idJson params docs
@@ -3052,6 +3402,12 @@ handleRequest runtimeSrc coreSrc stdlibDir serverVersion idJson msg docs =
       docs
     Some "textDocument/references" =>
       handleReferences runtimeSrc coreSrc stdlibDir idJson params docs
+      docs
+    Some "textDocument/prepareRename" =>
+      handlePrepareRename runtimeSrc coreSrc stdlibDir idJson params docs
+      docs
+    Some "textDocument/rename" =>
+      handleRename runtimeSrc coreSrc stdlibDir idJson params docs
       docs
     Some "textDocument/hover" =>
       handleHover runtimeSrc coreSrc stdlibDir idJson params docs
@@ -3130,26 +3486,62 @@ handled runtimeSrc coreSrc stdlibDir serverVersion docs (_, Ok msg) =
   step
 
 -- The session loop: serve messages until `exit` or the end of the input.  A text that
--- the next message of the client already replaces is not analysed: under fast typing the
--- answers would come later with each key.
+-- the client's messages already replace is not analysed, and a request it has taken back is
+-- not worked on: under fast typing the answers would come later with each key.
 serve : String -> String -> String -> String -> Docs -> <IO> Unit
-serve runtimeSrc coreSrc stdlibDir serverVersion docs0 = go docs0 None
+serve runtimeSrc coreSrc stdlibDir serverVersion docs0 = go docs0 []
   where
-    go docs held =
-      let message = if isSome held then held else readMessage ()
-      match message
-        None => ()
-        Some read => serveOne docs read
-    serveOne docs message =
+    go docs queued = match queued ++ waitingMessages (isEmpty queued)
+      [] => ()
+      message :: rest => serveOne docs message rest
+    serveOne docs message rest =
+      let isTakenBack = takenBack rest
+      let nextChange = dropWhile (isTakenBack << snd) rest |> head |> map snd
       let changed = changedDocument (snd message)
-      let next =
-        if isSome changed && inputWaiting () then readMessage () else None
-      if isSome changed && andThen next (changedDocument << snd) == changed then
+      if isSome changed && andThen nextChange changedDocument == changed then
         logLine "  superseded"
-        go docs next
+        go docs rest
+      else if isTakenBack (snd message) then
+        each
+          (id =>
+            writeMessage (errorMsg id (-32800) "the request was cancelled"))
+          (toList (requestIdOf (snd message)))
+        go docs rest
       else match handled runtimeSrc coreSrc stdlibDir serverVersion docs message
         Step _ False => ()
-        Step after True => go after next
+        Step after True => go after rest
+
+-- The messages that have come, or the next one when [wait] and none has.  None is the
+-- end of the input.
+waitingMessages : Bool -> <IO> List (String, Result String Json)
+waitingMessages wait =
+  if wait || inputWaiting () then match readMessage ()
+    None => []
+    Some message => message :: waitingMessages False
+  else
+    []
+
+-- Whether a message is a request that one of [later] takes back, or takes one back.
+takenBack : List (String, Result String Json) -> Result String Json -> Bool
+takenBack later =
+  let ids = filterMap (cancelledId << snd) later
+  message => match requestIdOf message
+    Some id => elem id ids
+    None => isSome (cancelledId message)
+
+requestIdOf : Result String Json -> Option Json
+requestIdOf message = do
+  request <- toOption message
+  _ <- methodOf request
+  get "id" request
+
+cancelledId : Result String Json -> Option Json
+cancelledId message = do
+  notice <- toOption message
+  if methodOf notice == Some "$/cancelRequest" then
+    get "id" (fieldOr "params" notice)
+  else
+    None
 
 -- Public entry point for the driver.  `serverVersion` is reported in the
 -- `initialize` response's serverInfo; see `initializeResultFor`.
