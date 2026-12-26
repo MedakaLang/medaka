@@ -3035,6 +3035,14 @@ diagOfCarried (TcDiag code severity loc msg help fix) =
     help
     (map fixOfLocRepl fix)
 
+-- The errors a report holds of a module whose raw-tree rows are [carried] and
+-- whose typecheck gave the error rows [errs], in the report's order
+-- (`foldModuleTc`).
+export
+errorsOfRows : List TcDiag -> List TcDiag -> List Diag
+errorsOfRows carried errs =
+  filter diagIsError (map diagOfCarried carried) ++ map diagOfTypeError errs
+
 -- One module's derive, guard-exhaustiveness and prelude-shadow diagnostics, and its
 -- exports for the modules after it.
 rawTreeDiags : RawPasses ->
