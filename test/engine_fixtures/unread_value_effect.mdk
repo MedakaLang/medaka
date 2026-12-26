@@ -1,0 +1,25 @@
+-- `noted` and `row` are read by nothing. Initialising either writes `log`, which
+-- `main` reads, so both run before `main` (language-design, Top-level
+-- initialisation, I1 and I5). `table` and `spare` are read by nothing either,
+-- and nothing can tell whether they ran.
+log : Ref Int
+log = Ref 1
+
+note : Int -> Int
+note n =
+  log := !log * 10 + n
+  n
+
+noted : Array Char
+noted = stringToChars (if note 2 > 0 then "ab" else "")
+
+row : Array Int
+row = [|note 3, 4|]
+
+table : Array Char
+table = stringToChars "not read"
+
+spare : Ref (List Int)
+spare = Ref [1, 2]
+
+main = println !log

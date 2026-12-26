@@ -160,6 +160,12 @@ unit. Rows and facts in the store fall from 16.2 MB and 6.9 MB to 7.5 MB and 3.2
 the compiler's 453 units, and a unit defines a site table only for a body it hands on
 (11,531 tables against 23,750).
 
+A unit also keeps every top-level value of its module, read or not, and its
+initialiser stores them all: it cannot know its readers. A whole-program build leaves out
+a value nothing reads when its initialiser is total (`ir.dce.valueRoots`;
+language-design § Top-level initialisation, I5). The two builds differ there in size and
+start-up work only, because a value whose initialiser can fail or write is kept by both.
+
 ### 2.5 A key holds the bodies a unit read
 
 Until 2026-12-24 an interface digest covered the exposed bodies too. A one-token edit to

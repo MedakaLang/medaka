@@ -1,0 +1,9 @@
+-- Nothing reads `row`, and its initialiser fails: the program stops at the
+-- division before `main` prints (language-design, Top-level initialisation, I5).
+zero : Int
+zero = 0
+
+row : Array Int
+row = [|1, 10 / zero|]
+
+main = println "main ran"

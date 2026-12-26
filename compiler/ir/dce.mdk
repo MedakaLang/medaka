@@ -33,6 +33,7 @@ import frontend.ast.{
   ExternDecl(..),
   FieldAssign(..),
   UsePath(..),
+  declBinderNames,
   ifaceMethodName,
   implMethodName,
   letBindName,
@@ -253,7 +254,7 @@ valueRoots : List Decl -> List String
 valueRoots decls =
   let scope = totalScope decls
   filterMap
-    ((n, body) => if totalExpr scope [n] body then None else Some n)
+    ((n, _) => if totalValue scope n then None else Some n)
     (filterMap valueBody decls)
 
 valueBody : Decl -> Option (String, Expr)
@@ -261,15 +262,27 @@ valueBody (DAttrib _ d) = valueBody d
 valueBody (DFunDef _ n [] body _ _) = Some (n, body)
 valueBody _ = None
 
+-- The runtime functions a total initialiser may call.  Each takes one argument,
+-- answers for every value of its type, reads and writes nothing, and allocates
+-- in proportion to that argument, whose size the source text bounds.  A `Ref` is
+-- on the list because the cell of a value nothing reads can be neither read nor
+-- written.
+totalPrimitives : List String
+totalPrimitives = ["stringToChars", "arrayFromList", "Ref"]
+
 -- The top-level names a total initialiser may mention: constructors (`Bool`'s
--- are built in, with no declaration), plain functions (naming one only builds
--- its closure), and the other values, whose own initialisers must then be total
--- too.
+-- are built in, with no declaration), plain functions and `totalPrimitives`
+-- (naming one only builds its closure), and the other values, whose own
+-- initialisers must then be total too.  `totalPrims` leaves out a primitive's
+-- name the program declares itself.  `totalAnswers` holds the answer for each
+-- value asked about, so that a value many others hold is walked once.
 data TotalScope = TotalScope {
   totalDefined : HashMap String Unit,
   totalCtors : HashMap String Unit,
   totalFunctions : HashMap String Unit,
   totalValues : HashMap String Expr,
+  totalPrims : HashMap String Unit,
+  totalAnswers : HashMap String Bool,
 }
 
 totalScope : List Decl -> TotalScope
@@ -278,7 +291,20 @@ totalScope decls = TotalScope {
   totalCtors = nameSet (["True", "False"] ++ ctorNames decls),
   totalFunctions = nameSet (flatMap functionName decls),
   totalValues = fromList (filterMap valueBody decls),
+  totalPrims = undeclaredPrimitives (nameSet (flatMap ownNames decls)),
+  totalAnswers = new (),
 }
+
+undeclaredPrimitives : HashMap String Unit -> HashMap String Unit
+undeclaredPrimitives own =
+  nameSet (filter (n => not (has n own)) totalPrimitives)
+
+-- The names a declaration gives a body or a foreign symbol.
+ownNames : Decl -> List String
+ownNames (DAttrib _ d) = ownNames d
+ownNames (DExtern ed) = [ed.edName]
+ownNames (DInterface { methods, ... }) = map ifaceMethodName methods
+ownNames d = declBinderNames d
 
 functionName : Decl -> List String
 functionName (DAttrib _ d) = functionName d
@@ -287,12 +313,12 @@ functionName (DFunDef _ n _ _ _ _) = [n]
 functionName _ = []
 
 -- Whether evaluating `e` at startup always succeeds without an effect: a
--- literal, a lambda, a constructor applied to total arguments (a tuple, list
--- or record literal among them), or a name `totalName` admits.  Every call,
--- operator, dispatch, branch and binding answers False, whatever it would do.
--- `visiting` holds the values being checked, so a cycle answers False.
-totalExpr : TotalScope -> List String -> Expr -> Bool
-totalExpr scope visiting e0 = go e0
+-- literal, a lambda, a constructor or one of `totalPrimitives` applied to total
+-- arguments (a tuple, list, array or record literal among them), or a name
+-- `totalName` admits.  Every other call, and every operator, dispatch, branch
+-- and binding, answers False, whatever it would do.
+totalExpr : TotalScope -> Expr -> Bool
+totalExpr scope e0 = go e0
   where
     go (ELoc _ inner) = go inner
     go (EAnnot inner _) = go inner
@@ -300,24 +326,36 @@ totalExpr scope visiting e0 = go e0
     go (ELam _ _) = True
     go (ETuple es) = all go es
     go (EListLit es) = all go es
+    go (EArrayLit es) = all go es
     go (ERecordCreate c _ fields) =
       has c scope.totalCtors && all ((FieldAssign _ v) => go v) fields
-    go (EVar n) = totalName scope visiting n
+    go (EVar n) = totalName scope n
     go (e@(EApp _ _)) = match appSpine e []
-      (EVar c, args) => has c scope.totalCtors && all go args
+      (EVar f, args) =>
+        (has f scope.totalCtors || has f scope.totalPrims) && all go args
       _ => False
-    go (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+    go (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
       False
 
-totalName : TotalScope -> List String -> String -> Bool
-totalName scope visiting n =
+totalName : TotalScope -> String -> Bool
+totalName scope n =
   let m = canonRef scope.totalDefined n
-  if has n scope.totalCtors || has m scope.totalFunctions then
-    True
-  else if contains m visiting then
-    False
-  else match get m scope.totalValues
-    Some body => totalExpr scope (m :: visiting) body
+  has n scope.totalCtors
+    || has m scope.totalFunctions
+    || has n scope.totalPrims
+    || totalValue scope m
+
+-- Whether the initialiser of the top-level value `n` is total.  The answer is
+-- False while the initialiser is being walked, so a cycle answers False.
+totalValue : TotalScope -> String -> Bool
+totalValue scope n = match get n scope.totalAnswers
+  Some answer => answer
+  None => match get n scope.totalValues
+    Some body =>
+      insertInPlace n False scope.totalAnswers
+      let answer = totalExpr scope body
+      insertInPlace n answer scope.totalAnswers
+      answer
     None => False
 
 -- The head of an application under its location wrappers, and its arguments.
