@@ -371,18 +371,21 @@ public export data StorePending = StorePending {
 
 -- Seed the module cache from [store] for the modules of [loaded] (the loader's
 -- triples, entry last), [desugared] being their desugared trees.  The keys are
--- computed for [inputs], the store's prelude inputs.
+-- computed for [inputs], the store's prelude inputs.  A module [headed] names
+-- is seeded without the bodies of its tree: the caller lowers no unit of it.
 export
 seedStore : ModuleStore ->
+  OrdMap Unit ->
   PreludeInputs ->
   List LoadedDecls ->
   List (String, List Decl) ->
   List ParsedMiss ->
   <IO> StorePending
-seedStore store inputs loaded desugared parsed =
+seedStore store headed inputs loaded desugared parsed =
   let (seeded, content, keyed) =
     seedStoredTreeFiles
       (getEnv storeCutoffEnv == Some "1")
+      headed
       (storedModulePath store)
       inputs
       loaded

@@ -52,14 +52,17 @@ import entries.entry_support.{
   stampSiteFiles,
   siteFilesOf,
   emitPreludeSources,
+  emitWithoutBodies,
 }
 import support.timer.{statsEnabled, emitStats}
 import support.util.{filterList}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
 import tools.emit_units.{
   PartPlan,
   attemptPart,
+  bodiesWanted,
   emitPart,
   emitRecorded,
   emitUnits,
@@ -114,13 +117,36 @@ emitFirst texts mods part =
         (srcNameFromArgs (args ()))
         (siteFilesOf mods)
         mods
-  match plan
+  let emitted = match plan
     None => False
     Some found if nothingChanged found =>
       emitRecorded dir found
       True
     Some found => attemptPart dir found (wider =>
       part (partEntryText wider) (partTail dir wider))
+  if not emitted && not (standsIn ()) then withoutBodiesOf texts mods
+  emitted
+
+-- Tell the drive of the whole program which of [mods] it need not hold the
+-- bodies of (`tools.emit_units.bodiesWanted`), and say how many.
+withoutBodiesOf : (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> Unit
+withoutBodiesOf texts mods =
+  let forecast =
+    bodiesWanted
+      (passConfigOfEnv ())
+      (Some texts)
+      (srcNameFromArgs (args ()))
+      mods
+  match forecast
+    None => ()
+    Some wanted =>
+      let without =
+        filter (mid => not (omHasKey mid wanted)) (map ((mid, _, _) => mid) mods)
+      emitWithoutBodies := omFromNames without omEmpty
+      ePutStrLn
+        "units: \{debug (length without)} of \{debug (length mods)} modules are handed on without their bodies: the store holds their units"
 
 -- Whether this emission is of a `medaka test` scratch program, one of whose
 -- modules stands for a test file under another id.

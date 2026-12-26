@@ -134,6 +134,7 @@ import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
 import types.target_profile.{targetProfileEnv}
 import driver.confine_profile.{confineEmitEnv}
+import frontend.decl_heads.{hasHeadBody}
 
 -- ── the declarations a unit is lowered from ──────────────────────────────────
 
@@ -1325,10 +1326,15 @@ fillStore run jobs pending state =
     -- with nowhere to claim a unit, `emitFrom` lowers them all
     Err _ => state
     Ok _ =>
+      attempted (removeFile (missedPath run.runDir))
       let started =
         map (_ => startWorker run claims pending state) (range 1 jobs)
       let worked = work run claims pending state
-      if any (< 0) started || medakaUnitJoin () /= 0 then
+      let joined = medakaUnitJoin ()
+      match readFile (missedPath run.runDir)
+        Ok mid => againWithBodies mid
+        Err _ => ()
+      if any (< 0) started || joined /= 0 then
         refuse "units: a lowering process failed"
         worked
       else
@@ -1411,6 +1417,11 @@ attempt run claims pass (mid, decls) =
         passMoved = True,
         passState = withStored mid k handed state,
       }
+      -- A unit handed on without its bodies cannot be lowered here: the
+      -- pass drops it and says so, and the run starts again (`fillStore`).
+      (_, _, Some _) if any hasHeadBody decls =>
+        attempted (writeFile (missedPath run.runDir) mid)
+        { pass | passMoved = True }
       -- One process lowers a unit under a weak key: the claim is the weak key.
       (_, _, Some w) => match makeDir "\{claims}/\{w}"
         Err _ => { pass |
@@ -1469,6 +1480,33 @@ refuse message =
   ePutStrLn message
   stageExit 2
 
+-- Where a filling pass names a unit it was handed without its bodies and did
+-- not find in the store.
+missedPath : String -> String
+missedPath dir = "\{dir}/heads.missed"
+
+-- The run was handed the module [mid] without its bodies (`bodiesWanted`), and
+-- the store does not hold its unit: the record that said it would is of another
+-- state of the store or of the program's types.  Nothing is on standard output
+-- yet, since the entry's unit is the last, so the emission is run again in a
+-- process that holds every body, and this one ends as that one did.
+againWithBodies : String -> <IO> Unit
+againWithBodies mid =
+  ePutStrLn
+    "units: the store does not hold the unit of \{mid}, which was handed on without its bodies; the program is emitted again with every body"
+  let again =
+    runCommand "/usr/bin/env" ("\{headsEnv}=0" :: executablePath () :: args ())
+  match again
+    Ok (code, out, err) =>
+      ePutStr err
+      putStr out
+      stageExit code
+    Err why => refuse "units: the emission could not be run again: \{why}"
+
+-- `MEDAKA_UNIT_HEADS=0` hands every module on with its bodies.
+headsEnv : String
+headsEnv = "MEDAKA_UNIT_HEADS"
+
 emitFrom : UnitRun -> Int -> List (String, List Decl) -> UnitState -> <IO> Unit
 emitFrom run _ [] state =
   let listed = joinNl (reverse state.stFiles) ++ "\n"
@@ -1482,6 +1520,7 @@ emitFrom run n ((mid, decls) :: rest) state =
     (Some (file, handed), Some k) =>
       let found = withStored mid k handed state
       emitFrom run (n + 1) rest { found | stFiles = file :: found.stFiles }
+    _ if any hasHeadBody decls => againWithBodies mid
     _ =>
       let visible = visibleTo run mid
       match readBack run (filter (/= mid) (map fst visible)) state
@@ -2593,17 +2632,23 @@ saveRecord run state = match run.runStore
         run.runSource
         run.runFileList
         (map fst run.runUnits)
-    let last = match map decodeRecord (readFile recPath)
+    let unitsAt path = match map decodeRecord (readFile path)
       Ok (Some earlier) => earlier.prUnits
       _ => []
+    let last = unitsAt recPath
     -- The surface of a module whose source is the one last recorded is the
-    -- one recorded with it.
+    -- one recorded with it.  A program with no record of its own, one whose
+    -- modules are not those of the last emission, reads the record of that
+    -- emission, whose modules are all but a few of this one's.
     let known =
       fold
         (acc (u : UnitRecord) =>
           omInsert "\{u.recMid}=\{u.recSource}" u.recSurface acc)
         omEmpty
-        last
+        (if isEmpty last then
+          unitsAt (lastRecordPath store run.runKeyConfig run.runSource)
+        else
+          last)
     let parsed =
       fold (acc (mid, decls) => omInsert mid decls acc) omEmpty run.runParsed
     let sees = importClosures run.runEntry run.runParsed
@@ -2716,7 +2761,102 @@ writeRecord store keyConfig srcName record entryIr =
             ++ [
               (recPath, body),
               (lastPath store keyConfig srcName, joinNl mids ++ "\n"),
+              (lastRecordPath store keyConfig srcName, body),
             ]))
+
+-- A copy of the record of the last emission of the entry [srcName] under
+-- [keyConfig], whatever its modules were: an emission of other modules has no
+-- record of its own, and reads which units the store holds from this one
+-- (`bodiesWanted`).
+lastRecordPath : UnitStore -> String -> String -> String
+lastRecordPath store keyConfig srcName =
+  let id =
+    sha256Hex (joinNl [recordMagic, store.storeCompiler, keyConfig, srcName])
+  "\{store.storeDir}/prog-last-\{id}.units"
+
+-- ── the modules an emission holds the bodies of ─────────────────────────────
+--
+-- An emission of the whole program lowers the units the store does not hold,
+-- and of every other module it reads the types, the interfaces and the names:
+-- what the stored unit hands on stands for the rest.  So the front end is told
+-- which modules it need not hold the bodies of, and seeds each of them from
+-- its stored tree with the bodies replaced (`interface_files.withoutBodies`).
+-- Which those are is read from the last record: a module whose source is the
+-- recorded one, whose recorded unit is in the store and which sees no module
+-- that moved is lowered from the same text against the same units, so its unit
+-- is the recorded one.  A module that declares an interface keeps its bodies
+-- whatever the record says (`declaresInterface`).  A unit sees a module it does not import, so one new
+-- module moves every unit that sees it.  The answer is a forecast: a unit the
+-- run was handed without its bodies and does not find in the store starts the
+-- emission again with every body (`againWithBodies`), and a module the front
+-- end checks instead of serving holds its bodies whatever was said of it.
+
+-- The modules of [mods], the loader's with the entry last, that an emission
+-- under [config] and the prelude texts [prelude] holds the bodies of, for the
+-- entry path [srcName]: none without a unit store or a last record, when the
+-- prelude moved, or when fewer than a quarter of the modules would go without.
+-- `MEDAKA_UNIT_HEADS=0` turns it off.
+export
+bodiesWanted : PassConfig ->
+  Option (String, String) ->
+  String ->
+  List (String, String, List Decl) ->
+  <IO> Option (OrdMap Unit)
+bodiesWanted config prelude srcName mods =
+  if getEnv "MEDAKA_EMIT_UNITS" /= Some "1"
+    || getEnv headsEnv == Some "0"
+    || isRoundTrip () then
+    None
+  else do
+    store <- unitStoreOfEnv prelude mods
+    text <- toOption
+      (readFile (lastRecordPath store (configText config) srcName))
+    record <- decodeRecord text
+    bodiesAgainst store record (map ((mid, _, decls) => (mid, decls)) mods)
+
+-- A module that declares an interface holds bodies another unit lowers: an
+-- impl that omits a method takes the interface's default, and its unit lowers
+-- the default itself (`hiddenOf`).  Such a module keeps its bodies, so what the
+-- drive makes of the declaration is what it makes of it in any emission.
+declaresInterface : Decl -> Bool
+declaresInterface (DAttrib _ inner) = declaresInterface inner
+declaresInterface (DInterface { ... }) = True
+-- lint-disable-next-line rule-walker-wildcard
+declaresInterface _ = False
+
+bodiesAgainst : UnitStore ->
+  ProgramRecord ->
+  List (String, List Decl) ->
+  <IO> Option (OrdMap Unit)
+bodiesAgainst store record units =
+  let recorded =
+    fold
+      (acc (u : UnitRecord) => omInsert u.recMid u acc)
+      omEmpty
+      record.prUnits
+  let held mid = match omLookup mid recorded
+    Some u =>
+      let (ll, _, _, _) = storedFiles store u.recKey
+      omLookup mid store.storeSources == Some u.recSource && fileExists ll
+    None => False
+  -- The entry is no recorded unit: it is lowered by every emission.
+  let moved = filter (mid => not (held mid)) (map fst units)
+  let sees = importClosures "" units
+  let wanted =
+    fold
+      (acc (mid, decls) =>
+        let seen = optionOr omEmpty (omLookup mid sees)
+        if any declaresInterface decls
+          || any (other => other == mid || omHasKey other seen) moved then
+          omInsert mid () acc
+        else
+          acc)
+      omEmpty
+      units
+  if held "core" && 4 * omSize wanted <= 3 * length units then
+    Some wanted
+  else
+    None
 
 -- What a run can emit from the record of an earlier emission of its modules:
 -- the store, the record, the entry's recorded IR, the configuration the record

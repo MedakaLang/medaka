@@ -646,6 +646,14 @@ export
 emitPreludeSources : Unit -> Option (String, String)
 emitPreludeSources () = !emitPreludeRef
 
+-- The modules this process's emit drive need not hold the bodies of: a unit
+-- store holds the unit of each, so the tail lowers none of them
+-- (`tools.emit_units.bodiesWanted`).  Empty unless the emitter said so before
+-- the drive, and read by the drive that seeds from a module store.
+export
+emitWithoutBodies : Ref (OrdMap Unit)
+emitWithoutBodies = Ref omEmpty
+
 -- #2072: the FFI-stamp discriminator, derived before anything elaborates and
 -- handed to the emit in its ask.  `ffiStampModeOwned` defaults to "apply the
 -- `extern` declaration rules", so a drive given no ownership rejects a
@@ -864,7 +872,13 @@ emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
     Some (EmitStore store misses) =>
       holdStorePrelude inputs
       let pending =
-        seedStore store inputs d.fdMods (resolvedModules d.fdResolved) !misses
+        seedStore
+          store
+          !emitWithoutBodies
+          inputs
+          d.fdMods
+          (resolvedModules d.fdResolved)
+          !misses
       let keys =
         map
           (_ =>

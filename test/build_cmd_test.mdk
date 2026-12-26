@@ -2887,3 +2887,222 @@ test "unit build: several lowering processes store what one stores" = withScratc
         ]
       (Err e, _) => fail e
       (_, Err e) => fail e)
+
+-- ── an emission that holds few bodies ───────────────────────────────────────
+
+-- A program whose modules hold what an emission reads of a module it is handed
+-- without its bodies: a type with an impl, a function under a file bound, a
+-- function that takes a dictionary, and an interface with a default.
+fewSources : List (String, String)
+fewSources = [
+  (
+    "boxes.mdk",
+    """
+public export data Box = Box Int
+
+impl Debug Box where
+  debug (Box n) = "box \\{intToString n}"
+
+export
+grow : Box -> Box
+grow (Box n) = Box (n + 1)
+""",
+  ),
+  (
+    "files.mdk",
+    """
+export
+linesOf : (path : String) -> <FileRead path> Int
+linesOf path = match readFile path
+  Ok text => stringLength text
+  Err _ => 0
+""",
+  ),
+  (
+    "named.mdk",
+    """
+export interface Named a where
+  nameOf : a -> String
+  loud : a -> String
+  loud x = "\\{nameOf x}!"
+""",
+  ),
+  (
+    "nums.mdk",
+    """
+export
+total : Num a => List a -> a
+total xs = fold (acc x => acc + x) (fromInt 0) xs
+
+export
+twice : Int -> Int
+twice n = total [n, n]
+""",
+  ),
+  (
+    "mid.mdk",
+    """
+import named.{Named, nameOf, loud}
+import boxes.{Box(..), grow}
+import nums.{twice}
+import files.{linesOf}
+
+export
+both : Int -> String
+both n = debug (grow (Box (twice n)))
+
+export
+hosts : Unit -> <FileRead "/etc/hostname"> Int
+hosts () = linesOf "/etc/hostname"
+
+data Pair = Pair Int Int
+
+impl Named Pair where
+  nameOf (Pair a b) = "\\{intToString a},\\{intToString b}"
+
+export
+pair : Int -> String
+pair n = loud (Pair n n)
+""",
+  ),
+  (
+    "main.mdk",
+    """
+import mid.{both}
+
+main : <IO> Unit
+main = println (both 5)
+""",
+  ),
+]
+
+-- A module that reads each of them, and the entry that imports it.
+fewAdded : List (String, String)
+fewAdded = [
+  (
+    "extra.mdk",
+    """
+import boxes.{Box(..), grow}
+import named.{Named, nameOf, loud}
+import nums.{total}
+import files.{linesOf}
+
+data Tag = Tag Int
+
+impl Named Tag where
+  nameOf (Tag n) = "tag \\{intToString n}"
+
+export
+extra : Int -> String
+extra n = "\\{loud (Tag (total [n, 1]))} \\{debug (grow (Box n))}"
+
+export
+passwd : Unit -> <FileRead "/etc/passwd"> Int
+passwd () = linesOf "/etc/passwd"
+""",
+  ),
+  (
+    "main.mdk",
+    """
+import mid.{both}
+import extra.{extra}
+
+main : <IO> Unit
+main = println "\\{both 5} \\{extra 2}"
+""",
+  ),
+]
+
+-- `emitOver` with a module store beside the unit store.  A module is handed on
+-- without its bodies only where its checked tree is read from a module store.
+emitSeeded : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+emitSeeded work store tag sets = do
+  _ <- mapErr display (makeDirAll "\{store}.ms")
+  emitOver work store tag ("MEDAKA_MODULE_STORE=\{store}.ms" :: sets)
+
+-- The emission of `fewSources` with `fewAdded` at [work] over [store], after one
+-- of `fewSources` alone that filled the store.  [spoil] is a shell command run
+-- between the two.
+addedOver : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+addedOver work store spoil sets = do
+  _ <- writeTree work fewSources
+  _ <- emitSeeded work store "base" []
+  _ <- shDone spoil
+  _ <- writeTree work fewAdded
+  emitSeeded work store "added" sets
+
+-- An emission of the whole program is told which modules it need not hold the
+-- bodies of, by the record of the last one.  `boxes`, `files`, `nums` and `mid`
+-- are those here: `extra` is new, `main` reads it, and `named` declares an
+-- interface, whose default the unit of `extra` lowers.  What it leaves is what
+-- an emission that holds every body leaves, byte for byte.
+test "unit emit: an emission handed modules without their bodies leaves what one handed every body leaves" = withScratchDir
+  (work =>
+    let few = "\{work}/few"
+    let all = "\{work}/all"
+    match (do
+      a <- addedOver "\{work}/a" few "true" []
+      b <- addedOver "\{work}/a" all "true" ["MEDAKA_UNIT_HEADS=0"]
+      Ok (a, b))
+      Err e => fail e
+      Ok (Emitted code out err listed, Emitted allCode allOut allErr allListed) => expectAll
+        [
+          labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
+          labelFail
+            "the modules handed on without their bodies"
+            (expectEqual
+              (True, False)
+              (
+                contains
+                  "units: 4 of 7 modules are handed on without their bodies"
+                  err,
+                contains "without their bodies" allErr,
+              )),
+          labelFail "the entry's IR" (expectEqual allOut out),
+          labelFail "the manifest" (expectEqual allListed listed),
+          labelFail "the units" (sameUnits few all listed),
+        ])
+
+-- The record is a forecast.  Here the store lost what each unit hands on after
+-- the record was written, so a unit the emission was handed without its bodies
+-- is not found: the emission is run again with every body, and leaves what an
+-- emission over a whole store leaves.  With one process the unit is missed by
+-- the loop that lists the units, with several by a process that claims it.
+lostRow : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+lostRow work jobs =
+  let lost = "\{work}/lost\{jobs}"
+  let all = "\{work}/all\{jobs}"
+  match (do
+    a <- addedOver "\{work}/a" lost "find \{lost} -name '*.rows' -delete" [
+      "MEDAKA_UNIT_JOBS=\{jobs}",
+    ]
+    b <- addedOver "\{work}/a" all "true" ["MEDAKA_UNIT_HEADS=0"]
+    Ok (a, b))
+    Err e => fail e
+    Ok (Emitted code out err listed, Emitted allCode allOut _ allListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
+        labelFail
+          "emitted again"
+          (expectEqual
+            True
+            (contains "the program is emitted again with every body" err)),
+        labelFail "the entry's IR" (expectEqual allOut out),
+        labelFail "the manifest" (expectEqual allListed listed),
+        labelFail "the units" (sameUnits lost all listed),
+      ]
+
+test "unit emit: a unit handed on without its bodies and not in the store starts the emission again" = withScratchDir
+  (work =>
+    expectEach
+      (map
+        (jobs => ("\{jobs} lowering process(es)", lostRow work jobs))
+        ["1", "3"]))

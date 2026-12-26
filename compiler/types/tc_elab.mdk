@@ -75,6 +75,7 @@ import types.tc_solve.{
 }
 import types.tc_solve_check.{setFunPredicateSlots}
 import types.tc_mark.{constrainedSigNames}
+import frontend.decl_heads.{hasHeadBody}
 import types.tc_shadow.{
   methodCellOf,
 }
@@ -167,6 +168,7 @@ import types.module_interface.{
   cellEntriesFrom, servedEntriesFrom, setServedArity
 }
 import support.util.{
+  anyList,
   reverseL,
   contains,
   dedup,
@@ -695,6 +697,9 @@ grantPass gctx pe mid prog =
   st.gsPassingValueBounds := moduleValueBounds mid st.gsValueBounds.value
   st.gsPlacedValues := omEmpty
   st.gsPlacedBodies := omEmpty
+  -- A name the pass mints is numbered within its module, so the module's tree
+  -- is the same whatever modules the drive passed before it.
+  st.gsFresh := 0
   let result = map (grantDecl gctx pe mid) prog
   st.gsPassingModule := saved
   st.gsPassingValueBounds := savedBounds
@@ -1999,9 +2004,15 @@ dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
       core2
     else
       dictPass mctx idx preludeModuleId (constrainedSigNames core2) core2
+  -- A module handed on without its bodies (`frontend.decl_heads`) is one no
+  -- caller lowers: there is no body to pass a dictionary or to place a file
+  -- bound in, and the bounds its interface records would read as lost.
   let passModule (mid, prog) =
-    setFunPredicateSlots mctx (selfDeclArities mid prog promotedQ [])
-    (mid, dictPass mctx idx mid (dictNames mid prog) prog)
+    if anyList hasHeadBody prog then
+      (mid, prog)
+    else
+      setFunPredicateSlots mctx (selfDeclArities mid prog promotedQ [])
+      (mid, dictPass mctx idx mid (dictNames mid prog) prog)
   let modules2' = map passModule modules2
   let r = mctx.mcGraph.graphRun
   r.evTable := servedEntriesFrom idx r.evBase r.evTable.value
