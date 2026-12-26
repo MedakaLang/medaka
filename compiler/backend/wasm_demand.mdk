@@ -788,7 +788,7 @@ stampRowOf prog ord = omLookup ord prog.rows
 export
 varRow : WasmTypeContext -> Env -> String -> Option BinderRow
 varRow prog env x = match envLookup x env
-  (LocalBinder ord | LocalFunction ord _ _) => stampRowOf prog ord
+  LocalBinder ord | LocalFunction ord _ _ => stampRowOf prog ord
   LocalUnstamped => None
   LocalSynthetic _ => None
   NotLocal => omLookup x prog.tops
@@ -1360,7 +1360,8 @@ selectWasmBin ctx str env op l r tag =
     "u64"
   else if (isArithOp op || isCmpOp op) && tag == "I64" then
     "i64"
-  else if (isArithOp op || isCmpOp op) && tag == "Int" || isCmpOp op && isWordTag tag then
+  else if (isArithOp op || isCmpOp op) && tag == "Int"
+    || isCmpOp op && isWordTag tag then
     -- the stamp decides, whatever the operands' own binders say
     "int"
   else if isCmpOp op && tag == "String" then
@@ -1918,10 +1919,7 @@ isDirectArity arity = arity >= 1 && arity <= directArityMax
 export
 closTypeName : Int -> String
 closTypeName arity =
-  if isDirectArity arity then
-    "clos" ++ intToString arity
-  else
-    "closn"
+  if isDirectArity arity then "clos" ++ intToString arity else "closn"
 
 -- the types a program with closures declares for them
 closPhysicalTypes : List String
@@ -2087,12 +2085,8 @@ helperManifestWith : Bool -> List String -> Bool -> String -> HelperManifest
 helperManifestWith _ _ _ "closApplyLines" =
   helperFunctions
     ([("mdk_pap", 2), ("__mdk_apply", 2)]
-      ++ flatMap
-        (n => [
-          ("mdk_pap" ++ intToString n, n + 1),
-          ("mdk_ap" ++ intToString n, n + 1),
-        ])
-        directArities)
+      ++ map (n => ("mdk_ap" ++ intToString n, n + 1)) directArities
+      ++ map (n => ("mdk_pap" ++ intToString n, n + 1)) directArities)
     []
 helperManifestWith _ _ _ "ioRuntimeLines" =
   helperFunctions
@@ -2562,8 +2556,20 @@ resultStrUses =
 -- Counts include signatures, locals and instructions, so repeated uses cannot
 -- disappear behind a set-valued dependency. These rows never read rendered text.
 helperNamedUses : WasmDemandPlan -> String -> List (WasmSymbol, Int)
-helperNamedUses _ "closApplyLines" =
-  [(WasmType "argarr", 23), (WasmType "clos", 9), (WasmType "codety", 3)]
+helperNamedUses _ "closApplyLines" = [
+  (WasmType "argarr", 78),
+  (WasmType "clos", 8),
+  (WasmType "clos1", 8),
+  (WasmType "clos2", 10),
+  (WasmType "clos3", 12),
+  (WasmType "clos4", 14),
+  (WasmType "closn", 3),
+  (WasmType "codety", 2),
+  (WasmType "slot2", 3),
+  (WasmType "slot3", 4),
+  (WasmType "slot4", 5),
+  (WasmType "slot5", 6),
+]
 helperNamedUses _ "ioRuntimeLines" = [(WasmType "boxint", 3)]
 helperNamedUses _ "ioStrRuntimeLines" =
   [(WasmType "str", 5), (WasmType "u8arr", 7)]
@@ -2594,7 +2600,7 @@ helperNamedUses _ "utf8LossyRuntimeLines" =
 helperNamedUses _ "strCodecRuntimeLines" =
   [(WasmType "arr", 13), (WasmType "str", 8), (WasmType "u8arr", 21)]
 helperNamedUses _ "byteBlockRuntimeLines" =
-  [(WasmType "arr", 6), (WasmType "str", 3), (WasmType "u8arr", 60)]
+  [(WasmType "arr", 6), (WasmType "str", 3), (WasmType "u8arr", 59)]
 helperNamedUses _ "charFromCodeRuntimeLines" = [(WasmType "C_Some", 1)]
 helperNamedUses _ "ioPushPathLines" =
   [(WasmType "str", 2), (WasmType "u8arr", 2)]
@@ -2668,8 +2674,7 @@ helperNamedUses _ "ioGetEnvLines" =
 helperNamedUses _ "ioReadLineLines" = [(WasmType "C_Some", 1)]
 helperNamedUses _ "ioReadExactlyLines" = [(WasmType "C_Some", 1)]
 helperNamedUses _ "jsffiArrayLines" = [(WasmType "arr", 4)]
-helperNamedUses _ "jsffiResultStrLines" =
-  [(WasmType "str", 1)]
+helperNamedUses _ "jsffiResultStrLines" = [(WasmType "str", 1)]
 helperNamedUses _ "ioArgsLines" =
   [(WasmType "C_Cons", 1), (WasmType "str", 1), (WasmType "u8arr", 3)]
 helperNamedUses _ "writeFileBytesLines" = [
@@ -2678,7 +2683,8 @@ helperNamedUses _ "writeFileBytesLines" = [
   (WasmType "arr", 2),
   (WasmType "str", 1),
 ]
-helperNamedUses _ "osEntropyLines" = [(WasmType "arr", 3), (WasmType "u8arr", 2)]
+helperNamedUses _ "osEntropyLines" =
+  [(WasmType "arr", 3), (WasmType "u8arr", 2)]
 helperNamedUses _ "copyFileLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 2),
@@ -2919,8 +2925,7 @@ helperHostKeys "ioPushGrantMoreLines" = ["mdk_grant_push"]
 helperHostKeys "ioPushPathLines" = ["mdk_path_push", "mdk_path_reset"]
 helperHostKeys "ioPushPathMoreLines" = ["mdk_path_push"]
 helperHostKeys "ioReadAllLines" = ["mdk_read_all"]
-helperHostKeys "ioReadAllBytesLines" =
-  ["mdk_read_all"]
+helperHostKeys "ioReadAllBytesLines" = ["mdk_read_all"]
 helperHostKeys "ioReadExactlyLines" = ["mdk_read_exactly"]
 helperHostKeys "ioReadFileLines" = ["mdk_read_file"]
 helperHostKeys "ioReadLineLines" = ["mdk_read_line"]
@@ -2936,10 +2941,8 @@ helperHostKeys "ioWriteFileModeLines" =
   ["mdk_write_file_mode", "mdk_write_file_push", "mdk_write_file_reset"]
 helperHostKeys "jsffiArrayLines" = ["mdk_path_push", "mdk_result_word"]
 helperHostKeys "rngRuntimeLines" = ["mdk_rng_seed"]
-helperHostKeys "osEntropyLines" =
-  ["mdk_os_entropy"]
-helperHostKeys "readFileBytesLines" =
-  ["mdk_read_file"]
+helperHostKeys "osEntropyLines" = ["mdk_os_entropy"]
+helperHostKeys "readFileBytesLines" = ["mdk_read_file"]
 helperHostKeys "stderrByteImportLines" = ["mdk_write_err_byte"]
 helperHostKeys "writeFileBytesLines" =
   ["mdk_write_file_commit", "mdk_write_file_push", "mdk_write_file_reset"]

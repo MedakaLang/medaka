@@ -106,7 +106,8 @@ closTypeLines =
       "    (type $closn (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $codety)))))",
     ]
     ++ map
-      (n => "    (type $\{closTypeName n} (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $\{slotTypeName (n + 1)})))))")
+      (n =>
+        "    (type $\{closTypeName n} (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $\{slotTypeName (n + 1)})))))")
       [1..=directArityMax]
 
 -- the universal apply runtime (emitted once, after the function defs).  `$__mdk_apply`
@@ -144,7 +145,8 @@ closApplyLines callW tailW =
       "      (then",
     ]
     ++ map
-      (n => "        (if (ref.test (ref $\{closTypeName n}) (local.get $f)) (then (return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "args" i}") [0..n])} (struct.get $\{closTypeName n} $code (ref.cast (ref $\{closTypeName n}) (local.get $f))))))")
+      (n =>
+        "        (if (ref.test (ref $\{closTypeName n}) (local.get $f)) (then (return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "args" i}") [0..n])} (struct.get $\{closTypeName n} $code (ref.cast (ref $\{closTypeName n}) (local.get $f))))))")
       [1..=directArityMax]
     ++ [
       "        (return_call_ref $codety (local.get $f) (local.get $args) (struct.get $closn $code (ref.cast (ref $closn) (local.get $f))))))",
@@ -155,7 +157,8 @@ closApplyLines callW tailW =
       "        (array.copy $argarr $argarr (local.get $part) (i32.const 1) (local.get $args) (i32.const 0) (local.get $na))",
     ]
     ++ map
-      (n => "        (if (i32.eq (local.get $ar) (i32.const \{n})) (then (return (struct.new $\{closTypeName n} (local.get $ar) (local.get $part) (ref.func $mdk_pap\{n})))))")
+      (n =>
+        "        (if (i32.eq (local.get $ar) (i32.const \{n})) (then (return (struct.new $\{closTypeName n} (local.get $ar) (local.get $part) (ref.func $mdk_pap\{n})))))")
       [1..=directArityMax]
     ++ [
       "        (return (struct.new $closn (local.get $ar) (local.get $part) (ref.func $mdk_pap)))))",
@@ -211,11 +214,10 @@ papOfW tailW n =
       "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
     ]
     ++ map
-      (i => "    (array.set $argarr (local.get $total) (i32.add (local.get $ne) (i32.const \{i})) (local.get $a\{i}))")
+      (i =>
+        "    (array.set $argarr (local.get $total) (i32.add (local.get $ne) (i32.const \{i})) (local.get $a\{i}))")
       [0..n]
-    ++ [
-      "    (\{tailW "__mdk_apply" 2} (local.get $f) (local.get $total)))"
-    ]
+    ++ ["    (\{tailW "__mdk_apply" 2} (local.get $f) (local.get $total)))"]
 
 -- the SCALAR-only preamble (no ADTs in the program): the W2 shape verbatim — an
 -- empty forward-compat rec group + the imports.  Kept byte-identical to the W2

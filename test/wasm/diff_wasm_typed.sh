@@ -2216,11 +2216,12 @@ done
   exit 1
 }
 lambda_elem_declare() {
-  grep -E '^  \(elem declare func ' "$1"
+  # The application helpers' own references come first; only the program's are pinned.
+  grep -E '^  \(elem declare func ' "$1" | sed 's/ \$mdk_pap[0-9]*//g'
 }
-[ "$(lambda_elem_declare "$INPUT_WORK/lambda-p1.wat")" = '  (elem declare func $mdk_pap $f.gen.ctoreta.50616972.0 $f.gen.lambda..0)' ] &&
-  [ "$(lambda_elem_declare "$INPUT_WORK/lambda-u.wat")" = '  (elem declare func $mdk_pap $f.gen.ctoreta.50616972.0 $f.gen.lambda..0 $f.gen.lambda..1)' ] &&
-  [ "$(lambda_elem_declare "$INPUT_WORK/lambda-p2.wat")" = '  (elem declare func $mdk_pap $f.gen.ctoreta.50616972.0 $f.gen.lambda..0)' ] || {
+[ "$(lambda_elem_declare "$INPUT_WORK/lambda-p1.wat")" = '  (elem declare func $f.gen.ctoreta.50616972.0 $f.gen.lambda..0)' ] &&
+  [ "$(lambda_elem_declare "$INPUT_WORK/lambda-u.wat")" = '  (elem declare func $f.gen.ctoreta.50616972.0 $f.gen.lambda..0 $f.gen.lambda..1)' ] &&
+  [ "$(lambda_elem_declare "$INPUT_WORK/lambda-p2.wat")" = '  (elem declare func $f.gen.ctoreta.50616972.0 $f.gen.lambda..0)' ] || {
   echo "FAIL H2B7-ELEM-DECLARE-ORDER: exact function-reference membership/order changed"
   exit 1
 }

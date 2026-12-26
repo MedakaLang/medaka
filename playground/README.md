@@ -48,7 +48,7 @@ Browser
 │                      └─► worker.js (runner module Worker)          │
 │                            medaka_host.mjs: browser-worker host   │
 │                            then exports.mdk_main() runs main      │
-│                            mdk_write_byte → console (#console)    │
+│                            mdk_write_words → console (#console)   │
 │                            10 s wall-clock kill-timer             │
 └──────────────────────────────────────────────────────────────────┘
 ```

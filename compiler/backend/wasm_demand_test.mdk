@@ -4,8 +4,8 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import backend.wasm_demand.{
   WasmDemandPlan, WasmDemand(..), censusWasmDemand, wasmTypeContext,
   helperFunctionNames, returnStamp, cexprStamp, EnvRef(..), envEmpty, envBind,
-  envBindUnstamped, envExtendUnstamped, envRestrict, envLookup, envHas,
-  selectedFallthroughSymbols
+  envBindFunction, envBindUnstamped, envExtendUnstamped, envRestrict, envLookup,
+  envHas, selectedFallthroughSymbols
 }
 import frontend.ast.{BinderId(..)}
 import backend.emit_plan.{EmitPlan, prepareWasmPlan}
@@ -356,7 +356,9 @@ main = 42
       [False, True, False, False]
       [scalar.useRef, local.useRef, neutral.useRef, nested.useRef],
     expectEqual ["env:mdk_write_byte"] (importFields scalar),
-    expectEqual ["env:mdk_write_byte"] (importFields local),
+    expectEqual
+      ["env:mdk_write_byte", "env:mdk_write_words"]
+      (importFields local),
     expectEqual [] scalar.sourceHostKeys,
     expectEqual ["boxint", "float"] scalar.representationTypes,
   ]
@@ -565,6 +567,7 @@ refText : EnvRef -> String
 refText NotLocal = "not-local"
 refText LocalUnstamped = "unstamped"
 refText (LocalBinder ord) = "binder " ++ ord
+refText (LocalFunction ord symbol arity) = "binder \{ord}, \{symbol}/\{arity}"
 
 test "an inner binding shadows in its own scope only; the outer env keeps its binder" =
   let outer = envBind "x" (BinderId "x" 7) envEmpty
@@ -582,6 +585,16 @@ test "extending with unstamped names never replaces a stamped binder" =
     expectEqual "binder 7" (refText (envLookup "x" extended)),
     expectEqual "unstamped" (refText (envLookup "__lp0" extended)),
     expectEqual "unstamped" (refText (envLookup "s" (envBindUnstamped "s" env))),
+  ]
+
+test "a function's row carries its symbol until the name is bound again" =
+  let f = BinderId "f" 3
+  let env = envBindFunction "f" f "code" 2 (envBind "f" f envEmpty)
+  expectAll [
+    expectEqual "binder 3, code/2" (refText (envLookup "f" env)),
+    expectEqual
+      "binder 5"
+      (refText (envLookup "f" (envBind "f" (BinderId "f" 5) env))),
   ]
 
 test "restricting to the captured names keeps their stamps and drops the rest" =

@@ -347,7 +347,10 @@ test "a helper the plan does not select is undefined where it is called" = expec
       (expectEqual
         [
           UndefinedReference
-            (WasmFunc "mdk_str_compare")
+            (WasmFunc "mdk_str_cmp")
+            (helperAt "valueEqRuntimeLines"),
+          UndefinedReference
+            (WasmFunc "mdk_str_eq")
             (helperAt "valueEqRuntimeLines"),
         ]
         (seeded ["ioRuntimeLines", "valueEqRuntimeLines"] [])),

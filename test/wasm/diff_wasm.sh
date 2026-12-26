@@ -362,6 +362,9 @@ if [ "$fail" -eq 0 ]; then
       for (const i of WebAssembly.Module.imports(mod))
         env[i.name] = () => { throw new Error("host import " + i.name + " reached"); };
       env.mdk_write_byte = (b) => { out.push(b & 0xff); };
+      env.mdk_write_words = (n, ...words) => {
+        for (let i = 0; i < Math.min(n, 16); i++) out.push((words[i >> 2] >>> (8 * (i & 3))) & 0xff);
+      };
       env.mdk_write_err_byte = (b) => { err.push(b & 0xff); };
       const inst = new WebAssembly.Instance(mod, { env });
       if (out.length || err.length) {

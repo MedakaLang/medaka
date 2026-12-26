@@ -74,18 +74,19 @@ import backend.wasm_let_groups.{
 --
 -- ── W4 SCOPE (closures + call_ref + guaranteed TCO) ────────────────
 -- Higher-order code + tail-call optimization (WASMGC-DESIGN §4).  W4 adds:
---   * Closure ABI (§4.1): a CLam is lambda-lifted to a top-level $codety function;
---     the closure is a `$clos` struct `{ code:(ref $codety); arity:i32; env:$argarr }`
---     under the (ref eq) unitype.  ARITY LIVES IN THE STRUCT (§11) — every apply
+--   * Closure ABI (§4.1): a CLam is lambda-lifted to a top-level function; the closure
+--     is a `$closN` struct `{ arity:i32; env:$argarr; code }` under the (ref eq) unitype,
+--     where N is the arity up to `directArityMax` and the code takes N (ref eq)
+--     parameters after `self`; a longer one is a `$closn`, whose `$codety` code takes
+--     its arguments in an `$argarr`.  ARITY LIVES IN THE STRUCT (§11) — every apply
 --     site reads it from the value, never a name-keyed table, which kills the native
 --     backend's table-miss miscompile class by construction.  Captures live in the
---     `env` array; a lifted fn reads captures from `self`'s env and params from the
---     args array.  A capture-free top-level fn used as a VALUE gets a wrapper closure
+--     `env` array, which a lifted fn reads from `self`.  A capture-free top-level fn used as a VALUE gets a wrapper closure
 --     (`$mdk_w_<name>`, env = []).
 --   * Application (§4.1): a saturated direct call to a known top-level fn → `call`
 --     (the fast path, unchanged).  Anything else (partial / over application; an
---     indirect call to a closure value) → pack args into a $argarr + `call $__mdk_apply`
---     (the universal apply, in wasm_preamble): EXACT → call_ref; UNDER → build a PAP
+--     indirect call to a closure value) → `call $mdk_apN`, or past `directArityMax`
+--     arguments an $argarr + `call $__mdk_apply` (both in wasm_preamble): EXACT → call_ref; UNDER → build a PAP
 --     closure (code = $mdk_pap, remaining arity); OVER → saturate `arity` args, then
 --     re-apply the surplus to the result.
 --   * TCO (§4.2): at TAIL positions (descending if/let/block/decision-arm tails) a
@@ -110,7 +111,7 @@ import backend.wasm_let_groups.{
 --     stringLength is O(1) (mirrors the locked native rep, RUNTIME-DESIGN §7 dec 2).
 --     Emitted into the rec group only when the program uses strings (`useStr`).
 --   * String literals (`CLit (LString _)`): bytes in a passive data segment, built at
---     run time by `array.new_data` (the §11-preferred non-const-array init); cp_count
+--     start in one global for each distinct literal; a short one is a constant.  cp_count
 --     computed at emit time (UTF-8 codec, peer to llvm_emit.strBytes/utf8Bytes).
 --   * Char literals (`CLit (LChar _)`): the codepoint as an i31 immediate.
 --   * Externs: `intToString` (decimal → $str, byte-matches medaka_rt.c incl. neg/zero),
@@ -397,8 +398,7 @@ import backend.wasm_symbols.{
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_text_coverage.{
-  CallCoverage, CoveragePolicy(..), emptyCoverage, checkedCall,
-  isCheckedCall,
+  CallCoverage, CoveragePolicy(..), emptyCoverage, checkedCall, isCheckedCall,
   finishCheckedText, checkCheckedFragment
 }
 import backend.wasm_preamble.{
@@ -824,8 +824,9 @@ progBinding prog = (progFnCtx prog).binding
 
 -- [prog] for the body of the function [symbol], whose parameters are in [params].
 progWithSelfLoop : String -> List WParam -> Bool -> Prog -> Prog
-progWithSelfLoop symbol params takesClosure prog =
-  progWithFnCtx prog { progFnCtx prog |
+progWithSelfLoop symbol params takesClosure prog = progWithFnCtx
+  prog
+  { progFnCtx prog |
     selfLoop = Some SelfLoopW {
       symbol = symbol,
       params = map wParamId params,
@@ -1249,9 +1250,9 @@ canonFn prog n =
 -- (intToString/charToStr/stringConcat/…) — any of which forces the §3.3 `$str`
 -- aggregate + the byte-write runtime into the module (and ref-mode, since a String
 -- is a boxed (ref eq) value).  `WasmEmit.stringSegments` accumulates the passive data
--- segments for string literals: one `(data $strseg_N "…")` per DISTINCT byte payload
--- (`freshStrSeg` interns by content), init'd via `array.new_data`, the
--- §11-preferred non-const-array scheme. Both segment state and `useStr` itself belong
+-- segments for the string literals no constant spells: one `(data $strseg_N "…")` per
+-- DISTINCT byte payload (`freshStrSeg` interns by content), copied into its global by
+-- `$__init`. Both segment state and `useStr` itself belong
 -- to each fresh `WasmEmit` record (a `Ref Bool` field, not an ambient cell).
 -- ── gap census (mirrors LLVM's per-emission gap recording) ───────────────────
 -- The WasmGC emitter normally `panic`s at the first node it can't lower (`gap`).
@@ -1520,17 +1521,11 @@ codeHeadW name arity =
 -- parameter is in its positional local: nothing where they arrive that way.
 codeParamLocalsW : Int -> List String
 codeParamLocalsW arity =
-  if WD.isDirectArity arity then
-    []
-  else
-    map wParamLocal (synthWParams arity)
+  if WD.isDirectArity arity then [] else map wParamLocal (synthWParams arity)
 
 codeParamLoadsW : Int -> List String
 codeParamLoadsW arity =
-  if WD.isDirectArity arity then
-    []
-  else
-    flatMap argLoadPosition (range 0 arity)
+  if WD.isDirectArity arity then [] else flatMap argLoadPosition (range 0 arity)
 
 -- the instructions after a closure's arity and captures that make its cell
 closNewW : Prog -> String -> Int -> Int -> List String
@@ -1707,8 +1702,10 @@ seedSymbolsW prog physical globals =
     if emit.closureChecked then
       forEachU (registerW emit) (checkPlannedHelperUses physical)
   if progUseClos prog then
-    let _ = forEachU (name => declare (WasmElem name) ElemDecl) WD.papNames
-    forEachU (name => registerW emit (checkRef (WasmFunc name) origin)) WD.papNames
+    forEachU (name => declare (WasmElem name) ElemDecl) WD.papNames
+    forEachU
+      (name => registerW emit (checkRef (WasmFunc name) origin))
+      WD.papNames
 
 -- every defect this emission found: those found as it went, then (unless it is
 -- the census or the input-isolation harness) one for each identity a use still
@@ -1812,8 +1809,8 @@ hoistConstW prog ty initBody =
       [globalW prog "global.get" g]
 
 -- The longest string, in bytes, a static root spells with `array.new_fixed`: each byte
--- is one constant instruction, so a longer string stays a runtime `array.new_data`
--- and its root falls back to the allocating form.
+-- is one constant instruction, so a longer string is read from the global `$__init`
+-- fills and its root falls back to the allocating form.
 staticStringCap : Int
 staticStringCap = 256
 
@@ -2350,11 +2347,7 @@ rawScratchW prog =
 -- last instruction boxes a value of the wanted kind, the box is left out, and where
 -- it does not, an unbox follows.  In a scalar program every value is an i64 already.
 emitCondW : Prog -> Env -> Int -> CExpr -> List String
-emitCondW prog env0 d e0 =
-  if rawProgramW prog then
-    emitRefExpr prog env0 d e0 ++ ["i64.const 0", "i64.ne"]
-  else
-    go env0 e0
+emitCondW prog env0 d e0 = if rawProgramW prog then emitRefExpr prog env0 d e0 ++ ["i64.const 0", "i64.ne"] else go env0 e0
   where
     go _ (CLit (LBool b)) = [if b then "i32.const 1" else "i32.const 0"]
     go env (CBinPrim op l r tag _)
@@ -2366,11 +2359,11 @@ emitCondW prog env0 d e0 =
         ++ ["else"]
         ++ indent (go env f)
         ++ ["end"]
-    go env e = i32OrW ["ref.cast (ref i31)", "i31.get_u"] (emitRefExpr prog env d e)
+    go env e =
+      i32OrW ["ref.cast (ref i31)", "i31.get_u"] (emitRefExpr prog env d e)
 
 emitIntRawW : Prog -> Env -> Int -> CExpr -> List String
-emitIntRawW prog env0 d e0 =
-  if rawProgramW prog then emitRefExpr prog env0 d e0 else go env0 e0
+emitIntRawW prog env0 d e0 = if rawProgramW prog then emitRefExpr prog env0 d e0 else go env0 e0
   where
     go _ (CLit (LInt n)) = ["i64.const " ++ intToString n]
     go env (CIf c t f) =
@@ -2380,16 +2373,17 @@ emitIntRawW prog env0 d e0 =
         ++ ["else"]
         ++ indent (go env f)
         ++ ["end"]
-    go env e = unboxedW
-      ((box, before) =>
-        if isCheckedCall "mdk_box_int" box then
-          Some []
-        else if box == "ref.i31" && before == "array.len" then
-          Some ["i64.extend_i32_u"]
-        else
-          None)
-      [unboxIntW prog]
-      (emitRefExpr prog env d e)
+    go env e =
+      unboxedW
+        ((box, before) =>
+          if isCheckedCall "mdk_box_int" box then
+            Some []
+          else if box == "ref.i31" && before == "array.len" then
+            Some ["i64.extend_i32_u"]
+          else
+            None)
+        [unboxIntW prog]
+        (emitRefExpr prog env d e)
 
 -- An index already held to its container's bounds, as an i32.
 emitIndexW : Prog -> Env -> Int -> CExpr -> List String
@@ -2410,10 +2404,11 @@ emitFloatRawW prog env0 d e0 = go env0 e0
         ++ ["else"]
         ++ indent (go env f)
         ++ ["end"]
-    go env e = unboxedW
-      ((box, _) => if box == "struct.new $float" then Some [] else None)
-      ["ref.cast (ref $float)", "struct.get $float 0"]
-      (emitRefExpr prog env d e)
+    go env e =
+      unboxedW
+        ((box, _) => if box == "struct.new $float" then Some [] else None)
+        ["ref.cast (ref $float)", "struct.get $float 0"]
+        (emitRefExpr prog env d e)
 
 -- [lines], which leave a reference, as the value it holds.  Where [isBox] answers
 -- for their last instruction (and the one before it), that instruction boxed the
@@ -2603,9 +2598,8 @@ emitRefProgram prog plan groups =
     defects => Err defects
 
 -- the passive data segments for string literals — one `(data $strseg_N "…")` per
--- distinct payload (`freshStrSeg`), emitted in segment-index order.  `array.new_data`
--- reads from these (the §11-preferred non-const-array init scheme; no active memory
--- needed).
+-- distinct payload (`freshStrSeg`), emitted in segment-index order, for the
+-- `array.new_data` of `stringInitLines`.
 emitDataSegs : WasmEmit -> List String
 emitDataSegs emit =
   let segs = sortSegsByIdx (reverseL !emit.stringSegments)
@@ -4002,13 +3996,11 @@ emitDictRoutedRef prog env d name iface dpar methRoutes args end =
             ++ routeWitnesses prog env methRoutes
             ++ flatMap (a => emitRefExpr prog env d a) args
         if listLen args == slot.valueArity then
-          slotNullCheckW dpar
-            ++ operands
+          operands
             ++ slotFieldW dpar 2 "$slotarr" i
             ++ callSlotW prog (slotArityW slot) end
         else
-          slotNullCheckW dpar
-            ++ slotFieldW dpar 3 "$dictarr" i
+          slotFieldW dpar 3 "$dictarr" i
             ++ operands
             ++ applyW prog end (1 + listLen methRoutes + listLen args)
       else
@@ -4027,17 +4019,6 @@ slotIndexW name i (slot :: rest) =
 -- the operand count of a call of [slot]
 slotArityW : MethodSlot -> Int
 slotArityW slot = 1 + slot.contextDicts + slot.valueArity
-
--- Trap at `unreachable` when local [dpar] holds no $dict.
-slotNullCheckW : String -> List String
-slotNullCheckW dpar = [
-  "local.get $" ++ gname dpar,
-  "ref.test (ref $dict)",
-  "i32.eqz",
-  "if",
-  "  unreachable",
-  "end",
-]
 
 -- element [i] of the array in field [field] (of array type [arr]) of the $dict in
 -- local [dpar]: a slot's function (field 2) or its closure (field 3)
@@ -5431,9 +5412,7 @@ emitIntBinRef prog env d op l r tag site =
       ++ fixedWidthWrapW tag op
       ++ seamOut
   else if isCmpOp op then
-    li
-      ++ ri
-      ++ [wasmBinOp64 prog op, "i64.extend_i32_u"]
+    li ++ ri ++ [wasmBinOp64 prog op, "i64.extend_i32_u"]
   else
     li ++ ri ++ opInstrs ++ fixedWidthWrapW tag op ++ seamOut
 
@@ -5576,7 +5555,11 @@ locatedOperand prog env d site value = match siteLiteralLoc site
   Some loc =>
     emitRefExpr prog env d value
       ++ siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
-  None => trapOperands prog d (emitIntRawW prog env d site) (emitRefExpr prog env d value) [
+  None => trapOperands prog d (emitIntRawW prog env d site) (emitRefExpr
+    prog
+    env
+    d
+    value) [
     rtCallW prog "mdk_write_err_loc" 1,
   ]
 
@@ -6323,8 +6306,7 @@ emitStrExternRef prog _env _d "stringFromUtf8Bytes" _ =
 -- charFromCode : Int -> Option Char.  The helper range-checks the whole Int, so one no
 -- i31 holds is `None`, as on native.
 emitStrExternRef prog env d "charFromCode" [a] =
-  emitIntRawW prog env d a
-    ++ [rtCallW prog "mdk_char_from_code" 1]
+  emitIntRawW prog env d a ++ [rtCallW prog "mdk_char_from_code" 1]
 emitStrExternRef prog _env _d "charFromCode" _ =
   missLP prog "wasm W11b: charFromCode takes exactly one argument"
 -- W9: debugStringLit s : $str -> $str (quote+escape with double-quotes).
@@ -6460,8 +6442,7 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- outside ±2^30 (e.g. a HashMap Int) hashes correctly instead of trapping the i31 cast;
     -- $mdk_hash_int now takes i64.  hashChar's codepoint fits i32 → sign-extend to i64.
     go "hashInt" [a] =
-      emitIntRawW prog env d a
-        ++ [rtCallW prog "mdk_hash_int" 1, "ref.i31"]
+      emitIntRawW prog env d a ++ [rtCallW prog "mdk_hash_int" 1, "ref.i31"]
     go "hashInt" _ = missLP prog "wasm W8: hashInt takes exactly one argument"
     go "hashChar" [a] =
       emitRefExpr prog env d a
@@ -6574,8 +6555,7 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- randomInt/bitAnd use — so full-width Ints outside ±2^30 no longer trap the i31 cast.
     -- hashFloat : $float → masked i32 → i31.  randomFloat : Unit arg dropped → $mdk_random_float.
     go "intToFloat" [a] =
-      emitIntRawW prog env d a
-        ++ [rtCallW prog "mdk_int_to_float" 1]
+      emitIntRawW prog env d a ++ [rtCallW prog "mdk_int_to_float" 1]
     go "intToFloat" _ =
       missLP prog "wasm W8b: intToFloat takes exactly one argument"
     go "floatToInt" [a] =
@@ -6664,15 +6644,13 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     go "readAllBytes" _ =
       missLP prog "wasm: readAllBytes takes exactly one (Unit) argument"
     go "readExactly" [n] =
-      emitIntRawW prog env d n
-        ++ [rtCallW prog "mdk_read_exactly_io" 1]
+      emitIntRawW prog env d n ++ [rtCallW prog "mdk_read_exactly_io" 1]
     go "readExactly" _ =
       missLP prog "wasm: readExactly takes exactly one argument"
     -- osEntropyBytes unboxes its Int to the i64 the import takes and builds an Array Int;
     -- executablePath takes a Unit (dropped) and answers its String through the result channel.
     go "osEntropyBytes" [n] =
-      emitIntRawW prog env d n
-        ++ [rtCallW prog "mdk_os_entropy_io" 1]
+      emitIntRawW prog env d n ++ [rtCallW prog "mdk_os_entropy_io" 1]
     go "osEntropyBytes" _ =
       missLP prog "wasm: osEntropyBytes takes exactly one argument"
     go "executablePath" [u] =
@@ -7030,11 +7008,9 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ++ emitIntRawW prog env d b
         ++ ["i64.xor", boxIntW prog]
     go "bitNot" [a] =
-      emitIntRawW prog env d a
-        ++ ["i64.const -1", "i64.xor", boxIntW prog]
+      emitIntRawW prog env d a ++ ["i64.const -1", "i64.xor", boxIntW prog]
     go "intBitsToFloat" [a] =
-      emitIntRawW prog env d a
-        ++ ["f64.reinterpret_i64", "struct.new $float"]
+      emitIntRawW prog env d a ++ ["f64.reinterpret_i64", "struct.new $float"]
     -- `u8Truncate`/`u16Truncate`/`u32Truncate` keep the low n bits of the Int (a
     -- non-negative result, so a U32 above 2^30 reboxes into `$boxint`); the `ToInt`
     -- forms are the identity on the word.
@@ -7047,8 +7023,7 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- `i32Truncate` sign-extends the Int's low 32 bits, so a negative `I32` stays an
     -- i31 or `$boxint` word like any Int; `i32ToInt` is the identity on that word.
     go "i32Truncate" [a] =
-      emitIntRawW prog env d a
-        ++ ["i64.extend32_s", boxIntW prog]
+      emitIntRawW prog env d a ++ ["i64.extend32_s", boxIntW prog]
     go "i32ToInt" [a] = emitRefExpr prog env d a
     -- the `I64` doors keep the 64 bits and change the cell they are read from.
     go "i64FromBits" [a] =
@@ -7058,8 +7033,7 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- `u64Truncate` boxes the Int's sign-extended i64, which is its value modulo
     -- 2^64; `u64TruncateToInt` reboxes the payload as an Int, and `$mdk_box_int`'s
     -- renormalization from bit 62 is exactly "the low 63 bits, bit 62 the sign".
-    go "u64Truncate" [a] =
-      emitIntRawW prog env d a ++ ["struct.new $u64"]
+    go "u64Truncate" [a] = emitIntRawW prog env d a ++ ["struct.new $u64"]
     go "u64TruncateToInt" [a] =
       emitRefExpr prog env d a ++ unboxU64W ++ [boxIntW prog]
     go "u64BitAnd" [a, b] = emitU64KernelRef prog env d a b "i64.and"
@@ -7076,44 +7050,59 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- transcendentals → JS Math.* host imports; binary pow/atan2/hypot → host imports;
     -- floatRem → $mdk_float_rem (WAT fmod, floatRemRuntimeLines).  A $float is
     -- unboxed to f64, the op runs, the f64 result reboxes into a fresh (struct $float).
-    go "sqrt" [a] = emitFloatRawW prog env d a ++ ["f64.sqrt", "struct.new $float"]
+    go "sqrt" [a] =
+      emitFloatRawW prog env d a ++ ["f64.sqrt", "struct.new $float"]
     go "floor" [a] =
       emitFloatRawW prog env d a ++ ["f64.floor", "struct.new $float"]
-    go "ceil" [a] = emitFloatRawW prog env d a ++ ["f64.ceil", "struct.new $float"]
+    go "ceil" [a] =
+      emitFloatRawW prog env d a ++ ["f64.ceil", "struct.new $float"]
     go "trunc" [a] =
       emitFloatRawW prog env d a ++ ["f64.trunc", "struct.new $float"]
     go "round" [a] =
       emitFloatRawW prog env d a
         ++ [rtCallW prog "mdk_round" 1, "struct.new $float"]
     go "cbrt" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_cbrt" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_cbrt" 1, "struct.new $float"]
     go "exp" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_exp" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_exp" 1, "struct.new $float"]
     go "log" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_log" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_log" 1, "struct.new $float"]
     go "log2" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_log2" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_log2" 1, "struct.new $float"]
     go "log10" [a] =
       emitFloatRawW prog env d a
         ++ [rtCallW prog "mdk_log10" 1, "struct.new $float"]
     go "sin" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_sin" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_sin" 1, "struct.new $float"]
     go "cos" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_cos" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_cos" 1, "struct.new $float"]
     go "tan" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_tan" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_tan" 1, "struct.new $float"]
     go "asin" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_asin" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_asin" 1, "struct.new $float"]
     go "acos" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_acos" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_acos" 1, "struct.new $float"]
     go "atan" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_atan" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_atan" 1, "struct.new $float"]
     go "sinh" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_sinh" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_sinh" 1, "struct.new $float"]
     go "cosh" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_cosh" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_cosh" 1, "struct.new $float"]
     go "tanh" [a] =
-      emitFloatRawW prog env d a ++ [rtCallW prog "mdk_tanh" 1, "struct.new $float"]
+      emitFloatRawW prog env d a
+        ++ [rtCallW prog "mdk_tanh" 1, "struct.new $float"]
     go "pow" [a, b] =
       emitFloatRawW prog env d a
         ++ emitFloatRawW prog env d b
@@ -7131,7 +7120,6 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ++ emitFloatRawW prog env d b
         ++ [rtCallW prog "mdk_float_rem" 2, "struct.new $float"]
     go name _ = gapLP prog ("wasm W8: unsupported leaf extern '" ++ name ++ "'")
-
 
 -- ── W10: Array intrinsic externs ─────────────────────────────────────────────
 -- Every arm emits all of its arguments, left to right, onto the operand stack and
@@ -9639,7 +9627,8 @@ emitArrayCreateRef prog env d es =
         "array.new $arr",
         "local.set " ++ arrL,
       ]
-      ++ flatMap ((i, part) => copyPart (i * newFixedMax) part)
+      ++ flatMap
+        ((i, part) => copyPart (i * newFixedMax) part)
         (indexed (chunks newFixedMax es))
       ++ ["local.get " ++ arrL, "ref.as_non_null"]
 
@@ -10238,7 +10227,8 @@ discrimReadOf prog svRead ty =
   -- A type with no payload constructor is always an i31.  Bool has no $T_Bool root
   -- struct for the other branch to name.
   if ty == "Bool"
-    || ty /= "List" && all (c => ctorArity prog c == 0) (ctorsOfType prog ty) then
+    || ty /= "List"
+      && all (c => ctorArity prog c == 0) (ctorsOfType prog ty) then
     svRead ++ ["ref.cast (ref i31)", "i31.get_u"]
   else
     svRead
@@ -10329,9 +10319,10 @@ conSwitchOpen prog family svRead ty sd nOrd slots =
           ++ slotTestW prog svRead slot
           ++ ["i32.eqz", "br_if " ++ dftLabel])
     _ :: others if listLen slots <= ctorTestMax =>
-      let branchTo = slot =>
-        slotTestW prog svRead slot
-          ++ ["br_if " ++ labelBranch family sd (fst slot)]
+      let branchTo =
+        slot =>
+          slotTestW prog svRead slot
+            ++ ["br_if " ++ labelBranch family sd (fst slot)]
       -- control that passes every test there reaches the end of the innermost block, where
       -- the first slot's body is
       let rest =
