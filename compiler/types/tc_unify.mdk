@@ -1636,6 +1636,8 @@ boundFailureMsg mctx name label lower lo hi upper written =
         ClimbsOut => "write the path without the `..`"
         FinalDots _ => "end the path with a `/`"
         NoSeparator => "begin what is appended to the directory with a `/`"
+        DotNamesOnly =>
+          "write the name's first character beside the `.`, or widen the bound to the directory"
       "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
     None =>
       "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"

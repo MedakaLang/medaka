@@ -1301,6 +1301,22 @@ test "a text element is held to a path or a program bound wherever the two meet"
       expectCheckAccept (fixture "order_append_bound_accept.mdk"),
     ),
     (
+      "a text that stops on a lone `.` before a part that may end it or begin with a `/`",
+      expectCheckReject (fixture "order_append_dot_reject.mdk") [
+        "order_append_dot_reject.mdk:12:14: performs <FileRead \"cfg/*\"> where only <FileRead \"cfg/.*\", Stdout> is allowed; a text that stops on a lone `.` is the directory when nothing follows it and a path under it when a `/` does, and neither is a name that begins with `.`",
+        "order_append_dot_reject.mdk:16:15: performs <FileRead \"./*\"> where only <FileRead \".*\", Stdout> is allowed",
+        "order_append_dot_reject.mdk:20:13: performs <FileRead \"cfg/*\"> where only <FileRead \"cfg/.*\", Stdout> is allowed",
+        "order_append_dot_reject.mdk:26:5: performs <FileRead \"cfg/*\"> where only <FileRead \"cfg/.*\", Stdout> is allowed",
+        "order_append_dot_reject.mdk:30:9: `kept` reaches \"cfg/*\" where its declared bound admits only \"cfg/.*\"",
+        "order_append_dot_reject.mdk:34:12: performs <Exec \"bin/*\"> where only <Exec \"bin/.*\", Stdout> is allowed",
+        "order_append_dot_reject.mdk:38:16: performs <FileRead \"cfg/*\"> where only <FileRead \"cfg/.*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "a `.` that every continuation adds a name to, and a lone `.` under its directory's pattern",
+      expectCheckAccept (fixture "order_append_dot_accept.mdk"),
+    ),
+    (
       "a part of a new value outside the slot its declared type gives it",
       expectCheckReject (fixture "built_value_declared_bound_reject.mdk") [
         "built_value_declared_bound_reject.mdk:17:15: `listed` reaches \"etc/x\"",

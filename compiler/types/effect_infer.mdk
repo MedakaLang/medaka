@@ -5,9 +5,10 @@ import types.effect_domain.{
   Param(..), canonParam, productPrimaryLift, domainKey, orderKey
 }
 import types.effect_authority.{
-  Authority(..), authJoin, authTop, authExtend, authWidenValue, authDomainTop,
-  authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen,
-  authUnspelled, authCoversSpelling, authAppendCovers, authRetagCovers
+  Authority(..), authJoin, authTop, authExtend, authExtendClosed,
+  authWidenValue, authDomainTop, authInOrder, authIsTop, authRetag,
+  authHoldSuffix, authAppendSeen, authUnspelled, authCoversSpelling,
+  authAppendCovers, authRetagCovers
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -412,6 +413,12 @@ data Part = PartText String | PartUnseen | PartForm (List Reading)
 -- held to all the form shows, since where in the form it stopped being exact
 -- is not known.
 --
+-- An exact element that stops on a lone `.` names a directory until a name is
+-- added to it, so at a part that may add nothing or begin with a `/` it
+-- extends as that directory (`authExtendClosed`).  A part not seen may do
+-- either; a form may when its reading from the `.` closes the component or
+-- stops on it still.
+--
 -- A value read through a bound of normal forms has no spelling to extend.  A
 -- text that begins with a `/` extends every spelling of it alike; any other
 -- part extends what all of them begin (`authUnspelled`).
@@ -434,10 +441,16 @@ appendSpelled (Shown q from) (PartText s) =
     stBound = authAppendCovers s held,
   }
 appendSpelled (Shown q from) PartUnseen =
-  Shown (heldTo (readUnseen from) (authExtend q)) atEdge
+  Shown (heldTo (readUnseen from) (authExtendClosed q)) atEdge
 appendSpelled (Shown q from) (PartForm table) =
   let read = readThrough from table
-  Shown (heldTo read (authExtend q)) read.rdStops
+  let afterDot = entryAt 1 table
+  let extended =
+    if afterDot.rdDotClosed || afterDot.rdStops.stDot then
+      authExtendClosed q
+    else
+      authExtend q
+  Shown (heldTo read extended) read.rdStops
 
 heldTo : Reading -> Authority -> Authority
 heldTo read q =
@@ -542,14 +555,23 @@ twoDots : Int
 twoDots = 2
 
 -- What reading a text from one state gives: the states it may stop in,
--- whether a `..` component was closed on the way, and whether a `/` was read.
-data Reading = Reading { rdStops : Stops, rdClimbed : Bool, rdSlashed : Bool }
+-- whether a `..` component was closed on the way, whether a `/` was read, and
+-- whether the component it began in may have been a lone `.` when a `/` or a
+-- part not seen ended it (of two readings in a row, either's: a later
+-- component counted as the first only widens a pattern).
+data Reading = Reading {
+  rdStops : Stops,
+  rdClimbed : Bool,
+  rdSlashed : Bool,
+  rdDotClosed : Bool,
+}
 
 eitherReading : Reading -> Reading -> Reading
 eitherReading a b = Reading {
   rdStops = eitherStops a.rdStops b.rdStops,
   rdClimbed = a.rdClimbed || b.rdClimbed,
   rdSlashed = a.rdSlashed || b.rdSlashed,
+  rdDotClosed = a.rdDotClosed || b.rdDotClosed,
 }
 
 noReading : Reading
@@ -563,6 +585,7 @@ noReading = Reading {
   },
   rdClimbed = False,
   rdSlashed = False,
+  rdDotClosed = False,
 }
 
 -- A table holds the reading from each state, by the state's number.
@@ -626,7 +649,12 @@ readText from s = match splitOnChar '/' s
           (prev, sofar) => (stepStops atEdge c, sofar || prev.stDots))
         (stepStops atEdge next, (stepStops from first).stDots)
         rest
-    Reading { rdStops = stop, rdClimbed = climbed, rdSlashed = True }
+    Reading {
+      rdStops = stop,
+      rdClimbed = climbed,
+      rdSlashed = True,
+      rdDotClosed = (stepStops from first).stDot,
+    }
   [only] => { noReading | rdStops = stepStops from only }
   [] => { noReading | rdStops = from }
 
@@ -636,7 +664,11 @@ textTable s = tableOf (k => readText (stopsIn k) s)
 -- A part the checker does not see: it closes a `..` before it, and what
 -- follows it starts a component.
 readUnseen : Stops -> Reading
-readUnseen from = { noReading | rdStops = atEdge, rdClimbed = from.stDots }
+readUnseen from = { noReading |
+  rdStops = atEdge,
+  rdClimbed = from.stDots,
+  rdDotClosed = from.stDot,
+}
 
 unseenTable : List Reading
 unseenTable = tableOf (k => readUnseen (stopsIn k))
@@ -647,6 +679,7 @@ spentTable = tableOf (_ => Reading {
   rdStops = atEdge,
   rdClimbed = True,
   rdSlashed = True,
+  rdDotClosed = True,
 })
 
 thenTable : List Reading -> List Reading -> List Reading
@@ -656,6 +689,7 @@ thenTable first second = tableOf (k =>
   { after |
     rdClimbed = before.rdClimbed || after.rdClimbed,
     rdSlashed = before.rdSlashed || after.rdSlashed,
+    rdDotClosed = before.rdDotClosed || after.rdDotClosed,
   })
 
 -- One of several texts.

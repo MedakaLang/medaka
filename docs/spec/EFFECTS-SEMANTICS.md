@@ -889,6 +889,18 @@ An exact text that stops on a `..`, followed by a part the checker does not
 see, is the domain's top: the part closes the `..` (below), and `"a/.." ++
 name` may be `a/../x`.
 
+An exact text that stops on a lone `.` names a directory until a name is
+added to it. Where what follows may add nothing or begin with a `/` (a part
+the checker does not see, or a form with such a branch), the value may be that
+directory or a path under it, neither of them a name that begins with `.`, so
+the text extends as its directory: `"cfg/." ++ name` is `"cfg/*"`, and
+`"cfg/." ++ (if c then "" else "env")` is too. Where every continuation the
+checker sees adds to the name, the pattern is the name's: `"cfg/." ++ (if c
+then "env" else "npmrc")` is within `"cfg/.*"`. The `.` alone extends to
+`"./*"`, the working directory's pattern, at a path label, and to the whole
+domain in the text order and at a program label, where `".x"` is a name
+looked up in `PATH` and `"./x"` a file.
+
 A value read through a qualifier that compares text may still end in `/.`, a
 spelling the pattern does not record, and `k ++ "./x"` for such a `k` is not
 seen to close a `..` (below).

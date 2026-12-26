@@ -1,0 +1,39 @@
+-- A `.` that every continuation adds a name to begins a name, and the value
+-- is within the names that begin with it.  A text that stops on a lone `.`
+-- and may end there is within its directory's pattern.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+-- Every branch is a name.
+named : Bool -> <FileRead "cfg/.*", Stdout> Unit
+named c = rf ("cfg/." ++ (if c then "env" else "npmrc"))
+
+-- A branch may go below the name it begins.
+below : Bool -> <FileRead "cfg/.*", Stdout> Unit
+below c = rf ("cfg/." ++ (if c then "git/config" else "npmrc"))
+
+-- A name written whole.
+whole : Unit -> <FileRead "cfg/.*", Stdout> Unit
+whole () = rf ("cfg/." ++ "env")
+
+-- A part not seen after a name that begins with the `.`.
+suffixed : String -> <FileRead "cfg/.*", Stdout> Unit
+suffixed n = rf ("cfg/.env" ++ n)
+
+-- The directory's pattern holds the directory, a path under it and a name
+-- that begins with a `.`.
+unseen : String -> <FileRead "cfg/*", Stdout> Unit
+unseen n = rf ("cfg/." ++ n)
+
+ended : Bool -> <FileRead "cfg/*", Stdout> Unit
+ended c = rf ("cfg/." ++ (if c then "" else "env"))
+
+-- The working directory's.
+here : String -> <FileRead "./*", Stdout> Unit
+here n = rf ("." ++ n)
+
+kept : String -> String @"cfg/*"
+kept n = "cfg/." ++ n
+
+main : <Stdout> Unit
+main = println "x"

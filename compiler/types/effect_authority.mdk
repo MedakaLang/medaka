@@ -10,9 +10,9 @@
 
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
-  unspelledParam, dantichain, dresidue, dsubAny, djoinN, setCardCap,
-  productNorm, renderAxisVal, lookupAxis, domainKey, orderKey, orderLabel,
-  retagParam, joinsInAnyGrouping, patternKeepsSuffix
+  extendClosedParam, unspelledParam, dantichain, dresidue, dsubAny, djoinN,
+  setCardCap, productNorm, renderAxisVal, lookupAxis, domainKey, orderKey,
+  orderLabel, retagParam, joinsInAnyGrouping, patternKeepsSuffix
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -222,6 +222,12 @@ authTop top = AConst (subTopOf top)
 export
 authExtend : Authority -> Authority
 authExtend a = mapConstants extendParam (_ => True) a
+
+-- `authExtend` where the suffix may be empty or begin with a `/`
+-- (`extendClosedParam`).
+export
+authExtendClosed : Authority -> Authority
+authExtendClosed a = mapConstants extendClosedParam (_ => True) a
 
 export
 authAppend : String -> Authority -> Authority

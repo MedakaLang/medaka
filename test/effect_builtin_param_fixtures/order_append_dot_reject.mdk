@@ -1,0 +1,41 @@
+-- A text that stops on a lone `.` names a directory.  What follows it may be
+-- nothing, or begin with a `/`, and the value is then that directory or a
+-- path under it: none of the names `"cfg/.*"` holds.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+ex : (p : String) -> <Exec p, Stdout> Unit
+ex p = println p
+
+-- A part the checker does not see may be empty, or `/secret`.
+unseen : String -> <FileRead "cfg/.*", Stdout> Unit
+unseen n = rf ("cfg/." ++ n)
+
+-- Every text is seen, and one branch begins with a `/`.
+slashed : Bool -> <FileRead ".*", Stdout> Unit
+slashed c = rf ("." ++ (if c then "/secret" else "x"))
+
+-- One branch adds nothing, so the value may be `cfg/.`, the directory.
+ended : Bool -> <FileRead "cfg/.*", Stdout> Unit
+ended c = rf ("cfg/." ++ (if c then "" else "env"))
+
+-- The same branch, and a `/` after the form.
+late : Bool -> <FileRead "cfg/.*", Stdout> Unit
+late c =
+  let stem = "cfg/." ++ (if c then "" else "env")
+  rf (stem ++ "/secret")
+
+-- A text bound is read as a path where a path is taken.
+kept : String -> String @"cfg/.*"
+kept n = "cfg/." ++ n
+
+-- A program under a directory.
+tool : String -> <Exec "./bin/.*", Stdout> Unit
+tool n = ex ("./bin/." ++ n)
+
+-- A branch that holds a part not seen.
+either : Bool -> String -> <FileRead "cfg/.*", Stdout> Unit
+either c n = rf ("cfg/." ++ (if c then n else "env"))
+
+main : <Stdout> Unit
+main = println "x"

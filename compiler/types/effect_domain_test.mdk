@@ -2,9 +2,9 @@ import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import support.util.{allList, listLen}
 import list.{drop as listDrop}
 import types.effect_domain.{
-  Param(..), djoin, drender, dsub, extendParam, appendParam, dantichain,
-  setCardCap, writtenSetProblem, dsubAny, productPrimaryLift, PathRefusal(..),
-  pathRefusal, retagParam, isSubTop, unspelledParam
+  Param(..), djoin, drender, dsub, extendParam, extendClosedParam, appendParam,
+  dantichain, setCardCap, writtenSetProblem, dsubAny, productPrimaryLift,
+  PathRefusal(..), pathRefusal, retagParam, isSubTop, unspelledParam
 }
 import types.effect_rows.{atomBuiltin, atomsDiff, atomsUnion, renderAtoms}
 import types.effect_authority.{Authority(..), authSub, authJoinAll}
@@ -571,6 +571,55 @@ test "a value read through a bound begins what every spelling of it begins" = ex
     expectEqual " \"git*\"" (unspelled (PProgram (Some "git*"))),
     expectEqual " \"a/*\"" (unspelled (PPrefix (Some "a/*"))),
     expectEqual " \"a/x\"" (unspelled (PPrefix (Some "a/x"))),
+  ]
+
+test "an exact text that stops on a lone `.` extends as its directory where what follows may end it" = expectAll
+  [
+    expectEqual
+      " \"cfg/*\""
+      (drender (extendClosedParam (PPath (Some "cfg/.")))),
+    expectEqual " \"./*\"" (drender (extendClosedParam (PPath (Some ".")))),
+    expectEqual " \"/*\"" (drender (extendClosedParam (PPath (Some "/.")))),
+    expectEqual
+      " \"cfg/*\""
+      (drender (extendClosedParam (PPrefix (Some "cfg/.")))),
+    expectTrue (isSubTop (extendClosedParam (PPrefix (Some ".")))),
+    expectEqual
+      " \"bin/*\""
+      (drender (extendClosedParam (PProgram (Some "./bin/.")))),
+    expectTrue (isSubTop (extendClosedParam (PProgram (Some ".")))),
+    expectEqual
+      " \"cfg/.env*\""
+      (drender (extendClosedParam (PPath (Some "cfg/.env")))),
+    expectEqual
+      " \"cfg/..*\""
+      (drender (extendClosedParam (PPath (Some "cfg/..")))),
+    expectEqual
+      " \"cfg/.*\""
+      (drender (extendClosedParam (PPath (Some "cfg/.*")))),
+    expectEqual " \"cfg/.*\"" (drender (extendParam (PPath (Some "cfg/.")))),
+  ]
+
+test "a directory's pattern beside a bound of its dot names has a reason" = expectAll
+  [
+    expectEqual
+      (Some DotNamesOnly)
+      (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "cfg/.*"))),
+    expectEqual
+      (Some DotNamesOnly)
+      (pathRefusal (PPath (Some "./*")) (PPath (Some ".*"))),
+    expectEqual
+      (Some DotNamesOnly)
+      (pathRefusal (PProgram (Some "bin/*")) (PProgram (Some "bin/.*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "cfg/x*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "etc/.*"))),
+    expectEqual
+      None
+      (pathRefusal (PPath (Some "cfg/.*")) (PPath (Some "cfg/*"))),
   ]
 
 test "a text appended to a bound's directory with no separator has a reason" = expectAll
