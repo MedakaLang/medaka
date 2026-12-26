@@ -57,6 +57,7 @@ import frontend.visibility.{
   viewOf,
 }
 import list.{drop, replicate, sort, take, unique, zipWith}
+import support.name_index.{nsNames}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 
 declsOf : String -> List Decl
@@ -294,8 +295,8 @@ test "the import indexes of a module's exports hold what its export lists hold" 
               map (c => homesOf c exp.expCtorOrigins) exp.expCtors,
             )
             (
-              omKeys exp.valueSet,
-              omKeys exp.ownerSet,
+              nsNames exp.valueSet,
+              nsNames exp.ownerSet,
               map (c => map sort (omLookup c exp.ctorDeclarers)) exp.expCtors,
             ),
         ))

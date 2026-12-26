@@ -92,6 +92,10 @@ import frontend.ast.{
   effParamNames,
   implIfaceLoc,
 }
+import hash_map as HM
+import support.name_index.{
+  NameSet, nsEmpty, nsFromNames, nsHas, nsSize, nsNames
+}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -102,7 +106,6 @@ import support.ordmap.{
   omFromPairs,
   omKeys,
   omSize,
-  omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
 import list.{findMap, groupBy, replicate, zip}
@@ -657,7 +660,7 @@ resErrorLoc (DuplicateReexport _ _ _ l) = l
 -- ── The name environment ──────────────────────────────────────────────────
 -- `values`/`types`/`ctors`/`imported`/`internalGuard` are membership-tested on
 -- every non-local variable/constructor/type reference in the program, so they
--- are OrdMap-backed sets (String -> Unit, O(log n) `omHasKey`) rather than
+-- are hash sets (`NameSet`, built once per `Env`) rather than
 -- `List String` (an O(n) `contains` there made resolve O(refs × decls) —
 -- see issue #78). The remaining fields are only ever iterated, never
 -- membership-tested, so they stay plain lists.
@@ -667,33 +670,33 @@ resErrorLoc (DuplicateReexport _ _ _ l) = l
 -- every module instead of copying the module's names into it.
 -- `fieldOwnersIdx` maps a field name to its owners in registration order, each
 -- the declaring constructor's name and module (`""` for this module), built once
--- (`buildFieldOwnerIndex`) so that `ownersOf` is an O(log fields) probe per field
+-- (`buildFieldOwnerIndex`) so that `ownersOf` is one hash probe per field
 -- mention (#984); `ifaceMethods` is (iface, methods).
 public export data Env = Env {
-  values : OrdMap Unit,
-  types : OrdMap Unit,
-  ctors : OrdMap Unit,
-  preludeValues : OrdMap Unit,  -- the prelude's layer of `values`, shared by every module
-  preludeTypes : OrdMap Unit,  -- the prelude's layer of `types`
-  preludeCtors : OrdMap Unit,  -- the prelude's layer of `ctors`
-  fieldOwnersIdx : OrdMap (List (String, String)),
+  values : NameSet,
+  types : NameSet,
+  ctors : NameSet,
+  preludeValues : NameSet,  -- the prelude's layer of `values`, shared by every module
+  preludeTypes : NameSet,  -- the prelude's layer of `types`
+  preludeCtors : NameSet,  -- the prelude's layer of `ctors`
+  fieldOwnersIdx : HM.HashMap String (List (String, String)),
   interfaces : List String,
   ifaceMethods : List (String, List String),
   effects : List String,
-  imported : OrdMap Unit,
+  imported : NameSet,
   importedModuleValues : List (String, List String),
   aliasModules : List (String, String),  -- (alias, module id) of every `import m as A`
   bareScope : NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
   aliasAbstractCtor : List (String, String),
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
-  refusedCtors : OrdMap Unit,  -- `refusedAbstractCtors`
-  internalGuard : OrdMap Unit,
+  refusedCtors : NameSet,  -- `refusedAbstractCtors`
+  internalGuard : NameSet,
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
   sugCtorsMemo : Ref (Option (List SugCand)),
-  localValues : OrdMap Unit,  -- this file's own top-level value names only — never
+  localValues : NameSet,  -- this file's own top-level value names only — never
   -- prelude/imported; lets `localBinding` tell "own binding" apart from "elsewhere".
 }  -- imported module (needs a selective import, not a typo fix; audit #5).
 -- (modId, expValues) pairs for every non-`core` module this file `import`s
@@ -804,49 +807,45 @@ openGuard = InternalGuard TrustNoProject []
 -- `extern` a module declares under a primitive's spelling is not one.
 guardedPrimitive : Env -> String -> Option String
 guardedPrimitive env n
-  | omSize env.internalGuard == 0 = None
+  | nsSize env.internalGuard == 0 = None
   | otherwise = match occurrenceBinding env.bareScope n
     Some (Bound _ i) =>
       let (Ident _ _ name) = i
-      let guarded =
-        identModule i == "runtime" && omHasKey name env.internalGuard
+      let guarded = identModule i == "runtime" && nsHas name env.internalGuard
       if guarded then Some name else None
     _ => None
 
--- Build the field-name -> owners index from the flat (field, owner) multimap.
--- Owners are PREPENDED per bucket (O(1)) then every bucket is reversed once
--- (`omMapValues reverseL`), so `ownersOf` yields owners in registration order.
--- Built ONCE per `Env`; #984.
+-- Build the field-name -> owners index from the flat (field, owner) multimap,
+-- each bucket in registration order: the rows are walked last first and each
+-- owner prepended.  Built once per `Env` and only read afterwards.
 buildFieldOwnerIndex : List (String, (String, String)) ->
-  OrdMap (List (String, String))
-buildFieldOwnerIndex pairs = fieldOwnerIndexOver omEmpty pairs
-
--- The index of the rows [base] was built from followed by [pairs], [base] being
--- an `indexOwners` result (each bucket latest first).
-fieldOwnerIndexOver : OrdMap (List (String, String)) ->
-  List (String, (String, String)) ->
-  OrdMap (List (String, String))
-fieldOwnerIndexOver base pairs = omMapValues reverseL (indexOwners pairs base)
+  HM.HashMap String (List (String, String))
+buildFieldOwnerIndex pairs =
+  let table = HM.new ()
+  indexOwners (reverseL pairs) table
+  table
 
 indexOwners : List (String, (String, String)) ->
-  OrdMap (List (String, String)) ->
-  OrdMap (List (String, String))
-indexOwners [] m = m
-indexOwners ((f, owner) :: rest) m = match omLookup f m
-  Some os => indexOwners rest (omInsert f (owner :: os) m)
-  None => indexOwners rest (omInsert f [owner] m)
+  HM.HashMap String (List (String, String)) ->
+  Unit
+indexOwners [] _ = ()
+indexOwners ((f, owner) :: rest) table =
+  HM.insertInPlace f (owner :: optionOr [] (HM.get f table)) table
+  indexOwners rest table
 
 -- the owners registered for a field name in the field-owner multimap.
--- O(log fields) index probe (see `buildFieldOwnerIndex`), NOT the per-mention
+-- One index probe (see `buildFieldOwnerIndex`), NOT the per-mention
 -- O(fields) scan (#984).  `opBump` makes this probe VISIBLE to the
 -- perf gate's op-count arm (#884): the widerecords shape's resolve-op grade now
 -- covers `ownersOf` — one counted op per field mention, so the FIXED path reads
 -- LINEAR, while a regression that scans (or returns a superlinear owners list)
 -- lifts the resolve-op ratio superlinear and the gate goes red (#880).
-ownersOf : String -> OrdMap (List (String, String)) -> List (String, String)
+ownersOf : String ->
+  HM.HashMap String (List (String, String)) ->
+  List (String, String)
 ownersOf field idx =
   opBump ()
-  match omLookup field idx
+  match HM.get field idx
     Some owners => owners
     None => []
 
@@ -1136,7 +1135,7 @@ ctorOccurrenceErrs env n cur
 -- `use` once, E0603).
 refusedCtorOccurrence : Env -> String -> Bool
 refusedCtorOccurrence env n =
-  omHasKey n env.refusedCtors
+  nsHas n env.refusedCtors
     && not (hasValue env n || hasCtor env n)
     && isNone (namespaceBinding env.bareScope NsCtor n)
 
@@ -1313,7 +1312,7 @@ recFieldSub cur env (RecPatField _ _ _ (Some p)) = checkPat cur env p
 -- call, for one — scans it to completion (never matching) before falling
 -- through to env.values.  As a bare `List String` (an O(scope) `contains`) that
 -- made resolve O(references × scope-size): the residual quadratic,
--- the peer of the env.values→OrdMap fix above.  So `Scope` carries BOTH:
+-- the peer of testing `env.values` by a set.  So `Scope` carries BOTH:
 --   * `names` — the binding-order list (duplicates and all), consumed ONLY by
 --     suggestName's did-you-mean, which tries local names first.  Preserved
 --     verbatim so suggestions stay byte-identical.
@@ -1855,7 +1854,7 @@ unboundCtorErrs env n cur
     aliasAbstractCtorErrs env n cur
   | otherwise = match typeOnlyCtorErrs env n cur
     [] if spellingNs n == NsCtor
-      && omHasKey n env.imported
+      && nsHas n env.imported
       && not (hasValue env n || hasCtor env n)
       && not bound => typeSpelledCtorErrs env n cur
     errs => errs
@@ -1896,24 +1895,24 @@ lookupValue : Env -> Scope -> String -> Bool
 lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
 
 moduleBindsValue : Env -> String -> Bool
-moduleBindsValue env n =
-  hasValue env n || hasCtor env n || omHasKey n env.imported
+moduleBindsValue env n = hasValue env n || hasCtor env n || nsHas n env.imported
 
 -- Whether [n] is in the scope's values, types or constructors: the module's
 -- own layer, then the prelude's.
 hasValue : Env -> String -> Bool
-hasValue env n = omHasKey n env.values || omHasKey n env.preludeValues
+hasValue env n = nsHas n env.values || nsHas n env.preludeValues
 
 hasType : Env -> String -> Bool
-hasType env n = omHasKey n env.types || omHasKey n env.preludeTypes
+hasType env n = nsHas n env.types || nsHas n env.preludeTypes
 
 hasCtor : Env -> String -> Bool
-hasCtor env n = omHasKey n env.ctors || omHasKey n env.preludeCtors
+hasCtor env n = nsHas n env.ctors || nsHas n env.preludeCtors
 
 -- The names of a module layer over a prelude layer, as the one sorted key list
 -- a merged map would give.
-layerKeys : OrdMap Unit -> OrdMap Unit -> List String
-layerKeys own prelude = omKeys (omFromNames (omKeys own) prelude)
+layerKeys : NameSet -> NameSet -> List String
+layerKeys own prelude =
+  omKeys (omFromNames (nsNames own) (omFromNames (nsNames prelude) omEmpty))
 
 -- True when `n` resolves to a binding that belongs to the file doing the
 -- lookup itself — a local scope binder (lambda/let/pattern), or this file's
@@ -1922,7 +1921,7 @@ layerKeys own prelude = omKeys (omFromNames (omKeys own) prelude)
 -- elsewhere" claim honest: a bare name that only resolves THIS way is not
 -- "elsewhere" at all.
 localBinding : Env -> Scope -> String -> Bool
-localBinding env scope n = scopeMem n scope || omHasKey n env.localValues
+localBinding env scope n = scopeMem n scope || nsHas n env.localValues
 
 -- Added to the import answer for a name that another language also gives to a
 -- prelude value: the modules that export the name may not hold the function
@@ -2063,7 +2062,7 @@ modulesExportingType : Env -> String -> List String
 modulesExportingType env n =
   filter
     (mid => match env.exportsOf mid
-      Some exp => omHasKey n exp.typeSet
+      Some exp => nsHas n exp.typeSet
       None => False)
     (map fst env.importedModuleValues)
 
@@ -2093,8 +2092,8 @@ suggestCtorFuzzy env n
   | otherwise = bestOfPool (sugQueryOf n) (sugCtorPool env)
 
 -- ── the did-you-mean candidate pool (#1016) ───────────────────────────────
--- Rebuilding `omKeys env.values ++ omKeys env.ctors ++
--- omKeys env.imported` and running the O(len²) allocating Levenshtein DP against
+-- Rebuilding `nsNames env.values ++ nsNames env.ctors ++
+-- nsNames env.imported` and running the O(len²) allocating Levenshtein DP against
 -- EVERY key of it, once per unbound name, is O(unbound × in-scope) on the
 -- diagnostics path the LSP recomputes on every keystroke (#1016: 19.3 s to
 -- check a file with 1000 typos that takes 0.81 s once they are defined).
@@ -2168,7 +2167,7 @@ data SugCand = SugCand String Int Int Int Int Bool
 sugPoolOf : List String -> List SugCand
 sugPoolOf ns = map sugCandOf ns
 
--- The two pools, ON DEMAND.  Both are a pure function of membership maps the
+-- The two pools, ON DEMAND.  Both are a pure function of membership sets the
 -- `Env` already carries, so the memo cell stores no inputs: a miss derives the
 -- names and stores the pool, a hit returns it, and the derivation is reached
 -- only from the unbound-name / unknown-type error paths.  A module that
@@ -2178,7 +2177,7 @@ sugPoolOf ns = map sugCandOf ns
 --
 -- The cell is a field rather than a process-global `Ref` like
 -- `preludeScopeMemoRef` because the multi-module path holds one `Env` per
--- module live at once, each with its own merged maps.  Nothing updates an
+-- module live at once, each with its own merged sets.  Nothing updates an
 -- `Env` after construction — `Env {` appears at exactly the two builders and
 -- there is no `Env { env | … }` anywhere — so a stored pool cannot go stale.
 sugValuePool : Env -> List SugCand
@@ -2190,7 +2189,7 @@ sugValuePool env = match !env.sugValuesMemo
       (sugPoolOf
         (layerKeys env.values env.preludeValues
           ++ layerKeys env.ctors env.preludeCtors
-          ++ omKeys env.imported))
+          ++ nsNames env.imported))
 
 sugTypePool : Env -> List SugCand
 sugTypePool env = match !env.sugTypesMemo
@@ -2700,12 +2699,11 @@ checkVariantUpdate cur env scope name fs = match recCreateHead cur env name fs
     head ++ flatMap (checkFieldAssign cur env scope) fs
 
 -- Whether any field is registered to [owner]. Read on the error path only:
--- it visits every field name.
-ownsAField : (String, String) -> OrdMap (List (String, String)) -> Bool
-ownsAField owner idx =
-  anyList
-    (field => anyList (== owner) (optionOr [] (omLookup field idx)))
-    (omKeys idx)
+-- it visits every bucket, and the answer does not depend on their order.
+ownsAField : (String, String) ->
+  HM.HashMap String (List (String, String)) ->
+  Bool
+ownsAField owner idx = anyList (anyList (== owner)) (HM.values idx)
 
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
@@ -3198,24 +3196,19 @@ buildEnv modId scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) 
   let imported =
     importedNames prog ++ whenL seed (coreAliasImports coreExp prog)
   let valuesM =
-    omFromNames
-      (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
-      omEmpty
+    nsFromNames (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
   let typesM =
-    omFromNames
-      (primitiveTypes ++ pTypes ++ dataRecordNames prog ++ imported)
-      omEmpty
-  let ctorsM =
-    omFromNames (primitiveConstructors ++ pCtors ++ ctorNames prog) omEmpty
-  let importedM = omFromNames imported omEmpty
-  let ownM = omFromNames ownValues omEmpty
+    nsFromNames (primitiveTypes ++ pTypes ++ dataRecordNames prog ++ imported)
+  let ctorsM = nsFromNames (primitiveConstructors ++ pCtors ++ ctorNames prog)
+  let importedM = nsFromNames imported
+  let ownM = nsFromNames ownValues
   Env {
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    preludeValues = omEmpty,
-    preludeTypes = omEmpty,
-    preludeCtors = omEmpty,
+    preludeValues = nsEmpty,
+    preludeTypes = nsEmpty,
+    preludeCtors = nsEmpty,
     fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = map fst pIfaces ++ map fst uIfaces,
     ifaceMethods = pIfaces ++ unionSameName uIfaces,
@@ -3227,8 +3220,8 @@ buildEnv modId scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) 
     exportsOf = mid => if mid == "core" then Some coreExp else None,
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
-    refusedCtors = omEmpty,
-    internalGuard = omFromNames guardedNames omEmpty,
+    refusedCtors = nsEmpty,
+    internalGuard = nsFromNames guardedNames,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
@@ -4499,7 +4492,7 @@ expandMemberErrs : (String -> Option ModuleExports) ->
 expandMemberErrs declarer exp (UseMember name False loc _)
   -- a type / interface / effect-label import; see expandMemberNames
   | bindsNonCtorExport exp name = []
-  | omHasKey name exp.ctorSet = [bareCtorImport declarer exp name (Some loc)]
+  | nsHas name exp.ctorSet = [bareCtorImport declarer exp name (Some loc)]
   | otherwise = match newtypeTypeOfCtor name exp
     Some tyName => [NewtypeCtorNotExported tyName exp.modId (Some loc)]
     None => match lookupAssoc name exp.expAbstractCtors
@@ -4862,7 +4855,7 @@ withResErrorLoc _ e = e
 -- binds it by.
 ownedFieldOwners : ModuleExports -> List (String, (String, String))
 ownedFieldOwners exp =
-  filterList ((_, (owner, _)) => omHasKey owner exp.ownerSet) exp.expFieldOwners
+  filterList ((_, (owner, _)) => nsHas owner exp.ownerSet) exp.expFieldOwners
 
 -- iface-method memberships for imported interfaces (so an `impl` of an imported
 -- interface validates against its real method set — Phase 130).
@@ -4953,8 +4946,8 @@ oneImportEffects known path =
 -- a hit pins that reading for the process lifetime.  (The stronger of the two
 -- readings: "holds no `Ref`" alone is not enough.)
 --
--- The three maps are `OrdMap Unit` MEMBERSHIP sets, so testing two layers in turn
--- answers what one merged map would: a name is in the union exactly when it is
+-- The three are `NameSet` MEMBERSHIP sets, so testing two layers in turn
+-- answers what one merged set would: a name is in the union exactly when it is
 -- in either layer, and a duplicate key is unobservable when every value is `()`.
 -- That argument covers membership sets ONLY and does not extend to a
 -- value-carrying map.
@@ -4962,12 +4955,12 @@ oneImportEffects known path =
 -- `sugValuePool`/`sugTypePool` are NOT here: they derive from the MERGED map (the
 -- prelude's names plus the module's plus its imports'), not from the prelude's.
 data PreludeScope = PreludeScope {
-  psValuesM : OrdMap Unit,
-  psTypesM : OrdMap Unit,
-  psCtorsM : OrdMap Unit,
-  psExternsM : OrdMap Unit,
-  -- `indexOwners` of core's field owners: every module's index starts from it.
-  psFieldOwners : OrdMap (List (String, String)),
+  psValuesM : NameSet,
+  psTypesM : NameSet,
+  psCtorsM : NameSet,
+  psExternsM : NameSet,
+  -- core's field owner rows, which every module's index starts with.
+  psFieldOwners : List (String, (String, String)),
   psCoreExports : ModuleExports,
   psNames : PreludeNames,
 }
@@ -4980,12 +4973,11 @@ preludeScopeOf runtimeDecls preludeDecls =
   let coreExp = coreExports preludeDecls
   let externsM = omFromNames (externNames runtimeDecls) omEmpty
   PreludeScope {
-    psValuesM = omFromNames coreExp.expValues externsM,
-    psTypesM = omFromNames (primitiveTypes ++ coreExp.expTypes) omEmpty,
-    psCtorsM = omFromNames (primitiveConstructors ++ coreExp.expCtors) omEmpty,
-    psExternsM = externsM,
-    psFieldOwners =
-      indexOwners (ownedBy "core" (exportsIn nsFieldOwners coreExp)) omEmpty,
+    psValuesM = nsFromNames (externNames runtimeDecls ++ coreExp.expValues),
+    psTypesM = nsFromNames (primitiveTypes ++ coreExp.expTypes),
+    psCtorsM = nsFromNames (primitiveConstructors ++ coreExp.expCtors),
+    psExternsM = nsFromNames (externNames runtimeDecls),
+    psFieldOwners = ownedBy "core" (exportsIn nsFieldOwners coreExp),
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM builtinNames coreExp,
   }
@@ -5037,26 +5029,24 @@ buildEnvMM modId scope ps known prog adds (InternalGuard cls guardedNames) =
   let impIfaceMethods = importedIfaceMethods known prog
   let impEffects = importedEffects known prog
   let impModValues = importedModuleValueSets known prog
-  let valuesM = omFromNames (ownValues ++ adds.iaValues) omEmpty
-  let ctorsM = omFromNames (ctorNames prog ++ adds.iaCtors) omEmpty
+  let valuesM = nsFromNames (ownValues ++ adds.iaValues)
+  let ctorsM = nsFromNames (ctorNames prog ++ adds.iaCtors)
   -- `oneImport` gives `core` no adds at all; its alias/rename bindings come from the
   -- prelude scope instead, which is the only place this path holds core's surface.
   let coreAliased = whenL seed (coreAliasImports ps.psCoreExports prog)
-  let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
-  let typesM =
-    omFromNames (dataRecordNames prog ++ adds.iaTypes ++ coreAliased) omEmpty
-  let ownM = omFromNames ownValues omEmpty
+  let importedM = nsFromNames (adds.iaImported ++ coreAliased)
+  let typesM = nsFromNames (dataRecordNames prog ++ adds.iaTypes ++ coreAliased)
+  let ownM = nsFromNames ownValues
   Env {
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
     preludeValues = if seed then ps.psValuesM else ps.psExternsM,
-    preludeTypes =
-      if seed then ps.psTypesM else omFromNames primitiveTypes omEmpty,
+    preludeTypes = if seed then ps.psTypesM else nsFromNames primitiveTypes,
     preludeCtors =
-      if seed then ps.psCtorsM else omFromNames primitiveConstructors omEmpty,
+      if seed then ps.psCtorsM else nsFromNames primitiveConstructors,
     fieldOwnersIdx =
-      fieldOwnerIndexOver (if seed then ps.psFieldOwners else omEmpty) owners,
+      buildFieldOwnerIndex ((if seed then ps.psFieldOwners else []) ++ owners),
     interfaces = baseIfaces,
     ifaceMethods = pIfaces ++ unionSameName uIfaces ++ impIfaceMethods,
     effects = effectNames prog ++ impEffects,
@@ -5067,8 +5057,8 @@ buildEnvMM modId scope ps known prog adds (InternalGuard cls guardedNames) =
     exportsOf = surfaceOfModule ps known,
     aliasAbstractCtor = aliasAbstractCtors known prog,
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
-    refusedCtors = omFromNames (refusedAbstractCtors known prog) omEmpty,
-    internalGuard = omFromNames guardedNames omEmpty,
+    refusedCtors = nsFromNames (refusedAbstractCtors known prog),
+    internalGuard = nsFromNames guardedNames,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
