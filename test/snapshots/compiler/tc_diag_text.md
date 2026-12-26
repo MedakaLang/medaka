@@ -1,5 +1,5 @@
 # META
-source_lines=2197
+source_lines=2199
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -833,6 +833,8 @@ pathRefusalText ClimbsOut =
   "a `..` after a named directory is not resolved, because the directory can be a symlink"
 pathRefusalText (FinalDots dots) =
   "the path's last component `\{dots}` names a directory, not a file whose name begins with `\{dots}`"
+pathRefusalText NoSeparator =
+  "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it"
 
 sharesLabelSpelling : Atom -> Atom -> Bool
 sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
@@ -2415,6 +2417,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "pathRefusalText" ((PCon "ClimbsOut")) (ELit (LString "a `..` after a named directory is not resolved, because the directory can be a symlink")))
 (DFunDef false "pathRefusalText" ((PCon "FinalDots" (PVar "dots"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the path's last component `")) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "` names a directory, not a file whose name begins with `"))) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "`"))))
+(DFunDef false "pathRefusalText" ((PCon "NoSeparator")) (ELit (LString "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it")))
 (DTypeSig false "sharesLabelSpelling" (TyFun (TyCon "Atom") (TyFun (TyCon "Atom") (TyCon "Bool"))))
 (DFunDef false "sharesLabelSpelling" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EVar "atomLabel") (EVar "b"))) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "a")) (EApp (EVar "atomKey") (EVar "b")))))
 (DTypeSig false "labelOriginPhrase" (TyFun (TyCon "Atom") (TyCon "String")))
@@ -3072,6 +3075,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "pathRefusalText" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "pathRefusalText" ((PCon "ClimbsOut")) (ELit (LString "a `..` after a named directory is not resolved, because the directory can be a symlink")))
 (DFunDef false "pathRefusalText" ((PCon "FinalDots" (PVar "dots"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the path's last component `")) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "` names a directory, not a file whose name begins with `"))) (EApp (EVar "$core.display") (EVar "dots"))) (ELit (LString "`"))))
+(DFunDef false "pathRefusalText" ((PCon "NoSeparator")) (ELit (LString "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it")))
 (DTypeSig false "sharesLabelSpelling" (TyFun (TyCon "Atom") (TyFun (TyCon "Atom") (TyCon "Bool"))))
 (DFunDef false "sharesLabelSpelling" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EVar "atomLabel") (EVar "b"))) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "a")) (EApp (EVar "atomKey") (EVar "b")))))
 (DTypeSig false "labelOriginPhrase" (TyFun (TyCon "Atom") (TyCon "String")))
