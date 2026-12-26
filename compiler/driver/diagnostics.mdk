@@ -3699,6 +3699,14 @@ export
 emitDiagExitCode : Int
 emitDiagExitCode = 3
 
+-- `MEDAKA_EMIT_WARNED=1` tells an emitter that the process that started it has
+-- written the warnings of this program's front end: an emission that is run
+-- again with every body (`tools.emit_units.againWithBodies`) says them once.
+-- Errors are written all the same.
+export
+emitWarnedEnv : String
+emitWarnedEnv = "MEDAKA_EMIT_WARNED"
+
 -- The Wasm emitter's physical-symbol defects (backend/wasm_symbols.mdk) as
 -- diagnostics, each at the binding whose emission found it.  The code leads the
 -- message because the text renderers print none.  [file] names the program for

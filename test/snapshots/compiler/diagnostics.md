@@ -1,5 +1,5 @@
 # META
-source_lines=4338
+source_lines=4346
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -3703,6 +3703,14 @@ export
 emitDiagExitCode : Int
 emitDiagExitCode = 3
 
+-- `MEDAKA_EMIT_WARNED=1` tells an emitter that the process that started it has
+-- written the warnings of this program's front end: an emission that is run
+-- again with every body (`tools.emit_units.againWithBodies`) says them once.
+-- Errors are written all the same.
+export
+emitWarnedEnv : String
+emitWarnedEnv = "MEDAKA_EMIT_WARNED"
+
 -- The Wasm emitter's physical-symbol defects (backend/wasm_symbols.mdk) as
 -- diagnostics, each at the binding whose emission found it.  The code leads the
 -- message because the text renderers print none.  [file] names the program for
@@ -4967,6 +4975,8 @@ withModulesHelp _ _ d = d
 (DFunDef false "isCompositionWarn" (PWild) (EVar "False"))
 (DTypeSig true "emitDiagExitCode" (TyCon "Int"))
 (DFunDef false "emitDiagExitCode" () (ELit (LInt 3)))
+(DTypeSig true "emitWarnedEnv" (TyCon "String"))
+(DFunDef false "emitWarnedEnv" () (ELit (LString "MEDAKA_EMIT_WARNED")))
 (DTypeSig true "renderSymbolDefects" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SymbolDefect")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "renderSymbolDefects" ((PVar "file") (PVar "ds")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBlock (DoLet false false (PTuple (PVar "at") (PVar "diag")) (EApp (EApp (EVar "symbolDefectDiag") (EVar "file")) (EVar "d"))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagCliLines") (EVar "noSrcLines")) (EVar "at")) (EVar "diag")))))) (EVar "ds")))
 (DTypeSig false "symbolDefectDiag" (TyFun (TyCon "String") (TyFun (TyCon "SymbolDefect") (TyTuple (TyCon "String") (TyCon "Diag")))))
@@ -5722,6 +5732,8 @@ withModulesHelp _ _ d = d
 (DFunDef false "isCompositionWarn" (PWild) (EVar "False"))
 (DTypeSig true "emitDiagExitCode" (TyCon "Int"))
 (DFunDef false "emitDiagExitCode" () (ELit (LInt 3)))
+(DTypeSig true "emitWarnedEnv" (TyCon "String"))
+(DFunDef false "emitWarnedEnv" () (ELit (LString "MEDAKA_EMIT_WARNED")))
 (DTypeSig true "renderSymbolDefects" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SymbolDefect")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "renderSymbolDefects" ((PVar "file") (PVar "ds")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBlock (DoLet false false (PTuple (PVar "at") (PVar "diag")) (EApp (EApp (EVar "symbolDefectDiag") (EVar "file")) (EVar "d"))) (DoExpr (EApp (EApp (EApp (EVar "ppDiagCliLines") (EVar "noSrcLines")) (EVar "at")) (EVar "diag")))))) (EVar "ds")))
 (DTypeSig false "symbolDefectDiag" (TyFun (TyCon "String") (TyFun (TyCon "SymbolDefect") (TyTuple (TyCon "String") (TyCon "Diag")))))

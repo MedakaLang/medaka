@@ -1,6 +1,6 @@
 # An import costs what the importer uses
 
-**Status:** proposed 2026-12-25, in answer to Val's question whether an import still brings
+**Status:** proposed 2026-12-25 (§10, the emitter, added 2026-12-26), in answer to Val's question whether an import still brings
 in the whole module. It does, in three places. Of §7, the first half of step 1 is done. Measurements
 and the generator behind them are in
 [`archive/perf/2026-12-25-import-cost.iEF6Dd`](../../archive/perf/2026-12-25-import-cost.iEF6Dd/REPORT.md).
@@ -319,6 +319,8 @@ Adopted under decision-triage (any of them is Val's to overturn):
 | Interfaces are read by declaration; bodies on demand | Q2: GHC and rustc both do it and both regard it as right |
 | The saved form stays text, with offsets | reversible and internal; a measurement decides later |
 | Order: loader, then typechecker, then resolve | the measured shares of §1 |
+| The emitter is told which modules keep their bodies by a forecast, and runs again when it is wrong (§10) | Q1: what is emitted is decided by unit keys as before, so only time depends on the forecast; exact knowledge needs the front end to have run |
+| A module that declares an interface keeps its bodies (§10) | Q3: one rule for what the dictionary pass skips, in place of a pass over interface defaults alone |
 
 Open, and Val's: layer 3 is in `compiler/types/`, where another agent is working on
 typechecker speed. Who takes steps 5 and 7 is a coordination call, not a design one.
@@ -333,3 +335,68 @@ typechecker speed. Who takes steps 5 and 7 is a coordination call, not a design 
   S-expression. The same rule applies to each and each is its own piece of work.
 - The on-disk package format of `docs/design/PACKAGES-DESIGN.md`; the four parts of §3
   are what it would carry for each module.
+
+## 10. The emitter: bodies only where a unit is lowered
+
+A build outside CI links `./medaka` from units, one a module
+(`docs/design/SEPARATE-COMPILATION-DESIGN.md`). When the emitter cannot emit a part of
+the program from its record (a module was added or removed, the entry changed, more
+than six modules changed, or the tree has no record yet) it emits the whole program.
+On this box (`scripts/build_census.py`, the day to 2026-12-26) that is about 280
+emissions a day at a median near 30 s, two thirds of the time all emissions take. Such
+an emission lowers few units: with one module added under `tools/fmt`, ten of 491. Of
+the other 481 it read every module whole all the same:
+it parsed, desugared and resolved their bodies, decoded their checked trees, and gave
+them the dictionary pass. A lowering unit reads none of that. It reads the types, the
+interfaces and the names of the modules it sees, and of their functions what the stored
+unit hands on.
+
+**The rule.** The emitter holds the bodies of the modules it lowers, of the modules
+that see one of those, and of no other.
+
+**Which modules those are** is known only when each unit's key has been compared with
+the store, which is after the front end ran. So the front end is given a forecast
+(`tools.emit_units.bodiesWanted`), read from the record of the last emission of the same
+entry: a module keeps its bodies unless its source is the recorded one, its trap sites
+name the file the record names, its recorded unit is in the store, and it sees no module
+of which one of those is false. The record is this tree's last, or else the last any
+tree left for a program of the same entry module, so the first build of a new worktree
+has one. A module that declares an interface always keeps its bodies: the dictionary
+pass gives a default with constraints of its own its dictionary parameters, and the
+unit of an impl that omits the method lowers that default.
+
+**A module without bodies** is seeded from its stored checked tree with each function's
+body replaced (`interface_files.withoutBodies`, by `frontend.decl_heads.declHeads`), and
+takes no dictionary pass. The parsed heads cannot stand in for it: the checked tree's
+types carry their origins and its constructors their mangled names.
+
+**A forecast can be wrong**, and nothing but time depends on it. A unit that was handed
+on without its bodies and is not in the store ends the emission before anything is on
+standard output, and the emission runs again in a process that holds every body
+(`againWithBodies`). Units stored before that are units of modules that held their
+bodies. `MEDAKA_UNIT_HEADS=0` hands every module on whole.
+
+**What must hold** is that an emission leaves the same bytes either way: the entry's IR,
+the manifest and every file of the unit store. `test/build_cmd_test.mdk` holds a small
+program to it, with the forecast right, with it wrong under one process and under
+three, and across two trees. On the compiler's own source the two emissions were
+compared file by file for the case above.
+
+One thing in the checked tree did depend on what else the process had checked: the
+names `tc_elab.grantPass` gives the arguments it binds were numbered across the whole
+drive. They are numbered within a module now.
+
+**Measured**: the case above, one lowering process, 58.8 G instructions to 47.0 G, the same
+bytes left
+(`archive/perf/2026-12-26-emit-bodies-forecast.z8gq8w/REPORT.md`). Of the 11.8 G, 7.1 G is a
+module's surface digest read from the last record where it was computed from the parsed
+bodies, which no forecast is needed for.
+
+**Not done yet, in order of size.** The bodies of a module the emitter will not hold are
+still parsed, desugared and resolved (about a fifth of what is left), and its checked
+tree is still decoded whole (about an eighth). The first needs the module seeded before
+it is desugared: the digest of what its importers read kept beside its text
+(`module_store.savedObserved` does this for `check`), binder ordinals reserved for the
+stored tree in place of the desugared tree's own (`reserveBinderOrdinals`), and a module
+that is then not served sending the emission round again where `refuseHeads` panics
+today. The second needs the tree's heads stored beside the tree.
