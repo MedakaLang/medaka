@@ -2,7 +2,7 @@ import async.{run, spawn, sleep, liftIO}
 import async.cancel_token
 import async.deadline
 import process.{
-  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..),
+  rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..),
   OutputStream(..), pollExit, dispose
 }
 import process_async.{startUntil, readUntil, StartResult(..)}
@@ -11,7 +11,7 @@ import time.duration.{millis}
 options : SpawnOptions
 options = SpawnOptions {
   arguments = ["-c", "sleep 0.05"],
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Piped,

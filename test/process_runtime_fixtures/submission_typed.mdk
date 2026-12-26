@@ -1,6 +1,8 @@
 import process.{
+  rootDir,
   SpawnOptions(..),
-  PipeChoice(..), GroupChoice(..),
+  PipeChoice(..),
+  GroupChoice(..),
   ProcessError,
   ExitStatus(..),
   submit,
@@ -12,7 +14,7 @@ import process.{
 options : SpawnOptions
 options = SpawnOptions {
   arguments = [],
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,

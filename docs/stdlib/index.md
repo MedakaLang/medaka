@@ -1501,6 +1501,11 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`PipeChoice`](process.md#pipechoice): `data PipeChoice`
 - [`GroupChoice`](process.md#groupchoice): `data GroupChoice`
 - [`ProcessSignal`](process.md#processsignal): `data ProcessSignal`
+- [`WorkDir`](process.md#workdir): `data WorkDir  -- abstract: the constructors are not exported`
+- [`rootDir`](process.md#rootdir): `WorkDir`
+- [`ownDir`](process.md#owndir): `Unit -> <Env> WorkDir`
+- [`workDirAt`](process.md#workdirat): `(dir : String) -> <FileRead dir> Result IoError WorkDir`
+- [`workDirPath`](process.md#workdirpath): `WorkDir -> String`
 - [`SpawnOptions`](process.md#spawnoptions): `data SpawnOptions`
 - [`spawnOptions`](process.md#spawnoptions-1): `SpawnOptions`
 - [`ProcessOperation`](process.md#processoperation): `data ProcessOperation`
@@ -1792,8 +1797,6 @@ The host primitives.
 - [`charToLower`](runtime.md#chartolower): `Char -> Char`
 - [`stringToUpper`](runtime.md#stringtoupper): `String -> String`
 - [`stringToLower`](runtime.md#stringtolower): `String -> String`
-- [`processSubmitRaw`](runtime.md#processsubmitraw): `(program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String) (LaunchTicket program)`
-- [`processStartRaw`](runtime.md#processstartraw): `(program : String) -> List String -> String -> List (String, String) -> Int -> Int -> Int -> Int -> <Exec program> Result (Int, Int, String, Option (LaunchTicket program)) (Process program)`
 - [`processRetryStartRaw`](runtime.md#processretrystartraw): `LaunchTicket p -> <Exec p> Result (Int, Int, String, Option (LaunchTicket p)) (Process p)`
 - [`processCheckStartRaw`](runtime.md#processcheckstartraw): `LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))`
 - [`processAbortStartRaw`](runtime.md#processabortstartraw): `LaunchTicket p -> <Exec p> Result (Int, Int, String) (Int, Option (Process p), Option (Int, Int, String))`

@@ -1,11 +1,14 @@
-import process.{start, SpawnOptions(..), PipeChoice(..), GroupChoice(..)}
+import process.{
+  start, rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..)
+}
 options = SpawnOptions {
   arguments = [],
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,
-  stderr = Null, group = SameGroup,
+  stderr = Null,
+  group = SameGroup,
 }
 wrong : Unit -> <Exec "/bin/false"> Unit
 wrong _ = let _ = start "/bin/sh" options in ()

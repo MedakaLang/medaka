@@ -423,8 +423,10 @@ The program is an absolute path, or a name such as `sh`, which `run` looks up in
 script's own `PATH` as a shell does. No shell is involved either way, and a path that
 is not absolute, such as `./tool.sh`, is refused: `fs.findProgram "./tool.sh"` answers
 its absolute path. The child
-gets exactly the working directory (`/` unless `workDir` says otherwise) and the
-environment (empty unless `environment` says otherwise) its options name. The
+gets exactly the directory and the environment (empty unless `environment` says
+otherwise) its options name. The directory is `process.rootDir`, which is `/`, unless
+`workDir` says otherwise: `process.ownDir ()` is the script's current directory, and
+`process.workDirAt dir` names another one, carrying `FileRead dir` in its row. The
 output is text: bytes that are not UTF-8 arrive as U+FFFD, and `process.runBytes`
 answers the bytes instead. A program that does not exist is an `Err`.
 
@@ -523,7 +525,7 @@ same directory: True
 ```
 
 `currentDir ()` is an `Err` when the directory has been removed, and then
-`inheritOptions ()` leaves `workDir` at `/`. `environment ()` lists the variables in the
+`inheritOptions ()` leaves `workDir` at `rootDir`. `environment ()` lists the variables in the
 order the system gives them.
 
 `run` answers with the output when the child has ended. A script that wraps a long

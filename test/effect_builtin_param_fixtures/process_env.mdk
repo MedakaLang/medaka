@@ -1,14 +1,17 @@
-import process.{start, SpawnOptions(..), PipeChoice(..), GroupChoice(..)}
+import process.{
+  start, rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..)
+}
 launch : Unit -> <Exec "/bin/sh"> Unit
 launch _ =
   let path = getEnv "PATH"
   let _ = start "/bin/sh" SpawnOptions {
     arguments = [],
-    workDir = "/tmp",
+    workDir = rootDir,
     environment = [("PATH", optionOr "" path)],
     stdin = Null,
     stdout = Null,
-    stderr = Null, group = SameGroup,
+    stderr = Null,
+    group = SameGroup,
   }
   ()
 main = ()

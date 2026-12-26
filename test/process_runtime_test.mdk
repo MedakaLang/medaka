@@ -282,8 +282,8 @@ test "typed pipe operations link and report invalid or closed streams" = withScr
     let program =
       """
 import bytes.{encodeUtf8}
-import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError(..), StartError(..), start, tryRead, tryWrite, streamFd, closeStdin}
-main = match start "/bin/true" (SpawnOptions { arguments = [], workDir = "/tmp", environment = [], stdin = Piped, stdout = Piped, stderr = Piped, group = SameGroup })
+import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError(..), StartError(..), start, tryRead, tryWrite, streamFd, closeStdin, rootDir}
+main = match start "/bin/true" (SpawnOptions { arguments = [], workDir = rootDir, environment = [], stdin = Piped, stdout = Piped, stderr = Piped, group = SameGroup })
   Err _ => println "start failed"
   Ok p =>
     let invalidRead = tryRead p ChildStdout 0

@@ -89,21 +89,86 @@ and `Kill` ends it without asking.
 
 Instances: `Eq`, `Debug`
 
+### `WorkDir`
+
+```
+data WorkDir  -- abstract: the constructors are not exported
+```
+
+The directory a child starts in.
+
+There are three, and no other way to make one: the root (`rootDir`), this
+program's own current directory (`ownDir`), and a directory named under
+`FileRead` (`workDirAt`). A launch is told whether its directory could be
+entered, so a path given to it freely would say, under `Exec` alone,
+whether that path exists and is a directory.
+
+Instances: `Eq`, `Debug`
+
+### `rootDir`
+
+```
+rootDir : WorkDir
+```
+
+The root directory, which every child can start in.
+
+```medaka
+> workDirPath rootDir
+"/"
+```
+
+### `ownDir`
+
+```
+ownDir : Unit -> <Env> WorkDir
+```
+
+This program's own current directory, or the root when it cannot be
+read, for instance because it has been removed.
+
+### `workDirAt`
+
+```
+workDirAt : (dir : String) -> <FileRead dir> Result IoError WorkDir
+workDirAt dir
+```
+
+The directory at `dir`, an absolute path, for a child to start in.
+
+`Err` when `dir` is not an absolute path, does not exist or is not a
+directory. The row names `dir`, so a policy bounds the directories a
+program may start children in as it bounds the files it reads.
+
+### `workDirPath`
+
+```
+workDirPath : WorkDir -> String
+```
+
+The path of a `WorkDir`.
+
+```medaka
+> workDirPath spawnOptions.workDir
+"/"
+```
+
 ### `SpawnOptions`
 
 ```
 data SpawnOptions
-  = SpawnOptions { arguments : List String, workDir : String, environment : List (String, String), stdin : PipeChoice, stdout : PipeChoice, stderr : PipeChoice, group : GroupChoice }
+  = SpawnOptions { arguments : List String, workDir : WorkDir, environment : List (String, String), stdin : PipeChoice, stdout : PipeChoice, stderr : PipeChoice, group : GroupChoice }
 ```
 
 How to start a child.
 
 `arguments` holds the arguments after the program name. `workDir` is the
-child's working directory, an absolute path. `environment` is its whole
+directory the child starts in: `rootDir`, `ownDir ()` or the answer of
+`workDirAt`. `environment` is its whole
 environment, so an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
 choose each stream's connection, and `group` its process group.
 
-The options are refused with `InvalidSpawn` when the program or `workDir` is
+The options are refused with `InvalidSpawn` when the program is
 not an absolute path, when any string holds a NUL character, or when the
 strings together pass the system's limit on a program's arguments and
 environment (`ARG_MAX`, commonly 2 MiB).
@@ -130,8 +195,8 @@ Update the fields a launch needs:
 `{ spawnOptions | arguments = ["-l"], stdout = Piped }`.
 
 ```medaka
-> spawnOptions.workDir
-"/"
+> spawnOptions.workDir == rootDir
+True
 > spawnOptions.arguments
 []
 ```
@@ -288,8 +353,8 @@ the caller's authority does not admit it. Any other error is answered as it is.
 came from `checkStart`, which does not hold the options.
 
 ```medaka
-> display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir (IoError.new IoError.NotFound "no such file or directory")))
-"could not start the program: entering its working directory failed: /no/such: no such file or directory"
+> display (launchPaths "/bin/true" spawnOptions (SpawnFailed Chdir (IoError.new IoError.NotFound "no such file or directory")))
+"could not start the program: entering its working directory failed: /: no such file or directory"
 ```
 
 ## Starting a process
@@ -500,15 +565,15 @@ because the number may by then name another process.
 
 ```
 data RunOptions
-  = RunOptions { arguments : List String, workDir : String, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int, mergeStderr : Bool }
+  = RunOptions { arguments : List String, workDir : WorkDir, environment : List (String, String), input : Option Bytes, timeoutMs : Option Int, outputLimit : Option Int, mergeStderr : Bool }
 ```
 
 What `run` is asked to do, read from `runOptions` and changed field by
 field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
 
 `arguments`, `workDir` and `environment` are the fields of the same names
-in `SpawnOptions`: the arguments after the program name, the child's
-working directory as an absolute path, and its whole environment, so an
+in `SpawnOptions`: the arguments after the program name, the directory
+the child starts in, and its whole environment, so an
 empty list starts it with no variables. `input` is the bytes written to
 the child's standard input, after which the input is closed, so text is
 given as `Some (encodeUtf8 text)`; `None` connects standard input to the
@@ -563,7 +628,7 @@ directory and the environment set to this program's environment, which
 is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
 
 When the current directory cannot be read, for instance because it has
-been removed, `workDir` stays `/`.
+been removed, `workDir` stays the root.
 
 ### `RunEnd`
 

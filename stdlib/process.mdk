@@ -68,14 +68,67 @@ public export data GroupChoice = SameGroup | OwnGroup deriving (Eq, Debug)
    and `Kill` ends it without asking. -}
 public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
 
+{- | The directory a child starts in.
+
+   There are three, and no other way to make one: the root (`rootDir`), this
+   program's own current directory (`ownDir`), and a directory named under
+   `FileRead` (`workDirAt`). A launch is told whether its directory could be
+   entered, so a path given to it freely would say, under `Exec` alone,
+   whether that path exists and is a directory. -}
+export data WorkDir = WorkDir String deriving (Eq, Debug)
+
+{- | The root directory, which every child can start in.
+
+   > workDirPath rootDir
+   "/" -}
+export
+rootDir : WorkDir
+rootDir = WorkDir "/"
+
+{- | This program's own current directory, or the root when it cannot be
+   read, for instance because it has been removed. -}
+export
+ownDir : Unit -> <Env> WorkDir
+ownDir _ = match currentDir ()
+  Ok dir => WorkDir dir
+  Err _ => rootDir
+
+{- | The directory at `dir`, an absolute path, for a child to start in.
+
+   `Err` when `dir` is not an absolute path, does not exist or is not a
+   directory. The row names `dir`, so a policy bounds the directories a
+   program may start children in as it bounds the files it reads. -}
+export
+workDirAt : (dir : String) -> <FileRead dir> Result IoError WorkDir
+workDirAt dir =
+  if not (stringStartsWith "/" dir) then
+    Err
+      (IoError.newAt
+        dir
+        IoError.InvalidInput
+        "a working directory is an absolute path")
+  else match statFile dir
+    Ok (_, True, _, _) => Ok (WorkDir dir)
+    Ok _ => Err (IoError.newAt dir IoError.NotADirectory "not a directory")
+    Err host => Err (IoError.fromHostTextAt dir host)
+
+{- | The path of a `WorkDir`.
+
+   > workDirPath spawnOptions.workDir
+   "/" -}
+export
+workDirPath : WorkDir -> String
+workDirPath (WorkDir dir) = dir
+
 {- | How to start a child.
 
    `arguments` holds the arguments after the program name. `workDir` is the
-   child's working directory, an absolute path. `environment` is its whole
+   directory the child starts in: `rootDir`, `ownDir ()` or the answer of
+   `workDirAt`. `environment` is its whole
    environment, so an empty list starts it with no variables. `stdin`, `stdout` and `stderr`
    choose each stream's connection, and `group` its process group.
 
-   The options are refused with `InvalidSpawn` when the program or `workDir` is
+   The options are refused with `InvalidSpawn` when the program is
    not an absolute path, when any string holds a NUL character, or when the
    strings together pass the system's limit on a program's arguments and
    environment (`ARG_MAX`, commonly 2 MiB).
@@ -87,7 +140,7 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    starting a child applies the same rules. -}
 public export data SpawnOptions = SpawnOptions {
   arguments : List String,
-  workDir : String,
+  workDir : WorkDir,
   environment : List (String, String),
   stdin : PipeChoice,
   stdout : PipeChoice,
@@ -102,15 +155,15 @@ public export data SpawnOptions = SpawnOptions {
    Update the fields a launch needs:
    `{ spawnOptions | arguments = ["-l"], stdout = Piped }`.
 
-   > spawnOptions.workDir
-   "/"
+   > spawnOptions.workDir == rootDir
+   True
    > spawnOptions.arguments
    [] -}
 export
 spawnOptions : SpawnOptions
 spawnOptions = SpawnOptions {
   arguments = [],
-  workDir = "/",
+  workDir = rootDir,
   environment = [],
   stdin = Inherit,
   stdout = Inherit,
@@ -393,12 +446,12 @@ startResult named (Err (op, err, msg, Some ticket)) =
    `start` and `run` already name them; this is for a launch whose outcome
    came from `checkStart`, which does not hold the options.
 
-   > display (launchPaths "/bin/true" { spawnOptions | workDir = "/no/such" } (SpawnFailed Chdir (IoError.new IoError.NotFound "no such file or directory")))
-   "could not start the program: entering its working directory failed: /no/such: no such file or directory" -}
+   > display (launchPaths "/bin/true" spawnOptions (SpawnFailed Chdir (IoError.new IoError.NotFound "no such file or directory")))
+   "could not start the program: entering its working directory failed: /: no such file or directory" -}
 export
 launchPaths : String -> SpawnOptions -> ProcessError -> ProcessError
 launchPaths _ opts (SpawnFailed Chdir e) =
-  SpawnFailed Chdir ({ e | subject = Some opts.workDir })
+  SpawnFailed Chdir ({ e | subject = Some (workDirPath opts.workDir) })
 launchPaths program _ (SpawnFailed ExecImage e) =
   SpawnFailed ExecImage ({ e | subject = Some program })
 launchPaths program _ (SpawnFailed Validate e) =
@@ -434,7 +487,7 @@ submit program opts =
     (processSubmitRaw
       program
       opts.arguments
-      opts.workDir
+      (workDirPath opts.workDir)
       opts.environment
       (choice opts.stdin)
       (choice opts.stdout)
@@ -473,7 +526,7 @@ launch reading program opts =
     (processStartRaw
       program
       opts.arguments
-      opts.workDir
+      (workDirPath opts.workDir)
       opts.environment
       (choice opts.stdin)
       (choice opts.stdout)
@@ -634,8 +687,8 @@ pid p = mapErr rawError (processPidRaw p)
    field: `{ runOptions | arguments = ["-l"], timeoutMs = Some 5000 }`.
 
    `arguments`, `workDir` and `environment` are the fields of the same names
-   in `SpawnOptions`: the arguments after the program name, the child's
-   working directory as an absolute path, and its whole environment, so an
+   in `SpawnOptions`: the arguments after the program name, the directory
+   the child starts in, and its whole environment, so an
    empty list starts it with no variables. `input` is the bytes written to
    the child's standard input, after which the input is closed, so text is
    given as `Some (encodeUtf8 text)`; `None` connects standard input to the
@@ -656,7 +709,7 @@ pid p = mapErr rawError (processPidRaw p)
    its first byte of output. -}
 public export data RunOptions = RunOptions {
   arguments : List String,
-  workDir : String,
+  workDir : WorkDir,
   environment : List (String, String),
   input : Option Bytes,
   timeoutMs : Option Int,
@@ -681,7 +734,7 @@ export
 runOptions : RunOptions
 runOptions = RunOptions {
   arguments = [],
-  workDir = "/",
+  workDir = rootDir,
   environment = [],
   input = None,
   timeoutMs = None,
@@ -694,14 +747,11 @@ runOptions = RunOptions {
    is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
 
    When the current directory cannot be read, for instance because it has
-   been removed, `workDir` stays `/`. -}
+   been removed, `workDir` stays the root. -}
 export
 inheritOptions : Unit -> <Env> RunOptions
 inheritOptions _ =
-  let here = match currentDir ()
-    Ok dir => dir
-    Err _ => runOptions.workDir
-  { runOptions | workDir = here, environment = environment () }
+  { runOptions | workDir = ownDir (), environment = environment () }
 
 {- | How a run ended, with the status the child ended with: `Ended` for a child
    that finished before the time limit, `TimedOut` for one that was still

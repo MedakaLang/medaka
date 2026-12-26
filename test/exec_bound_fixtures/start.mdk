@@ -1,12 +1,12 @@
 import process.{
   ProcessError(..), StartError(..), dispose, pollExit, start, submit
 }
-import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..)}
+import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..), rootDir}
 
 options : SpawnOptions
 options = SpawnOptions {
   arguments = [],
-  workDir = "/",
+  workDir = rootDir,
   environment = [],
   stdin = Null,
   stdout = Null,

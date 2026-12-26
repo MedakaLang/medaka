@@ -1,5 +1,5 @@
 # META
-source_lines=1504
+source_lines=1507
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -1365,7 +1365,10 @@ extern stringToLower : String -> String
 
 -- # Child processes
 
--- | The primitive behind `process.submit`. The four integers choose what
+-- | The primitive behind `process.submit`, internal to the library: its
+-- third argument is the child's working directory as a path, and the launch
+-- says whether it could be entered, which `process` lets a program learn only
+-- of a directory it holds as a `process.WorkDir`. The four integers choose what
 -- standard input, output and error are connected to, and the process group.
 -- An error is a code for the kind of failure, the host's error number, and
 -- the name of the step that failed, which `process` decodes into a

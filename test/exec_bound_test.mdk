@@ -203,7 +203,7 @@ test "process.run of a name no bound holds starts the file found from this progr
       script dir "late/bin/tool"
       writeFile
         "\{dir}/policy.toml"
-        "[agent.capabilities]\nStdout = true\nClock = true\nExec = true\n"
+        "[agent.capabilities]\nStdout = true\nClock = true\nExec = true\nFileRead = true\n"
       build "unbound_name" "\{dir}/program"
     let asked = ["tool", "\{dir}/late"]
     match ready

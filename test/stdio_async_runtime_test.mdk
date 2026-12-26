@@ -10,7 +10,7 @@ import bytes.{
 import list.{reverse}
 import bytes as B
 import process.{
-  SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
+  rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
   ExitStatus(..), ProcessSignal(..), closeStdin, dispose, pid, signal
 }
 import async.cancel_token.{CancelToken}
@@ -52,7 +52,7 @@ pattern n =
 options : List String -> SpawnOptions
 options argv = SpawnOptions {
   arguments = argv,
-  workDir = "/tmp",
+  workDir = rootDir,
   environment = [],
   stdin = Piped,
   stdout = Piped,
