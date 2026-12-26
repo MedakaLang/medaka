@@ -398,6 +398,7 @@ import backend.wasm_symbols.{
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_text_coverage.{
   CallCoverage, CoveragePolicy(..), emptyCoverage, checkedCall,
+  isCheckedCall,
   finishCheckedText, checkCheckedFragment
 }
 import backend.wasm_preamble.{
@@ -741,6 +742,19 @@ data FnCtx = FnCtx {
   censusBinding : String,
   -- arms whose body an or-pattern candidate shares, by index
   orBlocks : OrdMap OrArm,
+  selfLoop : Option SelfLoopW,
+}
+
+-- The function being emitted, when a call of itself in tail position is a jump to the
+-- start of its body.
+data SelfLoopW = SelfLoopW {
+  symbol : String,
+  -- the locals of its parameters, in order
+  params : List String,
+  -- whether a call supplies the closure under the parameters
+  takesClosure : Bool,
+  -- whether such a call was emitted, so the body needs its loop
+  jumped : Ref Bool,
 }
 
 freshFnCtx : Unit -> FnCtx
@@ -756,6 +770,7 @@ freshFnCtx () = FnCtx {
   w7Used = Ref omEmpty,
   censusBinding = "?",
   orBlocks = omEmpty,
+  selfLoop = None,
 }
 
 progValNames : Prog -> List String
@@ -807,13 +822,36 @@ progWithCensus name prog =
 progBinding : Prog -> String
 progBinding prog = (progFnCtx prog).binding
 
+-- [prog] for the body of the function [symbol], whose parameters are in [params].
+progWithSelfLoop : String -> List WParam -> Bool -> Prog -> Prog
+progWithSelfLoop symbol params takesClosure prog =
+  progWithFnCtx prog { progFnCtx prog |
+    selfLoop = Some SelfLoopW {
+      symbol = symbol,
+      params = map wParamId params,
+      takesClosure = takesClosure,
+      jumped = Ref False,
+    },
+  }
+
+-- the body [lines] of the function [prog] emits, in the loop its self calls jump to
+selfLoopBodyW : Prog -> List String -> List String
+selfLoopBodyW prog lines = match (progFnCtx prog).selfLoop
+  Some loop if !loop.jumped =>
+    ["loop " ++ labelName WN.WTmcLoop 0]
+      ++ indent lines
+      ++ ["end", "unreachable"]
+  _ => lines
+
 -- [prog] with [ctx] as the Stage-1 TMC loop context of the body about to be emitted.
 progWithTrmc : WTrmcCtx -> Prog -> Prog
-progWithTrmc ctx prog = progWithFnCtx prog { progFnCtx prog | trmc = ctx }
+progWithTrmc ctx prog =
+  progWithFnCtx prog { progFnCtx prog | trmc = ctx, selfLoop = None }
 
 -- [prog] with [ctx] as the dispatch-group context of the body about to be emitted.
 progWithDisp : WDispCtx -> Prog -> Prog
-progWithDisp ctx prog = progWithFnCtx prog { progFnCtx prog | disp = ctx }
+progWithDisp ctx prog =
+  progWithFnCtx prog { progFnCtx prog | disp = ctx, selfLoop = None }
 
 progWithFnCtx : Prog -> FnCtx -> Prog
 progWithFnCtx (Prog index types vals uc impls implGroups input emit _) fn =
@@ -1475,6 +1513,21 @@ closNewW prog lamName arity captures = [
   "struct.new $" ++ WD.closTypeName arity,
 ]
 
+-- Applies the closure [x] names, under [n] operands on the stack, to them: a local
+-- function given all its parameters is called itself.
+applyLocalW : Prog -> Env -> String -> CallEndW -> Int -> List String
+applyLocalW prog env x end n = match WD.envLookup x env
+  WD.LocalFunction _ symbol arity if arity == n =>
+    let packed =
+      if WD.isDirectArity n then
+        []
+      else
+        ["array.new_fixed $argarr " ++ intToString n]
+    optionOr
+      (packed ++ [callFnW prog end symbol (codeOperandsW n)])
+      (selfJumpW prog end symbol)
+  _ => applyW prog end n
+
 -- Applies the closure under [n] operands on the stack to them, whatever its arity.
 applyW : Prog -> CallEndW -> Int -> List String
 applyW prog end n =
@@ -1518,6 +1571,24 @@ defineFnW prog name shape =
 callFnW : Prog -> CallEndW -> String -> Int -> String
 callFnW prog end target operands =
   callFnAtW (progEmit prog) (progFnCtx prog).origin end target operands
+
+-- `callFnW` of a function that may be the one [prog] emits
+callOrJumpW : Prog -> CallEndW -> String -> Int -> List String
+callOrJumpW prog end target operands =
+  optionOr [callFnW prog end target operands] (selfJumpW prog end target)
+
+-- The jump a tail call of [target] is when [target] is the function being emitted: its
+-- operands, all evaluated and on the stack, become the parameters.
+selfJumpW : Prog -> CallEndW -> String -> Option (List String)
+selfJumpW _ CallValueW _ = None
+selfJumpW prog CallTailW target = match (progFnCtx prog).selfLoop
+  Some loop if loop.symbol == target =>
+    loop.jumped := True
+    Some
+      (map ("local.set $" ++ _) (reverseL loop.params)
+        ++ (if loop.takesClosure then ["drop"] else [])
+        ++ ["br " ++ labelName WN.WTmcLoop 0])
+  _ => None
 
 -- `callFnW` for code no binding's body owns, its uses attributed to [origin]
 callFnAtW : WasmEmit -> SymbolOrigin -> CallEndW -> String -> Int -> String
@@ -2275,7 +2346,7 @@ emitIntRawW prog env0 d e0 =
         ++ ["end"]
     go env e = unboxedW
       ((box, before) =>
-        if box == boxIntW prog then
+        if isCheckedCall "mdk_box_int" box then
           Some []
         else if box == "ref.i31" && before == "array.len" then
           Some ["i64.extend_i32_u"]
@@ -3092,7 +3163,12 @@ emitOrdinaryFnW : Prog ->
   Int ->
   List CClause ->
   List String
-emitOrdinaryFnW prog name params arity clauses =
+emitOrdinaryFnW outer name params arity clauses =
+  let prog =
+    if rawProgramW outer then
+      outer
+    else
+      progWithSelfLoop (userFnW name) params False outer
   let bodyLines =
     if rawProgramW prog then match clauses
       [CClause pats body] =>
@@ -3112,7 +3188,7 @@ emitOrdinaryFnW prog name params arity clauses =
             ++ name
             ++ "' is multi-clause or pattern-matching (decision-tree match needs ADT mode)")
     else
-      emitClausesRef prog name params arity clauses
+      selfLoopBodyW prog (emitClausesRef prog name params arity clauses)
   let extraLocals =
     if rawProgramW prog then
       []
@@ -3728,8 +3804,8 @@ emitMethodRef prog env d name iface siteArity (route@(RKey _ _tag _ _)) implRout
       emitLateHeadApp prog env d head args end
     else
       head
-        ++ emitArgsArray prog env d args
-        ++ [callFnW prog end "__mdk_apply" 2]
+        ++ flatMap (a => emitRefExpr prog env d a) args
+        ++ applyW prog end (listLen args)
   else
     emitMethodRKeyCallRef
       prog
@@ -3821,13 +3897,11 @@ emitMethodRKeyCallRef prog env d name iface siteArity route implRoutes methRoute
       let keptWords = routeWitnesses prog env kept
       keptWords
         ++ argInstrs
-        ++ [
-          callFnW
-            prog
-            end
-            (implEntrySymW name entry)
-            (listLen kept + listLen args),
-        ]
+        ++ callOrJumpW
+          prog
+          end
+          (implEntrySymW name entry)
+          (listLen kept + listLen args)
     None =>
       missLP
           prog
@@ -4344,7 +4418,7 @@ emitDictRef prog env d name routes args mode end =
       let argInstrs = flatMap (a => emitRefExpr prog env d a) args
       dictWords
         ++ argInstrs
-        ++ [callFnW prog end (userFnW name) (listLen routes + listLen args)]
+        ++ callOrJumpW prog end (userFnW name) (listLen routes + listLen args)
     else if optionOr 0 (definedArityW prog (CDict name routes)) <= 0 then
       emitLateHeadApp
         prog
@@ -4375,7 +4449,7 @@ emitLocalDictRef prog env d name routes args end =
   emitVarRef prog env d name
     ++ dictWords
     ++ argInstrs
-    ++ applyW prog end (listLen routes + listLen args)
+    ++ applyLocalW prog env name end (listLen routes + listLen args)
 
 -- ── EMITTER-GAPS E23 (wasm peer): CMethod / CDict in VALUE position ───────────
 -- A typeclass METHOD (`map negate xs`, `filter isEv xs`) or a `=>`-constrained NAMED
@@ -4583,8 +4657,11 @@ implGroupArity [] = 0
 emitImplGroup : Prog -> ImplG -> List String
 emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
   -- an impl method has no first-clause site of its own
-  let prog = progWithOrigin "impl \{method} for \{key}" (progInFn outer)
   let params = synthWParams arity
+  let prog =
+    progInFn outer
+      |> progWithOrigin "impl \{method} for \{key}"
+      |> progWithSelfLoop fnName params False
   -- Phase 2 B-dispatch (TRMC-DESIGN §"Phase 2"): a DISPATCHED self-recursive cons/ctor-tail
   -- impl (the `List map`: self-call is a `CMethod method (RKey tag)`) is emitted as a
   -- destination-passing loop — the WasmGC peer of llvm_emit's trmcImplTry.  Eligibility +
@@ -4593,7 +4670,8 @@ emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
   match wTrmcImplTry prog method key fnName arity clauses
     Some tmcDef => tmcDef
     None =>
-      let bodyLines = emitClausesImpl prog fnName params arity clauses
+      let bodyLines =
+        selfLoopBodyW prog (emitClausesImpl prog fnName params arity clauses)
       let allLocals = clauseLocals clauses
       let extraLocals =
         filterList (notIn (sourceParams params)) (dedupKeep allLocals)
@@ -5302,7 +5380,9 @@ emitIntBinRef prog env d op l r tag site =
           [])
   -- B5: concrete-Int `/`/`%` get a divisor-zero guard emitting the coded trap line
   -- (peer of the native emitIntDivZeroChecked) before the division.
-  if op == "/" || op == "%" then
+  if (op == "/" || op == "%") && safeDivisorW r then
+    li ++ ri ++ [wasmBinOp64 prog op] ++ fixedWidthWrapW tag op ++ seamOut
+  else if op == "/" || op == "%" then
     li
       ++ ri
       ++ emitDivZeroGuard
@@ -5322,6 +5402,11 @@ emitIntBinRef prog env d op l r tag site =
       ++ [wasmBinOp64 prog op, "i64.extend_i32_u"]
   else
     li ++ ri ++ opInstrs ++ fixedWidthWrapW tag op ++ seamOut
+
+-- a literal divisor whose quotient always exists and is in range
+safeDivisorW : CExpr -> Bool
+safeDivisorW (CLit (LInt n)) = n /= 0 && n /= -1
+safeDivisorW _ = False
 
 -- A `U64` operator (the typechecker stamps both arithmetic and comparison sites
 -- `U64`): unbox both i64 payloads, then the unsigned i64 op.  `+ - *` wrap modulo
@@ -5745,7 +5830,7 @@ emitLetBindingW prog env _ True (PVar x _ bid) (CLam pats body) =
       env,
     )
   else
-    (emitSelfRecLocalBind prog env x bid pats body, envBind x bid env)
+    emitSelfRecLocalBind prog env x bid pats body
 emitLetBindingW prog env _ _ _ _ = (
   gapLP prog (if rawProgramW prog then
     "scalar-mode: only non-recursive `let x = e` / `let _ = e`"
@@ -5782,7 +5867,7 @@ emitBlockBindingW prog env d _ pat ex = match (pat, ex)
     if rawProgramW prog then
       emitLetBindingW prog env d False pat ex
     else
-      (emitSelfRecLocalBind prog env x bid pats body, envBind x bid env)
+      emitSelfRecLocalBind prog env x bid pats body
   _ => emitLetBindingW prog env d False pat ex
 
 emitDirectRawCallW : Prog ->
@@ -7518,7 +7603,9 @@ emitIndirectApp : Prog ->
 emitIndirectApp prog env d hd args end =
   emitRefExpr prog env d hd
     ++ flatMap (a => emitRefExpr prog env d a) args
-    ++ applyW prog end (listLen args)
+    ++ (match hd
+      CVar x _ => applyLocalW prog env x end (listLen args)
+      _ => applyW prog end (listLen args))
 
 -- Apply the value [head] computes to [args], each of which is evaluated before
 -- [head]'s instructions run: the head is a method or a constrained function with no
@@ -8716,7 +8803,7 @@ emitTailCallW prog env app =
         emitAppRef prog env 0 app ++ ["return"]
       else if progFnMemberW prog f && isExactCall mode then
         flatMap (a => emitRefExpr prog env 0 a) args
-          ++ [callFnW prog CallTailW (userFnW f) (listLen args)]
+          ++ callOrJumpW prog CallTailW (userFnW f) (listLen args)
       else
         emitIndirectApp prog env 0 hd args CallTailW
     -- #1349: a dispatched method in tail position.  An RKey route return_calls the
@@ -9177,8 +9264,8 @@ argLoadPosition i = [
 -- such a value in a group inside the function's, so the lowering produces none.
 
 -- #314: a block-statement function-`let` (`let go i = … go …`) is a group of one
--- function.  Returns the instructions that bind `go`'s local; the caller binds `go`
--- (`envBind`) for the rest of the block.  Peer of the native emitter's `emitRecLam`
+-- function.  Returns the instructions that bind `go`'s local and the scope of the rest
+-- of the block.  Peer of the native emitter's `emitRecLam`
 -- route in emitBlock.
 emitSelfRecLocalBind : Prog ->
   Env ->
@@ -9186,7 +9273,7 @@ emitSelfRecLocalBind : Prog ->
   BinderId ->
   List Pat ->
   CExpr ->
-  List String
+  (List String, Env)
 emitSelfRecLocalBind prog env x bid pats body =
   let gid = freshLamId (progEmit prog)
   bindLgFunctions prog env gid [CBind x [CClause pats body] noDeclLoc bid]
@@ -9210,21 +9297,33 @@ emitLetGroupWith prog env d emitBody binds body =
       "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"
   else
     let valInit = emitLgValBinds prog env d valBinds
-    let fnInit = bindLgFunctions prog (envBindGroups valBinds env) gid fnBinds
-    valInit ++ fnInit ++ emitBody (envBindGroups binds env) body
+    let (fnInit, scope) =
+      bindLgFunctions prog (envBindGroups valBinds env) gid fnBinds
+    valInit ++ fnInit ++ emitBody scope body
 
--- Lift the functions of group [gid] and bind each one's closure to its local.
-bindLgFunctions : Prog -> Env -> Int -> List CBind -> List String
+-- Lift the functions of group [gid] and bind each one's closure to its local, in
+-- the scope returned.
+bindLgFunctions : Prog -> Env -> Int -> List CBind -> (List String, Env)
 bindLgFunctions prog env gid binds =
   let cycles =
     planLgCycles
       (x => envHas x env)
       (map (b => (b, dedupKeep (freeVarsOfBind b))) binds)
-  let bound = envBindGroups binds env
+  let bound =
+    fold
+      (scope (CBind name clauses _ bid) =>
+        WD.envBindFunction
+          name
+          bid
+          (symNameW (lgSymbol gid name))
+          (clauseArityOf clauses)
+          scope)
+      env
+      binds
   forEachU
     (cycle => forEachU (emitLgLifted prog gid bound) cycle.members)
     cycles
-  flatMap (installLgCycle prog gid) cycles
+  (flatMap (installLgCycle prog gid) cycles, bound)
 
 -- Build the closures of one cycle, each into its member's local.
 installLgCycle : Prog -> Int -> LgCycle -> List String
@@ -9292,12 +9391,6 @@ emitLgValBinds prog env0 d xs0 = go env0 xs0
 emitLgLifted : Prog -> Int -> Env -> LgMember -> Unit
 emitLgLifted prog gid groupEnv m =
   let (CBind name clauses bindLoc _) = m.bind
-  let memberProg =
-    progForBinding
-      ("lg:" ++ name)
-      bindLoc
-      (sitePackedW (progEmit prog) bindLoc)
-      prog
   let lamName = lgSymbol gid name
   noteFuncRef prog lamName
   let arity = lgArity m
@@ -9306,6 +9399,13 @@ emitLgLifted prog gid groupEnv m =
   -- synthetic names: this member also declares its captures and sibling names as
   -- locals, so a source-named param could collide with either.
   let params = synthWParams arity
+  let memberProg =
+    prog
+      |> progForBinding
+        ("lg:" ++ name)
+        bindLoc
+        (sitePackedW (progEmit prog) bindLoc)
+      |> progWithSelfLoop (symNameW lamName) params True
   let capPrologue = flatMap (capLoadAt arity) (zipIdx captured 0)
   let selfPrologue =
     if m.readsSelf then
@@ -9328,8 +9428,12 @@ emitLgLifted prog gid groupEnv m =
       params
       arity
       clauses
-  let bodyLocals =
-    filterList (notIn (captured ++ siblings)) (dedupKeep (clauseLocals clauses))
+  let boundLocals = dedupKeep (clauseLocals clauses)
+  let bodyLocals = filterList (notIn (captured ++ siblings)) boundLocals
+  let closed = capPrologue ++ selfPrologue ++ constPrologue
+  -- a body that binds the name of a capture or a sibling again overwrites its local,
+  -- which every turn of the loop then loads anew
+  let rebinds = anyList (x => contains x (captured ++ siblings)) boundLocals
   let (selfLocal, setup) = selfClosureW arity (not (isEmpty captured))
   let localLines =
     selfLocal
@@ -9342,11 +9446,11 @@ emitLgLifted prog gid groupEnv m =
       ++ map ("  " ++ _) localLines
       ++ indent
         (setup
-          ++ capPrologue
-          ++ selfPrologue
-          ++ constPrologue
           ++ codeParamLoadsW arity
-          ++ bodyLines)
+          ++ (if rebinds then
+            selfLoopBodyW memberProg (closed ++ bodyLines)
+          else
+            closed ++ selfLoopBodyW memberProg bodyLines))
       ++ ["  )"]
   addLifted prog lamName (codeShapeW arity) def
 

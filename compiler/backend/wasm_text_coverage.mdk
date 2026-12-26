@@ -13,7 +13,7 @@ import backend.wasm_symbols.{
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
 import support.symbol_origin.{SymbolOrigin(..)}
-import support.util.{joinWith, reverseL, startsWith}
+import support.util.{endsWith, joinWith, reverseL, startsWith}
 
 -- Closed output and previously justified gaps are distinct audit obligations.
 -- lint-disable-next-line rule-clone-type
@@ -79,6 +79,12 @@ checkedCall reg tailCall name operands origin (CallCoverage next entries) = do
       CallCoverage (next + 1) (omInsert key receipt entries),
       "\u{1e}W\{key}:\{text}\u{1f}",
     )
+
+-- Whether [line] is the text `checkedCall` gives for a `call` of [name].
+export
+isCheckedCall : String -> String -> Bool
+isCheckedCall name line =
+  startsWith "\u{1e}" line && endsWith ":call $\{name}\u{1f}" line
 
 byte : Array Int -> Int -> Int
 -- Target-local scanners retain independent token and receipt operations.

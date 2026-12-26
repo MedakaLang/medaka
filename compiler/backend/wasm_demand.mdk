@@ -712,6 +712,9 @@ public export data EnvRef =
   | LocalUnstamped
   | LocalBinder String
   | LocalSynthetic Int
+  -- a binder whose value is a closure of the lifted function of that name and that
+  -- many parameters
+  | LocalFunction String String Int
 
 export
 envEmpty : Env
@@ -722,6 +725,13 @@ export
 envBind : String -> BinderId -> Env -> Env
 envBind x bid env =
   omInsert x (LocalBinder (intToString (binderOrdinal bid))) env
+
+-- [env] extended with the stamped binder [x] of a closure of [symbol], which takes
+-- [arity] parameters
+export
+envBindFunction : String -> BinderId -> String -> Int -> Env -> Env
+envBindFunction x bid symbol arity env =
+  omInsert x (LocalFunction (intToString (binderOrdinal bid)) symbol arity) env
 
 -- [env] extended with [x] as a local no binder row describes: a compiler-minted
 -- local, or a lifted body's synthetic parameter
@@ -778,7 +788,7 @@ stampRowOf prog ord = omLookup ord prog.rows
 export
 varRow : WasmTypeContext -> Env -> String -> Option BinderRow
 varRow prog env x = match envLookup x env
-  LocalBinder ord => stampRowOf prog ord
+  (LocalBinder ord | LocalFunction ord _ _) => stampRowOf prog ord
   LocalUnstamped => None
   LocalSynthetic _ => None
   NotLocal => omLookup x prog.tops
@@ -2089,6 +2099,7 @@ helperManifestWith _ _ _ "ioRuntimeLines" =
     [
       ("mdk_unbox_int", 1),
       ("mdk_box_int", 1),
+      ("mdk_box_wide_int", 1),
       ("mdk_write_digits", 1),
       ("mdk_print_int", 1),
       ("mdk_print_bool", 1),
