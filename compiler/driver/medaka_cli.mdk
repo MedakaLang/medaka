@@ -1,4 +1,6 @@
-import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
+import tools.run_cmd.{
+  runRunCmd, runHelpText, runVmProbeCmd, readPolicyFile, remarkJudged
+}
 import tools.emitter_cmd.{runEmitter}
 import driver.version.{medakaVersion}
 import driver.cli_diagnostics.{
@@ -126,6 +128,7 @@ import args.{
   flag,
   flagValue,
   lastValue,
+  flagValues,
   unknownFlagMessage,
   usageExitCode,
   withStrictDash,
@@ -279,11 +282,13 @@ import tools.probe_group.{runGroupBuildCmd}
 import tools.run_policy.{absoluteIn, manifestRemarks}
 import tools.check_policy.{
   runCheckPolicy,
-  PolicyArgs(..),
+  PolicyAsked(..),
   PolicyOutcome(..),
   Sample(..),
   sampleReport,
   sampleRunEnv,
+  samplePolicyEnv,
+  askedPolicy,
   runManifest,
   ManifestArgs(..),
   analyzeProgramReport,
@@ -590,7 +595,7 @@ usage _ =
       "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n",
       "  medaka lsp                Run the language server over stdio\n",
       "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n",
-      "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]  Check a plugin's inferred effects against an allow-list\n",
+      "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]  Check a plugin's inferred effects against a policy\n",
       "  medaka manifest <file.mdk> [--fn name]  Emit the verified capability manifest as TOML\n",
       "  medaka gate list [<selector>...] [--json]  Query the gate registry (test/gates.toml)\n",
       "  medaka gate run [<selector>...] [--dry-run]  Run the selected gates\n",
@@ -2804,7 +2809,7 @@ writeLibraryFile outDir name contents =
     Err msg => dieMsg (pathFailure "medaka doc:" (joinPath outDir name) msg)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
--- Parse `--allow L1,L2,… / --fn name / <file>`, load and analyze the
+-- Parse `--allow L1,L2,… | --policy FILE / --fn name / <file>`, load and analyze the
 -- target as `manifest` does (`analyzeTarget`), read the named fn's inferred
 -- effect row, and accept (+ run on a sample request) or reject (+ print the
 -- call chain) per the policy.  We print the report and exit 0 (accept) / 1
@@ -2813,9 +2818,12 @@ checkPolicyHelpText : String
 checkPolicyHelpText = stringConcat [
   "medaka check-policy — Check a plugin's inferred effects against an allow-list\n",
   "\n", "Usage:\n",
-  "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]\n", "\n",
-  "  --allow L1,L2,...  effect labels the plugin is permitted to use\n",
-  "                     (default: Cache,Log)\n",
+  "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]\n",
+  "\n",
+  "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n",
+  "                     granted whole (default: Cache,Log)\n",
+  "  --policy FILE      the policy file the plugin must fit, as `medaka run\n",
+  "                     --policy` reads it; a grant with a value goes here\n",
   "  --fn name          the function whose inferred effect row is checked\n",
   "                     (default: transform)\n", "\n",
   "Prints an accept/reject header; on accept, also runs the plugin on a\n",
@@ -2824,10 +2832,9 @@ checkPolicyHelpText = stringConcat [
   "sample is still accepted: one line after the header gives its error.\n"
 ]
 
--- `--allow`/`--fn` take values; only the space form would be read, so
--- `--allow=IO` would fall through as the FIRST POSITIONAL and become the
--- filename.  Both spellings reach the same key, and the `PolicyArgs` triple is
--- built HERE from the parse rather than by re-scanning raw argv.
+-- `--allow`, `--policy` and `--fn` take values; only the space form would be
+-- read, so `--allow=IO` would fall through as the first positional and become
+-- the filename.  Both spellings reach the same key.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
 -- file; it is rejected as an unknown flag, like `--x`.
 policyArgSpec : ArgSpec
@@ -2835,19 +2842,50 @@ policyArgSpec =
   withStrictDash
     (spec "check-policy" [
       value ["--allow"] "L1,L2,..." "effect labels the plugin may use",
+      value ["--policy"] "FILE" "the policy file the plugin must fit",
       value ["--fn"] "NAME" "the function whose effect row is checked",
     ])
 
 runCheckPolicyCmd : List String -> <IO> Unit
 runCheckPolicyCmd argv0 =
   let a = requireArgs policyArgSpec argv0
-  -- LAST-WINS on both values and FIRST positional as the file; defaults
-  -- match `check-policy`'s documented defaults (Cache,Log / transform).
-  runCheckPolicyArgs
-    (PolicyArgs
-      (firstPositional a)
-      (optDefault (lastValue "--allow" a) "Cache,Log")
-      (optDefault (lastValue "--fn" a) "transform"))
+  -- Last wins on each value, the first positional is the file, and the
+  -- defaults are the documented ones (Cache,Log / transform).
+  let fn = optDefault (lastValue "--fn" a) "transform"
+  let refuse msg =
+    ePutStrLn "medaka check-policy: \{msg}"
+    stageExit 1
+  match (firstPositional a, flagValues "--allow" a, flagValues "--policy" a)
+    (None, _, _) =>
+      ePutStrLn
+        "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]"
+      stageExit 1
+    (_, _ :: _, _ :: _) =>
+      refuse "`--allow` and `--policy` each state the whole policy; give one"
+    -- One policy is judged: of two, neither is silently the one that counts.
+    (_, _, _ :: _ :: _) =>
+      refuse "`--policy` is given more than once; give one policy file"
+    (_, _ :: _ :: _, _) =>
+      refuse
+        "`--allow` is given more than once; name every label in one, with commas between them"
+    (Some target, _, [path]) =>
+      -- The sample run is this command again, and judges the text this one
+      -- read: a policy read from a pipe is not there to read twice.
+      let text =
+        if envOr sampleRunEnv "" == target then
+          envOr samplePolicyEnv ""
+        else
+          readPolicyFile path
+      checkPolicyOf
+        target
+        (["--policy", path], Some text)
+        (PolicyFile path text)
+        fn
+    (Some target, allow, _) =>
+      let labels = match allow
+        [named] => named
+        _ => "Cache,Log"
+      checkPolicyOf target (["--allow", labels], None) (AllowLabels labels) fn
 
 -- The first positional, or `None` — keeps the first bare token and ignores
 -- every later one.
@@ -2860,12 +2898,15 @@ optDefault : Option String -> String -> String
 optDefault (Some v) _ = v
 optDefault None d = d
 
-runCheckPolicyArgs : PolicyArgs -> <IO> Unit
-runCheckPolicyArgs (PolicyArgs None _ _) =
-  ePutStrLn
-    "usage: medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]"
-  stageExit 1
-runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
+-- Judges [fn] of [target] against the policy [asked], which the flags of
+-- [given] state: the sample run is this command again with them, and with the
+-- text of a policy file, where one was read, in `samplePolicyEnv`.
+checkPolicyOf : String ->
+  (List String, Option String) ->
+  PolicyAsked ->
+  String ->
+  <IO> Unit
+checkPolicyOf target (given, text) asked fn =
   match analyzeTarget "check-policy" target fn
     Err diags if diags == "no '\{fn}' entry found" =>
       dieMsg ("rejected. " ++ diags)
@@ -2875,35 +2916,52 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
       ePutStrLn
         "rejected. compiler analysis failed before policy evaluation; `medaka check \{target}` reports:"
       dieMsg diags
-    Ok analysis => match runCheckPolicy analysis allow fn
-      -- C4 (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the ANSWER,
-      -- stderr everything else.  The ACCEPT report is the answer and
-      -- stays on stdout; the REJECTION report is the reason for a
-      -- nonzero exit — a diagnostic — and moves to stderr, where every
-      -- sibling verb already reports failure.  Exit code unchanged.
-      PolicyReject report =>
-        ePutStr (displayText report)
-        stageExit 1
-      PolicyAccept header (NoSample why) => putStr (displayText (header ++ why))
-      PolicyAccept _ (Sample run) if envOr sampleRunEnv "" == target =>
-        currentEvalFile := target
-        putStr (run ())
-      -- The verdict is on stdout before the sample starts, so a sample that
-      -- does not end cannot hide it.
-      PolicyAccept header (Sample _) =>
-        putStr (displayText header)
-        flushStdout ()
-        let ended = runCommand "env" [
-          "\{sampleRunEnv}=\{target}",
-          executablePath (),
-          "check-policy",
-          "--allow",
-          allow,
-          "--fn",
-          fn,
-          target,
-        ]
-        putStr (displayText (sampleReport target fn ended))
+    Ok analysis =>
+      -- A policy file is read as a run reads it, so what a run would say of
+      -- its lines is said here, once: not again by the sample run.
+      match (asked, askedPolicy asked)
+        (PolicyFile _ _, Ok policy) if envOr sampleRunEnv "" /= target =>
+          remarkJudged target analysis.eaTarget.tiModules policy
+        _ => ()
+      judgedPolicy target given text fn (runCheckPolicy analysis asked fn)
+
+-- Prints the verdict [outcome] and sets the exit status.  C4
+-- (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the answer and stderr
+-- everything else.  The accept report is the answer; the rejection report is
+-- the reason for a nonzero exit, a diagnostic, and goes to stderr, where every
+-- sibling verb reports failure.
+judgedPolicy : String ->
+  List String ->
+  Option String ->
+  String ->
+  PolicyOutcome ->
+  <IO> Unit
+judgedPolicy _ _ _ _ (PolicyReject report) =
+  ePutStr (displayText report)
+  stageExit 1
+judgedPolicy _ _ _ _ (PolicyAccept header (NoSample why)) =
+  putStr (displayText (header ++ why))
+judgedPolicy target given text fn (PolicyAccept header (Sample run))
+  | envOr sampleRunEnv "" == target =
+    currentEvalFile := target
+    putStr (run ())
+  -- The verdict is on stdout before the sample starts, so a sample that does
+  -- not end cannot hide it.
+  | otherwise =
+    putStr (displayText header)
+    flushStdout ()
+    let policyText = match text
+      Some read => ["\{samplePolicyEnv}=\{read}"]
+      None => []
+    let ended =
+      runCommand
+        "env"
+        (["\{sampleRunEnv}=\{target}"]
+          ++ policyText
+          ++ [executablePath (), "check-policy"]
+          ++ given
+          ++ ["--fn", fn, target])
+    putStr (displayText (sampleReport target fn ended))
 
 -- `manifest` and `check-policy` load and analyze their target as `medaka check`
 -- does, but for internal primitives, which the project's `allow-internal` does

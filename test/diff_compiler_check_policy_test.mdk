@@ -6,7 +6,9 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads
    fixtures, neither of which the interpreter binds. -}
 
-import test_process.{medakaBin, underRoot, boundedVerb, scratchDir}
+import test_process.{
+  medakaBin, underRoot, boundedVerb, scratchDir, withScratchDir
+}
 import test.{
   Expectation, expectAll, expectEach, expectGolden, expectEqualText,
   expectTextContainsAll, expectTrue, fail, pass
@@ -16,6 +18,31 @@ import string.{contains, join, lines, replaceAll, trim}
 goldenDir : Unit -> <Env {"MEDAKA_ROOT"}> String
 goldenDir () = underRoot "test/check_policy_fixtures"
 
+-- What a case judges against: the labels `--allow` names, or the text of a
+-- policy file written for the case.
+-- Two ways to state a policy, neither a failure of the other.
+-- lint-disable-next-line rule-clone-type
+data Asked = Allow String | Policy String
+
+-- The policy file whose `[agent.capabilities]` holds the lines of [body].
+grants : String -> Asked
+grants body = Policy "[agent.capabilities]\n\{body}\n"
+
+askedText : Asked -> String
+askedText (Allow labels) = "--allow '\{labels}'"
+askedText (Policy text) = "the policy file <\{text}>"
+
+-- [body] on the flags that state [asked].
+underPolicy : Asked ->
+  (List String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+underPolicy (Allow labels) body = body ["--allow", labels]
+underPolicy (Policy text) body = withScratchDir (dir =>
+  let path = "\{dir}/policy.toml"
+  match writeFile path text
+    Err e => fail "could not write \{path}: \{e}"
+    Ok _ => body ["--policy", path])
+
 -- Golden case: byte-identical stdout+stderr (plugin path replaced) and the
 -- recorded exit code (accept=0, reject=1).
 policyCase : String ->
@@ -23,12 +50,19 @@ policyCase : String ->
   String ->
   String ->
   String ->
-  <Exec, IO, FileRead> Expectation
-policyCase label file allow fn stem =
+  <Exec, IO, FileRead, FileWrite> Expectation
+policyCase label file allow = goldenCase label file (Allow allow)
+
+goldenCase : String ->
+  String ->
+  Asked ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+goldenCase label file asked fn stem = underPolicy asked (flags =>
   let mdk = underRoot file
-  match (boundedVerb (medakaBin ()) [
-    "check-policy", mdk, "--allow", allow, "--fn", fn
-  ])
+  let argv = ["check-policy", mdk] ++ flags ++ ["--fn", fn]
+  match boundedVerb (medakaBin ()) argv
     Err e => fail "\{label}: could not spawn: \{e}"
     Ok (code, out, err) =>
       let rcPath = "\{goldenDir ()}/\{stem}.rc"
@@ -41,31 +75,26 @@ policyCase label file allow fn stem =
           else
             expectGolden
               "\{goldenDir ()}/\{stem}.golden"
-              (replaceAll mdk "<plugin>" (out ++ err))
+              (replaceAll mdk "<plugin>" (out ++ err)))
 
 -- WS-1b / WS-2 parameter-level case: exit code, plus a substring of the output.
 paramCase : String ->
   String ->
-  String ->
+  Asked ->
   Int ->
   String ->
-  <Exec, IO> Expectation
-paramCase label file allow want sub = match boundedVerb (medakaBin ()) [
-  "check-policy",
-  underRoot file,
-  "--allow",
-  allow,
-  "--fn",
-  "transform",
-]
-  Err e => fail "\{label}: could not spawn: \{e}"
-  Ok (code, out, err) =>
-    if code /= want then
-      fail "\{label}: rc \{intToString code}, want \{intToString want}"
-    else if not (contains sub (out ++ err)) then
-      fail "\{label}: output lacks <\{sub}>"
-    else
-      pass
+  <Exec, IO, FileRead, FileWrite> Expectation
+paramCase label file asked want sub = underPolicy asked (flags =>
+  let argv = ["check-policy", underRoot file] ++ flags ++ ["--fn", "transform"]
+  match boundedVerb (medakaBin ()) argv
+    Err e => fail "\{label}: could not spawn: \{e}"
+    Ok (code, out, err) =>
+      if code /= want then
+        fail "\{label}: rc \{intToString code}, want \{intToString want}"
+      else if not (contains sub (out ++ err)) then
+        fail "\{label}: output lacks <\{sub}>"
+      else
+        pass)
 
 -- Fail-closed case: nonzero exit, no accepted verdict, both needles present.
 refuseCase : String ->
@@ -221,10 +250,10 @@ test "diff_compiler_check_policy: golden verdicts" = expectEach [
   ),
   (
     "unprovided-builtin-accept",
-    policyCase
+    goldenCase
       "unprovided-builtin-accept"
       "test/check_policy_fixtures/unprovided_builtin_plugin.mdk"
-      "FileWrite=out/plug-*"
+      (grants "FileWrite = \"out/plug-*\"")
       "transform"
       "unprovided_builtin_accept",
   ),
@@ -291,7 +320,7 @@ test "diff_compiler_check_policy: parameter-level compare (WS-1b)" = expectEach
       paramCase
         "param-prefix-accept"
         "test/check_policy_fixtures/net_param_plugin.mdk"
-        "Net=idp.example.com/*,FFI"
+        (grants "Net = \"idp.example.com/*\"\nFFI = true")
         0
         "accepted",
     ),
@@ -300,16 +329,16 @@ test "diff_compiler_check_policy: parameter-level compare (WS-1b)" = expectEach
       paramCase
         "param-prefix-reject"
         "test/check_policy_fixtures/net_param_plugin.mdk"
-        "Net=other.com/*"
+        (grants "Net = \"other.com/*\"\nFFI = true")
         1
-        "rejected",
+        "Not permitted by policy {FFI, Net \"other.com/*\"}",
     ),
     (
       "param-bare-accept",
       paramCase
         "param-bare-accept"
         "test/check_policy_fixtures/net_param_plugin.mdk"
-        "Net,FFI"
+        (Allow "Net,FFI")
         0
         "accepted",
     ),
@@ -321,7 +350,7 @@ test "diff_compiler_check_policy: alpha scope-seeding (WS-2)" = expectEach [
     paramCase
       "ws2-outer-accept"
       "test/check_policy_fixtures/net_param_outer_let.mdk"
-      "Net=idp.example.com/*,FFI"
+      (grants "Net = \"idp.example.com/*\"\nFFI = true")
       0
       "accepted",
   ),
@@ -330,27 +359,27 @@ test "diff_compiler_check_policy: alpha scope-seeding (WS-2)" = expectEach [
     paramCase
       "ws2-outer-reject"
       "test/check_policy_fixtures/net_param_outer_let.mdk"
-      "Net=other.com/*"
+      (grants "Net = \"other.com/*\"\nFFI = true")
       1
-      "idp.example.com/api",
+      "requires <FFI \"c\", Net \"idp.example.com/api\">. Not permitted by policy {FFI, Net \"other.com/*\"}",
   ),
   (
     "ws2-computed-reject",
     paramCase
       "ws2-computed-reject"
       "test/check_policy_fixtures/net_param_computed.mdk"
-      "Net=idp.example.com/*"
+      (grants "Net = \"idp.example.com/*\"\nFFI = true")
       1
-      "rejected",
+      "Not permitted by policy {FFI, Net \"idp.example.com/*\"}",
   ),
   (
     "ws2-helper-reject",
     paramCase
       "ws2-helper-reject"
       "test/check_policy_fixtures/net_param_helper.mdk"
-      "Net=idp.example.com/*"
+      (grants "Net = \"idp.example.com/*\"\nFFI = true")
       1
-      "rejected",
+      "Not permitted by policy {FFI, Net \"idp.example.com/*\"}",
   ),
 ]
 
@@ -704,14 +733,14 @@ bigGrant from =
     join ", " (map (i => "\"\{axis}\{intToString i}\"") [from..=300])
   "Big = { A = [\{values "a"}], B = [\{values "b"}] }"
 
--- The verdict of `check-policy --fn main` on [source] under [allow]: the exit
+-- The verdict of `check-policy --fn main` on [source] under [asked]: the exit
 -- code, and every needle in the report.
 verdictOf : String ->
   String ->
-  String ->
+  Asked ->
   Int ->
   List String ->
-  <Exec, IO, FileWrite> Expectation
+  <Exec, IO, FileRead, FileWrite> Expectation
 verdictOf name source = verdictOfModules [(name, source)] name
 
 writeModules : String -> List (String, String) -> <FileWrite> Result String Unit
@@ -725,132 +754,129 @@ writeModules dir ((name, source) :: rest) =
 -- entry module is [entry].
 verdictOfModules : List (String, String) ->
   String ->
-  String ->
+  Asked ->
   Int ->
   List String ->
-  <Exec, IO, FileWrite> Expectation
-verdictOfModules modules entry allow want needles = match scratchDir ()
+  <Exec, IO, FileRead, FileWrite> Expectation
+verdictOfModules modules entry asked want needles = match scratchDir ()
   Err e => fail "no scratch directory: \{e}"
   Ok dir => match writeModules dir modules
     Err e => fail "could not write under \{dir}: \{e}"
-    Ok _ => match boundedVerb (medakaBin ()) [
-      "check-policy",
-      "\{dir}/\{entry}.mdk",
-      "--allow",
-      allow,
-      "--fn",
-      "main",
-    ]
-      Err e => fail "could not spawn: \{e}"
-      Ok (code, out, err) =>
-        if code /= want then
-          fail
-            "--allow '\{allow}': rc \{intToString code}, want \{intToString want}: \{out ++ err}"
-        else
-          expectTextContainsAll needles (out ++ err)
+    Ok _ => underPolicy asked (flags =>
+      let path = "\{dir}/\{entry}.mdk"
+      let argv = ["check-policy", path] ++ flags ++ ["--fn", "main"]
+      match boundedVerb (medakaBin ()) argv
+        Err e => fail "could not spawn: \{e}"
+        Ok (code, out, err) =>
+          if code /= want then
+            fail
+              "\{askedText asked}: rc \{intToString code}, want \{intToString want}: \{out ++ err}"
+          else
+            expectTextContainsAll needles (out ++ err))
 
 test "diff_compiler_check_policy: a table's pattern stays on the axis it names" = expectEach
   [
     (
       "a one-axis table bounds its own axis, not the first",
-      verdictOf "two_axes" twoAxes "Stdout,Two={ B = \"pub/*\" }" 1 [
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { B = \"pub/*\" }") 1 [
         "rejected.", "Two B=\"pub/*\""
       ],
     ),
     (
       "the same table in an array",
-      verdictOf "two_axes" twoAxes "Stdout,Two=[{ B = \"pub/*\" }]" 1 [
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = [{ B = \"pub/*\" }]") 1 [
         "rejected.", "Two B=\"pub/*\""
       ],
     ),
     (
       "a one-axis table that covers the row's value on that axis",
-      verdictOf "two_axes" twoAxes "Stdout,Two={ B = \"sec*\" }" 0 ["accepted."],
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { B = \"sec*\" }") 0 [
+        "accepted.",
+      ],
     ),
     (
       "an axis granted whole beside a bounded one",
-      verdictOf "two_axes" twoAxes "Stdout,Two={ A = \"pub/*\", B = true }" 0 [
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { A = \"pub/*\", B = true }") 0 [
         "accepted.",
       ],
     ),
     (
       "a misspelled axis granted whole is no grant",
-      verdictOf "two_axes" twoAxes "Stdout,Two={ Bz = true }" 1 [
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { Bz = true }") 1 [
         "rejected.", "unknown product axis `Bz`; declared axes: A, B"
       ],
     ),
     (
       "a misspelled axis beside a good one",
-      verdictOf "two_axes" twoAxes "Stdout,Two={ A = \"pub/*\", Bz = true }" 1 [
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { A = \"pub/*\", Bz = true }") 1 [
         "rejected.", "unknown product axis `Bz`; declared axes: A, B"
       ],
     ),
     (
       "a table inside an axis is refused, under a misspelled key too",
-      verdictOf
-        "two_axes"
-        twoAxes
-        "Stdout,Two={ B = \"no/*\", Bz = { A = true } }"
-        1
-        ["rejected.", "has a table inside it"],
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { B = \"no/*\", Bz = { A = true } }") 1 [
+        "rejected.", "has a table inside it"
+      ],
     ),
     (
       "an array on a prefix axis is alternatives, as `run --policy` reads it",
-      verdictOf "two_axes" twoAxes "Stdout,Two={ B = [\"no/*\", \"sec*\"] }" 0 [
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { B = [\"no/*\", \"sec*\"] }") 0 [
         "accepted.",
       ],
     ),
     (
       "and none of the alternatives covering the row refuses",
-      verdictOf
-        "two_axes"
-        twoAxes
-        "Stdout,Two={ B = [\"no/*\", \"pub/*\"] }"
-        1
-        ["rejected."],
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { B = [\"no/*\", \"pub/*\"] }") 1 [
+        "rejected. main requires",
+      ],
     ),
     (
-      "a second line of an entry grants its own label, not the first's",
-      verdictOf
-        "two_axes"
-        twoAxes
-        "Stdout,Two={ B = \"no/*\" }\nOther = [{ B = true }]"
-        1
-        ["rejected.", "Two B=\"no/*\""],
+      "a second line grants its own label, not the first's",
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { B = \"no/*\" }\nOther = [{ B = true }]") 1 [
+        "rejected.", "Two B=\"no/*\""
+      ],
     ),
     (
       "a misspelled axis with a pattern",
-      verdictOf "two_axes" twoAxes "Stdout,Two={ Bz = \"pub/*\" }" 1 [
+      verdictOf "two_axes" twoAxes (grants
+        "Stdout = true\nTwo = { Bz = \"pub/*\" }") 1 [
         "rejected.", "unknown product axis `Bz`; declared axes: A, B"
       ],
     ),
   ]
 
-test "diff_compiler_check_policy: --allow reads a quoted key as the manifest prints it" = expectEach
+test "diff_compiler_check_policy: a policy file's quoted key is read as the manifest prints it" = expectEach
   [
     (
       "the quoted key admits its own element",
-      verdictOf
-        "own_label"
-        ownLabel
-        "Stdout,\"own_label.FileRead\" = \"own/x\""
-        0
-        ["accepted."],
+      verdictOf "own_label" ownLabel (grants
+        "Stdout = true\n\"own_label.FileRead\" = \"own/x\"") 0 [
+        "accepted.",
+      ],
     ),
     (
       "the quoted key granted whole, as a manifest prints a whole label",
-      verdictOf "own_label" ownLabel "Stdout,\"own_label.FileRead\" = true" 0 [
+      verdictOf "own_label" ownLabel (grants
+        "Stdout = true\n\"own_label.FileRead\" = true") 0 [
         "accepted.",
       ],
     ),
     (
       "and refuses another",
-      verdictOf
-        "own_label"
-        ownLabel
-        "Stdout,\"own_label.FileRead\" = \"other/x\""
-        1
-        ["rejected.", "own_label.FileRead \"other/x\""],
+      verdictOf "own_label" ownLabel (grants
+        "Stdout = true\n\"own_label.FileRead\" = \"other/x\"") 1 [
+        "rejected.", "own_label.FileRead \"other/x\""
+      ],
     ),
   ]
 
@@ -858,179 +884,109 @@ test "diff_compiler_check_policy: one key is judged against each label it names"
   [
     (
       "a table is read by the axes of each module's label, not the first's",
-      verdictOfModules bothHttp "cp_both" "Stdout,Http = { Token = true }" 1 [
+      verdictOfModules bothHttp "cp_both" (grants
+        "Stdout = true\nHttp = { Token = true }") 1 [
         "rejected.", "Http Token=*", "unknown product axis `Token`"
       ],
     ),
     (
       "and so is each table of an array",
-      verdictOfModules
-        bothHttp
-        "cp_both"
-        "Stdout,Http = [{ Token = true }, { Host = \"a.com\" }]"
-        1
-        ["rejected.", "reached via: main → viaMethod"],
+      verdictOfModules bothHttp "cp_both" (grants
+        "Stdout = true\nHttp = [{ Token = true }, { Host = \"a.com\" }]") 1 [
+        "rejected.", "reached via: main → viaMethod"
+      ],
     ),
     (
       "each module's own key grants its own label",
-      verdictOfModules
-        bothHttp
-        "cp_both"
-        "Stdout,\"cp_token.Http\" = { Host = \"a.com\" },\"cp_method.Http\" = { Host = \"evil.com\" }"
-        0
-        ["accepted."],
+      verdictOfModules bothHttp "cp_both" (grants
+        "Stdout = true\n\"cp_token.Http\" = { Host = \"a.com\" }\n\"cp_method.Http\" = { Host = \"evil.com\" }") 0 [
+        "accepted.",
+      ],
     ),
     (
       "a value covers a Prefix axis and a Set axis of the same name",
-      verdictOfModules
-        mixedHttp
-        "cp_mixed"
-        "Stdout,Http = { Host = \"evil.com\" }"
-        0
-        ["accepted."],
+      verdictOfModules mixedHttp "cp_mixed" (grants
+        "Stdout = true\nHttp = { Host = \"evil.com\" }") 0 [
+        "accepted.",
+      ],
     ),
     (
       "a module key that grants nothing is not widened by the bare key",
-      verdictOfModules
-        storeUser
-        "cp_one"
-        "Stdout,\"cp_store.Store\" = [],Store = \"a\""
-        1
-        ["rejected.", "cp_store.Store {}"],
+      verdictOfModules storeUser "cp_one" (grants
+        "Stdout = true\n\"cp_store.Store\" = []\nStore = \"a\"") 1 [
+        "rejected.", "cp_store.Store {}"
+      ],
     ),
     (
       "the bare key alone grants the label",
-      verdictOfModules storeUser "cp_one" "Stdout,Store = \"a\"" 0 ["accepted."],
+      verdictOfModules storeUser "cp_one" (grants
+        "Stdout = true\nStore = \"a\"") 0 [
+        "accepted.",
+      ],
     ),
     (
       "a key naming a module that declares no such label is refused",
-      verdictOfModules storeUser "cp_one" "wrong.Store,Store,Stdout" 1 [
+      verdictOfModules storeUser "cp_one" (Allow "wrong.Store,Store,Stdout") 1 [
         "rejected.", "no module of this program declares that label"
       ],
     ),
-    (
-      "a comment is refused, not left to hide the entries after its comma",
-      verdictOfModules
-        storeUser
-        "cp_one"
-        "Stdout,Store = \"b\" # was, Store = \"a\""
-        1
-        ["a `#` comment is not read in `--allow`"],
-    ),
   ]
 
-test "diff_compiler_check_policy: --allow's own forms are read as a policy file's lines" = expectEach
+test "diff_compiler_check_policy: a policy file's lines are read as `run --policy` reads them" = expectEach
   [
     (
-      "a comma inside a quoted member does not split it into a `*`",
-      verdictOfModules storeUser "cp_one" "Stdout,Store={\"x,*,y\"}" 1 [
-        "rejected.", "Store \"x,*,y\""
+      "a module key decides over the bare key",
+      verdictOfModules storeUser "cp_one" (grants
+        "Stdout = true\nStore = true\n\"cp_store.Store\" = \"b\"") 1 [
+        "rejected.", "cp_store.Store \"b\""
       ],
     ),
     (
-      "a module key in single quotes is refused, not left for the bare key",
-      verdictOfModules
-        storeUser
-        "cp_one"
-        "Stdout,Store,'cp_store.Store' = \"b\""
-        1
-        ["rejected.", "a single-quoted key or string is not read"],
-    ),
-    (
-      "the same key in double quotes decides for its module",
-      verdictOfModules
-        storeUser
-        "cp_one"
-        "Stdout,Store,\"cp_store.Store\" = \"b\""
-        1
-        ["rejected.", "cp_store.Store \"b\""],
-    ),
-    (
       "`IO` under any value is refused beside a good entry",
-      verdictOfModules storeUser "cp_one" "Stdout,Store=a,IO=a" 1 [
+      verdictOfModules storeUser "cp_one" (grants
+        "Stdout = true\nStore = \"a\"\nIO = \"a\"") 1 [
         "rejected.", "`IO` is shorthand"
       ],
     ),
     (
       "a text that is no label is refused, not printed back as a grant",
-      verdictOfModules storeUser "cp_one" "Stdout,Store \"a\"" 1 [
+      verdictOfModules storeUser "cp_one" (Allow "Stdout,Store a") 1 [
         "rejected.", "is no label"
       ],
     ),
     (
-      "a quote in a single-quoted key hides no comment, and the comment no entry",
-      verdictOf
-        "git_user"
-        gitUser
-        "Stdout,Foo = [{ '}}x\"' = true }] # \", Exec"
-        1
-        ["rejected.", "a single-quoted key or string is not read"],
-    ),
-    (
-      "the same over two lines",
-      verdictOf
-        "git_user"
-        gitUser
-        "Stdout,Foo = true\n'X\"' = true # \", Exec"
-        1
-        ["rejected.", "a single-quoted key or string is not read"],
-    ),
-    (
       "under a quoted key a value the file refuses is refused",
-      verdictOfModules storeUser "cp_one" "Stdout,\"Store\" = false" 1 [
+      verdictOfModules storeUser "cp_one" (grants
+        "Stdout = true\n\"Store\" = false") 1 [
         "rejected.", "grants nothing"
       ],
     ),
     (
       "a key holding a comma is shown as one key",
-      verdictOf "git_user" gitUser "Stdout,\"Stdin, Exec\" = true" 1 [
-        "rejected.", "{Stdout, \"Stdin, Exec\"}"
+      verdictOf "git_user" gitUser (grants
+        "Stdout = true\n\"Stdin, Exec\" = true") 1 [
+        "rejected.", "{\"Stdin, Exec\", Stdout}"
       ],
     ),
     (
-      "a policy file pasted whole is read as that file",
-      verdictOf
-        "git_user"
-        gitUser
-        "[agent.capabilities]\nStdout = true\nExec = \"git\""
-        0
-        ["accepted."],
+      "a program's name grants that program",
+      verdictOf "git_user" gitUser (grants "Stdout = true\nExec = \"git\"") 0 [
+        "accepted.",
+      ],
     ),
     (
-      "a comma after a line of a pasted table cuts no grant from it",
-      verdictOf
-        "put_user"
-        putUser
-        "[agent.capabilities]\nStdout = true\n[agent.capabilities.Http]\nHost = \"a.com\",\nMethod = [\"GET\"]"
-        1
-        ["rejected.", "trailing content after value for key 'Host'"],
+      "a product written as its own table refuses the other method",
+      verdictOf "put_user" putUser (grants
+        "Stdout = true\n[agent.capabilities.Http]\nHost = \"a.com\"\nMethod = [\"GET\"]") 1 [
+        "rejected.", "Http Host=\"a.com\" Method={\"GET\"}"
+      ],
     ),
     (
-      "the table as a policy file writes it refuses the other method",
-      verdictOf
-        "put_user"
-        putUser
-        "[agent.capabilities]\nStdout = true\n[agent.capabilities.Http]\nHost = \"a.com\"\nMethod = [\"GET\"]"
-        1
-        ["rejected.", "Http Host=\"a.com\" Method={\"GET\"}"],
-    ),
-    (
-      "a table that follows a comma is refused",
-      verdictOf
-        "put_user"
-        putUser
-        "Stdout,[agent.capabilities.Http]\nHost = \"a.com\",\nMethod = [\"GET\"]"
-        1
-        ["rejected.", "opens a table"],
-    ),
-    (
-      "a manifest pasted whole is refused with the run's reason",
-      verdictOf
-        "git_user"
-        gitUser
-        "[package.capabilities]\nExec = \"git\"\nStdout = true"
-        1
-        ["rejected.", "that table states what a program needs"],
+      "a manifest given as the policy is refused with the run's reason",
+      verdictOf "git_user" gitUser (Policy
+        "[package.capabilities]\nExec = \"git\"\nStdout = true\n") 1 [
+        "rejected.", "that table states what a program needs"
+      ],
     ),
   ]
 
@@ -1038,12 +994,139 @@ test "diff_compiler_check_policy: a large table is not multiplied out" = expectE
   [
     (
       "admitting",
-      verdictOf "big_table" bigTable "Stdout,\{bigGrant 1}" 0 ["accepted."],
+      verdictOf "big_table" bigTable (grants "Stdout = true\n\{bigGrant 1}") 0 [
+        "accepted.",
+      ],
     ),
     (
       "refusing",
-      verdictOf "big_table" bigTable "Stdout,\{bigGrant 2}" 1 [
+      verdictOf "big_table" bigTable (grants "Stdout = true\n\{bigGrant 2}") 1 [
         "rejected.", "reached via: main → big"
       ],
+    ),
+  ]
+
+-- A `String -> String` entry, which an accepted verdict runs on the sample.
+samplePlugin : String
+samplePlugin =
+  """
+transform : String -> <Stdout> String
+transform s =
+  println "seen"
+  s
+"""
+
+stdoutPolicy : String
+stdoutPolicy = "[agent.capabilities]\nStdout = true\n"
+
+-- `check-policy` of `samplePlugin` in a directory that holds the files
+-- [files] by name, with [flags] before the plugin, where `DIR` stands for the
+-- directory.
+flagsCase : List (String, String) ->
+  List String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+flagsCase files flags want needles = withScratchDir
+  (dir => match writeNamed dir (("plugin.mdk", samplePlugin) :: files)
+    Err e => fail "could not write under \{dir}: \{e}"
+    Ok _ =>
+      let argv =
+        "check-policy"
+          :: map (replaceAll "DIR" dir) flags ++ ["\{dir}/plugin.mdk"]
+      match boundedVerb (medakaBin ()) argv
+        Err e => fail "could not spawn: \{e}"
+        Ok (code, out, err) =>
+          if code /= want then
+            fail
+              "\{join " " flags}: rc \{intToString code}, want \{intToString want}: \{out ++ err}"
+          else
+            expectTextContainsAll needles (out ++ err))
+
+writeNamed : String -> List (String, String) -> <FileWrite> Result String Unit
+writeNamed _ [] = Ok ()
+writeNamed dir ((name, text) :: rest) = match writeFile "\{dir}/\{name}" text
+  Err e => Err e
+  Ok _ => writeNamed dir rest
+
+test "diff_compiler_check_policy: one policy is stated, by one flag" = expectEach
+  [
+    (
+      "a policy file's accepted entry is run on the sample",
+      flagsCase
+        [("p.toml", stdoutPolicy)]
+        ["--policy", "DIR/p.toml"]
+        0
+        [
+          "accepted. transform requires only <Stdout>",
+          "seen",
+          "transform \"X-Forwarded-For: 192.168.1.1\" = X-Forwarded-For: 192.168.1.1",
+        ],
+    ),
+    (
+      "both flags",
+      flagsCase
+        [("p.toml", stdoutPolicy)]
+        ["--allow", "Stdout", "--policy", "DIR/p.toml"]
+        1
+        ["`--allow` and `--policy` each state the whole policy; give one"],
+    ),
+    (
+      "a second policy file is refused, as a run refuses it",
+      flagsCase
+        [("p.toml", stdoutPolicy), ("q.toml", "[agent.capabilities]\n")]
+        ["--policy", "DIR/q.toml", "--policy", "DIR/p.toml"]
+        1
+        ["`--policy` is given more than once; give one policy file"],
+    ),
+    (
+      "a second --allow",
+      flagsCase
+        []
+        ["--allow", "Stdout", "--allow", "Net"]
+        1
+        ["`--allow` is given more than once"],
+    ),
+    (
+      "a policy file that is not there",
+      flagsCase
+        []
+        ["--policy", "DIR/none.toml"]
+        1
+        [
+          "error: cannot read the policy",
+          "none.toml",
+        ],
+    ),
+    (
+      "a file that is no policy is no verdict on the entry",
+      flagsCase
+        [("p.toml", "[agent.capabilities]\nStdout = 5\n")]
+        ["--policy", "DIR/p.toml"]
+        1
+        ["rejected. the policy", "is granted a number"],
+    ),
+    (
+      "a line that grants nothing is remarked, as a run remarks it",
+      flagsCase
+        [("p.toml", "[agent.capabilities]\nStdot = true\nStdout = true\n")]
+        ["--policy", "DIR/p.toml"]
+        0
+        [
+          "p.toml: `Stdot` is no effect label of the host's",
+          "did you mean `Stdout`?",
+          "accepted. transform requires only <Stdout>",
+        ],
+    ),
+    (
+      "a list that gives a label a value is answered with its policy file",
+      flagsCase
+        []
+        ["--allow", "FileRead=notes/*,Stdout"]
+        1
+        [
+          "rejected. `--allow` takes label names, and `FileRead=notes/*` gives one a value",
+          "    [agent.capabilities]\n    FileRead = \"notes/*\"\n    Stdout = true",
+        ],
     ),
   ]

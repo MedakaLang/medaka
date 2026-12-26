@@ -1,8 +1,10 @@
 # META
-source_lines=3994
+source_lines=4052
 stages=DESUGAR,MARK
 # SOURCE
-import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
+import tools.run_cmd.{
+  runRunCmd, runHelpText, runVmProbeCmd, readPolicyFile, remarkJudged
+}
 import tools.emitter_cmd.{runEmitter}
 import driver.version.{medakaVersion}
 import driver.cli_diagnostics.{
@@ -130,6 +132,7 @@ import args.{
   flag,
   flagValue,
   lastValue,
+  flagValues,
   unknownFlagMessage,
   usageExitCode,
   withStrictDash,
@@ -283,11 +286,13 @@ import tools.probe_group.{runGroupBuildCmd}
 import tools.run_policy.{absoluteIn, manifestRemarks}
 import tools.check_policy.{
   runCheckPolicy,
-  PolicyArgs(..),
+  PolicyAsked(..),
   PolicyOutcome(..),
   Sample(..),
   sampleReport,
   sampleRunEnv,
+  samplePolicyEnv,
+  askedPolicy,
   runManifest,
   ManifestArgs(..),
   analyzeProgramReport,
@@ -594,7 +599,7 @@ usage _ =
       "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n",
       "  medaka lsp                Run the language server over stdio\n",
       "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n",
-      "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]  Check a plugin's inferred effects against an allow-list\n",
+      "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]  Check a plugin's inferred effects against a policy\n",
       "  medaka manifest <file.mdk> [--fn name]  Emit the verified capability manifest as TOML\n",
       "  medaka gate list [<selector>...] [--json]  Query the gate registry (test/gates.toml)\n",
       "  medaka gate run [<selector>...] [--dry-run]  Run the selected gates\n",
@@ -2808,7 +2813,7 @@ writeLibraryFile outDir name contents =
     Err msg => dieMsg (pathFailure "medaka doc:" (joinPath outDir name) msg)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
--- Parse `--allow L1,L2,… / --fn name / <file>`, load and analyze the
+-- Parse `--allow L1,L2,… | --policy FILE / --fn name / <file>`, load and analyze the
 -- target as `manifest` does (`analyzeTarget`), read the named fn's inferred
 -- effect row, and accept (+ run on a sample request) or reject (+ print the
 -- call chain) per the policy.  We print the report and exit 0 (accept) / 1
@@ -2817,9 +2822,12 @@ checkPolicyHelpText : String
 checkPolicyHelpText = stringConcat [
   "medaka check-policy — Check a plugin's inferred effects against an allow-list\n",
   "\n", "Usage:\n",
-  "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]\n", "\n",
-  "  --allow L1,L2,...  effect labels the plugin is permitted to use\n",
-  "                     (default: Cache,Log)\n",
+  "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]\n",
+  "\n",
+  "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n",
+  "                     granted whole (default: Cache,Log)\n",
+  "  --policy FILE      the policy file the plugin must fit, as `medaka run\n",
+  "                     --policy` reads it; a grant with a value goes here\n",
   "  --fn name          the function whose inferred effect row is checked\n",
   "                     (default: transform)\n", "\n",
   "Prints an accept/reject header; on accept, also runs the plugin on a\n",
@@ -2828,10 +2836,9 @@ checkPolicyHelpText = stringConcat [
   "sample is still accepted: one line after the header gives its error.\n"
 ]
 
--- `--allow`/`--fn` take values; only the space form would be read, so
--- `--allow=IO` would fall through as the FIRST POSITIONAL and become the
--- filename.  Both spellings reach the same key, and the `PolicyArgs` triple is
--- built HERE from the parse rather than by re-scanning raw argv.
+-- `--allow`, `--policy` and `--fn` take values; only the space form would be
+-- read, so `--allow=IO` would fall through as the first positional and become
+-- the filename.  Both spellings reach the same key.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
 -- file; it is rejected as an unknown flag, like `--x`.
 policyArgSpec : ArgSpec
@@ -2839,19 +2846,50 @@ policyArgSpec =
   withStrictDash
     (spec "check-policy" [
       value ["--allow"] "L1,L2,..." "effect labels the plugin may use",
+      value ["--policy"] "FILE" "the policy file the plugin must fit",
       value ["--fn"] "NAME" "the function whose effect row is checked",
     ])
 
 runCheckPolicyCmd : List String -> <IO> Unit
 runCheckPolicyCmd argv0 =
   let a = requireArgs policyArgSpec argv0
-  -- LAST-WINS on both values and FIRST positional as the file; defaults
-  -- match `check-policy`'s documented defaults (Cache,Log / transform).
-  runCheckPolicyArgs
-    (PolicyArgs
-      (firstPositional a)
-      (optDefault (lastValue "--allow" a) "Cache,Log")
-      (optDefault (lastValue "--fn" a) "transform"))
+  -- Last wins on each value, the first positional is the file, and the
+  -- defaults are the documented ones (Cache,Log / transform).
+  let fn = optDefault (lastValue "--fn" a) "transform"
+  let refuse msg =
+    ePutStrLn "medaka check-policy: \{msg}"
+    stageExit 1
+  match (firstPositional a, flagValues "--allow" a, flagValues "--policy" a)
+    (None, _, _) =>
+      ePutStrLn
+        "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]"
+      stageExit 1
+    (_, _ :: _, _ :: _) =>
+      refuse "`--allow` and `--policy` each state the whole policy; give one"
+    -- One policy is judged: of two, neither is silently the one that counts.
+    (_, _, _ :: _ :: _) =>
+      refuse "`--policy` is given more than once; give one policy file"
+    (_, _ :: _ :: _, _) =>
+      refuse
+        "`--allow` is given more than once; name every label in one, with commas between them"
+    (Some target, _, [path]) =>
+      -- The sample run is this command again, and judges the text this one
+      -- read: a policy read from a pipe is not there to read twice.
+      let text =
+        if envOr sampleRunEnv "" == target then
+          envOr samplePolicyEnv ""
+        else
+          readPolicyFile path
+      checkPolicyOf
+        target
+        (["--policy", path], Some text)
+        (PolicyFile path text)
+        fn
+    (Some target, allow, _) =>
+      let labels = match allow
+        [named] => named
+        _ => "Cache,Log"
+      checkPolicyOf target (["--allow", labels], None) (AllowLabels labels) fn
 
 -- The first positional, or `None` — keeps the first bare token and ignores
 -- every later one.
@@ -2864,12 +2902,15 @@ optDefault : Option String -> String -> String
 optDefault (Some v) _ = v
 optDefault None d = d
 
-runCheckPolicyArgs : PolicyArgs -> <IO> Unit
-runCheckPolicyArgs (PolicyArgs None _ _) =
-  ePutStrLn
-    "usage: medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]"
-  stageExit 1
-runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
+-- Judges [fn] of [target] against the policy [asked], which the flags of
+-- [given] state: the sample run is this command again with them, and with the
+-- text of a policy file, where one was read, in `samplePolicyEnv`.
+checkPolicyOf : String ->
+  (List String, Option String) ->
+  PolicyAsked ->
+  String ->
+  <IO> Unit
+checkPolicyOf target (given, text) asked fn =
   match analyzeTarget "check-policy" target fn
     Err diags if diags == "no '\{fn}' entry found" =>
       dieMsg ("rejected. " ++ diags)
@@ -2879,35 +2920,52 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
       ePutStrLn
         "rejected. compiler analysis failed before policy evaluation; `medaka check \{target}` reports:"
       dieMsg diags
-    Ok analysis => match runCheckPolicy analysis allow fn
-      -- C4 (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the ANSWER,
-      -- stderr everything else.  The ACCEPT report is the answer and
-      -- stays on stdout; the REJECTION report is the reason for a
-      -- nonzero exit — a diagnostic — and moves to stderr, where every
-      -- sibling verb already reports failure.  Exit code unchanged.
-      PolicyReject report =>
-        ePutStr (displayText report)
-        stageExit 1
-      PolicyAccept header (NoSample why) => putStr (displayText (header ++ why))
-      PolicyAccept _ (Sample run) if envOr sampleRunEnv "" == target =>
-        currentEvalFile := target
-        putStr (run ())
-      -- The verdict is on stdout before the sample starts, so a sample that
-      -- does not end cannot hide it.
-      PolicyAccept header (Sample _) =>
-        putStr (displayText header)
-        flushStdout ()
-        let ended = runCommand "env" [
-          "\{sampleRunEnv}=\{target}",
-          executablePath (),
-          "check-policy",
-          "--allow",
-          allow,
-          "--fn",
-          fn,
-          target,
-        ]
-        putStr (displayText (sampleReport target fn ended))
+    Ok analysis =>
+      -- A policy file is read as a run reads it, so what a run would say of
+      -- its lines is said here, once: not again by the sample run.
+      match (asked, askedPolicy asked)
+        (PolicyFile _ _, Ok policy) if envOr sampleRunEnv "" /= target =>
+          remarkJudged target analysis.eaTarget.tiModules policy
+        _ => ()
+      judgedPolicy target given text fn (runCheckPolicy analysis asked fn)
+
+-- Prints the verdict [outcome] and sets the exit status.  C4
+-- (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the answer and stderr
+-- everything else.  The accept report is the answer; the rejection report is
+-- the reason for a nonzero exit, a diagnostic, and goes to stderr, where every
+-- sibling verb reports failure.
+judgedPolicy : String ->
+  List String ->
+  Option String ->
+  String ->
+  PolicyOutcome ->
+  <IO> Unit
+judgedPolicy _ _ _ _ (PolicyReject report) =
+  ePutStr (displayText report)
+  stageExit 1
+judgedPolicy _ _ _ _ (PolicyAccept header (NoSample why)) =
+  putStr (displayText (header ++ why))
+judgedPolicy target given text fn (PolicyAccept header (Sample run))
+  | envOr sampleRunEnv "" == target =
+    currentEvalFile := target
+    putStr (run ())
+  -- The verdict is on stdout before the sample starts, so a sample that does
+  -- not end cannot hide it.
+  | otherwise =
+    putStr (displayText header)
+    flushStdout ()
+    let policyText = match text
+      Some read => ["\{samplePolicyEnv}=\{read}"]
+      None => []
+    let ended =
+      runCommand
+        "env"
+        (["\{sampleRunEnv}=\{target}"]
+          ++ policyText
+          ++ [executablePath (), "check-policy"]
+          ++ given
+          ++ ["--fn", fn, target])
+    putStr (displayText (sampleReport target fn ended))
 
 -- `manifest` and `check-policy` load and analyze their target as `medaka check`
 -- does, but for internal primitives, which the project's `allow-internal` does
@@ -3998,7 +4056,7 @@ runMcpServerFromEnv _ =
     Ok v => v
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
+(DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false) (mem "readPolicyFile" false) (mem "remarkJudged" false))))
 (DUse false (UseGroup ("tools" "emitter_cmd") ((mem "runEmitter" false))))
 (DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "reportTrees" false) (mem "reportDecls" false) (mem "takeShippedPrelude" false) (mem "flushStaleNoticeProse" false) (mem "dieMsg" false) (mem "orExit" false) (mem "emitWarningLines" false) (mem "locatedProjectDiags" false))))
@@ -4037,7 +4095,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "checkTargetRefusal" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "flagValues" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "LetBind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
@@ -4084,7 +4142,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "runGroupBuildCmd" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "absoluteIn" false) (mem "manifestRemarks" false))))
-(DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyArgs" true) (mem "PolicyOutcome" true) (mem "Sample" true) (mem "sampleReport" false) (mem "sampleRunEnv" false) (mem "runManifest" false) (mem "ManifestArgs" true) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true))))
+(DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyAsked" true) (mem "PolicyOutcome" true) (mem "Sample" true) (mem "sampleReport" false) (mem "sampleRunEnv" false) (mem "samplePolicyEnv" false) (mem "askedPolicy" false) (mem "runManifest" false) (mem "ManifestArgs" true) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true))))
 (DTypeSig false "medakaVersionString" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "medakaVersionString" (PWild) (EBlock (DoLet false false (PVar "commit") (EApp (EVar "buildCommit") (ELit LUnit))) (DoLet false false (PVar "date") (EApp (EVar "buildDate") (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "==" (EVar "date") (ELit (LString "")))) (EBinOp "++" (ELit (LString "medaka ")) (EVar "medakaVersion")) (EIf (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " (built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "date") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ", built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")")))))))))
 (DTypeSig false "printVersion" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4129,7 +4187,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "dispatchSub" ((PVar "help") PWild (PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "putStrLn") (EVar "help"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "dispatchSub" (PWild (PVar "run") (PVar "rest")) (EApp (EVar "run") (EVar "rest")))
 (DTypeSig false "usage" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "usage" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka. A functional language compiler\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka                    Show this message\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n")) (ELit (LString "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n")) (ELit (LString "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n")) (ELit (LString "  medaka test [--native | --engines eval,native,wasm,vm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n")) (ELit (LString "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n")) (ELit (LString "  medaka lint [paths...]    Lint files/dirs (style rules; --fix, --cache, --disable/--only/--deny=<rules,...>)\n")) (ELit (LString "  medaka codemod <name> [flags] [paths...]  Apply a named source-preserving AST transform (--write/--stdout)\n")) (ELit (LString "  medaka snapshot [--check|--new|--bless] [paths...]  Per-stage snapshot tests (--out <dir>, --stages <a,b,..>)\n")) (ELit (LString "  medaka fmt [paths...]     Report unformatted files (default; use --write to rewrite in place)\n")) (ELit (LString "  medaka new <name>         Scaffold a new project directory\n")) (ELit (LString "  medaka fetch [<path>]     Fetch the git dependencies of a project into the package cache\n")) (ELit (LString "  medaka add <url>[@<ref>]  Pin a git dependency in the project's medaka.toml and fetch it\n")) (ELit (LString "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n")) (ELit (LString "  medaka lsp                Run the language server over stdio\n")) (ELit (LString "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]  Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name]  Emit the verified capability manifest as TOML\n")) (ELit (LString "  medaka gate list [<selector>...] [--json]  Query the gate registry (test/gates.toml)\n")) (ELit (LString "  medaka gate run [<selector>...] [--dry-run]  Run the selected gates\n")) (ELit (LString "  medaka interface write|verify <module.mdk>, show <file.mdki>  Write, show or verify the prelude interface file\n")) (ELit (LString "  medaka help               Show this message\n")) (ELit (LString "  medaka --version          Show the compiler version\n"))))))
+(DFunDef false "usage" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka. A functional language compiler\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka                    Show this message\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n")) (ELit (LString "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n")) (ELit (LString "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n")) (ELit (LString "  medaka test [--native | --engines eval,native,wasm,vm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n")) (ELit (LString "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n")) (ELit (LString "  medaka lint [paths...]    Lint files/dirs (style rules; --fix, --cache, --disable/--only/--deny=<rules,...>)\n")) (ELit (LString "  medaka codemod <name> [flags] [paths...]  Apply a named source-preserving AST transform (--write/--stdout)\n")) (ELit (LString "  medaka snapshot [--check|--new|--bless] [paths...]  Per-stage snapshot tests (--out <dir>, --stages <a,b,..>)\n")) (ELit (LString "  medaka fmt [paths...]     Report unformatted files (default; use --write to rewrite in place)\n")) (ELit (LString "  medaka new <name>         Scaffold a new project directory\n")) (ELit (LString "  medaka fetch [<path>]     Fetch the git dependencies of a project into the package cache\n")) (ELit (LString "  medaka add <url>[@<ref>]  Pin a git dependency in the project's medaka.toml and fetch it\n")) (ELit (LString "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n")) (ELit (LString "  medaka lsp                Run the language server over stdio\n")) (ELit (LString "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]  Check a plugin's inferred effects against a policy\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name]  Emit the verified capability manifest as TOML\n")) (ELit (LString "  medaka gate list [<selector>...] [--json]  Query the gate registry (test/gates.toml)\n")) (ELit (LString "  medaka gate run [<selector>...] [--dry-run]  Run the selected gates\n")) (ELit (LString "  medaka interface write|verify <module.mdk>, show <file.mdki>  Write, show or verify the prelude interface file\n")) (ELit (LString "  medaka help               Show this message\n")) (ELit (LString "  medaka --version          Show the compiler version\n"))))))
 (DTypeSig false "unknownSubcommand" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "unknownSubcommand" ((PVar "sub")) (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka: unknown subcommand `")) (EApp (EVar "$core.display") (EVar "sub"))) (ELit (LString "`; run `medaka help` for the list of subcommands")))))
 (DTypeSig false "checkHelpText" (TyCon "String"))
@@ -4379,19 +4437,22 @@ runMcpServerFromEnv _ =
 (DTypeSig false "writeLibraryFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "writeLibraryFile" ((PVar "outDir") (PVar "name") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka doc:"))) (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "msg"))))))
 (DTypeSig false "checkPolicyHelpText" (TyCon "String"))
-(DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use\n")) (ELit (LString "                     (default: Cache,Log)\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
+(DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n")) (ELit (LString "                     granted whole (default: Cache,Log)\n")) (ELit (LString "  --policy FILE      the policy file the plugin must fit, as `medaka run\n")) (ELit (LString "                     --policy` reads it; a grant with a value goes here\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
 (DTypeSig false "policyArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "policyArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "check-policy"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--allow")))) (ELit (LString "L1,L2,..."))) (ELit (LString "effect labels the plugin may use"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--fn")))) (ELit (LString "NAME"))) (ELit (LString "the function whose effect row is checked")))))))
+(DFunDef false "policyArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "check-policy"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--allow")))) (ELit (LString "L1,L2,..."))) (ELit (LString "effect labels the plugin may use"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--policy")))) (ELit (LString "FILE"))) (ELit (LString "the policy file the plugin must fit"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--fn")))) (ELit (LString "NAME"))) (ELit (LString "the function whose effect row is checked")))))))
 (DTypeSig false "runCheckPolicyCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runCheckPolicyCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "policyArgSpec")) (EVar "argv0"))) (DoExpr (EApp (EVar "runCheckPolicyArgs") (EApp (EApp (EApp (EVar "PolicyArgs") (EApp (EVar "firstPositional") (EVar "a"))) (EApp (EApp (EVar "optDefault") (EApp (EApp (EVar "lastValue") (ELit (LString "--allow"))) (EVar "a"))) (ELit (LString "Cache,Log")))) (EApp (EApp (EVar "optDefault") (EApp (EApp (EVar "lastValue") (ELit (LString "--fn"))) (EVar "a"))) (ELit (LString "transform"))))))))
+(DFunDef false "runCheckPolicyCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "policyArgSpec")) (EVar "argv0"))) (DoLet false false (PVar "fn") (EApp (EApp (EVar "optDefault") (EApp (EApp (EVar "lastValue") (ELit (LString "--fn"))) (EVar "a"))) (ELit (LString "transform")))) (DoLet false true (PVar "refuse") (ELam ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka check-policy: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))) (DoExpr (EMatch (ETuple (EApp (EVar "firstPositional") (EVar "a")) (EApp (EApp (EVar "flagValues") (ELit (LString "--allow"))) (EVar "a")) (EApp (EApp (EVar "flagValues") (ELit (LString "--policy"))) (EVar "a"))) (arm (PTuple (PCon "None") PWild PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PTuple PWild (PCons PWild PWild) (PCons PWild PWild)) () (EApp (EVar "refuse") (ELit (LString "`--allow` and `--policy` each state the whole policy; give one")))) (arm (PTuple PWild PWild (PCons PWild (PCons PWild PWild))) () (EApp (EVar "refuse") (ELit (LString "`--policy` is given more than once; give one policy file")))) (arm (PTuple PWild (PCons PWild (PCons PWild PWild)) PWild) () (EApp (EVar "refuse") (ELit (LString "`--allow` is given more than once; name every label in one, with commas between them")))) (arm (PTuple (PCon "Some" (PVar "target")) PWild (PList (PVar "path"))) () (EBlock (DoLet false false (PVar "text") (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")) (EApp (EApp (EVar "envOr") (EVar "samplePolicyEnv")) (ELit (LString ""))) (EApp (EVar "readPolicyFile") (EVar "path")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkPolicyOf") (EVar "target")) (ETuple (EListLit (ELit (LString "--policy")) (EVar "path")) (EApp (EVar "Some") (EVar "text")))) (EApp (EApp (EVar "PolicyFile") (EVar "path")) (EVar "text"))) (EVar "fn"))))) (arm (PTuple (PCon "Some" (PVar "target")) (PVar "allow") PWild) () (EBlock (DoLet false false (PVar "labels") (EMatch (EVar "allow") (arm (PList (PVar "named")) () (EVar "named")) (arm PWild () (ELit (LString "Cache,Log"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkPolicyOf") (EVar "target")) (ETuple (EListLit (ELit (LString "--allow")) (EVar "labels")) (EVar "None"))) (EApp (EVar "AllowLabels") (EVar "labels"))) (EVar "fn")))))))))
 (DTypeSig false "firstPositional" (TyFun (TyCon "Args") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstPositional" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EVar "None")) (arm (PCons (PVar "f") PWild) () (EApp (EVar "Some") (EVar "f")))))
 (DTypeSig false "optDefault" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "optDefault" ((PCon "Some" (PVar "v")) PWild) (EVar "v"))
 (DFunDef false "optDefault" ((PCon "None") (PVar "d")) (EVar "d"))
-(DTypeSig false "runCheckPolicyArgs" (TyFun (TyCon "PolicyArgs") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runCheckPolicyArgs" ((PCon "PolicyArgs" (PCon "None") PWild PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "usage: medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
-(DFunDef false "runCheckPolicyArgs" ((PCon "PolicyArgs" (PCon "Some" (PVar "target")) (PVar "allow") (PVar "fn"))) (EMatch (EApp (EApp (EApp (EVar "analyzeTarget") (ELit (LString "check-policy"))) (EVar "target")) (EVar "fn")) (arm (PCon "Err" (PVar "diags")) ((GBool (EBinOp "==" (EVar "diags") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "' entry found")))))) (EApp (EVar "dieMsg") (EBinOp "++" (ELit (LString "rejected. ")) (EVar "diags")))) (arm (PCon "Err" (PVar "diags")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. compiler analysis failed before policy evaluation; `medaka check ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` reports:"))))) (DoExpr (EApp (EVar "dieMsg") (EVar "diags"))))) (arm (PCon "Ok" (PVar "analysis")) () (EMatch (EApp (EApp (EApp (EVar "runCheckPolicy") (EVar "analysis")) (EVar "allow")) (EVar "fn")) (arm (PCon "PolicyReject" (PVar "report")) () (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EVar "displayText") (EVar "report")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PCon "PolicyAccept" (PVar "header") (PCon "NoSample" (PVar "why"))) () (EApp (EVar "putStr") (EApp (EVar "displayText") (EBinOp "++" (EVar "header") (EVar "why"))))) (arm (PCon "PolicyAccept" PWild (PCon "Sample" (PVar "run"))) ((GBool (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "run") (ELit LUnit)))))) (arm (PCon "PolicyAccept" (PVar "header") (PCon "Sample" PWild)) () (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EVar "header")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoLet false false (PVar "ended") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sampleRunEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))) (EApp (EVar "executablePath") (ELit LUnit)) (ELit (LString "check-policy")) (ELit (LString "--allow")) (EVar "allow") (ELit (LString "--fn")) (EVar "fn") (EVar "target")))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EApp (EApp (EApp (EVar "sampleReport") (EVar "target")) (EVar "fn")) (EVar "ended")))))))))))
+(DTypeSig false "checkPolicyOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "PolicyAsked") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "checkPolicyOf" ((PVar "target") (PTuple (PVar "given") (PVar "text")) (PVar "asked") (PVar "fn")) (EMatch (EApp (EApp (EApp (EVar "analyzeTarget") (ELit (LString "check-policy"))) (EVar "target")) (EVar "fn")) (arm (PCon "Err" (PVar "diags")) ((GBool (EBinOp "==" (EVar "diags") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "' entry found")))))) (EApp (EVar "dieMsg") (EBinOp "++" (ELit (LString "rejected. ")) (EVar "diags")))) (arm (PCon "Err" (PVar "diags")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. compiler analysis failed before policy evaluation; `medaka check ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` reports:"))))) (DoExpr (EApp (EVar "dieMsg") (EVar "diags"))))) (arm (PCon "Ok" (PVar "analysis")) () (EBlock (DoExpr (EMatch (ETuple (EVar "asked") (EApp (EVar "askedPolicy") (EVar "asked"))) (arm (PTuple (PCon "PolicyFile" PWild PWild) (PCon "Ok" (PVar "policy"))) ((GBool (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")))) (EApp (EApp (EApp (EVar "remarkJudged") (EVar "target")) (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiModules")) (EVar "policy"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "judgedPolicy") (EVar "target")) (EVar "given")) (EVar "text")) (EVar "fn")) (EApp (EApp (EApp (EVar "runCheckPolicy") (EVar "analysis")) (EVar "asked")) (EVar "fn"))))))))
+(DTypeSig false "judgedPolicy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PolicyOutcome") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "judgedPolicy" (PWild PWild PWild PWild (PCon "PolicyReject" (PVar "report"))) (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EVar "displayText") (EVar "report")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
+(DFunDef false "judgedPolicy" (PWild PWild PWild PWild (PCon "PolicyAccept" (PVar "header") (PCon "NoSample" (PVar "why")))) (EApp (EVar "putStr") (EApp (EVar "displayText") (EBinOp "++" (EVar "header") (EVar "why")))))
+(DFunDef false "judgedPolicy" ((PVar "target") (PVar "given") (PVar "text") (PVar "fn") (PCon "PolicyAccept" (PVar "header") (PCon "Sample" (PVar "run")))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "run") (ELit LUnit))))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EVar "header")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoLet false false (PVar "policyText") (EMatch (EVar "text") (arm (PCon "Some" (PVar "read")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "samplePolicyEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "read"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "ended") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sampleRunEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EVar "policyText")) (EListLit (EApp (EVar "executablePath") (ELit LUnit)) (ELit (LString "check-policy")))) (EVar "given")) (EListLit (ELit (LString "--fn")) (EVar "fn") (EVar "target"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EApp (EApp (EApp (EVar "sampleReport") (EVar "target")) (EVar "fn")) (EVar "ended")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "analyzeTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis")))))))
 (DFunDef false "analyzeTarget" ((PVar "verb") (PVar "target") (PVar "fn")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EVar "carryTargetProfile") (EVar "None")) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "tsrc") (EApp (EVar "orExit") (EApp (EApp (EVar "readKeptTarget") (EVar "verb")) (EVar "target")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (arm (PCon "Ok" (PVar "modsWithPath")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeLoaded") (EVar "prelude")) (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "fn")) (EVar "modsWithPath")))))))
 (DTypeSig false "entryInputs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveInputs") (TyCon "DriveInputs")))))
@@ -4516,7 +4577,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
+(DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false) (mem "readPolicyFile" false) (mem "remarkJudged" false))))
 (DUse false (UseGroup ("tools" "emitter_cmd") ((mem "runEmitter" false))))
 (DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "reportTrees" false) (mem "reportDecls" false) (mem "takeShippedPrelude" false) (mem "flushStaleNoticeProse" false) (mem "dieMsg" false) (mem "orExit" false) (mem "emitWarningLines" false) (mem "locatedProjectDiags" false))))
@@ -4555,7 +4616,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "checkTargetRefusal" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "flagValues" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "LetBind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
@@ -4602,7 +4663,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("tools" "probe_group") ((mem "runGroupBuildCmd" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "absoluteIn" false) (mem "manifestRemarks" false))))
-(DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyArgs" true) (mem "PolicyOutcome" true) (mem "Sample" true) (mem "sampleReport" false) (mem "sampleRunEnv" false) (mem "runManifest" false) (mem "ManifestArgs" true) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true))))
+(DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyAsked" true) (mem "PolicyOutcome" true) (mem "Sample" true) (mem "sampleReport" false) (mem "sampleRunEnv" false) (mem "samplePolicyEnv" false) (mem "askedPolicy" false) (mem "runManifest" false) (mem "ManifestArgs" true) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true))))
 (DTypeSig false "medakaVersionString" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "medakaVersionString" (PWild) (EBlock (DoLet false false (PVar "commit") (EApp (EVar "buildCommit") (ELit LUnit))) (DoLet false false (PVar "date") (EApp (EVar "buildDate") (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "==" (EVar "date") (ELit (LString "")))) (EBinOp "++" (ELit (LString "medaka ")) (EVar "medakaVersion")) (EIf (EBinOp "==" (EVar "commit") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " (built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "date") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EVar "medakaVersion"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ", built "))) (EApp (EVar "$core.display") (EVar "date"))) (ELit (LString ")")))))))))
 (DTypeSig false "printVersion" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4647,7 +4708,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "dispatchSub" ((PVar "help") PWild (PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "putStrLn") (EVar "help"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "dispatchSub" (PWild (PVar "run") (PVar "rest")) (EApp (EVar "run") (EVar "rest")))
 (DTypeSig false "usage" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "usage" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka. A functional language compiler\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka                    Show this message\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n")) (ELit (LString "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n")) (ELit (LString "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n")) (ELit (LString "  medaka test [--native | --engines eval,native,wasm,vm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n")) (ELit (LString "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n")) (ELit (LString "  medaka lint [paths...]    Lint files/dirs (style rules; --fix, --cache, --disable/--only/--deny=<rules,...>)\n")) (ELit (LString "  medaka codemod <name> [flags] [paths...]  Apply a named source-preserving AST transform (--write/--stdout)\n")) (ELit (LString "  medaka snapshot [--check|--new|--bless] [paths...]  Per-stage snapshot tests (--out <dir>, --stages <a,b,..>)\n")) (ELit (LString "  medaka fmt [paths...]     Report unformatted files (default; use --write to rewrite in place)\n")) (ELit (LString "  medaka new <name>         Scaffold a new project directory\n")) (ELit (LString "  medaka fetch [<path>]     Fetch the git dependencies of a project into the package cache\n")) (ELit (LString "  medaka add <url>[@<ref>]  Pin a git dependency in the project's medaka.toml and fetch it\n")) (ELit (LString "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n")) (ELit (LString "  medaka lsp                Run the language server over stdio\n")) (ELit (LString "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]  Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name]  Emit the verified capability manifest as TOML\n")) (ELit (LString "  medaka gate list [<selector>...] [--json]  Query the gate registry (test/gates.toml)\n")) (ELit (LString "  medaka gate run [<selector>...] [--dry-run]  Run the selected gates\n")) (ELit (LString "  medaka interface write|verify <module.mdk>, show <file.mdki>  Write, show or verify the prelude interface file\n")) (ELit (LString "  medaka help               Show this message\n")) (ELit (LString "  medaka --version          Show the compiler version\n"))))))
+(DFunDef false "usage" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka. A functional language compiler\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka                    Show this message\n")) (ELit (LString "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n")) (ELit (LString "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n")) (ELit (LString "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n")) (ELit (LString "  medaka test [--native | --engines eval,native,wasm,vm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n")) (ELit (LString "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n")) (ELit (LString "  medaka lint [paths...]    Lint files/dirs (style rules; --fix, --cache, --disable/--only/--deny=<rules,...>)\n")) (ELit (LString "  medaka codemod <name> [flags] [paths...]  Apply a named source-preserving AST transform (--write/--stdout)\n")) (ELit (LString "  medaka snapshot [--check|--new|--bless] [paths...]  Per-stage snapshot tests (--out <dir>, --stages <a,b,..>)\n")) (ELit (LString "  medaka fmt [paths...]     Report unformatted files (default; use --write to rewrite in place)\n")) (ELit (LString "  medaka new <name>         Scaffold a new project directory\n")) (ELit (LString "  medaka fetch [<path>]     Fetch the git dependencies of a project into the package cache\n")) (ELit (LString "  medaka add <url>[@<ref>]  Pin a git dependency in the project's medaka.toml and fetch it\n")) (ELit (LString "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n")) (ELit (LString "  medaka lsp                Run the language server over stdio\n")) (ELit (LString "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]  Check a plugin's inferred effects against a policy\n")) (ELit (LString "  medaka manifest <file.mdk> [--fn name]  Emit the verified capability manifest as TOML\n")) (ELit (LString "  medaka gate list [<selector>...] [--json]  Query the gate registry (test/gates.toml)\n")) (ELit (LString "  medaka gate run [<selector>...] [--dry-run]  Run the selected gates\n")) (ELit (LString "  medaka interface write|verify <module.mdk>, show <file.mdki>  Write, show or verify the prelude interface file\n")) (ELit (LString "  medaka help               Show this message\n")) (ELit (LString "  medaka --version          Show the compiler version\n"))))))
 (DTypeSig false "unknownSubcommand" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "unknownSubcommand" ((PVar "sub")) (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka: unknown subcommand `")) (EApp (EVar "$core.display") (EMethodRef "sub"))) (ELit (LString "`; run `medaka help` for the list of subcommands")))))
 (DTypeSig false "checkHelpText" (TyCon "String"))
@@ -4897,19 +4958,22 @@ runMcpServerFromEnv _ =
 (DTypeSig false "writeLibraryFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "writeLibraryFile" ((PVar "outDir") (PVar "name") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka doc:"))) (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "msg"))))))
 (DTypeSig false "checkPolicyHelpText" (TyCon "String"))
-(DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use\n")) (ELit (LString "                     (default: Cache,Log)\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
+(DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n")) (ELit (LString "                     granted whole (default: Cache,Log)\n")) (ELit (LString "  --policy FILE      the policy file the plugin must fit, as `medaka run\n")) (ELit (LString "                     --policy` reads it; a grant with a value goes here\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request, unless the plugin reaches a function the sample run does\n")) (ELit (LString "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n")) (ELit (LString "sample is still accepted: one line after the header gives its error.\n")))))
 (DTypeSig false "policyArgSpec" (TyCon "ArgSpec"))
-(DFunDef false "policyArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "check-policy"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--allow")))) (ELit (LString "L1,L2,..."))) (ELit (LString "effect labels the plugin may use"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--fn")))) (ELit (LString "NAME"))) (ELit (LString "the function whose effect row is checked")))))))
+(DFunDef false "policyArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "check-policy"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--allow")))) (ELit (LString "L1,L2,..."))) (ELit (LString "effect labels the plugin may use"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--policy")))) (ELit (LString "FILE"))) (ELit (LString "the policy file the plugin must fit"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--fn")))) (ELit (LString "NAME"))) (ELit (LString "the function whose effect row is checked")))))))
 (DTypeSig false "runCheckPolicyCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runCheckPolicyCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "policyArgSpec")) (EVar "argv0"))) (DoExpr (EApp (EVar "runCheckPolicyArgs") (EApp (EApp (EApp (EVar "PolicyArgs") (EApp (EVar "firstPositional") (EVar "a"))) (EApp (EApp (EVar "optDefault") (EApp (EApp (EVar "lastValue") (ELit (LString "--allow"))) (EVar "a"))) (ELit (LString "Cache,Log")))) (EApp (EApp (EVar "optDefault") (EApp (EApp (EVar "lastValue") (ELit (LString "--fn"))) (EVar "a"))) (ELit (LString "transform"))))))))
+(DFunDef false "runCheckPolicyCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "policyArgSpec")) (EVar "argv0"))) (DoLet false false (PVar "fn") (EApp (EApp (EVar "optDefault") (EApp (EApp (EVar "lastValue") (ELit (LString "--fn"))) (EVar "a"))) (ELit (LString "transform")))) (DoLet false true (PVar "refuse") (ELam ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka check-policy: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))) (DoExpr (EMatch (ETuple (EApp (EVar "firstPositional") (EVar "a")) (EApp (EApp (EVar "flagValues") (ELit (LString "--allow"))) (EVar "a")) (EApp (EApp (EVar "flagValues") (ELit (LString "--policy"))) (EVar "a"))) (arm (PTuple (PCon "None") PWild PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PTuple PWild (PCons PWild PWild) (PCons PWild PWild)) () (EApp (EVar "refuse") (ELit (LString "`--allow` and `--policy` each state the whole policy; give one")))) (arm (PTuple PWild PWild (PCons PWild (PCons PWild PWild))) () (EApp (EVar "refuse") (ELit (LString "`--policy` is given more than once; give one policy file")))) (arm (PTuple PWild (PCons PWild (PCons PWild PWild)) PWild) () (EApp (EVar "refuse") (ELit (LString "`--allow` is given more than once; name every label in one, with commas between them")))) (arm (PTuple (PCon "Some" (PVar "target")) PWild (PList (PVar "path"))) () (EBlock (DoLet false false (PVar "text") (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")) (EApp (EApp (EVar "envOr") (EVar "samplePolicyEnv")) (ELit (LString ""))) (EApp (EVar "readPolicyFile") (EVar "path")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkPolicyOf") (EVar "target")) (ETuple (EListLit (ELit (LString "--policy")) (EVar "path")) (EApp (EVar "Some") (EVar "text")))) (EApp (EApp (EVar "PolicyFile") (EVar "path")) (EVar "text"))) (EVar "fn"))))) (arm (PTuple (PCon "Some" (PVar "target")) (PVar "allow") PWild) () (EBlock (DoLet false false (PVar "labels") (EMatch (EVar "allow") (arm (PList (PVar "named")) () (EVar "named")) (arm PWild () (ELit (LString "Cache,Log"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkPolicyOf") (EVar "target")) (ETuple (EListLit (ELit (LString "--allow")) (EVar "labels")) (EVar "None"))) (EApp (EVar "AllowLabels") (EVar "labels"))) (EVar "fn")))))))))
 (DTypeSig false "firstPositional" (TyFun (TyCon "Args") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstPositional" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EVar "None")) (arm (PCons (PVar "f") PWild) () (EApp (EVar "Some") (EVar "f")))))
 (DTypeSig false "optDefault" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "optDefault" ((PCon "Some" (PVar "v")) PWild) (EVar "v"))
 (DFunDef false "optDefault" ((PCon "None") (PVar "d")) (EVar "d"))
-(DTypeSig false "runCheckPolicyArgs" (TyFun (TyCon "PolicyArgs") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runCheckPolicyArgs" ((PCon "PolicyArgs" (PCon "None") PWild PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "usage: medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
-(DFunDef false "runCheckPolicyArgs" ((PCon "PolicyArgs" (PCon "Some" (PVar "target")) (PVar "allow") (PVar "fn"))) (EMatch (EApp (EApp (EApp (EVar "analyzeTarget") (ELit (LString "check-policy"))) (EVar "target")) (EVar "fn")) (arm (PCon "Err" (PVar "diags")) ((GBool (EBinOp "==" (EVar "diags") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "' entry found")))))) (EApp (EVar "dieMsg") (EBinOp "++" (ELit (LString "rejected. ")) (EVar "diags")))) (arm (PCon "Err" (PVar "diags")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. compiler analysis failed before policy evaluation; `medaka check ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` reports:"))))) (DoExpr (EApp (EVar "dieMsg") (EVar "diags"))))) (arm (PCon "Ok" (PVar "analysis")) () (EMatch (EApp (EApp (EApp (EVar "runCheckPolicy") (EVar "analysis")) (EVar "allow")) (EVar "fn")) (arm (PCon "PolicyReject" (PVar "report")) () (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EVar "displayText") (EVar "report")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))))) (arm (PCon "PolicyAccept" (PVar "header") (PCon "NoSample" (PVar "why"))) () (EApp (EVar "putStr") (EApp (EVar "displayText") (EBinOp "++" (EVar "header") (EVar "why"))))) (arm (PCon "PolicyAccept" PWild (PCon "Sample" (PVar "run"))) ((GBool (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "run") (ELit LUnit)))))) (arm (PCon "PolicyAccept" (PVar "header") (PCon "Sample" PWild)) () (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EVar "header")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoLet false false (PVar "ended") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sampleRunEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))) (EApp (EVar "executablePath") (ELit LUnit)) (ELit (LString "check-policy")) (ELit (LString "--allow")) (EVar "allow") (ELit (LString "--fn")) (EVar "fn") (EVar "target")))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EApp (EApp (EApp (EVar "sampleReport") (EVar "target")) (EVar "fn")) (EVar "ended")))))))))))
+(DTypeSig false "checkPolicyOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "PolicyAsked") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "checkPolicyOf" ((PVar "target") (PTuple (PVar "given") (PVar "text")) (PVar "asked") (PVar "fn")) (EMatch (EApp (EApp (EApp (EVar "analyzeTarget") (ELit (LString "check-policy"))) (EVar "target")) (EVar "fn")) (arm (PCon "Err" (PVar "diags")) ((GBool (EBinOp "==" (EVar "diags") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "' entry found")))))) (EApp (EVar "dieMsg") (EBinOp "++" (ELit (LString "rejected. ")) (EVar "diags")))) (arm (PCon "Err" (PVar "diags")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. compiler analysis failed before policy evaluation; `medaka check ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` reports:"))))) (DoExpr (EApp (EVar "dieMsg") (EVar "diags"))))) (arm (PCon "Ok" (PVar "analysis")) () (EBlock (DoExpr (EMatch (ETuple (EVar "asked") (EApp (EVar "askedPolicy") (EVar "asked"))) (arm (PTuple (PCon "PolicyFile" PWild PWild) (PCon "Ok" (PVar "policy"))) ((GBool (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")))) (EApp (EApp (EApp (EVar "remarkJudged") (EVar "target")) (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiModules")) (EVar "policy"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "judgedPolicy") (EVar "target")) (EVar "given")) (EVar "text")) (EVar "fn")) (EApp (EApp (EApp (EVar "runCheckPolicy") (EVar "analysis")) (EVar "asked")) (EVar "fn"))))))))
+(DTypeSig false "judgedPolicy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PolicyOutcome") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "judgedPolicy" (PWild PWild PWild PWild (PCon "PolicyReject" (PVar "report"))) (EBlock (DoExpr (EApp (EVar "ePutStr") (EApp (EVar "displayText") (EVar "report")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
+(DFunDef false "judgedPolicy" (PWild PWild PWild PWild (PCon "PolicyAccept" (PVar "header") (PCon "NoSample" (PVar "why")))) (EApp (EVar "putStr") (EApp (EVar "displayText") (EBinOp "++" (EVar "header") (EVar "why")))))
+(DFunDef false "judgedPolicy" ((PVar "target") (PVar "given") (PVar "text") (PVar "fn") (PCon "PolicyAccept" (PVar "header") (PCon "Sample" (PVar "run")))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "run") (ELit LUnit))))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EVar "header")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoLet false false (PVar "policyText") (EMatch (EVar "text") (arm (PCon "Some" (PVar "read")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "samplePolicyEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "read"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "ended") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sampleRunEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EVar "policyText")) (EListLit (EApp (EVar "executablePath") (ELit LUnit)) (ELit (LString "check-policy")))) (EVar "given")) (EListLit (ELit (LString "--fn")) (EVar "fn") (EVar "target"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EApp (EApp (EApp (EVar "sampleReport") (EVar "target")) (EVar "fn")) (EVar "ended")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "analyzeTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis")))))))
 (DFunDef false "analyzeTarget" ((PVar "verb") (PVar "target") (PVar "fn")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EVar "carryTargetProfile") (EVar "None")) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "tsrc") (EApp (EVar "orExit") (EApp (EApp (EVar "readKeptTarget") (EVar "verb")) (EVar "target")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (arm (PCon "Ok" (PVar "modsWithPath")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeLoaded") (EVar "prelude")) (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "fn")) (EVar "modsWithPath")))))))
 (DTypeSig false "entryInputs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveInputs") (TyCon "DriveInputs")))))

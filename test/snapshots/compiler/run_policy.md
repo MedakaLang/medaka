@@ -87,8 +87,8 @@ readPolicy file text = match policyOf file identity text
   Ok policy => Ok policy
 
 -- The policy whose `[agent.capabilities]` holds the lines of [text], which
--- open no table of their own: what `check-policy --allow` states an entry at
--- a time.  A line number in the reason counts the lines of [text].
+-- open no table of their own: what `check-policy --allow` states, a line
+-- for each label.  A line number in the reason counts the lines of [text].
 export
 readGrantLines : String -> Result String RunPolicy
 readGrantLines = policyOf "--allow" (key => "agent.capabilities.\{key}")
