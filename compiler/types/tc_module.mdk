@@ -173,7 +173,7 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, implHeadStands, kindScopeOf,
-  checkDeclAuthorityUses, checkEffectParams, checkExternAliases
+  checkDeclAuthorityUses, checkEffectParams, checkExternAliases, refuseBinderRow
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, settleIndexDiscards,
@@ -1305,8 +1305,9 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 extendPropParams env [] = env
 extendPropParams env ((PropParam x at _ ty) :: rest) =
-  let (declared, _, _) =
-    astTypeFreshTbl (mctxAtIfSome (Some at) env.teDyn.dcModule) ty
+  let mctx = mctxAtIfSome (Some at) env.teDyn.dcModule
+  refuseBinderRow mctx ty
+  let (declared, _, _) = astTypeFreshTbl mctx ty
   extendPropParams (extendLocalVar env x (monoScheme declared)) rest
 
 -- The settle sequence at the module's quiescence (DICT-SEMANTICS §3, §6.2 T4), over the

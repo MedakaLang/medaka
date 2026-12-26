@@ -16,6 +16,7 @@ import tools.probe_backend.{
   probeLinksLibraries,
   probeNamed,
   probeRunArgv,
+  probeRunToken,
   wasmReadiness,
 }
 import tools.probe_transcript.{
@@ -56,11 +57,16 @@ paths = BuildPaths {
 }
 
 test "the native backend runs the built probe itself, its arguments after it" = expectEqual
-  (probeRunArgv NativeProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"] ["3"])
+  (probeRunArgv
+    NativeProbe
+    paths
+    ""
+    ["MEDAKA_ROOT=/root", "SEL=section_0"]
+    ["3"])
   ["MEDAKA_ROOT=/root", "SEL=section_0", "/t/np_probe", "3"]
 
 test "the wasm backend runs the probe under node, its arguments in MDK_ARGS" = expectEqual
-  (probeRunArgv WasmProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"] ["3"])
+  (probeRunArgv WasmProbe paths "" ["MEDAKA_ROOT=/root", "SEL=section_0"] ["3"])
   [
     "MEDAKA_ROOT=/root",
     "SEL=section_0",
@@ -70,12 +76,21 @@ test "the wasm backend runs the probe under node, its arguments in MDK_ARGS" = e
     "/t/np_probe",
   ]
 
-test "VM sections run the saved object under the selected compiler" = expectEqual
-  (probeRunArgv VmProbe paths ["SEL=section_2"] ["3"])
+test "VM sections run the saved object under the selected compiler, named by its token" = expectEqual
+  (probeRunArgv VmProbe paths "4-ab12" ["SEL=section_2"] ["3"])
   [
     "SEL=section_2", "/tools/compiler", "test", "--vm-probe", "run",
-    "/t/np_probe", "3"
+    "/t/np_probe", "4-ab12", "3"
   ]
+
+-- The token is the build's, kept in this process: a path no build of this
+-- process wrote has none, and its object is not run.
+test "a VM probe this process did not build is not run" = expectAll [
+  expectEqual
+    (Err "no VM test probe was built at /t/np_probe in this run")
+    (probeRunToken VmProbe paths),
+  expectEqual (Ok "") (probeRunToken NativeProbe paths),
+]
 
 test "a build failure names the backend that failed" = expectAll [
   expectEqual (probeBuiltHow NativeProbe) "natively",

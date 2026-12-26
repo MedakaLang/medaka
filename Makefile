@@ -502,7 +502,7 @@ inlang-tools-test-pins-tests:
 	./medaka test compiler/tools/test_pins_test.mdk compiler/tools/test_pins_io_test.mdk compiler/tools/test_pins_report_test.mdk compiler/tools/test_pins_report_io_test.mdk compiler/tools/probe_transcript_test.mdk compiler/tools/prop_runner_test.mdk
 
 inlang-tools-probe-backend-test:
-	./medaka test compiler/tools/probe_backend_test.mdk compiler/tools/probe_group_test.mdk compiler/tools/test_groups_test.mdk
+	./medaka test compiler/tools/probe_backend_test.mdk compiler/tools/vm_test_probe_test.mdk compiler/tools/probe_group_test.mdk compiler/tools/test_groups_test.mdk
 
 inlang-tools-native-runner-tests:
 	./medaka test compiler/tools/native_doctest_test.mdk compiler/tools/native_props_acceptance_test.mdk compiler/tools/native_props_policy_test.mdk compiler/tools/native_props_test.mdk compiler/tools/eval_props_test.mdk compiler/tools/snapshot_test.mdk

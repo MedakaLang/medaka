@@ -37,7 +37,6 @@ import types.tc_mono.{
   implDeclsWithReqs,
   joinCellOf,
   newEffvarId,
-  stripEff,
   tconBuiltin,
   tconFrom,
   tupleMono,
@@ -78,6 +77,8 @@ import types.tc_diag_text.{
   renderKindArrow,
   requiresKindMsg,
   rowKindMismatchMsg,
+  rowUnderRowMsg,
+  strayRowMsg,
   typeAsAuthorityMsg,
   typeInRowSlotMsg,
   typeParamAsRowMsg,
@@ -1676,24 +1677,132 @@ writtenBindingForce : ModuleCtx ->
   List (String, Mono) ->
   Ty ->
   Option EffRow
-writtenBindingForce mctx etbl tvs (TyConstrained _ ty) =
-  writtenBindingForce mctx etbl tvs ty
-writtenBindingForce mctx etbl _ (TyEffect labels tail _) =
-  Some (writtenRowE mctx etbl labels tail)
-writtenBindingForce mctx etbl tvs ty = match aliasScopeE mctx etbl tvs ty
-  Some (etbl2, tvs2, rhs) => writtenBindingForce mctx etbl2 tvs2 rhs
-  None => None
+writtenBindingForce mctx etbl tvs ty =
+  map
+    ((labels, tail, etbl2, _, _) => writtenRowE mctx etbl2 labels tail)
+    (leadingRowE mctx etbl tvs (underContext ty))
 
--- The row an arrow's written result performs: the `<…>` it leads with, seen
--- through aliases, so `Int -> SS` elaborates as `Int -> <Sign> Int`.  An alias
--- whose expansion is an arrow or any other unwrapped type adds no row, as the
--- written-out type would not.
-returnRowE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> EffRow
-returnRowE mctx etbl _ (TyEffect labels tail _) =
-  writtenRowE mctx etbl labels tail
-returnRowE mctx etbl tvs ty = match aliasScopeE mctx etbl tvs ty
-  Some (etbl2, tvs2, rhs) => returnRowE mctx etbl2 tvs2 rhs
-  None => pureRow
+-- A written type without the context it is written under.
+underContext : Ty -> Ty
+underContext (TyConstrained _ ty) = underContext ty
+underContext ty = ty
+
+-- The row an arrow's written result performs, and what stands under it in the
+-- scope it is written in: the `<…>` the result leads with, seen through
+-- aliases, so `Int -> SS` elaborates as `Int -> <Sign> Int`.  An alias whose
+-- expansion is an arrow or any other unwrapped type adds no row, as the
+-- written-out type would not, and is itself what stands there.
+returnRowE : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  Ty ->
+  (EffRow, SigVars, List (String, Mono), Ty)
+returnRowE mctx etbl tvs ty = match leadingRowE mctx etbl tvs ty
+  Some (labels, tail, etbl2, tvs2, inner) =>
+    let row = writtenRowE mctx etbl2 labels tail
+    let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
+    (row, etbl3, tvs3, under)
+  None => (pureRow, etbl, tvs, ty)
+
+-- A written row is read in two places: before an arrow's result
+-- (`returnRowE`) and at the head of a type handed to `fromAstTypeE`, where a
+-- binding's signature keeps it (`writtenBindingForce`).  This is the row [ty]
+-- leads with there, its atoms and tail names, with what stands under it and
+-- the scope both are written in.  An alias is entered only when its
+-- right-hand side leads with a row, so its arguments are bound once, by
+-- whichever reader expands it.
+leadingRowE : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  Ty ->
+  Option (List EffAtomTy, List String, SigVars, List (String, Mono), Ty)
+leadingRowE _ etbl tvs (TyEffect labels tail inner) =
+  Some (labels, tail, etbl, tvs, inner)
+leadingRowE mctx etbl tvs ty =
+  if leadsWithRow
+    mctx.mcCells.aliasTableRef.value
+    ty then match aliasScopeE mctx etbl tvs ty
+    Some (etbl2, tvs2, rhs) => leadingRowE mctx etbl2 tvs2 rhs
+    None => None
+  else
+    None
+
+-- Whether [ty] leads with a row once its aliases are expanded: the question
+-- `leadingRowE` answers, asked of the text alone.
+leadsWithRow : AliasTable -> Ty -> Bool
+leadsWithRow _ (TyEffect _ _ _) = True
+leadsWithRow aliases ty =
+  if isEmptyL aliases.atRows then
+    False
+  else match tyAppSpine ty
+    (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+      match aliasRow aliases (tyTabKey o n)
+        Some (params, rhs) if listLen params == listLen args =>
+          leadsWithRow aliases rhs
+        _ => False
+    _ => False
+
+-- What stands under the row a reader took, [outer] with the tail names
+-- [outerTail].  One row leads a result, so a second row under it
+-- (`<A> (<B> T)`, or `<A> N T` for an alias `N a = <B> a`) is on no arrow: its
+-- atoms would reach no scheme and no manifest while a reader of the source
+-- sees them.  It is refused, and the type under it is what is elaborated.  A
+-- row that writes nothing (`<>`) loses nothing and is passed over.
+underRowsE : ModuleCtx ->
+  List EffAtomTy ->
+  List String ->
+  SigVars ->
+  List (String, Mono) ->
+  Ty ->
+  (SigVars, List (String, Mono), Ty)
+underRowsE mctx outer outerTail etbl0 tvs0 ty0 = go etbl0 tvs0 ty0
+  where
+    go etbl tvs ty = match leadingRowE mctx etbl tvs ty
+      Some (labels, tail, etbl2, tvs2, inner) =>
+        if not (isEmptyL labels && isEmptyL tail) then
+          pushTypeErrorOncePerSite
+            mctx
+            TEffectKindMismatch
+            (orElseLoc (rowSiteOf ty) mctx.mcLoc)
+            (rowUnderRowMsg outer outerTail labels tail)
+        go etbl2 tvs2 inner
+      None => (etbl, tvs, ty)
+
+-- A row written where neither reader stands: a type argument, a tuple's
+-- component, an arrow's domain, a field.  Nothing would carry its atoms, so it
+-- is refused at [loc] and not dropped.  A row that writes nothing is passed
+-- over.
+refuseStrayRow : ModuleCtx ->
+  Option Loc ->
+  List EffAtomTy ->
+  List String ->
+  Unit
+refuseStrayRow mctx loc labels tail =
+  if not (isEmptyL labels && isEmptyL tail) then
+    pushTypeErrorOncePerSite
+      mctx
+      TEffectKindMismatch
+      (orElseLoc loc mctx.mcLoc)
+      (strayRowMsg labels tail)
+
+-- Where a type that leads with a row writes it: the row's first atom, and
+-- for a row of tail names alone, or one an alias brings, the type itself.
+-- Every reader of one text reports a row at one place, so one row is one
+-- report.
+rowSiteOf : Ty -> Option Loc
+rowSiteOf (ty@(TyEffect atoms _ _)) =
+  orElseLoc (findMap (atom => atom.eatLoc) atoms) (firstTyLoc ty)
+rowSiteOf ty = firstTyLoc ty
+
+-- A binder's type (`prop "p" (x : T)`) is no binding's signature and no
+-- arrow's result, so a row it leads with is refused.
+export
+refuseBinderRow : ModuleCtx -> Ty -> Unit
+refuseBinderRow mctx ty =
+  match leadingRowE mctx emptySigVars [] (underContext ty)
+    Some (labels, tail, _, _, _) =>
+      refuseStrayRow mctx (rowSiteOf ty) labels tail
+    None => ()
 
 -- The tail cell of a written row.  No names is a closed row; one name is that
 -- var's shared cell; several (#821) is their JOIN, so `<Stdout | e | e2>`
@@ -1718,20 +1827,39 @@ export
 fromAstType : ModuleCtx -> List (String, Mono) -> Ty -> Mono
 fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
 
+-- The type [ty] writes, read from its head: a row it leads with is the
+-- caller's to keep (`writtenBindingForce`) and is not part of the type, and a
+-- row anywhere under the head is read by the arrow whose result it leads or
+-- is refused (`fromAstPartE`).  An impl's head and a predicate's argument are
+-- read from the head as well: a row one leads with is transparent there
+-- (#1618), so `impl Sz (<Stdout> Int)` is the impl at `Int`.
 export
 fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
+fromAstTypeE mctx etbl tvs written =
+  let ty = underContext written
+  match leadingRowE mctx etbl tvs ty
+    Some (labels, tail, etbl2, tvs2, inner) =>
+      checkEffectAtoms mctx labels
+      let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
+      fromAstPartE mctx etbl3 tvs3 under
+    None => fromAstPartE mctx etbl tvs ty
+
+-- A type in a place where no reader takes a row: everything under a type's
+-- head but an arrow's result.
+fromAstPartE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 -- OCCURRENCE MINT (#1110): the head Mono's identity is the identity resolve
 -- stamped on the `Ty.TyCon` this conversion is reading, and the record pattern
 -- puts it in scope for free — there is nowhere else it could come from and no
 -- ambient module id to get it wrong from.
 -- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
 -- lint-disable-next-line rule-threaded-invariant
-fromAstTypeE mctx etbl tvs (TyCon { tyConName = n, tyConOrigin = o }) =
+fromAstPartE mctx etbl tvs (TyCon { tyConName = n, tyConLoc = loc, tyConOrigin = o }) =
   match aliasRow mctx.mcCells.aliasTableRef.value (tyTabKey o n)
     -- Transparent non-parameterized alias (`type Foo = Int`): expand to its RHS,
     -- recursively so alias-of-alias (`type A = Int; type B = A`) flattens.  Cycle
     -- rejection is deferred (stage 4); the non-cyclic corpus terminates.
-    Some (params, rhs) if listLen params == 0 => fromAstTypeE mctx etbl tvs rhs
+    Some (params, rhs) if listLen params == 0 =>
+      aliasPartE mctx etbl tvs loc rhs
     -- A parameterized alias used UNAPPLIED (`x : Pair`): a type alias is not a
     -- first-class type constructor (DESIGN §3/§9 fork 2), so it must be saturated.
     -- Reject with an arity error and keep the bare TCon so inference continues.
@@ -1742,7 +1870,7 @@ fromAstTypeE mctx etbl tvs (TyCon { tyConName = n, tyConOrigin = o }) =
 -- RIGID PRODUCER 1 of 2 (#1110).  A `TyVar` bound by the enclosing scheme
 -- resolves to its mono; the FALLBACK — an unbound type-parameter name — is a
 -- rigid variable, not a type constructor.  See `Mono.TRigid`.
-fromAstTypeE mctx etbl tvs (TyVar n) = match lookupAssoc n tvs
+fromAstPartE mctx etbl tvs (TyVar n) = match lookupAssoc n tvs
   Some t => t
   None =>
     -- An authority binder written where a TYPE goes (`List p` for an
@@ -1752,32 +1880,32 @@ fromAstTypeE mctx etbl tvs (TyVar n) = match lookupAssoc n tvs
     TRigid n
 -- A written authority term reached an ordinary (`Type`) slot: only an
 -- `Authority`-kinded argument slot consumes one (`kindArgMono`).
-fromAstTypeE mctx _ _ (TyAuth p loc) =
+fromAstPartE mctx _ _ (TyAuth p loc) =
   pushTypeErrorOncePerSite mctx TAuthorityKind loc (authorityTermAsTypeMsg p)
   tconBuiltin "Unit"
-fromAstTypeE mctx etbl tvs (TyApp a b) = match tyAppSpine (TyApp a b)
-  (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-    fromAstTypeApp mctx etbl tvs o n args
+fromAstPartE mctx etbl tvs (TyApp a b) = match tyAppSpine (TyApp a b)
+  (TyCon { tyConName = n, tyConLoc = loc, tyConOrigin = o }, args) =>
+    fromAstTypeApp mctx etbl tvs o loc n args
   -- #822: an ABSTRACT head with known kinds — an interface typaram of graded kind
   -- (`f e a`, `f : Row -> Type -> Type`).  Anything else stays opaque.
   (TyVar h, args) => fromAstTypeVarApp mctx etbl tvs h args a b
-  _ => TApp (fromAstTypeE mctx etbl tvs a) (fromAstTypeE mctx etbl tvs b)
-fromAstTypeE mctx etbl tvs (TyFun a b) =
-  TFun
-    (fromAstDomainE mctx etbl tvs a)
-    (returnRowE mctx etbl tvs b)
-    (fromAstTypeE mctx etbl tvs (stripEff b))
-fromAstTypeE mctx etbl tvs (TyTuple ts) =
-  tupleMono (map (fromAstTypeE mctx etbl tvs) ts)
-fromAstTypeE mctx etbl tvs (TyEffect labels _ t) =
+  _ => TApp (fromAstPartE mctx etbl tvs a) (fromAstPartE mctx etbl tvs b)
+fromAstPartE mctx etbl tvs (TyFun a b) =
+  let domain = fromAstDomainE mctx etbl tvs a
+  let (row, etbl2, tvs2, under) = returnRowE mctx etbl tvs b
+  TFun domain row (fromAstPartE mctx etbl2 tvs2 under)
+fromAstPartE mctx etbl tvs (TyTuple ts) =
+  tupleMono (map (fromAstPartE mctx etbl tvs) ts)
+fromAstPartE mctx etbl tvs (ty@(TyEffect labels tail t)) =
   checkEffectAtoms mctx labels
-  fromAstTypeE mctx etbl tvs t
-fromAstTypeE mctx etbl tvs (TyConstrained _ t) = fromAstTypeE mctx etbl tvs t
+  refuseStrayRow mctx (rowSiteOf ty) labels tail
+  fromAstPartE mctx etbl tvs t
+fromAstPartE mctx etbl tvs (TyConstrained _ t) = fromAstPartE mctx etbl tvs t
 -- A binder reached outside an arrow domain is a resolve error already; its
 -- type still elaborates so inference can continue.
-fromAstTypeE mctx etbl tvs (TyNamed _ t _) = fromAstTypeE mctx etbl tvs t
-fromAstTypeE mctx etbl tvs (TyQual t ps loc) =
-  qualifyByTerms mctx etbl ps loc (fromAstTypeE mctx etbl tvs t)
+fromAstPartE mctx etbl tvs (TyNamed _ t _) = fromAstPartE mctx etbl tvs t
+fromAstPartE mctx etbl tvs (TyQual t ps loc) =
+  qualifyByTerms mctx etbl ps loc (fromAstPartE mctx etbl tvs t)
 
 -- A bare row atom (#997) reached here means it landed in an ordinary
 -- (non-KRow) type slot — `kindArgMono`'s KRow branch (below) is what
@@ -1788,7 +1916,7 @@ fromAstTypeE mctx etbl tvs (TyQual t ps loc) =
 -- `data Holder = Holder <Stdout>`) into a silent mistype (`List Unit`).  Push
 -- a real diagnostic; `TCon "Unit"` is POST-error recovery only, so inference
 -- can keep going, not a value anything should rely on.
-fromAstTypeE mctx _etbl _tvs (TyRow labels tail loc) =
+fromAstPartE mctx _etbl _tvs (TyRow labels tail loc) =
   pushTypeErrorOncePerSite
     mctx
     TEffectKindMismatch
@@ -1800,8 +1928,8 @@ fromAstTypeE mctx _etbl _tvs (TyRow labels tail loc) =
 -- qualified by that binder's authority; an unreferenced name binds nothing.
 fromAstDomainE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstDomainE mctx etbl tvs (TyNamed n t _) =
-  qualifyBy etbl n (fromAstTypeE mctx etbl tvs t)
-fromAstDomainE mctx etbl tvs t = fromAstTypeE mctx etbl tvs t
+  qualifyBy etbl n (fromAstPartE mctx etbl tvs t)
+fromAstDomainE mctx etbl tvs t = fromAstPartE mctx etbl tvs t
 
 qualifyBy : SigVars -> String -> Mono -> Mono
 qualifyBy etbl n t = qualifyByAll etbl [n] t
@@ -2022,7 +2150,7 @@ appFallback mctx etbl tvs o n (a :: as2) =
     mctx
     etbl
     tvs
-    (TApp (tconFrom o n) (fromAstTypeE mctx etbl tvs a))
+    (TApp (tconFrom o n) (fromAstPartE mctx etbl tvs a))
     as2
 
 foldAppFallback : ModuleCtx ->
@@ -2034,7 +2162,7 @@ foldAppFallback : ModuleCtx ->
 foldAppFallback mctx etbl tvs acc0 xs0 = go acc0 xs0
   where
     go acc [] = acc
-    go acc (a :: as2) = go (TApp acc (fromAstTypeE mctx etbl tvs a)) as2
+    go acc (a :: as2) = go (TApp acc (fromAstPartE mctx etbl tvs a)) as2
 
 -- a TyCon-headed type-app: a parameterized type-ALIAS head is expanded by binding
 -- its params to the supplied argument Monos and recursing on the RHS (transparent,
@@ -2057,10 +2185,11 @@ fromAstTypeApp : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
   TyConOrigin ->
+  Option Loc ->
   String ->
   List Ty ->
   Mono
-fromAstTypeApp mctx etbl tvs o n args =
+fromAstTypeApp mctx etbl tvs o loc n args =
   let key = tyTabKey o n
   match aliasRow mctx.mcCells.aliasTableRef.value key
     -- Saturated parameterized alias: bind params → arg Monos (alias params shadow
@@ -2070,7 +2199,7 @@ fromAstTypeApp mctx etbl tvs o n args =
     -- RHS's own occurrence of it (`Later e Int`) reads the written row.
     Some (params, rhs) if listLen params == listLen args =>
       let (etbl2, tvs2) = aliasArgScope mctx etbl tvs key params args
-      fromAstTypeE mctx etbl2 tvs2 rhs
+      aliasPartE mctx etbl2 tvs2 loc rhs
     -- Alias applied to the wrong arity: reject, keep the opaque fallback.
     Some (params, _) =>
       pushTypeErrorOnce
@@ -2081,6 +2210,23 @@ fromAstTypeApp mctx etbl tvs o n args =
     _ => match appliedKinds mctx.mcCells.dataParamNameIndexRef.value key args
       Some kinds => foldAppKinds mctx etbl tvs (tconFrom o n) kinds args
       _ => appFallback mctx etbl tvs o n args
+
+-- An alias's right-hand side, in its scope, where no reader takes a row: a
+-- row it leads with is refused where the alias is used ([loc]), and the type
+-- under it is what the alias means there.
+aliasPartE : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  Option Loc ->
+  Ty ->
+  Mono
+aliasPartE mctx etbl tvs loc rhs = match leadingRowE mctx etbl tvs rhs
+  Some (labels, tail, etbl2, tvs2, inner) =>
+    checkEffectAtoms mctx labels
+    refuseStrayRow mctx loc labels tail
+    let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
+    fromAstPartE mctx etbl3 tvs3 under
+  None => fromAstPartE mctx etbl tvs rhs
 
 -- The scope an applied alias's right-hand side elaborates in: the caller's,
 -- with the alias's parameters bound to the arguments (alias parameters shadow
@@ -2158,7 +2304,7 @@ aliasArgBindings mctx etbl tvs xs0 xs1 xs2 = go xs0 xs1 xs2
       (sigVarsWithAuths [(p, cell)] (fst rest), snd rest)
     go (p :: ps) (_ :: ks) (arg :: args) =
       let rest = go ps ks args
-      (fst rest, (p, fromAstTypeE mctx etbl tvs arg) :: snd rest)
+      (fst rest, (p, fromAstPartE mctx etbl tvs arg) :: snd rest)
     go _ _ _ = (emptySigVars, [])
 
 -- The effect-table cell an `Effect` alias parameter reads as.  A bare row
@@ -2211,7 +2357,7 @@ fromAstTypeVarApp mctx etbl tvs h args a b = match lookupAssoc h etbl.svKinds
       mctx
       etbl
       tvs
-      (fromAstTypeE mctx etbl tvs (TyVar h))
+      (fromAstPartE mctx etbl tvs (TyVar h))
       (take (listLen args) kinds)
       args
   _ => unkindedVarApp mctx etbl tvs h args a b
@@ -2228,9 +2374,9 @@ unkindedVarApp : ModuleCtx ->
   Mono
 unkindedVarApp mctx etbl tvs h args a b
   | anyRowSlotArg etbl tvs args =
-    foldRowSlotArgs mctx etbl tvs (fromAstTypeE mctx etbl tvs (TyVar h)) args
+    foldRowSlotArgs mctx etbl tvs (fromAstPartE mctx etbl tvs (TyVar h)) args
   | otherwise =
-    TApp (fromAstTypeE mctx etbl tvs a) (fromAstTypeE mctx etbl tvs b)
+    TApp (fromAstPartE mctx etbl tvs a) (fromAstPartE mctx etbl tvs b)
 
 -- A bare NAME is a row slot arg iff the caller seeded it into [etbl] and deliberately
 -- kept it out of [tvs].
@@ -2274,7 +2420,7 @@ foldRowSlotArgs mctx etbl tvs acc0 xs0 = go acc0 xs0
 rowSlotArgMono : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 rowSlotArgMono mctx etbl tvs arg
   | isRowSlotArg etbl tvs arg = TEff (rowArgOf mctx etbl arg)
-  | otherwise = fromAstTypeE mctx etbl tvs arg
+  | otherwise = fromAstPartE mctx etbl tvs arg
 
 -- refold a kinded type-app spine: a KType arg recurses, a KRow arg becomes a
 -- TEff row (resolved through the shared etbl, so it aliases the field/sig tail).
@@ -2293,8 +2439,8 @@ foldAppKinds mctx etbl tvs acc0 xs0 xs1 = go acc0 xs0 xs1
     go acc _ _ = acc
 
 kindArgMono : ModuleCtx -> SigVars -> List (String, Mono) -> Kind -> Ty -> Mono
-kindArgMono mctx etbl tvs KType arg = fromAstTypeE mctx etbl tvs arg
-kindArgMono mctx etbl tvs (KArrow _ _) arg = fromAstTypeE mctx etbl tvs arg
+kindArgMono mctx etbl tvs KType arg = fromAstPartE mctx etbl tvs arg
+kindArgMono mctx etbl tvs (KArrow _ _) arg = fromAstPartE mctx etbl tvs arg
 kindArgMono mctx etbl _tvs KRow arg = TEff (rowArgOf mctx etbl arg)
 -- A pattern slot holds a pattern whatever was written in it: a term outside
 -- the range is reported (`authArgOf`) and read as the least pattern above it,
@@ -2406,7 +2552,17 @@ rowArgOf : ModuleCtx -> SigVars -> Ty -> EffRow
 rowArgOf _mctx etbl (TyVar n) = match lookupAssoc n etbl.svRows
   Some cell => EffRow [] (Some cell)
   None => pureRow
-rowArgOf mctx etbl (TyEffect labels tail _) = writtenRowE mctx etbl labels tail
+-- The parenthesised spelling writes a type after the row, `(<Stdout> Unit)`,
+-- that nothing reads.  A row in it would be dropped with it, so it is
+-- refused, as written there or as an alias named there writes it.
+rowArgOf mctx etbl (TyEffect labels tail carrier) =
+  let written = writtenAtomsOf carrier
+  refuseStrayRow
+    mctx
+    (orElseLoc (findMap (atom => atom.eatLoc) written) (firstTyLoc carrier))
+    (written ++ flatMap (aliasedAtomsOf mctx) (typeHeadsOf carrier))
+    (effTailNames carrier)
+  writtenRowE mctx etbl labels tail
 -- The primary shape #997 exists for: `Async <Stdout> Unit`'s `<Stdout>` IS a
 -- `TyRow`, not a `TyEffect` — this arm is what makes the bare row spelling
 -- carry the SAME effect information as the pre-existing degenerate spelling
@@ -2577,7 +2733,7 @@ recFieldMono : ModuleCtx ->
   List (String, Mono) ->
   Field ->
   (String, Mono)
-recFieldMono mctx etbl tvs (Field fn ty) = (fn, fromAstTypeE mctx etbl tvs ty)
+recFieldMono mctx etbl tvs (Field fn ty) = (fn, fromAstPartE mctx etbl tvs ty)
 
 -- A kind that is not `Type` and must therefore be written (§6.3): `Effect`
 -- or `Authority`.
@@ -2606,12 +2762,12 @@ payloadTypesE : ModuleCtx ->
   List (String, Mono) ->
   ConPayload ->
   List Mono
-payloadTypesE mctx etbl tvs (ConPos tys) = map (fromAstTypeE mctx etbl tvs) tys
+payloadTypesE mctx etbl tvs (ConPos tys) = map (fromAstPartE mctx etbl tvs) tys
 payloadTypesE mctx etbl tvs (ConNamed fields _) =
   map (fieldTypeE mctx etbl tvs) fields
 
 fieldTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> Mono
-fieldTypeE mctx etbl tvs (Field _ ty) = fromAstTypeE mctx etbl tvs ty
+fieldTypeE mctx etbl tvs (Field _ ty) = fromAstPartE mctx etbl tvs ty
 
 -- The type an instance's own declaration writes — its head's or a `requires` clause's —
 -- at [sub], what a match of the head bound its variables to.  It is read as a signature
