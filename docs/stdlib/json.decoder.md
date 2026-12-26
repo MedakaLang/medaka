@@ -6,15 +6,22 @@ Composable decoders from JSON values to application types.
 path segments. `optionalField` accepts an absent key; `nullable` accepts a
 JSON null. Either still rejects a value of the wrong type.
 
-A decoder for a record can combine its fields with `deferMap` and
-`deferAp`:
+A decoder for a record is a `defer` block that reads its fields in turn:
 
 ```medaka
 data User = User { name : String, age : Int } deriving (Eq, Debug)
-user = deferAp
-  (deferMap (name age => User { name = name, age = age }) (field "name" string))
-  (field "age" int)
+
+user : Decoder User
+user = defer
+  name <- field "name" string
+  age <- field "age" int
+  deferPure User { name = name, age = age }
 ```
+
+`decode (list user) doc` is then `Ok` with the users or `Err` with a
+`DecodeError`. The error has `Display`, so a script can end on it:
+`resultOrPanic "users" (decode (list user) doc)` panics with the path and
+the reason, `users: $[2]["age"]: expected integer, found string`.
 
 Each field lookup scans an object's members from the start. Array elements
 and composed decoders run from left to right and stop at the first error.
@@ -55,7 +62,7 @@ data DecodeError
 
 A failed decode, with a root-to-leaf path and its reason.
 
-Instances: `Eq`, `Debug`
+Instances: `Eq`, `Debug`, [`Display`](#display-decodeerror)
 
 ## `errorMessage`
 
@@ -191,6 +198,21 @@ list decoder
 
 Decodes each element of a JSON array, in order.
 
+## `members`
+
+```
+members : DecoderE e a -> DecoderE e (List (String, a))
+members decoder
+```
+
+Decodes each member of a JSON object, in stored order, as its key and its
+decoded value.
+
+```medaka
+> decode (members int) (JObject [|("a", JInt 1), ("b", JInt 2)|])
+Ok [("a", 1), ("b", 2)]
+```
+
 ## `oneOf`
 
 ```
@@ -208,4 +230,14 @@ failWith message
 ```
 
 Returns a decoder that fails with a custom message at the current path.
+
+## Instances
+
+### `Display DecodeError`
+
+```
+impl Display DecodeError
+```
+
+The location and reason of a failed decode, as `errorMessage` renders them.
 

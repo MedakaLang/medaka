@@ -15,6 +15,7 @@ hintSummary src =
   let (tokens, pairs) = tokenizeWithOffsetPairs src
   let result =
     prescanDiagnostic
+      src
       (() => indexSource src)
       (arrayFromList tokens)
       (arrayFromList (map fst pairs))
@@ -78,6 +79,7 @@ test "prescan requests token ends only when it locates a diagnostic" =
           arrayFromList (map snd pairs)
         let result =
           prescanDiagnostic
+            src
             (() => indexSource src)
             (arrayFromList tokens)
             (arrayFromList (map fst pairs))
@@ -92,7 +94,11 @@ test "prescan requests token ends only when it locates a diagnostic" =
               (map (d => codeText (diagnosticCode d)) result),
           ],
         ))
-      [("main = 1", 0, None), ("main = 1 != 2", 1, Some "P-BAD-NEQ")])
+      [
+        ("main = 1", 0, None),
+        ("main = 1 != 2", 1, Some "P-BAD-NEQ"),
+        ("main = r#\"a\"# != 2", 2, Some "P-BAD-NEQ"),
+      ])
 
 test "match guard arrow stops brace-block hint" =
   expectNone

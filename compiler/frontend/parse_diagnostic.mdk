@@ -2,6 +2,7 @@ import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc(..)}
 import support.source_index.{SourceIndex, offsetToSourcePosition}
 import support.util.{lookupAssoc}
+import string.{repeat}
 
 public export data EditApplicability =
   | MachineApplicable
@@ -26,6 +27,7 @@ public export data UnicodeProblem =
 public export data ParseDiagnosticKind =
   | UnterminatedString
   | QuoteAfterBlock Bool
+  | RawStringEndsEarly Int Int Int
   | UnterminatedComment
   | UnterminatedChar
   | EmptyChar
@@ -80,6 +82,7 @@ diagnosticCode (ParseDiagnostic kind _ _) = problemCode kind
 problemCode : ParseDiagnosticKind -> DiagCode
 problemCode UnterminatedString = LUnterminatedString
 problemCode (QuoteAfterBlock _) = LQuoteAfterBlock
+problemCode (RawStringEndsEarly _ _ _) = LRawEndsEarly
 problemCode UnterminatedComment = LUnterminatedComment
 problemCode UnterminatedChar = LBadCharLiteral
 problemCode EmptyChar = LBadCharLiteral
@@ -148,6 +151,10 @@ renderParseProblem (QuoteAfterBlock False) =
   "a `\"\"\"` block ends at its first `\"\"\"`, so this fourth `\"` would open a new string"
 renderParseProblem (QuoteAfterBlock True) =
   "a raw `r\"\"\"` block ends at its first `\"\"\"`, so this fourth `\"` would open a new string; a raw block cannot end its text with `\"`"
+renderParseProblem (RawStringEndsEarly hashes opened stray) =
+  let close = "\"" ++ repeat hashes "#"
+  let wider = repeat (hashes + 1) "#"
+  "the raw string opened on line \{opened} ends at this `\{close}`, and the `\{close}` on line \{stray} ends nothing; write a text that holds `\{close}` as `r\{wider}\"...\"\{wider}`"
 renderParseProblem UnterminatedComment = "unterminated block comment"
 renderParseProblem UnterminatedChar = "unterminated character literal"
 renderParseProblem EmptyChar =
@@ -283,6 +290,9 @@ problemHelp (QuoteAfterBlock False) =
 problemHelp (QuoteAfterBlock True) =
   Some
     "write the text as `r#\"...\"#`, which ends only at `\"#` and so may hold any quotes"
+problemHelp (RawStringEndsEarly _ _ _) =
+  Some
+    "a raw string ends at the first quote that its count of `#` follows, so the text after this one is read as code"
 problemHelp RawStringAfterDot =
   Some "insert a space between the `r` and the opening quote"
 problemHelp PositiveIntOverflow =
