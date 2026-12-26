@@ -103,6 +103,10 @@ program's own current directory (`ownDir`), and a directory named under
 entered, so a path given to it freely would say, under `Exec` alone,
 whether that path exists and is a directory.
 
+A `WorkDir` holds the path's text. The launch enters whatever is at that
+path when it runs, which is another directory if the first was renamed
+or replaced by a link in between.
+
 Instances: `Eq`, `Debug`
 
 ### `rootDir`

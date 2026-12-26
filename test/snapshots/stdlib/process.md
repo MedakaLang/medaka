@@ -1,5 +1,5 @@
 # META
-source_lines=1341
+source_lines=1345
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -78,7 +78,11 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    program's own current directory (`ownDir`), and a directory named under
    `FileRead` (`workDirAt`). A launch is told whether its directory could be
    entered, so a path given to it freely would say, under `Exec` alone,
-   whether that path exists and is a directory. -}
+   whether that path exists and is a directory.
+
+   A `WorkDir` holds the path's text. The launch enters whatever is at that
+   path when it runs, which is another directory if the first was renamed
+   or replaced by a link in between. -}
 export data WorkDir = WorkDir String deriving (Eq, Debug)
 
 {- | The root directory, which every child can start in.

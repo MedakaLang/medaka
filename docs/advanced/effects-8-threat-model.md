@@ -298,8 +298,12 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   standard output through the program it starts. A child starts in the root,
   in the program's own directory, or in a directory the program named with
   `process.workDirAt`, whose row carries `FileRead` of that directory. The
-  value it answers holds the path's text, so a directory renamed between
-  `workDirAt` and the launch is not the one that was judged. Granting
+  value holds the path's text, and the launch enters whatever is at that
+  path then, with no second check. So a program that can also replace the
+  directory, with `FileWrite` over its place and `FileLink` to put a link
+  there, learns from the launch whether the link's target exists and is a
+  directory. It is the gap between a check and a use that files have:
+  [#3585](https://github.com/MedakaLang/medaka/issues/3585). Granting
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same
