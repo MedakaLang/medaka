@@ -1479,6 +1479,7 @@ reportClosedVariable mctx id name =
     pushTypeErrorOnce mctx TTypeTooGeneral (closedVariableMsg name)
 
 -- Ends the scope of every variable of [t] and [force] deeper than the current level.
+export
 closeVariables : ModuleCtx -> EffRow -> Mono -> Unit
 closeVariables mctx force t0 =
   closeRow force

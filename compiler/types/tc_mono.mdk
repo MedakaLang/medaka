@@ -2536,26 +2536,36 @@ declaredOblArgOk isBound m = match normalize m
 -- already carry.
 export
 oblArgKey : Mono -> String
-oblArgKey m = oblArgKeyNaming intToString m
+oblArgKey m = oblArgKeyNaming intToString intToString m
 
--- `oblArgKey` with each type variable written as [nameOf] its id.
+-- `oblArgKey` with each type variable written as [nameOf] its id, and each row and
+-- authority variable as [indexNameOf] its.
 export
-oblArgKeyNaming : (Int -> String) -> Mono -> String
-oblArgKeyNaming nameOf m = argKeyWith nameOf authorityKey qualifierKey m
+oblArgKeyNaming : (Int -> String) -> (Int -> String) -> Mono -> String
+oblArgKeyNaming nameOf indexNameOf m =
+  let authKey = authorityKeyNaming indexNameOf
+  argKeyWith
+    nameOf
+    (rowKeyNaming indexNameOf)
+    authKey
+    (q => if authIsTop q then "" else "q\{authKey q}")
+    m
 
 -- The same key with every authority erased, as `monoSameGiven` compares: goals equal
 -- under it share a key.  It names a selection or a dictionary, which one instance
 -- answers at every authority, never what a goal is judged at.
 export
 selectionArgKey : Mono -> String
-selectionArgKey m = argKeyWith intToString (_ => "") (_ => "") m
+selectionArgKey m =
+  argKeyWith intToString (rowKeyNaming intToString) (_ => "") (_ => "") m
 
 argKeyWith : (Int -> String) ->
+  (EffRow -> String) ->
   (Authority -> String) ->
   (Authority -> String) ->
   Mono ->
   String
-argKeyWith nameOf indexKey qualKey t0 = go t0
+argKeyWith nameOf rowKey indexKey qualKey t0 = go t0
   where
     go t = match normalize t
       TVar cell => "v\{nameOf (tyvarId cell)}."
@@ -2567,22 +2577,18 @@ argKeyWith nameOf indexKey qualKey t0 = go t0
       TEff row => "e\{rowKey row}"
       TAuth q => "i\{indexKey q}"
 
-qualifierKey : Authority -> String
-qualifierKey q = if authIsTop q then "" else "q\{authorityKey q}"
+authorityKeyNaming : (Int -> String) -> Authority -> String
+authorityKeyNaming nameOf q =
+  lenKey (renderAuthorityWith (cell => "#\{nameOf (authvarId cell)}") q)
 
-authorityKey : Authority -> String
-authorityKey q =
-  lenKey (renderAuthorityWith (cell => "#\{intToString (authvarId cell)}") q)
-
-rowKey : EffRow -> String
-rowKey row =
+rowKeyNaming : (Int -> String) -> EffRow -> String
+rowKeyNaming nameOf row =
   let (atoms, tails) = rowFlat row
-  let written = map rowAtomKey (atomsNorm atoms)
-  let open = map intToString (sort (map effvarId tails))
+  let atomText atom =
+    "\{lenKey (atomKey atom)}\{authorityKeyNaming nameOf (atomAuth atom)}"
+  let written = map atomText (atomsNorm atoms)
+  let open = map nameOf (sort (map effvarId tails))
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
-
-rowAtomKey : Atom -> String
-rowAtomKey atom = "\{lenKey (atomKey atom)}\{authorityKey (atomAuth atom)}"
 
 -- test-only observation: declarations whose only callers are tests and probes.
 

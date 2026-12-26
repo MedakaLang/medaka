@@ -104,6 +104,7 @@ import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorHelp, pushTypeErrorOnceAt
 }
 import types.tc_unify.{
+  closeVariables,
   postponePendingJoins,
   settlePendingJoins,
   atomsEscape,
@@ -190,6 +191,7 @@ import types.effect_solver.{
   AuthWanted(..), ScopeRoles(..), SummaryFailure(..), valueScopeRoles
 }
 import support.util.{
+  allList,
   anyList,
   contains,
   dedup,
@@ -380,20 +382,96 @@ retainCarriedRows mctx quantifying retained =
           (IdMap.keys (ownIndices mctx outer args).liRows)
       wLive mctx mctx.mcCells.implObls scope.oesImplObls
           ++ wLive mctx mctx.mcCells.obls scope.oesObls
-        |> map (o => (o, uOblArgs mctx.mcGraph o))
-        |> filterList ((_, args) =>
-          namesNew args
-            && anyList
-              (id => IdMap.has id quantified)
-              (flatMap monoUnboundIds args))
-        |> flatMap ((o, args) =>
-          undecidedGoals
-            { siteFor mctx | sxSite = o.loc }
-            o.uoScope
-            o.pred.iface
-            (map normalize args))
+        |> carriedTypes mctx quantified namesNew
         |> fold (acc t => effectRoots t acc) retained
     _ => retained
+
+-- The types of those of [goals] that a scheme quantifying [quantified] carries and that
+-- [wanted] holds of: each names one of its variables and nothing in scope answers it.
+carriedTypes : ModuleCtx ->
+  Map Int Unit ->
+  (List Mono -> Bool) ->
+  List UObligation ->
+  List Mono
+carriedTypes mctx quantified wanted goals =
+  goals
+    |> map (o => (o, uOblArgs mctx.mcGraph o))
+    |> filterList ((_, args) =>
+      wanted args
+        && anyList
+          (id => IdMap.has id quantified)
+          (flatMap monoUnboundIds args))
+    |> flatMap ((o, args) =>
+      undecidedGoals
+        { siteFor mctx | sxSite = o.loc }
+        o.uoScope
+        o.pred.iface
+        (map normalize args))
+
+-- [schemes], those of a group just generalized, each quantifying the rows and
+-- authorities that the goals they carry name, as it does those of its type: a use poses
+-- the goal at a copy of its own (EFFECTS-SEMANTICS §6.9).  One that no member's type has
+-- ends its scope here.
+export
+quantifyCarriedIndices : ModuleCtx ->
+  List UObligation ->
+  List Scheme ->
+  List Scheme
+quantifyCarriedIndices mctx goals schemes =
+  let outer = mctx.mcCells.currentLevel.value
+  let setOf ids = IdMap.fromList (map (id => (id, ())) ids)
+  let typed = setOf (flatMap schemeIds schemes)
+  let rows = map (setOf << schemeRowIds) schemes
+  let auths = map (setOf << schemeAuthIds) schemes
+  let someLacks id sets =
+    anyList (IdMap.has id) sets && not (allList (IdMap.has id) sets)
+  let namesNew args =
+    not (namesNone (ownIndices mctx outer args))
+      || (match schemes
+        _ :: _ :: _ =>
+          anyList
+              (id => someLacks id rows)
+              (IdMap.keys (fold (acc t => effectCells t acc) Map.empty args))
+            || anyList
+              (id => someLacks id auths)
+              (IdMap.keys (fold (acc t => authCellsIn t acc) Map.empty args))
+        _ => False)
+  match carriedTypes mctx typed namesNew goals
+    [] => schemes
+    carried =>
+      let own = ownIndices mctx outer carried
+      let known ids sets id _ = IdMap.has id ids || anyList (IdMap.has id) sets
+      let named = LeftIndices {
+        liRows =
+          IdMap.filterWithKey
+            (known own.liRows rows)
+            (fold (acc t => effectCells t acc) Map.empty carried),
+        liAuths =
+          IdMap.filterWithKey
+            (known own.liAuths auths)
+            (fold (acc t => authCellsIn t acc) Map.empty carried),
+      }
+      each
+        (cell =>
+          closeVariables mctx (EffRow [] None) (TEff (EffRow [] (Some cell))))
+        (IdMap.values own.liRows)
+      each
+        (cell => closeVariables mctx (EffRow [] None) (TAuth (AVar cell)))
+        (IdMap.values own.liAuths)
+      map (quantifyingIndices named) schemes
+
+quantifyingIndices : LeftIndices -> Scheme -> Scheme
+quantifyingIndices _ (sch@(Forall [] _ _ _ _ _)) = sch
+quantifyingIndices named (Forall ids rows auths kept force body) =
+  let more own cells =
+    own ++ filterList (i => not (containsI i own)) (IdMap.keys cells)
+  Forall ids (more rows named.liRows) (more auths named.liAuths) kept force body
+
+schemeRowIds : Scheme -> List Int
+schemeRowIds (Forall _ rows _ _ _ _) = rows
+
+schemeAuthIds : Scheme -> List Int
+schemeAuthIds (Forall _ _ auths _ _ _) = auths
 
 -- The goals of [goals] that name a row or an authority the closing scope owns, with
 -- their types.
@@ -456,6 +534,7 @@ namesNone left = IdMap.isEmpty left.liRows && IdMap.isEmpty left.liAuths
 -- The rows and authorities of [args] that a scope inside the level [outer] solves: not
 -- one whose own scope has ended, and not one a signature declares, which is no choice of
 -- the body's (EFFECTS-SEMANTICS §5.1).
+export
 ownIndices : ModuleCtx -> Int -> List Mono -> LeftIndices
 ownIndices mctx outer args =
   let rows = fold (acc t => effectCells t acc) Map.empty args

@@ -7757,6 +7757,27 @@ table = [
     codes = [Present "T-EFFECT-LEAK"],
   },
   Row {
+    entry = "goal-context-index-each-use.mdk",
+    label =
+      "EFFECTS §6.9: an authority only a context names is each use's own. Hand-derived: unset twice",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unset\nunset\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-context-index-each-use-rejected.mdk",
+    label = "EFFECTS §6.9: the second use's authority is that of its argument",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
     entry = "determine-prerequisite-open-authority.mdk",
     label =
       "DICT §3: a prerequisite is determined by its types while its authority is open. Hand-derived: 7",
@@ -7811,7 +7832,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 697
+tableRows = 699
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

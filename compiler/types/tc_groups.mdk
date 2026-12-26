@@ -113,7 +113,7 @@ import types.tc_diag.{
 }
 import types.route_key.{ifaceWordOf}
 import types.effect_authority.{
-  authvarId, authvarLevel, authvarName, isClosedLevel
+  authvarId, authvarLevel, authvarName, isClosedLevel, Authority(..), Authvar
 }
 import types.tc_unify.{
   escapedVariables,
@@ -179,7 +179,9 @@ import types.tc_solve_check.{
   undeterminedGoalExempt,
   prerequisiteOnWalk,
 }
-import types.tc_effects.{scopeRolesOf}
+import types.tc_effects.{
+  ownIndices, quantifyCarriedIndices, scopeRolesOf, LeftIndices(..)
+}
 import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
 import types.tc_init.{InitViolation(..), localCycles}
 import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue, valueReferences}
@@ -201,7 +203,7 @@ import types.repr.{
 }
 import types.effect_bindings.{BindingSummary(..)}
 import types.effect_infer.{AlphaBinder(..)}
-import types.effect_rows.{EffRow(..), pureRow}
+import types.effect_rows.{effvarId, EffRow(..), Effvar, pureRow}
 import map.{Map}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, omMapValues,
@@ -721,10 +723,10 @@ genLocalBinding dyn marks residual isValue t =
 
 -- [schemes], those of a closing group's members, each quantifying beside its type's
 -- variables the group's own that its goals since [marks] join to them
--- (DICT-SEMANTICS §4.1 G5).  A goal poses the parameters a method's type omits at
--- variables of its own (`omittedParamVars`), and a nested call's result can be in no
--- member's type either.  Every use poses such a goal at variables of its own, whose
--- instance the use determines.
+-- (DICT-SEMANTICS §4.1 G5), and the rows and authorities of those goals.  A goal poses
+-- the parameters a method's type omits at variables of its own (`omittedParamVars`), and
+-- a nested call's result can be in no member's type either.  Every use poses such a goal
+-- at variables of its own, whose instance the use determines.
 --
 -- A goal joined to no variable that every member quantifies has no use to determine
 -- it and keeps its variables.  So does one with a variable in no member's type that is
@@ -748,6 +750,7 @@ quantifyGoalVars mctx marks schemes = match dedupI (flatMap schemeIds schemes)
         schemes
           |> quantifyingPartners (partnerGoals mctx typed shared goals)
           |> map (quantifyingToo own)
+          |> quantifyCarriedIndices mctx goals
 
 -- The group's own variables in each of [goals] that has one only some members' types
 -- mention, and none that is in no member's type.  A variable of an enclosing binder is a
@@ -807,13 +810,33 @@ sharedSchemeIds (first :: rest) =
     (schemeIds first)
     rest
 
+-- A variable of a goal: of a type, of a row or of an authority.
+data OpenVar =
+  | OpenType (Ref Tyvar)
+  | OpenRow (Ref Effvar)
+  | OpenAuth (Ref Authvar)
+
+openMono : OpenVar -> Mono
+openMono (OpenType c) = TVar c
+openMono (OpenRow c) = TEff (EffRow [] (Some c))
+openMono (OpenAuth c) = TAuth (AVar c)
+
+-- One number for each variable: types are numbered apart from rows and authorities.
+openVarKey : OpenVar -> Int
+openVarKey (OpenType c) = 2 * tyvarId c
+openVarKey (OpenRow c) = indexVarKey (effvarId c)
+openVarKey (OpenAuth c) = indexVarKey (authvarId c)
+
+indexVarKey : Int -> Int
+indexVarKey id = 2 * id + 1
+
 -- A goal with variables of its group that no member's type mentions, [ogOpen];
 -- whether it also mentions one that every member's type does, and whether one that
 -- only some members' types do.
 data OpenGoal = OpenGoal {
   ogIface : IfaceRef,
   ogArgs : List Mono,
-  ogOpen : List (Ref Tyvar),
+  ogOpen : List OpenVar,
   ogAnchored : Bool,
   ogPartial : Bool,
 }
@@ -841,7 +864,10 @@ openGoals mctx typed shared goals =
     let isPartial c =
       let id = tyvarId c
       IdMap.has id typed && not (IdMap.has id shared)
-    match filterList isOpen cells
+    let indices = ownIndices mctx level args
+    match (map OpenType (filterList isOpen cells)
+      ++ map OpenRow (IdMap.values indices.liRows)
+      ++ map OpenAuth (IdMap.values indices.liAuths))
       [] => []
       open => [
         OpenGoal {
@@ -858,13 +884,16 @@ openGoals mctx typed shared goals =
       let judgedHere =
         idSetInsertAll
           (flatMap
-            (h => flatMap monoUnboundIds (uOblArgs mctx.mcGraph h.hwGoal))
+            (h =>
+              uOblArgs mctx.mcGraph h.hwGoal
+                |> flatMap monoUnboundIds
+                |> map (2 * _))
             mctx.mcCells.heldWrittenGoalsRef.value)
           IdMap.empty
       flatMap
         (g =>
           match (filterList
-            (c => not (IdMap.has (tyvarId c) judgedHere))
+            (c => not (IdMap.has (openVarKey c) judgedHere))
             g.ogOpen)
             [] => []
             open => [{ g | ogOpen = open }])
@@ -888,7 +917,7 @@ anchoredComponents goals =
         (at (i, g) =>
           fold
             (m c =>
-              let id = tyvarId c
+              let id = openVarKey c
               IdMap.insert id (i :: optionOr [] (IdMap.get id m)) m)
             at
             g.ogOpen)
@@ -924,7 +953,9 @@ reachedGoals graph goals vars (i :: rest)
   | IdMap.has i goals = reachedGoals graph goals vars rest
   | otherwise =
     let ids =
-      optionOr [] (IdMap.get i graph.ggGoals |> map (g => map tyvarId g.ogOpen))
+      optionOr
+        []
+        (IdMap.get i graph.ggGoals |> map (g => map openVarKey g.ogOpen))
     let fresh = filterList (v => not (IdMap.has v vars)) (dedupI ids)
     let next = flatMap (v => optionOr [] (IdMap.get v graph.ggAt)) fresh
     reachedGoals
@@ -945,34 +976,36 @@ mergeAlike mctx components =
     let key = componentKey component cells
     match omLookup key seen
       Some same =>
-        each ((a, b) => unify mctx (TVar a) (TVar b)) (zip cells same)
+        each ((a, b) => unify mctx (openMono a) (openMono b)) (zip cells same)
         (seen, kept)
       None => (omInsert key cells seen, cells :: kept)
   let (_, kept) = fold keep (omEmpty, []) components
-  flatMap (flatMap (c => monoUnboundIds (TVar c))) (reverse kept)
+  flatMap (flatMap (monoUnboundIds << openMono)) (reverse kept)
 
 -- The open variables of [component], in the order its goals mention them.
-openCellsOf : List OpenGoal -> List (Ref Tyvar)
+openCellsOf : List OpenGoal -> List OpenVar
 openCellsOf component =
   let add (seen, cells) c =
-    if IdMap.has (tyvarId c) seen then
+    if IdMap.has (openVarKey c) seen then
       (seen, cells)
     else
-      (IdMap.insert (tyvarId c) () seen, c :: cells)
+      (IdMap.insert (openVarKey c) () seen, c :: cells)
   reverse (snd (fold add (IdMap.empty, []) (flatMap (g => g.ogOpen) component)))
 
 -- [component]'s goals, each open variable written as its place in [cells].
-componentKey : List OpenGoal -> List (Ref Tyvar) -> String
+componentKey : List OpenGoal -> List OpenVar -> String
 componentKey component cells =
-  let places = IdMap.fromList (map ((i, c) => (tyvarId c, i)) (indexed cells))
-  let nameOf id = match IdMap.get id places
+  let places =
+    IdMap.fromList (map ((i, c) => (openVarKey c, i)) (indexed cells))
+  let nameAt keyOf id = match IdMap.get (keyOf id) places
     Some i => "o\{intToString i}"
     None => intToString id
+  let argKey = oblArgKeyNaming (nameAt (2 * _)) (nameAt indexVarKey)
   joinWith
     ";"
     (map
       (g =>
-        "\{lenKey (ifaceWordOf g.ogIface.irOrigin g.ogIface.irName)}\{joinWith "," (map (oblArgKeyNaming nameOf) g.ogArgs)}")
+        "\{lenKey (ifaceWordOf g.ogIface.irOrigin g.ogIface.irName)}\{joinWith "," (map argKey g.ogArgs)}")
       component)
 
 -- Leaves every variable of [t] and [force] to the enclosing scope.  A group does this

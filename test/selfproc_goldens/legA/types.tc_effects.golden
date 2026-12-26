@@ -7,6 +7,7 @@ beginEffectContract : ModuleCtx -> EffRow -> Mono -> EffectContract
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
 bodySpine : ModuleCtx -> Int -> Ty -> Ty
 borrowedEffectCells : ModuleCtx -> Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
+carriedTypes : ModuleCtx -> Map Int Unit -> (List Mono -> Bool) -> List UObligation -> List Mono
 checkArgEffVarCoverage : ModuleCtx -> Option String -> List (String, List Kind) -> String -> Option Loc -> Ty -> Unit
 checkArgEffVars : ModuleCtx -> Option String -> String -> Option Loc -> List (String, List Atom) -> List (String, List Atom) -> List String -> Unit
 checkEffVarAtoms : ModuleCtx -> String -> List (String, List Atom) -> List (String, Ref Effvar) -> Option Loc -> Unit
@@ -87,6 +88,8 @@ pairRows : EffRow -> EffRow -> List (Int, Int)
 passedRow : ModuleCtx -> Ty -> Option String
 performSiteIn : Option (Ref (List (Ref Effvar, Option Loc))) -> Mono -> Option Loc
 quantifiedByAll : Int -> List Mono -> Map Int Unit
+quantifyCarriedIndices : ModuleCtx -> List UObligation -> List Scheme -> List Scheme
+quantifyingIndices : LeftIndices -> Scheme -> Scheme
 quantifyingMembers : List (BindingRole, Mono) -> Map Int (List Int)
 recordEffectBody : ModuleCtx -> EffRow -> EffRow -> Unit
 recordLocalQuantified : GraphCtx -> Scheme -> Unit
@@ -98,6 +101,8 @@ reportRowLeak : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom
 reportSummaryFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure ObligationSite -> Unit
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 retainCarriedRows : ModuleCtx -> List Mono -> Map Int Unit -> Map Int Unit
+schemeAuthIds : Scheme -> List Int
+schemeRowIds : Scheme -> List Int
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
 settleOpenLocal : DynCtx -> (Int -> NumBoundaryDisposition) -> List Mono -> Unit
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit

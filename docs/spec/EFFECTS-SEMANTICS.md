@@ -2075,6 +2075,10 @@ no argument or result, only in the row the binding runs. `g x w = work (conv x w
 `Conv a b (Job e) => a -> b -> <e> Int`; the least solution of `e` at the binding would be the
 pure row, where the instance a use selects gives an effect
 (`test/dict_fixtures/goal-context-row.mdk`, `test/dict_fixtures/goal-context-row-rejected.mdk`).
+The scheme quantifies such a row or authority too where only its context has it, as the inner
+`conv` of `outer x y = conv x (idH (conv x y))` does
+(`test/dict_fixtures/goal-context-index-each-use.mdk`,
+`test/dict_fixtures/goal-context-index-each-use-rejected.mdk`).
 
 A row or an authority that a signature declares does not leave with a goal that names it: each
 caller of the signature chooses one, and no enclosing binding has it to solve
