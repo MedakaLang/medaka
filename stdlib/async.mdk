@@ -54,8 +54,8 @@
 
 import array.{fromList}
 import deque as D
-import list.{partition, replicate, reverse}
-import time.duration.{Duration, millis, toMillis}
+import list.{partition, replicate, reverse, splitAt}
+import time.duration.{Duration, hours, millis, toMillis}
 import time.instant.{Instant}
 
 -- Reading "now" and sleeping for a number of milliseconds, both performed in
@@ -516,7 +516,10 @@ dispatch back _ (Spawn child k) =
 -- Move every parked task whose wait is satisfied back to the queue, oldest
 -- first.  When `block` is set nothing is runnable: sleep through the earliest
 -- deadline or wait in the poller, and report a deadlock if neither can wake
--- anything.  When it is clear, only a zero-timeout poll is made.
+-- anything.  When it is clear, or a deadline or a flag wakes a task, only a
+-- zero-timeout poll is made.  The descriptors are asked about in every case: a
+-- program whose timers or flags are ready each round would otherwise never
+-- hear from one.
 --
 -- "Now" is read, and the poller called, only through a wait that is parked
 -- right now: a park table holding nothing but task flags — or nothing at all —
@@ -529,27 +532,40 @@ wakeParked : Ref (List (Async e Unit)) ->
 wakeParked back parked block =
   let soonest = earliestDeadline !parked
   let now = readNow soonest
-  let (ready, waiting) = partition (p => isReady now p) !parked
-  match ready
-    _ :: _ =>
+  let idle = block && not (any (p => isReady now p) !parked)
+  match fdWaitsOf !parked
+    None =>
+      let (ready, waiting) = partition (p => isReady now p) !parked
       parked := waiting
       requeue back ready
-    [] => match fdWaitsOf waiting
-      None => if not block then () else sleepThrough now soonest
-      Some (Poller poll, fdWaits) =>
-        match (poll
-          (fromList (map pollFd fdWaits))
-          (fromList (map pollInterest fdWaits))
-          (pollTimeout block now soonest))
-          Err e => panic ("async: poll failed: " ++ e)
-          Ok readiness =>
-            let satisfied = satisfiedWaits fdWaits (toList readiness)
-            let (woke, still) =
-              partition
-                (p => any (w => waitSatisfied satisfied w) (fst p))
-                waiting
-            parked := still
-            requeue back woke
+      if idle then sleepThrough now soonest
+    Some (Poller poll, fdWaits) =>
+      match (poll
+        (fromList (map pollFd fdWaits))
+        (fromList (map pollInterest fdWaits))
+        (pollTimeout idle now soonest))
+        Err e => panic ("async: poll failed: " ++ e)
+        Ok readiness =>
+          let (woke, still) = splitWoken now [] [] !parked (toList readiness)
+          parked := still
+          requeue back woke
+
+-- The parked tasks to wake after a poll and those to leave, each in the order of
+-- the table.  `readiness` holds a word for each descriptor wait of the table, in
+-- order, so every task takes as many words as it has such waits.
+splitWoken : Option Instant ->
+  List (List (Wait e), Unit -> <e> Async e Unit) ->
+  List (List (Wait e), Unit -> <e> Async e Unit) ->
+  List (List (Wait e), Unit -> <e> Async e Unit) ->
+  List Int ->
+  (List (List (Wait e), Unit -> <e> Async e Unit), List (List (Wait e), Unit -> <e> Async e Unit))
+splitWoken _ woke still [] _ = (reverse woke, reverse still)
+splitWoken now woke still (p :: rest) readiness =
+  let (own, others) = splitAt (count isFdWait (fst p)) readiness
+  if isReady now p || any (/= 0) own then
+    splitWoken now (p :: woke) still rest others
+  else
+    splitWoken now woke (p :: still) rest others
 
 -- The clock a parked deadline carries is the scheduler's only source of "now".
 readNow : Option (Instant, Timer e) -> <e> Option Instant
@@ -572,8 +588,11 @@ pollTimeout False _ _ = 0
 pollTimeout True (Some now) (Some (t, _)) = millisUntil now t
 pollTimeout True _ _ = -1
 
+-- A wait is cut to a day, and the scheduler looks at the clock again: a deadline
+-- can be further off than a count of milliseconds can say.
 millisUntil : Instant -> Instant -> Int
-millisUntil now t = max 0 (toMillis (Instant.durationBetween now t) + 1)
+millisUntil now t =
+  max 0 (toMillis (min (hours 24) (Instant.durationBetween now t)) + 1)
 
 -- `parked` holds newest first; requeue oldest first so waking is FIFO.
 requeue : Ref (List (Async e Unit)) ->
@@ -654,25 +673,6 @@ pollInterest : Wait e -> Int
 pollInterest (WaitRead _ _) = 1
 pollInterest (WaitWrite _ _) = 2
 pollInterest _ = 0
-
--- The waits whose parallel readiness word is non-zero.
-satisfiedWaits : List (Wait e) -> List Int -> List (Wait e)
-satisfiedWaits (w :: ws) (r :: rs) =
-  if r == 0 then satisfiedWaits ws rs else w :: satisfiedWaits ws rs
-satisfiedWaits _ _ = []
-
-waitSatisfied : List (Wait e) -> Wait e -> Bool
-waitSatisfied sat (WaitRead fd _) = any (w => isReadOf fd w) sat
-waitSatisfied sat (WaitWrite fd _) = any (w => isWriteOf fd w) sat
-waitSatisfied _ _ = False
-
-isReadOf : Int -> Wait e -> Bool
-isReadOf fd (WaitRead x _) = x == fd
-isReadOf _ _ = False
-
-isWriteOf : Int -> Wait e -> Bool
-isWriteOf fd (WaitWrite x _) = x == fd
-isWriteOf _ _ = False
 
 {- Doctests.
 

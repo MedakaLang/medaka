@@ -1,5 +1,5 @@
 # META
-source_lines=4243
+source_lines=4251
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{
@@ -120,7 +120,7 @@ import types.target_profile.{
   selectedProfile,
 }
 import tools.target_check.{ppTargetDiag}
-import tools.target_gate.{checkTargetJson, checkTargetRefusal}
+import tools.target_gate.{checkTargetJson, checkTargetRefusal, entryRowRefusal}
 import string.{lines, trimAscii}
 import int as Int
 -- The ONE argument parser.  Every verb's flag
@@ -3126,8 +3126,16 @@ analyzeTarget : String ->
   String ->
   EntryAsked ->
   <IO> Result String EntryAnalysis
-analyzeTarget verb target entry =
-  analyzeEntries verb target entry.enProfile [entry.enFn] (src => src)
+analyzeTarget verb target entry = andThen (analyzeEntries
+  verb
+  target
+  entry.enProfile
+  [entry.enFn]
+  (src =>
+    src)) (analysis =>
+  match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
+    Some refusal => Err refusal
+    None => Ok analysis)
 
 -- `analyzeTarget` for the functions [fns] of the target as [rewritten] gives
 -- its text: the file as it is, or with functions written after it that the
@@ -4286,7 +4294,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "ppTargetDiag" false))))
-(DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "checkTargetRefusal" false))))
+(DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "checkTargetRefusal" false) (mem "entryRowRefusal" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "flagValues" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
@@ -4636,7 +4644,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "judgedPolicy" (PWild PWild PWild PWild (PCon "PolicyAccept" (PVar "header") (PCon "NoSample" (PVar "why")))) (EApp (EVar "putStr") (EApp (EVar "displayText") (EBinOp "++" (EVar "header") (EVar "why")))))
 (DFunDef false "judgedPolicy" ((PVar "target") (PVar "given") (PVar "text") (PVar "fn") (PCon "PolicyAccept" (PVar "header") (PCon "Sample" (PVar "run")))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "run") (ELit LUnit))))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EVar "header")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoLet false false (PVar "policyText") (EMatch (EVar "text") (arm (PCon "Some" (PVar "read")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "samplePolicyEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "read"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "ended") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sampleRunEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EVar "policyText")) (EListLit (EApp (EVar "executablePath") (ELit LUnit)) (ELit (LString "check-policy")))) (EVar "given")) (EListLit (ELit (LString "--fn")) (EVar "fn") (EVar "target"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EApp (EApp (EApp (EVar "sampleReport") (EVar "target")) (EVar "fn")) (EVar "ended")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "analyzeTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "EntryAsked") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis")))))))
-(DFunDef false "analyzeTarget" ((PVar "verb") (PVar "target") (PVar "entry")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeEntries") (EVar "verb")) (EVar "target")) (EFieldAccess (EVar "entry") "enProfile")) (EListLit (EFieldAccess (EVar "entry") "enFn"))) (ELam ((PVar "src")) (EVar "src"))))
+(DFunDef false "analyzeTarget" ((PVar "verb") (PVar "target") (PVar "entry")) (EApp (EApp (EVar "andThen") (EApp (EApp (EApp (EApp (EApp (EVar "analyzeEntries") (EVar "verb")) (EVar "target")) (EFieldAccess (EVar "entry") "enProfile")) (EListLit (EFieldAccess (EVar "entry") "enFn"))) (ELam ((PVar "src")) (EVar "src")))) (ELam ((PVar "analysis")) (EMatch (EApp (EApp (EApp (EApp (EVar "entryRowRefusal") (EFieldAccess (EVar "entry") "enFn")) (EVar "target")) (EUnOp "!" (EVar "modulePathMap"))) (EFieldAccess (EVar "analysis") "eaTarget")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "Err") (EVar "refusal"))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "analysis")))))))
 (DTypeSig false "analyzeEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis")))))))))
 (DFunDef false "analyzeEntries" ((PVar "verb") (PVar "target") (PVar "profile") (PVar "fns") (PVar "rewritten")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EVar "carryTargetProfile") (EVar "profile")) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "tsrc") (EApp (EVar "rewritten") (EApp (EVar "orExit") (EApp (EApp (EVar "readKeptTarget") (EVar "verb")) (EVar "target"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (EApp (EApp (EVar "heldSourceOverride") (EVar "target")) (EVar "tsrc"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (arm (PCon "Ok" (PVar "modsWithPath")) () (EApp (EApp (EVar "andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeLoaded") (EVar "prelude")) (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "fns")) (EVar "modsWithPath"))) (EApp (EApp (EVar "withLinkedLibraries") (EVar "stdlibDir")) (EVar "target"))))))))
 (DTypeSig false "entryInputs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveInputs") (TyCon "DriveInputs")))))
@@ -4799,7 +4807,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "ppTargetDiag" false))))
-(DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "checkTargetRefusal" false))))
+(DUse false (UseGroup ("tools" "target_gate") ((mem "checkTargetJson" false) (mem "checkTargetRefusal" false) (mem "entryRowRefusal" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "oneOf" false) (mem "parse" false) (mem "flag" false) (mem "flagValue" false) (mem "lastValue" false) (mem "flagValues" false) (mem "unknownFlagMessage" false) (mem "usageExitCode" false) (mem "withStrictDash" false))))
@@ -5149,7 +5157,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "judgedPolicy" (PWild PWild PWild PWild (PCon "PolicyAccept" (PVar "header") (PCon "NoSample" (PVar "why")))) (EApp (EVar "putStr") (EApp (EVar "displayText") (EBinOp "++" (EVar "header") (EVar "why")))))
 (DFunDef false "judgedPolicy" ((PVar "target") (PVar "given") (PVar "text") (PVar "fn") (PCon "PolicyAccept" (PVar "header") (PCon "Sample" (PVar "run")))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (EVar "sampleRunEnv")) (ELit (LString ""))) (EVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "run") (ELit LUnit))))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EVar "header")))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoLet false false (PVar "policyText") (EMatch (EVar "text") (arm (PCon "Some" (PVar "read")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "samplePolicyEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "read"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "ended") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sampleRunEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "")))) (EVar "policyText")) (EListLit (EApp (EVar "executablePath") (ELit LUnit)) (ELit (LString "check-policy")))) (EVar "given")) (EListLit (ELit (LString "--fn")) (EVar "fn") (EVar "target"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "displayText") (EApp (EApp (EApp (EVar "sampleReport") (EVar "target")) (EVar "fn")) (EVar "ended")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "analyzeTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "EntryAsked") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis")))))))
-(DFunDef false "analyzeTarget" ((PVar "verb") (PVar "target") (PVar "entry")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeEntries") (EVar "verb")) (EVar "target")) (EFieldAccess (EVar "entry") "enProfile")) (EListLit (EFieldAccess (EVar "entry") "enFn"))) (ELam ((PVar "src")) (EVar "src"))))
+(DFunDef false "analyzeTarget" ((PVar "verb") (PVar "target") (PVar "entry")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EApp (EApp (EApp (EVar "analyzeEntries") (EVar "verb")) (EVar "target")) (EFieldAccess (EVar "entry") "enProfile")) (EListLit (EFieldAccess (EVar "entry") "enFn"))) (ELam ((PVar "src")) (EVar "src")))) (ELam ((PVar "analysis")) (EMatch (EApp (EApp (EApp (EApp (EVar "entryRowRefusal") (EFieldAccess (EVar "entry") "enFn")) (EVar "target")) (EUnOp "!" (EVar "modulePathMap"))) (EFieldAccess (EVar "analysis") "eaTarget")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "Err") (EVar "refusal"))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "analysis")))))))
 (DTypeSig false "analyzeEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis")))))))))
 (DFunDef false "analyzeEntries" ((PVar "verb") (PVar "target") (PVar "profile") (PVar "fns") (PVar "rewritten")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoExpr (EApp (EApp (EApp (EVar "carryTargetProfile") (EVar "profile")) (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "prelude") (EApp (EVar "orExit") (EApp (EVar "readPreludeSources") (EVar "stdlibDir")))) (DoLet false false (PVar "tsrc") (EApp (EVar "rewritten") (EApp (EVar "orExit") (EApp (EApp (EVar "readKeptTarget") (EVar "verb")) (EVar "target"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (EApp (EApp (EVar "heldSourceOverride") (EVar "target")) (EVar "tsrc"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))) (arm (PCon "Ok" (PVar "modsWithPath")) () (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeLoaded") (EVar "prelude")) (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "fns")) (EVar "modsWithPath"))) (EApp (EApp (EVar "withLinkedLibraries") (EVar "stdlibDir")) (EVar "target"))))))))
 (DTypeSig false "entryInputs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveInputs") (TyCon "DriveInputs")))))

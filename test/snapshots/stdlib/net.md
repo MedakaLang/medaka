@@ -1,5 +1,5 @@
 # META
-source_lines=407
+source_lines=435
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP connections and name resolution.
@@ -43,9 +43,9 @@ import bytes.{Bytes, fromArrayAssumeByteDomain}
 import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
 import net.ip_addr.{IpAddr}
-import vector.{Vector, new, pushInPlace, toArray}
+import vector.{Vector, last, new, pushInPlace, toArray, truncateInPlace}
 import string.{contains, fromUtf8}
-import time.duration.{Duration, toMillis}
+import time.duration.{Duration, micros, millis, nanos, toMillis}
 import u8 as U8
 import test.{expectAll, expectEqual}
 
@@ -148,8 +148,9 @@ send conn bs =
 
 {- | Receives up to `n` bytes in one call.
 
-   An empty result means the peer has closed the connection. `recvAll` is
-   the form that reads to the end. -}
+   An empty result means the peer has closed the connection, unless `n` is
+   zero: that asks for nothing, and the answer is empty at once. A negative
+   `n` is an error. `recvAll` is the form that reads to the end. -}
 export
 recv : Connection h -> Int -> <Net h> Result IoError Bytes
 recv conn n =
@@ -301,12 +302,13 @@ recvLineLoop conn buf = go ()
         else
           let b = U8.toInt chunk[0]
           if b == 10 then
+            if last buf == Some 13 then truncateInPlace (length buf - 1) buf
             Ok (Some (fromUtf8 (toArray buf)))
           else
             pushInPlace b buf
             go ()
 
-{- | Receives one line, without its newline.
+{- | Receives one line, without its line end, `\n` or `\r\n`.
 
    `None` when the peer has closed the connection and nothing was pending.
    A final line with no newline is still returned. Reads one byte per call,
@@ -344,11 +346,37 @@ closeListener lis = mapErr fromHostText (netCloseListener lis)
 
 {- | Sets a connection's send and receive timeout.
 
-   A zero duration means no timeout. Set one on any long-lived connection
-   so a stalled peer cannot block forever. -}
+   A send or a receive that has waited this long is an error of kind
+   `io_error.TimedOut`. A zero duration means no timeout, a negative one is an
+   error, and any other is rounded up to a whole millisecond. Set one on any
+   long-lived connection so a stalled peer cannot block forever. -}
 export
 setTimeout : Connection h -> Duration -> <Net h> Result IoError Unit
-setTimeout conn d = mapErr fromHostText (netSetTimeout conn (toMillis d))
+setTimeout conn d = mapErr fromHostText (netSetTimeout conn (timeoutMillis d))
+
+-- [d] in milliseconds, away from zero: cut the other way, the shortest limits
+-- would be the 0 that means none.
+timeoutMillis : Duration -> Int
+timeoutMillis d =
+  let whole = toMillis d
+  if millis whole == d then
+    whole
+  else if d < millis 0 then
+    whole - 1
+  else
+    whole + 1
+
+test "a timeout is rounded away from the zero that means none" =
+  expectEqual
+    [0, 1, 2, 5, 0 - 1, 0 - 2]
+    (map timeoutMillis [
+      nanos 0,
+      nanos 1,
+      micros 1500,
+      millis 5,
+      nanos (0 - 1),
+      micros (0 - 1500),
+    ])
 
 {- | Connects to `host` on `port`, runs `body` on the connection, and closes
    it whatever `body` returns.
@@ -417,9 +445,9 @@ serve lis handle = go ()
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("net" "ip_addr") ((mem "IpAddr" false))))
 (DUse false (UseAlias ("net" "ip_addr") "IpAddr"))
-(DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
+(DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "last" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false) (mem "truncateInPlace" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "micros" false) (mem "millis" false) (mem "nanos" false) (mem "toMillis" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeAlias true "Connection" ("h") (TyApp (TyCon "Socket") (TyVar "h")))
@@ -467,7 +495,7 @@ serve lis handle = go ()
 (DTypeSig true "sendLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "sendLine" ((PVar "conn") (PVar "s")) (EApp (EApp (EVar "sendString") (EVar "conn")) (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
 (DTypeSig false "recvLineLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "Vector") (TyCon "Int")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "recvLineLoop" ((PVar "conn") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 1))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EIf (EApp (EVar "isEmpty") (EVar "buf")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf")))))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "chunk")) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "==" (EVar "b") (ELit (LInt 10))) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf"))))) (EBlock (DoExpr (EApp (EApp (EVar "pushInPlace") (EVar "b")) (EVar "buf"))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "recvLineLoop" ((PVar "conn") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 1))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EIf (EApp (EVar "isEmpty") (EVar "buf")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf")))))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "chunk")) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "==" (EVar "b") (ELit (LInt 10))) (EBlock (DoExpr (EIf (EBinOp "==" (EApp (EVar "last") (EVar "buf")) (EApp (EVar "Some") (ELit (LInt 13)))) (EApp (EApp (EVar "truncateInPlace") (EBinOp "-" (EApp (EVar "length") (EVar "buf")) (ELit (LInt 1)))) (EVar "buf")) (ELit LUnit))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf"))))))) (EBlock (DoExpr (EApp (EApp (EVar "pushInPlace") (EVar "b")) (EVar "buf"))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig true "recvLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "recvLine" ((PVar "conn")) (EApp (EApp (EVar "recvLineLoop") (EVar "conn")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig true "shutdown" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Shutdown") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
@@ -481,7 +509,10 @@ serve lis handle = go ()
 (DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "closeListener" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netCloseListener") (EVar "lis"))))
 (DTypeSig true "setTimeout" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Duration") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "toMillis") (EVar "d")))))
+(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "timeoutMillis") (EVar "d")))))
+(DTypeSig false "timeoutMillis" (TyFun (TyCon "Duration") (TyCon "Int")))
+(DFunDef false "timeoutMillis" ((PVar "d")) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "toMillis") (EVar "d"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "millis") (EVar "whole")) (EVar "d")) (EVar "whole") (EIf (EBinOp "<" (EVar "d") (EApp (EVar "millis") (ELit (LInt 0)))) (EBinOp "-" (EVar "whole") (ELit (LInt 1))) (EBinOp "+" (EVar "whole") (ELit (LInt 1))))))))
+(DTest false "a timeout is rounded away from the zero that means none" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 5)) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 2))))) (EApp (EApp (EVar "map") (EVar "timeoutMillis")) (EListLit (EApp (EVar "nanos") (ELit (LInt 0))) (EApp (EVar "nanos") (ELit (LInt 1))) (EApp (EVar "micros") (ELit (LInt 1500))) (EApp (EVar "millis") (ELit (LInt 5))) (EApp (EVar "nanos") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "micros") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1500))))))))
 (DTypeSig true "withConnection" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "host")) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))
 (DFunDef false "withConnection" ((PVar "host") (PVar "port") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "connect") (EVar "host")) (EVar "port"))) (ELam ((PVar "conn")) (ELet false (PVar "r") (EApp (EVar "body") (EVar "conn")) (ELet false PWild (EApp (EApp (EVar "bestEffort") (ELit (LString "the connection is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"))) (EApp (EVar "close") (EVar "conn"))) (EVar "r"))))))
 (DTypeSig true "withListener" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Listener") (TyVar "addr")) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))
@@ -496,9 +527,9 @@ serve lis handle = go ()
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("net" "ip_addr") ((mem "IpAddr" false))))
 (DUse false (UseAlias ("net" "ip_addr") "IpAddr"))
-(DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
+(DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "last" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false) (mem "truncateInPlace" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "micros" false) (mem "millis" false) (mem "nanos" false) (mem "toMillis" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
 (DTypeAlias true "Connection" ("h") (TyApp (TyCon "Socket") (TyVar "h")))
@@ -546,7 +577,7 @@ serve lis handle = go ()
 (DTypeSig true "sendLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "String") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
 (DFunDef false "sendLine" ((PVar "conn") (PVar "s")) (EApp (EApp (EVar "sendString") (EVar "conn")) (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
 (DTypeSig false "recvLineLoop" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyApp (TyCon "Vector") (TyCon "Int")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "recvLineLoop" ((PVar "conn") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 1))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EIf (EApp (EMethodRef "isEmpty") (EVar "buf")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf")))))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "chunk")) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "==" (EVar "b") (ELit (LInt 10))) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf"))))) (EBlock (DoExpr (EApp (EApp (EVar "pushInPlace") (EVar "b")) (EVar "buf"))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "recvLineLoop" ((PVar "conn") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "recv") (EVar "conn")) (ELit (LInt 1))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "chunk")) () (EIf (EApp (EVar "B.isEmpty") (EVar "chunk")) (EIf (EApp (EMethodRef "isEmpty") (EVar "buf")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf")))))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "chunk")) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp "==" (EVar "b") (ELit (LInt 10))) (EBlock (DoExpr (EIf (EBinOp "==" (EApp (EVar "last") (EVar "buf")) (EApp (EVar "Some") (ELit (LInt 13)))) (EApp (EApp (EVar "truncateInPlace") (EBinOp "-" (EApp (EMethodRef "length") (EVar "buf")) (ELit (LInt 1)))) (EVar "buf")) (ELit LUnit))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "Some") (EApp (EVar "fromUtf8") (EApp (EVar "toArray") (EVar "buf"))))))) (EBlock (DoExpr (EApp (EApp (EVar "pushInPlace") (EVar "b")) (EVar "buf"))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig true "recvLine" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "recvLine" ((PVar "conn")) (EApp (EApp (EVar "recvLineLoop") (EVar "conn")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig true "shutdown" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Shutdown") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
@@ -560,7 +591,10 @@ serve lis handle = go ()
 (DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "closeListener" ((PVar "lis")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "netCloseListener") (EVar "lis"))))
 (DTypeSig true "setTimeout" (TyFun (TyApp (TyCon "Connection") (TyVar "h")) (TyFun (TyCon "Duration") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "toMillis") (EVar "d")))))
+(DFunDef false "setTimeout" ((PVar "conn") (PVar "d")) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EApp (EVar "netSetTimeout") (EVar "conn")) (EApp (EVar "timeoutMillis") (EVar "d")))))
+(DTypeSig false "timeoutMillis" (TyFun (TyCon "Duration") (TyCon "Int")))
+(DFunDef false "timeoutMillis" ((PVar "d")) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "toMillis") (EVar "d"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "millis") (EVar "whole")) (EVar "d")) (EVar "whole") (EIf (EBinOp "<" (EVar "d") (EApp (EVar "millis") (ELit (LInt 0)))) (EBinOp "-" (EVar "whole") (ELit (LInt 1))) (EBinOp "+" (EVar "whole") (ELit (LInt 1))))))))
+(DTest false "a timeout is rounded away from the zero that means none" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 5)) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 2))))) (EApp (EApp (EMethodRef "map") (EVar "timeoutMillis")) (EListLit (EApp (EVar "nanos") (ELit (LInt 0))) (EApp (EVar "nanos") (ELit (LInt 1))) (EApp (EVar "micros") (ELit (LInt 1500))) (EApp (EVar "millis") (ELit (LInt 5))) (EApp (EVar "nanos") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "micros") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1500))))))))
 (DTypeSig true "withConnection" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "host")) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "host"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))
 (DFunDef false "withConnection" ((PVar "host") (PVar "port") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "connect") (EVar "host")) (EVar "port"))) (ELam ((PVar "conn")) (ELet false (PVar "r") (EApp (EVar "body") (EVar "conn")) (ELet false PWild (EApp (EApp (EVar "bestEffort") (ELit (LString "the connection is being torn down and `body`'s result is what the caller needs; a failed close has no recovery"))) (EApp (EVar "close") (EVar "conn"))) (EVar "r"))))))
 (DTypeSig true "withListener" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyFun (TyApp (TyCon "Listener") (TyVar "addr")) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyEffect ((atom "Net" (name "addr"))) (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))))))

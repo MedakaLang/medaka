@@ -1,10 +1,11 @@
 # META
-source_lines=127
+source_lines=147
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/target_gate.mdk — the selected profile's refusal of a program
 -- a check drive accepted, for every verb and tool that checks one: `check`
--- (text and `--json`), `medaka test`, the language server and `medaka mcp`.
+-- (text and `--json`), `medaka test`, the language server and `medaka mcp`,
+-- and of the entry `manifest` and `check-policy` read a row from.
 --
 -- The rules are `tools/target_check.mdk`'s.  This module reads their inputs off
 -- the drive that typechecked the program and folds a refusal into each shape a
@@ -17,9 +18,11 @@ import driver.diagnostics.{
 import driver.main_autoprint.{entryDeclaresMain, shouldAutoPrintMain}
 import frontend.desugar_cache.{desugaredPrelude}
 import support.path.{dirOf}
-import support.util.{lookupAssoc}
+import support.util.{joinNl, lookupAssoc}
 import tools.check_policy.{TargetInputs(..), effectModules, namedOutputs}
-import tools.target_check.{foldTargetDiags, targetDiagFile, targetRefusal}
+import tools.target_check.{
+  foldTargetDiags, ppTargetDiag, targetDiagFile, targetRefusal
+}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveOutputs(..)}
 import list.{last}
@@ -36,6 +39,23 @@ checkTargetRefusal rsrc csrc target paths drive = match !selectedProfile
   None => []
   Some profile =>
     targetRefusal profile target paths (targetInputs rsrc csrc drive)
+
+-- The verdict on the entry [fn] of [target] whose row `manifest` prints and
+-- `check-policy` judges, as `check` prints it, or `None`.  The profile judges
+-- the program a run starts, so only `main` is judged: a target `check`
+-- refuses has no row to grant.
+export
+entryRowRefusal : String ->
+  String ->
+  List (String, String) ->
+  TargetInputs ->
+  <IO> Option String
+entryRowRefusal fn target paths inputs = match !selectedProfile
+  Some profile if fn
+    == "main" => match targetRefusal profile target paths inputs
+    [] => None
+    ds => Some (joinNl (map (ppTargetDiag target (readFileSafe target)) ds))
+  _ => None
 
 -- The verdict of a tool that is handed any file of a project.  A library or a
 -- test file declares no `main`, so it is no program the profile could refuse.
@@ -135,15 +155,17 @@ reportKey _ _ path = path
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "entryDeclaresMain" false) (mem "shouldAutoPrintMain" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectModules" false) (mem "namedOutputs" false))))
-(DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
+(DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "ppTargetDiag" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeAlias true "TargetJudge" () (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Diag")))))))))
 (DTypeSig true "checkTargetRefusal" (TyCon "TargetJudge"))
 (DFunDef false "checkTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "paths") (PVar "drive")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "profile")) () (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EVar "profile")) (EVar "target")) (EVar "paths")) (EApp (EApp (EApp (EVar "targetInputs") (EVar "rsrc")) (EVar "csrc")) (EVar "drive"))))))
+(DTypeSig true "entryRowRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "entryRowRefusal" ((PVar "fn") (PVar "target") (PVar "paths") (PVar "inputs")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "Some" (PVar "profile")) ((GBool (EBinOp "==" (EVar "fn") (ELit (LString "main"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EVar "profile")) (EVar "target")) (EVar "paths")) (EVar "inputs")) (arm (PList) () (EVar "None")) (arm (PVar "ds") () (EApp (EVar "Some") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EApp (EVar "readFileSafe") (EVar "target")))) (EVar "ds"))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "entryTargetRefusal" (TyCon "TargetJudge"))
 (DFunDef false "entryTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "paths") (PVar "drive")) (EIf (EApp (EVar "entryDeclaresMain") (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "paths")) (EVar "drive")) (EListLit)))
 (DTypeSig false "targetInputs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckDrive") (TyCon "TargetInputs")))))
@@ -162,15 +184,17 @@ reportKey _ _ path = path
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "entryDeclaresMain" false) (mem "shouldAutoPrintMain" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectModules" false) (mem "namedOutputs" false))))
-(DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
+(DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "ppTargetDiag" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeAlias true "TargetJudge" () (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Diag")))))))))
 (DTypeSig true "checkTargetRefusal" (TyCon "TargetJudge"))
 (DFunDef false "checkTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "paths") (PVar "drive")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "profile")) () (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EVar "profile")) (EVar "target")) (EVar "paths")) (EApp (EApp (EApp (EVar "targetInputs") (EVar "rsrc")) (EVar "csrc")) (EVar "drive"))))))
+(DTypeSig true "entryRowRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "entryRowRefusal" ((PVar "fn") (PVar "target") (PVar "paths") (PVar "inputs")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "Some" (PVar "profile")) ((GBool (EBinOp "==" (EVar "fn") (ELit (LString "main"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "targetRefusal") (EVar "profile")) (EVar "target")) (EVar "paths")) (EVar "inputs")) (arm (PList) () (EVar "None")) (arm (PVar "ds") () (EApp (EVar "Some") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppTargetDiag") (EVar "target")) (EApp (EVar "readFileSafe") (EVar "target")))) (EVar "ds"))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "entryTargetRefusal" (TyCon "TargetJudge"))
 (DFunDef false "entryTargetRefusal" ((PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "paths") (PVar "drive")) (EIf (EApp (EVar "entryDeclaresMain") (EFieldAccess (EVar "drive") "cdMods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkTargetRefusal") (EVar "rsrc")) (EVar "csrc")) (EVar "target")) (EVar "paths")) (EVar "drive")) (EListLit)))
 (DTypeSig false "targetInputs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckDrive") (TyCon "TargetInputs")))))

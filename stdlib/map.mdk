@@ -1386,7 +1386,24 @@ export impl Monoid (Map k v) requires Ord k where
    fromList [] -}
 export
 countOn : Ord k => (a -> <e> k) -> List a -> <e> Map k Int
-countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
+countOn key xs = map (cell => !cell) (fold (m x => countKey (key x) m) Tip xs)
+
+-- `countKey` and `collectAt` write the cell a repeat key already has, so only
+-- a new key rebuilds a path. The cells stay inside the fold that made them:
+-- `countOn` and `groupOn` return a map of what the cells hold at the end.
+countKey : Ord k => k -> Map k (Ref Int) -> Map k (Ref Int)
+countKey k cells = match get k cells
+  Some cell =>
+    cell := !cell + 1
+    cells
+  None => insert k (Ref 1) cells
+
+collectAt : Ord k => k -> a -> Map k (Ref (List a)) -> Map k (Ref (List a))
+collectAt k x cells = match get k cells
+  Some cell =>
+    cell := x :: !cell
+    cells
+  None => insert k (Ref [x]) cells
 
 {- | The elements of the list collected under the key each maps to.
 
@@ -1399,7 +1416,7 @@ countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
 export
 groupOn : Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)
 groupOn key xs =
-  map reverse (fold (m x => insertWith (++) (key x) [x] m) Tip xs)
+  map (cell => reverse !cell) (fold (m x => collectAt (key x) x m) Tip xs)
 
 -- # Invariants
 

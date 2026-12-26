@@ -1,0 +1,73 @@
+-- What a blocking call does at the edges of its count and its time limit.  A
+-- receive asks the peer for nothing when its count is zero, and its buffer does
+-- not grow with the count.  A limit that passes is `TimedOut`, the shortest one
+-- is still a limit, and both hold on a connection `net_async` has used, which
+-- is non-blocking from then on.
+import async.{run}
+import bytes as B
+import io_error.{IoError, toHostText}
+import net as N
+import net.{Connection}
+import net_async as A
+import time.duration.{millis, nanos}
+
+kind : Result IoError a -> String
+kind (Ok _) = "ok"
+kind (Err e) = debug e.kind
+
+-- Sends to a peer that never reads, until a send fails.
+fill : Connection * -> <Net> String
+fill conn = match N.send conn (B.fromArrayAssumeByteDomain (arrayMake 65536 1))
+  Ok _ => fill conn
+  Err e => debug e.kind
+
+checks : Connection * ->
+  Connection * ->
+  <Clock, Net, Stdout> Result IoError Unit
+checks client server = do
+  zero <- N.recv client 0
+  let _ = println "nothing asked for: \{B.length zero}"
+  let _ = println "negative count: \{kind (N.recv client (-1))}"
+  let _ = println "negative limit: \{kind (N.setTimeout client (nanos (-1)))}"
+  () <- N.setTimeout client (nanos 1)
+  let _ = println "shortest limit: \{kind (N.recv client 10)}"
+  () <- N.sendString server "abc"
+  () <- N.setTimeout client (millis 0)
+  some <- N.recv client 1000000000000
+  let _ = println "huge count: \{B.length some}"
+  let _ =
+    println "async receive: \{kind (run (A.recvWithin (millis 0) client 10))}"
+  () <- N.setTimeout client (millis 20)
+  let _ = println "limit after async: \{kind (N.recv client 10)}"
+  let _ = println "stalled send after async: \{fill client}"
+  () <- N.setTimeout server (millis 20)
+  let _ = println "stalled send: \{fill server}"
+  () <- N.close server
+  Ok ()
+
+-- A line's end is LF or CRLF; a CR anywhere else is part of the line.
+linesOf : Connection * -> Connection * -> <Net, Stdout> Result IoError Unit
+linesOf client server = do
+  () <- N.sendString server "a\r\nb\n\r\nc\rd\ne\r"
+  () <- N.close server
+  printLines client
+
+printLines : Connection * -> <Net, Stdout> Result IoError Unit
+printLines conn = match N.recvLine conn
+  Ok (Some line) =>
+    println "line: \{debug line}"
+    printLines conn
+  Ok None => Ok ()
+  Err e => Err e
+
+main = match (do
+  lis <- N.listen "127.0.0.1" 0
+  port <- N.listenPort lis
+  client <- N.connect "127.0.0.1" port
+  server <- N.accept lis
+  () <- checks client server
+  second <- N.connect "127.0.0.1" port
+  peer <- N.accept lis
+  linesOf second peer)
+  Ok () => println "done"
+  Err e => println (toHostText e)

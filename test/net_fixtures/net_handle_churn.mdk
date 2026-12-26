@@ -1,8 +1,7 @@
 -- Closed sockets leave nothing behind, so a server that opens and closes them
--- for ever does not grow. An entry left behind for each socket below would add
--- well over the allowance to the resident size, which is read where the system
--- has /proc, once the sockets before it have allocated more than the collector
--- lets pass between two collections.
+-- for ever does not grow. An entry left behind for each socket would add well
+-- over the allowance to the resident size in every round, which is read where
+-- the system has /proc; the heap may still grow in the first ones.
 import string.{words}
 
 orDie : String -> Result String a -> a
@@ -46,19 +45,25 @@ residentPages () = match readFile "/proc/self/statm"
     _ :: resident :: _ => stringToInt resident
     _ => None
 
-main : <FileRead "/proc/self/statm", Net, Stdout> Unit
-main =
-  let lis = orDie "listen" (netTcpListen "127.0.0.1" 0)
-  let port = orDie "listenPort" (netListenPort lis)
-  connections lis port 200
-  closeAll (held 200)
-  listeners 250000
+-- What the resident size grew by in the first round that stayed within the
+-- allowance, or in the last of `n`.
+settled : Int -> <FileRead "/proc/self/statm", Net> Int
+settled n =
   let before = residentPages ()
   listeners 60000
   let after = residentPages ()
   let grown = match (before, after)
     (Some b, Some a) => a - b
     _ => 0
+  if grown <= 256 || n == 1 then grown else settled (n - 1)
+
+main : <FileRead "/proc/self/statm", Net, Stdout> Unit
+main =
+  let lis = orDie "listen" (netTcpListen "127.0.0.1" 0)
+  let port = orDie "listenPort" (netListenPort lis)
+  connections lis port 200
+  closeAll (held 200)
+  let grown = settled 12
   putStrLn (if grown <= 256 then "steady" else "grew by \{debug grown} pages")
   connections lis port 1
   putStrLn "done"

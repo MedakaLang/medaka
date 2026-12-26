@@ -1,0 +1,15 @@
+nothing asked for: 0
+negative count: InvalidInput
+negative limit: InvalidInput
+shortest limit: TimedOut
+huge count: 3
+async receive: TimedOut
+limit after async: TimedOut
+stalled send after async: TimedOut
+stalled send: TimedOut
+line: "a"
+line: "b"
+line: ""
+line: "c\rd"
+line: "e\r"
+done

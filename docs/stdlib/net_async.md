@@ -85,7 +85,9 @@ recv conn n
 Receives up to `n` bytes, parking until some arrive.
 
 The result holds what arrived, which may be fewer than `n` bytes. An
-empty result means the peer has closed the connection.
+empty result means the peer has closed the connection, unless `n` is zero:
+that asks for nothing, and the answer is empty at once. A negative `n` is
+an error.
 
 ## `recvWithin`
 
@@ -196,7 +198,9 @@ serve lis handle
 Accepts connections until `accept` fails, running `handle` on each in
 a task of its own and closing the connection when the handler finishes.
 
-A failure in `handle` closes that connection and the loop continues. A
-failure in `accept`, including the listener being closed, ends the loop
-with the error.
+A failure in `handle` closes that connection and the loop continues. With
+too many files open to accept another connection, the loop waits a moment
+and tries again, while the running handlers close theirs. Any other failure
+in `accept`, including the listener being closed, ends the loop with the
+error.
 

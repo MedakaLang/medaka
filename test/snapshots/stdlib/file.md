@@ -1,5 +1,5 @@
 # META
-source_lines=496
+source_lines=499
 stages=DESUGAR,MARK
 # SOURCE
 {- | Scoped binary file access with explicit read and write failures.
@@ -44,12 +44,13 @@ stages=DESUGAR,MARK
 import byte_builder.{Builder, buildBytes, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
-import io_error.{IoError, Kind(..), newAt}
+import io_error.{IoError, Kind(..), fromHostTextAt, newAt}
 import list.{reverse}
 
 -- The host reports a failure as a number and its own text. A directory where
 -- a file was wanted and a path that runs through a file are two numbers, so
--- each has its own kind.
+-- each has its own kind. A failure with no number of its own is `Other` here,
+-- and its text opens with the host's token.
 errorKind : Int -> Kind
 errorKind 1 = NotFound
 errorKind 2 = PermissionDenied
@@ -65,7 +66,9 @@ errorKind _ = Other
 -- [IsADirectory, NotADirectory]
 
 fileError : String -> (Int, String) -> IoError
-fileError path (kind, message) = newAt path (errorKind kind) message
+fileError path (kind, message) = match errorKind kind
+  Other => fromHostTextAt path message
+  known => newAt path known message
 
 -- | An open byte reader, with the authority of its path.
 export data Reader (path : Authority FileRead) =
@@ -503,7 +506,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DUse false (UseGroup ("byte_builder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "new" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
-(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "newAt" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "newAt" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DTypeSig false "errorKind" (TyFun (TyCon "Int") (TyCon "Kind")))
 (DFunDef false "errorKind" ((PLit (LInt 1))) (EVar "NotFound"))
@@ -516,7 +519,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DFunDef false "errorKind" ((PLit (LInt 9))) (EVar "NotCapable"))
 (DFunDef false "errorKind" (PWild) (EVar "Other"))
 (DTypeSig false "fileError" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "IoError"))))
-(DFunDef false "fileError" ((PVar "path") (PTuple (PVar "kind") (PVar "message"))) (EApp (EApp (EApp (EVar "newAt") (EVar "path")) (EApp (EVar "errorKind") (EVar "kind"))) (EVar "message")))
+(DFunDef false "fileError" ((PVar "path") (PTuple (PVar "kind") (PVar "message"))) (EMatch (EApp (EVar "errorKind") (EVar "kind")) (arm (PCon "Other") () (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "message"))) (arm (PVar "known") () (EApp (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "known")) (EVar "message")))))
 (DData Abstract "Reader" ("path") ((variant "Reader" (ConPos (TyQual (TyCon "String") "path") (TyCon "Int") (TyApp (TyCon "Ref") (TyTuple (TyCon "Bytes") (TyCon "Int")))))) ())
 (DData Abstract "Writer" ("path") ((variant "Writer" (ConPos (TyQual (TyCon "String") "path") (TyCon "Int") (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "List") (TyCon "Bytes")) (TyCon "Int")))))) ())
 (DTypeSig true "openReader" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Reader") (TyVar "path"))))))
@@ -587,7 +590,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DUse false (UseGroup ("byte_builder") ((mem "Builder" false) (mem "buildBytes" false) (mem "emitBytes" false) (mem "new" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
-(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "newAt" false))))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "newAt" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DTypeSig false "errorKind" (TyFun (TyCon "Int") (TyCon "Kind")))
 (DFunDef false "errorKind" ((PLit (LInt 1))) (EVar "NotFound"))
@@ -600,7 +603,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DFunDef false "errorKind" ((PLit (LInt 9))) (EVar "NotCapable"))
 (DFunDef false "errorKind" (PWild) (EVar "Other"))
 (DTypeSig false "fileError" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "IoError"))))
-(DFunDef false "fileError" ((PVar "path") (PTuple (PVar "kind") (PVar "message"))) (EApp (EApp (EApp (EVar "newAt") (EVar "path")) (EApp (EVar "errorKind") (EVar "kind"))) (EVar "message")))
+(DFunDef false "fileError" ((PVar "path") (PTuple (PVar "kind") (PVar "message"))) (EMatch (EApp (EVar "errorKind") (EVar "kind")) (arm (PCon "Other") () (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "message"))) (arm (PVar "known") () (EApp (EApp (EApp (EVar "newAt") (EVar "path")) (EVar "known")) (EVar "message")))))
 (DData Abstract "Reader" ("path") ((variant "Reader" (ConPos (TyQual (TyCon "String") "path") (TyCon "Int") (TyApp (TyCon "Ref") (TyTuple (TyCon "Bytes") (TyCon "Int")))))) ())
 (DData Abstract "Writer" ("path") ((variant "Writer" (ConPos (TyQual (TyCon "String") "path") (TyCon "Int") (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "List") (TyCon "Bytes")) (TyCon "Int")))))) ())
 (DTypeSig true "openReader" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Reader") (TyVar "path"))))))

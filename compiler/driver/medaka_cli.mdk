@@ -116,7 +116,7 @@ import types.target_profile.{
   selectedProfile,
 }
 import tools.target_check.{ppTargetDiag}
-import tools.target_gate.{checkTargetJson, checkTargetRefusal}
+import tools.target_gate.{checkTargetJson, checkTargetRefusal, entryRowRefusal}
 import string.{lines, trimAscii}
 import int as Int
 -- The ONE argument parser.  Every verb's flag
@@ -3122,8 +3122,16 @@ analyzeTarget : String ->
   String ->
   EntryAsked ->
   <IO> Result String EntryAnalysis
-analyzeTarget verb target entry =
-  analyzeEntries verb target entry.enProfile [entry.enFn] (src => src)
+analyzeTarget verb target entry = andThen (analyzeEntries
+  verb
+  target
+  entry.enProfile
+  [entry.enFn]
+  (src =>
+    src)) (analysis =>
+  match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
+    Some refusal => Err refusal
+    None => Ok analysis)
 
 -- `analyzeTarget` for the functions [fns] of the target as [rewritten] gives
 -- its text: the file as it is, or with functions written after it that the

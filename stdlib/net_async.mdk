@@ -44,6 +44,7 @@ import async.{
   Wait,
   liftIO,
   spawn,
+  sleep,
   awaitAny,
   waitRead,
   waitWrite,
@@ -55,7 +56,7 @@ import bytes.{Bytes, adoptByteBlockUnsafe}
 import io_error.{IoError, Kind(..), fromHostText, new}
 import net.{Connection, Listener, joinHostPort}
 import net as N
-import time.duration.{Duration}
+import time.duration.{Duration, millis}
 
 -- What an operation gives up with once its deadline has passed.
 timedOutError : IoError
@@ -238,7 +239,9 @@ acceptStep _ (Err e) = deferPure (Err (fromHostText e))
 {- | Receives up to `n` bytes, parking until some arrive.
 
    The result holds what arrived, which may be fewer than `n` bytes. An
-   empty result means the peer has closed the connection. -}
+   empty result means the peer has closed the connection, unless `n` is zero:
+   that asks for nothing, and the answer is empty at once. A negative `n` is
+   an error. -}
 export
 recv : Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
 recv conn n = deferThen (pendingRecv conn n) (step => recvStep conn n step)
@@ -498,9 +501,11 @@ closeListener lis = liftIO (u => N.closeListener lis)
 {- | Accepts connections until `accept` fails, running `handle` on each in
    a task of its own and closing the connection when the handler finishes.
 
-   A failure in `handle` closes that connection and the loop continues. A
-   failure in `accept`, including the listener being closed, ends the loop
-   with the error. -}
+   A failure in `handle` closes that connection and the loop continues. With
+   too many files open to accept another connection, the loop waits a moment
+   and tries again, while the running handlers close theirs. Any other failure
+   in `accept`, including the listener being closed, ends the loop with the
+   error. -}
 export
 serve : Listener a ->
   (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
@@ -513,7 +518,11 @@ serveStep : Listener a ->
   Async <Clock, Net a | e> (Result IoError Unit)
 serveStep lis handle (Ok conn) =
   deferThen (spawn (handleThenClose handle conn)) (_ => serve lis handle)
-serveStep _ _ (Err e) = deferPure (Err e)
+serveStep lis handle (Err e) =
+  if e.kind == TooManyOpenFiles then
+    deferThen (sleep (millis 20)) (_ => serve lis handle)
+  else
+    deferPure (Err e)
 
 handleThenClose : (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Connection a ->

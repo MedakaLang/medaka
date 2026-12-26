@@ -1,5 +1,5 @@
 # META
-source_lines=633
+source_lines=671
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -37,6 +37,7 @@ import frontend.ast.{
   ExternDecl(..),
   FieldAssign(..),
   UsePath(..),
+  declBinderNames,
   ifaceMethodName,
   implMethodName,
   letBindName,
@@ -257,7 +258,7 @@ valueRoots : List Decl -> List String
 valueRoots decls =
   let scope = totalScope decls
   filterMap
-    ((n, body) => if totalExpr scope [n] body then None else Some n)
+    ((n, _) => if totalValue scope n then None else Some n)
     (filterMap valueBody decls)
 
 valueBody : Decl -> Option (String, Expr)
@@ -265,15 +266,27 @@ valueBody (DAttrib _ d) = valueBody d
 valueBody (DFunDef _ n [] body _ _) = Some (n, body)
 valueBody _ = None
 
+-- The runtime functions a total initialiser may call.  Each takes one argument,
+-- answers for every value of its type, reads and writes nothing, and allocates
+-- in proportion to that argument, whose size the source text bounds.  A `Ref` is
+-- on the list because the cell of a value nothing reads can be neither read nor
+-- written.
+totalPrimitives : List String
+totalPrimitives = ["stringToChars", "arrayFromList", "Ref"]
+
 -- The top-level names a total initialiser may mention: constructors (`Bool`'s
--- are built in, with no declaration), plain functions (naming one only builds
--- its closure), and the other values, whose own initialisers must then be total
--- too.
+-- are built in, with no declaration), plain functions and `totalPrimitives`
+-- (naming one only builds its closure), and the other values, whose own
+-- initialisers must then be total too.  `totalPrims` leaves out a primitive's
+-- name the program declares itself.  `totalAnswers` holds the answer for each
+-- value asked about, so that a value many others hold is walked once.
 data TotalScope = TotalScope {
   totalDefined : HashMap String Unit,
   totalCtors : HashMap String Unit,
   totalFunctions : HashMap String Unit,
   totalValues : HashMap String Expr,
+  totalPrims : HashMap String Unit,
+  totalAnswers : HashMap String Bool,
 }
 
 totalScope : List Decl -> TotalScope
@@ -282,7 +295,20 @@ totalScope decls = TotalScope {
   totalCtors = nameSet (["True", "False"] ++ ctorNames decls),
   totalFunctions = nameSet (flatMap functionName decls),
   totalValues = fromList (filterMap valueBody decls),
+  totalPrims = undeclaredPrimitives (nameSet (flatMap ownNames decls)),
+  totalAnswers = new (),
 }
+
+undeclaredPrimitives : HashMap String Unit -> HashMap String Unit
+undeclaredPrimitives own =
+  nameSet (filter (n => not (has n own)) totalPrimitives)
+
+-- The names a declaration gives a body or a foreign symbol.
+ownNames : Decl -> List String
+ownNames (DAttrib _ d) = ownNames d
+ownNames (DExtern ed) = [ed.edName]
+ownNames (DInterface { methods, ... }) = map ifaceMethodName methods
+ownNames d = declBinderNames d
 
 functionName : Decl -> List String
 functionName (DAttrib _ d) = functionName d
@@ -291,12 +317,12 @@ functionName (DFunDef _ n _ _ _ _) = [n]
 functionName _ = []
 
 -- Whether evaluating `e` at startup always succeeds without an effect: a
--- literal, a lambda, a constructor applied to total arguments (a tuple, list
--- or record literal among them), or a name `totalName` admits.  Every call,
--- operator, dispatch, branch and binding answers False, whatever it would do.
--- `visiting` holds the values being checked, so a cycle answers False.
-totalExpr : TotalScope -> List String -> Expr -> Bool
-totalExpr scope visiting e0 = go e0
+-- literal, a lambda, a constructor or one of `totalPrimitives` applied to total
+-- arguments (a tuple, list, array or record literal among them), or a name
+-- `totalName` admits.  Every other call, and every operator, dispatch, branch
+-- and binding, answers False, whatever it would do.
+totalExpr : TotalScope -> Expr -> Bool
+totalExpr scope e0 = go e0
   where
     go (ELoc _ inner) = go inner
     go (EAnnot inner _) = go inner
@@ -304,24 +330,36 @@ totalExpr scope visiting e0 = go e0
     go (ELam _ _) = True
     go (ETuple es) = all go es
     go (EListLit es) = all go es
+    go (EArrayLit es) = all go es
     go (ERecordCreate c _ fields) =
       has c scope.totalCtors && all ((FieldAssign _ v) => go v) fields
-    go (EVar n) = totalName scope visiting n
+    go (EVar n) = totalName scope n
     go (e@(EApp _ _)) = match appSpine e []
-      (EVar c, args) => has c scope.totalCtors && all go args
+      (EVar f, args) =>
+        (has f scope.totalCtors || has f scope.totalPrims) && all go args
       _ => False
-    go (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+    go (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
       False
 
-totalName : TotalScope -> List String -> String -> Bool
-totalName scope visiting n =
+totalName : TotalScope -> String -> Bool
+totalName scope n =
   let m = canonRef scope.totalDefined n
-  if has n scope.totalCtors || has m scope.totalFunctions then
-    True
-  else if contains m visiting then
-    False
-  else match get m scope.totalValues
-    Some body => totalExpr scope (m :: visiting) body
+  has n scope.totalCtors
+    || has m scope.totalFunctions
+    || has n scope.totalPrims
+    || totalValue scope m
+
+-- Whether the initialiser of the top-level value `n` is total.  The answer is
+-- False while the initialiser is being walked, so a cycle answers False.
+totalValue : TotalScope -> String -> Bool
+totalValue scope n = match get n scope.totalAnswers
+  Some answer => answer
+  None => match get n scope.totalValues
+    Some body =>
+      insertInPlace n False scope.totalAnswers
+      let answer = totalExpr scope body
+      insertInPlace n answer scope.totalAnswers
+      answer
     None => False
 
 -- The head of an application under its location wrappers, and its arguments.
@@ -638,7 +676,7 @@ closure defined references seen xs0 = go xs0
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "UsePath" true) (mem "declBinderNames" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ctorNames" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "ScopedUnit" true) (mem "scopeUnitNames" false))))
@@ -675,23 +713,34 @@ closure defined references seen xs0 = go xs0
 (DTypeSig false "reachableNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (ELam ((PVar "n")) (EApp (EApp (EVar "flatMap") (EVar "declRefs")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "bodies"))))) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
 (DTypeSig true "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "n") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EListLit (EVar "n"))) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls"))))))
+(DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "n") PWild)) (EIf (EApp (EApp (EVar "totalValue") (EVar "scope")) (EVar "n")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls"))))))
 (DTypeSig false "valueBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr")))))
 (DFunDef false "valueBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "valueBody") (EVar "d")))
 (DFunDef false "valueBody" ((PCon "DFunDef" PWild (PVar "n") (PList) (PVar "body") PWild PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "body"))))
 (DFunDef false "valueBody" (PWild) (EVar "None"))
-(DData Private "TotalScope" () ((variant "TotalScope" (ConNamed (field "totalDefined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalCtors" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalValues" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Expr")))))) ())
+(DTypeSig false "totalPrimitives" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "totalPrimitives" () (EListLit (ELit (LString "stringToChars")) (ELit (LString "arrayFromList")) (ELit (LString "Ref"))))
+(DData Private "TotalScope" () ((variant "TotalScope" (ConNamed (field "totalDefined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalCtors" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalValues" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Expr"))) (field "totalPrims" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalAnswers" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Bool")))))) ())
 (DTypeSig false "totalScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TotalScope")))
-(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EVar "ctorNames") (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EVar "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls")))))))
+(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EVar "ctorNames") (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EVar "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls")))) (fa "totalPrims" (EApp (EVar "undeclaredPrimitives") (EApp (EVar "nameSet") (EApp (EApp (EVar "flatMap") (EVar "ownNames")) (EVar "decls"))))) (fa "totalAnswers" (EApp (EVar "new") (ELit LUnit))))))
+(DTypeSig false "undeclaredPrimitives" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
+(DFunDef false "undeclaredPrimitives" ((PVar "own")) (EApp (EVar "nameSet") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "n")) (EVar "own"))))) (EVar "totalPrimitives"))))
+(DTypeSig false "ownNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "ownNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ownNames") (EVar "d")))
+(DFunDef false "ownNames" ((PCon "DExtern" (PVar "ed"))) (EListLit (EFieldAccess (EVar "ed") "edName")))
+(DFunDef false "ownNames" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EVar "map") (EVar "ifaceMethodName")) (EVar "methods")))
+(DFunDef false "ownNames" ((PVar "d")) (EApp (EVar "declBinderNames") (EVar "d")))
 (DTypeSig false "functionName" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "functionName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "functionName") (EVar "d")))
 (DFunDef false "functionName" ((PCon "DFunDef" PWild PWild (PList) PWild PWild PWild)) (EListLit))
 (DFunDef false "functionName" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "functionName" (PWild) (EListLit))
-(DTypeSig false "totalExpr" (TyFun (TyCon "TotalScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool")))))
-(DFunDef false "totalExpr" ((PVar "scope") (PVar "visiting") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "EAnnot" (PVar "inner") PWild)) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "ELit" PWild)) (EVar "True")) (clause ((PCon "ELam" PWild PWild)) (EVar "True")) (clause ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "all") (EVar "go")) (EVar "es"))) (clause ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "all") (EVar "go")) (EVar "es"))) (clause ((PCon "ERecordCreate" (PVar "c") PWild (PVar "fields"))) (EBinOp "&&" (EApp (EApp (EVar "has") (EVar "c")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "all") (ELam ((PCon "FieldAssign" PWild (PVar "v"))) (EApp (EVar "go") (EVar "v")))) (EVar "fields")))) (clause ((PCon "EVar" (PVar "n"))) (EApp (EApp (EApp (EVar "totalName") (EVar "scope")) (EVar "visiting")) (EVar "n"))) (clause ((PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "appSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EVar" (PVar "c")) (PVar "args")) () (EBinOp "&&" (EApp (EApp (EVar "has") (EVar "c")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "all") (EVar "go")) (EVar "args")))) (arm PWild () (EVar "False")))) (clause ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False")))) (EApp (EVar "go") (EVar "e0"))))
-(DTypeSig false "totalName" (TyFun (TyCon "TotalScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "totalName" ((PVar "scope") (PVar "visiting") (PVar "n")) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "canonRef") (EFieldAccess (EVar "scope") "totalDefined")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "has") (EVar "m")) (EFieldAccess (EVar "scope") "totalFunctions"))) (EVar "True") (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EVar "visiting")) (EVar "False") (EMatch (EApp (EApp (EVar "get") (EVar "m")) (EFieldAccess (EVar "scope") "totalValues")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EBinOp "::" (EVar "m") (EVar "visiting"))) (EVar "body"))) (arm (PCon "None") () (EVar "False"))))))))
+(DTypeSig false "totalExpr" (TyFun (TyCon "TotalScope") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "totalExpr" ((PVar "scope") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "EAnnot" (PVar "inner") PWild)) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "ELit" PWild)) (EVar "True")) (clause ((PCon "ELam" PWild PWild)) (EVar "True")) (clause ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "all") (EVar "go")) (EVar "es"))) (clause ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "all") (EVar "go")) (EVar "es"))) (clause ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "all") (EVar "go")) (EVar "es"))) (clause ((PCon "ERecordCreate" (PVar "c") PWild (PVar "fields"))) (EBinOp "&&" (EApp (EApp (EVar "has") (EVar "c")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "all") (ELam ((PCon "FieldAssign" PWild (PVar "v"))) (EApp (EVar "go") (EVar "v")))) (EVar "fields")))) (clause ((PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "totalName") (EVar "scope")) (EVar "n"))) (clause ((PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "appSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EVar" (PVar "f")) (PVar "args")) () (EBinOp "&&" (EBinOp "||" (EApp (EApp (EVar "has") (EVar "f")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "has") (EVar "f")) (EFieldAccess (EVar "scope") "totalPrims"))) (EApp (EApp (EVar "all") (EVar "go")) (EVar "args")))) (arm PWild () (EVar "False")))) (clause ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False")))) (EApp (EVar "go") (EVar "e0"))))
+(DTypeSig false "totalName" (TyFun (TyCon "TotalScope") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "totalName" ((PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "canonRef") (EFieldAccess (EVar "scope") "totalDefined")) (EVar "n"))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "has") (EVar "m")) (EFieldAccess (EVar "scope") "totalFunctions"))) (EApp (EApp (EVar "has") (EVar "n")) (EFieldAccess (EVar "scope") "totalPrims"))) (EApp (EApp (EVar "totalValue") (EVar "scope")) (EVar "m"))))))
+(DTypeSig false "totalValue" (TyFun (TyCon "TotalScope") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "totalValue" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "get") (EVar "n")) (EFieldAccess (EVar "scope") "totalAnswers")) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "get") (EVar "n")) (EFieldAccess (EVar "scope") "totalValues")) (arm (PCon "Some" (PVar "body")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (EVar "False")) (EFieldAccess (EVar "scope") "totalAnswers"))) (DoLet false false (PVar "answer") (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (EVar "answer")) (EFieldAccess (EVar "scope") "totalAnswers"))) (DoExpr (EVar "answer")))) (arm (PCon "None") () (EVar "False"))))))
 (DTypeSig false "appSpine" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))))
 (DFunDef false "appSpine" ((PCon "EApp" (PVar "f") (PVar "a")) (PVar "args")) (EApp (EApp (EVar "appSpine") (EVar "f")) (EBinOp "::" (EVar "a") (EVar "args"))))
 (DFunDef false "appSpine" ((PCon "ELoc" PWild (PVar "f")) (PVar "args")) (EApp (EApp (EVar "appSpine") (EVar "f")) (EVar "args")))
@@ -760,7 +809,7 @@ closure defined references seen xs0 = go xs0
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "UsePath" true) (mem "declBinderNames" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ctorNames" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "ScopedUnit" true) (mem "scopeUnitNames" false))))
@@ -797,23 +846,34 @@ closure defined references seen xs0 = go xs0
 (DTypeSig false "reachableNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (ELam ((PVar "n")) (EApp (EApp (EDictApp "flatMap") (EVar "declRefs")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "bodies"))))) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
 (DTypeSig true "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "n") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EListLit (EVar "n"))) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls"))))))
+(DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "n") PWild)) (EIf (EApp (EApp (EVar "totalValue") (EVar "scope")) (EVar "n")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls"))))))
 (DTypeSig false "valueBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr")))))
 (DFunDef false "valueBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "valueBody") (EVar "d")))
 (DFunDef false "valueBody" ((PCon "DFunDef" PWild (PVar "n") (PList) (PVar "body") PWild PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "body"))))
 (DFunDef false "valueBody" (PWild) (EVar "None"))
-(DData Private "TotalScope" () ((variant "TotalScope" (ConNamed (field "totalDefined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalCtors" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalValues" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Expr")))))) ())
+(DTypeSig false "totalPrimitives" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "totalPrimitives" () (EListLit (ELit (LString "stringToChars")) (ELit (LString "arrayFromList")) (ELit (LString "Ref"))))
+(DData Private "TotalScope" () ((variant "TotalScope" (ConNamed (field "totalDefined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalCtors" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalValues" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Expr"))) (field "totalPrims" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "totalAnswers" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Bool")))))) ())
 (DTypeSig false "totalScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TotalScope")))
-(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EVar "ctorNames") (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EDictApp "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls")))))))
+(DFunDef false "totalScope" ((PVar "decls")) (ERecordCreate "TotalScope" ((fa "totalDefined" (EApp (EVar "definedFnNames") (EVar "decls"))) (fa "totalCtors" (EApp (EVar "nameSet") (EBinOp "++" (EListLit (ELit (LString "True")) (ELit (LString "False"))) (EApp (EVar "ctorNames") (EVar "decls"))))) (fa "totalFunctions" (EApp (EVar "nameSet") (EApp (EApp (EDictApp "flatMap") (EVar "functionName")) (EVar "decls")))) (fa "totalValues" (EApp (EVar "fromList") (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls")))) (fa "totalPrims" (EApp (EVar "undeclaredPrimitives") (EApp (EVar "nameSet") (EApp (EApp (EDictApp "flatMap") (EVar "ownNames")) (EVar "decls"))))) (fa "totalAnswers" (EApp (EVar "new") (ELit LUnit))))))
+(DTypeSig false "undeclaredPrimitives" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
+(DFunDef false "undeclaredPrimitives" ((PVar "own")) (EApp (EVar "nameSet") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "n")) (EVar "own"))))) (EVar "totalPrimitives"))))
+(DTypeSig false "ownNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "ownNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ownNames") (EVar "d")))
+(DFunDef false "ownNames" ((PCon "DExtern" (PVar "ed"))) (EListLit (EFieldAccess (EVar "ed") "edName")))
+(DFunDef false "ownNames" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "ifaceMethodName")) (EVar "methods")))
+(DFunDef false "ownNames" ((PVar "d")) (EApp (EVar "declBinderNames") (EVar "d")))
 (DTypeSig false "functionName" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "functionName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "functionName") (EVar "d")))
 (DFunDef false "functionName" ((PCon "DFunDef" PWild PWild (PList) PWild PWild PWild)) (EListLit))
 (DFunDef false "functionName" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "functionName" (PWild) (EListLit))
-(DTypeSig false "totalExpr" (TyFun (TyCon "TotalScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool")))))
-(DFunDef false "totalExpr" ((PVar "scope") (PVar "visiting") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "EAnnot" (PVar "inner") PWild)) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "ELit" PWild)) (EVar "True")) (clause ((PCon "ELam" PWild PWild)) (EVar "True")) (clause ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "all") (EVar "go")) (EVar "es"))) (clause ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "all") (EVar "go")) (EVar "es"))) (clause ((PCon "ERecordCreate" (PVar "c") PWild (PVar "fields"))) (EBinOp "&&" (EApp (EApp (EVar "has") (EVar "c")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EDictApp "all") (ELam ((PCon "FieldAssign" PWild (PVar "v"))) (EApp (EVar "go") (EVar "v")))) (EVar "fields")))) (clause ((PCon "EVar" (PVar "n"))) (EApp (EApp (EApp (EVar "totalName") (EVar "scope")) (EVar "visiting")) (EVar "n"))) (clause ((PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "appSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EVar" (PVar "c")) (PVar "args")) () (EBinOp "&&" (EApp (EApp (EVar "has") (EVar "c")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EDictApp "all") (EVar "go")) (EVar "args")))) (arm PWild () (EVar "False")))) (clause ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False")))) (EApp (EVar "go") (EVar "e0"))))
-(DTypeSig false "totalName" (TyFun (TyCon "TotalScope") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "totalName" ((PVar "scope") (PVar "visiting") (PVar "n")) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "canonRef") (EFieldAccess (EVar "scope") "totalDefined")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "has") (EVar "m")) (EFieldAccess (EVar "scope") "totalFunctions"))) (EVar "True") (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EVar "visiting")) (EVar "False") (EMatch (EApp (EApp (EVar "get") (EVar "m")) (EFieldAccess (EVar "scope") "totalValues")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EBinOp "::" (EVar "m") (EVar "visiting"))) (EVar "body"))) (arm (PCon "None") () (EVar "False"))))))))
+(DTypeSig false "totalExpr" (TyFun (TyCon "TotalScope") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "totalExpr" ((PVar "scope") (PVar "e0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "EAnnot" (PVar "inner") PWild)) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "ELit" PWild)) (EVar "True")) (clause ((PCon "ELam" PWild PWild)) (EVar "True")) (clause ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "all") (EVar "go")) (EVar "es"))) (clause ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "all") (EVar "go")) (EVar "es"))) (clause ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "all") (EVar "go")) (EVar "es"))) (clause ((PCon "ERecordCreate" (PVar "c") PWild (PVar "fields"))) (EBinOp "&&" (EApp (EApp (EVar "has") (EVar "c")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EDictApp "all") (ELam ((PCon "FieldAssign" PWild (PVar "v"))) (EApp (EVar "go") (EVar "v")))) (EVar "fields")))) (clause ((PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "totalName") (EVar "scope")) (EVar "n"))) (clause ((PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "appSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EVar" (PVar "f")) (PVar "args")) () (EBinOp "&&" (EBinOp "||" (EApp (EApp (EVar "has") (EVar "f")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "has") (EVar "f")) (EFieldAccess (EVar "scope") "totalPrims"))) (EApp (EApp (EDictApp "all") (EVar "go")) (EVar "args")))) (arm PWild () (EVar "False")))) (clause ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False")))) (EApp (EVar "go") (EVar "e0"))))
+(DTypeSig false "totalName" (TyFun (TyCon "TotalScope") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "totalName" ((PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EVar "canonRef") (EFieldAccess (EVar "scope") "totalDefined")) (EVar "n"))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EFieldAccess (EVar "scope") "totalCtors")) (EApp (EApp (EVar "has") (EVar "m")) (EFieldAccess (EVar "scope") "totalFunctions"))) (EApp (EApp (EVar "has") (EVar "n")) (EFieldAccess (EVar "scope") "totalPrims"))) (EApp (EApp (EVar "totalValue") (EVar "scope")) (EVar "m"))))))
+(DTypeSig false "totalValue" (TyFun (TyCon "TotalScope") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "totalValue" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "get") (EVar "n")) (EFieldAccess (EVar "scope") "totalAnswers")) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "get") (EVar "n")) (EFieldAccess (EVar "scope") "totalValues")) (arm (PCon "Some" (PVar "body")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (EVar "False")) (EFieldAccess (EVar "scope") "totalAnswers"))) (DoLet false false (PVar "answer") (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (EVar "answer")) (EFieldAccess (EVar "scope") "totalAnswers"))) (DoExpr (EVar "answer")))) (arm (PCon "None") () (EVar "False"))))))
 (DTypeSig false "appSpine" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Expr"))))))
 (DFunDef false "appSpine" ((PCon "EApp" (PVar "f") (PVar "a")) (PVar "args")) (EApp (EApp (EVar "appSpine") (EVar "f")) (EBinOp "::" (EVar "a") (EVar "args"))))
 (DFunDef false "appSpine" ((PCon "ELoc" PWild (PVar "f")) (PVar "args")) (EApp (EApp (EVar "appSpine") (EVar "f")) (EVar "args")))
