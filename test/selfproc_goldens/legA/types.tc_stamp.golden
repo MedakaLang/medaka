@@ -6,6 +6,7 @@ cellHeadKey : String -> TyConOrigin -> String
 cellRoutes : Array (Option EvCell) -> Int -> EvId -> Option (List Route)
 cellTypeHeads : List Decl -> Map String Unit
 cutRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
+declaresParamKind : Decl -> Bool
 dictAppRoutes : List Obligation -> Map Int (String, List Route)
 drainStampQueue : ModuleCtx -> List DrainFinding
 drainStampQueueArming : ModuleCtx -> (List DrainFinding, Unit -> Unit)

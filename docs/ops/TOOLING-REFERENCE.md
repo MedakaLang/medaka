@@ -216,6 +216,14 @@ store, at the path the module has in the program being checked.
 - `MEDAKA_NO_CHECK_STORE=1` turns it off, and so does `MEDAKA_NO_INTERFACE=1`.
   `make` and `test/run_gates.sh` set the first, so a test or gate that grades
   `check` always checks.
+- A module edited since its last check is checked again, and whether the
+  modules that import it are served is known only then. When enough modules
+  import the edited ones, the check first starts a second `medaka check` of
+  the edited modules alone, which leaves the store what it finds; the check
+  then serves their importers without reading their sources again. The second
+  process prints nothing, and is told what to check by
+  `MEDAKA_CHECK_EDITED_FIRST`, which the check sets itself: a check that finds
+  it set says so, gives no report of its file and exits 2.
 - `MEDAKA_CHECK_STORE=<dir>` names another directory; `MEDAKA_CACHE_DIR=<dir>`
   relocates it with the other caches.
 - `check --json`, a check under a target profile (`--target`, or `[target]` in

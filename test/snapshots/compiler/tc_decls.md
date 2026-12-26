@@ -1,5 +1,5 @@
 # META
-source_lines=3043
+source_lines=3050
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -2388,10 +2388,17 @@ withDeclParamKinds : ModuleCtx ->
   a
 withDeclParamKinds mctx coreDecls modules k =
   let prelude = drivenPrelude coreDecls modules
+  withDeclaredKinds mctx prelude (_ => k prelude)
+
+-- Runs [k] with the kinds the heads among [decls] declare in the table of
+-- [mctx], then puts the table back as it was.
+export
+withDeclaredKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
+withDeclaredKinds mctx decls k =
   let kinds = mctx.mcCells.dataParamKindsRef.value
   let names = mctx.mcCells.dataParamNameIndexRef.value
-  each (recordDeclaredKinds mctx) prelude
-  let result = k prelude
+  each (recordDeclaredKinds mctx) decls
+  let result = k ()
   mctx.mcCells.dataParamKindsRef := kinds
   mctx.mcCells.dataParamNameIndexRef := names
   result
@@ -3419,7 +3426,9 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "declKindEntry" ((PVar "gctx") (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "name")) (rf "tyAliasParams" (PVar "params")) (rf "tyAliasParamKinds" (PVar "anns")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (ETuple (EVar "o") (EVar "name") (EApp (EApp (EApp (EVar "declParamKinds") (EVar "gctx")) (EVar "params")) (EVar "anns")))))
 (DFunDef false "declKindEntry" ((PVar "_gctx") PWild) (EVar "None"))
 (DTypeSig true "withDeclParamKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyVar "a")) (TyVar "a"))))))
-(DFunDef false "withDeclParamKinds" ((PVar "mctx") (PVar "coreDecls") (PVar "modules") (PVar "k")) (EBlock (DoLet false false (PVar "prelude") (EApp (EApp (EVar "drivenPrelude") (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "kinds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef") "value")) (DoLet false false (PVar "names") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "recordDeclaredKinds") (EVar "mctx"))) (EVar "prelude"))) (DoLet false false (PVar "result") (EApp (EVar "k") (EVar "prelude"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef")) (EVar "kinds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef")) (EVar "names"))) (DoExpr (EVar "result"))))
+(DFunDef false "withDeclParamKinds" ((PVar "mctx") (PVar "coreDecls") (PVar "modules") (PVar "k")) (EBlock (DoLet false false (PVar "prelude") (EApp (EApp (EVar "drivenPrelude") (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EApp (EApp (EVar "withDeclaredKinds") (EVar "mctx")) (EVar "prelude")) (ELam (PWild) (EApp (EVar "k") (EVar "prelude")))))))
+(DTypeSig true "withDeclaredKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a")))))
+(DFunDef false "withDeclaredKinds" ((PVar "mctx") (PVar "decls") (PVar "k")) (EBlock (DoLet false false (PVar "kinds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef") "value")) (DoLet false false (PVar "names") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "recordDeclaredKinds") (EVar "mctx"))) (EVar "decls"))) (DoLet false false (PVar "result") (EApp (EVar "k") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef")) (EVar "kinds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef")) (EVar "names"))) (DoExpr (EVar "result"))))
 (DTypeSig false "drivenPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "drivenPrelude" ((PList) (PList (PTuple (PLit (LString "core")) (PVar "prog")))) (EVar "prog"))
 (DFunDef false "drivenPrelude" ((PVar "coreDecls") PWild) (EVar "coreDecls"))
@@ -3910,7 +3919,9 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "declKindEntry" ((PVar "gctx") (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "name")) (rf "tyAliasParams" (PVar "params")) (rf "tyAliasParamKinds" (PVar "anns")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (ETuple (EVar "o") (EVar "name") (EApp (EApp (EApp (EVar "declParamKinds") (EVar "gctx")) (EVar "params")) (EVar "anns")))))
 (DFunDef false "declKindEntry" ((PVar "_gctx") PWild) (EVar "None"))
 (DTypeSig true "withDeclParamKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyVar "a")) (TyVar "a"))))))
-(DFunDef false "withDeclParamKinds" ((PVar "mctx") (PVar "coreDecls") (PVar "modules") (PVar "k")) (EBlock (DoLet false false (PVar "prelude") (EApp (EApp (EVar "drivenPrelude") (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "kinds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef") "value")) (DoLet false false (PVar "names") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "recordDeclaredKinds") (EVar "mctx"))) (EVar "prelude"))) (DoLet false false (PVar "result") (EApp (EVar "k") (EVar "prelude"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef")) (EVar "kinds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef")) (EVar "names"))) (DoExpr (EVar "result"))))
+(DFunDef false "withDeclParamKinds" ((PVar "mctx") (PVar "coreDecls") (PVar "modules") (PVar "k")) (EBlock (DoLet false false (PVar "prelude") (EApp (EApp (EVar "drivenPrelude") (EVar "coreDecls")) (EVar "modules"))) (DoExpr (EApp (EApp (EApp (EVar "withDeclaredKinds") (EVar "mctx")) (EVar "prelude")) (ELam (PWild) (EApp (EVar "k") (EVar "prelude")))))))
+(DTypeSig true "withDeclaredKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyVar "a")))))
+(DFunDef false "withDeclaredKinds" ((PVar "mctx") (PVar "decls") (PVar "k")) (EBlock (DoLet false false (PVar "kinds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef") "value")) (DoLet false false (PVar "names") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "recordDeclaredKinds") (EVar "mctx"))) (EVar "decls"))) (DoLet false false (PVar "result") (EApp (EVar "k") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamKindsRef")) (EVar "kinds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef")) (EVar "names"))) (DoExpr (EVar "result"))))
 (DTypeSig false "drivenPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "drivenPrelude" ((PList) (PList (PTuple (PLit (LString "core")) (PVar "prog")))) (EVar "prog"))
 (DFunDef false "drivenPrelude" ((PVar "coreDecls") PWild) (EVar "coreDecls"))

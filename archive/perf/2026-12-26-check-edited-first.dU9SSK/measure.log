@@ -1,0 +1,61 @@
+before: 558af1b14 (heads.sh lh)
+store empty                                  rc=0   60.54 G  20.79 s checked=442 heads=
+warm                                         rc=0    6.03 G   1.84 s checked=1 heads=441
+comment in frontend/parser                   rc=0   10.98 G   3.47 s checked=2 heads=440
+comment in frontend/ast                      rc=0   18.70 G   5.58 s checked=2 heads=440
+comment in types/repr                        rc=0   14.86 G   5.73 s checked=2 heads=440
+comment in tools/fmt                         rc=0    6.91 G   2.93 s checked=2 heads=440
+error in a private body of frontend/parser   rc=1   10.95 G   3.89 s checked=2 heads=440
+restored                                     rc=0    6.03 G   2.11 s checked=1 heads=441
+entry types/tc_infer, warm                   rc=0    2.25 G   0.70 s checked=1 heads=84
+entry types/tc_infer, edited                 rc=0    2.25 G   0.74 s checked=1 heads=84
+entry frontend/parser, warm                  rc=0    1.53 G   0.45 s checked=1 heads=21
+entry frontend/parser, edited                rc=0    1.53 G   0.48 s checked=1 heads=21
+entry tools/fmt, warm                        rc=0    1.84 G   0.55 s checked=2 heads=25
+entry tools/fmt, edited                      rc=0    0.74 G   0.25 s checked=1 heads=26
+
+after (heads.sh ef)
+store empty                                  rc=0   60.55 G  21.69 s checked=442 heads=
+warm                                         rc=0    6.04 G   1.91 s checked=1 heads=441
+comment in frontend/parser                   rc=0    7.84 G   2.35 s checked=1 heads=440
+comment in frontend/ast                      rc=0    6.68 G   2.20 s checked=1 heads=440
+comment in types/repr                        rc=0    6.70 G   2.13 s checked=1 heads=440
+comment in tools/fmt                         rc=0    6.92 G   2.61 s checked=2 heads=440
+error in a private body of frontend/parser   rc=1   12.41 G   4.29 s checked=2 heads=440
+restored                                     rc=0    6.03 G   2.15 s checked=1 heads=441
+entry types/tc_infer, warm                   rc=0    2.25 G   0.70 s checked=1 heads=84
+entry types/tc_infer, edited                 rc=0    2.25 G   0.70 s checked=1 heads=84
+entry frontend/parser, warm                  rc=0    1.53 G   0.49 s checked=1 heads=21
+entry frontend/parser, edited                rc=0    1.53 G   0.38 s checked=1 heads=21
+entry tools/fmt, warm                        rc=0    1.84 G   0.53 s checked=2 heads=25
+entry tools/fmt, edited                      rc=0    0.74 G   0.20 s checked=1 heads=26
+
+before: 558af1b14 (multi.sh lh); first= is whether the check started a second process
+store empty                                  rc=0   60.53 G  23.09 s checked=442 first=
+warm                                         rc=0    6.03 G   2.02 s checked=1 first=
+comments in ast, parser and fmt              rc=0   19.54 G   7.30 s checked=4 first=
+an export added to types/repr                rc=0   40.03 G  13.73 s checked=272 first=
+again                                        rc=0    6.03 G   2.19 s checked=1 first=
+an error in a private body of frontend/ast   rc=1   18.62 G   6.68 s checked=2 first=
+frontend/ast as it was                       rc=0    6.03 G   2.36 s checked=1 first=
+an export added to tools/fmt                 rc=0    7.69 G   3.14 s checked=9 first=
+its signature changed                        rc=0    7.69 G   3.35 s checked=9 first=
+
+after (multi.sh ef)
+store empty                                  rc=0   60.57 G  20.80 s checked=442 first=
+warm                                         rc=0    6.03 G   2.03 s checked=1 first=
+comments in ast, parser and fmt              rc=0    8.91 G   3.02 s checked=1 first=1
+an export added to types/repr                rc=0   40.56 G  13.33 s checked=271 first=1
+again                                        rc=0    6.04 G   1.92 s checked=1 first=
+an error in a private body of frontend/ast   rc=1   19.09 G   6.71 s checked=2 first=1
+frontend/ast as it was                       rc=0    6.04 G   1.87 s checked=1 first=
+an export added to tools/fmt                 rc=0    7.69 G   2.85 s checked=9 first=
+its signature changed                        rc=0    7.69 G   2.90 s checked=9 first=
+
+the same check after a probe module that imports the edited one was checked, on 558af1b14 with no change (the emulation that led here)
+  probe importing frontend.ast 0.49 G, then the driver 6.04 G; the driver alone 18.69 G
+  probe importing types.repr 0.52 G, then the driver 6.03 G; the driver alone 14.85 G
+  probe importing frontend.parser 1.56 G, then the driver 6.03 G; the driver alone 10.98 G
+
+first build, a second process whenever four modules import the edited ones (multi.sh ef)
+  an export added to tools/fmt 7.69 -> 8.34 G; its signature changed 7.69 -> 8.34 G; comment in tools/fmt 6.91 -> 6.93 G

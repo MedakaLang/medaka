@@ -1,0 +1,26 @@
+#!/bin/sh
+# multi.sh ARM: a fresh copy of the sources and an empty store; three modules edited at once, an export added, an error in a hub.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+A=$1; P=$S/imp/hproj.$A; F=$P/compiler/driver/medaka_cli.mdk
+run() {
+  perf stat -x, -e instructions:u,task-clock -o /dev/shm/mu.$$ env MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$S/imp/hstore.$A MEDAKA_STAGE_COUNTS=1 $S/$A/medaka check $F > $S/imp/mu.$A.out 2>&1
+  rc=$?
+  grep -v '^\[stage\]' $S/imp/mu.$A.out | sed "s#$P#P#g" > "$S/imp/mu.$A.$2.said"
+  printf '%-44s rc=%s %7s G %6s s checked=%s first=%s\n' "$1" "$rc" "$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' /dev/shm/mu.$$)" "$(awk -F, '/task-clock/{printf "%.2f", $1/1e3}' /dev/shm/mu.$$)" "$(grep typecheck.module $S/imp/mu.$A.out | cut -f3)" "$(grep check.edited.first $S/imp/mu.$A.out | cut -f3)"
+}
+rm -rf $S/imp/hstore.$A $P; mkdir -p $P; cp -r $S/lh/compiler $P/compiler
+run "store empty" cold
+run "warm" warm
+for m in frontend/ast frontend/parser tools/fmt; do printf '\n-- multi comment\n' >> $P/compiler/$m.mdk; done
+run "comments in ast, parser and fmt" three
+printf '\nexport\nmultiProbe : Int -> Int\nmultiProbe n = n + 1\n' >> $P/compiler/types/repr.mdk
+run "an export added to types/repr" export
+run "again" again
+printf '\nmultiBroken : Int -> Int\nmultiBroken n = "x"\n' >> $P/compiler/frontend/ast.mdk
+run "an error in a private body of frontend/ast" err
+cp $S/lh/compiler/frontend/ast.mdk $P/compiler/frontend/ast.mdk
+run "frontend/ast as it was" back
+printf '\nexport\nsigProbe : Int -> Int\nsigProbe n = n\n' >> $P/compiler/tools/fmt.mdk
+run "an export added to tools/fmt" exportfmt
+sed -i 's/^sigProbe : Int -> Int$/sigProbe : Int -> Bool/; s/^sigProbe n = n$/sigProbe n = n > 0/' $P/compiler/tools/fmt.mdk
+run "its signature changed" sig

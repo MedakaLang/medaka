@@ -1,0 +1,137 @@
+-- A check that checks the modules edited since its store saw them first, in a
+-- process of its own.
+--
+-- A module before the entry that the store holds no heads of has been edited
+-- since it was checked.  Whether its importers are served is known only once it
+-- is checked, and a load chooses between a module's heads and its source before
+-- any check runs, so `medaka_cli.storePlan` reads each importer whole, however
+-- far up it is.  `checkEditedFirst` starts a second `medaka check` of the
+-- edited modules alone, which is an ordinary check and keeps what it finds as
+-- one does (`driver.module_store`): the plan then finds the edited modules
+-- seeded and hands their importers on as heads when what they read of them
+-- stands.  Nothing is predicted.  When the second check keeps nothing (an
+-- edited module has an error), or the edit changed what importers read, the
+-- first goes on as it would have.
+--
+-- The second check runs under the first one's entry, so that the project, its
+-- roots and its answer on internal externs are the first one's, with the
+-- entry's text replaced by imports of the edited modules.  It says nothing of
+-- the entry, so it prints no report and never exits 0 (`endEditedFirst`): a
+-- variable left set in a shell cannot pass for a check.
+import driver.interface_files.{PartLoad, partialPaths}
+import frontend.ast.{Decl}
+import frontend.visibility.{useModuleIds}
+import list.{zipWith}
+import string.{split}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omSize}
+import support.stage_count.{stageBump, stageExit}
+import support.util.{endsWith, initList, joinWith, listLen, reverseL}
+import types.tc_types.{DriveInputs(..)}
+
+-- Set by `checkEditedFirst` for the check it starts, to the ids of the modules
+-- to check with a comma between.
+editedFirstEnv : String
+editedFirstEnv = "MEDAKA_CHECK_EDITED_FIRST"
+
+-- Whether this process is a check `checkEditedFirst` started, and the text it
+-- reads for the entry [target], whose own text is [read]: in such a check, an
+-- import of each module named that brings in no name.  It says so on standard
+-- error first, which explains whatever it prints next to a reader who did not
+-- start it.
+export
+editedFirstEntry : String -> String -> <IO> (Bool, String)
+editedFirstEntry target read = match getEnv editedFirstEnv
+  Some ids if ids /= "" =>
+    ePutStrLn
+      "medaka check: \{editedFirstEnv} is set, so this checks the modules it names in place of \{target} and reports nothing of that file; a check sets it for a process it starts, unset it to check \{target}"
+    (
+      True,
+      joinWith
+        ""
+        (zipWith
+          (n mid => "import \{mid} as EditedFirst\{intToString n}\n")
+          [0..=listLen (split "," ids)]
+          (filter (/= "") (split "," ids))),
+    )
+  _ => (False, read)
+
+-- The end of a check `checkEditedFirst` started, once it has kept what it
+-- found: no report, and an exit status no check of a file gives.
+export
+endEditedFirst : Bool -> <IO> Unit
+endEditedFirst started = if started then stageExit 2
+
+-- What the second check costs beyond the modules it loads, in modules read
+-- whole: it runs only when twice the importers it spares outnumber what the
+-- edited modules import by this much.  Measured on the compiler, a module read
+-- whole and resolved costs 32 M instructions and one served as its heads 14 M
+-- (`archive/perf/2026-12-26-check-edited-first.dU9SSK/REPORT.md`).
+editedFirstMargin : Int
+editedFirstMargin = 16
+
+-- Start the second check for the program [first], imports first and the entry
+-- [target] last, when it pays: [missed] holds the paths the store had no heads
+-- of, [parts] the modules read as their heads, [named] the stdlib modules
+-- served from the files beside their sources.  A module the stdlib owns is
+-- served from a store whole, and no module may import a test sibling, so
+-- neither is checked first.  The second check's output is dropped; one that
+-- cannot be started leaves this check as it was.
+export
+checkEditedFirst : Bool ->
+  String ->
+  OrdMap String ->
+  DriveInputs ->
+  PartLoad ->
+  OrdMap Unit ->
+  List (String, String, List Decl) ->
+  <IO> Unit
+checkEditedFirst allowInternal target named inputs parts missed first =
+  let before = initList first
+  let part = omFromNames (partialPaths parts) omEmpty
+  let edited =
+    filterMap
+      ((mid, path, _) =>
+        if omHasKey path missed
+          && not (omHasKey mid named)
+          && not (omHasKey mid inputs.diStdlibOwned)
+          && not (endsWith "_test" mid) then
+          Some mid
+        else
+          None)
+      before
+  let own = omFromNames edited omEmpty
+  let (_, importers) =
+    fold
+      ((reach, n) (mid, path, decls) =>
+        if any (i => omHasKey i reach) (useModuleIds decls) then
+          (omInsert mid () reach, if omHasKey path part then n + 1 else n)
+        else
+          (reach, n))
+      (own, 0)
+      before
+  let imported =
+    fold
+      (reach (mid, _, decls) =>
+        if omHasKey mid reach then
+          omFromNames (useModuleIds decls) reach
+        else
+          reach)
+      own
+      (reverseL before)
+  if not (isEmpty edited)
+    && importers >= listLen edited
+    && 2 * importers >= omSize imported + editedFirstMargin then
+    stageBump "check.edited.first"
+    let started =
+      runCommand
+        "env"
+        ([
+            "\{editedFirstEnv}=\{joinWith "," edited}",
+            executablePath (),
+            "check",
+          ]
+          ++ (if allowInternal then ["--allow-internal"] else [])
+          ++ [target])
+    match started
+      Ok _ => ()
+      Err _ => ()

@@ -172,5 +172,6 @@ tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlocatedTy : Ty -> Ty
 valuesAmong : List String -> ExportView -> List Decl -> List String
 withDeclParamKinds : ModuleCtx -> List Decl -> List (String, List Decl) -> (List Decl -> a) -> a
+withDeclaredKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 writtenMono : ModuleCtx -> Ty -> Mono
