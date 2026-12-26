@@ -33,6 +33,7 @@ instantiateMethodPredicateSlot : GraphCtx -> MethodPredicateSlot -> MethodInstan
 instantiateMethodPredicateSlots : GraphCtx -> List MethodPredicateSlot -> MethodInstantiationSubst -> List PredicateSlot
 instantiateMethodPredicateTemplate : GraphCtx -> MethodPredicateTemplate -> MethodInstantiationSubst -> MethodPredicateTemplate
 instantiateStandaloneOccurrence : TcEnv -> String -> String -> Option Loc -> ValueScheme -> SelectedValueOccurrence
+instantiateVarTrackedDeclared : TcEnv -> String -> Int -> Scheme -> Option CDeclared -> MethodTrackedInstantiation
 instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
 instantiateVarTrackedWithSubst : TcEnv -> String -> Int -> Scheme -> MethodTrackedInstantiation
 instantiatedMethodPredicate : GraphCtx -> MethodPredicateSlot -> MethodInstantiationSubst -> List (Int, Mono) -> PredicateSlot

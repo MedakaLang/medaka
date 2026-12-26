@@ -10,7 +10,9 @@
 3. The sessions of Claude Code, from its transcripts: calls of the server's
    tools, `medaka check` run in a shell, and sessions the server did not
    connect in. This one needs nothing to have been recorded beforehand.
-   The same transcripts give the throwaway scripts agents wrote, by language.
+   The same transcripts give the throwaway scripts agents wrote, by language,
+   and the reasons the Python ones gave for not being Medaka
+   (`python-because:`, which `.claude/hooks/script-reminder.py` asks for).
 
 `<usage>` is `MEDAKA_USAGE_DIR`, else `~/.local/state/medaka/usage`. The
 transcripts are those of this repository's checkouts under `~/.claude/projects`
@@ -22,6 +24,7 @@ import argparse
 import collections
 import datetime
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -36,14 +39,20 @@ SHELL_CHECK = re.compile(r"\bmedaka check\b")
 # outside the checkout. A `.mdk` file counts when it reads as a tool (it names
 # a file, process or data library), since most scratch `.mdk` files are probes
 # of the compiler.
-INLINE_PYTHON = re.compile(r"\bpython3?\s+(-c\b|-\s*<<|<<)")
 INLINE_MEDAKA = re.compile(r"\bmedaka\s+run\s+(--?\S+\s+)*-(\s|$)")
-SCRATCH = re.compile(r"/tmp/|scratchpad")
-# Python that replaces or cuts text and writes a file: the script `fs.editFile`
-# is for. `.claude/hooks/script-reminder.py` answers these with a note; the two
-# patterns are the same there.
-WRITES = re.compile(r"\.write_text\(|\.write\(|\bopen\([^)\n]*,\s*['\"][wa]")
-REPLACES = re.compile(r"\.replace\(|\bre\.subn?\(|\.subn?\(|\.index\(")
+REASONS_SHOWN = 40
+
+
+def load_gate():
+    """The hook that refuses throwaway Python, as a module: what it refuses is what is counted."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".claude", "hooks", "script-reminder.py")
+    spec = importlib.util.spec_from_file_location("medaka_python_gate", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+GATE = load_gate()
 TOOL_LIBRARY = re.compile(r"\bimport (fs|file|process|process_async|io|json|regex|toml|csv|diff|args)\b|\b(readFile|writeFile|runCommand)\b")
 
 
@@ -63,7 +72,7 @@ def main():
         "server": server_calls(usage, since),
         "edits": edit_checks(usage, since),
     }
-    report["sessions"], report["scripts"] = sessions(args.transcripts, project, since)
+    report["sessions"], report["scripts"], report["python_reasons"] = sessions(args.transcripts, project, since)
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -176,6 +185,7 @@ def sessions(transcripts, project, since):
     Beside them, by day, the throwaway scripts written in each language."""
     days = {}
     scripts = {}
+    reasons = collections.Counter()
 
     def day(when):
         return days.setdefault(
@@ -231,13 +241,18 @@ def sessions(transcripts, project, since):
                         command = (block.get("input") or {}).get("command")
                         if isinstance(command, str) and SHELL_CHECK.search(command):
                             row["shell_checks"] += 1
-                    language = script_language(name, block.get("input"))
+                    language, text = script_of(name, block.get("input"))
                     if language:
                         scripts.setdefault(day_of(when), collections.Counter())[language] += 1
-                    if language == "python" and edits_a_file(name, block.get("input")):
-                        scripts[day_of(when)]["python_edits"] += 1
+                    if language == "python":
+                        if GATE.edits_a_file(text):
+                            scripts[day_of(when)]["python_edits"] += 1
+                        reason = GATE.reason_of(text)
+                        if reason is not None:
+                            scripts[day_of(when)]["python_because"] += 1
+                            reasons[" ".join(reason.split())[:160]] += 1
     by_language = {
-        when: {language: counts[language] for language in ("python", "python_edits", "shell", "medaka")}
+        when: {language: counts[language] for language in ("python", "python_edits", "python_because", "shell", "medaka")}
         for when, counts in sorted(scripts.items())
     }
     return {
@@ -249,38 +264,32 @@ def sessions(transcripts, project, since):
             "shell_checks": row["shell_checks"],
         }
         for when, row in sorted(days.items())
-    }, by_language
+    }, by_language, [[reason, n] for reason, n in reasons.most_common(REASONS_SHOWN)]
 
 
-def script_language(tool, given):
-    """The language of the throwaway script a tool call runs or writes, or None."""
+def script_of(tool, given):
+    """The language and the text of the throwaway script a tool call runs or
+    writes, or (None, None). Python is what the gate refuses."""
     if not isinstance(given, dict):
-        return None
+        return None, None
+    python = GATE.throwaway_python(tool, given)
     if tool == "Bash":
         command = given.get("command")
-        if not isinstance(command, str):
-            return None
-        if INLINE_MEDAKA.search(command):
-            return "medaka"
-        return "python" if INLINE_PYTHON.search(command) else None
+        if isinstance(command, str) and INLINE_MEDAKA.search(command):
+            return "medaka", command
+        return ("python", python) if python is not None else (None, None)
+    if python is not None:
+        return "python", python
     if tool != "Write":
-        return None
+        return None, None
     path, content = given.get("file_path"), given.get("content")
-    if not isinstance(path, str) or not SCRATCH.search(path):
-        return None
-    if path.endswith(".py"):
-        return "python"
+    if not isinstance(path, str) or not isinstance(content, str) or not GATE.scratch(path):
+        return None, None
     if path.endswith(".sh"):
-        return "shell"
-    if path.endswith(".mdk") and isinstance(content, str) and TOOL_LIBRARY.search(content):
-        return "medaka"
-    return None
-
-
-def edits_a_file(tool, given):
-    """Whether the Python a tool call runs or writes replaces text in a file."""
-    text = given.get("command" if tool == "Bash" else "content")
-    return isinstance(text, str) and bool(WRITES.search(text)) and bool(REPLACES.search(text))
+        return "shell", content
+    if path.endswith(".mdk") and TOOL_LIBRARY.search(content):
+        return "medaka", content
+    return None, None
 
 
 def seconds_of(stamp):
@@ -327,11 +336,18 @@ def worded(report, usage, transcripts, project):
         ],
     )
     lines += ["", "Throwaway scripts agents wrote: run from the command line, or a file written outside the checkout."]
-    lines += ["`python edits` are the Python ones that replace text in a file, which `fs.editFile` does."]
+    lines += ["`python` counts each one sent, whether or not the gate (.claude/hooks/script-reminder.py) let it run;"]
+    lines += ["`python edits` are those that replace text in a file, which `fs.editFile` does; `with a reason` are"]
+    lines += ["those that carried `python-because:`, the only ones the gate lets run."]
     lines += table(
-        ["day", "python", "python edits", "shell", "medaka"],
-        [[day, row["python"], row["python_edits"], row["shell"], row["medaka"]] for day, row in report["scripts"].items()],
+        ["day", "python", "python edits", "with a reason", "shell", "medaka"],
+        [
+            [day, row["python"], row["python_edits"], row["python_because"], row["shell"], row["medaka"]]
+            for day, row in report["scripts"].items()
+        ],
     )
+    lines += ["", "Reasons given for Python, most frequent first: each is a gap in Medaka to close, or a reason to refuse."]
+    lines += table(["times", "reason"], [[n, reason] for reason, n in report["python_reasons"]])
     return "\n".join(lines)
 
 

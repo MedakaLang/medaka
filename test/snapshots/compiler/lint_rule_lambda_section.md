@@ -1,5 +1,5 @@
 # META
-source_lines=218
+source_lines=220
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-lambda-section: a lambda whose body is one binary op on its parameter(s). Prefer an operator section.
@@ -89,6 +89,8 @@ rule =
 -- `ESection`.
 
 -- symbolic operators that round-trip as a section (parser.mdk `sectionOpStr`).
+-- `%` round-trips too, but the seed that compiles this tree's own source reads no
+-- `(% n)`, and the rule runs over that source.
 sectionSymOps : List String
 sectionSymOps = [
   "+",

@@ -44,6 +44,7 @@ import ir.core_ir.{
 }
 import support.ordmap.{omLookup}
 import frontend.ast.{
+  Guard(..),
   methodLevelConstraints,
   Arm(..),
   Decl(..),
@@ -749,4 +750,44 @@ test "rows that test different columns take trees that add up and do not multipl
     expectTrue (length (decisionTrees (lower emptyFacts (diagonal 16))) > 1),
     expectTrue (nodes 16 < 20000),
     expectTrue (nodes 32 < 16 * nodes 16),
+  ]
+
+-- [n] pairs of arms: `i | n + i`, then a guarded wildcard, which is a row of every head.
+interleaved : Int -> Expr
+interleaved n =
+  let either i = POr [PLit (LInt i), PLit (LInt (n + i))]
+  let pair i = [
+    Arm (either i) [GBool (EVar "p")] (ELit (LInt i)),
+    Arm PWild [GBool (EVar "q")] (ELit (LInt i)),
+  ]
+  EMatch (EVar "t") (flatMap pair [0..n] ++ [Arm PWild [] (ELit (LInt (-1)))])
+
+test "the trees of heads that share guarded wildcard rows grow with the arms" =
+  let nodes n =
+    sum (map treeNodes (decisionTrees (lower emptyFacts (interleaved n))))
+  expectTrue (nodes 400 < 3 * nodes 200)
+
+test "a part of a cut match names the arm of a candidate by its place in the part" =
+  let parts =
+    foldExpr
+      (acc e => match e
+        CDecision _ arms _ => arms :: acc
+        _ => acc)
+      []
+      (lower emptyFacts (interleaved 200))
+  -- The owner of each candidate, beside the place of the last arm with a body.
+  let owners arms =
+    fold
+      ((i, held, acc) arm => match arm
+        CArm _ _ _ => (i + 1, i, acc)
+        CArmAlt _ _ owner => (i + 1, held, (owner, held) :: acc))
+      (0, -1, [])
+      arms
+  let pairs arms =
+    let (_, _, found) = owners arms
+    found
+  expectAll [
+    expectTrue (length parts > 2),
+    expectEqual 200 (sum (map (length << pairs) parts)),
+    expectTrue (all ((owner, held) => owner == held) (flatMap pairs parts)),
   ]

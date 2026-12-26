@@ -1682,7 +1682,7 @@ test "a brace-opened record with no base is answered with the constructor form" 
       (parseStatus "main = { raw = 1 }\n"),
     expectEqual "ok" (parseStatus "f r = { r | raw = 1 }\n"),
     expectEqual
-      "error: unexpected `}`; expected `|`"
+      "error: a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression"
       (parseStatus "main = { raw }\n"),
   ]
 
@@ -2579,3 +2579,155 @@ test "an application argument answers as the chain of its three alternatives" =
           (ParserE (ctx pos =>
             P.appArgFor head (E.peekTok (E.contextTokens ctx) pos) ctx pos)))
       [f, five])
+
+-- ── shapes of other languages, and layouts the grammar does not take ───────
+
+-- Each row is a source and a part of the message its parse is refused with.
+refusedWith : (String, String) -> (String, Expectation)
+refusedWith (src, part) = (src, expectTextContainsAll [part] (parseMsg src))
+
+test "a match arm's guard or arrow on a line of its own is told where it goes" =
+  expectEach
+    (map refusedWith [
+      (
+        "f x = match x\n  Some n\n    if n > 0 => 1\n  _ => 0\n",
+        "the guard of a match arm starts on its pattern's line",
+      ),
+      (
+        "f x = match x\n  Some n\n    => 1\n  _ => 0\n",
+        "the `=>` of a match arm goes on the line where its pattern or guard ends",
+      ),
+      ("f x\n  = x + 1\n", "the `=` of a definition goes on the line"),
+      (
+        "f x =\n  let y\n    = x\n  y\n",
+        "the `=` of a definition goes on the line",
+      ),
+      (
+        "f a b\n  | Some x <- a,\n    Some y <- b = x + y\n",
+        "the qualifiers of a guard stay on one line",
+      ),
+      (
+        "f a b = match a\n  Some x if x > 0,\n    x < b => 1\n",
+        "the qualifiers of a guard stay on one line",
+      ),
+    ])
+
+test "a shape another language writes is told how Medaka writes it" =
+  expectEach
+    (map refusedWith [
+      ("f xs = [x + 1 | x <- xs]\n", "Medaka has no list comprehensions"),
+      ("f n = [1, 3 .. n]\n", "a range counts up by one and takes no step"),
+      ("f n = [1, 3 ..= n]\n", "a range counts up by one and takes no step"),
+      ("f rs = map (.name) rs\n", "a field has no section of its own"),
+      ("(a, b) = f 1\n", "a top-level definition starts with its name"),
+      (
+        "(<+>) : Int -> Int -> Int\n",
+        "a top-level definition starts with its name",
+      ),
+      (
+        "impl Eq a => Eq (Box a) where\n  eq _ _ = True\n",
+        "an `impl` names its interface first",
+      ),
+      (
+        "impl (Eq a, Ord a) => Eq (Box a) where\n  eq _ _ = True\n",
+        "an `impl` names its interface first",
+      ),
+      (
+        "interface Eq a => Rank a where\n  rank : a -> Int\n",
+        "an `interface` is named first",
+      ),
+      (
+        "interface (Eq a, Ord a) => Rank a where\n  rank : a -> Int\n",
+        "an `interface` is named first",
+      ),
+    ])
+
+test "a record pattern without its constructor is told to name it" =
+  expectEach
+    (map refusedWith [
+      ("f { x, y } = x\n", "a record pattern names its constructor"),
+      (
+        "f x =\n  let g { y } = y\n  g x\n",
+        "a record pattern names its constructor",
+      ),
+      (
+        "f p = match p\n  { x, y } => x\n",
+        "a record is written with its constructor",
+      ),
+      ("f x y = { x, y }\n", "a record is written with its constructor"),
+    ])
+
+test "a local binding's guards and signature line are told what to write instead" =
+  expectEach
+    (map refusedWith [
+      (
+        "f x =\n  let g y\n    | y > 0 = 1\n    | otherwise = 0\n  g x\n",
+        "a `let` binding takes no `|` guards",
+      ),
+      (
+        "f x =\n  let g : Int -> Int\n  let g y = y\n  g x\n",
+        "a local binding has no signature line of its own",
+      ),
+      (
+        "f x = g x\n  where\n    g : Int -> Int\n    g y = y\n",
+        "a local binding has no signature line of its own",
+      ),
+    ])
+
+-- An `impl` or `interface` that only lacks its `where` keeps that message.
+test "a header without its `where` is not taken for one with constraints first" =
+  expectEach
+    (map refusedWith [
+      (
+        "impl Eq Foo\n  eq _ _ = True\n",
+        "missing `where` on this `impl` header",
+      ),
+      (
+        "interface Rank a\n  rank : a -> Int\n",
+        "missing `where` on this `interface` header",
+      ),
+    ])
+
+-- [src] parses, and is the formatter's own output.
+printedAsWritten : String -> (String, Expectation)
+printedAsWritten src = (
+  src,
+  expectAll [
+    expectEqual "parsed" (parseMsg src),
+    expectEqual src (formatSource src),
+  ],
+)
+
+test "a guard's qualifier may be a pipeline or a composition" =
+  expectEach
+    (map printedAsWritten [
+      "f x\n  | x |> isEven = 1\n  | otherwise = 0\n",
+      "f x\n  | (Some y) <- x |> parse, y > 1 = y\n  | otherwise = 0\n",
+      "f x = match x\n  y if y |> not >> not => 1\n  _ => 0\n",
+    ])
+
+test "a function bound in a `where` takes a `where` of its own" =
+  expectEach
+    (map printedAsWritten [
+      "f x = g x\n  where\n    g y\n      | y > limit = 1\n      | otherwise = 0\n      where\n        limit = 10\n",
+      "f x = g x\n  where\n    g y =\n      let z = y + 1\n      z * limit\n      where\n        limit = 10\n    h = 2\n",
+    ])
+
+test "alternatives in a list or a record field need no parentheses" =
+  expectEach
+    (map
+      ((bare, wrapped) => (
+        bare,
+        expectAll [
+          expectEqual "parsed" (parseMsg bare),
+          expectEqual wrapped (formatSource bare),
+        ],
+      ))
+      [
+        ("f [1 | 2, x] = x\n", "f [(1 | 2), x] = x\n"),
+        ("f (P { a = 1 | 2, b }) = b\n", "f (P { a = (1 | 2), b }) = b\n"),
+      ])
+
+test "`%` has sections" =
+  expectEach
+    (map printedAsWritten ["f = (% 2)\n", "f = (7 % _)\n", "f = (%)\n"])

@@ -1,5 +1,5 @@
 # META
-source_lines=4303
+source_lines=4310
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -93,6 +93,7 @@ import frontend.resolve.{
   exportedTypeNames,
 }
 import frontend.ast.{SiblingPair(..), bareDecl}
+import frontend.import_qualifier.{moduleQualifier}
 import frontend.visibility.{
   useModId,
   ModuleExports,
@@ -349,8 +350,13 @@ sourceMentioning : String ->
 sourceMentioning root names spelled mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
-    Ok src => if contains mid names || spelled src then [(mid, src)] else []
+    Ok src => if namesModule names mid || spelled src then [(mid, src)] else []
     Err _ => []
+
+-- Whether one of [names] is the module [mid]'s id or the qualifier its import binds.
+namesModule : List String -> String -> Bool
+namesModule names mid =
+  contains mid names || contains (moduleQualifier mid) names
 
 -- Whether `src` can hold a declaration of `n`.  The substring search answers
 -- for most modules without reading them twice; a name that is not written as
@@ -363,9 +369,10 @@ isWord : String -> Bool
 isWord n = all isIdentChar (stringToChars n)
 
 -- (module id, which of `names` it exports) for each module source given, with
--- modules that export none of them, or fail to parse, left out.  A module whose
--- id is one of `names` is kept with what it exports of them, none included: an
--- unbound `list` in `list.get` is answered with the module (`hintFromExports`).
+-- modules that export none of them, or fail to parse, left out.  A module that
+-- one of `names` names (`namesModule`) is kept with what it exports of them, none
+-- included: an unbound `list` in `list.get`, or `List` in `List.get`, is answered
+-- with the module (`hintFromExports`).
 export
 exportsAmong : List String ->
   List (String, String) ->
@@ -391,7 +398,7 @@ exportsNamed : List String ->
 exportsNamed _ _ None = []
 exportsNamed names mid (Some exported) =
   match filterList (n => contains n names) exported
-    [] => if contains mid names then [(mid, [])] else []
+    [] => if namesModule names mid then [(mid, [])] else []
     found => [(mid, found)]
 
 -- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any
@@ -4319,6 +4326,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false) (mem "checkDerives" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "fileDriveName" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "spellImports" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsAnyWord" false) (mem "containsWord" false) (mem "wordSetOf" false))))
@@ -4369,7 +4377,9 @@ withModulesHelp _ _ d = d
 (DTypeSig false "spellsOneOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "spellsOneOf" ((PVar "names")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "names")) (ELit (LInt 16))) (ELam ((PVar "src")) (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "names"))) (EBlock (DoLet false false (PTuple (PVar "words") (PVar "others")) (EApp (EApp (EVar "partition") (EVar "isWord")) (EVar "names"))) (DoLet false false (PVar "sought") (EApp (EVar "wordSetOf") (EVar "words"))) (DoExpr (ELam ((PVar "src")) (EBinOp "||" (EApp (EApp (EVar "containsAnyWord") (EVar "sought")) (EVar "src")) (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "others"))))))))
 (DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "spelled") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EVar "spelled") (EVar "src"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "spelled") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "namesModule") (EVar "names")) (EVar "mid")) (EApp (EVar "spelled") (EVar "src"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DTypeSig false "namesModule" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "namesModule" ((PVar "names") (PVar "mid")) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EApp (EVar "contains") (EApp (EVar "moduleQualifier") (EVar "mid"))) (EVar "names"))))
 (DTypeSig false "spellsName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "spellsName" ((PVar "n") (PVar "src")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isWord") (EVar "n"))) (EApp (EApp (EVar "containsWord") (EVar "n")) (EVar "src")))))
 (DTypeSig false "isWord" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -4382,7 +4392,7 @@ withModulesHelp _ _ d = d
 (DFunDef false "moduleExports" ((PVar "src")) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "decls")) () (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "exportedValueNames") (EVar "decls")) (EApp (EVar "exportedTypeNames") (EVar "decls")))))))
 (DTypeSig false "exportsNamed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "exportsNamed" (PWild PWild (PCon "None")) (EListLit))
-(DFunDef false "exportsNamed" ((PVar "names") (PVar "mid") (PCon "Some" (PVar "exported"))) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EListLit (ETuple (EVar "mid") (EListLit))) (EListLit))) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))
+(DFunDef false "exportsNamed" ((PVar "names") (PVar "mid") (PCon "Some" (PVar "exported"))) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EIf (EApp (EApp (EVar "namesModule") (EVar "names")) (EVar "mid")) (EListLit (ETuple (EVar "mid") (EListLit))) (EListLit))) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))
 (DTypeSig true "diagOfTypeError" (TyFun (TyCon "TcDiag") (TyCon "Diag")))
 (DFunDef false "diagOfTypeError" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EVar "map") (EVar "fixOfLocRepl")) (EVar "fix"))))
 (DTypeSig false "fixOfLocRepl" (TyFun (TyTuple (TyCon "Loc") (TyCon "String")) (TyCon "Fix")))
@@ -5067,6 +5077,7 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarStamped" false) (mem "checkDerives" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "fileDriveName" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "spellImports" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsAnyWord" false) (mem "containsWord" false) (mem "wordSetOf" false))))
@@ -5117,7 +5128,9 @@ withModulesHelp _ _ d = d
 (DTypeSig false "spellsOneOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "spellsOneOf" ((PVar "names")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "names")) (ELit (LInt 16))) (ELam ((PVar "src")) (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "names"))) (EBlock (DoLet false false (PTuple (PVar "words") (PVar "others")) (EApp (EApp (EVar "partition") (EVar "isWord")) (EVar "names"))) (DoLet false false (PVar "sought") (EApp (EVar "wordSetOf") (EVar "words"))) (DoExpr (ELam ((PVar "src")) (EBinOp "||" (EApp (EApp (EVar "containsAnyWord") (EVar "sought")) (EVar "src")) (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EVar "spellsName") (EVar "n")) (EVar "src")))) (EVar "others"))))))))
 (DTypeSig false "sourceMentioning" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "spelled") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EVar "spelled") (EVar "src"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DFunDef false "sourceMentioning" ((PVar "root") (PVar "names") (PVar "spelled") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EListLit (EVar "root"))) (EVar "mid")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "file")) () (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "||" (EApp (EApp (EVar "namesModule") (EVar "names")) (EVar "mid")) (EApp (EVar "spelled") (EVar "src"))) (EListLit (ETuple (EVar "mid") (EVar "src"))) (EListLit))) (arm (PCon "Err" PWild) () (EListLit))))))
+(DTypeSig false "namesModule" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "namesModule" ((PVar "names") (PVar "mid")) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EApp (EApp (EVar "contains") (EApp (EVar "moduleQualifier") (EVar "mid"))) (EVar "names"))))
 (DTypeSig false "spellsName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "spellsName" ((PVar "n") (PVar "src")) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "n")) (EVar "src"))) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isWord") (EVar "n"))) (EApp (EApp (EVar "containsWord") (EVar "n")) (EVar "src")))))
 (DTypeSig false "isWord" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -5130,7 +5143,7 @@ withModulesHelp _ _ d = d
 (DFunDef false "moduleExports" ((PVar "src")) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "decls")) () (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "exportedValueNames") (EVar "decls")) (EApp (EVar "exportedTypeNames") (EVar "decls")))))))
 (DTypeSig false "exportsNamed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "exportsNamed" (PWild PWild (PCon "None")) (EListLit))
-(DFunDef false "exportsNamed" ((PVar "names") (PVar "mid") (PCon "Some" (PVar "exported"))) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "names")) (EListLit (ETuple (EVar "mid") (EListLit))) (EListLit))) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))
+(DFunDef false "exportsNamed" ((PVar "names") (PVar "mid") (PCon "Some" (PVar "exported"))) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "names")))) (EVar "exported")) (arm (PList) () (EIf (EApp (EApp (EVar "namesModule") (EVar "names")) (EVar "mid")) (EListLit (ETuple (EVar "mid") (EListLit))) (EListLit))) (arm (PVar "found") () (EListLit (ETuple (EVar "mid") (EVar "found"))))))
 (DTypeSig true "diagOfTypeError" (TyFun (TyCon "TcDiag") (TyCon "Diag")))
 (DFunDef false "diagOfTypeError" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EApp (EApp (EMethodRef "map") (EVar "fixOfLocRepl")) (EVar "fix"))))
 (DTypeSig false "fixOfLocRepl" (TyFun (TyTuple (TyCon "Loc") (TyCon "String")) (TyCon "Fix")))

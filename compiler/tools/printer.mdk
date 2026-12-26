@@ -1226,9 +1226,9 @@ isBareCtorPat (PCon _ _ []) = True
 isBareCtorPat (PLit (LBool _)) = True
 isBareCtorPat _ = False
 
--- A bare `|` is only read at the top of a match arm and inside parentheses, so
--- an or-pattern anywhere else (a list element, a cons tail, a record field, a
--- do-bind or guard-bind pattern) is parenthesized.
+-- An or-pattern in a cons tail or a do-bind or guard-bind pattern needs its
+-- parentheses.  In a list or a record field it may stand bare, and is printed in
+-- parentheses all the same, so that `|` never competes with `,`.
 printPatNoBareOr : Pat -> Doc
 printPatNoBareOr (POr ps) = Cat (text "(") (Cat (printPat (POr ps)) (text ")"))
 printPatNoBareOr (PLoc _ p) = printPatNoBareOr p
@@ -2342,12 +2342,12 @@ matchGuardsDoc [] = Nil
 matchGuardsDoc guards =
   Cat (text " if ") (sepBy (text ", ") (map guardDoc guards))
 
--- The parser reads a guard's expression at the `||` level, so a looser operator
--- keeps its parentheses.
+-- The parser reads a guard's expression at the pipe level, so an assignment, a
+-- lambda or an annotation keeps its parentheses.
 guardDoc : Guard -> Doc
-guardDoc (GBool g) = printExpr precOr g
+guardDoc (GBool g) = printExpr precPipe g
 guardDoc (GBind gp g) =
-  Cat (printPatNoBareOr gp) (Cat (text " <- ") (printExpr precOr g))
+  Cat (printPatNoBareOr gp) (Cat (text " <- ") (printExpr precPipe g))
 
 -- A condition (`if c then`) is followed by more text on its last line,
 -- so a form that carries its own trailing text (`match` arms, `if … then`,

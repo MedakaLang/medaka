@@ -1,5 +1,5 @@
 # META
-source_lines=148
+source_lines=158
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-clone-type: a two-constructor `data` with Option's or Result's arities and no `impl`. Prefer the stdlib type.
@@ -20,15 +20,17 @@ stages=DESUGAR,MARK
 -- as impl-less as a bare one for this purpose.
 --
 -- Arity cannot separate a clone from a two-variant DOMAIN sum that lands on the
--- same shape by coincidence (`SExp = SAtom String | SList (List SExp)` is
--- atom-vs-list, not failure-vs-success), and no syntactic test can: the
+-- same shape by coincidence (`Entry = File Path | Folder (List Path)` is
+-- file-vs-folder, not failure-vs-success), and no syntactic test can: the
 -- difference is what the variants MEAN.  A declaration a human has ruled on for
 -- exactly that reason carries a `-- lint-disable-next-line rule-clone-type`
 -- directly above it, so the exclusion sits at the declaration it exonerates and
 -- binds to THAT declaration alone; a global list of names would exclude every
 -- like-named type anywhere in the tree, including ones nobody has read.
 
-import frontend.ast.{Loc(..), Ty(..), Variant(..), ConPayload(..), Decl(..)}
+import frontend.ast.{
+  Loc(..), Ty(..), Variant(..), ConPayload(..), Decl(..), Field(..)
+}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, listLen}
@@ -49,6 +51,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   ruleNameCloneType,
   tyHeadName,
+  tyMentionsCon,
 }
 
 export
@@ -131,10 +134,17 @@ cloneTypeHit : List String ->
   List Variant ->
   List Finding
 cloneTypeHit impls loc n ctors
-  | contains n impls = []
+  | contains n impls || any (variantMentions n) ctors = []
   | otherwise = match cloneShapeName ctors
     Some shape => [cloneTypeFinding loc n shape]
     None => []
+
+-- A recursive type is no clone: `Option` and `Result` hold no value of their own
+-- type, and an alias for one that did would be infinite.
+variantMentions : String -> Variant -> Bool
+variantMentions n (Variant _ (ConPos ts)) = any (tyMentionsCon n) ts
+variantMentions n (Variant _ (ConNamed fs _)) =
+  any ((Field _ t) => tyMentionsCon n t) fs
 
 cloneTypeFinding : Option Loc -> String -> String -> Finding
 cloneTypeFinding loc n shape = Finding {
@@ -152,12 +162,12 @@ shapeMeaning "Option" = "absence and presence"
 shapeMeaning _ = "failure and success"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Field" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameCloneType" false) (mem "tyHeadName" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameCloneType" false) (mem "tyHeadName" false) (mem "tyMentionsCon" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameCloneType")) (fa "summary" (ELit (LString "two-constructor `data` with `Option`'s or `Result`'s constructor arities and no `impl` in the declaring file. Prefer the stdlib type (suggest-only)"))) (fa "doc" (ELit (LString "A two-constructor `data` with the arities of `Option` or `Result` and no `impl` in its file duplicates the stdlib type and loses its instances. Suggest-only.\n\nBefore:\n  data Maybe2 a = Nope | Yep a\nAfter:\n  use `Option a`"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleCloneType")) (EVar "None")))
 (DTypeSig false "cloneCtorArity" (TyFun (TyCon "Variant") (TyCon "Int")))
@@ -183,7 +193,10 @@ shapeMeaning _ = "failure and success"
 (DTypeSig false "cloneTypeDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "cloneTypeDecl" ((PVar "impls") (PVar "loc") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PRec "DData" ((rf "dataName" None) (rf "dataCtors" None)) true)) (EApp (EApp (EApp (EApp (EVar "cloneTypeHit") (EVar "impls")) (EVar "loc")) (EVar "dataName")) (EVar "dataCtors"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "cloneTypeHit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "cloneTypeHit" ((PVar "impls") (PVar "loc") (PVar "n") (PVar "ctors")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "impls")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "cloneShapeName") (EVar "ctors")) (arm (PCon "Some" (PVar "shape")) () (EListLit (EApp (EApp (EApp (EVar "cloneTypeFinding") (EVar "loc")) (EVar "n")) (EVar "shape")))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "cloneTypeHit" ((PVar "impls") (PVar "loc") (PVar "n") (PVar "ctors")) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "n")) (EVar "impls")) (EApp (EApp (EVar "any") (EApp (EVar "variantMentions") (EVar "n"))) (EVar "ctors"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "cloneShapeName") (EVar "ctors")) (arm (PCon "Some" (PVar "shape")) () (EListLit (EApp (EApp (EApp (EVar "cloneTypeFinding") (EVar "loc")) (EVar "n")) (EVar "shape")))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "variantMentions" (TyFun (TyCon "String") (TyFun (TyCon "Variant") (TyCon "Bool"))))
+(DFunDef false "variantMentions" ((PVar "n") (PCon "Variant" PWild (PCon "ConPos" (PVar "ts")))) (EApp (EApp (EVar "any") (EApp (EVar "tyMentionsCon") (EVar "n"))) (EVar "ts")))
+(DFunDef false "variantMentions" ((PVar "n") (PCon "Variant" PWild (PCon "ConNamed" (PVar "fs") PWild))) (EApp (EApp (EVar "any") (ELam ((PCon "Field" PWild (PVar "t"))) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "t")))) (EVar "fs")))
 (DTypeSig false "cloneTypeFinding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Finding")))))
 (DFunDef false "cloneTypeFinding" ((PVar "loc") (PVar "n") (PVar "shape")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameCloneType")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "' re-declares `"))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString "`'s constructor shape and its file writes no `impl` for it -- prefer the stdlib `"))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString "`, whose combinators come with it; if its cases are domain states rather than "))) (EApp (EVar "$core.display") (EApp (EVar "shapeMeaning") (EVar "shape")))) (ELit (LString ", keep it: put `-- lint-disable-next-line rule-clone-type` on the line directly above it, and a comment saying why above that")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "shapeMeaning" (TyFun (TyCon "String") (TyCon "String")))
@@ -191,12 +204,12 @@ shapeMeaning _ = "failure and success"
 (DFunDef false "shapeMeaning" (PWild) (ELit (LString "failure and success")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Field" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "mkRule" false) (mem "noFix" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameCloneType" false) (mem "tyHeadName" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameCloneType" false) (mem "tyHeadName" false) (mem "tyMentionsCon" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameCloneType")) (fa "summary" (ELit (LString "two-constructor `data` with `Option`'s or `Result`'s constructor arities and no `impl` in the declaring file. Prefer the stdlib type (suggest-only)"))) (fa "doc" (ELit (LString "A two-constructor `data` with the arities of `Option` or `Result` and no `impl` in its file duplicates the stdlib type and loses its instances. Suggest-only.\n\nBefore:\n  data Maybe2 a = Nope | Yep a\nAfter:\n  use `Option a`"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Baselined")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleCloneType")) (EVar "None")))
 (DTypeSig false "cloneCtorArity" (TyFun (TyCon "Variant") (TyCon "Int")))
@@ -222,7 +235,10 @@ shapeMeaning _ = "failure and success"
 (DTypeSig false "cloneTypeDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "cloneTypeDecl" ((PVar "impls") (PVar "loc") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PRec "DData" ((rf "dataName" None) (rf "dataCtors" None)) true)) (EApp (EApp (EApp (EApp (EVar "cloneTypeHit") (EVar "impls")) (EVar "loc")) (EVar "dataName")) (EVar "dataCtors"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "cloneTypeHit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "cloneTypeHit" ((PVar "impls") (PVar "loc") (PVar "n") (PVar "ctors")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "impls")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "cloneShapeName") (EVar "ctors")) (arm (PCon "Some" (PVar "shape")) () (EListLit (EApp (EApp (EApp (EVar "cloneTypeFinding") (EVar "loc")) (EVar "n")) (EVar "shape")))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "cloneTypeHit" ((PVar "impls") (PVar "loc") (PVar "n") (PVar "ctors")) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "n")) (EVar "impls")) (EApp (EApp (EDictApp "any") (EApp (EVar "variantMentions") (EVar "n"))) (EVar "ctors"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "cloneShapeName") (EVar "ctors")) (arm (PCon "Some" (PVar "shape")) () (EListLit (EApp (EApp (EApp (EVar "cloneTypeFinding") (EVar "loc")) (EVar "n")) (EVar "shape")))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "variantMentions" (TyFun (TyCon "String") (TyFun (TyCon "Variant") (TyCon "Bool"))))
+(DFunDef false "variantMentions" ((PVar "n") (PCon "Variant" PWild (PCon "ConPos" (PVar "ts")))) (EApp (EApp (EDictApp "any") (EApp (EVar "tyMentionsCon") (EVar "n"))) (EVar "ts")))
+(DFunDef false "variantMentions" ((PVar "n") (PCon "Variant" PWild (PCon "ConNamed" (PVar "fs") PWild))) (EApp (EApp (EDictApp "any") (ELam ((PCon "Field" PWild (PVar "t"))) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "t")))) (EVar "fs")))
 (DTypeSig false "cloneTypeFinding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Finding")))))
 (DFunDef false "cloneTypeFinding" ((PVar "loc") (PVar "n") (PVar "shape")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameCloneType")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "' re-declares `"))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString "`'s constructor shape and its file writes no `impl` for it -- prefer the stdlib `"))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString "`, whose combinators come with it; if its cases are domain states rather than "))) (EApp (EVar "$core.display") (EApp (EVar "shapeMeaning") (EVar "shape")))) (ELit (LString ", keep it: put `-- lint-disable-next-line rule-clone-type` on the line directly above it, and a comment saying why above that")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "shapeMeaning" (TyFun (TyCon "String") (TyCon "String")))

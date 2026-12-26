@@ -157,6 +157,31 @@ its policy had to grant every program). `python3 scripts/agent_usage.py` prints 
 scripts written by language and day; that table is how to tell whether the rule is
 followed.
 
+The rule was first a sentence here and a hook that added a note beside a Python file edit
+(2026-12-25). A day on, Python was still what agents wrote: over the week to 2026-12-26
+the hook's present pattern matches 14,414 of 92,947 Bash calls (15.5%) and 260 Writes, in
+347 of 516 transcripts, and 79% of those scripts replace text in a file. So the hook
+refuses them (Val, 2026-12-26: close to a prohibition, with a way through for what Medaka
+cannot do). The way through is a line in the script, `python-because: <reason>`, modelled
+on the `shell-because:` header of a shell gate; `scripts/agent_usage.py` prints the
+reasons given, and each is a gap to close in Medaka or a reason to push back on.
+
+Three facts about the hook that cost time to find:
+
+- The first pattern, `python3 (-c|- <<|<<)`, missed `python3 -I - <<`: 4,345 of the week's
+  Bash calls, a third of the inline Python. The pattern now takes flags, the wrappers
+  (`timeout`, `systemd-run`), a program piped in, a heredoc to a scratch `.py`, and a
+  scratch `.py` that is run.
+- A match counts only where a command starts, and not in the body of a heredoc that is a
+  page, a message or a file kept in the checkout. Without that a `grep` for the text, a
+  commit message and a report quoting a command are refused.
+- The file keeps the name `script-reminder.py`. A running session goes on calling the
+  path it loaded; `python3` exits 2 on a file that is gone, and a PreToolUse hook that
+  exits 2 refuses the call, so the rename refused every Bash and Write call of the session
+  that made it. The way out was the Edit tool, which that hook does not match. A hook is
+  never renamed or removed in the commit that stops naming it, and it ends 0 on any
+  failure of its own.
+
 ## [D-JSON-HOLE] #1362 discovery narrative
 
 Confirmed over a real JSON-RPC call to the `medaka mcp` `medaka_check` tool (`isError: false`)

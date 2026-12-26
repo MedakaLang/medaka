@@ -1,5 +1,5 @@
 # META
-source_lines=565
+source_lines=569
 stages=DESUGAR,MARK
 # SOURCE
 -- Indentation-sensitive layout over raw tokens.
@@ -256,7 +256,9 @@ flushSepPairsGo : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
+-- Threaded: a `go` would take more than `liftArityCap` parameters and captures,
+-- so it would stay a closure and its self-call under `::` would not run in
+-- constant stack.
 -- lint-disable-next-line rule-threaded-invariant
 flushSepPairsGo project t s e rest [] _ frames opener =
   project t s e :: layoutWith project rest [] frames t opener
@@ -292,7 +294,9 @@ flushClosePairsGo : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
+-- Threaded: a `go` would take more than `liftArityCap` parameters and captures,
+-- so it would stay a closure and its self-call under `::` would not run in
+-- constant stack.
 -- lint-disable-next-line rule-threaded-invariant
 flushClosePairsGo project t s e rest [] _f fs opener =
   project t s e :: layoutWith project rest [] fs t (opener || isOpener t)

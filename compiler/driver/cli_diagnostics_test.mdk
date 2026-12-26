@@ -2275,3 +2275,25 @@ test "a reserved name declared twice is one error at each declaration" = expectE
       ],
     ),
   ]
+
+test "a qualifier no import binds names the module that would bind it" = expectEach
+  [
+    (
+      "in an expression and in a type",
+      helps
+        [
+          (
+            "main.mdk",
+            "f s = String.trim s\ng : Set.Set Int -> Int\ng _ = 1\nmain = println (f \"a\")\n",
+          ),
+        ]
+        [
+          "add `import string`, which binds the qualifier `String`",
+          "add `import set`, which binds the qualifier `Set`",
+        ],
+    ),
+    (
+      "a qualifier of no module",
+      helps [("main.mdk", "main = println (Zqxv.trim \"a\")\n")] [],
+    ),
+  ]

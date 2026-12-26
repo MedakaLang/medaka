@@ -1,5 +1,5 @@
 # META
-source_lines=402
+source_lines=406
 stages=DESUGAR,MARK
 # SOURCE
 -- A compiled match apart from the matrix its tree is made from
@@ -227,40 +227,44 @@ boundedTree within arms = within (treeBound arms) arms
 
 -- [arms] over a scrutinee that may be read more than once, where one tree takes too
 -- many nodes.  An arm is not parted from the candidates that name it, so a single
--- arm keeps its tree whatever it takes.
+-- arm keeps its tree whatever it takes.  A part is looked for from its first arm on,
+-- and no step reads the arms after it, so the work grows with the arms.
 cutDecision : (Int -> List CArm -> Option CTree) ->
   (List CArm -> CTree) ->
   CExpr ->
   List CArm ->
   CExpr
-cutDecision within whole known = go
+cutDecision within whole known = go 0
   where
-    go arms = match boundedTree within arms
-      Some tree => CDecision known arms tree
-      None =>
-        let bodies = listLen (filter carmOwnsBody arms)
-        if bodies < 2 then
-          CDecision known arms (whole arms)
-        else
-          let (first, rest) = longestBounded within arms (bodies / 2)
-          let rest2 = map (rebaseAlt (listLen first)) rest
-          let part = first ++ [CArm PWild [] (go rest2)]
+    -- [arms] are what is left once [dropped] arms are in earlier parts.
+    go dropped arms =
+      let (first, rest) = longestBounded within dropped arms
+      match rest
+        [] => CDecision known first (whole first)
+        _ =>
+          let after = go (dropped + listLen first) rest
+          let part = first ++ [CArm PWild [] after]
           CDecision known part (whole part)
 
--- [arms] cut after as many of their bodies, the count given or a half of it or a
--- half of that, as have a tree in bounds; after one when none does.
+-- [arms] cut after as many of their bodies as have a tree in bounds, tried in
+-- powers of two, and after one when that has none.  The first part names its arms
+-- by their place in it.
 longestBounded : (Int -> List CArm -> Option CTree) ->
-  List CArm ->
   Int ->
+  List CArm ->
   (List CArm, List CArm)
-longestBounded within arms = go
+longestBounded within dropped arms = grow (cutAfter 1) 2
   where
-    go count =
+    cutAfter count =
       let (first, rest) = splitBodies count arms
-      if count <= 1 || isSome (boundedTree within first) then
-        (first, rest)
+      (map (rebaseAlt dropped) first, rest)
+    grow (held@(_, [])) _ = held
+    grow held count =
+      let longer = cutAfter count
+      if isSome (boundedTree within (fst longer)) then
+        grow longer (count * 2)
       else
-        go (count / 2)
+        held
 
 -- [arms] cut before the body after the first [count].
 splitBodies : Int -> List CArm -> (List CArm, List CArm)
@@ -495,9 +499,9 @@ nodesLeft budget e =
 (DTypeSig false "boundedTree" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))))
 (DFunDef false "boundedTree" ((PVar "within") (PVar "arms")) (EApp (EApp (EVar "within") (EApp (EVar "treeBound") (EVar "arms"))) (EVar "arms")))
 (DTypeSig false "cutDecision" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CExpr"))))))
-(DFunDef false "cutDecision" ((PVar "within") (PVar "whole") (PVar "known")) (ELetGroup ((lgb "go" (clause ((PVar "arms")) (EMatch (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "arms")) (arm (PCon "Some" (PVar "tree")) () (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EVar "tree"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "bodies") (EApp (EVar "listLen") (EApp (EApp (EVar "filter") (EVar "carmOwnsBody")) (EVar "arms")))) (DoExpr (EIf (EBinOp "<" (EVar "bodies") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EApp (EVar "whole") (EVar "arms"))) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EApp (EVar "longestBounded") (EVar "within")) (EVar "arms")) (EBinOp "/" (EVar "bodies") (ELit (LInt 2))))) (DoLet false false (PVar "rest2") (EApp (EApp (EVar "map") (EApp (EVar "rebaseAlt") (EApp (EVar "listLen") (EVar "first")))) (EVar "rest"))) (DoLet false false (PVar "part") (EBinOp "++" (EVar "first") (EListLit (EApp (EApp (EApp (EVar "CArm") (EVar "PWild")) (EListLit)) (EApp (EVar "go") (EVar "rest2")))))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "part")) (EApp (EVar "whole") (EVar "part"))))))))))))) (EVar "go")))
-(DTypeSig false "longestBounded" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm")))))))
-(DFunDef false "longestBounded" ((PVar "within") (PVar "arms")) (ELetGroup ((lgb "go" (clause ((PVar "count")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EVar "splitBodies") (EVar "count")) (EVar "arms"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "count") (ELit (LInt 1))) (EApp (EVar "isSome") (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "first")))) (ETuple (EVar "first") (EVar "rest")) (EApp (EVar "go") (EBinOp "/" (EVar "count") (ELit (LInt 2)))))))))) (EVar "go")))
+(DFunDef false "cutDecision" ((PVar "within") (PVar "whole") (PVar "known")) (ELetGroup ((lgb "go" (clause ((PVar "dropped") (PVar "arms")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EApp (EVar "longestBounded") (EVar "within")) (EVar "dropped")) (EVar "arms"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "first")) (EApp (EVar "whole") (EVar "first")))) (arm PWild () (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "dropped") (EApp (EVar "listLen") (EVar "first")))) (EVar "rest"))) (DoLet false false (PVar "part") (EBinOp "++" (EVar "first") (EListLit (EApp (EApp (EApp (EVar "CArm") (EVar "PWild")) (EListLit)) (EVar "after"))))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "part")) (EApp (EVar "whole") (EVar "part")))))))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "longestBounded" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm")))))))
+(DFunDef false "longestBounded" ((PVar "within") (PVar "dropped") (PVar "arms")) (ELetGroup ((lgb "cutAfter" (clause ((PVar "count")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EVar "splitBodies") (EVar "count")) (EVar "arms"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EVar "rebaseAlt") (EVar "dropped"))) (EVar "first")) (EVar "rest")))))) (lgb "grow" (clause ((PAs "held" (PTuple PWild (PList))) PWild) (EVar "held")) (clause ((PVar "held") (PVar "count")) (EBlock (DoLet false false (PVar "longer") (EApp (EVar "cutAfter") (EVar "count"))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "boundedTree") (EVar "within")) (EApp (EVar "fst") (EVar "longer")))) (EApp (EApp (EVar "grow") (EVar "longer")) (EBinOp "*" (EVar "count") (ELit (LInt 2)))) (EVar "held"))))))) (EApp (EApp (EVar "grow") (EApp (EVar "cutAfter") (ELit (LInt 1)))) (ELit (LInt 2)))))
 (DTypeSig false "splitBodies" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm"))))))
 (DFunDef false "splitBodies" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "splitBodies" ((PVar "count") (PCons (PVar "arm") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "<=" (EVar "count") (ELit (LInt 0)))) (ETuple (EListLit) (EBinOp "::" (EVar "arm") (EVar "rest"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "left") (EIf (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "-" (EVar "count") (ELit (LInt 1))) (EVar "count"))) (DoLet false false (PTuple (PVar "first") (PVar "after")) (EApp (EApp (EVar "splitBodies") (EVar "left")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "arm") (EVar "first")) (EVar "after")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -645,9 +649,9 @@ nodesLeft budget e =
 (DTypeSig false "boundedTree" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))))
 (DFunDef false "boundedTree" ((PVar "within") (PVar "arms")) (EApp (EApp (EVar "within") (EApp (EVar "treeBound") (EVar "arms"))) (EVar "arms")))
 (DTypeSig false "cutDecision" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CTree")) (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "CExpr"))))))
-(DFunDef false "cutDecision" ((PVar "within") (PVar "whole") (PVar "known")) (ELetGroup ((lgb "go" (clause ((PVar "arms")) (EMatch (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "arms")) (arm (PCon "Some" (PVar "tree")) () (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EVar "tree"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "bodies") (EApp (EVar "listLen") (EApp (EApp (EMethodRef "filter") (EVar "carmOwnsBody")) (EVar "arms")))) (DoExpr (EIf (EBinOp "<" (EVar "bodies") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "arms")) (EApp (EVar "whole") (EVar "arms"))) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EApp (EVar "longestBounded") (EVar "within")) (EVar "arms")) (EBinOp "/" (EVar "bodies") (ELit (LInt 2))))) (DoLet false false (PVar "rest2") (EApp (EApp (EMethodRef "map") (EApp (EVar "rebaseAlt") (EApp (EVar "listLen") (EVar "first")))) (EVar "rest"))) (DoLet false false (PVar "part") (EBinOp "++" (EVar "first") (EListLit (EApp (EApp (EApp (EVar "CArm") (EVar "PWild")) (EListLit)) (EApp (EVar "go") (EVar "rest2")))))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "part")) (EApp (EVar "whole") (EVar "part"))))))))))))) (EVar "go")))
-(DTypeSig false "longestBounded" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm")))))))
-(DFunDef false "longestBounded" ((PVar "within") (PVar "arms")) (ELetGroup ((lgb "go" (clause ((PVar "count")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EVar "splitBodies") (EDictApp "count")) (EVar "arms"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EDictApp "count") (ELit (LInt 1))) (EApp (EVar "isSome") (EApp (EApp (EVar "boundedTree") (EVar "within")) (EVar "first")))) (ETuple (EVar "first") (EVar "rest")) (EApp (EVar "go") (EBinOp "/" (EDictApp "count") (ELit (LInt 2)))))))))) (EVar "go")))
+(DFunDef false "cutDecision" ((PVar "within") (PVar "whole") (PVar "known")) (ELetGroup ((lgb "go" (clause ((PVar "dropped") (PVar "arms")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EApp (EVar "longestBounded") (EVar "within")) (EVar "dropped")) (EVar "arms"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "first")) (EApp (EVar "whole") (EVar "first")))) (arm PWild () (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "dropped") (EApp (EVar "listLen") (EVar "first")))) (EVar "rest"))) (DoLet false false (PVar "part") (EBinOp "++" (EVar "first") (EListLit (EApp (EApp (EApp (EVar "CArm") (EVar "PWild")) (EListLit)) (EVar "after"))))) (DoExpr (EApp (EApp (EApp (EVar "CDecision") (EVar "known")) (EVar "part")) (EApp (EVar "whole") (EVar "part")))))))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "longestBounded" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "Option") (TyCon "CTree")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm")))))))
+(DFunDef false "longestBounded" ((PVar "within") (PVar "dropped") (PVar "arms")) (ELetGroup ((lgb "cutAfter" (clause ((PVar "count")) (EBlock (DoLet false false (PTuple (PVar "first") (PVar "rest")) (EApp (EApp (EVar "splitBodies") (EDictApp "count")) (EVar "arms"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "rebaseAlt") (EVar "dropped"))) (EVar "first")) (EVar "rest")))))) (lgb "grow" (clause ((PAs "held" (PTuple PWild (PList))) PWild) (EVar "held")) (clause ((PVar "held") (PVar "count")) (EBlock (DoLet false false (PVar "longer") (EApp (EVar "cutAfter") (EDictApp "count"))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "boundedTree") (EVar "within")) (EApp (EVar "fst") (EVar "longer")))) (EApp (EApp (EVar "grow") (EVar "longer")) (EBinOp "*" (EDictApp "count") (ELit (LInt 2)))) (EVar "held"))))))) (EApp (EApp (EVar "grow") (EApp (EVar "cutAfter") (ELit (LInt 1)))) (ELit (LInt 2)))))
 (DTypeSig false "splitBodies" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyTuple (TyApp (TyCon "List") (TyCon "CArm")) (TyApp (TyCon "List") (TyCon "CArm"))))))
 (DFunDef false "splitBodies" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "splitBodies" ((PVar "count") (PCons (PVar "arm") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "<=" (EDictApp "count") (ELit (LInt 0)))) (ETuple (EListLit) (EBinOp "::" (EVar "arm") (EVar "rest"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "left") (EIf (EApp (EVar "carmOwnsBody") (EVar "arm")) (EBinOp "-" (EDictApp "count") (ELit (LInt 1))) (EDictApp "count"))) (DoLet false false (PTuple (PVar "first") (PVar "after")) (EApp (EApp (EVar "splitBodies") (EVar "left")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "arm") (EVar "first")) (EVar "after")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

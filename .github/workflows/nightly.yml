@@ -208,8 +208,7 @@ jobs:
       # The only scheduled run of this gate: it grades all eight shapes, and no pull
       # request or merge-queue run grades any. Callgrind makes it ~11 min.
       #
-      # It holds two ledgered ceilings: #2125's guardwild ceiling
-      # and #2172's scoperefs attribution. A red here is a real quadratic (or a
+      # It holds #2172's scoperefs attribution. A red here is a real quadratic (or a
       # PROMOTE — a fixed one that needs its KNOWN_SLOW row removed), so like
       # perf-scaling-deep this job FAILS the nightly rather than filing quietly.
       - name: stage_ir_scaling, all eight shapes
@@ -963,7 +962,12 @@ jobs:
       MEDAKA_GC_GENERATIONAL: "1"
       MEDAKA_GC_GEN_VERIFY: "1"
     steps:
+      # Full history: `typecheck_compiler_source` runs test/arch_ratchet.sh, which grades a
+      # commit range and refuses one that a shallow clone may have cut short.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Setup medaka (toolchain + wasm arm + build)
         uses: ./.github/actions/setup-medaka

@@ -1,3 +1,1 @@
 TYPE ERROR: the signature of `weird` is polymorphic (`a -> a`) but its body is not a value, so it cannot be generalized; give `weird` a parameter or declare a monomorphic type
-TYPE ERROR: type mismatch: Int vs String
-TYPE ERROR: type mismatch: String vs Int

@@ -2,7 +2,7 @@
 source_lines=955
 stages=DESUGAR,MARK
 # SOURCE
--- lint rule rule-threaded-invariant: a top-level self-recursive function whose self-calls all pass two or more of its own parameters through unchanged. Close over them in a where-local `go`. The `--fix` rewrite can leave a let-generalised loop that dictionary-dispatches (#4921); see the notes above `threadFix`.
+-- lint rule rule-threaded-invariant: a top-level self-recursive function whose self-calls all pass two or more of its own parameters through unchanged. Close over them in a where-local `go`. The notes above `threadFix` say what the `--fix` rewrite cannot check.
 
 import driver.diagnostics.{Severity(..)}
 import frontend.ast.{

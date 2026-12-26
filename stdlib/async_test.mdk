@@ -442,3 +442,30 @@ prop "withPermit of finished tasks answers the values of the list for any permit
   let prog = deferThen (newSemaphore n) (sem =>
     concurrent (map (x => withPermit sem (Done x)) xs))
   run prog == xs
+
+-- ── where another task may run ─────────────────────────────────────────────
+
+test "a read and a write in separate steps may have another task between them, in one step not" =
+  let manySteps =
+    cell => defer
+      before <- liftIO (_ => !cell)
+      one <- deferPure 1
+      more <- deferPure (one - 1)
+      liftIO (_ => cell := before + one + more)
+  let oneStep = cell => liftIO (_ => cell := !cell + 1)
+  let after =
+    bump =>
+      let cell = Ref 0
+      let _ = run (concurrent [bump cell, bump cell])
+      !cell
+  expectEqual (1, 2) (after manySteps, after oneStep)
+
+test "a line before the first step of a defer block runs when the task is built" =
+  let cell = Ref 1
+  let read =
+    c => defer
+      let before = !c
+      deferPure before
+  let task = read cell
+  cell := 2
+  expectEqual 1 (run task)
