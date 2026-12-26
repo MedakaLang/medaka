@@ -1,2 +1,2 @@
--- W8: hashString — FNV-1a over UTF-8 bytes, byte-identical to medaka_rt.c.
+-- W8: hashString — the UTF-8 bytes eight at a time, byte-identical to medaka_rt.c.
 main = hashString "medaka"

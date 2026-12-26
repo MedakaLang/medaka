@@ -4045,18 +4045,47 @@ pFloatToBytes64 _ = panic "floatToBytes64: not a Float"
 -- The native mdk_hash_* are a SplitMix64/FNV-1a spec over uint64. We reproduce
 -- them faithfully on `U64` above (issue #98: an approximate
 -- mixer made `medaka run` and `medaka build` disagree on hash values, both silent).
--- hashInt/hashChar/hashFloat = mix64 then mask to [0, 2^30); hashString = 64-bit
--- FNV-1a; hashBool = 0/1. `n`/codepoint arrive as the untagged native Int, so a
--- negative Int's two's-complement 64-bit value flows straight into
--- `U64.truncate`.
+-- hashInt/hashChar/hashFloat = mix64 then mask to [0, 2^30); hashString = the
+-- UTF-8 bytes eight at a time, then mix64 and the mask; hashBool = 0/1.
+-- `n`/codepoint arrive as the untagged native Int, so a negative Int's
+-- two's-complement 64-bit value flows straight into `U64.truncate`.
 
--- One 64-bit FNV-1a step: h = (h XOR byte) * prime (low 64 bits).
-fnvStep64 : U64 -> Int -> U64
-fnvStep64 h byte = U64.bitXor h (U64.truncate byte) * 0x100000001B3
+-- One step of the string hash over a 64-bit word: h = (rotl(h, 5) XOR w) * K.
+stringHashStep : U64 -> U64 -> U64
+stringHashStep h w = U64.bitXor (U64.rotateLeft h 5) w * 0x517CC1B727220A95
 
-fnvFold64 : List Int -> U64 -> U64
-fnvFold64 [] h = h
-fnvFold64 (x :: xs) h = fnvFold64 xs (fnvStep64 h x)
+-- The `count` bytes of `bs` from `at` as one word, low byte first.
+bytesLEToU64 : Array Int -> Int -> Int -> U64
+bytesLEToU64 bs at count = go (count - 1) 0
+  where
+    go i acc
+      | i < 0 = acc
+      | otherwise =
+        go (i - 1) (acc * 256 + U64.truncate (arrayGetUnsafe (at + i) bs))
+
+-- The whole words of the `n` bytes of `bs`, then its last eight bytes when
+-- bytes are left over. `n` is eight or more.
+stringHashWords : Array Int -> Int -> U64 -> U64
+stringHashWords bs n h0 = go 0 h0
+  where
+    go i h
+      | i + 8 <= n = go (i + 8) (stringHashStep h (bytesLEToU64 bs i 8))
+      | i < n = stringHashStep h (bytesLEToU64 bs (n - 8) 8)
+      | otherwise = h
+
+-- The state of the string hash after every byte of `bs`, before mix64: it
+-- starts as the seed XOR the byte count, and a string under eight bytes is one
+-- zero-padded word.
+stringHashState : Array Int -> U64
+stringHashState bs =
+  let n = arrayLength bs
+  let h = U64.bitXor 0x9E3779B97F4A7C15 (U64.truncate n)
+  if n == 0 then
+    h
+  else if n < 8 then
+    stringHashStep h (bytesLEToU64 bs 0 n)
+  else
+    stringHashWords bs n h
 
 -- 8 big-endian bytes (bs[0] = MSB, as floatToBytes64 emits) -> uint64.
 bytesBEToU64 : Array Int -> U64
@@ -4106,9 +4135,7 @@ pHashFloat _ = panic "hashFloat: not a Float"
 
 pHashString : Value e -> <e> Value e
 pHashString (VString s) =
-  VInt
-    (u64Low30
-      (fnvFold64 (arrayToListG (stringToUtf8Bytes s)) 0xCBF29CE484222325))
+  VInt (u64Low30 (u64Mix (stringHashState (stringToUtf8Bytes s))))
 pHashString _ = panic "hashString: not a String"
 
 pFloatToString : Value e -> <e> Value e

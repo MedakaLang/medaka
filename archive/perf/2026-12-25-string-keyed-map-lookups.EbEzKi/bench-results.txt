@@ -1,0 +1,9 @@
+map      n=32               per lookup   250.8   per insert   848.2
+hmap     n=32     depth=7   per lookup   232.3   per insert   484.4
+hashmap  n=32               per lookup   157.0   per insert   524.2
+map      n=1000             per lookup   506.6   per insert  1713.9
+hmap     n=1000   depth=20  per lookup   346.6   per insert  1059.8
+hashmap  n=1000             per lookup   163.6   per insert   549.5
+map      n=30000            per lookup   790.8   per insert  2734.4
+hmap     n=30000  depth=34  per lookup   462.6   per insert  1657.2
+hashmap  n=30000            per lookup   171.0   per insert   602.9

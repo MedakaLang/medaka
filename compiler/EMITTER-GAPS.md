@@ -106,7 +106,7 @@ These are emitter features the backend lacks; they don't appear in the census be
 references to runtime/core primitives the spike's extern catalog didn't carry —
 the core-scale instance of gap #7.  **CLOSED 2026-06-08**: `__hashRaw` was replaced
 by five SPECIFIED per-type hashers (`hashInt`/`hashString`/`hashChar`/`hashBool`/
-`hashFloat`, FNV-1a + SplitMix64-finalizer mix, byte-identical oracle/native — the
+`hashFloat`, a word-wide string fold + SplitMix64-finalizer mix, byte-identical oracle/native — the
 RNG playbook), and all seven externs are now wired into `llvm_emit.mdk`'s extern
 catalog + `emitPreamble` declares (with `mdk_hash_*`/`mdk_debug_*_lit` in
 `runtime/medaka_rt.c`).  Census A's 7 → 0 (total A 30 → 23); census B 2677 → 2660

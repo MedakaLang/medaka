@@ -70,7 +70,7 @@ static int cases(void) {
   const char nul[] = {'a', '\0', 'b'};
   const char *strings[] = {"", nul, "hé🐟", "123456789"};
   const size_t lengths[] = {0, sizeof(nul), 7, 9};
-  const long long expected[] = {69346085, 69625522, 965026519, 600231420};
+  const long long expected[] = {565798388, 337471032, 152760748, 1003681814};
   const char *digests[] = {"b2fa45d8b5414b42", "0a808f9edf65cd83", "d525e747bc5d1cd3", "ad65c66dcbb49003"};
   for (size_t i = 0; i < sizeof(strings) / sizeof(strings[0]); ++i) {
     mdk_vm_word value = mdk_str_lit(strings[i], (long long)lengths[i]);

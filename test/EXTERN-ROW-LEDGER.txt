@@ -216,7 +216,7 @@ osEntropyBytes	EXACT	<Rand>	Reads bytes from the operating system's entropy sour
 # Values: hashing, numbers, arrays, fixed-width integers, byte blocks, strings
 hashInt	PURE	-	SplitMix64 finalizer of the Int, masked to 2^30-1.
 hashFloat	PURE	-	Normalises +-0.0 and every NaN then SplitMix64 mix, masked to 2^30-1.
-hashString	PURE	-	FNV-1a over the String cell bytes with fixed basis/prime, masked to 2^30-1.
+hashString	PURE	-	A fixed fold over the String cell bytes, eight at a time, masked to 2^30-1.
 hashStringHex	PURE	-	A 64-bit digest of the string's bytes with fixed constants, as 16 hex characters.
 hashChar	PURE	-	SplitMix64 finalizer of the codepoint, masked to 2^30-1.
 hashBool	PURE	-	Returns 0/1.

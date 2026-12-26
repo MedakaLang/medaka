@@ -10,45 +10,42 @@
    hash equally. `deriving (Hashable)` gives a key type an instance that
    agrees with its derived `Eq`. -}
 
--- Separate chaining: each bucket is a `List (k, v)` in an `Array` held by a
--- `Ref` so it can be swapped on resize, plus a `Ref Int` count.  Mutation is
--- untracked (no effect in the signature).  A hash may be NEGATIVE (the fold
--- wraps); `slotOf` masks the sign off before indexing.
+-- Separate chaining: each bucket is a `Chain` in an `Array` held by a `Ref` so
+-- it can be swapped on resize, plus a `Ref Int` count.  Mutation is untracked
+-- (no effect in the signature).  The array's length is a power of two at all
+-- times: `slotOf` depends on it.
 --
--- The mutating ops sequence mutation statements in block bodies.  A
--- conditional mutation whose body is a multi-statement block (`deleteAt`)
--- uses an else-less `if` (both the block branch and the missing `else`
--- survive `medaka fmt`), dropping the noisy `| otherwise = ()`.  The rest stay
--- as guards: `maybeResize` (the fmt'd else-less form would be one over-long
--- line, since its single-application body can't soft-break) and the recursion
--- base-cases (`reinsertAll`, `collectBuckets`), where `| i >= n` reads best.
+-- The order `entries` gives is the buckets from the last index down to 0, each
+-- chain front to back.  An insert of a new key goes to the front of its chain,
+-- and a resize walks the old buckets from 0 up, each chain front to back.
 
--- Four bodies equal their `hash_set.mdk` twins: `collectBuckets`, `resize`, `maybeResize`, `foldUntilBuckets`. One copy needs a shared bucket-array module (a new file) that both tables import; the stdlib has none.
+-- Bodies equal their `hash_set.mdk` twins: `slotOf`, `resize`, `maybeResize`, `moveAll`. One copy needs a shared bucket-array module (a new file) that both tables import; the stdlib has none.
 -- lint-disable-file rule-duplicate-body
 
 import core.{Ordering(..), Ord, Debug, Display, Option, Hashable, Index}
 import list as L
 
+-- One entry of a bucket. Its first field is the key's hash: a probe compares
+-- two integers before it compares two keys, and a resize moves an entry
+-- without hashing its key again.
+data Chain k v = End | Link Int k v (Chain k v)
+
 {- | A mutable hash table from keys to values.
 
    The type is abstract: a table is made by `new` or `fromList` and read and
    changed through this module's functions. -}
-export data HashMap k v = HashMap (Ref (Array (List (k, v)))) (Ref Int)
+export data HashMap k v = HashMap (Ref (Array (Chain k v))) (Ref Int)
 
 initialCapacity : Int
 initialCapacity = 8
 
-{- Bucket index of a key at a given capacity (cap > 0). The `Hashable` contract
-   requires only eq-agreement, NOT a non-negative hash, so a contract-compliant
-   user impl may hand us any `Int` — and `%` on a negative dividend is negative,
-   which would index the bucket array out of bounds. Clearing the sign bit maps
-   every `Int`, `intMinBound` included, into `[0, intMaxBound]` before the `%`.
-   The mask keeps the low 62 bits, and two's-complement wrap preserves low
-   bits, so a hash that wraps at native's 63-bit width and at wasm's 64-bit
-   width (#368) selects the same bucket. Do not simplify the mask to `abs`: it
-   overflows at `intMinBound` and drops that property. -}
-slotOf : Hashable k => k -> Int -> Int
-slotOf key cap = bitAnd (hash key) intMaxBound % cap
+{- Bucket index of a hash at a capacity that is a power of two. `Hashable`
+   promises only that equal keys hash equally, so a hash may be any `Int`, a
+   negative one included. The mask keeps the low bits, which index the array
+   for every `Int`, and which are the same bits where `Int` wraps at 63 bits
+   (native) and at 64 (Wasm, #368). -}
+slotOf : Int -> Int -> Int
+slotOf h cap = bitAnd h (cap - 1)
 
 -- # Construction
 
@@ -60,7 +57,7 @@ slotOf key cap = bitAnd (hash key) intMaxBound % cap
    0 -}
 export
 new : Unit -> HashMap k v
-new _ = HashMap (Ref (arrayMake initialCapacity [])) (Ref 0)
+new _ = HashMap (Ref (arrayMake initialCapacity End)) (Ref 0)
 
 {- | A table holding the pairs of an association list.
 
@@ -136,9 +133,12 @@ isEmpty m = size m == 0
    None -}
 export
 get : (Eq k, Hashable k) => k -> HashMap k v -> Option v
-get key (HashMap buckets _) =
+get key m = getHashed (hash key) key m
+
+getHashed : Eq k => Int -> k -> HashMap k v -> Option v
+getHashed h key (HashMap buckets _) =
   let arr = !buckets
-  L.lookup key (arrayGetUnsafe (slotOf key (arrayLength arr)) arr)
+  chainGet h key (arrayGetUnsafe (slotOf h (arrayLength arr)) arr)
 
 {- | Whether `key` is present.
 
@@ -146,7 +146,12 @@ get key (HashMap buckets _) =
    True -}
 export
 has : (Eq k, Hashable k) => k -> HashMap k v -> Bool
-has key m = isSome (get key m)
+has key m = hasHashed (hash key) key m
+
+hasHashed : Eq k => Int -> k -> HashMap k v -> Bool
+hasHashed h key (HashMap buckets _) =
+  let arr = !buckets
+  chainHas h key (arrayGetUnsafe (slotOf h (arrayLength arr)) arr)
 
 {- | The value at `key`, or `d` when the key is absent.
 
@@ -156,27 +161,51 @@ export
 getOr : (Eq k, Hashable k) => v -> k -> HashMap k v -> v
 getOr d key m = optionOr d (get key m)
 
--- ── Bucket helpers (for insert/delete) ──────────────────────────────────
+-- ── Chain helpers ───────────────────────────────────────────────────────
 
-bucketHas : Eq k => k -> List (k, v) -> Bool
-bucketHas _ [] = False
-bucketHas key ((k, _) :: rest)
-  | key == k = True
-  | otherwise = bucketHas key rest
-
-bucketReplace : Eq k => k -> v -> List (k, v) -> List (k, v)
+chainGet : Eq k => Int -> k -> Chain k v -> Option v
 -- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
 -- lint-disable-next-line rule-threaded-invariant
-bucketReplace _ _ [] = []
-bucketReplace key val ((k, v) :: rest)
-  | key == k = (key, val) :: rest
-  | otherwise = (k, v) :: bucketReplace key val rest
+chainGet _ _ End = None
+chainGet h key (Link h2 k v rest)
+  | h == h2 && key == k = Some v
+  | otherwise = chainGet h key rest
 
-bucketRemove : Eq k => k -> List (k, v) -> List (k, v)
-bucketRemove _ [] = []
-bucketRemove key ((k, v) :: rest)
-  | key == k = rest
-  | otherwise = (k, v) :: bucketRemove key rest
+chainHas : Eq k => Int -> k -> Chain k v -> Bool
+-- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
+-- lint-disable-next-line rule-threaded-invariant
+chainHas _ _ End = False
+chainHas h key (Link h2 k _ rest)
+  | h == h2 && key == k = True
+  | otherwise = chainHas h key rest
+
+-- The entry at `key` keeps its place in the chain and takes the new key.
+chainReplace : Eq k => Int -> k -> v -> Chain k v -> Chain k v
+-- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
+-- lint-disable-next-line rule-threaded-invariant
+chainReplace _ _ _ End = End
+chainReplace h key val (Link h2 k v rest)
+  | h == h2 && key == k = Link h key val rest
+  | otherwise = Link h2 k v (chainReplace h key val rest)
+
+chainRemove : Eq k => Int -> k -> Chain k v -> Chain k v
+-- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
+-- lint-disable-next-line rule-threaded-invariant
+chainRemove _ _ End = End
+chainRemove h key (Link h2 k v rest)
+  | h == h2 && key == k = rest
+  | otherwise = Link h2 k v (chainRemove h key rest)
+
+chainLength : Chain k v -> Int
+chainLength chain0 = go chain0 0
+  where
+    go End n = n
+    go (Link _ _ _ rest) n = go rest (n + 1)
+
+-- The chain's entries front to back, then `acc`.
+chainOnto : Chain k v -> List (k, v) -> List (k, v)
+chainOnto End acc = acc
+chainOnto (Link _ k v rest) acc = (k, v) :: chainOnto rest acc
 
 -- # Insertion
 
@@ -185,75 +214,50 @@ bucketRemove key ((k, v) :: rest)
    The table is changed in place and grows as needed. -}
 export
 insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
-insertInPlace key val (HashMap buckets count) =
-  let arr = !buckets
-  let idx = slotOf key (arrayLength arr)
-  insertAt key val arr idx buckets count
+insertInPlace key val m = insertHashed (hash key) key val m
 
-insertAt : (Eq k, Hashable k) =>
-  k ->
-  v ->
-  Array (List (k, v)) ->
-  Int ->
-  Ref (Array (List (k, v))) ->
-  Ref Int ->
-  Unit
-insertAt key val arr idx buckets count
-  | bucketHas key (arrayGetUnsafe idx arr) =
-    arraySetUnsafe idx (bucketReplace key val (arrayGetUnsafe idx arr)) arr
-  | otherwise =
-    arraySetUnsafe idx ((key, val) :: arrayGetUnsafe idx arr) arr
+insertHashed : Eq k => Int -> k -> v -> HashMap k v -> Unit
+insertHashed h key val (HashMap buckets count) =
+  let arr = !buckets
+  let idx = slotOf h (arrayLength arr)
+  let chain = arrayGetUnsafe idx arr
+  if chainHas h key chain then
+    arraySetUnsafe idx (chainReplace h key val chain) arr
+  else
+    arraySetUnsafe idx (Link h key val chain) arr
     count := !count + 1
     maybeResize buckets count
 
 -- Doubles the bucket array when the load factor passes 0.75.
-maybeResize : (Eq k, Hashable k) => Ref (Array (List (k, v))) -> Ref Int -> Unit
+maybeResize : Ref (Array (Chain k v)) -> Ref Int -> Unit
 maybeResize buckets count
-  | !count * 4 > arrayLength !buckets * 3 = resize buckets count
+  | !count * 4 > arrayLength !buckets * 3 = resize buckets
   | otherwise = ()
 
-resize : (Eq k, Hashable k) => Ref (Array (List (k, v))) -> Ref Int -> Unit
-resize buckets count =
-  let oldArr = !buckets
-  let newArr = arrayMake (arrayLength oldArr * 2) []
-  buckets := newArr
-  count := 0
-  reinsertAll oldArr 0 (arrayLength oldArr) buckets count
+resize : Ref (Array (Chain k v)) -> Unit
+resize buckets =
+  let old = !buckets
+  let fresh = arrayMake (arrayLength old * 2) End
+  moveAll old 0 (arrayLength old) fresh
+  buckets := fresh
 
-reinsertAll : (Eq k, Hashable k) =>
-  Array (List (k, v)) ->
-  Int ->
-  Int ->
-  Ref (Array (List (k, v))) ->
-  Ref Int ->
-  Unit
--- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would hash and compare through the dictionary.
--- lint-disable-next-line rule-threaded-invariant
-reinsertAll oldArr i n buckets count
-  | i >= n = ()
-  | otherwise =
-    reinsertBucket (arrayGetUnsafe i oldArr) buckets count
-    reinsertAll oldArr (i + 1) n buckets count
-
-reinsertBucket : (Eq k, Hashable k) =>
-  List (k, v) ->
-  Ref (Array (List (k, v))) ->
-  Ref Int ->
-  Unit
-reinsertBucket xs0 buckets count = go xs0
+-- Moves the chains of `old` from index `i` up into `fresh`, which holds none
+-- of their keys.
+moveAll : Array (Chain k v) -> Int -> Int -> Array (Chain k v) -> Unit
+moveAll old i0 n fresh = go i0
   where
-    go [] = ()
-    go ((k, v) :: rest) =
-      putRaw k v buckets count
-      go rest
+    go i
+      | i >= n = ()
+      | otherwise =
+        moveChain (arrayGetUnsafe i old) fresh
+        go (i + 1)
 
--- Insert into a freshly-resized table (key known absent, so just prepend).
-putRaw : Hashable k => k -> v -> Ref (Array (List (k, v))) -> Ref Int -> Unit
-putRaw key val buckets count =
-  let arr = !buckets
-  let idx = slotOf key (arrayLength arr)
-  arraySetUnsafe idx ((key, val) :: arrayGetUnsafe idx arr) arr
-  count := !count + 1
+moveChain : Chain k v -> Array (Chain k v) -> Unit
+moveChain End _ = ()
+moveChain (Link h k v rest) fresh =
+  let idx = slotOf h (arrayLength fresh)
+  arraySetUnsafe idx (Link h k v (arrayGetUnsafe idx fresh)) fresh
+  moveChain rest fresh
 
 {- | Stores `val` at `key`, combining with the value already there.
 
@@ -269,9 +273,11 @@ insertWithInPlace : (Eq k, Hashable k) =>
   v ->
   HashMap k v ->
   <e> Unit
-insertWithInPlace f key val m = match get key m
-  Some old => insertInPlace key (f val old) m
-  None => insertInPlace key val m
+insertWithInPlace f key val m =
+  let h = hash key
+  match getHashed h key m
+    Some old => insertHashed h key (f val old) m
+    None => insertHashed h key val m
 
 {- | Replaces the value at `key` with `f` of it, in place.
 
@@ -283,9 +289,11 @@ adjustInPlace : (Eq k, Hashable k) =>
   k ->
   HashMap k v ->
   <e> Unit
-adjustInPlace f key m = match get key m
-  Some old => insertInPlace key (f old) m
-  None => ()
+adjustInPlace f key m =
+  let h = hash key
+  match getHashed h key m
+    Some old => insertHashed h key (f old) m
+    None => ()
 
 {- | Inserts, changes or removes the entry at `key` with `f`, in place.
 
@@ -299,9 +307,11 @@ alterInPlace : (Eq k, Hashable k) =>
   k ->
   HashMap k v ->
   <e> Unit
-alterInPlace f key m = match f (get key m)
-  Some v => insertInPlace key v m
-  None => deleteInPlace key m
+alterInPlace f key m =
+  let h = hash key
+  match f (getHashed h key m)
+    Some v => insertHashed h key v m
+    None => deleteHashed h key m
 
 {- | The value at `key`, storing `f key` there first when the key is absent.
 
@@ -315,12 +325,14 @@ getOrInsertWithInPlace : (Eq k, Hashable k) =>
   k ->
   HashMap k v ->
   <e> v
-getOrInsertWithInPlace f key m = match get key m
-  Some v => v
-  None =>
-    let v = f key
-    insertInPlace key v m
-    v
+getOrInsertWithInPlace f key m =
+  let h = hash key
+  match getHashed h key m
+    Some v => v
+    None =>
+      let v = f key
+      insertHashed h key v m
+      v
 
 -- # Deletion
 
@@ -329,20 +341,15 @@ getOrInsertWithInPlace f key m = match get key m
    Nothing happens when the key is absent. -}
 export
 deleteInPlace : (Eq k, Hashable k) => k -> HashMap k v -> Unit
-deleteInPlace key (HashMap buckets count) =
-  let arr = !buckets
-  let idx = slotOf key (arrayLength arr)
-  deleteAt key arr idx count
+deleteInPlace key m = deleteHashed (hash key) key m
 
-deleteAt : (Eq k, Hashable k) =>
-  k ->
-  Array (List (k, v)) ->
-  Int ->
-  Ref Int ->
-  Unit
-deleteAt key arr idx count =
-  if bucketHas key (arrayGetUnsafe idx arr) then
-    arraySetUnsafe idx (bucketRemove key (arrayGetUnsafe idx arr)) arr
+deleteHashed : Eq k => Int -> k -> HashMap k v -> Unit
+deleteHashed h key (HashMap buckets count) =
+  let arr = !buckets
+  let idx = slotOf h (arrayLength arr)
+  let chain = arrayGetUnsafe idx arr
+  if chainHas h key chain then
+    arraySetUnsafe idx (chainRemove h key chain) arr
     count := !count - 1
 
 {- | Removes every entry from the table, in place.
@@ -352,7 +359,7 @@ deleteAt key arr idx count =
 export
 clearInPlace : HashMap k v -> Unit
 clearInPlace (HashMap buckets count) =
-  buckets := arrayMake initialCapacity []
+  buckets := arrayMake initialCapacity End
   count := 0
 
 -- # Combining
@@ -452,8 +459,13 @@ filterWithKey : (Eq k, Hashable k) =>
 filterWithKey p (HashMap buckets _) =
   let snapshot = arrayCopy !buckets
   let out = arrayMakeWith (arrayLength snapshot) (i =>
-    filter ((k, v) => p k v) (arrayGetUnsafe i snapshot))
+    chainFilter p (arrayGetUnsafe i snapshot))
   HashMap (Ref out) (Ref (countEntries out))
+
+chainFilter : (k -> v -> <e> Bool) -> Chain k v -> <e> Chain k v
+chainFilter _ End = End
+chainFilter p (Link h k v rest) =
+  if p k v then Link h k v (chainFilter p rest) else chainFilter p rest
 
 {- | A new table holding `f key val` at each key.
 
@@ -472,25 +484,31 @@ mapWithKey : (Eq k, Hashable k) =>
 mapWithKey f (HashMap buckets _) =
   let snapshot = arrayCopy !buckets
   let out = arrayMakeWith (arrayLength snapshot) (i =>
-    map ((k, v) => (k, f k v)) (arrayGetUnsafe i snapshot))
+    chainMap f (arrayGetUnsafe i snapshot))
   HashMap (Ref out) (Ref (countEntries snapshot))
 
-countEntries : Array (List (k, v)) -> Int
+chainMap : (k -> v -> <e> w) -> Chain k v -> <e> Chain k w
+chainMap _ End = End
+chainMap f (Link h k v rest) =
+  let w = f k v
+  Link h k w (chainMap f rest)
+
+countEntries : Array (Chain k v) -> Int
 countEntries arr = go 0 0
   where
     n = arrayLength arr
     go i acc
       | i >= n = acc
-      | otherwise = go (i + 1) (acc + length (arrayGetUnsafe i arr))
+      | otherwise = go (i + 1) (acc + chainLength (arrayGetUnsafe i arr))
 
 -- # Iteration
 
-collectBuckets : Array (List (k, v)) -> Int -> Int -> List (k, v) -> List (k, v)
+collectBuckets : Array (Chain k v) -> Int -> Int -> List (k, v) -> List (k, v)
 collectBuckets arr i0 n acc0 = go i0 acc0
   where
     go i acc
       | i >= n = acc
-      | otherwise = go (i + 1) (arrayGetUnsafe i arr ++ acc)
+      | otherwise = go (i + 1) (chainOnto (arrayGetUnsafe i arr) acc)
 
 {- | The entries as pairs, in unspecified order.
 
@@ -532,35 +550,37 @@ foldWithKey f z (HashMap buckets _) =
 
 -- Buckets from the last index down to 0, each front to back: the order
 -- `collectBuckets` gives `entries`.
-foldBucketsWithKey : (b -> k -> v -> <e> b) -> Array (List (k, v)) -> b -> <e> b
+foldBucketsWithKey : (b -> k -> v -> <e> b) -> Array (Chain k v) -> b -> <e> b
 foldBucketsWithKey f arr z0 = go z0 (arrayLength arr - 1)
   where
     go z next
       | next < 0 = z
-      | otherwise =
-        go
-          (fold (acc (k, v) => f acc k v) z (arrayGetUnsafe next arr))
-          (next - 1)
+      | otherwise = go (chainFold f z (arrayGetUnsafe next arr)) (next - 1)
+
+chainFold : (b -> k -> v -> <e> b) -> b -> Chain k v -> <e> b
+chainFold _ z End = z
+chainFold f z (Link _ k v rest) = chainFold f (f z k v) rest
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
--- Walks one bucket and returns the step's own `ControlFlow` for its last
--- value, so the bucket's frames are gone before the next bucket starts.
-foldUntilBucket : (b -> v -> <e> ControlFlow b) ->
+-- Walks one bucket from the value `v` on and returns the step's own
+-- `ControlFlow` for its last value, so the bucket's frames are gone before
+-- the next bucket starts.
+foldUntilChain : (b -> v -> <e> ControlFlow b) ->
   b ->
-  (k, v) ->
-  List (k, v) ->
+  v ->
+  Chain k v ->
   <e> ControlFlow b
-foldUntilBucket f z (_, v) [] = f z v
-foldUntilBucket f z (_, v) (y :: rest) = match f z v
-  Continue z' => foldUntilBucket f z' y rest
+foldUntilChain f z v End = f z v
+foldUntilChain f z v (Link _ _ v2 rest) = match f z v
+  Continue z' => foldUntilChain f z' v2 rest
   Break r => Break r
 
 -- Visits the values in the order of `values`: buckets from the last index
 -- down to 0, each bucket front to back. The depth is the bucket count plus
 -- the longest bucket, not the element count.
 foldUntilBuckets : (b -> v -> <e> ControlFlow b) ->
-  Array (List (k, v)) ->
+  Array (Chain k v) ->
   b ->
   <e> b
 foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1)
@@ -568,8 +588,8 @@ foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1)
     go z next
       | next < 0 = z
       | otherwise = match arrayGetUnsafe next arr
-        [] => go z (next - 1)
-        x :: rest => match foldUntilBucket f z x rest
+        End => go z (next - 1)
+        Link _ _ v rest => match foldUntilChain f z v rest
           Continue z' => go z' (next - 1)
           Break r => r
 

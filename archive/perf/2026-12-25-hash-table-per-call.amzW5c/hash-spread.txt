@@ -1,0 +1,9 @@
+-- idents
+FNV-1a: 68606 keys, 3 colliding at 30 bits;  cap 2^6 (48 keys): longest chain 3, mean probes 1.229;  cap 2^11 (1536 keys): longest chain 6, mean probes 1.385;  cap 2^16 (49152 keys): longest chain 6, mean probes 1.372;
+new   : 68606 keys, 2 colliding at 30 bits;  cap 2^6 (48 keys): longest chain 3, mean probes 1.354;  cap 2^11 (1536 keys): longest chain 5, mean probes 1.383;  cap 2^16 (49152 keys): longest chain 7, mean probes 1.376;
+-- qualified
+FNV-1a: 31969 keys, 337 colliding at 30 bits;  cap 2^6 (48 keys): longest chain 3, mean probes 1.396;  cap 2^11 (1536 keys): longest chain 7, mean probes 1.383;  cap 2^16 (31969 keys): longest chain 47, mean probes 1.309;
+new   : 31969 keys, 336 colliding at 30 bits;  cap 2^6 (48 keys): longest chain 3, mean probes 1.292;  cap 2^11 (1536 keys): longest chain 5, mean probes 1.382;  cap 2^16 (31969 keys): longest chain 47, mean probes 1.311;
+-- numbered
+FNV-1a: 60000 keys, 0 colliding at 30 bits;  cap 2^6 (48 keys): longest chain 3, mean probes 1.354;  cap 2^11 (1536 keys): longest chain 3, mean probes 1.273;  cap 2^16 (49152 keys): longest chain 7, mean probes 1.586;
+new   : 60000 keys, 2 colliding at 30 bits;  cap 2^6 (48 keys): longest chain 3, mean probes 1.312;  cap 2^11 (1536 keys): longest chain 5, mean probes 1.354;  cap 2^16 (49152 keys): longest chain 7, mean probes 1.379;

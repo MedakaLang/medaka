@@ -1,0 +1,13 @@
+#!/bin/sh
+# check_ab.sh <tree> <tag>: instructions, peak memory and output hash of `check` over the compiler, twice.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+T=$1; tag=$2
+cd "$T" || exit 1
+for i in 1 2; do
+  MEDAKA_NO_CHECK_STORE=1 GC_MARKERS=1 MEDAKA_GC_GENERATIONAL=64 \
+    systemd-run --quiet --scope -p MemoryMax=6G -p MemorySwapMax=0 \
+    perf stat -x, -e instructions:u,cycles:u -o "$S/mk/check_$tag.$i.stat" \
+    /usr/bin/time -f "%M KB %e s" -o "$S/mk/check_$tag.$i.time" \
+    ./medaka check "$T/compiler/driver/medaka_cli.mdk" > "$S/mk/check_$tag.$i.out" 2> "$S/mk/check_$tag.$i.err"
+  echo "$tag run $i exit=$? ins=$(awk -F, '/instructions/ {printf "%.2f G", $1/1e9}' "$S/mk/check_$tag.$i.stat") cyc=$(awk -F, '/cycles/ {printf "%.2f G", $1/1e9}' "$S/mk/check_$tag.$i.stat") $(cat "$S/mk/check_$tag.$i.time") out=$(md5sum < "$S/mk/check_$tag.$i.out" | cut -c1-8)"
+done
