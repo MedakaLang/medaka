@@ -1,5 +1,5 @@
 # META
-source_lines=853
+source_lines=869
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -355,10 +355,26 @@ spanKeys (loc :: rest) = locKey loc :: spanKeys rest
 
 -- Earlier modules are held newest first. Keep each attributed interface
 -- intact so consumers that accept only direct declarations can still tell.
+-- A head that declares a parameter's kind is kept beside the interfaces: a
+-- method signature of its module may name it, and a module that builds that
+-- interface's rows reads a private head's kinds nowhere else
+-- (`tc_module.growMethodRows`).
 export
 prependInterfaces : List Decl -> List Decl -> List Decl
 prependInterfaces earlier decls =
-  fold (acc d => if isInterfaceDecl d then d :: acc else acc) earlier decls
+  fold
+    (acc d =>
+      if isInterfaceDecl d || declaresParamKind d then d :: acc else acc)
+    earlier
+    decls
+
+declaresParamKind : Decl -> Bool
+declaresParamKind (DAttrib _ d) = declaresParamKind d
+declaresParamKind (DData { dataParamKinds = anns, ... }) = any isSome anns
+declaresParamKind (DNewtype { newtypeParamKinds = anns, ... }) = any isSome anns
+declaresParamKind (DTypeAlias { tyAliasParamKinds = anns, ... }) =
+  any isSome anns
+declaresParamKind _ = False
 
 isInterfaceDecl : Decl -> Bool
 isInterfaceDecl (DAttrib _ d) = isInterfaceDecl d
@@ -930,7 +946,13 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "spanKeys" ((PCons (PCon "None") (PVar "rest"))) (EApp (EVar "spanKeys") (EVar "rest")))
 (DFunDef false "spanKeys" ((PCons (PVar "loc") (PVar "rest"))) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EApp (EVar "spanKeys") (EVar "rest"))))
 (DTypeSig true "prependInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "prependInterfaces" ((PVar "earlier") (PVar "decls")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EApp (EVar "isInterfaceDecl") (EVar "d")) (EBinOp "::" (EVar "d") (EVar "acc")) (EVar "acc")))) (EVar "earlier")) (EVar "decls")))
+(DFunDef false "prependInterfaces" ((PVar "earlier") (PVar "decls")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EBinOp "||" (EApp (EVar "isInterfaceDecl") (EVar "d")) (EApp (EVar "declaresParamKind") (EVar "d"))) (EBinOp "::" (EVar "d") (EVar "acc")) (EVar "acc")))) (EVar "earlier")) (EVar "decls")))
+(DTypeSig false "declaresParamKind" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "declaresParamKind" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declaresParamKind") (EVar "d")))
+(DFunDef false "declaresParamKind" ((PRec "DData" ((rf "dataParamKinds" (PVar "anns"))) true)) (EApp (EApp (EVar "any") (EVar "isSome")) (EVar "anns")))
+(DFunDef false "declaresParamKind" ((PRec "DNewtype" ((rf "newtypeParamKinds" (PVar "anns"))) true)) (EApp (EApp (EVar "any") (EVar "isSome")) (EVar "anns")))
+(DFunDef false "declaresParamKind" ((PRec "DTypeAlias" ((rf "tyAliasParamKinds" (PVar "anns"))) true)) (EApp (EApp (EVar "any") (EVar "isSome")) (EVar "anns")))
+(DFunDef false "declaresParamKind" (PWild) (EVar "False"))
 (DTypeSig false "isInterfaceDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isInterfaceDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isInterfaceDecl") (EVar "d")))
 (DFunDef false "isInterfaceDecl" ((PRec "DInterface" () false)) (EVar "True"))
@@ -1101,7 +1123,13 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "spanKeys" ((PCons (PCon "None") (PVar "rest"))) (EApp (EVar "spanKeys") (EVar "rest")))
 (DFunDef false "spanKeys" ((PCons (PVar "loc") (PVar "rest"))) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EApp (EVar "spanKeys") (EVar "rest"))))
 (DTypeSig true "prependInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "prependInterfaces" ((PVar "earlier") (PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EApp (EVar "isInterfaceDecl") (EVar "d")) (EBinOp "::" (EVar "d") (EVar "acc")) (EVar "acc")))) (EVar "earlier")) (EVar "decls")))
+(DFunDef false "prependInterfaces" ((PVar "earlier") (PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EBinOp "||" (EApp (EVar "isInterfaceDecl") (EVar "d")) (EApp (EVar "declaresParamKind") (EVar "d"))) (EBinOp "::" (EVar "d") (EVar "acc")) (EVar "acc")))) (EVar "earlier")) (EVar "decls")))
+(DTypeSig false "declaresParamKind" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "declaresParamKind" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declaresParamKind") (EVar "d")))
+(DFunDef false "declaresParamKind" ((PRec "DData" ((rf "dataParamKinds" (PVar "anns"))) true)) (EApp (EApp (EDictApp "any") (EVar "isSome")) (EVar "anns")))
+(DFunDef false "declaresParamKind" ((PRec "DNewtype" ((rf "newtypeParamKinds" (PVar "anns"))) true)) (EApp (EApp (EDictApp "any") (EVar "isSome")) (EVar "anns")))
+(DFunDef false "declaresParamKind" ((PRec "DTypeAlias" ((rf "tyAliasParamKinds" (PVar "anns"))) true)) (EApp (EApp (EDictApp "any") (EVar "isSome")) (EVar "anns")))
+(DFunDef false "declaresParamKind" (PWild) (EVar "False"))
 (DTypeSig false "isInterfaceDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isInterfaceDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isInterfaceDecl") (EVar "d")))
 (DFunDef false "isInterfaceDecl" ((PRec "DInterface" () false)) (EVar "True"))
