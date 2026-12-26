@@ -1,5 +1,5 @@
 # META
-source_lines=293
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/codemod.mdk — the `medaka codemod` framework + registry.
@@ -54,6 +54,7 @@ import support.util.{
   joinNl,
   anyList,
   dedupBy,
+  startsWith,
 }
 
 -- ── public types ───────────────────────────────────────────────────────────
@@ -295,6 +296,70 @@ declEffectWarn acts (DEffect _ name _ _ _ _) = match lookupAssoc name acts
   ]
 declEffectWarn acts (DAttrib _ d) = declEffectWarn acts d
 declEffectWarn _ _ = []
+
+-- `medaka codemod --help`.
+export
+codemodHelpText : String
+codemodHelpText = stringConcat [
+  "medaka codemod — Apply a named source-preserving AST transform\n", "\n",
+  "Usage:\n", "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n",
+  "\n",
+  "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n",
+  "             exits 1 if any file would change. Never writes.\n",
+  "  --write    rewrite only the files that actually change\n",
+  "  --stdout   print one file's result (single file only)\n", "\n",
+  "Any other --flag consumes the next token as its value, passed to the\n",
+  "named codemod. Run `medaka codemod` with no arguments to list the\n",
+  "available codemods.\n", "\n",
+  "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n",
+  "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n",
+  "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n",
+  "help does not exist yet.\n"
+]
+
+-- The arguments after the codemod's name, as (mode, codemod flags, paths).
+-- `--write` and `--stdout` are modes; any other `--flag` is the codemod's own
+-- and takes the token after it as its value (`--strip <v>`, `--rename <v>`);
+-- everything else is a target path.
+export
+splitCodemodArgv : List String ->
+  CodeMode ->
+  List String ->
+  List String ->
+  Result String (CodeMode, List String, List String)
+splitCodemodArgv [] mode cargs paths = Ok (mode, reverseL cargs, reverseL paths)
+splitCodemodArgv ("--write" :: _) CmStdout _ _ = codemodModesClash
+splitCodemodArgv ("--stdout" :: _) CmWrite _ _ = codemodModesClash
+splitCodemodArgv ("--write" :: rest) _ cargs paths =
+  splitCodemodArgv rest CmWrite cargs paths
+splitCodemodArgv ("--stdout" :: rest) _ cargs paths =
+  splitCodemodArgv rest CmStdout cargs paths
+-- A codemod's flag names are its own, with no roster to consult, so the `=`
+-- form is split by shape: `--strip=Log` is `--strip` then `Log`, as the space
+-- form gives, and takes no further token.  Unsplit, it would read as a flag
+-- named `--strip=Log` whose value is the path after it.
+splitCodemodArgv (tok :: rest) mode cargs paths =
+  if startsWith "--" tok then match codemodFlagEq tok
+    Some (nm, v) => splitCodemodArgv rest mode (v :: nm :: cargs) paths
+    None => match rest
+      v :: rest2 => splitCodemodArgv rest2 mode (v :: tok :: cargs) paths
+      [] => Err "medaka codemod: flag `\{tok}` requires a value"
+  else
+    splitCodemodArgv rest mode cargs (tok :: paths)
+
+codemodModesClash : Result String a
+codemodModesClash =
+  Err "medaka codemod: --stdout --write are mutually exclusive; pass one"
+
+-- The two halves of a `--flag=value` token.  A leading `=` (`--=v`) names no
+-- flag, and is left for the codemod's own `mk` to reject by name.
+codemodFlagEq : String -> Option (String, String)
+codemodFlagEq tok = do
+  i <- stringIndexOf "=" tok
+  if i <= 2 then
+    None
+  else
+    Some (stringSlice 0 i tok, stringSlice (i + 1) (stringLength tok) tok)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Loc" false) (mem "Decl" true) (mem "mapTyInDecl" false) (mem "EffAtomTy" true) (mem "effAtomSurface" false))))
@@ -302,7 +367,7 @@ declEffectWarn _ _ = []
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatRewritten" false))))
-(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false) (mem "startsWith" false))))
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
 (DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
@@ -375,6 +440,19 @@ declEffectWarn _ _ = []
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "acts")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is declared here but effect-labels targets "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "; the declaration is left untouched")))))))
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")))
 (DFunDef false "declEffectWarn" (PWild PWild) (EListLit))
+(DTypeSig true "codemodHelpText" (TyCon "String"))
+(DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n")) (ELit (LString "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n")) (ELit (LString "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n")) (ELit (LString "help does not exist yet.\n")))))
+(DTypeSig true "splitCodemodArgv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CodeMode") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "CodeMode") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "splitCodemodArgv" ((PList) (PVar "mode") (PVar "cargs") (PVar "paths")) (EApp (EVar "Ok") (ETuple (EVar "mode") (EApp (EVar "reverseL") (EVar "cargs")) (EApp (EVar "reverseL") (EVar "paths")))))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--write")) PWild) (PCon "CmStdout") PWild PWild) (EVar "codemodModesClash"))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--stdout")) PWild) (PCon "CmWrite") PWild PWild) (EVar "codemodModesClash"))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--write")) (PVar "rest")) PWild (PVar "cargs") (PVar "paths")) (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "CmWrite")) (EVar "cargs")) (EVar "paths")))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--stdout")) (PVar "rest")) PWild (PVar "cargs") (PVar "paths")) (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "CmStdout")) (EVar "cargs")) (EVar "paths")))
+(DFunDef false "splitCodemodArgv" ((PCons (PVar "tok") (PVar "rest")) (PVar "mode") (PVar "cargs") (PVar "paths")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EVar "tok")) (EMatch (EApp (EVar "codemodFlagEq") (EVar "tok")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "mode")) (EBinOp "::" (EVar "v") (EBinOp "::" (EVar "nm") (EVar "cargs")))) (EVar "paths"))) (arm (PCon "None") () (EMatch (EVar "rest") (arm (PCons (PVar "v") (PVar "rest2")) () (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest2")) (EVar "mode")) (EBinOp "::" (EVar "v") (EBinOp "::" (EVar "tok") (EVar "cargs")))) (EVar "paths"))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka codemod: flag `")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "` requires a value")))))))) (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "mode")) (EVar "cargs")) (EBinOp "::" (EVar "tok") (EVar "paths")))))
+(DTypeSig false "codemodModesClash" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))
+(DFunDef false "codemodModesClash" () (EApp (EVar "Err") (ELit (LString "medaka codemod: --stdout --write are mutually exclusive; pass one"))))
+(DTypeSig false "codemodFlagEq" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "codemodFlagEq" ((PVar "tok")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "tok"))) (ELam ((PVar "i")) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 2))) (EVar "None") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "tok")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Loc" false) (mem "Decl" true) (mem "mapTyInDecl" false) (mem "EffAtomTy" true) (mem "effAtomSurface" false))))
@@ -382,7 +460,7 @@ declEffectWarn _ _ = []
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "parsedDecls" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatRewritten" false))))
-(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "reverseL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "splitOnChar" false) (mem "joinNl" false) (mem "anyList" false) (mem "dedupBy" false) (mem "startsWith" false))))
 (DData Public "CodeMode" () ((variant "CmDry" (ConPos)) (variant "CmWrite" (ConPos)) (variant "CmStdout" (ConPos))) ())
 (DData Public "Codemod" () ((variant "Codemod" (ConNamed (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "argHelp" (TyCon "String")) (field "mk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Decl") (TyCon "Bool")))))) (field "warn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DData Public "CodemodFault" () ((variant "Unparsed" (ConPos (TyCon "ParseError"))) (variant "KeptAsWritten" (ConPos (TyCon "Int")))) ())
@@ -455,3 +533,16 @@ declEffectWarn _ _ = []
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "acts")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is declared here but effect-labels targets "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "; the declaration is left untouched")))))))
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")))
 (DFunDef false "declEffectWarn" (PWild PWild) (EListLit))
+(DTypeSig true "codemodHelpText" (TyCon "String"))
+(DFunDef false "codemodHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka codemod — Apply a named source-preserving AST transform\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n")) (ELit (LString "\n")) (ELit (LString "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n")) (ELit (LString "             exits 1 if any file would change. Never writes.\n")) (ELit (LString "  --write    rewrite only the files that actually change\n")) (ELit (LString "  --stdout   print one file's result (single file only)\n")) (ELit (LString "\n")) (ELit (LString "Any other --flag consumes the next token as its value, passed to the\n")) (ELit (LString "named codemod. Run `medaka codemod` with no arguments to list the\n")) (ELit (LString "available codemods.\n")) (ELit (LString "\n")) (ELit (LString "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n")) (ELit (LString "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n")) (ELit (LString "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n")) (ELit (LString "help does not exist yet.\n")))))
+(DTypeSig true "splitCodemodArgv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CodeMode") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "CodeMode") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "splitCodemodArgv" ((PList) (PVar "mode") (PVar "cargs") (PVar "paths")) (EApp (EVar "Ok") (ETuple (EVar "mode") (EApp (EVar "reverseL") (EVar "cargs")) (EApp (EVar "reverseL") (EVar "paths")))))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--write")) PWild) (PCon "CmStdout") PWild PWild) (EVar "codemodModesClash"))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--stdout")) PWild) (PCon "CmWrite") PWild PWild) (EVar "codemodModesClash"))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--write")) (PVar "rest")) PWild (PVar "cargs") (PVar "paths")) (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "CmWrite")) (EVar "cargs")) (EVar "paths")))
+(DFunDef false "splitCodemodArgv" ((PCons (PLit (LString "--stdout")) (PVar "rest")) PWild (PVar "cargs") (PVar "paths")) (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "CmStdout")) (EVar "cargs")) (EVar "paths")))
+(DFunDef false "splitCodemodArgv" ((PCons (PVar "tok") (PVar "rest")) (PVar "mode") (PVar "cargs") (PVar "paths")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EVar "tok")) (EMatch (EApp (EVar "codemodFlagEq") (EVar "tok")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "mode")) (EBinOp "::" (EVar "v") (EBinOp "::" (EVar "nm") (EVar "cargs")))) (EVar "paths"))) (arm (PCon "None") () (EMatch (EVar "rest") (arm (PCons (PVar "v") (PVar "rest2")) () (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest2")) (EVar "mode")) (EBinOp "::" (EVar "v") (EBinOp "::" (EVar "tok") (EVar "cargs")))) (EVar "paths"))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka codemod: flag `")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "` requires a value")))))))) (EApp (EApp (EApp (EApp (EVar "splitCodemodArgv") (EVar "rest")) (EVar "mode")) (EVar "cargs")) (EBinOp "::" (EVar "tok") (EVar "paths")))))
+(DTypeSig false "codemodModesClash" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))
+(DFunDef false "codemodModesClash" () (EApp (EVar "Err") (ELit (LString "medaka codemod: --stdout --write are mutually exclusive; pass one"))))
+(DTypeSig false "codemodFlagEq" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "codemodFlagEq" ((PVar "tok")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "tok"))) (ELam ((PVar "i")) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 2))) (EVar "None") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "tok")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))))

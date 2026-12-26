@@ -20,8 +20,8 @@ import tools.run_policy.{
 }
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
-  canonParam, drender, dsub, isSubTop, Param(..), pathClimbs, pathSpelling,
-  programSpelling
+  canonParam, dantichain, drender, dsub, isSubTop, Param(..), pathClimbs,
+  pathSpelling, programSpelling
 }
 import types.effect_param_decode.{atomOfLabel, dtopIn}
 import backend.core_validate.{externLabels}
@@ -951,6 +951,41 @@ runManifest : EntryAnalysis -> String -> Result String String
 runManifest analysis fnName =
   map frozenManifestToml (hostManifest analysis fnName)
 
+-- The manifest of what the functions [names] perform between them, each read
+-- as `runManifest` reads one: the tests of a file, written as functions
+-- (`tools/test_manifest.mdk`).  No function is an empty manifest.
+export
+runTestsManifest : EntryAnalysis -> List String -> Result String String
+runTestsManifest _ [] = Ok "[package.capabilities]\n"
+runTestsManifest analysis (first :: rest) = do
+  held <- hostManifest analysis first
+  others <- traverse (hostManifest analysis) rest
+  Ok
+    (frozenManifestToml { held |
+      atoms = fold (atoms m => fold joinAtom atoms m.atoms) held.atoms others,
+    })
+
+-- [atoms], in the order a manifest lists its labels, holding [atom] too: joined
+-- into the atom of its label, or in its place.
+joinAtom : List FrozenAtom -> FrozenAtom -> List FrozenAtom
+joinAtom [] atom = [atom]
+joinAtom (a :: rest) atom
+  | a.label == atom.label && qualifiedLabel a == qualifiedLabel atom =
+    { a | authority = joinedAuthority a.authority atom.authority } :: rest
+  | atom.label < a.label = atom :: a :: rest
+  | otherwise = a :: joinAtom rest atom
+
+-- Two authorities of one label as one: the elements of both in the form a
+-- join of constants has in a row (`dantichain`), so the manifest reads as that
+-- of one function that performs both.  With a variable in either the label is
+-- written whole (`frozenAtomGrant`), so the two are kept as they are.
+joinedAuthority : FrozenAuthority -> FrozenAuthority -> FrozenAuthority
+joinedAuthority a b = match (frozenConsts a, frozenConsts b)
+  (Some ps, Some qs) => match dantichain (ps ++ qs)
+    [p] => FrozenConst p
+    all => FrozenJoin (map FrozenConst all)
+  _ => FrozenJoin [a, b]
+
 -- The manifest of the entry [name].  A program's `main` is executed, not
 -- called by a host: when the drive published its executed manifest, which is
 -- the host one joined with what printing a value `main` performs, that is the
@@ -1248,10 +1283,15 @@ manifestHelpText = stringConcat [
   "medaka manifest — Emit a module's verified capability manifest as TOML\n",
   "\n",
   "Usage:\n",
-  "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n",
+  "  medaka manifest <file.mdk> [--fn name | --tests] [--target <profile>]\n",
   "\n",
   "  --fn name        the function whose inferred effect row is emitted\n",
   "                   (default: main)\n",
+  "  --tests          what the file's own `test` blocks, properties and\n",
+  "                   doctest examples perform between them, in place of a\n",
+  "                   function: what `medaka test <file.mdk>` runs of the\n",
+  "                   file's code.  Nothing is run.  An imported module's\n",
+  "                   tests are not the file's\n",
   "  --target <name>  the target profile whose labels a written `IO` stands\n",
   "                   for (default: [target] in medaka.toml, else every label)\n",
   "\n",

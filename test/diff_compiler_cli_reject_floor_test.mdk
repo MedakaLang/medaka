@@ -514,7 +514,7 @@ exemptArms = [
   "compiler/driver/medaka_cli.mdk:runReplCmd",
   "compiler/driver/medaka_cli.mdk:runLspCmd",
   "compiler/driver/medaka_cli.mdk:runMcpCmd",
-  "compiler/driver/medaka_cli.mdk:splitCodemodArgv",
+  "compiler/tools/codemod.mdk:splitCodemodArgv",
   "compiler/tools/codemod.mdk:parseEffectArgs",
   "compiler/tools/gate_cmd.mdk:parseCiArgs",
   "compiler/tools/gate_cmd.mdk:parseBalArgs",

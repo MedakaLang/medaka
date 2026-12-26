@@ -50,6 +50,7 @@ import support.util.{
   joinNl,
   anyList,
   dedupBy,
+  startsWith,
 }
 
 -- ── public types ───────────────────────────────────────────────────────────
@@ -291,3 +292,67 @@ declEffectWarn acts (DEffect _ name _ _ _ _) = match lookupAssoc name acts
   ]
 declEffectWarn acts (DAttrib _ d) = declEffectWarn acts d
 declEffectWarn _ _ = []
+
+-- `medaka codemod --help`.
+export
+codemodHelpText : String
+codemodHelpText = stringConcat [
+  "medaka codemod — Apply a named source-preserving AST transform\n", "\n",
+  "Usage:\n", "  medaka codemod <name> [flags] [--write|--stdout] <paths...>\n",
+  "\n",
+  "  (default)  dry-run: prints \"would rewrite: <file>\" per changed file,\n",
+  "             exits 1 if any file would change. Never writes.\n",
+  "  --write    rewrite only the files that actually change\n",
+  "  --stdout   print one file's result (single file only)\n", "\n",
+  "Any other --flag consumes the next token as its value, passed to the\n",
+  "named codemod. Run `medaka codemod` with no arguments to list the\n",
+  "available codemods.\n", "\n",
+  "NOTE: `--help`/`-h` is only recognized in the FIRST position — as\n",
+  "`medaka codemod --help`, before a codemod name. `medaka codemod <name>\n",
+  "--help` is NOT special-cased (it is a codemod flag) and codemod-specific\n",
+  "help does not exist yet.\n"
+]
+
+-- The arguments after the codemod's name, as (mode, codemod flags, paths).
+-- `--write` and `--stdout` are modes; any other `--flag` is the codemod's own
+-- and takes the token after it as its value (`--strip <v>`, `--rename <v>`);
+-- everything else is a target path.
+export
+splitCodemodArgv : List String ->
+  CodeMode ->
+  List String ->
+  List String ->
+  Result String (CodeMode, List String, List String)
+splitCodemodArgv [] mode cargs paths = Ok (mode, reverseL cargs, reverseL paths)
+splitCodemodArgv ("--write" :: _) CmStdout _ _ = codemodModesClash
+splitCodemodArgv ("--stdout" :: _) CmWrite _ _ = codemodModesClash
+splitCodemodArgv ("--write" :: rest) _ cargs paths =
+  splitCodemodArgv rest CmWrite cargs paths
+splitCodemodArgv ("--stdout" :: rest) _ cargs paths =
+  splitCodemodArgv rest CmStdout cargs paths
+-- A codemod's flag names are its own, with no roster to consult, so the `=`
+-- form is split by shape: `--strip=Log` is `--strip` then `Log`, as the space
+-- form gives, and takes no further token.  Unsplit, it would read as a flag
+-- named `--strip=Log` whose value is the path after it.
+splitCodemodArgv (tok :: rest) mode cargs paths =
+  if startsWith "--" tok then match codemodFlagEq tok
+    Some (nm, v) => splitCodemodArgv rest mode (v :: nm :: cargs) paths
+    None => match rest
+      v :: rest2 => splitCodemodArgv rest2 mode (v :: tok :: cargs) paths
+      [] => Err "medaka codemod: flag `\{tok}` requires a value"
+  else
+    splitCodemodArgv rest mode cargs (tok :: paths)
+
+codemodModesClash : Result String a
+codemodModesClash =
+  Err "medaka codemod: --stdout --write are mutually exclusive; pass one"
+
+-- The two halves of a `--flag=value` token.  A leading `=` (`--=v`) names no
+-- flag, and is left for the codemod's own `mk` to reject by name.
+codemodFlagEq : String -> Option (String, String)
+codemodFlagEq tok = do
+  i <- stringIndexOf "=" tok
+  if i <= 2 then
+    None
+  else
+    Some (stringSlice 0 i tok, stringSlice (i + 1) (stringLength tok) tok)
