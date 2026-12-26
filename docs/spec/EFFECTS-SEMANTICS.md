@@ -2339,7 +2339,8 @@ and one element less refuses the phase that needs it.
 
 A property's parameter is generated, and a draw honours no bound. So no
 engine makes a value whose type is written at one, on the parameter's own
-type (`(s : String @FileRead "cfg/*")`), under a container, or in a field of
+type (`(s : String @FileRead "cfg/*")`), under a container, as an argument
+of a type the draw builds (whether or not a field stores it), or in a field of
 a constructor the draw would fill: the property fails as one whose parameter
 cannot be generated, and its body, which may treat the value as within the
 bound, is never run on a value outside it. A type with an `Arbitrary` instance

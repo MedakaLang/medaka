@@ -1080,3 +1080,32 @@ test "manifest --tests: its capabilities are the policy `medaka test --policy` a
               ["a test performs <FileRead \"data/prop\"", "does not grant"]
               said,
       ])
+
+-- `medaka test` runs a test or a property under an attribute, so the manifest
+-- of a file's tests names what it performs.
+test "manifest --tests: a test and a property under attributes are read as the bare ones are" =
+  withEntryFile
+    [
+      (
+        "attributed.mdk",
+        """
+import test.{Expectation, expectEqual}
+
+@inline
+test "under one" = expectEqual None (getEnv "ATTR_TEST")
+
+@deprecated "old"
+@inline
+prop "under two" (n : Int) = getEnv "ATTR_PROP" == None || n == n
+
+test "bare" = expectEqual None (getEnv "PLAIN")
+""",
+      ),
+    ]
+    "attributed.mdk"
+    (entry =>
+      says
+        ["manifest", "--tests", entry]
+        0
+        "[package.capabilities]\nEnv = [\"ATTR_PROP\", \"ATTR_TEST\", \"PLAIN\"]\n"
+        "")

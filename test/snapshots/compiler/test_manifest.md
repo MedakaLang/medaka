@@ -1,5 +1,5 @@
 # META
-source_lines=137
+source_lines=141
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_manifest.mdk — the tests of a file as functions, for
@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
 -- left out: `medaka test` reports it as an error and runs nothing for it.
 
 import frontend.ast.{
-  Decl(..), Expr(..), Pat(..), PropParam(..), noBinderId, noDeclLoc
+  Decl(..), Expr(..), Pat(..), PropParam(..), bareDecl, noBinderId, noDeclLoc
 }
 import frontend.parser.{parseResult}
 import tools.doctest.{Example(..), exampleInput, exampleLine, synthSrcNamed}
@@ -77,13 +77,17 @@ numbered prefix i ((what, text) :: rest) =
 
 -- A `test` block is a function of one ignored argument.  A property is a
 -- lambda over its parameters at the types it writes, since a definition's own
--- parameters carry no types.
+-- parameters carry no types.  One under an attribute is run as the bare one
+-- is, so it is read as the bare one.
 declFunction : Decl -> List (String, String -> String)
-declFunction (DTest _ name _ body) =
+declFunction d = bareFunction (bareDecl d)
+
+bareFunction : Decl -> List (String, String -> String)
+bareFunction (DTest _ name _ body) =
   [("the test \"\{name}\"", fn => functionText fn [PWild] body)]
-declFunction (DProp _ name params _ body) =
+bareFunction (DProp _ name params _ body) =
   [("the property \"\{name}\"", fn => propertyText fn params body)]
-declFunction _ = []
+bareFunction _ = []
 
 propertyText : String -> List PropParam -> Expr -> String
 propertyText fn [] body = functionText fn [PWild] body
@@ -141,7 +145,7 @@ testsRefusal tests refusal = match entriesNamedIn tests refusal
         ++ map ("  " ++ _) named)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "PropParam" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "PropParam" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" true) (mem "exampleInput" false) (mem "exampleLine" false) (mem "synthSrcNamed" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
@@ -159,9 +163,11 @@ testsRefusal tests refusal = match entriesNamedIn tests refusal
 (DFunDef false "numbered" (PWild PWild (PList)) (EListLit))
 (DFunDef false "numbered" ((PVar "prefix") (PVar "i") (PCons (PTuple (PVar "what") (PVar "text")) (PVar "rest"))) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "_")))) (DoExpr (EBinOp "::" (ETuple (ERecordCreate "TestEntry" ((fa "teName" (EVar "name")) (fa "teWhat" (EVar "what")))) (EApp (EVar "text") (EVar "name"))) (EApp (EApp (EApp (EVar "numbered") (EVar "prefix")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
 (DTypeSig false "declFunction" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
-(DFunDef false "declFunction" ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the test \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "functionText") (EVar "fn")) (EListLit (EVar "PWild"))) (EVar "body"))))))
-(DFunDef false "declFunction" ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the property \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "propertyText") (EVar "fn")) (EVar "params")) (EVar "body"))))))
-(DFunDef false "declFunction" (PWild) (EListLit))
+(DFunDef false "declFunction" ((PVar "d")) (EApp (EVar "bareFunction") (EApp (EVar "bareDecl") (EVar "d"))))
+(DTypeSig false "bareFunction" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "bareFunction" ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the test \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "functionText") (EVar "fn")) (EListLit (EVar "PWild"))) (EVar "body"))))))
+(DFunDef false "bareFunction" ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the property \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "propertyText") (EVar "fn")) (EVar "params")) (EVar "body"))))))
+(DFunDef false "bareFunction" (PWild) (EListLit))
 (DTypeSig false "propertyText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyCon "String")))))
 (DFunDef false "propertyText" ((PVar "fn") (PList) (PVar "body")) (EApp (EApp (EApp (EVar "functionText") (EVar "fn")) (EListLit (EVar "PWild"))) (EVar "body")))
 (DFunDef false "propertyText" ((PVar "fn") (PVar "params") (PVar "body")) (EApp (EVar "declToString") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "fn")) (EListLit)) (EApp (EApp (EVar "ELam") (EApp (EApp (EVar "map") (EVar "typedParam")) (EVar "params"))) (EVar "body"))) (EVar "noDeclLoc")) (EVar "noBinderId"))))
@@ -177,7 +183,7 @@ testsRefusal tests refusal = match entriesNamedIn tests refusal
 (DFunDef false "testsRefusal" ((PVar "tests") (PVar "refusal")) (EMatch (EApp (EApp (EVar "entriesNamedIn") (EVar "tests")) (EVar "refusal")) (arm (PList) () (EVar "refusal")) (arm (PVar "named") () (EApp (EVar "joinNl") (EBinOp "++" (EListLit (EVar "refusal") (EBinOp "++" (EBinOp "++" (ELit (LString "note: the tests are checked as functions written after line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "tests") "tsLastLine")))) (ELit (LString ", the file's last:")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "  ")) (EVar "$sec$s")))) (EVar "named")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "PropParam" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "PropParam" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" true) (mem "exampleInput" false) (mem "exampleLine" false) (mem "synthSrcNamed" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
@@ -195,9 +201,11 @@ testsRefusal tests refusal = match entriesNamedIn tests refusal
 (DFunDef false "numbered" (PWild PWild (PList)) (EListLit))
 (DFunDef false "numbered" ((PVar "prefix") (PVar "i") (PCons (PTuple (PVar "what") (PVar "text")) (PVar "rest"))) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "prefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "_")))) (DoExpr (EBinOp "::" (ETuple (ERecordCreate "TestEntry" ((fa "teName" (EVar "name")) (fa "teWhat" (EVar "what")))) (EApp (EVar "text") (EVar "name"))) (EApp (EApp (EApp (EVar "numbered") (EVar "prefix")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
 (DTypeSig false "declFunction" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
-(DFunDef false "declFunction" ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the test \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "functionText") (EVar "fn")) (EListLit (EVar "PWild"))) (EVar "body"))))))
-(DFunDef false "declFunction" ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the property \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "propertyText") (EVar "fn")) (EVar "params")) (EVar "body"))))))
-(DFunDef false "declFunction" (PWild) (EListLit))
+(DFunDef false "declFunction" ((PVar "d")) (EApp (EVar "bareFunction") (EApp (EVar "bareDecl") (EVar "d"))))
+(DTypeSig false "bareFunction" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
+(DFunDef false "bareFunction" ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the test \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "functionText") (EVar "fn")) (EListLit (EVar "PWild"))) (EVar "body"))))))
+(DFunDef false "bareFunction" ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EListLit (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "the property \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\""))) (ELam ((PVar "fn")) (EApp (EApp (EApp (EVar "propertyText") (EVar "fn")) (EVar "params")) (EVar "body"))))))
+(DFunDef false "bareFunction" (PWild) (EListLit))
 (DTypeSig false "propertyText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyCon "String")))))
 (DFunDef false "propertyText" ((PVar "fn") (PList) (PVar "body")) (EApp (EApp (EApp (EVar "functionText") (EVar "fn")) (EListLit (EVar "PWild"))) (EVar "body")))
 (DFunDef false "propertyText" ((PVar "fn") (PVar "params") (PVar "body")) (EApp (EVar "declToString") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "fn")) (EListLit)) (EApp (EApp (EVar "ELam") (EApp (EApp (EMethodRef "map") (EVar "typedParam")) (EVar "params"))) (EVar "body"))) (EVar "noDeclLoc")) (EVar "noBinderId"))))

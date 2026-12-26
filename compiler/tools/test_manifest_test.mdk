@@ -77,3 +77,31 @@ test "a diagnostic's named functions are said to be their tests" =
         (entriesNamedIn
           tests
           "error: f.mdk:20:3: `__manifest_test_1_` is wrong")
+
+attributed : String
+attributed =
+  """
+import test.{Expectation, expectEqual}
+
+@inline
+test "under one" = expectEqual 1 1
+
+@deprecated "old"
+@inline
+prop "under two" (n : Int) = n == n
+
+test "bare" = expectEqual 2 2
+"""
+
+-- `medaka test` runs a test under an attribute, so its function is written.
+test "a test or a property under attributes is a function as the bare one is" =
+  match written attributed
+    Err e => fail e
+    Ok tests =>
+      expectEqual
+        [
+          "the test \"under one\"",
+          "the property \"under two\"",
+          "the test \"bare\"",
+        ]
+        (map (e => e.teWhat) tests.tsEntries)

@@ -11,7 +11,7 @@
 -- left out: `medaka test` reports it as an error and runs nothing for it.
 
 import frontend.ast.{
-  Decl(..), Expr(..), Pat(..), PropParam(..), noBinderId, noDeclLoc
+  Decl(..), Expr(..), Pat(..), PropParam(..), bareDecl, noBinderId, noDeclLoc
 }
 import frontend.parser.{parseResult}
 import tools.doctest.{Example(..), exampleInput, exampleLine, synthSrcNamed}
@@ -73,13 +73,17 @@ numbered prefix i ((what, text) :: rest) =
 
 -- A `test` block is a function of one ignored argument.  A property is a
 -- lambda over its parameters at the types it writes, since a definition's own
--- parameters carry no types.
+-- parameters carry no types.  One under an attribute is run as the bare one
+-- is, so it is read as the bare one.
 declFunction : Decl -> List (String, String -> String)
-declFunction (DTest _ name _ body) =
+declFunction d = bareFunction (bareDecl d)
+
+bareFunction : Decl -> List (String, String -> String)
+bareFunction (DTest _ name _ body) =
   [("the test \"\{name}\"", fn => functionText fn [PWild] body)]
-declFunction (DProp _ name params _ body) =
+bareFunction (DProp _ name params _ body) =
   [("the property \"\{name}\"", fn => propertyText fn params body)]
-declFunction _ = []
+bareFunction _ = []
 
 propertyText : String -> List PropParam -> Expr -> String
 propertyText fn [] body = functionText fn [PWild] body
