@@ -74,7 +74,6 @@ import types.tc_mono.{
   cohApply,
   cohOverlap,
   cohOverlapGo,
-  containsI,
   dedupI,
   headTyconNameMono,
   headsUnifier,
@@ -105,6 +104,7 @@ import types.tc_mono.{
 }
 import types.tc_state.{
   currentScopeStore,
+  distinctCells,
   moduleWindow,
   wMark,
 }
@@ -224,6 +224,7 @@ import types.registry.{
 import types.repr.{
   IfaceRef(..),
   Mono(..),
+  Tyvar(..),
   lookupAssocI,
   normalize,
   tupleSpine,
@@ -1646,7 +1647,7 @@ commitSoleCandidate mctx (HeldVars { hvConstant, hvRigid }) windows o args count
     match counted unifying
       [(row, _)] if rowBindsNone mctx hvConstant args row
         && not (givenRulesOut mctx hvRigid o.pred.iface args o.uoScope row) =>
-        let oldIds = dedupI (flatMap monoUnboundIds args)
+        let cells = distinctCells (flatMap monoVarCells args)
         let sizeBefore = monoSizes args
         -- Minted inside the boundary's level: a goal variable unified with one
         -- of these keeps its level and still generalizes.
@@ -1656,9 +1657,9 @@ commitSoleCandidate mctx (HeldVars { hvConstant, hvRigid }) windows o args count
         commitImprovement (dynFor mctx) hvConstant (zip args heads)
         fileDeterminedRow mctx row args
         let nowIds = dedupI (flatMap monoUnboundIds args)
-        let boundIds = filterList (id => not (containsI id nowIds)) oldIds
-        each (window => refileGoals mctx.mcGraph window boundIds) windows
-        monoSizes args /= sizeBefore || listLen nowIds /= listLen oldIds
+        let bound = filterMap variableBecame cells
+        each (window => fileUnderBound window bound) windows
+        monoSizes args /= sizeBefore || listLen nowIds /= listLen cells
       _ => False
 
 -- Determines the prerequisite [o] of an instance a goal of [windows] selected as it
@@ -1707,11 +1708,16 @@ siblingsStayReachable : ModuleCtx ->
   Bool
 siblingsStayReachable mctx rigidIds windows bound subst =
   let scratch = Ref subst
-  let reachable s =
-    let after = map (cohApply scratch) (uOblArgs mctx.mcGraph s)
+  let stillReachable s after =
     isNonEmptyL
         (goalCandidates mctx rigidIds after (goalRows mctx s.pred.iface after))
       || givenReachable mctx rigidIds s.pred.iface after s.uoScope
+  -- PERF: a head that matches a goal binds none of the goal's variables, so it matches
+  -- whatever they become, and the goal's types are not walked.
+  let reachable s =
+    let args = uOblArgs mctx.mcGraph s
+    anyList (rowHeadMatches args) (goalRows mctx s.pred.iface args)
+      || stillReachable s (map (cohApply scratch) args)
   let staysReachable window =
     allList
       (i => option True reachable (IdMap.get i window.gwByIndex))
@@ -1933,9 +1939,39 @@ export
 goalsOnVar : GoalWindow -> Int -> List Int
 goalsOnVar window id = goalsFiledUnder window.gwByVar.value id
 
--- A commit binds only variables of the committed goal and of the instance's fresh
--- head, so the goals whose variables it can change are the ones filed under
--- [boundIds], those of the committed goal's variables it bound.
+-- The variable [id] and those of the type that [cell], its cell, was bound to; none
+-- while it is free.
+variableBecame : (Int, Ref Tyvar) -> Option (Int, List Int)
+variableBecame (id, cell) = match cell.value
+  Unbound _ _ => None
+  Link _ => Some (id, dedupI (monoUnboundIds (TVar cell)))
+
+-- Files the goals of [window] after a commit that bound the variables of [bound], each
+-- with those of the type it took (`variableBecame`).  A commit binds only variables of
+-- the committed goal and of the instance's fresh head, and a goal filed under a variable
+-- mentions it, so the goals under a bound one now mention the variables of its type and
+-- gain no other.
+-- PERF: every goal of a long chain can be on one variable, which each commit renames, so
+-- no goal's own variables are read again.
+fileUnderBound : GoalWindow -> List (Int, List Int) -> Unit
+fileUnderBound _ [] = ()
+fileUnderBound window bound =
+  let under table (id, ids) = match IdMap.get id table
+    None => table
+    Some goals => fold (fileGoalsAt goals) table ids
+  window.gwByVar := fold under window.gwByVar.value bound
+  window.gwPredsByVar := fold under window.gwPredsByVar.value bound
+
+fileGoalsAt : Map Int Unit ->
+  Map Int (Map Int Unit) ->
+  Int ->
+  Map Int (Map Int Unit)
+fileGoalsAt goals table id =
+  let there = optionOr IdMap.empty (IdMap.get id table)
+  IdMap.insert id (IdMap.union there goals) table
+
+-- The goals whose variables the bindings of [boundIds] can have changed are the ones
+-- filed under those.
 refileGoals : GraphCtx -> GoalWindow -> List Int -> Unit
 refileGoals _ _ [] = ()
 refileGoals gctx window boundIds =

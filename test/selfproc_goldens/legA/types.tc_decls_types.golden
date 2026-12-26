@@ -15,7 +15,7 @@ atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomOfWrittenIn : GraphCtx -> SigVars -> EffAtomTy -> Atom
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
-authArgBindersIn : ModuleCtx -> Ty -> List (String, Param)
+authArgBindersIn : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, Param)
 authArgOf : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> Ty -> Authority
 authBinderDomain : SigVars -> String -> Option Param
 authTermOf : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> EffParamTy -> Authority
@@ -120,7 +120,7 @@ orphanHeadText : List Ty -> String
 orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
 paramCarries : ModuleCtx -> List TabKey -> TabKey -> Int -> Bool
 patternArgVarNames : List Kind -> List Ty -> List String
-patternSlotNamesIn : ModuleCtx -> Ty -> List String
+patternSlotNamesIn : ModuleCtx -> List (String, List Kind) -> Ty -> List String
 payloadTypesE : ModuleCtx -> SigVars -> List (String, Mono) -> ConPayload -> List Mono
 payloadWithTypes : List Ty -> ConPayload -> ConPayload
 populateEffectDomainsGraph : GraphCtx -> List Decl -> List (String, List Decl) -> Unit
@@ -186,6 +186,7 @@ tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
 tyVarTypeOcc : ModuleCtx -> List (String, List Kind) -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> List (String, List Kind) -> String -> List Kind -> List Ty -> Bool
 typeHeadsOf : Ty -> List TabKey
+unkindedVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> List Ty -> Ty -> Ty -> Mono
 unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 varKindError : KindJudge -> Option Kind -> String -> Kind -> List Ty -> Option KindError

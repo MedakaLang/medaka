@@ -112,7 +112,7 @@ review finding below.
   import's.
 - `compiler/driver/module_store_test.mdk`: a stored module's key spells the compiler
   as `check <digest of the sources on disk>`.
-- `compiler/driver/prelude_write_test.mdk`: a write leaves no staging directory, passes
+- `compiler/support/replace_file_test.mdk`: a write leaves no staging directory, passes
   over one another writer of its process id left, and fails with its target unchanged
   when every name is taken.
 - An adversarial review (a second model, in a worktree of its own) was asked for a

@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/benchmark_allocated.mdk:5:0: `main` performs <Exec, Net, Signal> via `main → allocated`, and the target `wasmgc/node` does not grant Exec, Net, Signal
+  |
+5 | main = println (allocated 1 (_ => 1) >= 0.0)
+  | ^

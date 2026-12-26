@@ -214,9 +214,9 @@ and prepended to every program by the compiler.
   - `mapSecond : (b -> d) -> p a b -> p a d` (default via `bimap identity`) — touch only the right/`Ok` side
   - ✅ Instances: `impl Bimappable (Result e)`, `impl Bimappable (,)` (the bare 2-tuple constructor — enabled by the tuple-as-type-constructor change, see `archive/design/TUPLE-TYPE-CONSTRUCTOR-DESIGN.md`)
 
-- ✅ `Slice c` (#670) — read-only slicing of a container by a half-open index range; the `c.[lo..hi]` / `c.[lo..=hi]` bracket sugar desugars to a `slice` call, so the receiver is constrained to a real container (a non-container slice is a `No impl of Slice` type error, not a wrong-container heap read). Parallels `Index`.
+- ✅ `Slice c` (#670) — read-only slicing of a container by a half-open index range; the `c.[lo..hi]` / `c.[lo..=hi]` bracket sugar desugars to a `slice` call, so the receiver is constrained to a real container (a non-container slice is a `no impl of Slice` type error, not a wrong-container heap read). Parallels `Index`.
   - `slice : c -> Int -> Int -> c` — `slice c lo hi` is the sub-container over `[lo, hi)`; the inclusive `..=` form normalizes to `slice c lo (hi + 1)` in desugar
-  - ✅ Instances: `impl Slice (Array a)` (panics OOB, coded `E-SLICE-OOB`), `impl Slice String`, `impl Slice (List a)` (both clamp). The free `sliceClamped` functions on Array/List/String are the always-clamping standalone counterparts.
+  - ✅ Instances: `impl Slice (Array a)`, `impl Slice String`, `impl Slice (List a)`; each panics (`E-SLICE-OOB`) when the range runs outside the container. The free `sliceClamped` functions on Array/List/String are the always-clamping standalone counterparts.
 
 ### Data types
 

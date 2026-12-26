@@ -201,9 +201,8 @@ caseStrace () = using "a.db" "strace open" (db =>
 -- # trailing
 
 -- The effect checker refuses a literal path with a `.` or `..` component (it
--- cannot bound it by prefix), so these rows build each path from two texts
--- under the bare labels, which the checker admits and the binding must still
--- judge. A row that names `root` would refuse the append: `rest` may climb.
+-- cannot bound it by prefix), so these rows build each path from two strings
+-- under bare labels, which the checker admits and the binding must still judge.
 
 -- `open` of the path `root ++ rest`, which the binding must refuse.
 refuseUnder : String ->

@@ -1,0 +1,169 @@
+import frontend.parser.{
+  parseErrorCol, parseErrorLine, parseErrorMessage, parseResult
+}
+import string.{contains}
+import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
+
+verdict : String -> String
+verdict src = match parseResult src
+  Ok _ => "parsed"
+  Err e => "\{parseErrorLine e}:\{parseErrorCol e} \{parseErrorMessage e}"
+
+-- Each [src] fails at the token [at] with a message that holds [says].
+saysAt : List (String, String, String) -> Expectation
+saysAt rows =
+  expectEach
+    (map
+      ((src, at, says) =>
+        let got = verdict src
+        (
+          src,
+          if contains "\{at} " got && contains says got then
+            pass
+          else
+            fail "expected `\{at} … \{says}`, got `\{got}`",
+        ))
+      rows)
+
+test "a declaration that opens with another language's word is told Medaka's" = saysAt
+  [
+    ("let x = 5\n", "1:0", "takes no `let`"),
+    ("fn add(a: i32) -> i32 { a }\n", "1:0", "no `fn`"),
+    ("def add(a, b):\n  a + b\n", "1:0", "no `def`"),
+    ("function add(a, b) { a + b }\n", "1:0", "no `function`"),
+    ("class Shape a where\n  area : a\n", "1:0", "no `class`"),
+    (
+      "instance Show Int where\n  show x = x\n",
+      "1:0",
+      "write `impl Eq T where`",
+    ),
+    ("trait Shape { area }\n", "1:0", "write `interface Shape a where`"),
+    ("struct Person { name: String }\n", "1:0", "no `struct`"),
+    ("enum Shape { Circle(f64) }\n", "1:0", "no `enum`"),
+    ("module Main where\n", "1:0", "delete this line"),
+    ("x = 1\nmodule Main where\n", "2:0", "delete this line"),
+    ("export default f\n", "1:7", "no default export"),
+  ]
+
+test "an import written for another language is told Medaka's form" = saysAt [
+  ("from math import sqrt\n", "1:0", "no `from`"),
+  ("open List\n", "1:0", "no `open`"),
+  ("import { sqrt } from \"math\"\n", "1:0", "as in `import math.{sqrt}`"),
+  ("import \"foo\"\n", "1:0", "without quotes or a path"),
+  ("import qualified map as M\n", "1:0", "write `import map as M`"),
+  ("import list (sort)\n", "1:0", "in braces after a dot"),
+  ("import list, map\n", "1:0", "names one module"),
+]
+
+test "a type written for another language is told Medaka's form" = saysAt [
+  ("type S = Circle Float | Square Float\n", "1:0", "as `data`"),
+  ("type P = { name : String }\n", "1:0", "as `data`"),
+  ("type alias P = { name : String }\n", "1:0", "no `type alias`"),
+  ("data S = Circle of Float\n", "1:16", "with no `of`"),
+  ("data C = red | green\n", "1:9", "starts with a capital letter"),
+  ("data T = A |\n", "1:12", "expected a constructor"),
+  ("f : [Int] -> Int\n", "1:4", "`List Int`"),
+  ("f : Int -> List[Int]\n", "1:15", "`List Int`"),
+  ("data P = P { xs : [Int] }\n", "1:18", "`List Int`"),
+  ("f : Int | String -> Int\n", "1:8", "a type has no `|`"),
+  ("f : forall a. a -> a\n", "1:4", "no `forall`"),
+  ("f : { x : Int } -> Int\n", "1:4", "a record type is declared"),
+  ("impl Eq for T where\n  eq a b = True\n", "1:8", "with no `for`"),
+  (
+    "impl Eq T where\n  eq : T -> T -> Bool\n  eq a b = True\n",
+    "2:5",
+    "takes no signature",
+  ),
+  (
+    "add (a : Int) (b : Int) : Int = a + b\n",
+    "1:7",
+    "write a signature above it",
+  ),
+]
+
+test "a condition or a guard spelled another way is told Medaka's" = saysAt [
+  ("f x =\n  if x == 5: g x\n", "2:2", "has no `then`"),
+  ("f x = if x > 0 1 else 2\n", "1:6", "has no `then`"),
+  (
+    "f x =\n  if x > 0 then 1\n  elif x < 0 then 2\n  else 3\n",
+    "3:2",
+    "write `else if`",
+  ),
+  ("f x =\n  | x > 0 = 1\n  | otherwise = 2\n", "1:4", "delete this `=`"),
+]
+
+test "a foreign spelling with one replacement carries the edit that repairs it" = saysAt
+  [
+    ("f x = if x = 5 then 1 else 2\n", "1:11", "compare two values with `==`"),
+    ("f = g (x -> x + 1)\n", "1:9", "a lambda is written `x => e`"),
+    ("f p = p->x\n", "1:7", "a field is read with `.`"),
+    ("p = P { name: 1 }\n", "1:12", "given its value with `=`"),
+    ("q = { p with age = 4 }\n", "1:8", "with `|`"),
+    ("f = g (1 : [2])\n", "1:9", "`x :: xs`"),
+    (
+      "f x = match x\n  n when n > 1 => 2\n  _ => 3\n",
+      "2:4",
+      "uses `if`, not `when`",
+    ),
+    ("f x = match x:\n  _ => 3\n", "1:13", "delete this `:`"),
+  ]
+
+test "an operator Medaka does not have is named with what stands for it" = saysAt
+  [
+    ("f x = x === 1\n", "1:8", "no `===`"),
+    ("f x = (x // 2)\n", "1:9", "drops the remainder"),
+    ("// a comment\nx = 1\n", "1:0", "no `//` comments"),
+    ("f = (a <> b)\n", "1:7", "write `++`"),
+    ("f = g <| 1\n", "1:6", "no `<|`"),
+    ("f = each (x => t += x) xs\n", "1:17", "no `+=`"),
+    ("f t = g t.0\n", "1:10", "no numbered fields"),
+    ("f = g (1..5)\n", "1:8", "in brackets"),
+    ("f xs = g (xs[1:])\n", "1:14", "`xs.[lo..hi]`"),
+    ("f = g (|x| x + 1)\n", "1:7", "no bars"),
+    ("f = g (lambda x: x + 1)\n", "1:7", "no `lambda`"),
+    ("f = g (fun x -> x + 1)\n", "1:13", "no `fun`"),
+    ("f o = match o {\n  Some x => x\n}\n", "1:14", "a `match` has no braces"),
+    ("f = {\n  g 1\n}\n", "1:4", "a block has no braces"),
+    ("f = { ...p, age = 4 }\n", "1:6", "`{ r | field = value }`"),
+    ("f = { \"a\": 1 }\n", "1:9", "a map is written"),
+  ]
+
+test "a block opened another way is told where its lines go" = saysAt [
+  ("f =\n  let a = 1 in\n  a\n", "2:12", "takes no `in`"),
+  ("f =\n  let\n    a = 1\n  a\n", "2:2", "its own `let`"),
+  ("f x = go x\n  where go n = n\n", "2:8", "on the line below it"),
+]
+
+test "an ordinary mistake keeps the message of the token it is at" = saysAt [
+  ("f x = [1, 2\n", "", "expected `]`"),
+  ("f x = x +\n", "1:9", "expected an expression after the binary operator"),
+  ("f : Int -> -> Int\n", "1:11", "expected a type"),
+  ("p = P { x = 1 y = 2 }\n", "1:16", "expected `}`"),
+  ("p = Map { 1 => 2, \"b\" = 3 }\n", "1:22", "unexpected `=`"),
+  (
+    "module = 3 +\n",
+    "1:12",
+    "expected an expression after the binary operator",
+  ),
+  (
+    "f x = match { x, y }\n  _ => 1\n",
+    "",
+    "a record is written with its constructor",
+  ),
+]
+
+test "a word another language reserves is still a name" =
+  expectAll
+    (map
+      (src => expectEqual "parsed" (verdict src))
+      [
+        "from = 3\n",
+        "open x = x\n",
+        "module x y = x\n",
+        "class = 1\n",
+        "struct x = x\n",
+        "f when = when\n",
+        "f for = [for]\n",
+        "f x = { x | a = 1 }\n",
+        "enum : List Int\nenum = [1]\n",
+      ])

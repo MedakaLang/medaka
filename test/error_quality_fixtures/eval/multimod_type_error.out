@@ -9,3 +9,4 @@ error: test/error_quality_fixtures/eval/xmod2798/lib.mdk:3:6: no impl of Num for
   |
 3 | bad = 1 + "x"
   |       ^
+  help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`

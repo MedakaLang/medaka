@@ -235,7 +235,7 @@ main = println (area (Triangle 3.0 4.0))
 Checking that program reports:
 
 ```
-warning: shape.mdk:6:14: non-exhaustive match on `Shape`: missing `Triangle _ _`
+warning: shape.mdk:4:9: non-exhaustive match on `Shape`: missing `Triangle _ _`
   help: add a `Triangle _ _ => ...` arm or a `_` wildcard
 ```
 
@@ -247,7 +247,7 @@ now needs.
 > exits 0. The program fails only if the missing case is actually reached:
 >
 > ```
-> ./shape.mdk:4:15: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match
+> ./shape.mdk:4:9: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match
 > ```
 >
 > Read the warnings. And think twice before adding a `_` arm to silence one: a

@@ -14,6 +14,7 @@ error: file.mdk:1:16: no impl of Num for String
   |
 1 | main = println (1 + "x")
   |                 ^
+  help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`
 ```
 
 `check` reports every error it finds in the file, not only the first, and exits 1 if

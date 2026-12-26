@@ -173,6 +173,9 @@ import driver.loader.{
   nestedImportNote,
   availableModulesText,
   availableModulesHint,
+  entryDirectory,
+  importWritten,
+  missingModuleHelp,
   availableModuleIds,
   moduleFileOf,
   modIdToPath,
@@ -1826,9 +1829,14 @@ loadErrorDiag stdlibDir tsrc target (err@(LoadUnknownModule mid importer site)) 
   let (file, src, loc) = match site
     Some (isrc, iloc) => (importer, isrc, Some iloc)
     None => (target, tsrc, None)
-  let roots = findProjectRootOrSelf (dirOf file) :: toList stdlibDir
-  let note = nestedImportNote roots mid (parseLocated src)
-  let hint = option "" availableModulesHint stdlibDir
+  let projectRoot = map findProjectRootOrSelf (entryDirectory file)
+  let roots = toList projectRoot ++ toList stdlibDir
+  let decls = parseLocated src
+  let note = nestedImportNote roots mid decls
+  let help = missingModuleHelp projectRoot stdlibDir (importWritten mid decls)
+  let hint = match help
+    Some text => "; \{text}"
+    None => option "" availableModulesHint stdlibDir
   (
     file,
     src,
@@ -4302,9 +4310,14 @@ checkJsonLoadErr target src stdlibDir le =
 -- an unknown module's has the available modules as its `help`.
 export
 withModulesHelp : String -> LoadError -> Diag -> <IO> Diag
-withModulesHelp stdlibDir (LoadUnknownModule _ _ _) (Diag sev (Coded RModuleLoad) msg loc None fix) =
-  let help = match availableModulesText stdlibDir
-    "" => None
-    txt => Some txt
+withModulesHelp stdlibDir (LoadUnknownModule mid importer site) (Diag sev (Coded RModuleLoad) msg loc None fix) =
+  let projectRoot = map findProjectRootOrSelf (entryDirectory importer)
+  let written =
+    option mid ((src, _) => importWritten mid (parseLocated src)) site
+  let help = match missingModuleHelp projectRoot (Some stdlibDir) written
+    Some help => Some help
+    None => match availableModulesText stdlibDir
+      "" => None
+      txt => Some txt
   Diag sev (Coded RModuleLoad) msg loc help fix
 withModulesHelp _ _ d = d

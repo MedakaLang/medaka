@@ -48,7 +48,7 @@ error: ../y.mdk:3:4: type mismatch: Int vs String
 and `medaka check ../x.mdk` in `sub/deeper/` prints the same text with `../../y.mdk:3:4`.
 
 The canonical manifest is `medaka new`'s template
-(`tomlTemplate`, `compiler/tools/new_cmd.mdk:26`):
+(`tomlTemplate`, `compiler/tools/new_cmd.mdk:29`):
 
 ```toml
 [package]
@@ -74,7 +74,7 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 | `[workspace]` | `members` | array of strings | none | Not consulted |
 | `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:267` | Declares a dependency; see the next section |
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `foreignLibrariesOf`, `compiler/driver/manifest_keys.mdk:217`; `readForeignLibs`, `compiler/driver/link_libraries.mdk:151` | Libraries `medaka build` links: the names of every package of the build, the directories of the root manifest alone; see below |
-| `[target]` | `profile` | string naming a target profile | `targetOf`, `compiler/driver/manifest_keys.mdk:169`, over `targetProfile`, `compiler/support/manifest.mdk:418` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
+| `[target]` | `profile` | string naming a target profile | `targetOf`, `compiler/driver/manifest_keys.mdk:169`, over `targetProfile`, `compiler/support/manifest.mdk:418` | The profile `check`, `run`, `build`, `manifest`, `check-policy` and the language server typecheck under, unless `--target` is given |
 | `[lint]` | `internal` | a boolean | `lintInternalOf`, `compiler/driver/manifest_keys.mdk:199`; `manifestLintInternal`, `compiler/driver/loader.mdk:1897` | `true` turns on the linter's internal-scope rules for every file of the project |
 | any section but `[dependencies]` and `[foreign-libraries]` | `allow-internal` | a boolean | `allowsInternalOf`, `compiler/driver/manifest_keys.mdk:191`; `manifestAllowsInternal`, `compiler/driver/loader.mdk:1874` | `true` lets the entry project's own modules use internal-only externs; `medaka test` and `medaka repl` judge it as `check` does and take no `--allow-internal` flag, so the manifest is where a project grants it (D1) |
 | any section but `[dependencies]` and `[foreign-libraries]` | `site-root` | string, a directory relative to the manifest's | `siteRootOf`, `compiler/driver/manifest_keys.mdk:155`; `manifestSiteRoot`, `compiler/driver/loader.mdk:1887` | The directory a native build names trap sites relative to |
@@ -1137,7 +1137,10 @@ error: app/../alpha/api.mdk:1:0: import `apponly` in app/../alpha/api.mdk: no mo
 ```
 
 An import in the entry's own package that finds nothing is the ordinary
-unknown-module error, `unknown module: X; available modules: ` followed by the
+unknown-module error, `unknown module: X; ` followed by what the import may have
+meant: ``did you mean `Y`?`` for a module of the project or of the stdlib spelled
+nearly alike, the file the project would need for an import of several segments
+that names no stdlib directory, and otherwise `available modules: ` with the
 stdlib's module list.
 
 **I2. One name, one root.** In one load a dependency name means one directory. Two
@@ -1639,8 +1642,8 @@ error: und_test.mdk:1:0: import `b.x` in und_test.mdk: `b` is a dependency of `a
   | ^
 ```
 
-An unknown module in such a file (probe `m2`) is printed as `unknown module: nosuch.mod;
-available modules: ...`, with the list of the modules, and a file of another package
+An unknown module in such a file (probe `m2`) is printed as `unknown module: nosuch.mod;`
+with the file the project does not have, and a file of another package
 (probe `t2`) as the `belongs to package` fault of I5. `medaka mcp`'s `medaka_test` returns
 the same diagnostic (`typeError`, with the code `R-MODULE-LOAD`) for such a target.
 
@@ -2244,7 +2247,7 @@ section it writes into is the one the interpreter reads, and `readPackageName` r
 fetched package's name). The editor keeps a writer's rules for the token it writes and
 the tail of a line it replaces, and it refuses to write into a manifest the reader
 refuses a line of, except a line of the key it writes. The other writers produce a
-manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:68`) and the scratch manifests of the native test
+manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:52`) and the scratch manifests of the native test
 probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:441`, called by
 `compiler/tools/native_probe.mdk:226`, `native_doctest.mdk:265`,
 `native_props.mdk:546` and `native_test_decls.mdk:185`). A scratch manifest writes

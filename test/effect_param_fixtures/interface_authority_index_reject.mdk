@@ -1,0 +1,18 @@
+-- The twin of `interface_authority_index_accept.mdk` whose bodies hold at one
+-- authority only: the caller chooses `p`, so a body may neither return a value
+-- made at a written path, nor extend the path it holds, nor read another one.
+import fs
+
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+interface Op (f : Authority FileRead -> Type -> Type) where
+  keep : f p Int -> f p Int
+  grow : f p Int -> f p Int
+  load : f p Int -> <FileRead p> String
+
+impl Op Dir where
+  keep (Dir _ x) = Dir "b/x" x
+  grow (Dir s x) = Dir (s ++ "z") x
+  load (Dir _ _) = resultOr "none" (readFile "b/x")
+
+main = println 1

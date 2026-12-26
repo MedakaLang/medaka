@@ -1240,7 +1240,12 @@ EXPORTED binding whose type holds such an authority is refused
 (`T-EXPORT-UNSOLVED-AUTHORITY`): the value restriction keeps it from being
 generalized, an importer cannot supply the authority later, and any solution
 the module chose alone would be a guess. A signature, or a use in the module,
-determines it. An upper bound that is a join (`q₁ ⊔ κ`, the bound a joined qualifier
+determines it. A use determines it only by what it holds: a write whose own
+authority nothing bounds below (`cell := []` read out of an empty `Dir`, a
+private cell nothing was ever written to) is `⊥` by the rule above, and an
+exported binding bounded below by such writes alone is as undetermined as one
+with no write, so it is refused where it is declared and not solved to `⊥`
+for an importer to be refused against. An upper bound that is a join (`q₁ ⊔ κ`, the bound a joined qualifier
 writes) with one flexible member, every other one written or universal, bounds that
 member below by the operands of the lower side the others do not cover: a value in
 `"b.com/x"` at `String @(p | q)`, `p` written `"a.com/*"`, gives `"b.com/x" ⊑ q`. With
@@ -1726,6 +1731,9 @@ Signature variables likewise obtain kinds from their uses. All the uses of one
 variable in one signature, annotation, method type or impl head give it one kind:
 a name written both as a row, `<e>` or `<Stdout | e>`, and as a type, the parameter
 in `(Unit -> <e> Int) -> e -> <e> e`, is refused with `T-EFFECT-KIND-MISMATCH`.
+An interface's constructor parameter gives its arguments their kinds as a data
+type's does: under `interface Op (f : Authority FileRead -> Type -> Type)` a method
+may write `f p Int -> <FileRead p> String`, and `p` is a signature-bound authority.
 
 ### 6.3 Partial annotations
 
@@ -2165,10 +2173,10 @@ policy admits it only with an `FFI` grant that holds `"c/z"`. Both verbs name
 the manifest line that asked for the library, and a policy's refusal names the
 libraries whose own element it does not admit. The element names the library
 and not where the linker finds it: a search directory of the root manifest is
-the project's own choice. Both verbs judge the project's profile; under a
-profile of another backend the program is linked with none, and a note names
-what `build --target native` of the same file would link, which the verdict
-does not cover. `medaka run` links nothing, so `run --policy` judges the row
+the project's own choice. Both verbs judge one profile, the project's or the
+one `--target` names; under a profile of another backend the program is linked
+with none, and a note names what a native build of the same file would link,
+which the verdict does not cover. `medaka run` links nothing, so `run --policy` judges the row
 alone. The profile a built binary carries is made from the row alone, and the
 kernel takes it after the program is loaded: code a linked library runs at
 load is held by nothing.

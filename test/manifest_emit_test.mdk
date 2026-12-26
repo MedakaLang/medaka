@@ -612,17 +612,19 @@ linkedTree target = [
   ("app/main.mdk", "main = println 1\n"),
 ]
 
--- `medaka manifest` of the program of `linkedTree target`: exit 0, [want] on
--- standard output, and each of [notes] on standard error.
+-- `medaka manifest` with [flags] of the program of `linkedTree target`: exit 0,
+-- [want] on standard output, and each of [notes] on standard error.
 linkedManifest : String ->
+  List String ->
   String ->
   List String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-linkedManifest target want notes = withScratchDir
+linkedManifest target flags want notes = withScratchDir
   (dir => match writeTree dir (linkedTree target)
     Err e => fail e
     Ok () =>
-      match boundedInTree 90 (medakaBin ()) ["manifest", "\{dir}/app/main.mdk"]
+      let asked = ["manifest"] ++ flags ++ ["\{dir}/app/main.mdk"]
+      match boundedInTree 90 (medakaBin ()) asked
         Err e => fail "could not spawn manifest: \{e}"
         Ok (code, out, err) => expectAll [
           expectEqual 0 code,
@@ -677,6 +679,7 @@ test "manifest_emit: a library the link carries is an FFI element of the manifes
       "a dependency's library, in a program that imports nothing of it",
       linkedManifest
         ""
+        []
         "[package.capabilities]\nFFI = [\"c/m\", \"c/z\"]\nStdout = true"
         [
           "note: `FFI \"c/m\"` is the C library `m`, which",
@@ -689,12 +692,21 @@ test "manifest_emit: a library the link carries is an FFI element of the manifes
       "a profile of another backend links none, and says what a native build would",
       linkedManifest
         "\n[target]\nprofile = \"wasm\"\n"
+        []
         "[package.capabilities]\nStdout = true"
         [
-          "note: judged for this project's profile `wasmgc/node`, which links no C library",
+          "note: judged for the profile `wasmgc/node`, which links no C library",
           "is linked with `m` (",
-          "dep/medaka.toml:6), and this verdict does not cover that binary",
+          "dep/medaka.toml:6), and this verdict does not cover that binary: ask with `--target native`",
         ],
+    ),
+    (
+      "that project asked for its native target has the libraries",
+      linkedManifest
+        "\n[target]\nprofile = \"wasm\"\n"
+        ["--target", "native"]
+        "[package.capabilities]\nFFI = [\"c/m\", \"c/z\"]\nStdout = true"
+        ["note: `FFI \"c/z\"` is the C library `z`, which"],
     ),
     (
       "a policy without the element is refused, and told where it comes from",
@@ -747,3 +759,133 @@ test "manifest_emit: the stdlib declares no effect label" =
     Ok (1, out, _) => expectEqual "" out
     Ok (_, out, err) => fail "\{out}\{err}"
     Err e => fail e
+
+-- ── the target profile ─────────────────────────────────────────────────────
+
+-- A written `IO` stands for the labels of the target, so the manifest of one entry
+-- and the verdict of one policy differ between the project's target and another.
+-- `main` is what `wasmgc/edge` grants; `transform` runs on a sample.
+targetProject : (String -> <Exec, IO> Expectation) -> <Exec, IO> Expectation
+targetProject =
+  withEntryFile
+    [
+      (
+        "medaka.toml",
+        "[project]\nname = \"tp\"\n\n[target]\nprofile = \"wasmgc/edge\"\n",
+      ),
+      (
+        "main.mdk",
+        "main : <IO> Unit\nmain = println \"x\"\n\ntransform : String -> <Env> String\ntransform r = \"ok\" ++ r\n",
+      ),
+    ]
+    "main.mdk"
+
+withEntryFile : List (String, String) ->
+  String ->
+  (String -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+withEntryFile files entry check = withScratchDir
+  (dir => match writeTree dir files
+    Err e => fail e
+    Ok () => check "\{dir}/\{entry}")
+
+-- `medaka` on [args] exits [code] with exactly [out] on standard output and [err]
+-- somewhere on standard error.
+says : List String -> Int -> String -> String -> <Exec, IO> Expectation
+says args wantCode out err = match boundedInTree 90 (medakaBin ()) args
+  Err e => fail "could not spawn medaka \{join " " args}: \{e}"
+  Ok (code, gotOut, gotErr) =>
+    if code /= wantCode then
+      fail "exit \{code}, expected \{wantCode}: \{gotErr}"
+    else
+      expectAll [expectEqual out gotOut, expectTextContainsAll [err] gotErr]
+
+trueLabels : List String -> String
+trueLabels labels =
+  "[package.capabilities]\n" ++ join "" (map (l => "\{l} = true\n") labels)
+
+edgeLabels : List String
+edgeLabels = ["Clock", "Net", "Rand", "Stderr", "Stdout"]
+
+nativeLabels : List String
+nativeLabels = [
+  "Clock",
+  "Env",
+  "Exec",
+  "FileLink",
+  "FileRead",
+  "FileWrite",
+  "Net",
+  "Rand",
+  "Signal",
+  "Stderr",
+  "Stdin",
+  "Stdout",
+]
+
+unknownTarget : String
+unknownTarget = "error: unknown target `nope` (known: llvm/native-posix, "
+
+test "manifest reads the project's target, and --target reads another" = targetProject
+  (path => expectEach [
+    ("the project's", says ["manifest", path] 0 (trueLabels edgeLabels) ""),
+    (
+      "--target native",
+      says
+        ["manifest", "--target", "native", path]
+        0
+        (trueLabels nativeLabels)
+        "",
+    ),
+    (
+      "--target=native, after the file",
+      says ["manifest", path, "--target=native"] 0 (trueLabels nativeLabels) "",
+    ),
+    (
+      "an unknown one",
+      says ["manifest", path, "--target", "nope"] 1 "" unknownTarget,
+    ),
+    (
+      "no value",
+      says
+        ["manifest", path, "--target"]
+        1
+        ""
+        "medaka manifest: --target requires a value",
+    ),
+  ])
+
+test "check-policy reads the project's target, and --target reads another" = targetProject
+  (path =>
+    let policy = ["--fn", "main", "--allow", join "," edgeLabels]
+    let main = ["check-policy", path] ++ policy
+    expectEach [
+      (
+        "the project's",
+        says
+          main
+          0
+          "accepted. main requires only <\{join ", " edgeLabels}>\n   no sample run: 'main' is not a String -> String entry\n"
+          "",
+      ),
+      (
+        "--target native",
+        says
+          (main ++ ["--target", "native"])
+          1
+          ""
+          "rejected. main requires <\{join ", " nativeLabels}>. Not permitted by policy {\{join ", " edgeLabels}}\n   reached via: main\n",
+      ),
+      (
+        "an unknown one",
+        says (main ++ ["--target=nope"]) 1 "" unknownTarget,
+      ),
+      (
+        "a sample run at --target native",
+        says
+          ["check-policy", "--target", "native", path, "--allow", "Env"]
+          0
+          "accepted. transform requires only <Env>\n   transform \"X-Forwarded-For: 192.168.1.1\" = okX-Forwarded-For: 192.168.1.1\n"
+          "",
+      ),
+    ])

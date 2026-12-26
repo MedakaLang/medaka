@@ -1135,7 +1135,7 @@ main = println "x"
       advises
         (sized "a")
         [
-          "error: main.mdk:10:35: impl of `size2` for `Size2` fixes the instance-head type variable `a`, but the impl is declared for every type in their place; narrow the head to `impl Size2 (P String)`, or make the body parametric in `a`",
+          "error: main.mdk:10:35: impl of `size2` for `Size2` fixes the instance-head type variable `a`, but the impl is declared for every type in its place; narrow the head to `impl Size2 (P String)`, or make the body parametric in `a`",
         ]
         []
         (sized "String"),
@@ -1143,10 +1143,88 @@ main = println "x"
     (
       "a row of a type applied in part",
       checks (boxed "e") [
-        "error: main.mdk:7:18: effect rows e and <Stdout> cannot be made equal: <Stdout> is closed, so it has no room for the effect variable of e; write the open row in the type of the function that makes it, as a signature or, for a local function, as an annotation on its lambda, `f = ((x => ...) : A -> F e B)`",
+        "error: main.mdk:7:18: impl of `map` for `Mappable` fixes the instance-head effect variable `e`, but the impl is declared for every effect row in its place; narrow the head to `impl Mappable (Box <Stdout>)`, or make the body parametric in `e`",
       ],
     ),
     ("the head that writes the row", checks (boxed "<Stdout>") []),
+  ]
+
+test "an impl body that fixes a row variable of a saturated head names the narrower head" =
+  let program =
+    head sigs body => [
+      (
+        "main.mdk",
+        """
+data Box (e : Effect) (r : Effect) a = Box a
+
+\{sigs}
+
+interface C a where
+  c : a -> a
+
+impl C (\{head}) where
+  c b = \{body} b
+
+main = println "x"
+""",
+      ),
+    ]
+  let loud = "loud : Box e r a -> Box <Stdout> r a\nloud (Box a) = Box a"
+  let swap = "swap : Box e r a -> Box r e a\nswap (Box a) = Box a"
+  let refused =
+    rest =>
+      "error: main.mdk:10:8: impl of `c` for `C` fixes the instance-head effect \{rest}"
+  expectEach [
+    (
+      "a row fixed to a written one",
+      checks (program "Box e r a" loud "loud") [
+        refused
+          "variable `e`, but the impl is declared for every effect row in its place; narrow the head to `impl C (Box <Stdout> r a)`, or make the body parametric in `e`",
+      ],
+    ),
+    (
+      "two rows made one",
+      checks (program "Box e r a" swap "swap") [
+        refused
+          "variables `e`, `r`, but the impl is declared for every effect row in their place; narrow the head to `impl C (Box e e a)`, or make the body parametric in `e`, `r`",
+      ],
+    ),
+    ("the narrower heads", checks (program "Box <Stdout> r a" loud "loud") []),
+    ("one row in both places", checks (program "Box e e a" swap "swap") []),
+  ]
+
+test "one text at two uses is two errors, and at one use one" =
+  let program =
+    uses => [
+      (
+        "main.mdk",
+        """
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a (Unit -> <Stdout> Int) where
+  rank _ = _ => 3
+
+\{uses}
+
+main = println "x"
+""",
+      ),
+    ]
+  let use =
+    name => "\{name} : List Int -> (Unit -> <> Int)\n\{name} xs = rank xs"
+  let said =
+    at =>
+      "error: main.mdk:\{at}: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank Int (Unit -> Int)`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"
+  expectEach [
+    ("one use", checks (program (use "g1")) [said "8:8"]),
+    (
+      "two uses",
+      checks (program "\{use "g1"}\n\n\{use "g2"}") [
+        said "11:8",
+        said "8:8",
+      ],
+    ),
   ]
 
 test "a call written f(a, b) is one error with the call to write" =
@@ -1408,6 +1486,202 @@ test "an undetermined authority names the module's value that holds it" = expect
         """) [
         "error: main.mdk:1:17: exported binding `readAll` has an authority in its type that nothing in this module determines; give `readAll`, or the value it uses, a type signature that names the authority",
       ],
+    ),
+  ]
+
+test "an exported cell written only what nothing determines is undetermined" = expectEach
+  [
+    (
+      "a write of a value no authority reaches",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        export cell = Ref []
+
+        export
+        touch : Unit -> Unit
+        touch _ = cell := un (Dir [])
+
+        main = println 1
+        """) [
+        "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "the same write in an impl body",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        interface Touch a where
+          touch : a -> Unit
+
+        export cell = Ref []
+
+        impl Touch Int where
+          touch _ = cell := un (Dir [])
+
+        main = println 1
+        """) [
+        "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "a write out of a private cell nothing was written to",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        export cell = Ref []
+
+        middle = Ref []
+
+        export
+        link : Unit -> Unit
+        link _ =
+          middle := un (Dir [])
+          cell := !middle
+
+        main = println 1
+        """) [
+        "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "one bounded write beside it determines the cell",
+      checks
+        (only
+          """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        one : String @FileRead "cfg/*"
+        one = "cfg/a"
+
+        export cell = Ref []
+
+        export
+        fill : Unit -> Unit
+        fill _ =
+          cell := un (Dir [])
+          cell := [one]
+
+        main = println 1
+        """)
+        [],
+    ),
+    (
+      "an exported reader of a private cell written only such values",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        pending = Ref []
+
+        export
+        clear : Unit -> Unit
+        clear _ = pending := un (Dir [])
+
+        export queued u = !pending
+
+        main = println 1
+        """) [
+        "error: main.mdk:12:19: exported binding `queued` has an authority in its type that nothing in this module determines; the authority is that of the module's value `pending`, so give `pending` a type signature that names it",
+      ],
+    ),
+    (
+      "a private cell that only reads the exported one is not the one to sign",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        one : String @FileRead "cfg/*"
+        one = "cfg/a"
+
+        export cell = Ref []
+
+        log = Ref []
+
+        export
+        fill : Unit -> Unit
+        fill _ =
+          cell := un (Dir [])
+          each (x => log := [x]) !cell
+          log := [one]
+
+        main = println 1
+        """) [
+        "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "a write of a tuple one of whose axes nothing determines",
+      checks (only
+        """
+        effect Http Product (Host : Prefix, Method : Set)
+
+        request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+        request h m = 0
+
+        data Hosts (p : Authority Http) = Hosts (List (String @p))
+
+        un : Hosts p -> List (String @p)
+        un (Hosts xs) = xs
+
+        data F (p : Authority Http) = F (Unit -> <Http p> Int)
+
+        export cell = Ref []
+
+        hosts = Ref []
+
+        export
+        build : Unit -> Unit
+        build _ =
+          hosts := un (Hosts [])
+          each (h => cell := [F (_ => request h "GET")]) !hosts
+
+        main = println 1
+        """) [
+        "error: main.mdk:13:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "an unsigned function's own result is not a cell: it is the empty authority",
+      checks
+        (only
+          """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        rf : (p : String) -> <FileRead p, Stdout> Unit
+        rf p = println p
+
+        export none u = un (Dir [])
+
+        main : <FileRead "cfg/*", Stdout> Unit
+        main = each rf (none ())
+        """)
+        [],
     ),
   ]
 
@@ -2524,4 +2798,134 @@ test "a qualifier no import binds names the module that would bind it" = expectE
       "a qualifier of no module",
       helps [("main.mdk", "main = println (Zqxv.trim \"a\")\n")] [],
     ),
+  ]
+
+-- [wrong] is refused with the one diagnostic [first] and the help lines
+-- [hints], and [right], the program with the advice followed, is accepted.
+advice : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> (String, Expectation)
+advice wrong first hints right = (
+  wrong,
+  advises
+    [("main.mdk", wrong)]
+    ["error: main.mdk:\{first}"]
+    hints
+    [("main.mdk", right)],
+)
+
+test "a mistake carried from another language names what to write, and writing it is accepted" = expectEach
+  [
+    advice
+      "main = println (\"a\" + \"b\")\n"
+      "1:16: no impl of Num for String"
+      [
+        "`+` adds numbers; join strings with `++`, and put a number in one as `\"total: \\{n}\"`",
+      ]
+      "main = println (\"a\" ++ \"b\")\n",
+    advice
+      "half : Int -> Float\nhalf n = intToFloat n * n\nmain = println (half 3)\n"
+      "2:9: type mismatch: Float vs Int"
+      [
+        "an `Int` is not converted to a `Float` by itself; write `intToFloat n`, or `floatToInt x` to drop a fraction",
+      ]
+      "half : Int -> Float\nhalf n = intToFloat n * intToFloat n\nmain = println (half 3)\n",
+    advice
+      "f : String -> IO Unit\nf s = println s\nmain = f \"a\"\n"
+      "1:14: unknown type `IO`"
+      [
+        "`IO` is an effect, written in angle brackets before the result type, as in `String -> <IO> Unit`",
+      ]
+      "f : String -> <IO> Unit\nf s = println s\nmain = f \"a\"\n",
+    advice
+      "f : List<Int> -> Int\nf xs = sum xs\nmain = println (f [1])\n"
+      "1:9: unknown effect `Int`"
+      [
+        "`Int` is a type, and a type's arguments follow its name with a space, as in `List Int`",
+      ]
+      "f : List Int -> Int\nf xs = sum xs\nmain = println (f [1])\n",
+    advice
+      "data P = P { name : String }\np = P { name = \"a\" }\nmain = println (name p)\n"
+      "3:16: unbound variable `name`"
+      [
+        "`name` is a field of `P`, and a field is read from its record, as in `x.name`",
+      ]
+      "data P = P { name : String }\np = P { name = \"a\" }\nmain = println p.name\n",
+    advice
+      "main =\n  map println [1, 2]\n  println 3\n"
+      "2:2: this statement's value (`List Unit`) is discarded; only a `Unit` expression may stand alone as a statement"
+      [
+        "to run a function on each element for its effect, write `each f xs`, which has type Unit",
+      ]
+      "main =\n  each println [1, 2]\n  println 3\n",
+    advice
+      "main =\n  println \"n is \" + 3\n"
+      "2:2: no impl of Num for Unit"
+      [
+        "a call takes its argument before an operator does; write `println (a ++ b)`",
+      ]
+      "main =\n  println (\"n is \" ++ \"3\")\n",
+    advice
+      "main =\n  let x = 5\n    println x\n"
+      "3:12: `x` is not in scope in its own binding; a line indented deeper than the `let` continues it, and a recursive function is `let rec x = ...` with a lambda on the right"
+      []
+      "main =\n  let x = 5\n  println x\n",
+    advice
+      "main = println (lenght [1])\nlenght xs = length xs\nimport List\n"
+      "3:0: unknown module: List; did you mean `list`?"
+      []
+      "main = println (lenght [1])\nlenght xs = length xs\nimport list\n",
+  ]
+
+test "a form of another language that parses here as a call is named" = expectEach
+  [
+    advice
+      "main =\n  let n = \"x\"\n  println f\"hi {n}\"\n"
+      "3:10: unbound variable `f`: a string has no `f` before it; any string holds the value of a name written as `\\{name}`"
+      []
+      "main =\n  let n = \"x\"\n  println \"hi \\{n}\"\n",
+    advice
+      "add : Int -> Int -> Int\nadd(a, b) = a + b\nmain = println (add 1 2)\n"
+      "2:3: this definition takes one tuple, and its signature takes 2 parameters one after another"
+      [
+        "write the parameters with spaces between them and no parentheses, as in `f x y = ...`",
+      ]
+      "add : Int -> Int -> Int\nadd a b = a + b\nmain = println (add 1 2)\n",
+    advice
+      "main = println (Float(3))\n"
+      "1:16: unbound variable `Float`: `Float` is a type, not a function; `intToFloat n` converts an `Int`, and `Float.parse s` of `import float` reads a `String`"
+      []
+      "main = println (intToFloat 3)\n",
+    advice
+      "main = println (1 == 1 and 2 == 2)\n"
+      "1:23: `and` is not an operator; write `a && b`"
+      []
+      "main = println (1 == 1 && 2 == 2)\n",
+    advice
+      "import list as L\nmain = println (List.sort [2, 1])\n"
+      "2:16: unbound variable `List`: `list` is imported as `L`; write `L.sort`"
+      []
+      "import list as L\nmain = println (L.sort [2, 1])\n",
+    advice
+      "main =\n  x = 5\n  println x\n"
+      "2:6: no `x` is defined here to assign to; a definition inside a block starts with `let`, as in `let x = ...`"
+      []
+      "main =\n  let x = 5\n  println x\n",
+    advice
+      "f : Option Int -> Option Int\nf m = do\n  let x <- m\n  Some x\nmain = println (f (Some 1))\n"
+      "3:2: a line that binds with `<-` takes no `let`; in a `do` block write `x <- e`"
+      []
+      "f : Option Int -> Option Int\nf m = do\n  x <- m\n  Some x\nmain = println (f (Some 1))\n",
+    advice
+      "main = println ([1, 2, 3].[1..])\n"
+      "1:30: a range has both ends, as in `[1..=9]`, and so does a slice, as in `xs.[1..9]`"
+      []
+      "main = println ([1, 2, 3].[1..3])\n",
+    advice
+      "main = println ([1, 2, 3].[..2])\n"
+      "1:27: a range has both ends, as in `[1..=9]`, and so does a slice, as in `xs.[1..9]`"
+      []
+      "main = println ([1, 2, 3].[0..2])\n",
   ]

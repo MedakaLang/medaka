@@ -78,7 +78,9 @@ public export data Measurement = Measurement {
 
    See `runWith` for how the runs are chosen. -}
 export
-run : String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+run : String ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement
 run label f = runWith options label f
 
 {- | Times `f` under the options `opts`.
@@ -89,7 +91,10 @@ run label f = runWith options label f
    at least one sample, once it has taken twice the budget. When a single
    run already takes the whole budget, that run is the only sample. -}
 export
-runWith : Options -> String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+runWith : Options ->
+  String ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement
 runWith opts label f =
   let budget = toSecondsFloat opts.budget
   let k = max 1 opts.samples
@@ -107,7 +112,9 @@ runWith opts label f =
    kilobytes at least: the counter moves a block at a time, so a small
    allocation can read as `0.0`. -}
 export
-allocated : Int -> (Unit -> <e> a) -> <IO | e> Float
+allocated : Int ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Float
 allocated n f =
   let count = max 1 n
   let _ = f ()
@@ -142,7 +149,9 @@ repeatRuns f n = split n
         let _ = f ()
         loop (k - 1)
 
-batch : (Unit -> <e> a) -> Int -> <Clock, IO | e> Batch
+batch : (Unit -> <e> a) ->
+  Int ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Batch
 batch f n =
   let t0 = monotonicSec ()
   let a0 = allocBytes ()
@@ -166,7 +175,9 @@ nextRuns target n took =
 
 -- Grows the run count from one until a batch lasts `target` seconds, and
 -- returns that batch.
-calibrate : Float -> (Unit -> <e> a) -> <Clock, IO | e> Batch
+calibrate : Float ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Batch
 calibrate target f = go 1
   where
     go n =
@@ -182,7 +193,7 @@ takeSamples : (Unit -> <e> a) ->
   Int ->
   Int ->
   Float ->
-  <Clock, IO | e> List Batch
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> List Batch
 takeSamples f n k deadline = go k []
   where
     go left acc =

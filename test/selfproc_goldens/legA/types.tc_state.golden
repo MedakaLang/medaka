@@ -6,6 +6,7 @@ checkRunResidue : ModuleCtx -> CheckRunSeed
 currentScopeStore : GraphCtx -> Unit -> ScopeStore
 defaultReceiverOrdinal : Int
 dictParamName : String -> Int -> String
+distinctCells : List (Ref Tyvar) -> List (Int, Ref Tyvar)
 dynAt : Option Loc -> DynCtx -> DynCtx
 dynAtIfSome : Option Loc -> DynCtx -> DynCtx
 dynJudging : DynCtx -> DynCtx
@@ -36,6 +37,8 @@ initialModuleCtx : GraphCtx -> ModuleCtx
 interfaceHighWater : Unit -> Int
 interners : Ref Interners
 internersOf : GraphCtx -> Interners
+isDeeperThanOwner : ModuleCtx -> Ref Tyvar -> Bool
+liveSince : ModuleCtx -> Windowed a -> Int -> (List a, List (Ref Tyvar), List a)
 mctxAt : Option Loc -> ModuleCtx -> ModuleCtx
 mctxAtIfSome : Option Loc -> ModuleCtx -> ModuleCtx
 mintGraphCtx : DriveInputs -> GraphCtx
@@ -56,10 +59,12 @@ seedCheckRun : List Decl -> CheckRunSeed
 seedCheckRunOver : OracleAcc -> List Decl -> CheckRunSeed
 tcConfigOf : List Atom -> DriveInputs -> TcConfig
 wAll : Windowed a -> List a
+wLive : ModuleCtx -> Windowed a -> Int -> List a
 wMark : Windowed a -> Int
 wNew : Unit -> Windowed a
 wPush : Windowed a -> a -> Unit
 wPushAll : Windowed a -> List a -> Unit
+wRest : ModuleCtx -> Windowed a -> Int -> (a -> Option (List (Ref Tyvar))) -> Unit
 wRestore : Windowed a -> (List a, Int) -> Unit
 wSnapshot : Windowed a -> (List a, Int)
 wWindow : Windowed a -> Int -> List a

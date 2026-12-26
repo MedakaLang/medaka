@@ -83,7 +83,7 @@ import types.tc_diag_text.{
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
 }
-import types.tc_state.{callUOblsWindow, mctxAtIfSome, wWindow}
+import types.tc_state.{mctxAtIfSome, wLive}
 import types.tc_env.{
   builtinIfaceRef,
   ceLookupAt,
@@ -720,8 +720,8 @@ quantifyGoalVars : ModuleCtx -> GoalMarks -> List Scheme -> List Scheme
 quantifyGoalVars mctx marks schemes = match dedupI (flatMap schemeIds schemes)
   [] => schemes
   typedIds =>
-    match (wWindow mctx.mcCells.implObls marks.gmObls
-      ++ callUOblsWindow mctx marks.gmCalls)
+    match (wLive mctx mctx.mcCells.implObls marks.gmObls
+      ++ wLive mctx mctx.mcCells.obls marks.gmCalls)
       [] => schemes
       goals =>
         let typed = idSetInsertAll typedIds IdMap.empty
@@ -1177,8 +1177,8 @@ generalizeGroup env marks residuals members =
       mctx
       (mctx.mcCells.currentLevel.value + 1)
       (map ((_, mono, _) => mono) judged)
-      (wWindow mctx.mcCells.implObls marks.gmObls
-        ++ callUOblsWindow mctx marks.gmCalls)
+      (wLive mctx mctx.mcCells.implObls marks.gmObls
+        ++ wLive mctx mctx.mcCells.obls marks.gmCalls)
   let schemes =
     mapWithIndex
       (index (_, mono, isVal) =>
@@ -2573,8 +2573,8 @@ vecOblOfPred mctx generalizing boundIds (iface, ds, loc) =
 -- ambiguous the selector calls `reportAmbiguousOverlap`, which reads the context's `sxSite` and
 -- falls back to the record's `mcLoc` when it is `None`.  At a generalized group's close
 -- that is the construct around the close, not the site that recorded the
--- predicate; and because `pushTypeErrorOnceAt` dedups on the message, that badly-located
--- push WINS over the well-located one a later resolver drain would emit.
+-- predicate, so that badly-located push stands beside, or in place of, the well-located
+-- one a later resolver drain would emit.
 -- MEASURED on `test/dict_fixtures/s6-c1-rigid-goal-no-call-discriminator.mdk`
 -- (`firstRow xss = index xss 0`): with the recorded loc dropped, the caret moved off the
 -- `index` call at 29:15 onto the literal `0` at 29:25 — same code, same message, worse

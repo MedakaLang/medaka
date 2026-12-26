@@ -27,6 +27,7 @@
 -- of the invariant above, not a wrong answer.
 
 import support.path.{hostTextAt}
+import support.replace_file.{writeWhole}
 import driver.diagnostics.{Diag(..), diagIdText, Severity(..)}
 import tools.lint.{Finding(..), applyFindingDeny}
 import support.util.{
@@ -41,7 +42,7 @@ import support.util.{
   reverseL,
 }
 import list.{sortOn}
-import string.{trim}
+import string.{contains as holds, trim}
 import hash_map.{HashMap, new, insertInPlace, getOr}
 import toml.{Toml, parse, getArray, getString, getInt, tableEntries}
 
@@ -279,9 +280,29 @@ renderBaselineRow : BaselineRow -> String
 renderBaselineRow r =
   "[[entry]]\nfile = \"\{r.file}\"\nrule = \"\{r.rule}\"\ncount = \{intToString r.count}\n"
 
+-- Whether [text] is a baseline, one that a merge left unreadable included: it
+-- has a row or the header, or nothing at all.
+isBaselineText : String -> Bool
+isBaselineText text =
+  trim text == "" || holds "[[entry]]" text || holds baselineTitle text
+
+-- [text] as the baseline [out], which replaces a baseline and nothing else.
+export
+writeBaseline : String -> String -> <IO> Result String Unit
+writeBaseline out text =
+  if fileExists out && not (any isBaselineText (readFile out)) then
+    Err
+      "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"
+  else
+    writeWhole out text
+
+baselineTitle : String
+baselineTitle = "# lint finding-count baseline"
+
 baselineFileHeader : String
 baselineFileHeader = stringConcat [
-  "# lint finding-count baseline — GENERATED, never hand-edited (#2619).\n",
+  baselineTitle,
+  " — GENERATED, never hand-edited (#2619).\n",
   "#\n",
   "# One [[entry]] per (file, rule) with at least one finding: the number of\n",
   "# findings that file is currently ALLOWED for that rule.  A file may drop\n",

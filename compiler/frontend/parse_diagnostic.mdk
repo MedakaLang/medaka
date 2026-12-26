@@ -44,6 +44,9 @@ public export data ParseDiagnosticKind =
   | MatchWith
   | NoPow
   | HsOperator String String
+  -- A spelling of another language: the message, and the text to replace and its
+  -- replacement when one token's rewrite is the fix.
+  | ForeignForm String (Option (String, String))
   | HsSignature
   | BlockComment
   | BraceBlock
@@ -99,6 +102,7 @@ problemCode HsCase = PHsCase
 problemCode MatchWith = POcamlMatchWith
 problemCode NoPow = PNoPowOperator
 problemCode (HsOperator _ _) = PHsOperator
+problemCode (ForeignForm _ _) = PParse
 problemCode HsSignature = PHsSig
 problemCode BlockComment = LBlockcomment
 problemCode BraceBlock = PBraceBlock
@@ -178,6 +182,7 @@ renderParseProblem MatchWith =
 renderParseProblem NoPow = "Medaka has no `**`; write `pow x y`"
 renderParseProblem (HsOperator operator instead) =
   "Medaka has no `\{operator}`; write `\{instead}`"
+renderParseProblem (ForeignForm message _) = message
 renderParseProblem HsSignature =
   "`::` is the list cons operator; write `f : T` for a type signature"
 renderParseProblem BlockComment =
@@ -218,7 +223,7 @@ renderParseProblem (ByteLikeIdent old new) =
 renderParseProblem (UnexpectedCharacter text) =
   match lookupAssoc text unseenCharacters
     Some (code, advice) => "unexpected character \{code}, \{advice}"
-    None => "unexpected character `\{text}`"
+    None => "unexpected character `\{text}`\{foreignCharacter text}"
 renderParseProblem (WidePattern lx) =
   "integer literal too large for a pattern: `\{lx}` exceeds Int; match it in a guard instead, `x if x == \{lx}`"
 renderParseProblem (MalformedRadix bad prefix digits)
@@ -245,6 +250,13 @@ renderParseProblem (PublicDataOnly True) =
 renderParseProblem (PublicDataOnly False) =
   "`public` applies only to `data` declarations; write plain `export`"
 
+-- What to write for a character that begins another language's syntax.
+foreignCharacter : String -> String
+foreignCharacter "#" = "; a comment starts with `--`"
+foreignCharacter "?" =
+  "; write a condition as `if cond then a else b`, and a type that may lack its value as `Option Int`"
+foreignCharacter _ = ""
+
 foreignKeywordMessage : String -> String
 foreignKeywordMessage "def" = "Medaka has no `def`; write `f x = ...`"
 foreignKeywordMessage "while" =
@@ -259,7 +271,7 @@ foreignKeywordMessage "except" =
 foreignKeywordMessage "finally" =
   "Medaka has no `finally`; return errors as `Result` values"
 foreignKeywordMessage _ =
-  "Medaka has no `for` loops; use `map` or `fold` over the list"
+  "Medaka has no `for` loops; write `each (x => ...) xs`, or `map` or `fold` to build a value"
 
 renderUnicodeProblem : UnicodeProblem -> String
 renderUnicodeProblem UnicodeUnterminated =
@@ -283,6 +295,9 @@ diagnosticHelp (ParseDiagnostic kind _ _) = problemHelp kind
 
 problemHelp : ParseDiagnosticKind -> Option String
 problemHelp HsSignature = Some "replace `::` with `:`"
+problemHelp (ForeignForm _ (Some (old, ""))) = Some "delete `\{old}`"
+problemHelp (ForeignForm _ (Some (old, new))) =
+  Some "replace `\{old}` with `\{new}`"
 problemHelp BadNeq = Some "replace `!=` with `/=`"
 problemHelp (QuoteAfterBlock False) =
   Some
@@ -348,6 +363,7 @@ problemEdits : ParseDiagnosticKind -> Loc -> List ParseEdit
 problemEdits BadNeq loc = replacementEdit loc "!=" "/="
 problemEdits RawStringAfterDot (Loc file sl sc _ _) =
   replacementEdit (Loc file sl sc sl (sc + 2)) "r\"" "r \""
+problemEdits (ForeignForm _ (Some (old, new))) loc = replacementEdit loc old new
 problemEdits HsSignature loc = replacementEdit loc "::" ":"
 problemEdits (BareUnicodeEscape old new) loc = replacementEdit loc old new
 problemEdits (MalformedRadix bad prefix digits) loc =

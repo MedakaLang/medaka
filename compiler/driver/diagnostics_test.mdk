@@ -115,7 +115,7 @@ check () = match readFile "stdlib/runtime.mdk"
     Ok csrc => match allSources corpora
       Err e => fail "could not list the corpora: \{e}"
       Ok srcs => expectAll [
-        expectEqual 42 (length srcs),
+        expectEqual 46 (length srcs),
         expectNoFindings
           "diagnostics fixtures"
           (Ok (filterMap (failureOf rsrc csrc) srcs)),

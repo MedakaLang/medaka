@@ -1,5 +1,5 @@
 # META
-source_lines=686
+source_lines=706
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -358,6 +358,26 @@ editDistance a b =
   let bs = arrCharList (stringToChars b) 0
   editLastInt
     (editLoop (arrCharList (stringToChars a) 0) bs 1 (editInitRow 0 bs))
+
+-- The distance a misspelling is judged by: two neighbouring letters written in
+-- the other order are one slip, which `editDistance` counts as two.
+export
+typoDistance : String -> String -> Int
+typoDistance a b =
+  if swapsNeighbours
+    (arrCharList (stringToChars a) 0)
+    (arrCharList (stringToChars b) 0) then
+    1
+  else
+    editDistance a b
+
+swapsNeighbours : List Char -> List Char -> Bool
+swapsNeighbours (x :: xs) (y :: ys)
+  | x == y = swapsNeighbours xs ys
+  | otherwise = match (xs, ys)
+    (x2 :: xs2, y2 :: ys2) => x == y2 && x2 == y && xs2 == ys2
+    _ => False
+swapsNeighbours _ _ = False
 
 -- stringToChars yields an Array Char; the DP below walks lists, so materialize
 arrCharList : Array Char -> Int -> List Char
@@ -792,6 +812,11 @@ envOr name dflt = match getEnv name
 (DFunDef false "minI" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
 (DTypeSig true "editDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "editDistance" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "bs") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "editLastInt") (EApp (EApp (EApp (EApp (EVar "editLoop") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EVar "bs")) (ELit (LInt 1))) (EApp (EApp (EVar "editInitRow") (ELit (LInt 0))) (EVar "bs")))))))
+(DTypeSig true "typoDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "typoDistance" ((PVar "a") (PVar "b")) (EIf (EApp (EApp (EVar "swapsNeighbours") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (ELit (LInt 1)) (EApp (EApp (EVar "editDistance") (EVar "a")) (EVar "b"))))
+(DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
+(DFunDef false "swapsNeighbours" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (EIf (EVar "otherwise") (EMatch (ETuple (EVar "xs") (EVar "ys")) (arm (PTuple (PCons (PVar "x2") (PVar "xs2")) (PCons (PVar "y2") (PVar "ys2"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "y2")) (EBinOp "==" (EVar "x2") (EVar "y"))) (EBinOp "==" (EVar "xs2") (EVar "ys2")))) (arm PWild () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "swapsNeighbours" (PWild PWild) (EVar "False"))
 (DTypeSig false "arrCharList" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char")))))
 (DFunDef false "arrCharList" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EVar "arrCharList") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "editInitRow" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Int")))))
@@ -989,6 +1014,11 @@ envOr name dflt = match getEnv name
 (DFunDef false "minI" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
 (DTypeSig true "editDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "editDistance" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "bs") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (DoExpr (EApp (EVar "editLastInt") (EApp (EApp (EApp (EApp (EVar "editLoop") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EVar "bs")) (ELit (LInt 1))) (EApp (EApp (EVar "editInitRow") (ELit (LInt 0))) (EVar "bs")))))))
+(DTypeSig true "typoDistance" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "typoDistance" ((PVar "a") (PVar "b")) (EIf (EApp (EApp (EVar "swapsNeighbours") (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "a"))) (ELit (LInt 0)))) (EApp (EApp (EVar "arrCharList") (EApp (EVar "stringToChars") (EVar "b"))) (ELit (LInt 0)))) (ELit (LInt 1)) (EApp (EApp (EVar "editDistance") (EVar "a")) (EVar "b"))))
+(DTypeSig false "swapsNeighbours" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Bool"))))
+(DFunDef false "swapsNeighbours" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "swapsNeighbours") (EVar "xs")) (EVar "ys")) (EIf (EVar "otherwise") (EMatch (ETuple (EVar "xs") (EVar "ys")) (arm (PTuple (PCons (PVar "x2") (PVar "xs2")) (PCons (PVar "y2") (PVar "ys2"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "y2")) (EBinOp "==" (EVar "x2") (EVar "y"))) (EBinOp "==" (EVar "xs2") (EVar "ys2")))) (arm PWild () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "swapsNeighbours" (PWild PWild) (EVar "False"))
 (DTypeSig false "arrCharList" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char")))))
 (DFunDef false "arrCharList" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EVar "arrCharList") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "editInitRow" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "Int")))))

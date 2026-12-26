@@ -1,0 +1,4 @@
+f y =
+  let total = y
+    + total
+  total

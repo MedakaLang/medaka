@@ -1,5 +1,5 @@
 # META
-source_lines=870
+source_lines=871
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
@@ -34,7 +34,8 @@ import support.ordmap.{
 import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
 import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
-import driver.prelude_write.{elaborateCore, writeAllAtomically}
+import driver.prelude_write.{elaborateCore}
+import support.replace_file.{writeAllAtomically}
 import driver.source_closure.{MadeBy(..), makerOf}
 import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
@@ -882,7 +883,8 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false))))
-(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "source_closure") ((mem "MadeBy" true) (mem "makerOf" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "savedSyntaxFile" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false) (mem "StoredHeads" false) (mem "savedHeadsFile" false) (mem "preludeSourceHash" false) (mem "recordedNow" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -1022,7 +1024,8 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadedSourceDigest" false))))
-(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false) (mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "source_closure") ((mem "MadeBy" true) (mem "makerOf" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "LoadedModule" true) (mem "FileVerdict" true) (mem "driveJoin" false) (mem "encodeObserved" false) (mem "observedPath" false) (mem "highWaterOfSections" false) (mem "interfacesDisabled" false) (mem "loadPreludeElab" false) (mem "preludeInterfaceKey" false) (mem "FactSeed" true) (mem "seedStoredFactFiles" false) (mem "savedSyntaxFile" false) (mem "seedStoredTreeFiles" false) (mem "shippedInputsFor" false) (mem "StoredHeads" false) (mem "savedHeadsFile" false) (mem "preludeSourceHash" false) (mem "recordedNow" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))

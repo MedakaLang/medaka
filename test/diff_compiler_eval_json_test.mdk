@@ -261,7 +261,7 @@ trapSiteRows = [
   (
     "bounds_wide_slice",
     "1:7",
-    "[E-SLICE-OOB]: slice [-3..4294967299] out of bounds",
+    "[E-SLICE-OOB]: slice [-3..4294967300] out of bounds",
   ),
   ("index_inside_callee", "2:7", "[E-INDEX-OOB]: index 9 out of bounds"),
   ("index_through_dictionary", "2:9", "[E-INDEX-OOB]: index 7 out of bounds"),
@@ -346,17 +346,17 @@ trapSiteRows = [
   (
     "slice_inclusive_to_max",
     "2:10",
-    "[E-SLICE-OOB]: slice [0..4611686018427387903] out of bounds",
+    "[E-SLICE-OOB]: slice [0..4611686018427387904] out of bounds",
   ),
   (
     "slice_string_out_of_range",
     "2:10",
-    "[E-SLICE-OOB]: slice [1..8] out of bounds",
+    "[E-SLICE-OOB]: slice [1..9] out of bounds",
   ),
   (
     "slice_list_out_of_range",
     "2:10",
-    "[E-SLICE-OOB]: slice [1..8] out of bounds",
+    "[E-SLICE-OOB]: slice [1..9] out of bounds",
   ),
   (
     "slice_between_as_value",

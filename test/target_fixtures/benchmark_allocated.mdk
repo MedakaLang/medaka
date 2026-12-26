@@ -1,0 +1,5 @@
+-- `allocated` measures any computation, one that starts a program too, so a target
+-- without processes refuses a program that calls it, at the program's own name.
+import benchmark.{allocated}
+
+main = println (allocated 1 (_ => 1) >= 0.0)

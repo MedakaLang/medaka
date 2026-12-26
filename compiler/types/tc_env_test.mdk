@@ -1040,7 +1040,7 @@ ceGradedKey : RegKey
 ceGradedKey = regKeyOfTab (ifaceTabKey (OriginModule "gmod") "Async")
 
 -- ── an UNGRADED fixture: every slot is still RECORDED ("EVERY slot is recorded,
--- graded or not"; `checkGradedImplTys`' `anyKRow` guard, not the table, is what
+-- graded or not"; `checkGradedImplTys`' `kindIsIndex` guard, not the table, is what
 -- filters).  The class env's kind rows are the production answer, so dropping
 -- non-`KRow` rows would shift every later slot's index and mis-judge a graded impl
 -- head.  `fmap : f a -> f a` applies `f` but never puts its argument in an

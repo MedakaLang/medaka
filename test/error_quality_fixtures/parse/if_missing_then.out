@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/parse/if_missing_then.mdk:3:17: unexpected line break; expected `then`
+error: test/error_quality_fixtures/parse/if_missing_then.mdk:2:2: this `if` has no `then`; write `if cond then a else b`, with no `:` or braces
   |
-3 |     println "yes"
-  |                  ^
+2 |   if True
+  |   ^
