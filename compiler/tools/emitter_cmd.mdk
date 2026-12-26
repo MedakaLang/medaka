@@ -138,12 +138,15 @@ withoutBodiesOf texts mods =
       (passConfigOfEnv ())
       (Some texts)
       (srcNameFromArgs (args ()))
+      (siteFilesOf mods)
       mods
   match forecast
     None => ()
     Some wanted =>
       let without =
-        filter (mid => not (omHasKey mid wanted)) (map ((mid, _, _) => mid) mods)
+        filter
+          (mid => not (omHasKey mid wanted))
+          (map ((mid, _, _) => mid) mods)
       emitWithoutBodies := omFromNames without omEmpty
       ePutStrLn
         "units: \{debug (length without)} of \{debug (length mods)} modules are handed on without their bodies: the store holds their units"

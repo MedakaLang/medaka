@@ -2924,7 +2924,13 @@ linesOf path = match readFile path
 export interface Named a where
   nameOf : a -> String
   loud : a -> String
-  loud x = "\\{nameOf x}!"
+  loud x = shout (nameOf x)
+  beside : Debug b => a -> b -> String
+  beside x y = "\\{nameOf x} \\{debug y}"
+
+export
+shout : String -> String
+shout text = "\\{text}!"
 """,
   ),
   (
@@ -2983,7 +2989,7 @@ fewAdded = [
     "extra.mdk",
     """
 import boxes.{Box(..), grow}
-import named.{Named, nameOf, loud}
+import named.{Named, nameOf, loud, beside}
 import nums.{total}
 import files.{linesOf}
 
@@ -2994,7 +3000,7 @@ impl Named Tag where
 
 export
 extra : Int -> String
-extra n = "\\{loud (Tag (total [n, 1]))} \\{debug (grow (Box n))}"
+extra n = "\\{loud (Tag (total [n, 1]))} \\{beside (Tag n) (grow (Box n))}"
 
 export
 passwd : Unit -> <FileRead "/etc/passwd"> Int
@@ -3106,3 +3112,72 @@ test "unit emit: a unit handed on without its bodies and not in the store starts
       (map
         (jobs => ("\{jobs} lowering process(es)", lostRow work jobs))
         ["1", "3"]))
+
+-- The emission of `fewSources` with `fewAdded` by the tree [two] over [store],
+-- its first, after one of `fewSources` alone by the tree [one].  Each tree
+-- holds [rooted] as well.
+acrossTrees : String ->
+  String ->
+  String ->
+  List (String, String) ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+acrossTrees one two store rooted sets = do
+  _ <- writeTree one (rooted ++ fewSources)
+  _ <- emitSeeded one store "base" []
+  _ <- writeTree two (rooted ++ fewSources)
+  _ <- writeTree two fewAdded
+  emitSeeded two store "added" sets
+
+-- [rooted] in two trees: what the first emission of the second says of the
+-- modules it holds no bodies of, and whether it leaves what an emission that
+-- holds every body leaves.
+treesRow : String ->
+  String ->
+  List (String, String) ->
+  Bool ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+treesRow work tag rooted handed =
+  let one = "\{work}/\{tag}/one"
+  let two = "\{work}/\{tag}/two"
+  let few = "\{work}/\{tag}/few"
+  let all = "\{work}/\{tag}/all"
+  match (do
+    a <- acrossTrees one two few rooted []
+    b <- acrossTrees one two all rooted ["MEDAKA_UNIT_HEADS=0"]
+    Ok (a, b))
+    Err e => fail e
+    Ok (Emitted code out err listed, Emitted allCode allOut _ allListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
+        labelFail
+          "handed modules without their bodies, and emitted again"
+          (expectEqual
+            (handed, False)
+            (
+              contains "modules are handed on without their bodies" err,
+              contains "the program is emitted again with every body" err,
+            )),
+        labelFail "the entry's IR" (expectEqual allOut out),
+        labelFail "the manifest" (expectEqual allListed listed),
+        labelFail "the units" (sameUnits few all listed),
+      ]
+
+-- A tree that has emitted nothing reads the record another tree left of a
+-- program with the same entry module.  Trees with a root to name their trap
+-- sites from lower a module to the same unit, so the record says which units
+-- the store holds.  Trees without one name the sites by their own paths: the
+-- store holds none of the second tree's units, and the record must not say it
+-- does, or every such emission would run twice.
+test "unit emit: a tree's first emission reads the record another tree left" = withScratchDir
+  (work => expectEach [
+    (
+      "trees with a root",
+      treesRow
+        work
+        "rooted"
+        [("medaka.toml", "[project]\nname = \"few\"\nsite-root = \".\"\n")]
+        True,
+    ),
+    ("trees without one", treesRow work "bare" [] False),
+  ])
