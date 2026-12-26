@@ -8651,22 +8651,54 @@ int mdk_stdin_legacy_read = 0;
 
 /* A reader that stopped on a read error, not at the end of input, reports it
    and exits 1: standard input that is a directory or a closed descriptor is
-   not an empty stream.  A descriptor with nothing to read yet (EAGAIN on a
-   non-blocking standard input) or a read cut by a signal has not failed, and
-   the reader returns what it has, as it always did.  Called straight after
-   the read, before errno moves. */
-static void mdk_stdin_check(void) {
-  if (!ferror(stdin)) return;
+   not an empty stream.  Whoever shares the descriptor can have made it
+   non-blocking, and then a read finds nothing (EAGAIN) while more is to come:
+   that is neither a failure nor the end, so this waits for input and answers 1,
+   and the reader reads on.  Called straight after the read, before errno
+   moves. */
+static int mdk_stdin_more(void) {
+  if (!ferror(stdin)) return 0;
   int failure = errno ? errno : EIO;
-  if (failure == EAGAIN || failure == EWOULDBLOCK || failure == EINTR) return;
+  if (failure == EAGAIN || failure == EWOULDBLOCK || failure == EINTR) {
+    clearerr(stdin);
+    struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
+    if (failure != EINTR) poll(&input, 1, -1);
+    return 1;
+  }
   const char *why = strerror(failure);
   mdk_flush_run_stdout_on_abort();
   mdk_abort_coded(0, "E-STDIN-READ", "a read from standard input failed: ", why, strlen(why), NULL);
   exit(1);
 }
 
-/* The length of a line read by getline without its line end: the LF and a CR
-   just before it, as file.readLine reads a line.  A last line with no LF
+/* A line with its LF, or a last one without, as getline gives it: -1 with none
+   left.  getline itself may drop the start of a line whose rest is not there
+   yet, on a non-blocking standard input. */
+static ssize_t mdk_stdin_line(char **line, size_t *cap) {
+  size_t len = 0;
+  int c = 0;
+  flockfile(stdin);
+  while (c != '\n') {
+    c = getc_unlocked(stdin);
+    if (c == EOF) {
+      if (mdk_stdin_more()) continue;
+      break;
+    }
+    if (len == *cap) {
+      size_t wider = *cap ? *cap * 2 : 128;
+      char *grown = wider > *cap ? (char *)realloc(*line, wider) : NULL;
+      if (!grown) mdk_gc_oom(wider);
+      *line = grown;
+      *cap = wider;
+    }
+    (*line)[len++] = (char)c;
+  }
+  funlockfile(stdin);
+  return len ? (ssize_t)len : -1;
+}
+
+/* The length of a line read by mdk_stdin_line without its line end: the LF and
+   a CR just before it, as file.readLine reads a line.  A last line with no LF
    keeps its bytes, a trailing CR included. */
 static ssize_t mdk_line_body(const char *line, ssize_t n) {
   if (n > 0 && line[n-1] == '\n') {
@@ -8682,8 +8714,8 @@ long long mdk_read_line(long long u) {
   (void)u;
   mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
-  char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
-  if (n < 0) { mdk_stdin_check(); free(line); return mdk_str_cstr(""); }
+  char *line = 0; size_t cap = 0; ssize_t n = mdk_stdin_line(&line, &cap);
+  if (n < 0) { free(line); return mdk_str_cstr(""); }
   n = mdk_line_body(line, n);
   long long r = mdk_str_lossy(line, (long long)n); free(line); return r;
 }
@@ -8695,8 +8727,8 @@ long long mdk_read_line_opt(long long u) {
   mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   mdk_awaiting_line(mdk_argc, mdk_argv);
-  char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
-  if (n < 0) { mdk_stdin_check(); free(line); return mdk_none(); }
+  char *line = 0; size_t cap = 0; ssize_t n = mdk_stdin_line(&line, &cap);
+  if (n < 0) { free(line); return mdk_none(); }
   n = mdk_line_body(line, n);
   long long r = mdk_some(mdk_str_lossy(line, (long long)n)); free(line); return r;
 }
@@ -8713,7 +8745,7 @@ long long mdk_read_exactly(long long n_tagged) {
   size_t total = 0;
   while (total < (size_t)n) {
     size_t got = fread(buf + total, 1, (size_t)n - total, stdin);
-    if (got == 0) { mdk_stdin_check(); break; }
+    if (got == 0 && !mdk_stdin_more()) break;
     total += got;
   }
   if (total == 0) { free(buf); return mdk_none(); }
@@ -8738,7 +8770,7 @@ long long mdk_read_all(long long u) {
       buf = grown;
     }
     size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
-    if (got == 0) { mdk_stdin_check(); break; }
+    if (got == 0 && !mdk_stdin_more()) break;
   }
   long long r = mdk_str_lossy(buf, (long long)len); free(buf); return r;
 }
@@ -8762,7 +8794,7 @@ long long mdk_read_all_bytes(long long u) {
       buf = grown;
     }
     size_t got = fread(buf + len, 1, cap - len, stdin); len += got;
-    if (got == 0) { mdk_stdin_check(); break; }
+    if (got == 0 && !mdk_stdin_more()) break;
   }
   long long *cell = (long long *)mdk_alloc(8 * ((long long)len + 1));
   cell[0] = (long long)len;
