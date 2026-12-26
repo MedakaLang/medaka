@@ -1,5 +1,6 @@
 aliasArgBindings : ModuleCtx -> SigVars -> List (String, Mono) -> List String -> List Kind -> List Ty -> (SigVars, List (String, Mono))
 aliasArgScope : ModuleCtx -> SigVars -> List (String, Mono) -> TabKey -> List String -> List Ty -> (SigVars, List (String, Mono))
+aliasExpansion : String -> List (String, (EffLabel, Bool)) -> List (String, Ty) -> Ty -> Ty
 aliasMisapplied : KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
 aliasParamLabels : ModuleCtx -> TabKey -> List String -> List (String, EffLabel)
 aliasPartE : ModuleCtx -> SigVars -> List (String, Mono) -> Option Loc -> Ty -> Mono
@@ -167,6 +168,7 @@ refuseBinderRow : ModuleCtx -> Ty -> Unit
 refuseStrayRow : ModuleCtx -> Option Loc -> List EffAtomTy -> List String -> Unit
 registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, String) -> Unit
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
+renameAuthorityNames : List (String, String) -> Ty -> Ty
 reportBinderDomains : ModuleCtx -> Ty -> List (String, Param) -> Unit
 reportIfaceArity : ModuleCtx -> KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Bool
 reportMixedVariables : ModuleCtx -> List (String, Kind) -> Option Loc -> List Ty -> Unit

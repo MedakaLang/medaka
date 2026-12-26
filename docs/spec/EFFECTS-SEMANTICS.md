@@ -1203,7 +1203,9 @@ impl's head and a `requires` are read with the alias already expanded, and
 there three uses that a function's signature admits are refused: a qualifier
 alias given anything but literals (a named argument, `*`, a set or axes), a
 join of names as an argument, and any argument of a pattern parameter
-(`Authority L*`). None is accepted with another meaning.
+(`Authority L*`). None is accepted with another meaning: a parameter the
+expansion cannot place is refused, and is never read as an argument the
+signature names or as an authority its caller chooses.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,

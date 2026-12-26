@@ -178,7 +178,7 @@ import types.tc_decls_types.{
   rowArgNamesIn,
   sigVarsWithAuths,
   typeHeadsOf,
-  substAliasArgs,
+  aliasExpansion,
   writtenBindingForce,
   kindScopeOf,
   recoveredScope,
@@ -2039,7 +2039,8 @@ aliasExpansionStep aliases ty = match tyAppSpine ty
     match aliasRow aliases.gaTable key
       Some (params, rhs) if listLen params == listLen args => Some (
         key,
-        substAliasArgs
+        aliasExpansion
+          n
           (optionOr [] (tabNameLookup aliases.gaLabels key))
           (zipL params args)
           (unlocatedTy rhs),
@@ -2514,12 +2515,13 @@ graphAliasRow (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rh
 graphAliasRow _ = []
 
 -- The graph's aliases as an occurrence is expanded from them: each one's
--- parameters and right-hand side, and the label of each `Authority` parameter,
--- which says how a literal argument is read where the right-hand side names
--- the parameter in a qualifier (`substAliasArgs`).
+-- parameters and right-hand side, and for each `Authority` parameter its
+-- label, which says how a literal argument is read where the right-hand side
+-- names the parameter in a qualifier, and whether it is a pattern parameter
+-- (`aliasExpansion`).
 data GraphAliases = GraphAliases {
   gaTable : AliasTable,
-  gaLabels : OrdMap (List (TabKey, List (String, EffLabel))),
+  gaLabels : OrdMap (List (TabKey, List (String, (EffLabel, Bool)))),
 }
 
 graphAliases : List Decl -> GraphAliases
@@ -2528,14 +2530,16 @@ graphAliases decls = GraphAliases {
   gaLabels = tabNameIndex (flatMap graphAliasLabels decls),
 }
 
-graphAliasLabels : Decl -> List (TabKey, List (String, EffLabel))
+graphAliasLabels : Decl -> List (TabKey, List (String, (EffLabel, Bool)))
 graphAliasLabels (DAttrib _ d) = graphAliasLabels d
 graphAliasLabels (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = kinds, tyAliasOrigin = o }) =
   [(tyTabKey o n, flatMap authorityParamLabel (zipL ps kinds))]
 graphAliasLabels _ = []
 
-authorityParamLabel : (String, Option KindAnn) -> List (String, EffLabel)
-authorityParamLabel (p, Some (KindAuthority l o False _)) = [(p, EffLabel l o)]
+authorityParamLabel : (String, Option KindAnn) ->
+  List (String, (EffLabel, Bool))
+authorityParamLabel (p, Some (KindAuthority l o pat _)) =
+  [(p, (EffLabel l o, pat))]
 authorityParamLabel _ = []
 
 -- An instance's head and context, and an interface's method types with the contexts

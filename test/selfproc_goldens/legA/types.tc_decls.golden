@@ -19,7 +19,7 @@ ambiguousExportRows : String -> Map String (List (String, String)) -> List (Stri
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
 astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
 atSignature : ModuleCtx -> Ty -> (ModuleCtx -> a) -> a
-authorityParamLabel : (String, Option KindAnn) -> List (String, EffLabel)
+authorityParamLabel : (String, Option KindAnn) -> List (String, (EffLabel, Bool))
 binderIsPattern : GraphCtx -> List (String, Option EffAtomTy) -> List String -> String -> Bool
 buildAliasGraphEntry : Map String Unit -> (TabKey, (List String, Ty)) -> (String, List String)
 buildDeclEnvs : GraphCtx -> DeclEnvAcc -> DeclEnvModule -> List DeclEnvModule -> DeclEnvs
@@ -73,7 +73,7 @@ existentialCells : ModuleCtx -> List (String, KindAnn) -> List (String, Ref Auth
 fieldNameOf : Field -> String
 firstRowPerName : Map String Unit -> List (String, (String, String)) -> List (String, (String, String))
 freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) -> ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
-graphAliasLabels : Decl -> List (TabKey, List (String, EffLabel))
+graphAliasLabels : Decl -> List (TabKey, List (String, (EffLabel, Bool)))
 graphAliasRow : Decl -> List (TabKey, (List String, Ty))
 graphAliases : List Decl -> GraphAliases
 groupDefinerPairs : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))

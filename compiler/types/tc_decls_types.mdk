@@ -67,6 +67,8 @@ import types.tc_diag_text.{
   mixedVariableMsg,
   fieldBinderMsg,
   nameNotAuthorityMsg,
+  unplacedParam,
+  unplacedParamProblem,
   nestedBinderMsg,
   ordinaryInPatternSlotMsg,
   patternDomainMsg,
@@ -2462,6 +2464,11 @@ authArgOf : ModuleCtx ->
   Ty ->
   Authority
 authArgOf mctx etbl tvs l pat (TyVar n) = match lookupAssoc n etbl.svAuths
+  -- A name in an index slot is a binder of the signature when nothing else
+  -- binds it, so an alias's parameter left there is refused here.
+  Some _ if isSome (unplacedParamProblem n) =>
+    pushTypeErrorOnce mctx TAuthorityKind (nameNotAuthorityMsg n)
+    authTop (dtopFor mctx.mcGraph l)
   Some cell =>
     if pat && not (authvarIsPattern cell) then
       pushTypeErrorOnce
@@ -3001,6 +3008,50 @@ substRowTailsAt labels sub (TyQual t terms l) =
 substRowTailsAt labels sub (TyAuth terms l) =
   (TyAuth (flatMap (authorityTermsAt labels sub) terms) l, False)
 substRowTailsAt _ _ t = (t, False)
+
+-- The right-hand side [rhs] of the alias [alias] with its arguments [sub] in
+-- place (`substAliasArgs`).  Each `Authority` parameter ([auths], with its
+-- label and whether it is a pattern parameter) is first renamed to a name no
+-- binder can have (`unplacedParam`): one the substitution does not place is
+-- then refused where the type elaborates, and is never taken for a binder of
+-- the signature the alias is written in.  A pattern parameter is given no
+-- argument, so it is not placed anywhere, a type argument included.
+export
+aliasExpansion : String ->
+  List (String, (EffLabel, Bool)) ->
+  List (String, Ty) ->
+  Ty ->
+  Ty
+aliasExpansion alias auths sub rhs =
+  let apart = map (fst >> (p => (p, unplacedParam alias p))) auths
+  let renamed p = optionOr p (lookupAssoc p apart)
+  let placeable =
+    flatMap ((p, (l, pat)) => if pat then [] else [(renamed p, l)]) auths
+  let given =
+    flatMap
+      ((p, arg) => match lookupAssoc p auths
+        Some (_, True) => []
+        _ => [(renamed p, arg)])
+      sub
+  substAliasArgs placeable given (renameAuthorityNames apart rhs)
+
+-- [ty] with each authority name of [names] renamed, wherever a parameter of
+-- an alias can be named: an atom, a qualifier, a join, an axis of any of
+-- them, and a type argument.
+renameAuthorityNames : List (String, String) -> Ty -> Ty
+renameAuthorityNames names ty = fst (mapTyFull (t => (renamedAt t, False)) ty)
+  where
+    renamedAt (TyEffect atoms tails t) = TyEffect (map atom atoms) tails t
+    renamedAt (TyRow atoms tails l) = TyRow (map atom atoms) tails l
+    renamedAt (TyQual t terms l) = TyQual t (map term terms) l
+    renamedAt (TyAuth terms l) = TyAuth (map term terms) l
+    renamedAt (TyVar n) = TyVar (name n)
+    renamedAt t = t
+    atom a = { a | eatParam = term a.eatParam }
+    term (EPName n) = EPName (name n)
+    term (EPProduct axes) = EPProduct (map ((axis, t) => (axis, term t)) axes)
+    term (t@(EPTop | EPLit _ | EPSet _ | EPIn _ _ _)) = t
+    name n = optionOr n (lookupAssoc n names)
 
 -- An atom at each term its parameter stands for: one atom, or one for each
 -- term of a joined argument, which a row reads as their join.

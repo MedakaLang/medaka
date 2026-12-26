@@ -35,3 +35,14 @@ interface Odd a where
   exact : a -> Under "cfg/a" String
 
 main = println 1
+
+-- A parameter left in the expansion is never taken for a binder of the
+-- method's own, whatever the method names its arguments, and not for an
+-- authority the caller chooses where it fills an index.
+data Box (q : Authority FileRead) = Box String
+
+type Held (p : Authority FileRead*) = Box p
+
+interface Named a where
+  same : a -> (p : String @FileRead) -> Reads *
+  index : a -> Held "cfg/a"

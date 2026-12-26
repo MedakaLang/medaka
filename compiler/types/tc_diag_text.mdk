@@ -82,7 +82,7 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, take}
-import string.{trimLeft}
+import string.{trimLeft, splitOnce}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
@@ -1097,8 +1097,32 @@ joinDomainMsg ns =
 
 export
 nameNotAuthorityMsg : String -> String
-nameNotAuthorityMsg n =
-  "`\{n}` is used as an authority, but nothing binds it as one; bind it as a named argument, `(\{n} : String) ->`, or an `Authority`-kinded index"
+nameNotAuthorityMsg n = match unplacedParamProblem n
+  Some problem => problem
+  None =>
+    "`\{n}` is used as an authority, but nothing binds it as one; bind it as a named argument, `(\{n} : String) ->`, or an `Authority`-kinded index"
+
+-- The name an alias's `Authority` parameter has in the alias's expansion
+-- until its argument is written in its place.  No binder can have it, so a
+-- parameter the expansion cannot place is bound by nothing in the signature
+-- the alias is written in, whatever that signature names, and is reported
+-- as what it is.
+export
+unplacedParam : String -> String -> String
+unplacedParam alias p = "\{p}\{unplacedInfix}\{alias}"
+
+unplacedInfix : String
+unplacedInfix = " of the alias "
+
+-- What is wrong with [n] when it is such a name.
+export
+unplacedParamProblem : String -> Option String
+unplacedParamProblem n =
+  map ((p, alias) => unplacedParamMsg p alias) (splitOnce unplacedInfix n)
+
+unplacedParamMsg : String -> String -> String
+unplacedParamMsg p alias =
+  "the alias `\{alias}` cannot take this argument for its parameter `\{p}` in an interface method's type, an impl's head or a `requires`, where an alias is read expanded: `\{p}` is a pattern parameter, or is given a join of names, or stands in a qualifier that is given something other than literals; write out the type the alias stands for"
 
 -- ppTy's own TyRow rendering (below, in the AST pretty-printer section) isn't
 -- visible yet at this point in the file, so render the row body directly with
@@ -1172,8 +1196,10 @@ authorityTermAsTypeMsg p =
 
 export
 typeVarAsAuthorityMsg : String -> String -> String
-typeVarAsAuthorityMsg n l =
-  "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
+typeVarAsAuthorityMsg n l = match unplacedParamProblem n
+  Some problem => problem
+  None =>
+    "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
 
 export
 typeAsAuthorityMsg : String -> String -> String
