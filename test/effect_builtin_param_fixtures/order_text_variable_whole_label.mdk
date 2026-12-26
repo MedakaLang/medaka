@@ -1,0 +1,10 @@
+-- A text-indexed value read at a path label through an unsigned helper is the
+-- whole label there, and `check` says so at the value.
+effect Store Prefix
+data Db (p : Authority Store) = Db (String @p)
+path : Db p -> String @p
+path (Db s) = s
+wr : (p : String) -> <FileWrite p, Stdout> Unit
+wr p = println p
+flush d = wr (path d)
+main = flush (Db "a/x")

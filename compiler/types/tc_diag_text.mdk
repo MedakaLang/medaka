@@ -318,6 +318,39 @@ renderEffTailVars : List String -> String
 renderEffTailVars vs = joinWith ", " (map (v => "<\{v}>") vs)
 
 export
+-- The note for a text authority that reaches a label of the order [order]
+-- (`path`, `program`) while it is still open, in the binding [fn].
+authorityWholeLabelMsg : String -> String -> String
+authorityWholeLabelMsg fn order =
+  let within = if fn == "" then "" else "in `\{fn}`, "
+  "Warning: \{within}the authority of this value is a text one not known here, and a text says nothing where a \{order} is compared: the \{order} authority it gives is the whole label"
+
+-- The help of a refusal of a whole label of the order [order], for a reading
+-- of the kind above at [at] in the binding [fn].  The refusal may have
+-- another cause, and the help says so.
+export
+authorityWholeLabelCause : String -> String -> Option Loc -> String
+authorityWholeLabelCause fn order at =
+  let place = match at
+    Some (Loc _ line _ _ _) => " at line \{line}"
+    None => ""
+  let reads =
+    if fn == "" then
+      "a text authority not known where it is used is read"
+    else
+      "`\{fn}` reads a text authority not known where it is used"
+  "\{reads} as a whole \{order} label\{place}; if this row comes from there, \{authorityWholeLabelHelp order}"
+
+-- The ways a text bound is kept at a label of the order [order].  Which of
+-- them a place admits depends on where the authority's variable is declared,
+-- so each names its condition and none is promised.
+export
+authorityWholeLabelHelp : String -> String
+authorityWholeLabelHelp order =
+  let example = if order == "program" then "git" else "dir/*"
+  "a bound is kept by annotating the value (`(v : String @\"\{example}\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"
+
+export
 effectUndeterminedMsg : String -> String -> List String -> String
 effectUndeterminedMsg iface mname vars =
   "under-determined effect variable \{renderEffTailVars vars} in method `\{mname}` of interface `\{iface}`: it appears only in the return type, pinned by no argument; use a concrete row such as `<Stdout>`, or thread it through a callback `a -> <e> b`"

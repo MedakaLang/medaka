@@ -41,7 +41,9 @@ defaultSourcelessAuthorities : ModuleCtx -> Map Int Unit -> EffRow -> Mono -> Un
 deferEffectRelation : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 deferJoin : ModuleCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> List (Option Loc, Mono) -> Option Mono
 distinctVariables : List (Option Loc, Mono) -> Bool
+earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
+effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
@@ -113,6 +115,9 @@ joinValueInto : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
 joinValueTypes : DynCtx -> JoinContext -> List (Option Loc, Mono) -> Mono
 keepFieldReadsMonomorphic : ModuleCtx -> Unit
 keepIndexDiscardsMonomorphic : ModuleCtx -> Unit
+keepReadAt : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Option (Ref Authvar) -> Unit
+keepWholeLabelCandidate : ModuleCtx -> Authority -> Authority -> Unit
+keepWholeLabelRead : ModuleCtx -> String -> Option Loc -> Ref Authvar -> Authority -> Unit
 labelKeyName : String -> String
 labelsMissing : List Atom -> List Atom -> List Atom
 leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
@@ -170,6 +175,7 @@ quantifiesNothing : ModuleCtx -> Mono -> Bool
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
 reachedAuthority : ModuleCtx -> Ref Authvar -> Authority
+readConfirmed : WholeLabelRead -> Option Bool
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
 recordAtomSites : ModuleCtx -> EffRow -> Unit
 recordDoMonadError : ModuleCtx -> DoCtx -> Unit
@@ -261,6 +267,7 @@ wantAuthorityOne : ModuleCtx -> Option String -> Option String -> Bool -> Bool -
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantIndexHalf : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
 wantSlotAuthority : ModuleCtx -> Mono -> Authority -> Authority -> Unit
+wholeLabelCause : ModuleCtx -> String -> List Atom -> String
 widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
 withWrittenDomain : List (String, Option EffAtomTy) -> (String, Ref Authvar) -> (String, Ref Authvar)
 withoutVar : Ref Authvar -> Authority -> List Authority

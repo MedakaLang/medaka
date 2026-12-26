@@ -14,6 +14,7 @@
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   PredicateSlot,
+  WholeLabelRead(..),
   BindingRole(..),
   AbsorptionEvent(..),
   GrantBinder(..),
@@ -60,6 +61,8 @@ import types.tc_mono.{
 }
 import types.tc_diag_text.{
   aliasesHeadRowMsg,
+  authorityWholeLabelHelp,
+  authorityWholeLabelMsg,
   argAtomsMsgFor,
   argOnlyEffVarMsg,
   collapsesEffvarsMsg,
@@ -95,7 +98,10 @@ import types.tc_unify.{
   settlePendingJoins,
   atomsEscape,
   authorityFailureMsg,
-  effectLeakCheck,
+  effectLeakIn,
+  keepWholeLabelRead,
+  readConfirmed,
+  wholeLabelCause,
   effectLeakMsg,
   effectSiteKey,
   freshEffvarAt,
@@ -158,10 +164,12 @@ import frontend.ast.{
 }
 import map.{Map}
 import support.ordmap.{
-  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+  OrdMap, omDelete, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
 import types.evidence.{ScopeId(..)}
-import types.effect_solver.{ScopeRoles(..), SummaryFailure(..), valueScopeRoles}
+import types.effect_solver.{
+  AuthWanted(..), ScopeRoles(..), SummaryFailure(..), valueScopeRoles
+}
 import support.util.{
   anyList,
   contains,
@@ -181,6 +189,7 @@ import map as IdMap
 import types.scopes.{ScopeOwner(..)}
 import types.effect_infer.{AlphaEnv(..), alphaOf, noOuterLets, typeAuthority}
 import types.effect_domain.{Param(..)}
+import types.publish.{TcDiag(..)}
 import types.tc_scope.{methodEntryHere}
 import types.tc_grants.{finishFileValueScope, registerLocalGrants}
 
@@ -305,6 +314,9 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
       (joinCellOf mctx.mcGraph)
       (freshEffvarAt mctx.mcGraph)
       (widenOpenedFor mctx)
+  each (noteWholeLabel mctx) outcome.esoWidened
+  settleWholeLabelReads mctx (fn =>
+    omHasKey fn mctx.mcCells.sigTyMapRef.value || isNone group && fn /= "")
   reportEffectSummaryFailures mctx group outcome.esoFailures
   finishFileValueScope mctx ()
   dropOpenSites mctx
@@ -322,6 +334,57 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
         members)
     Map.empty
     outcome.esoResiduals
+
+-- An obligation the scope's solve read as a whole label (`orderWidened`), kept
+-- as a unification that does the same is (`keepWholeLabelRead`).
+noteWholeLabel : ModuleCtx -> AuthWanted ObligationSite -> Unit
+noteWholeLabel mctx w = match w.awUpper
+  AVar cell =>
+    keepWholeLabelRead
+      mctx
+      w.awContext.osFn
+      (orElseLoc w.awContext.osLoc mctx.mcLoc)
+      cell
+      w.awLower
+  _ => ()
+
+-- The places kept since a scope last closed are in the body this scope
+-- ends, and [declared] says whether a binding's type is a written one.  A
+-- binding with no written type is warned at each, since nothing else says its
+-- type lost the bound.  A signed binding and a method's body are checked
+-- against a written type, which holds the label whole or refuses the body.
+settleWholeLabelReads : ModuleCtx -> (String -> Bool) -> Unit
+settleWholeLabelReads mctx declared =
+  let (open, reads) = mctx.mcCells.wholeLabelReads.value
+  let stateOf key = match omLookup key reads
+    Some read => readConfirmed read
+    None => Some False
+  let settle acc key = match (stateOf key, omLookup key acc)
+    (Some True, Some read) =>
+      omInsert
+        key
+        { read | wrDeclared = Some (declared read.wrFn), wrAwaited = None }
+        acc
+    (Some False, _) => omDelete key acc
+    _ => acc
+  let settled = fold settle reads open
+  let warn key = match omLookup key settled
+    Some read if read.wrDeclared == Some False =>
+      mctx.mcCells.matchWarnings :=
+        TcDiag
+            WAuthorityWholeLabel
+            2
+            read.wrLoc
+            (authorityWholeLabelMsg read.wrFn read.wrOrder)
+            (Some (authorityWholeLabelHelp read.wrOrder))
+            None
+          :: mctx.mcCells.matchWarnings.value
+    _ => ()
+  if isNonEmptyL open then
+    -- a place whose variable is unsolved waits for the scope that solves it
+    mctx.mcCells.wholeLabelReads :=
+      (filter (key => isNone (stateOf key)) open, settled)
+    each warn (reverseL (filter (key => stateOf key == Some True) open))
 
 -- Once a binding group closes and leaves the module's end no relation to decide, no
 -- report reads the open rows performed so far.
@@ -425,6 +488,8 @@ closeModuleRows : ModuleCtx ->
   List (String, Scheme) ->
   Unit
 closeModuleRows mctx imported own =
+  -- a reading kept after its body's last scope closed is settled by its signature
+  settleWholeLabelReads mctx (fn => omHasKey fn mctx.mcCells.sigTyMapRef.value)
   let held _ = IdMap.unions (map (snd >> unquantifiedRowIds) (own ++ imported))
   let failures =
     EffectSolver.closeRootRows
@@ -574,12 +639,12 @@ reportRowLeak : ModuleCtx ->
 reportRowLeak mctx group fn escaping upper =
   match signatureRow mctx group fn escaping upper
     Some (declared, passed) =>
-      pushTypeErrorHelp
-        mctx
-        TEffectLeak
-        (effectLeakMsg mctx.mcGraph upper escaping)
-        (signatureRowHelp fn declared escaping passed)
-    None => effectLeakCheck mctx escaping upper
+      let help = signatureRowHelp fn declared escaping passed
+      let cause = wholeLabelCause mctx fn escaping
+      let leak = effectLeakMsg mctx.mcGraph upper escaping
+      let both = if cause == "" then help else "\{help}; \{cause}"
+      pushTypeErrorHelp mctx TEffectLeak leak both
+    None => effectLeakIn mctx fn escaping upper
 
 reportRowFailure : ModuleCtx ->
   Option GroupCtx ->
