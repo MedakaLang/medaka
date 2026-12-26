@@ -317,7 +317,9 @@ census root = do
     hits <- expired (M.fromList states) found
     Ok (found, hits)
 
-main : <FileRead, Exec, Env, Stdout, Stderr> Unit
+-- The kernel gives a started program the network only when this row names `Net`,
+-- and `gh` is that program here.
+main : <FileRead, Exec, Net "api.github.com", Env, Stdout, Stderr> Unit
 main =
   let root = match args ()
     path :: _ => path
