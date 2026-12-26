@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/float_where_int.mdk:3:33: type mism
   |
 3 | main = println (debug (factorial 3.5))
   |                                  ^
+  help: an `Int` is not converted to a `Float` by itself; write `intToFloat n`, or `floatToInt x` to drop a fraction

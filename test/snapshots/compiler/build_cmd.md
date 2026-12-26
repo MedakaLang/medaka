@@ -1,5 +1,5 @@
 # META
-source_lines=2892
+source_lines=2918
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -1174,12 +1174,38 @@ runBuild : BuildTarget ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
-runBuild TNative paths options frontGate =
-  sweepStaleTempDirs ()
-  runBuildNative paths options frontGate
-runBuild TWasm paths options frontGate =
-  sweepStaleTempDirs ()
-  runBuildWasm paths options frontGate
+runBuild target paths options frontGate =
+  let fault = outputPathFault paths.bpInput paths.bpOut
+  match fault
+    Some why => buildErr why
+    None =>
+      sweepStaleTempDirs ()
+      match target
+        TNative => runBuildNative paths options frontGate
+        TWasm => runBuildWasm paths options frontGate
+
+-- Why a program built from [input] cannot be written to [out], or `None`.  An
+-- entry with no `.mdk` suffix, a script, is its own default output, and a link
+-- step replaces whatever file it is given.
+export
+outputPathFault : String -> String -> <IO> Option String
+outputPathFault input out
+  | holdsEntries out =
+    Some
+      "error: cannot write `\{out}`: it is a directory; name a file in it with `-o`"
+  | not (holdsEntries (dirOf out)) =
+    Some
+      "error: cannot write `\{out}`: there is no directory `\{dirOf out}`; create it, or give `-o` another path"
+  | canonicalOrSelf out == canonicalOrSelf input =
+    Some
+      "error: the program would replace its own source `\{input}`; name another file with `-o`"
+  | endsWith ".mdk" out && fileExists out =
+    Some
+      "error: `\{out}` is a source file, which the program would replace; name another file with `-o`"
+  | otherwise = None
+
+holdsEntries : String -> <IO> Bool
+holdsEntries dir = isOk (listDir dir)
 
 -- ---- native (LLVM/clang) target — the original path ----
 -- Wrapper: the per-invocation scratch dir (see makeTempDir) comes from
@@ -3114,8 +3140,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))
 (DFunDef false "probeBuildOptions" () (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boStrictEmit" (EVar "True")) (fa "boProfile" (EVar "BuildProbe")))))
 (DTypeSig true "runBuild" (TyFun (TyCon "BuildTarget") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "runBuild" ((PCon "TNative") (PVar "paths") (PVar "options") (PVar "frontGate")) (EBlock (DoExpr (EApp (EVar "sweepStaleTempDirs") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runBuildNative") (EVar "paths")) (EVar "options")) (EVar "frontGate")))))
-(DFunDef false "runBuild" ((PCon "TWasm") (PVar "paths") (PVar "options") (PVar "frontGate")) (EBlock (DoExpr (EApp (EVar "sweepStaleTempDirs") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runBuildWasm") (EVar "paths")) (EVar "options")) (EVar "frontGate")))))
+(DFunDef false "runBuild" ((PVar "target") (PVar "paths") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "fault") (EApp (EApp (EVar "outputPathFault") (EFieldAccess (EVar "paths") "bpInput")) (EFieldAccess (EVar "paths") "bpOut"))) (DoExpr (EMatch (EVar "fault") (arm (PCon "Some" (PVar "why")) () (EApp (EVar "buildErr") (EVar "why"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "sweepStaleTempDirs") (ELit LUnit))) (DoExpr (EMatch (EVar "target") (arm (PCon "TNative") () (EApp (EApp (EApp (EVar "runBuildNative") (EVar "paths")) (EVar "options")) (EVar "frontGate"))) (arm (PCon "TWasm") () (EApp (EApp (EApp (EVar "runBuildWasm") (EVar "paths")) (EVar "options")) (EVar "frontGate")))))))))))
+(DTypeSig true "outputPathFault" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "outputPathFault" ((PVar "input") (PVar "out")) (EIf (EApp (EVar "holdsEntries") (EVar "out")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot write `")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "`: it is a directory; name a file in it with `-o`")))) (EIf (EApp (EVar "not") (EApp (EVar "holdsEntries") (EApp (EVar "dirOf") (EVar "out")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot write `")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "`: there is no directory `"))) (EApp (EVar "$core.display") (EApp (EVar "dirOf") (EVar "out")))) (ELit (LString "`; create it, or give `-o` another path")))) (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "out")) (EApp (EVar "canonicalOrSelf") (EVar "input"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "error: the program would replace its own source `")) (EApp (EVar "$core.display") (EVar "input"))) (ELit (LString "`; name another file with `-o`")))) (EIf (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "out")) (EApp (EVar "fileExists") (EVar "out"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "error: `")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "` is a source file, which the program would replace; name another file with `-o`")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "holdsEntries" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "holdsEntries" ((PVar "dir")) (EApp (EVar "isOk") (EApp (EVar "listDir") (EVar "dir"))))
 (DTypeSig false "runBuildNative" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildNative" ((PVar "paths") (PVar "options") (PVar "frontGate")) (EApp (EVar "withBuildScratch") (ELam ((PVar "tmpDir")) (EApp (EApp (EApp (EApp (EVar "runBuildNativeIn") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "frontGate")))))
 (DTypeSig false "withBuildScratch" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))
@@ -3501,8 +3530,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))
 (DFunDef false "probeBuildOptions" () (ERecordUpdate (EVar "defaultBuildOptions") ((fa "boStrictEmit" (EVar "True")) (fa "boProfile" (EVar "BuildProbe")))))
 (DTypeSig true "runBuild" (TyFun (TyCon "BuildTarget") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "runBuild" ((PCon "TNative") (PVar "paths") (PVar "options") (PVar "frontGate")) (EBlock (DoExpr (EApp (EVar "sweepStaleTempDirs") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runBuildNative") (EVar "paths")) (EVar "options")) (EVar "frontGate")))))
-(DFunDef false "runBuild" ((PCon "TWasm") (PVar "paths") (PVar "options") (PVar "frontGate")) (EBlock (DoExpr (EApp (EVar "sweepStaleTempDirs") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runBuildWasm") (EVar "paths")) (EVar "options")) (EVar "frontGate")))))
+(DFunDef false "runBuild" ((PVar "target") (PVar "paths") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "fault") (EApp (EApp (EVar "outputPathFault") (EFieldAccess (EVar "paths") "bpInput")) (EFieldAccess (EVar "paths") "bpOut"))) (DoExpr (EMatch (EVar "fault") (arm (PCon "Some" (PVar "why")) () (EApp (EVar "buildErr") (EVar "why"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "sweepStaleTempDirs") (ELit LUnit))) (DoExpr (EMatch (EVar "target") (arm (PCon "TNative") () (EApp (EApp (EApp (EVar "runBuildNative") (EVar "paths")) (EVar "options")) (EVar "frontGate"))) (arm (PCon "TWasm") () (EApp (EApp (EApp (EVar "runBuildWasm") (EVar "paths")) (EVar "options")) (EVar "frontGate")))))))))))
+(DTypeSig true "outputPathFault" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "outputPathFault" ((PVar "input") (PVar "out")) (EIf (EApp (EVar "holdsEntries") (EVar "out")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot write `")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "`: it is a directory; name a file in it with `-o`")))) (EIf (EApp (EVar "not") (EApp (EVar "holdsEntries") (EApp (EVar "dirOf") (EVar "out")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot write `")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "`: there is no directory `"))) (EApp (EVar "$core.display") (EApp (EVar "dirOf") (EVar "out")))) (ELit (LString "`; create it, or give `-o` another path")))) (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "out")) (EApp (EVar "canonicalOrSelf") (EVar "input"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "error: the program would replace its own source `")) (EApp (EVar "$core.display") (EVar "input"))) (ELit (LString "`; name another file with `-o`")))) (EIf (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "out")) (EApp (EVar "fileExists") (EVar "out"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "error: `")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "` is a source file, which the program would replace; name another file with `-o`")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "holdsEntries" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "holdsEntries" ((PVar "dir")) (EApp (EVar "isOk") (EApp (EVar "listDir") (EVar "dir"))))
 (DTypeSig false "runBuildNative" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildNative" ((PVar "paths") (PVar "options") (PVar "frontGate")) (EApp (EVar "withBuildScratch") (ELam ((PVar "tmpDir")) (EApp (EApp (EApp (EApp (EVar "runBuildNativeIn") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "frontGate")))))
 (DTypeSig false "withBuildScratch" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))

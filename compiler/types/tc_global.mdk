@@ -1572,7 +1572,7 @@ phantomMethodMsg ifaceName typarams (mname, mty, _) =
     [
       (
         firstTyLoc mty,
-        "method `\{mname}` of interface `\{ifaceName}` does not mention the interface \{noun} \{join ", " (map (t => "'" ++ backticked t ++ "'") typarams)}, so it cannot be dispatched",
+        "method `\{mname}` of interface `\{ifaceName}` does not mention the interface \{noun} \{join ", " (map backticked typarams)}, so it cannot be dispatched",
       ),
     ]
 

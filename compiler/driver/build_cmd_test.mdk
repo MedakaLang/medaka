@@ -10,7 +10,7 @@ import driver.build_cmd.{
   BuildProfile(..), ScratchManifestError(..), ScratchProbe(..), cleanupTempDir,
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
   missingLibMsg, scratchManifestText, scratchProbeManifest, detectGC,
-  detectGCPrefix, keptBySystem, lldBeside, makeScratchIn
+  detectGCPrefix, outputPathFault, keptBySystem, lldBeside, makeScratchIn
 }
 import driver.cc_version.{installedDir}
 import string.{contains}
@@ -369,4 +369,32 @@ test "a scratch root is made when absent, and one that cannot be is named" =
         expectEqual (Ok ()) staged,
         expectTrue exists,
         expectEqual (Err "cannot use scratch root \{dir}/file") refused,
+      ]
+
+test "a build is refused an output it cannot write or that would replace a source" =
+  match makeTempDir ()
+    Err e => fail e
+    Ok dir =>
+      let staged = [
+        writeFile "\{dir}/script" "main = 1\n",
+        writeFile "\{dir}/other.mdk" "",
+      ]
+      let says = out => outputPathFault "\{dir}/script" "\{dir}/\{out}"
+      let verdicts = map says ["", "none/app", "script", "other.mdk", "app"]
+      cleanupTempDir dir
+      expectAll [
+        expectEqual [Ok (), Ok ()] staged,
+        expectEqual
+          [
+            Some
+              "error: cannot write `\{dir}/`: it is a directory; name a file in it with `-o`",
+            Some
+              "error: cannot write `\{dir}/none/app`: there is no directory `\{dir}/none`; create it, or give `-o` another path",
+            Some
+              "error: the program would replace its own source `\{dir}/script`; name another file with `-o`",
+            Some
+              "error: `\{dir}/other.mdk` is a source file, which the program would replace; name another file with `-o`",
+            None,
+          ]
+          verdicts,
       ]

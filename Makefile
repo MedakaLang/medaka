@@ -631,7 +631,7 @@ inlang-frontend-lexer-test:
 ## entry's import closure ([W-MODULE-BLIND]): the unrendered-failure text and
 ## the furthest-failure choice would otherwise never run.
 inlang-frontend-parser-test:
-	./medaka test compiler/frontend/parser_test.mdk compiler/frontend/runtime_constructors_test.mdk compiler/frontend/parse_hints_test.mdk compiler/frontend/parse_engine_test.mdk compiler/frontend/parse_diagnostic_test.mdk compiler/frontend/parse_recovery_test.mdk compiler/frontend/syntax_source_test.mdk
+	./medaka test compiler/frontend/parser_test.mdk compiler/frontend/runtime_constructors_test.mdk compiler/frontend/parse_hints_test.mdk compiler/frontend/parse_engine_test.mdk compiler/frontend/parse_foreign_test.mdk compiler/frontend/parse_diagnostic_test.mdk compiler/frontend/parse_recovery_test.mdk compiler/frontend/syntax_source_test.mdk
 
 ## compiler/frontend/ast_codec.mdk is imported only by types.prelude_elab; this
 ## step runs its own sibling test by name.

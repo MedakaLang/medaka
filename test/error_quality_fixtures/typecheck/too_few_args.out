@@ -5,7 +5,9 @@ error: test/error_quality_fixtures/typecheck/too_few_args.mdk:3:23: no impl of N
   |
 3 | main = println (debug (add 1 + 10))
   |                        ^
+  help: this value is a function, so a call is probably missing an argument
 error: test/error_quality_fixtures/typecheck/too_few_args.mdk:3:16: no impl of Debug for (Int -> Int)
   |
 3 | main = println (debug (add 1 + 10))
   |                 ^
+  help: this value is a function, so a call is probably missing an argument

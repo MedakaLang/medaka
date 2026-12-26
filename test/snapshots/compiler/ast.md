@@ -1,5 +1,5 @@
 # META
-source_lines=3360
+source_lines=3361
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -2318,6 +2318,7 @@ recordFieldOrders (DData { dataCtors = variants }) =
 recordFieldOrders (DAttrib _ d) = recordFieldOrders d
 recordFieldOrders _ = []
 
+export
 variantFieldOrder : Variant -> List (String, List String)
 variantFieldOrder (Variant n (ConNamed fs _)) = [(n, map fieldName fs)]
 variantFieldOrder _ = []
@@ -3869,7 +3870,7 @@ unopMethod _ = None
 (DFunDef false "recordFieldOrders" ((PRec "DData" ((rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EVar "flatMap") (EVar "variantFieldOrder")) (EVar "variants")))
 (DFunDef false "recordFieldOrders" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "recordFieldOrders") (EVar "d")))
 (DFunDef false "recordFieldOrders" (PWild) (EListLit))
-(DTypeSig false "variantFieldOrder" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "variantFieldOrder" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "variantFieldOrder" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fs") PWild))) (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "fieldName")) (EVar "fs")))))
 (DFunDef false "variantFieldOrder" (PWild) (EListLit))
 (DTypeSig true "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
@@ -4623,7 +4624,7 @@ unopMethod _ = None
 (DFunDef false "recordFieldOrders" ((PRec "DData" ((rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldOrder")) (EVar "variants")))
 (DFunDef false "recordFieldOrders" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "recordFieldOrders") (EVar "d")))
 (DFunDef false "recordFieldOrders" (PWild) (EListLit))
-(DTypeSig false "variantFieldOrder" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "variantFieldOrder" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "variantFieldOrder" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fs") PWild))) (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "fieldName")) (EVar "fs")))))
 (DFunDef false "variantFieldOrder" (PWild) (EListLit))
 (DTypeSig true "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))

@@ -51,6 +51,7 @@ ownerQualifiedHead : String -> String -> String
 pairRecordByName : ModuleCtx -> String -> Option (String, RecordInfo)
 paramRenaming : Mono -> Mono -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
 pushCtorFieldConflict : ModuleCtx -> String -> String -> CtorFieldConflict -> Unit
+pushUndeclaredField : ModuleCtx -> String -> Mono -> Unit
 pushUnknownFieldMaybeSuggest : ModuleCtx -> String -> String -> List String -> Unit
 receiverDeclaresField : ModuleCtx -> Mono -> String -> Bool
 receiverTypeIdent : Mono -> Option Ident

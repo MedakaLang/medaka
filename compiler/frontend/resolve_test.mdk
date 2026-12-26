@@ -1237,6 +1237,30 @@ splitGroupMessages : String -> List String
 splitGroupMessages src =
   map ppResError (resolveProgram [] [] (desugar (parse src)))
 
+test "a value defined twice is a duplicate, wherever the second stands" = expectEach
+  [
+    (
+      "beside the first",
+      expectEqual
+        ["duplicate definition of `f`; rename or remove this one"]
+        (splitGroupMessages "f = 1\nf = 3\n"),
+    ),
+    (
+      "after another definition",
+      expectEqual
+        ["duplicate definition of `f`; rename or remove this one"]
+        (splitGroupMessages "f = 1\ng = 2\nf = 3\n"),
+    ),
+    (
+      "a function's clause after another definition is a gap",
+      expectEqual
+        [
+          "clauses of `f` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages "f 0 = 1\ng = 2\nf n = 3\n"),
+    ),
+  ]
+
 test "an interface member's default clauses are contiguous" = expectEach [
   (
     "split by another member's default",
@@ -1363,9 +1387,7 @@ h = go 0 5
     (
       "split values",
       expectEqual
-        [
-          "clauses of `x` must be contiguous; group its clauses and signature together",
-        ]
+        ["duplicate definition of `x`; rename or remove this one"]
         (splitGroupMessages
           """
 f = x + k
@@ -1378,9 +1400,7 @@ f = x + k
     (
       "a function and a value of one name",
       expectEqual
-        [
-          "clauses of `x` must be contiguous; group its clauses and signature together",
-        ]
+        ["duplicate definition of `x`; rename or remove this one"]
         (splitGroupMessages
           """
 f = x 1 + k

@@ -100,6 +100,7 @@ import types.tc_diag_text.{
   lambdaCallMeantHelp,
   lambdaWhereValueMsg,
   notAFunctionHint,
+  wordOperatorHint,
   notAFunctionMsg,
   notAFunctionMsgFor,
   overAppliedMsg,
@@ -374,6 +375,7 @@ import map.{Map}
 import support.util.{
   allList,
   anyList,
+  orElseOpt,
   isEmptyL,
   isNonEmptyL,
   joinWith,
@@ -819,6 +821,10 @@ otherDiscardHelp nt e
   )
   | isSetIndexMethod e = (
     "assigning to an index returns the updated `\{ppMono nt}`; bind it, as in `let updated = c[k] := v`",
+    None,
+  )
+  | ppMono nt == "List Unit" = (
+    "to run a function on each element for its effect, write `each f xs`, which has type Unit",
     None,
   )
   | otherwise = (
@@ -2689,7 +2695,8 @@ inferAppNotFunction mctx appExpr ft r =
           TNotAFunction
           loc
           (notAFunctionMsgFor (Some name) (ppTypeHere mctx ft))
-          (notAFunctionHint (Some name))
+          (wordOperatorOf appExpr
+            |> optionOrElse (_ => notAFunctionHint (Some name)))
           None
     None =>
       pushTypeErrorHelpFixAt
@@ -2697,10 +2704,18 @@ inferAppNotFunction mctx appExpr ft r =
         TNotAFunction
         loc
         (notAFunctionMsg (ppTypeHere mctx ft))
-        (notAFunctionHint None)
+        (wordOperatorOf appExpr |> optionOrElse (_ => notAFunctionHint None))
         None
   poisonMismatchVars mctx r r
   r
+
+-- The help for `a and b`, which is `a` applied to the function `and`.
+wordOperatorOf : Expr -> Option String
+wordOperatorOf app = match stripLocE app
+  EApp f x => match stripLocE x
+    EVar name => orElseOpt (wordOperatorHint name) (wordOperatorOf f)
+    _ => wordOperatorOf f
+  _ => None
 
 inferLam : TcEnv -> List Pat -> Expr -> Mono
 inferLam env pats body =

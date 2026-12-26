@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/build/type_error_at_build.mdk:1:23: no impl o
   |
 1 | main = println (debug ("x" + 1))
   |                        ^
+  help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`

@@ -354,7 +354,7 @@ test "a clause guarded with `if` is told how a clause is guarded" =
     [
       "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
       "a clause is guarded with `|`, as in `f x | x > 0 = …`; `if` guards a `match` arm",
-      "expected `:` or `=` after the definition head",
+      "expected `:` or `=` after the definition head; a statement goes in an indented block, as under `main =`",
     ]
     [
       parseMsg """
@@ -621,7 +621,11 @@ test "a failure inside a statement or an argument is reported where it lies" =
         15,
         "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it",
       ),
-      Some (2, 6, "unexpected line break; expected `then`"),
+      Some (
+        2,
+        2,
+        "this `if` has no `then`; write `if cond then a else b`, with no `:` or braces",
+      ),
     ]
     (map parseVerdict [
       """
@@ -1216,7 +1220,7 @@ test "a range pattern is refused where no pattern stands" = expectAll [
     "unexpected `..=`; expected `=`"
     (errorText "f n\n  | 1..=5 == n = 1\n"),
   expectEqual
-    "unexpected `..=`; expected `)`"
+    "a range is written in brackets, as in `[1..=5]`"
     (errorText "main = f (Some 1..=5)\n"),
 ]
 

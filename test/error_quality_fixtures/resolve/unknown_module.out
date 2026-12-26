@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/unknown_module.mdk:1:0: unknown module: collections; available modules: args, array, async, async.cancel_token, async.channel, async.deadline, async.task, base32, base64, benchmark, byte_builder, byte_parser, bytes, char, checksum.crc32, checksum.crc32c, checksum.crc_table, crypto.hmac, crypto.sha1, crypto.sha256, crypto.sha256_fast, csv, deque, diff, env, env_host, file, file_mode, float, fs, fs_host, graph, grapheme, grapheme_data, hash_map, hash_set, heap, hex, http, i32, i64, int, io, io_error, json, json.decoder, json.encoder, keyed_heap, list, log, map, math, mut_bytes, net, net.ip_addr, net.ip_prefix, net.socket_addr, net_async, non_empty, parser, path, percent, process, process_async, random, random.generator, regex, seq, set, signal, stdio_async, string, temp, term, term.style, test, test_process, time, time.date, time.date_time, time.duration, time.instant, time.offset, time.time_of_day, toml, u16, u32, u64, u8, validation, vector
+error: test/error_quality_fixtures/resolve/unknown_module.mdk:1:0: unknown module: collections; did you mean `hash_map`?
   |
 1 | import collections.HashMap
   | ^

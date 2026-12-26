@@ -215,4 +215,5 @@ unifyFieldAssignsIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> List Fiel
 unopSpanLoc : Loc -> Expr -> Option Loc
 valueSpanLoc : Expr -> Option Loc
 wideFitsI64 : Int -> Int -> Bool -> Bool
+wordOperatorOf : Expr -> Option String
 writtenPredicates : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List PredicateSlot

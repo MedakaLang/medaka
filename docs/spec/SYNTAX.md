@@ -1449,7 +1449,7 @@ bare `export`; there is no public/abstract distinction for them, so writing `pub
 front of one is a mistake, not an alternate spelling. `export interface Foo a where …`
 and `export impl Foo Int where …` are the valid forms (both used already, in
 `stdlib/core.mdk`, above); `public export interface Foo a where …` is rejected with
-`` `public` only applies to `data` declarations ``, caret on the `public` token.
+`` `public` applies only to `data` declarations; write plain `export` ``, caret on the `public` token.
 
 `export import` carries a name along a chain of re-exports, including a name that
 originates in the implicit prelude module `core`: a module that writes

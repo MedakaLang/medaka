@@ -1170,12 +1170,38 @@ runBuild : BuildTarget ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
-runBuild TNative paths options frontGate =
-  sweepStaleTempDirs ()
-  runBuildNative paths options frontGate
-runBuild TWasm paths options frontGate =
-  sweepStaleTempDirs ()
-  runBuildWasm paths options frontGate
+runBuild target paths options frontGate =
+  let fault = outputPathFault paths.bpInput paths.bpOut
+  match fault
+    Some why => buildErr why
+    None =>
+      sweepStaleTempDirs ()
+      match target
+        TNative => runBuildNative paths options frontGate
+        TWasm => runBuildWasm paths options frontGate
+
+-- Why a program built from [input] cannot be written to [out], or `None`.  An
+-- entry with no `.mdk` suffix, a script, is its own default output, and a link
+-- step replaces whatever file it is given.
+export
+outputPathFault : String -> String -> <IO> Option String
+outputPathFault input out
+  | holdsEntries out =
+    Some
+      "error: cannot write `\{out}`: it is a directory; name a file in it with `-o`"
+  | not (holdsEntries (dirOf out)) =
+    Some
+      "error: cannot write `\{out}`: there is no directory `\{dirOf out}`; create it, or give `-o` another path"
+  | canonicalOrSelf out == canonicalOrSelf input =
+    Some
+      "error: the program would replace its own source `\{input}`; name another file with `-o`"
+  | endsWith ".mdk" out && fileExists out =
+    Some
+      "error: `\{out}` is a source file, which the program would replace; name another file with `-o`"
+  | otherwise = None
+
+holdsEntries : String -> <IO> Bool
+holdsEntries dir = isOk (listDir dir)
 
 -- ---- native (LLVM/clang) target — the original path ----
 -- Wrapper: the per-invocation scratch dir (see makeTempDir) comes from

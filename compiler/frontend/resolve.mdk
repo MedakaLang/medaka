@@ -36,6 +36,7 @@ import frontend.ast.{
   identModule,
   identOriginFold,
   mkIdent,
+  variantFieldOrder,
   variantFieldTys,
   letBindName,
   declBinderNames,
@@ -111,7 +112,7 @@ import frontend.ast_walk.{firstExprLoc}
 import list.{findMap, groupBy, replicate, zip}
 import support.opcount.{opBump}
 import support.util.{
-  contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
+  contains, typoDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
   lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy, splitOnChar,
   startsWith, sortUniqS, isEmptyL, isNonEmptyL, preludeModuleId
 }
@@ -243,6 +244,8 @@ public export data ResError =
   -- the message is a static how-to (ERROR-QUALITY: point at the fix, not a
   -- guess).
   | UnboundVariableIsModule String (Option Loc)
+  -- the name is only a field's: the name, and a type that declares the field
+  | UnboundVariableIsField String String (Option Loc)
   -- an unbound name that is the id of a library module this file does not
   -- import (`list.get` with no `import list`), with the modules that export a
   -- value of that name, offered after the module (`json.decoder` exports a
@@ -552,6 +555,18 @@ resImportHelp (UnboundQualifier q ms _) = match filter isImportSpelling ms
   importable =>
     let choices = orChoices (map (m => backticked "import \{m}") importable)
     Some "add \{choices}, which binds the qualifier `\{q}`"
+resImportHelp (UnboundVariableIsField n owner _) =
+  Some
+    "`\{n}` is a field of `\{owner}`, and a field is read from its record, as in `x.\{n}`"
+resImportHelp (UnknownType "IO" _ None) =
+  Some
+    "`IO` is an effect, written in angle brackets before the result type, as in `String -> <IO> Unit`"
+resImportHelp (UnknownEffect n _)
+  | contains n builtinTypeNames =
+    Some
+      "`\{n}` is a type, and a type's arguments follow its name with a space, as in `List \{n}`"
+  | n /= "Mut" && n /= "Panic" =
+    Some "the built-in labels are \{joinWith ", " builtInEffects}"
 resImportHelp (InterfaceAsType n iface _) =
   Some
     "`\{iface}` is an interface, not a type\{haskellNote n iface}: write a type variable and constrain it, as in `\{iface} a => …`"
@@ -606,6 +621,7 @@ resErrorLoc (UnboundVariable _ l _) = l
 resErrorLoc (UnboundVariableExported _ _ l) = l
 resErrorLoc (UnboundVariableRenamed _ _ _ l) = l
 resErrorLoc (UnboundVariableIsModule _ l) = l
+resErrorLoc (UnboundVariableIsField _ _ l) = l
 resErrorLoc (UnboundVariableIsUnimportedModule _ _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
@@ -1644,8 +1660,9 @@ unexportedBareErrors cur env scope n = match renamedIn env n
       [UnboundVariableIsModule n cur]
     else if isSome (lookupAssoc n foreignKeywordNotes) then
       [UnboundVariable n cur None]
-    else
-      [UnboundVariable n cur (suggestName env scope n)]
+    else match ownersOf n env.fieldOwnersIdx
+      (owner, "") :: _ => [UnboundVariableIsField n owner cur]
+      _ => [UnboundVariable n cur (suggestName env scope n)]
 
 -- The driver's post-pass over a module's resolve errors: an
 -- `UnboundVariable` or an `UnknownType` whose name a module of `exports`
@@ -2069,8 +2086,64 @@ placeholderNote =
 -- the note naming what Medaka writes instead.  It replaces the edit-distance
 -- guess, which can only offer an unrelated name.
 foreignKeywordNotes : List (String, String)
-foreignKeywordNotes =
-  [("while", "Medaka has no `while`; write a recursive function")]
+foreignKeywordNotes = [
+  ("while", "Medaka has no `while`; write a recursive function"),
+  (
+    "return",
+    "a body's value is its last expression, so drop `return`; inside a `do` block write `pure`",
+  ),
+  ("null", noNullNote),
+  ("nil", noNullNote),
+  (
+    "undefined",
+    "there is no undefined value; stop the program with `panic \"...\"`, or return an `Option`",
+  ),
+  ("try", noExceptionsNote),
+  ("catch", noExceptionsNote),
+  ("raise", raiseNote),
+  ("throw", raiseNote),
+  ("is", "compare with `==`, or take an `Option` apart with `match`"),
+  ("console", "print a line with `println`"),
+  ("printf", interpolationNote),
+  ("sprintf", interpolationNote),
+  ("format", interpolationNote),
+  (
+    "switch",
+    "Medaka has no `switch`; write `match e` with indented `pattern => body` arms",
+  ),
+  (
+    "new",
+    "Medaka has no `new`; a value is built by its constructor, as in `Point 1 2`",
+  ),
+  ("self", "a method's value is a parameter of its own, as in `area s = ...`"),
+  ("this", "a method's value is a parameter of its own, as in `area s = ...`"),
+  (
+    "assert",
+    "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`",
+  ),
+]
+
+noNullNote : String
+noNullNote =
+  "Medaka has no null; a value that may be missing is an `Option`, `None` or `Some x`, and a container is tested with `isEmpty`"
+
+noExceptionsNote : String
+noExceptionsNote =
+  "Medaka has no exceptions; a function that can fail returns a `Result`, and its caller matches on `Ok` and `Err`"
+
+raiseNote : String
+raiseNote =
+  "Medaka has no exceptions; return `Err e` for a failure the caller handles, or stop the program with `panic \"...\"`"
+
+interpolationNote : String
+interpolationNote =
+  "a value goes into a string by interpolation, as in `\"total: \\{n}\"`"
+
+-- The names an angle bracket is most often written around by a reader of
+-- `List<Int>`.
+builtinTypeNames : List String
+builtinTypeNames =
+  ["Int", "Float", "String", "Bool", "Char", "Unit", "List", "Array", "Option"]
 
 -- "did you mean" for an import member a module does not export: the same
 -- policy as `suggestName` (a curated Haskell alias first, then the nearest name
@@ -2098,6 +2171,7 @@ aliasAmong mid names n =
 
 -- The nearest of [names] to [n] by edit distance; a name shorter than three
 -- characters is too short to guess from.
+export
 nearestAmong : List String -> String -> Option String
 nearestAmong names n =
   if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
@@ -2450,7 +2524,7 @@ scoreCand (SugQuery n lim _ _ _ _ _) c acc
   | startsWith "$" c = acc
   | otherwise =
     opBump ()
-    let d = editDistance n c
+    let d = typoDistance n c
     if d > lim then acc else keepBetter c d acc
 
 -- Medaka's naming convention makes leading case a structural signal
@@ -2528,10 +2602,26 @@ checkLetGroup cur env scope binds body =
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 splitFunctionGroupErrors cur binds =
   reopenedGroupErrors
-    (map
-      (b => match b
-        LetBind n clauses _ _ => (n, orElseLoc (firstClauseLoc clauses) cur))
-      binds)
+      (map
+        (b => match b
+          LetBind n clauses _ _ => (n, orElseLoc (firstClauseLoc clauses) cur))
+        binds)
+    |> map (asValueDuplicate (valueBindNames binds))
+
+valueBindNames : List LetBind -> List String
+valueBindNames binds =
+  flatMap
+    (b => match b
+      LetBind n ((FunClause [] _) :: _) _ _ => [n]
+      _ => [])
+    binds
+
+-- A name with no parameters has one clause, so no grouping of clauses repairs a
+-- second one: the finding is the duplicate, not the gap.
+asValueDuplicate : List String -> ResError -> ResError
+asValueDuplicate values (DuplicateBinding n loc)
+  | elem n values = DuplicateValueBinding n loc
+asValueDuplicate _ err = err
 
 firstClauseLoc : List FunClause -> Option Loc
 firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
@@ -2712,7 +2802,10 @@ checkStmt cur env scope (DoLet _ isRec p e site) =
   (
     checkPat here env p
       ++ patGroupDupErrors here "pattern" [p]
-      ++ checkExpr here env (if isRec then after else scope) e,
+      ++ (if isRec then
+        checkExpr here env after e
+      else
+        map (rewriteNonRec (patBindings p)) (checkExpr here env scope e)),
     after,
   )
 
@@ -2823,6 +2916,8 @@ checkDecl env (DTypeSig _ _ t _) = checkType None env t
 checkDecl env (DExtern (ExternDecl { edTy = t, ... })) = checkType None env t
 checkDecl env (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataCtorBinders = bs, dataNameLoc = loc, dataCtorLocs = locs }) =
   checkKindLabels env ks
+    ++ duplicateTypeParams loc ps
+    ++ flatMap (duplicateFields loc) vs
     ++ checkVariants env (authorityParams ps ks) vs (padBinders vs bs)
     ++ unboundHeadVariables
       "data"
@@ -2836,17 +2931,20 @@ checkDecl env (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataC
       (variantFreeVars freeRowTails loc ps vs (padBinders vs bs) locs)
 checkDecl env (DProp _ _ params _ body) = checkProp env params body
 checkDecl env (DTest _ _ _ body) = checkExpr None env emptyScope body
-checkDecl env (DInterface { name, typarams, supers, methods, ... }) =
-  checkInterfaceDecl env name typarams supers methods
+checkDecl env (DInterface { name, typarams, supers, methods, ifaceNameLoc, ... }) =
+  duplicateTypeParams ifaceNameLoc typarams
+    ++ checkInterfaceDecl env name typarams supers methods
 checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
   checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
 checkDecl env (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasNameLoc = loc }) =
   checkKindLabels env ks
+    ++ duplicateTypeParams loc ps
     ++ checkTypeLost OnAlias (authorityParams ps ks) None env rhs
     ++ unboundHeadVariables "type" n ps (freeNamesAt freeTyVars loc ps [rhs])
     ++ unboundHeadRows "type" n ps (freeNamesAt freeRowTails loc ps [rhs])
 checkDecl env (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty, newtypeNameLoc = loc }) =
   checkKindLabels env ks
+    ++ duplicateTypeParams loc ps
     ++ checkBinderLabels env bs
     ++ duplicateCtorBinders (authorityParams ps ks) bs (firstTyLoc fty)
     ++ checkTypeLost OnField (map fst bs ++ authorityParams ps ks) None env fty
@@ -2977,6 +3075,19 @@ duplicateCtorBinders bound binders loc =
   map
     (n => DuplicateBinder "constructor" n loc)
     (findDups bound (map fst binders))
+
+-- A parameter named twice leaves every occurrence in the body ambiguous between
+-- the two positions.
+duplicateTypeParams : Option Loc -> List String -> List ResError
+duplicateTypeParams loc ps =
+  map (n => DuplicateBinder "type parameter list" n loc) (findDups [] ps)
+
+-- A field is read by its name, so one constructor declares a name once.
+duplicateFields : Option Loc -> Variant -> List ResError
+duplicateFields loc v =
+  map
+    (n => DuplicateBinder "constructor" n loc)
+    (findDups [] (flatMap snd (variantFieldOrder v)))
 
 checkVariant : Env -> List String -> Variant -> List ResError
 checkVariant env bound (Variant _ (ConPos tys)) =
@@ -3384,6 +3495,7 @@ dupSigName _ = ""
 
 dbName : ResError -> String
 dbName (DuplicateBinding n _) = n
+dbName (DuplicateValueBinding n _) = n
 dbName _ = ""
 
 -- drop entries whose name (per `nameOf`) is in `names`
@@ -3487,6 +3599,11 @@ dupValClause : Decl -> Option (String, Bool, Expr)
 dupValClause (DAttrib _ d) = dupValClause d
 dupValClause (DFunDef _ n ps body _ _) = Some (n, isEmptyL ps, body)
 dupValClause _ = None
+
+valueDeclName : Decl -> List String
+valueDeclName d = match dupValClause d
+  Some (n, True, _) => [n]
+  _ => []
 
 -- a transparent decl (DTypeSig) is skipped entirely by the contiguity walk
 isTransparentDecl : Decl -> Bool
@@ -3616,7 +3733,9 @@ contigGo position seen (d :: rest)
       [] => []
       ns =>
         let loc = declLoc d
-        map (n => DuplicateBinding n loc) ns
+        map
+          (n => asValueDuplicate (valueDeclName d) (DuplicateBinding n loc))
+          ns
     let updated = fold (m n => omInsert n position m) seen names
     errs ++ contigGo (position + 1) updated rest
 
@@ -3847,6 +3966,8 @@ resErrorSexp (UnboundVariableRenamed n sug ms _) =
   "(UnboundVariableRenamed \{escStr n} \{escStr sug} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundVariableIsModule n _) =
   "(UnboundVariableIsModule \{escStr n})"
+resErrorSexp (UnboundVariableIsField n owner _) =
+  "(UnboundVariableIsField \{escStr n} \{escStr owner})"
 resErrorSexp (UnboundVariableIsUnimportedModule n ms _) =
   "(UnboundVariableIsUnimportedModule \{escStr n} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnboundQualifiedElsewhere n a b _) =
@@ -4155,6 +4276,7 @@ ppResError (UnboundVariableExported n _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableRenamed n _ _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableIsModule n _) =
   "unbound variable `\{n}`: `\{n}` is an imported module, not a value; a name of it is written `\{moduleQualifier n}.name`, or bound by `import \{n}.{name}`"
+ppResError (UnboundVariableIsField n _ _) = "unbound variable `\{n}`"
 ppResError (UnboundVariableIsUnimportedModule n ms _) =
   let valueNote = match ms
     [] => ""
@@ -4250,7 +4372,7 @@ ppResError (OrPatternBinders xs ys steer _) =
   "the alternatives of an or-pattern must bind the same names, but one binds \{renderBinderSet xs} and another binds \{renderBinderSet ys}"
     ++ (if steer then "; a match-arm guard uses `if`, not `|`" else "")
 ppResError (NonRecursiveValueLet n _) =
-  "`\{n}` is not in scope in its own binding: a value `let` is not recursive; write `let rec \{n} = ...` with a lambda on the right"
+  "`\{n}` is not in scope in its own binding; a line indented deeper than the `let` continues it, and a recursive function is `let rec \{n} = ...` with a lambda on the right"
 ppResError (DuplicateBinding n _) =
   "clauses of `\{n}` must be contiguous; group its clauses and signature together"
 ppResError (DuplicateValueBinding n _) =
@@ -4363,6 +4485,7 @@ resErrorCode (UnboundVariable _ _ _) = RUnbound
 resErrorCode (UnboundVariableExported _ _ _) = RUnbound
 resErrorCode (UnboundVariableRenamed _ _ _ _) = RUnbound
 resErrorCode (UnboundVariableIsModule _ _) = RUnbound
+resErrorCode (UnboundVariableIsField _ _ _) = RUnbound
 resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
