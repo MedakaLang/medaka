@@ -1067,7 +1067,7 @@ routeOf sx iface encl useScope policy m =
 -- #1161 (F-3a-ii): the vector-aware form.  Slot COUNT, slot ORDER and the number of
 -- Routes produced are IDENTICAL to routesOfMonosTop's — the ONLY difference is the
 -- GOAL each slot is selected with.  That is what keeps the change arity-neutral:
--- dictArityOf, dictPass, scopePredicateSlots, and the cross-module snapshot all read
+-- dictArityOf, dictPass and the cross-module snapshot all read
 -- the same predicate carrier, whose slot count this leaves untouched.
 --
 -- The invariant (#1909).  There is no length gate; `vectorGoal` declines only an EMPTY

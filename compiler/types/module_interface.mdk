@@ -75,12 +75,12 @@ import types.repr.{IfaceRef, Mono, VecObl}
 import types.route_key.{EvIndex, evidenceLookup, ifaceWordOf, replaceEntryIn}
 import types.runtime_types.{BinderRow, BinderTypeTable, addBinderRow}
 import types.tc_types.{
-  GraphCtx(..), CrossRun(..), GraphRun(..), GrantState(..), ModuleCtx(..),
-  ModuleCells(..), ExportBinding(..), PredicateSlot, MethodPredicateSlot,
-  CDeclaredPrefix, RecordInfo, MethodGrant, PublishedInvocationView(..),
-  EvCell(..), SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder,
-  GrantOcc, grantTopKey, methodGrantKey, setGrantIds, funSlotRows,
-  funSlotTablePrepend
+  qualRows, qualPrepend, GraphCtx(..), CrossRun(..), GraphRun(..),
+  GrantState(..), ModuleCtx(..), ModuleCells(..), ExportBinding(..),
+  PredicateSlot, MethodPredicateSlot, CDeclaredPrefix, RecordInfo, MethodGrant,
+  PublishedInvocationView(..), EvCell(..), SiteCell(..), LocalAbs(..),
+  LocalAbsState(..), GrantBinder, GrantOcc, grantTopKey, methodGrantKey,
+  setGrantIds, funSlotRows, funSlotTablePrepend
 }
 
 -- ── the key ─────────────────────────────────────────────────────────────────
@@ -337,12 +337,12 @@ captureModuleRows g =
     mrDispatchIdx = c.universeMethodDispatchIdxByIdRef.value,
     mrDataCtors = c.universeDataCtors.value,
     mrFunSlots = funSlotRows c.crossModuleFunPredicateSlotsRef.value,
-    mrFunSlotsQual = c.crossModuleFunPredicateSlotsQualRef.value,
+    mrFunSlotsQual = qualRows c.crossModuleFunPredicateSlotsQualRef.value,
     mrDeclared = c.crossModuleFunConstraintDeclaredRef.value,
-    mrDeclaredQual = c.crossModuleFunConstraintDeclaredQualRef.value,
+    mrDeclaredQual = qualRows c.crossModuleFunConstraintDeclaredQualRef.value,
     mrMethodSlots = c.crossModuleMethodPredicateSlotsRef.value,
-    mrMethodSlotsQual = c.crossModuleMethodPredicateSlotsQualRef.value,
-    mrSchemeOblsQual = c.crossModuleSchemeOblsQualRef.value,
+    mrMethodSlotsQual = qualRows c.crossModuleMethodPredicateSlotsQualRef.value,
+    mrSchemeOblsQual = qualRows c.crossModuleSchemeOblsQualRef.value,
     mrExistentials = r.ctorExistentialsRef.value,
     mrPatternAuth = r.patternAuthIdsRef.value,
     mrAnyExistentials = r.anyExistentialsRef.value,
@@ -749,20 +749,26 @@ applyModuleInterface g mi =
       (mapSlots zonkSlot mi.miFunSlots)
       c.crossModuleFunPredicateSlotsRef.value
   c.crossModuleFunPredicateSlotsQualRef :=
-    mapSlots zonkSlot mi.miFunSlotsQual
-      ++ c.crossModuleFunPredicateSlotsQualRef.value
+    qualPrepend
+      (mapSlots zonkSlot mi.miFunSlotsQual)
+      c.crossModuleFunPredicateSlotsQualRef.value
   c.crossModuleFunConstraintDeclaredRef :=
     mi.miDeclared ++ c.crossModuleFunConstraintDeclaredRef.value
   c.crossModuleFunConstraintDeclaredQualRef :=
-    mi.miDeclaredQual ++ c.crossModuleFunConstraintDeclaredQualRef.value
+    qualPrepend
+      mi.miDeclaredQual
+      c.crossModuleFunConstraintDeclaredQualRef.value
   c.crossModuleMethodPredicateSlotsRef :=
     mapSlots zonkMethodSlot mi.miMethodSlots
       ++ c.crossModuleMethodPredicateSlotsRef.value
   c.crossModuleMethodPredicateSlotsQualRef :=
-    mapSlots zonkMethodSlot mi.miMethodSlotsQual
-      ++ c.crossModuleMethodPredicateSlotsQualRef.value
+    qualPrepend
+      (mapSlots zonkMethodSlot mi.miMethodSlotsQual)
+      c.crossModuleMethodPredicateSlotsQualRef.value
   c.crossModuleSchemeOblsQualRef :=
-    zonkObls mi.miSchemeOblsQual ++ c.crossModuleSchemeOblsQualRef.value
+    qualPrepend
+      (zonkObls mi.miSchemeOblsQual)
+      c.crossModuleSchemeOblsQualRef.value
   r.ctorExistentialsRef :=
     insertIds mi.miExistentials r.ctorExistentialsRef.value
   r.patternAuthIdsRef := insertIds mi.miPatternAuth r.patternAuthIdsRef.value

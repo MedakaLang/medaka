@@ -17,7 +17,7 @@ argHeadVar : Ty -> List String
 argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind) -> Ty -> Kind
 bindingDeclared : TcEnv -> String -> Option CDeclared
 bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
-buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> List DeclEnvModule -> ClassEnv -> ClassEnv
+buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> List DeclEnvModule -> ClassEnv -> ClassEnv
 buildFlatImplEnv : String -> List Decl -> ImplEnv
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
 buildImplUniverse : String -> List Decl -> ImplUniverse
@@ -60,7 +60,7 @@ ceSlotKindsAt : RegKey -> Int -> Int -> ClassEnv -> Option (List Kind)
 classEnvDeclFact : Decl -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc)
 classEnvDeclFacts : List Decl -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc)
 classEnvFinish : ClassEnv -> ClassEnv
-classEnvModuleRows : GraphCtx -> List (TabKey, List Kind) -> DeclEnvModule -> ClassEnv -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> List CeRow
+classEnvModuleRows : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> DeclEnvModule -> ClassEnv -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> List CeRow
 classEnvRowsFix : (List CeRow -> List CeRow) -> Int -> List CeRow -> List CeRow
 classEnvRowsOf : GraphCtx -> (ClassEnv -> KindReads) -> Int -> ClassEnv -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> List CeRow
 constraintHeadsIn : Ty -> List String
@@ -137,7 +137,7 @@ ieAddRows : List ImplRow -> ImplEnv -> ImplEnv
 ieCandidatesForIface : ImplEnv -> Option HeadKey -> IfaceRef -> List Mono -> List KeyEntry
 ieCandidatesForMethod : GraphCtx -> ImplEnv -> Option HeadKey -> String -> Option (List IfaceRef) -> List Mono -> List KeyEntry
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
-ieDefinesReqMethodAtGo : List ImplRow -> String -> Option TabKey -> Bool
+ieDefinesReqMethodAtGo : ImplScope -> List ImplRow -> String -> Option TabKey -> Bool
 ieEntriesForGoals : List ImplRow -> List Mono -> List KeyEntry
 ieEntriesForMethod : GraphCtx -> List ImplRow -> String -> Option (List IfaceRef) -> List Mono -> List KeyEntry
 ieFileRow : ImplRow -> ImplEnv -> ImplEnv
@@ -206,11 +206,8 @@ importLocFor : Map String (Map String Unit) -> List Decl -> String -> Option Loc
 importLocOf : String -> Decl -> Option Loc
 importLocReaching : Map String (Map String Unit) -> String -> Decl -> Option Loc
 importedBindings : UsePath -> Option (List (String, String))
-importerEdgeIndex : List (String, List Decl) -> Map String (List String) -> Map String (List String)
 importerIfaceIndex : GraphCtx -> String -> Map String (List (String, List String))
 importerMethodRows : GraphCtx -> String -> String -> List (String, Ident)
-importerReachGo : Map String (List String) -> List (String, List Decl) -> Map String (Map String Unit) -> Map String (Map String Unit)
-importerReachIndex : List (String, List Decl) -> Map String (Map String Unit)
 instRefMid : InstRef -> String
 instRefSeq : InstRef -> Int
 isHeadArg : Ty -> Bool

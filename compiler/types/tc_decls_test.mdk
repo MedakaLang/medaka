@@ -450,6 +450,53 @@ test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cy
       (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value.atRows),
   ]
 
+test "each module reads the aliases of the modules before it, the latest first" =
+  let envs = envsOf [
+    ("a", "export type A1 = Int\ntype A2 = A1\n"),
+    ("b", "import a\n"),
+    ("c", "import a\nexport type C = Bool\nexport type A1 = String\n"),
+    ("d", "import c\n"),
+  ]
+  let read mid =
+    map
+      (table => map (e => tabKeyName (fst e)) table.atRows)
+      (omLookup mid envs.deAliasesBefore)
+  expectAll [
+    expectEqual (Some []) (read "a"),
+    expectEqual (Some ["A2", "A1"]) (read "b"),
+    expectEqual (Some ["A2", "A1"]) (read "c"),
+    expectEqual (Some ["A1", "C", "A2", "A1"]) (read "d"),
+  ]
+
+test "a graph is known to have no alias cycle and no interface cycle, or not known" =
+  let judged mods =
+    let envs = envsOf mods
+    (envs.deAliasesAcyclic, envs.deIfaces.ceAcyclic)
+  let top = ("a", "export interface P a where\n  p : a -> Int\n")
+  expectAll [
+    expectEqual
+      (True, True)
+      (judged [
+        top,
+        (
+          "b",
+          "import a.{P}\ninterface Q a requires P a where\n  q : a -> Int\ntype T = U\ntype U = Int\n",
+        ),
+      ]),
+    expectEqual
+      (False, True)
+      (judged [top, ("b", "type T = List U\ntype U = Option T\n")]),
+    expectEqual
+      (True, False)
+      (judged [
+        top,
+        (
+          "b",
+          "interface Q a requires R a where\n  q : a -> Int\ninterface R a requires Q a where\n  r : a -> Int\n",
+        ),
+      ]),
+  ]
+
 -- ── signatures to schemes ─────────────────────────────────────────────────
 
 test "a signature converts to the scheme it writes, with its variables quantified" = expectAll

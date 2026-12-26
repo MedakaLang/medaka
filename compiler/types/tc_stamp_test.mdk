@@ -87,7 +87,7 @@ test "enqueueing a module's stamping context queues exactly one, which the drain
   let (m, decls) = prepared [("m", callingSz "1")]
   let ctx = bodyChecked m decls
   let before = length ctx.mcGraph.graphRun.stampCtxs.value
-  enqueueStampCtx ctx "m" [] None
+  enqueueStampCtx ctx "m" None
   let queued = length ctx.mcGraph.graphRun.stampCtxs.value
   let _ = drainStampQueue ctx
   expectEqual
@@ -101,7 +101,7 @@ test "a queued stamping context holds neither its module's hover locals nor its 
   let (m, decls) =
     prepared [("m", "f : Int -> Int\nf x =\n  let twice = x + x\n  twice\n")]
   let ctx = bodyChecked m decls
-  enqueueStampCtx ctx "m" [] None
+  enqueueStampCtx ctx "m" None
   match map (c => c.scModuleCtx.mcCells) ctx.mcGraph.graphRun.stampCtxs.value
     [queued] =>
       queued.seedOut :=

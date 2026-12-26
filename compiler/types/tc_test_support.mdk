@@ -110,9 +110,8 @@ noPreludeFacts = PreludeMarkFacts {
 export
 placeholderMarkSets : MarkSets
 placeholderMarkSets = MarkSets {
-  msMarkSharedNames = [],
-  msGraphShadowNames = [],
-  msArgNames = [],
+  msReturnMarks = omEmpty,
+  msArgMarks = omEmpty,
   msPreludeDictNames = omEmpty,
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
@@ -456,7 +455,7 @@ envsOfModules m modules =
           (snd (snd p)))
       (zip (range 0 (length modules)) modules)
   (
-    classEnvFinish (buildClassEnvGo m.mcGraph [] dms emptyClassEnv),
+    classEnvFinish (buildClassEnvGo m.mcGraph [] omEmpty dms emptyClassEnv),
     implAccFinish (buildImplEnvGo dms emptyDeclEnvAcc.daImpls),
   )
 

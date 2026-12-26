@@ -174,8 +174,8 @@ import json.{
 import list.{drop, head, mapWithIndex, unique, reverse, somes, sort, take}
 import path.{basename, dirname}
 import string.{
-  contains, countOccurrences, join, lines, replaceAll, split, startsWith, trim,
-  unlines
+  contains, countOccurrences, join, lines, repeat, replaceAll, split,
+  startsWith, trim, unlines
 }
 import percent.{encodeString}
 import test.{
@@ -6000,6 +6000,123 @@ export value = 9
             ("first definition", expectEqual expected (resultTo 10 objs)),
             ("second definition", expectEqual expected (resultTo 11 objs)),
           ])
+
+-- `value` of lib.mdk, imported and used by main.mdk, asked for twice on one text and
+-- again after each edit: of the asking buffer, of the imported file in a second buffer,
+-- and of that buffer again.  Every place is of the text the client sent last.
+-- References leave the name in an import list out; the highlights of one file have it.
+test "each request answers from the text sent last, of its own buffer and of an imported one" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", "[package]\nname = \"fresh\"\n"),
+    ("lib.mdk", "export value = 1\n"),
+    ("main.mdk", "import lib.{value}\nshown = value\n"),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let lib = "file://\{dir}/lib.mdk"
+      let main = "file://\{dir}/main.mdk"
+      let ask n line col = [
+        rpc n "textDocument/references" (posParams main line col),
+        rpc (n + 1) "textDocument/definition" (posParams main line col),
+        rpc (n + 2) "textDocument/hover" (posParams main line col),
+        rpc (n + 3) "textDocument/documentHighlight" (posParams main line col),
+        rpc (n + 4) "textDocument/inlayHint" (docParams main),
+      ]
+      let (errors, out) =
+        drive
+          ([didOpenMsg main "import lib.{value}\nshown = value\n"]
+            ++ ask 10 1 8
+            ++ ask 20 1 8
+            ++ [
+              didChangeMsg
+                main
+                "-- moved\nimport lib.{value}\n\nshown = value\n",
+            ]
+            ++ ask 30 3 8
+            ++ [didOpenMsg lib "\nexport value = \"s\"\n"]
+            ++ ask 40 3 8
+            ++ [didChangeMsg lib "\n\n\nexport value = True\n"]
+            ++ ask 50 3 8
+            ++ [bye])
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let answers n libLine (importLine, useLine) ty = [
+            (
+              "\{debug n}: references",
+              expectEqual
+                (Some
+                  (jArray [
+                    coordLocation lib libLine 7 12,
+                    coordLocation main useLine 8 13,
+                  ]))
+                (resultTo n objs),
+            ),
+            (
+              "\{debug n}: definition",
+              expectEqual
+                (Some (jArray [coordLocation lib libLine 7 12]))
+                (resultTo (n + 1) objs),
+            ),
+            (
+              "\{debug n}: hover",
+              expectTextContainsAll
+                ["value : \{ty}\\n"]
+                (option "" render (resultTo (n + 2) objs)),
+            ),
+            (
+              "\{debug n}: highlight",
+              expectEqual
+                (Some
+                  (jArray [
+                    jObject [("range", coordRange importLine 12 17)],
+                    jObject [("range", coordRange useLine 8 13)],
+                  ]))
+                (resultTo (n + 3) objs),
+            ),
+            (
+              "\{debug n}: inlay hint",
+              expectTextContainsAll
+                [
+                  "\"label\":\": \{ty}\"",
+                  "\"line\":\{debug useLine},\"character\":5",
+                ]
+                (option "" render (resultTo (n + 4) objs)),
+            ),
+          ]
+          expectEach
+            ([("process", expectEqual [] errors)]
+              ++ answers 10 0 (0, 1) "Int"
+              ++ answers 20 0 (0, 1) "Int"
+              ++ answers 30 0 (1, 3) "Int"
+              ++ answers 40 1 (1, 3) "String"
+              ++ answers 50 3 (1, 3) "Bool"))
+
+-- 700 declarations of 100 characters each: more source than the syntax cache held of
+-- one document when it was sized for small ones.
+test "a document of 70000 characters has its symbols" =
+  let uri = "file:///long.mdk"
+  let line n =
+    let head = "v\{debug n} = "
+    "\{head}\"\{repeat (97 - stringLength head) "a"}\"\n"
+  let (errors, out) = drive [
+    didOpenMsg uri (stringConcat (map line [100..=799])),
+    rpc 2 "textDocument/documentSymbol" (docParams uri),
+    rpc 3 "textDocument/documentSymbol" (docParams uri),
+    bye,
+  ]
+  let named objs n = match resultTo n objs
+    Some (JArray symbols) =>
+      map (s => option "" render (get "name" s)) (toList symbols)
+    _ => []
+  let want = map (n => "\"v\{debug n}\"") [100..=799]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      ("first", expectEqual want (named objs 2)),
+      ("second", expectEqual want (named objs 3)),
+    ]
 
 -- The modules of the two hover tests below: an interface with a method `pick`,
 -- an entry and a dependency that write `pick` bare after `import method.{AliasPick}`

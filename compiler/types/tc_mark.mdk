@@ -47,7 +47,6 @@ import types.tc_env.{
 import types.tc_scope.{
   aliasMethodSpellings,
   nameableIfaceMethodSet,
-  withAliasMethodNames,
 }
 import types.tc_solve.{
   isLocalAbsName,
@@ -89,6 +88,7 @@ import types.repr.{
   Scheme(..),
 }
 import support.ordmap.{
+  omFromPairs,
   omDelete,
   omEmpty,
   omFromNames,
@@ -421,7 +421,7 @@ rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(ERef n r))
     Some "" => e
     Some renamed => EDictAt renamed r (freshEvId mctx ())
     None => e
-  | omHasKey n rp || omHasKey n an = EMethodAt n r (mintMethodCell mctx)
+  | rp n || an n = EMethodAt n r (mintMethodCell mctx)
   | omHasKey n dn = mintDictAt mctx onDict n r
   | granted n = mintGrantOnly mctx n r
   | otherwise = e
@@ -704,14 +704,16 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
   gctx.argDispatchIdxByIdRef :=
     pmf.pmfArgDispatchById ++ argDispatchIndicesById userDecls
   let rpNames = pmf.pmfReturnPos ++ returnPosMethodNames userDecls
-  let markSharedNames =
-    dedup
-      (rpNames ++ pmf.pmfMethodConstraints ++ methodConstraintNames userDecls)
+  let methodConstraints =
+    pmf.pmfMethodConstraints ++ methodConstraintNames userDecls
   let graphShadowNames = buildStandaloneShadowsGraph allDecls userDecls
   let ms = MarkSets {
-    msMarkSharedNames = markSharedNames,
-    msGraphShadowNames = graphShadowNames,
-    msArgNames = map fst (pmf.pmfArgDispatch ++ argDispatchIndices userDecls),
+    msReturnMarks =
+      omFromNames (rpNames ++ methodConstraints ++ graphShadowNames) omEmpty,
+    msArgMarks =
+      omFromNames
+        (map fst (pmf.pmfArgDispatch ++ argDispatchIndices userDecls))
+        omEmpty,
     msPreludeDictNames = omFromNames pmf.pmfConstrainedNames omEmpty,
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
@@ -1053,7 +1055,7 @@ recMarkMembers mctx dn placeholders xs0 grouped0 = go xs0 grouped0
               (placeholderMonoOf callee placeholders)
               member.smScope
               ev)
-      let rw = ArgRw omEmpty dn omEmpty onDict (_ => False)
+      let rw = ArgRw (_ => False) dn (_ => False) onDict (_ => False)
       go rest (mapGroupClauses (markClauseWith mctx rw) [m] grouped)
 
 placeholderMonoOf : String -> List (String, Mono) -> Mono
@@ -1156,15 +1158,10 @@ methodMarkCtx gctx ms mid prog
   -- exists to forbid.  Run with an empty iface index, the other arm would filter out
   -- every imported and prelude shadow name, failing closed into that empty-set failure.
   | omSize (ifaceExportsIndex gctx ()) == 0 =
-    let aliasRows = aliasMethodSpellings gctx mid prog
+    let aliasSpells = aliasesMarked (aliasMethodSpellings gctx mid prog)
     MarkCtx {
-      mcRp =
-        withAliasMethodNames
-          aliasRows
-          (omFromNames
-            (dedup (ms.msMarkSharedNames ++ ms.msGraphShadowNames))
-            omEmpty),
-      mcAn = withAliasMethodNames aliasRows (omFromNames ms.msArgNames omEmpty),
+      mcRp = aliasSpells (n => omHasKey n ms.msReturnMarks),
+      mcAn = aliasSpells (n => omHasKey n ms.msArgMarks),
     }
   | otherwise =
     -- S1-NS (b), the closure invariant.  The spec requires the predicate deciding
@@ -1181,7 +1178,7 @@ methodMarkCtx gctx ms mid prog
     -- THE ENUMERATION, so the next reader checks the SET rather than trusting a sentence.
     -- Every input `rewriteArgScoped` can turn into an `EMethodAt` is filtered here:
     --   * `rpNames`   — return-position method names AND method-level-constraint method
-    --                   names (`markSharedNames` concatenates both).  BOTH are interface
+    --                   names (`msReturnMarks` holds both).  BOTH are interface
     --                   METHOD names — each walks `DInterface`'s `methods` — so both are the
     --                   same kind of set as `argNames` and both are filtered.
     --   * `argNames`  — arg-position dispatch indices.
@@ -1201,21 +1198,20 @@ methodMarkCtx gctx ms mid prog
     let keep n = match classOf n
       ScopeOther => omHasKey n nameable
       _ => True
-    let aliasRows = aliasMethodSpellings gctx mid prog
+    let aliasSpells = aliasesMarked (aliasMethodSpellings gctx mid prog)
     MarkCtx {
-      mcRp =
-        withAliasMethodNames
-          aliasRows
-          (omFromNames
-            (dedup
-              (filterList keep ms.msMarkSharedNames
-                ++ filterList keep ms.msGraphShadowNames))
-            omEmpty),
-      mcAn =
-        withAliasMethodNames
-          aliasRows
-          (omFromNames (filterList keep ms.msArgNames) omEmpty),
+      mcRp = aliasSpells (n => omHasKey n ms.msReturnMarks && keep n),
+      mcAn = aliasSpells (n => omHasKey n ms.msArgMarks && keep n),
     }
+
+-- [marked] with the alias-qualified spellings [rows] of the methods it holds, each a
+-- spelling with the method it names.  The dotted spelling is a second spelling of one
+-- of the module's own in-scope methods, so it takes the answer of the method, the S1
+-- filter above included.
+aliasesMarked : List (String, String) -> (String -> Bool) -> String -> Bool
+aliasesMarked rows marked =
+  let spelled = omFromPairs (filterList (r => marked (snd r)) rows) omEmpty
+  n => omHasKey n spelled || marked n
 
 -- Core's rp/arg sets are S1-filtered as a user module's are, and the argument that
 -- they need not be does not hold.  It reads: "core's references to its own standalones are all mangled
@@ -1240,22 +1236,21 @@ moduleMarkCtx gctx ms mid prog =
   -- own function named like an interface method does (SHADOW-SEMANTICS S2's
   -- definer arm), so its occurrences are never method occurrences.
   let externs = namesToSet (declExternNames prog) omEmpty
-  MarkCtx {
-    mcRp = IdMap.difference candidates.mcRp externs,
-    mcAn = IdMap.difference candidates.mcAn externs,
-  }
+  marksWhere (n => not (omHasKey n externs)) candidates
 
 -- [mc] without the names the module's scope binds to a value at rungs 2 to 5,
 -- the prelude's values included.  Such a name is an ordinary reference wherever
 -- it is written (docs/spec/SHADOW-SEMANTICS.md L5), so no occurrence of it
 -- becomes a method occurrence; a name bound to a method keeps its marking.
 ladderMarkCtx : (String -> ScopeClass) -> MarkCtx -> MarkCtx
-ladderMarkCtx scopeOf mc =
-  let marked n = scopeOf n /= ScopeValue
-  MarkCtx {
-    mcRp = IdMap.filterWithKey (n _ => marked n) mc.mcRp,
-    mcAn = IdMap.filterWithKey (n _ => marked n) mc.mcAn,
-  }
+ladderMarkCtx scopeOf mc = marksWhere (n => scopeOf n /= ScopeValue) mc
+
+-- [mc] over the names [allowed] admits.
+marksWhere : (String -> Bool) -> MarkCtx -> MarkCtx
+marksWhere allowed mc = MarkCtx {
+  mcRp = n => mc.mcRp n && allowed n,
+  mcAn = n => mc.mcAn n && allowed n,
+}
 
 -- Install the module's marking state at module start.  Reads the graph's mark sets
 -- off the driver preamble; a Module arm reached without one is a driver bug, and

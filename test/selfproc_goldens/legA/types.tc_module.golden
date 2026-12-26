@@ -1,9 +1,10 @@
+addMethodRows : ModuleCtx -> List Decl -> List MethodSchemeRow -> MethodRowUniverse -> MethodRowUniverse
 alignScopedSchemes : List ScopedMember -> List (String, Scheme) -> List ScopedScheme
 appendDataUniverse : ModuleCtx -> String -> List Decl -> Unit
 appendUniverseAccums : GraphCtx -> List Decl -> Unit
 attributeMethodModulePredicateSlots : String -> List Decl -> List (String, List MethodPredicateSlot) -> List ((String, String), List MethodPredicateSlot)
 attributeModuleEntries : String -> List Decl -> List (String, a) -> List ((String, String), a)
-attributeModuleSchemeObls : String -> List Decl -> List ((String, String), List VecObl) -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)
+attributeModuleSchemeObls : String -> List Decl -> QualTable (List VecObl) -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)
 attributeSchemeOblsGo : String -> Map String Unit -> Map String Unit -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)
 awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
 awaitedVarIds : Bool -> List Mono -> List String
@@ -12,7 +13,7 @@ cachedRecordRow : SpellingPop RecordInfo -> Ident -> String -> ConPayload -> Opt
 cachedVariantRows : SpellingPop Scheme -> SpellingPop RecordInfo -> TyConOrigin -> List Variant -> Option (List CachedCtor)
 captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 ceRowInClosure : Map String Unit -> Int -> CeRow -> Bool
-checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
+checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
 checkModuleFull : ModuleCtx -> List (String, Scheme) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
@@ -42,16 +43,18 @@ goalMarks : ModuleCtx -> GoalMarks
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 groupUnownedIds : Bool -> List Mono -> Map String Unit -> Map String Unit
+growMethodRows : ModuleCtx -> List Decl -> List MethodSchemeRow -> List Decl -> MethodRowUniverse
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> TyConOrigin -> String -> List String
 ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> List Super -> List String
 ifaceMethodSlotKeys : List Decl -> List String
+ifaceReadKey : Decl -> Option String
 importDefinersOf : GraphCtx -> String -> List Decl -> List (String, (String, String))
 importOverlayDecls : Int -> DeclEnvs -> Decl -> List Decl
-importedContextRows : List ((String, String), List VecObl) -> Decl -> List (String, Option (List VecObl))
+importedContextRows : QualTable (List VecObl) -> Decl -> List (String, Option (List VecObl))
 importedCtorTypeDecls : List Decl -> Int -> DeclEnvs -> List Decl
 importedMethodBindingNames : GraphCtx -> String -> List Decl -> List (String, String) -> List String
-importedSchemeOblEntries : List Decl -> List ((String, String), List VecObl) -> List (String, List VecObl)
+importedSchemeOblEntries : List Decl -> QualTable (List VecObl) -> List (String, List VecObl)
 inferClosedBody : TcEnv -> ScopeOwner -> List PropParam -> Expr -> Mono -> Unit
 inferMembers : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List ScopedMember -> Unit
 inferPropBodies : TcEnv -> List Decl -> Unit
@@ -95,7 +98,7 @@ recordModuleStart : GraphCtx -> String -> Unit
 recordTopBinderTypes : GraphCtx -> Map String Scheme -> List Decl -> Unit
 recordTopDeclBinderTypes : GraphCtx -> Map String Scheme -> Map String Unit -> Decl -> Unit
 recordTopFunBinderType : GraphCtx -> Map String Scheme -> Map String Unit -> String -> BinderId -> Int -> Unit
-reexportSchemeOblEntries : List Decl -> List ((String, String), List VecObl) -> List (String, List VecObl)
+reexportSchemeOblEntries : List Decl -> QualTable (List VecObl) -> List (String, List VecObl)
 registerCachedRecord : ModuleCtx -> TyConOrigin -> String -> String -> RecordInfo -> Unit
 registerCachedRows : TcEnv -> ServedData -> TcEnv
 registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv
@@ -121,6 +124,7 @@ spelledFor : GraphCtx -> String -> List String -> CheckRunSeed -> CheckRunSeed
 suppliedFrom : ModuleCtx -> String -> Ident -> Bool
 tailDeclFaults : (String -> Ident -> GlobalStanding) -> Decl -> List RefFault
 tailRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List Decl -> List RefFault
+unreadInterfaces : Map String Unit -> List Decl -> List Decl -> List Decl
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)

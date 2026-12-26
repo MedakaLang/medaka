@@ -13,7 +13,7 @@ export data SyntaxCache =
 
 export
 defaultSyntaxCacheLimits : SyntaxCacheLimits
-defaultSyntaxCacheLimits = SyntaxCacheLimits 4 65536 131072 65536
+defaultSyntaxCacheLimits = SyntaxCacheLimits 4 524288 1048576 524288
 
 export
 emptySyntaxCache : SyntaxCacheLimits -> SyntaxCache

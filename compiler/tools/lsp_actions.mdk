@@ -20,10 +20,11 @@ import tools.lint.{
   Finding,
   allProjectRules,
   allRules,
-  fixPlaceOf,
-  fixSource,
+  fixParsed,
+  fixPlaceFor,
   indexForRun,
-  lintSourceFindings,
+  lintParseSource,
+  lintParsedFindings,
   ruleMetaName,
   runParts,
   testSiblingSource,
@@ -189,20 +190,17 @@ lintText path text =
   let disabled = internalDisabledFor False path ++ projectRulesOff path
   match indexForRun False [] disabled [path]
     Err _ => noLint
-    Ok idx =>
-      let findings =
-        resultOr
-          []
-          (map
-            ((found, _, _) => found)
-            (lintSourceFindings idx disabled [] [] path text))
-      let place = fixPlaceOf path text
-      let fixed = match fixSource idx Safe [] disabled place path text
-        Ok run =>
-          let (out, _) = runParts run
-          if out == text then None else Some out
-        Err _ => None
-      LintResult { lrFindings = findings, lrFixed = fixed }
+    Ok idx => match lintParseSource text
+      Err _ => noLint
+      Ok (parsed@(decls, _)) =>
+        let findings = lintParsedFindings idx disabled [] [] path text parsed
+        let place = fixPlaceFor path decls
+        let fixed = match fixParsed idx Safe [] disabled place path text parsed
+          Ok run =>
+            let (out, _) = runParts run
+            if out == text then None else Some out
+          Err _ => None
+        LintResult { lrFindings = findings, lrFixed = fixed }
 
 -- The rules switched off for a file under no manifest: those that read the index of
 -- its project, which for such a file is every module below its directory, and that
