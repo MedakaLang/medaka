@@ -840,8 +840,7 @@ ifaceLabelHere mctx iface =
       filter
         (other => match other.irOrigin
           OriginModule m => omHasKey m reach
-          OriginBuiltin => True
-          OriginUnresolved => True)
+          _ => True)
         ifaces
     None => ifaces
   ifaceLabelAmong reached iface
