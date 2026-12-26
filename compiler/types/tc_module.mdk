@@ -96,7 +96,8 @@ import types.tc_scope.{
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
-  monoUnboundIds, schemeMono, tconBuiltin, testExpectation, unquantifiedAuthIds
+  monoUnboundIds, schemeMono, tconBuiltin, testExpectation, unquantifiedAuthIds,
+  loneAuthIds
 }
 import support.util.{
   allList,
@@ -1726,7 +1727,9 @@ reportUnsolvedExport mctx schemes grouped seen (name, ids) =
     IdMap.union seen ids
 
 -- A binding other than [name] that is no function and whose type holds one
--- of the cells [ids] unquantified.
+-- of the cells [ids] as an authority by itself.  One that holds the cell
+-- beside something else (`cell | "cfg/*"`) reads from it, and a signature
+-- there determines nothing of the cell.
 holdsCellOf : String -> Map Int Unit -> (String, Scheme) -> Bool
 holdsCellOf name ids (other, scheme) =
   other /= name
@@ -1734,7 +1737,7 @@ holdsCellOf name ids (other, scheme) =
     && IdMap.foldWithKey
       (acc id _ => acc || IdMap.has id ids)
       False
-      (unquantifiedAuthIds scheme)
+      (loneAuthIds (schemeMono scheme) Map.empty)
 
 functionScheme : Scheme -> Bool
 functionScheme (Forall _ _ _ _ _ mono) = match normalize mono

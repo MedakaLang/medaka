@@ -1527,6 +1527,65 @@ test "an exported cell written only what nothing determines is undetermined" = e
       ],
     ),
     (
+      "a private cell that only reads the exported one is not the one to sign",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        one : String @FileRead "cfg/*"
+        one = "cfg/a"
+
+        export cell = Ref []
+
+        log = Ref []
+
+        export
+        fill : Unit -> Unit
+        fill _ =
+          cell := un (Dir [])
+          each (x => log := [x]) !cell
+          log := [one]
+
+        main = println 1
+        """) [
+        "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "a write of a tuple one of whose axes nothing determines",
+      checks (only
+        """
+        effect Http Product (Host : Prefix, Method : Set)
+
+        request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+        request h m = 0
+
+        data Hosts (p : Authority Http) = Hosts (List (String @p))
+
+        un : Hosts p -> List (String @p)
+        un (Hosts xs) = xs
+
+        data F (p : Authority Http) = F (Unit -> <Http p> Int)
+
+        export cell = Ref []
+
+        hosts = Ref []
+
+        export
+        build : Unit -> Unit
+        build _ =
+          hosts := un (Hosts [])
+          each (h => cell := [F (_ => request h "GET")]) !hosts
+
+        main = println 1
+        """) [
+        "error: main.mdk:13:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
       "an unsigned function's own result is not a cell: it is the empty authority",
       checks
         (only

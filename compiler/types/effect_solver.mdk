@@ -1488,12 +1488,17 @@ solveClass nodes idOfName owed defaultable widen members =
         if isNonEmptyL kept && not undetermined then
           linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
 
--- Whether [q] is a variable `bottomUnbounded` gives the empty authority once
--- the classes are solved, in this solve or the one a pending solve leaves it
--- to.
+-- Whether [q] is the empty authority once `bottomUnbounded` has run, in this
+-- solve or the one a pending solve leaves it to: a variable it empties, a
+-- join of such, or a Product tuple with such an axis, since one empty axis
+-- empties the tuple.
 defaultedNext : (Ref Authvar -> Bool) -> Authority -> Bool
 defaultedNext defaultable (AVar cell) = isUnboundAuth cell && defaultable cell
-defaultedNext _ _ = False
+defaultedNext defaultable (AProduct axes) =
+  anyList (axis => defaultedNext defaultable (snd axis)) axes
+defaultedNext defaultable (AJoin (m :: ms)) =
+  allList (defaultedNext defaultable) (m :: ms)
+defaultedNext _ (AConst _ | AJoin []) = False
 
 -- Variables bounded by each other are one variable: the others link to [rep].  Each
 -- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
