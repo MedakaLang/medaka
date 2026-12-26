@@ -752,10 +752,10 @@ requireDir : DataDir d -> <FileRead d> Result String Unit
 requireDir (DataDir root) = match isDir root
   Err e =>
     if e.kind == NotADirectory then
-      Err "data directory \{root} is not a directory"
+      Err "data directory \{root}/ is not a directory"
     else
-      Err "data directory \{root}: \{display e}"
-  Ok False => Err "data directory \{root} is not a directory"
+      Err "data directory \{root}/: \{display e}"
+  Ok False => Err "data directory \{root}/ is not a directory"
   Ok True => Ok ()
 
 genesisTid : Unit -> <Clock> Result String Tid
@@ -817,10 +817,10 @@ openRepo : Bool ->
 openRepo False dir did secret = loadRepo dir did secret
 openRepo True (dir@(DataDir root)) did secret =
   if persistHasHead dir then match loadRepo dir did secret
-    Ok _ => Err "--init refuses \{root}: it already holds a repository"
+    Ok _ => Err "--init refuses \{root}/: it already holds a repository"
     Err message =>
       Err
-        "--init refuses \{root}: it already holds a repository, but its head does not load under the configured --did and secrets/key.hex (\{message}); check those rather than reinitializing"
+        "--init refuses \{root}/: it already holds a repository, but its head does not load under the configured --did and secrets/key.hex (\{message}); check those rather than reinitializing"
   else
     initRepo dir did secret
 
@@ -986,9 +986,10 @@ configure parsed = do
     ],
   )
 
--- The data directory's path, for the startup line.
+-- The data directory as an operator reads it: its path with the separator the
+-- stored root leaves out.
 dataRoot : DataDir d -> String
-dataRoot (DataDir root) = root
+dataRoot (DataDir root) = "\{root}/"
 
 yesNo : Bool -> String
 yesNo True = "yes"
