@@ -1223,10 +1223,12 @@ outputFault flag out
 
 -- Is there a file at [out] that is neither empty nor a program, an object or a
 -- Wasm module, by its first four bytes?  One that cannot be read is left to the
--- write itself to judge.
+-- write itself to judge, and a link gives way to the program while the file it
+-- names stays.
 holdsOtherThanBuilt : String -> <IO> Bool
 holdsOtherThanBuilt out = match statFile out
-  Ok (size, _, True, _) if size > 0 => match withReader out (r => read r 4)
+  Ok (size, _, True, _) if size > 0
+    && isSymlink out /= Ok True => match withReader out (r => read r 4)
     Ok head => not (elem (toList (toArray head)) builtHeads)
     Err _ => False
   _ => False
