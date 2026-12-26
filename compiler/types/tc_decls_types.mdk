@@ -1763,7 +1763,7 @@ underRowsE mctx outer outerTail etbl0 tvs0 ty0 = go etbl0 tvs0 ty0
           pushTypeErrorOncePerSite
             mctx
             TEffectKindMismatch
-            (orElseLoc (firstTyLoc ty) mctx.mcLoc)
+            (orElseLoc (rowSiteOf ty) mctx.mcLoc)
             (rowUnderRowMsg outer outerTail labels tail)
         go etbl2 tvs2 inner
       None => (etbl, tvs, ty)
@@ -1784,6 +1784,25 @@ refuseStrayRow mctx loc labels tail =
       TEffectKindMismatch
       (orElseLoc loc mctx.mcLoc)
       (strayRowMsg labels tail)
+
+-- Where a type that leads with a row writes it: the row's first atom, and
+-- for a row of tail names alone, or one an alias brings, the type itself.
+-- Every reader of one text reports a row at one place, so one row is one
+-- report.
+rowSiteOf : Ty -> Option Loc
+rowSiteOf (ty@(TyEffect atoms _ _)) =
+  orElseLoc (findMap (atom => atom.eatLoc) atoms) (firstTyLoc ty)
+rowSiteOf ty = firstTyLoc ty
+
+-- A binder's type (`prop "p" (x : T)`) is no binding's signature and no
+-- arrow's result, so a row it leads with is refused.
+export
+refuseBinderRow : ModuleCtx -> Ty -> Unit
+refuseBinderRow mctx ty =
+  match leadingRowE mctx emptySigVars [] (underContext ty)
+    Some (labels, tail, _, _, _) =>
+      refuseStrayRow mctx (rowSiteOf ty) labels tail
+    None => ()
 
 -- The tail cell of a written row.  No names is a closed row; one name is that
 -- var's shared cell; several (#821) is their JOIN, so `<Stdout | e | e2>`
@@ -1811,7 +1830,9 @@ fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
 -- The type [ty] writes, read from its head: a row it leads with is the
 -- caller's to keep (`writtenBindingForce`) and is not part of the type, and a
 -- row anywhere under the head is read by the arrow whose result it leads or
--- is refused (`fromAstPartE`).
+-- is refused (`fromAstPartE`).  An impl's head and a predicate's argument are
+-- read from the head as well: a row one leads with is transparent there
+-- (#1618), so `impl Sz (<Stdout> Int)` is the impl at `Int`.
 export
 fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstTypeE mctx etbl tvs written =
@@ -1875,9 +1896,9 @@ fromAstPartE mctx etbl tvs (TyFun a b) =
   TFun domain row (fromAstPartE mctx etbl2 tvs2 under)
 fromAstPartE mctx etbl tvs (TyTuple ts) =
   tupleMono (map (fromAstPartE mctx etbl tvs) ts)
-fromAstPartE mctx etbl tvs (TyEffect labels tail t) =
+fromAstPartE mctx etbl tvs (ty@(TyEffect labels tail t)) =
   checkEffectAtoms mctx labels
-  refuseStrayRow mctx (firstTyLoc t) labels tail
+  refuseStrayRow mctx (rowSiteOf ty) labels tail
   fromAstPartE mctx etbl tvs t
 fromAstPartE mctx etbl tvs (TyConstrained _ t) = fromAstPartE mctx etbl tvs t
 -- A binder reached outside an arrow domain is a resolve error already; its
@@ -2531,7 +2552,15 @@ rowArgOf : ModuleCtx -> SigVars -> Ty -> EffRow
 rowArgOf _mctx etbl (TyVar n) = match lookupAssoc n etbl.svRows
   Some cell => EffRow [] (Some cell)
   None => pureRow
-rowArgOf mctx etbl (TyEffect labels tail _) = writtenRowE mctx etbl labels tail
+-- The parenthesised spelling writes a type after the row, `(<Stdout> Unit)`,
+-- that nothing reads.  A row in it would be dropped with it, so it is refused.
+rowArgOf mctx etbl (TyEffect labels tail carrier) =
+  refuseStrayRow
+    mctx
+    (findMap (atom => atom.eatLoc) (writtenAtomsOf carrier))
+    (writtenAtomsOf carrier)
+    (effTailNames carrier)
+  writtenRowE mctx etbl labels tail
 -- The primary shape #997 exists for: `Async <Stdout> Unit`'s `<Stdout>` IS a
 -- `TyRow`, not a `TyEffect` — this arm is what makes the bare row spelling
 -- carry the SAME effect information as the pre-existing degenerate spelling
@@ -2766,7 +2795,7 @@ reqTyToMono mctx sub ty =
           auths,
     svKinds = [],
   }
-  fromAstPartE mctx scope (sub ++ freshTvMap mctx types) ty
+  fromAstTypeE mctx scope (sub ++ freshTvMap mctx types) ty
 
 -- The row variables a head-match substitution binds, as the signature table a
 -- written row is read through: each name stands for the row it was given.

@@ -153,6 +153,7 @@ recoveredNames : Int -> List String
 recoveredScope : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
 recoveredVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Variant -> (List Variant, List String)
 recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
+refuseBinderRow : ModuleCtx -> Ty -> Unit
 refuseStrayRow : ModuleCtx -> Option Loc -> List EffAtomTy -> List String -> Unit
 registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, String) -> Unit
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
@@ -170,6 +171,7 @@ rowArgNamesApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String 
 rowArgNamesIn : ModuleCtx -> List (String, List Kind) -> Ty -> List String
 rowArgNamesVarApp : ModuleCtx -> List (String, List Kind) -> String -> List Ty -> Option (List String)
 rowArgOf : ModuleCtx -> SigVars -> Ty -> EffRow
+rowSiteOf : Ty -> Option Loc
 rowSlotArgMono : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 sameDomainTop : Param -> Param -> Bool
 seedEffectDomains : GraphCtx -> Unit -> Unit

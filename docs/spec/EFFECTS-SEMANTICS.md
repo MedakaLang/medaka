@@ -473,8 +473,14 @@ on every type that is written, an extern's signature and a definition's
 alike: a second row under the one that was read (`<A> (<B> T)`, or `<A> N T`
 where the alias `N a` is `<B> a`), and a row in a type argument, an alias's
 argument, a tuple's component, an arrow's parameter or a constructor's field
-(`Int -> Id (<FFI "c"> Int)`, `List (<Stdout> Int)`). A row that writes
-nothing (`<>`) is passed over. So the atoms a signature shows are the atoms
+(`Int -> Id (<FFI "c"> Int)`, `List (<Stdout> Int)`), and a row leading a
+property parameter's type. An `Effect` parameter's argument is a row, written
+bare (`Later <Stdout> Int`) or before a type nothing reads
+(`Later (<Stdout> Unit) Int`); a row in that type is refused too. A row that
+writes nothing (`<>`) is passed over. One place is neither: a row leading an
+impl's head or a predicate's argument is transparent, so
+`impl Sz (<Stdout> Int)` is the impl at `Int`, and it gives no method a row
+to perform. So the atoms a signature shows are the atoms
 its scheme, its manifest and a built binary's profile hold. On any other
 signature, and in a policy, the parameter remains a `Prefix` element compared as
 text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`

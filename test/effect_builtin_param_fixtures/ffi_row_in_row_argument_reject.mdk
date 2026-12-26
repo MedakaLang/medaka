@@ -1,0 +1,13 @@
+-- The parenthesised spelling of a row argument writes a type after the row
+-- that nothing reads.  A second row there named a second host and two more
+-- labels, and reached neither the scheme nor the manifest.
+type Calls (e : Effect) = Int -> <e> Int
+
+extern both : Calls (<FFI "c"> (<FFI "js"> Unit))
+  bind c "both"
+
+extern more : Calls (<FFI "c"> List (<Net "example.com", FileWrite "a"> Unit))
+  bind c "more"
+
+main : <FFI "c", Stdout> Unit
+main = println (both 1 + more 1)
