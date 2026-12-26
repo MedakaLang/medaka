@@ -1,5 +1,5 @@
 # META
-source_lines=1158
+source_lines=1162
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -25,12 +25,13 @@ import frontend.ast.{
 import types.repr.{IfaceRef(..), Scheme(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
-  AliasTable(..), AssumptionTraceEntry(..), BuiltinClasses(..),
-  CheckRunSeed(..), ClassEnv(..), CrossRun(..), DataEnv(..), DeclEnvs(..),
-  DeclEnvSeedAcc(..), DriveInputs(..), DynCtx(..), GrantState(..), GraphCtx(..),
-  GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
-  InvocationBasis(..), InvocationView(..), Lineage(..), LocalAbsState(..),
-  MethodEnv(..), ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
+  emptyMethodRowUniverse, qualEmpty, MethodRowUniverse(..), AliasTable(..),
+  AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
+  CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
+  DynCtx(..), GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..),
+  ImplScope(..), ImplUniverse(..), Interners(..), InvocationBasis(..),
+  InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
+  ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
   TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
   predicateSlotIndexOf
@@ -214,6 +215,8 @@ emptyDeclEnvs = DeclEnvs {
   deOwnerModules = omEmpty,
   deReach = omEmpty,
   deScopes = omEmpty,
+  deAliasesBefore = omEmpty,
+  deAliasesAcyclic = False,
   deOverlayIdx = omEmpty,
 }
 
@@ -286,6 +289,7 @@ emptyImplEnv = ImplEnv {
   ieConcrete = mregEmpty,
   ieHeadless = mregEmpty,
   ieByHead = mregEmpty,
+  ieRequiringByHead = mregEmpty,
   ieOwned = M.empty,
   ieScope = ScopeAll,
   ieMalformedHeads = False,
@@ -293,7 +297,7 @@ emptyImplEnv = ImplEnv {
 
 export
 emptyClassEnv : ClassEnv
-emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty }
+emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty, ceAcyclic = False }
 
 -- the blank line above is load-BEARING — do not close the gap.  Same trap
 -- A-3.2a's own banner documents: a doctest's expected output runs to the end
@@ -585,9 +589,8 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- checkModuleFullImpl re-seeds the per-run carrier after reset.  The defining
 -- module's complete record, registered first, wins lookupPredicateSlots first-match.
 -- WS-2/D2: module-attributed mirror of the bare cross-run carrier.  Keyed by
--- (owning module id, fn name) so the final scopePredicateSlots projection keeps only
--- the inferred-arity entry whose DEFINING module is in the dict-passed module's
--- scope.  Without this, two distinct top-level fns sharing a bare name but with
+-- (owning module id, fn name) so the dictionary pass sizes a definition off the entry of
+-- the module that defines it.  Without this, two distinct top-level fns sharing a bare name but with
 -- different `=>`-constraint arity (e.g. `wrap : Tag a => …` in module A vs
 -- `wrap : (P a, Q a) => …` in module B) both land in the bare cross-module table;
 -- a bare-name-only scope keeps both, and
@@ -595,7 +598,7 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- importer is sized to B's 2 dict params (over-application) → run-path crash while
 -- the emit path's arg-stamp recovers (the §1 D2 repro).  Populated per-module in
 -- checkModuleFullImpl (each fn DEFINED in this module's program is attributed to mid);
--- consumed by scopePredicateSlots.  The bare cross-run carrier is kept — the
+-- consumed by `selfDeclArities`.  The bare cross-run carrier is kept — the
 -- per-module reseed at checkModuleFullImpl:7546 needs the bare form for the current
 -- module's E6 cross-module call-site discovery.
 -- Predicate interface identity is stored in the same cross-module carrier record as
@@ -653,19 +656,20 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- (`initialGraphCtx builtinCtors`).
 freshCrossRun : SpellingPop Scheme -> CrossRun
 freshCrossRun ctors = CrossRun {
+  universeMethodRowsRef = Ref emptyMethodRowUniverse,
   universeMethodDispatchIdxByIdRef = Ref [],
   universeDataCtors = Ref [],
   universeCtorPop = Ref ctors,
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
   crossModuleFunPredicateSlotsRef = Ref (funSlotTableOf []),
-  crossModuleFunPredicateSlotsQualRef = Ref [],
+  crossModuleFunPredicateSlotsQualRef = Ref qualEmpty,
   crossModuleFunConstraintDeclaredRef = Ref [],
-  crossModuleFunConstraintDeclaredQualRef = Ref [],
+  crossModuleFunConstraintDeclaredQualRef = Ref qualEmpty,
   crossModuleMethodPredicateSlotsRef = Ref [],
-  crossModuleMethodPredicateSlotsQualRef = Ref [],
+  crossModuleMethodPredicateSlotsQualRef = Ref qualEmpty,
   coreSchemeObligationsRef = Ref omEmpty,
-  crossModuleSchemeOblsQualRef = Ref [],
+  crossModuleSchemeOblsQualRef = Ref qualEmpty,
   initOrdersRef = Ref [],
   foreignSymbolsRef = Ref omEmpty,
 }
@@ -1166,7 +1170,7 @@ mintGraphCtx inputs =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "TyConOrigin" true) (mem "defaultReceiverDict" false) (mem "Ns" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1193,7 +1197,7 @@ mintGraphCtx inputs =
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
-(DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deOverlayIdx" (EVar "omEmpty")))))
+(DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deAliasesBefore" (EVar "omEmpty")) (fa "deAliasesAcyclic" (EVar "False")) (fa "deOverlayIdx" (EVar "omEmpty")))))
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
 (DFunDef false "emptyDeclEnvSeedAcc" () (ERecordCreate "DeclEnvSeedAcc" ((fa "dsKAcc" (EListLit)) (fa "dsOAcc" (EVar "omEmpty")) (fa "dsNAcc" (EVar "omEmpty")) (fa "dsKinds" (EVar "omEmpty")) (fa "dsOwners" (EVar "omEmpty")) (fa "dsNames" (EVar "omEmpty")))))
 (DTypeSig true "plainModuleSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleSeed")))
@@ -1201,9 +1205,9 @@ mintGraphCtx inputs =
 (DTypeSig true "emptyDataEnv" (TyCon "DataEnv"))
 (DFunDef false "emptyDataEnv" () (ERecordCreate "DataEnv" ((fa "deTypes" (EListLit)) (fa "deCtorIdents" (EVar "omEmpty")) (fa "deRecordIdents" (EVar "omEmpty")) (fa "deFieldOwnerIdents" (EVar "omEmpty")) (fa "deAliases" (EListLit)))))
 (DTypeSig true "emptyImplEnv" (TyCon "ImplEnv"))
-(DFunDef false "emptyImplEnv" () (ERecordCreate "ImplEnv" ((fa "ieRows" (EListLit)) (fa "ieRequiring" (EListLit)) (fa "ieConcrete" (EVar "mregEmpty")) (fa "ieHeadless" (EVar "mregEmpty")) (fa "ieByHead" (EVar "mregEmpty")) (fa "ieOwned" (EVar "M.empty")) (fa "ieScope" (EVar "ScopeAll")) (fa "ieMalformedHeads" (EVar "False")))))
+(DFunDef false "emptyImplEnv" () (ERecordCreate "ImplEnv" ((fa "ieRows" (EListLit)) (fa "ieRequiring" (EListLit)) (fa "ieConcrete" (EVar "mregEmpty")) (fa "ieHeadless" (EVar "mregEmpty")) (fa "ieByHead" (EVar "mregEmpty")) (fa "ieRequiringByHead" (EVar "mregEmpty")) (fa "ieOwned" (EVar "M.empty")) (fa "ieScope" (EVar "ScopeAll")) (fa "ieMalformedHeads" (EVar "False")))))
 (DTypeSig true "emptyClassEnv" (TyCon "ClassEnv"))
-(DFunDef false "emptyClassEnv" () (ERecordCreate "ClassEnv" ((fa "ceRows" (EListLit)) (fa "ceByKey" (EVar "regEmpty")))))
+(DFunDef false "emptyClassEnv" () (ERecordCreate "ClassEnv" ((fa "ceRows" (EListLit)) (fa "ceByKey" (EVar "regEmpty")) (fa "ceAcyclic" (EVar "False")))))
 (DTypeSig true "emptyMethodEnv" (TyCon "MethodEnv"))
 (DFunDef false "emptyMethodEnv" () (ERecordCreate "MethodEnv" ((fa "meByName" (EVar "omEmpty")) (fa "meExports" (EVar "omEmpty")) (fa "meIfaceExports" (EVar "omEmpty")) (fa "meIfaceKeys" (EVar "omEmpty")) (fa "meCoreIfaceSet" (EVar "omEmpty")) (fa "meSubjectExports" (EVar "omEmpty")) (fa "meSubjectIfaceExports" (EVar "omEmpty")))))
 (DTypeSig false "emptyTcConfig" (TyCon "TcConfig"))
@@ -1252,7 +1256,7 @@ mintGraphCtx inputs =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodRowsRef" (EApp (EVar "Ref") (EVar "emptyMethodRowUniverse"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -1323,7 +1327,7 @@ mintGraphCtx inputs =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "TyConOrigin" true) (mem "defaultReceiverDict" false) (mem "Ns" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1350,7 +1354,7 @@ mintGraphCtx inputs =
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
-(DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deOverlayIdx" (EVar "omEmpty")))))
+(DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deAliasesBefore" (EVar "omEmpty")) (fa "deAliasesAcyclic" (EVar "False")) (fa "deOverlayIdx" (EVar "omEmpty")))))
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
 (DFunDef false "emptyDeclEnvSeedAcc" () (ERecordCreate "DeclEnvSeedAcc" ((fa "dsKAcc" (EListLit)) (fa "dsOAcc" (EVar "omEmpty")) (fa "dsNAcc" (EVar "omEmpty")) (fa "dsKinds" (EVar "omEmpty")) (fa "dsOwners" (EVar "omEmpty")) (fa "dsNames" (EVar "omEmpty")))))
 (DTypeSig true "plainModuleSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleSeed")))
@@ -1358,9 +1362,9 @@ mintGraphCtx inputs =
 (DTypeSig true "emptyDataEnv" (TyCon "DataEnv"))
 (DFunDef false "emptyDataEnv" () (ERecordCreate "DataEnv" ((fa "deTypes" (EListLit)) (fa "deCtorIdents" (EVar "omEmpty")) (fa "deRecordIdents" (EVar "omEmpty")) (fa "deFieldOwnerIdents" (EVar "omEmpty")) (fa "deAliases" (EListLit)))))
 (DTypeSig true "emptyImplEnv" (TyCon "ImplEnv"))
-(DFunDef false "emptyImplEnv" () (ERecordCreate "ImplEnv" ((fa "ieRows" (EListLit)) (fa "ieRequiring" (EListLit)) (fa "ieConcrete" (EVar "mregEmpty")) (fa "ieHeadless" (EVar "mregEmpty")) (fa "ieByHead" (EVar "mregEmpty")) (fa "ieOwned" (EVar "M.empty")) (fa "ieScope" (EVar "ScopeAll")) (fa "ieMalformedHeads" (EVar "False")))))
+(DFunDef false "emptyImplEnv" () (ERecordCreate "ImplEnv" ((fa "ieRows" (EListLit)) (fa "ieRequiring" (EListLit)) (fa "ieConcrete" (EVar "mregEmpty")) (fa "ieHeadless" (EVar "mregEmpty")) (fa "ieByHead" (EVar "mregEmpty")) (fa "ieRequiringByHead" (EVar "mregEmpty")) (fa "ieOwned" (EVar "M.empty")) (fa "ieScope" (EVar "ScopeAll")) (fa "ieMalformedHeads" (EVar "False")))))
 (DTypeSig true "emptyClassEnv" (TyCon "ClassEnv"))
-(DFunDef false "emptyClassEnv" () (ERecordCreate "ClassEnv" ((fa "ceRows" (EListLit)) (fa "ceByKey" (EVar "regEmpty")))))
+(DFunDef false "emptyClassEnv" () (ERecordCreate "ClassEnv" ((fa "ceRows" (EListLit)) (fa "ceByKey" (EVar "regEmpty")) (fa "ceAcyclic" (EVar "False")))))
 (DTypeSig true "emptyMethodEnv" (TyCon "MethodEnv"))
 (DFunDef false "emptyMethodEnv" () (ERecordCreate "MethodEnv" ((fa "meByName" (EVar "omEmpty")) (fa "meExports" (EVar "omEmpty")) (fa "meIfaceExports" (EVar "omEmpty")) (fa "meIfaceKeys" (EVar "omEmpty")) (fa "meCoreIfaceSet" (EVar "omEmpty")) (fa "meSubjectExports" (EVar "omEmpty")) (fa "meSubjectIfaceExports" (EVar "omEmpty")))))
 (DTypeSig false "emptyTcConfig" (TyCon "TcConfig"))
@@ -1409,7 +1413,7 @@ mintGraphCtx inputs =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodRowsRef" (EApp (EVar "Ref") (EVar "emptyMethodRowUniverse"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))

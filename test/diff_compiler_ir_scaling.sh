@@ -545,6 +545,12 @@ NOIMPL_N="${IR_NOIMPL_N:-400}"
 # each does.
 LOCALGROUP_N="${IR_LOCALGROUP_N:-125}"
 
+# ifacemods: a chain of N modules, each declaring two interfaces, one above the other.
+# A module's check reads the interfaces of the modules before it. Work repeated over
+# those per module (their method schemes, the class index, the marks of their methods)
+# is quadratic in N and reads r2 = 3.27; kept once per drive it reads 2.17.
+IFACEMODS_N="${IR_IFACEMODS_N:-100}"
+
 # A netting-noise guard, and the `Ir` analogue of perf_scaling's TIME_FLOOR — but
 # justified differently. It is NOT about a stage being too fast to time: `Ir` has
 # no such problem. It is about the SUBTRACTION: if net(N) is a small difference
@@ -696,6 +702,22 @@ gen_localgroup() {
   } > "$gf"
 }
 
+# gen_ifacemods N FILE: FILE imports the last of N modules written beside it.
+gen_ifacemods() {
+  gn=$1; gf=$2; gb="${gf%.mdk}"; gm="$(basename "$gb")"; gi=0
+  while [ "$gi" -lt "$gn" ]; do
+    {
+      [ "$gi" = 0 ] || printf 'import %s_%s.{f%s}\n' "$gm" "$((gi - 1))" "$((gi - 1))"
+      printf 'export interface I%s a where\n  m%s : a -> Int\n  k%s : a -> Int\n' "$gi" "$gi" "$gi"
+      printf 'export interface J%s a requires I%s a where\n  n%s : a -> Int\n' "$gi" "$gi" "$gi"
+      printf 'export f%s : Int -> Int\n' "$gi"
+      if [ "$gi" = 0 ]; then printf 'f0 x = x\n'; else printf 'f%s x = f%s x\n' "$gi" "$((gi - 1))"; fi
+    } > "${gb}_$gi.mdk"
+    gi=$((gi + 1))
+  done
+  printf 'import %s_%s.{f%s}\n\nmain = println (f%s 1)\n' "$gm" "$((gn - 1))" "$((gn - 1))" "$((gn - 1))" > "$gf"
+}
+
 # ── measurement ──────────────────────────────────────────────────────────────
 #
 # The `Ir` total is read from cachegrind's own stderr summary ("I refs:"), not
@@ -708,6 +730,8 @@ ir_of() {
   # Unpinned, the GC's own heap-growth decision makes the floor bimodal across a
   # 2.2% band and the netting wobbles with it.
   GC_INITIAL_HEAP_SIZE="$IR_HEAP"; export GC_INITIAL_HEAP_SIZE
+  # An imported module is checked in every measured run, not served from the store.
+  MEDAKA_NO_CHECK_STORE=1; export MEDAKA_NO_CHECK_STORE
   valgrind --tool=cachegrind --cache-sim=no --branch-sim=no \
     --cachegrind-out-file="$WORK/cg.out" \
     "$MEDAKA" check "$1" >/dev/null 2>"$WORK/vg.err"
@@ -1022,6 +1046,7 @@ fan_out scoperefs grade_shape scoperefs "$SCOPEREFS_N" clean
 fan_out diagbucket grade_shape diagbucket "$DIAGBUCKET_N" diags
 fan_out noimpl grade_shape noimpl "$NOIMPL_N" diags
 fan_out localgroup grade_shape localgroup "$LOCALGROUP_N" clean
+fan_out ifacemods grade_shape ifacemods "$IFACEMODS_N" clean
 fan_join
 
 echo

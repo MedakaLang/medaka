@@ -9,7 +9,7 @@ cutRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
 dictAppRoutes : List Obligation -> Map Int (String, List Route)
 drainStampQueue : ModuleCtx -> List DrainFinding
 drainStampQueueArming : ModuleCtx -> (List DrainFinding, Unit -> Unit)
-enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> Unit
+enqueueStampCtx : ModuleCtx -> String -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> Unit
 enterBelow : List String -> List (String, TcDiag) -> List (String, TcDiag) -> List (String, TcDiag)
 evEntriesOf : List Obligation -> List EvEntry
 evValueOf : EvDest -> EvVal
@@ -47,7 +47,7 @@ siteDictionaries : List Route -> Route -> List Route
 siteRoutes : List Route -> Array (Option (EvId, SiteCell)) -> Int -> EvId -> Option (List Route)
 solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
 spanKeys : List (Option Loc) -> List String
-stampCtxOf : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> List Obligation -> List (Mono, Ref (Option Float), Int, Ref Route) -> StampCtx
+stampCtxOf : ModuleCtx -> String -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> List Obligation -> List (Mono, Ref (Option Float), Int, Ref Route) -> StampCtx
 stampEach : ModuleCtx -> (SiteCtx -> Obligation -> Unit) -> GoalKind -> StampCtx -> Unit
 stampNoting : ModuleCtx -> (SiteCtx -> Obligation -> Unit) -> Obligation -> Unit
 unjudgedRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)

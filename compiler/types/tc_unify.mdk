@@ -23,6 +23,8 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  qualRowsAt,
+  QualTable,
   AbsorptionEvent(..),
   CDeclared(..),
   CDeclaredPrefix(..),
@@ -219,7 +221,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{drop, partition, replicate, somes, take}
+import list.{head, drop, partition, replicate, somes, take}
 import support.ordmap.{omHasKey, omInsert, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -2792,13 +2794,8 @@ qualConstraintKey mctx name =
 -- shape anyway — and three identical bodies is where `rule-duplicate-body` starts
 -- collecting disables.
 export
-lookupQualPayload : String -> String -> List ((String, String), a) -> Option a
-lookupQualPayload src name xs0 = go xs0
-  where
-    go [] = None
-    go (((m, n), v) :: rest)
-      | m == src && n == name = Some v
-      | otherwise = go rest
+lookupQualPayload : String -> String -> QualTable a -> Option a
+lookupQualPayload src name t = head (qualRowsAt src name t)
 
 -- B-2.2-f (#1113): a recorded prefix, clamped to the slots it indexes into; an ABSENT
 -- one stays `CDPUnknown`, which every reader must treat as WITHHOLD (prefix 0).  Do not

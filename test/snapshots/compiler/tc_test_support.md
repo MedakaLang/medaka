@@ -1,5 +1,5 @@
 # META
-source_lines=508
+source_lines=507
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -114,9 +114,8 @@ noPreludeFacts = PreludeMarkFacts {
 export
 placeholderMarkSets : MarkSets
 placeholderMarkSets = MarkSets {
-  msMarkSharedNames = [],
-  msGraphShadowNames = [],
-  msArgNames = [],
+  msReturnMarks = omEmpty,
+  msArgMarks = omEmpty,
   msPreludeDictNames = omEmpty,
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
@@ -460,7 +459,7 @@ envsOfModules m modules =
           (snd (snd p)))
       (zip (range 0 (length modules)) modules)
   (
-    classEnvFinish (buildClassEnvGo m.mcGraph [] dms emptyClassEnv),
+    classEnvFinish (buildClassEnvGo m.mcGraph [] omEmpty dms emptyClassEnv),
     implAccFinish (buildImplEnvGo dms emptyDeclEnvAcc.daImpls),
   )
 
@@ -534,7 +533,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
-(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msSpellings" (ELam (PWild PWild) (EListLit))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msReturnMarks" (EVar "omEmpty")) (fa "msArgMarks" (EVar "omEmpty")) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msSpellings" (ELam (PWild PWild) (EListLit))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
@@ -646,7 +645,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "envsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
 (DFunDef false "envsOf" ((PVar "m") (PVar "ds")) (EApp (EApp (EVar "envsOfModules") (EVar "m")) (EListLit (ETuple (ELit (LString "m")) (EVar "ds")))))
 (DTypeSig true "envsOfModules" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
-(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
+(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "omEmpty")) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -683,7 +682,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
-(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msSpellings" (ELam (PWild PWild) (EListLit))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msReturnMarks" (EVar "omEmpty")) (fa "msArgMarks" (EVar "omEmpty")) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msSpellings" (ELam (PWild PWild) (EListLit))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
@@ -795,7 +794,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "envsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
 (DFunDef false "envsOf" ((PVar "m") (PVar "ds")) (EApp (EApp (EVar "envsOfModules") (EVar "m")) (EListLit (ETuple (ELit (LString "m")) (EVar "ds")))))
 (DTypeSig true "envsOfModules" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ClassEnv") (TyCon "ImplEnv")))))
-(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
+(DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "omEmpty")) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))

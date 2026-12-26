@@ -61,7 +61,7 @@ semantics with no first/last-wins hazard, unlike the `typecheck.mdk`-internal
 | `abstractRecordTypesRef` | GraphCtx | 1 (contains) + 1 field decl | `HashSet` |
 | module list (`modules`/`allModules`/`modPaths`) | (loader/typecheck/resolve param) | 4 (lookupAssoc-family) | `OrdMap` keyed by module id |
 | **= #2724**: `goals` via `moduleWindow`'s `listLen` | GraphRun | see below, not part of the lookupAssoc/contains/Ref(List sweeps — `listLen` shape | tracked by #2724 (counter instead of `listLen`) |
-| **= #2724**: `allModules` in `dictPassModulesScoped` → the transitive-importer walk | (typecheck.mdk param) | see below | precomputed importer index, one per run (`importerReachIndex`, PR #2743) |
+| **= #2724**: `allModules` in `dictPassModulesScoped` → the transitive-importer walk | (typecheck.mdk param) | see below | gone: the pass reads each module's own rows (#4165) |
 
 Remaining `GraphCtx`/`GraphRun`/`ModuleCtx` fields that are `Ref (List …)`-typed but not
 found scanned by `lookupAssoc`/`lookupTab`/`contains` in this sweep (47 total field
@@ -78,7 +78,8 @@ on push but not a linear rescan.
 - the transitive-importer walk (`compiler/types/typecheck.mdk` ~41791 at the census base),
   called from `dictPassModulesScoped` (~41441) once per module in the program, each call a
   DFS that scanned the module list and every visited module's decls — quadratic in module
-  count. Replaced by a per-run index (`importerReachIndex` / `transitiveImporters`, PR #2743).
+  count. Replaced by a per-run index in PR #2743; the walk is gone since #4165, because the
+  pass asks each module for its own names only.
 
 ## Per-file × class summary
 

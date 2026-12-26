@@ -93,6 +93,7 @@ import types.tc_env.{
   originMethodName,
 }
 import types.tc_scope.{
+  standaloneValueHere,
   admittedIfaceWord,
   argDispatchOf,
   methodAdmittedHere,
@@ -175,7 +176,7 @@ import types.evidence_complete.{Inner(..), innerNone}
 import types.evidence.{
   ScopeId(..),
 }
-import support.ordmap.{omHasKey, omLookup}
+import support.ordmap.{omLookup}
 import support.util.{
   allList,
   contains,
@@ -1753,8 +1754,8 @@ recordImplObligation : ModuleCtx ->
   Mono
 recordImplObligation mctx x mono subst omitted
   -- A name the module's scope binds to a value is no method occurrence, so it records
-  -- no impl obligation (`standaloneValuesRef` holds those names).
-  | omHasKey x mctx.mcCells.standaloneValuesRef.value = mono
+  -- no impl obligation (`standaloneValueHere`).
+  | standaloneValueHere mctx x = mono
   -- A bare spelling with two or more admitted declarations in this module's scope
   -- (S2-DECL (d), `methodAdmittedHere`) names no single interface, and
   -- `methodEntryHere` answers no declaration for it: an obligation against any one
@@ -1879,7 +1880,7 @@ admittedSetOccurrence env name s =
   not
       (lookupLocalFlag env name
         || isMonoScheme s
-        || omHasKey name env.teDyn.dcModule.mcCells.standaloneValuesRef.value)
+        || standaloneValueHere env.teDyn.dcModule name)
     && listLen (methodAdmittedHere env.teDyn.dcModule name) >= 2
 
 export
@@ -1901,7 +1902,7 @@ exactReturnRow env name scheme = do
   row <- lookupMethodRow env name
   if lookupLocalFlag env name
     || isMonoScheme scheme
-    || omHasKey name env.teDyn.dcModule.mcCells.standaloneValuesRef.value
+    || standaloneValueHere env.teDyn.dcModule name
     || isSome
       (Scopes.enclosingDefaultBody
         (currentScopeStore env.teDyn.dcModule.mcGraph ())
