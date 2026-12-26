@@ -117,8 +117,9 @@ scenarios.
   4,900 of them later clauses of a function already there). What reads a served
   module's patterns is not yet established; one clause for each function would be the
   next cut.
-- A store's facts file holds two fields its only reader steps over, the schemes of
-  the module's row and its binder rows: 14 MB of the 20.3 MB.
+- A store's facts file held two fields its only reader steps over, the schemes of
+  the module's row and its binder rows: 14 MB of 21 MB. The next commit stops writing
+  them ([report](../2026-12-26-store-facts-unread-fields.Wqcvf6/REPORT.md)).
 - After an edit, the edited module's importers are read as heads and then again
   whole (11.4 G where the warm check is 6.6 G), because whether they will be served is
   known only after the edited module's check.

@@ -1,0 +1,51 @@
+-- Scratch probe: bytes of each field of the interface node in facts files.
+import string as S
+import list.{zipWith, range}
+import support.sexp_value.{
+  cursorOf, cursorOpen, cursorAtom, cursorSkip, cursorClose, cursorPeek,
+  cursorOffset, isCloseByte, SexpCursor
+}
+
+fieldSizes : SexpCursor -> List Int
+fieldSizes cur =
+  let c = cursorPeek cur
+  if c < 0 || isCloseByte c then
+    []
+  else
+    let from = cursorOffset cur
+    cursorSkip cur
+    let size = cursorOffset cur - from
+    size :: fieldSizes cur
+
+sizesOf : String -> List Int
+sizesOf text = match S.lines text
+  _ :: _ :: section :: _ =>
+    let cur = cursorOf section
+    cursorOpen cur
+    let _t = cursorAtom cur
+    cursorSkip cur
+    cursorOpen cur
+    let _i = cursorAtom cur
+    let rowFrom = cursorOffset cur
+    cursorSkip cur
+    let row = cursorOffset cur - rowFrom
+    row :: fieldSizes cur
+  _ => []
+
+addLists : List Int -> List Int -> List Int
+addLists [] ys = ys
+addLists xs [] = xs
+addLists (x :: xs) (y :: ys) = (x + y) :: addLists xs ys
+
+main =
+  let paths = S.lines (match readFile "/dev/stdin"
+    Ok t => t
+    Err _ => "")
+  let total =
+    fold
+      (acc path => match readFile path
+        Ok text => addLists acc (sizesOf text)
+        Err _ => acc)
+      []
+      (filter (p => p /= "") paths)
+  println (S.join "\n" (zipWith (i n => "field \{intToString (i + 1)}: \{intToString n}") (range 0 (length total)) total))

@@ -284,6 +284,8 @@ lands with its numbers.
    6.56 G, a body edit 6 to 24% less, a check of one module as the entry 7 to 21% less
    (`archive/perf/2026-12-26-heads-nothing-private.IPHqLB/REPORT.md`). That report
    also says where the 8.8 G went: the entry's own check is 0.3 G of it.
+   A store's facts file then lost the two fields its reader steps over: 6.56 G to 6.03 G
+   (`archive/perf/2026-12-26-store-facts-unread-fields.Wqcvf6/REPORT.md`).
 3. **The target gate's facts of a library module saved** with its interface, then `run`
    on the VM reads heads too; its fallback to a whole lowering reads the syntax whole.
 4. **The surface and the heads** saved and read in place of declarations (§3).
