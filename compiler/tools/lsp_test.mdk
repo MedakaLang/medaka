@@ -31,5 +31,3 @@ test "every place of a mistake is marked in the editor, each with its own fix" =
   expectEqual
     [marked 4, marked 11]
     (map shown (diagsToJson "x = rato + rato\n" [folded]))
-
-

@@ -30,6 +30,7 @@ import types.tc_types.{
   CDeclared(..),
   CDeclaredPrefix(..),
   CSlot(..),
+  ArgumentRead(..),
   DynCtx(..),
   HeldFieldRead(..),
   JoinContext(..),
@@ -2332,11 +2333,12 @@ mismatchDiag : DynCtx ->
   TcDiag
 mismatchDiag dyn a b clause help fix =
   let place = match dyn.dcArgument
-    Some (WholeArgument call slot arg) if not (generatedHead dyn.dcCallee) =>
-      Some
-        (ArgumentPlace {
-          apCall = firstExprLoc call, apWanted = slot, apGiven = arg
-        })
+    Some (WholeArgument call slot arg) if not
+      (generatedHead dyn.dcCallee) => Some ArgumentPlace {
+      apCall = firstExprLoc call,
+      apWanted = slot,
+      apGiven = arg,
+    }
     _ => None
   TcDiag
     TTypeMismatch

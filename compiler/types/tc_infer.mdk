@@ -24,6 +24,7 @@ import types.tc_types.{
   DeclaringBinder(..),
   WrittenContext(..),
   DoCtx(..),
+  ArgumentRead(..),
   DynCtx(..),
   EnvBinding(..),
   GoalKind(..),
@@ -2011,7 +2012,10 @@ partInto env e slot actual = match normalize actual
 inArgumentBuilt : TcEnv -> TcEnv
 inArgumentBuilt env = match env.teDyn.dcBuilding
   Some (callee, domain) => { env |
-    teDyn = { env.teDyn | dcCallee = callee, dcArgument = Some (PartOfArgument domain) },
+    teDyn = { env.teDyn |
+      dcCallee = callee,
+      dcArgument = Some (PartOfArgument domain),
+    },
   }
   None => env
 
@@ -2711,10 +2715,9 @@ applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
 applicationRow env appExpr ft xt result = match normalize ft
   TFun dom row res =>
     let calleeDyn = { env.teDyn | dcCallee = calleeName env appExpr }
-    let argEnv =
-      { env |
-        teDyn = { calleeDyn | dcArgument = Some (WholeArgument appExpr dom xt) },
-      }
+    let argEnv = { env |
+      teDyn = { calleeDyn | dcArgument = Some (WholeArgument appExpr dom xt) },
+    }
     argumentInto argEnv (appArgExpr appExpr) dom xt
     bindFrom calleeDyn result res
     recordCalleeBound env appExpr row
