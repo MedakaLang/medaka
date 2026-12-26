@@ -1,0 +1,131 @@
+-- compiler/tools/receivers.mdk — the type of what a field is read from, asked of the
+-- checker by writing the source so that a name is bound to it.
+--
+-- `e.x` reads a field of the record `e` is, and `e` may be any expression.  Written
+-- `((v => v) (e)).x` it is the same program, and the type of the local `v` is that of `e`.
+-- So too the record `e` that `{ e | x = 1 }` updates.
+
+import frontend.ast.{Loc(..)}
+import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import list.{dropWhile, reverse, sortOn, zip}
+import string.{join}
+import support.source_index.{indexSource, sourcePositionToOffset}
+
+{- | The name the receiver numbered [n] is bound to. -}
+export
+receivedValue : Int -> String
+receivedValue n = "received\{n}'"
+
+{- | The expression [text], bound to the name of the number [n]. -}
+export
+boundReceiver : Int -> String -> String
+boundReceiver n text = "\{opening n}\{text}))"
+
+opening : Int -> String
+opening n = "((\{receivedValue n} => \{receivedValue n}) ("
+
+{- | [src] with what each field at [places] is read from bound to a name, and the name
+   by the field's place.  A place that reads and updates nothing is left out.  The places
+   are in the order of the source.
+
+   > fst (withReceivers "a = (f 1).x + b.c.x\n" [Loc "" 1 10 1 11, Loc "" 1 18 1 19])
+   "a = ((received0' => received0') ((f 1))).x + ((received1' => received1') (b.c)).x\n"
+
+   > fst (withReceivers "a = { f 1 | x = 2 }\n" [Loc "" 1 12 1 13])
+   "a = { ((received0' => received0') (f 1)) | x = 2 }\n" -}
+export
+withReceivers : String -> List Loc -> (String, List (Loc, String))
+withReceivers src places =
+  let index = indexSource src
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  let before = reverse (zip tokens offsets)
+  let offsetOf (loc@(Loc _ line col _ _)) =
+    map (field => (loc, field)) (sourcePositionToOffset index line col)
+  -- from the last place back, so that the tokens are walked once
+  let receivers written found = match found
+    [] => []
+    (loc, field) :: earlier =>
+      let rest = dropWhile ((_, (_, end)) => end > field) written
+      match receiverOf rest
+        Some receiver =>
+          (loc, receiver.reFrom, receiver.reTo) :: receivers rest earlier
+        None => receivers rest earlier
+  let found =
+    filterMap offsetOf places
+      |> reverse
+      |> receivers before
+      |> reverse
+      |> zip [0..=length places]
+  -- what starts first at one place is what ends last
+  let opened = map ((n, (_, from, to)) => (from, 0, 0 - to, opening n)) found
+  let closed = map ((_, (_, _, to)) => (to, 1, 0, "))")) found
+  (
+    written
+      src
+      (sortOn ((at, side, end, _) => (at, side, end)) (opened ++ closed)),
+    map ((n, (loc, _, _)) => (loc, receivedValue n)) found,
+  )
+
+-- [src] with each text of [added] put in at its offset; they are in order.
+written : String -> List (Int, Int, Int, String) -> String
+written src added = join "" (go 0 added)
+  where
+    go from [] = [stringSlice from (stringLength src) src]
+    go from ((at, _, _, text) :: rest) =
+      stringSlice from at src :: text :: go at rest
+
+-- What a field is read from or updated in: the offsets of the expression, and where the
+-- larger one starts that reads the field, the `{` of an update.
+public export data Receiver = { reWhole : Int, reFrom : Int, reTo : Int }
+
+{- | The receiver of a field whose name comes next.  [before] is what is written up to
+   there, the last first. -}
+export
+receiverOf : List (Token, (Int, Int)) -> Option Receiver
+receiverOf ((TDot, (dot, _)) :: rest) =
+  map
+    (from => Receiver { reWhole = from, reFrom = from, reTo = dot })
+    (receiverStart dot rest)
+receiverOf before = updatedAt before
+
+-- The value of the update whose labels [before] ends in: from the `{` to the first `|`.
+updatedAt : List (Token, (Int, Int)) -> Option Receiver
+updatedAt = go 0 None
+  where
+    go _ _ [] = None
+    go depth bar ((kind, (start, _)) :: rest) = match kind
+      TRParen | TRBracket | TRBrace | TRArray => go (depth + 1) bar rest
+      TLBrace if depth == 0 => do
+        (end, first) <- bar
+        Some Receiver { reWhole = start, reFrom = first, reTo = end }
+      TLParen | TLBracket | TLBracketTight | TLBrace | TDotLBrace | TLArray =>
+        if depth == 0 then None else go (depth - 1) bar rest
+      TPipe if depth == 0 => match rest
+        (_, (_, end)) :: _ => go depth (Some (end, end)) rest
+        [] => None
+      _ if depth == 0 => go depth (map ((end, _) => (end, start)) bar) rest
+      _ => go depth bar rest
+
+-- Where the expression that ends at the offset [end] starts, when it is one a `.` can
+-- follow: names, indexes and brackets that touch.  [before] is what is written up to
+-- there, the last first.
+receiverStart : Int -> List (Token, (Int, Int)) -> Option Int
+receiverStart end before = match before
+  (token, (start, stop)) :: rest if stop == end => match token
+    TIdent _ | TUpper _ => match rest
+      (TDot, (dot, after)) :: more if after == start =>
+        orElse (receiverStart dot more) (Some start)
+      _ => Some start
+    TRParen => map ((from, _) => from) (opened 1 rest)
+    TRBracket => do
+      (from, more) <- opened 1 rest
+      orElse (receiverStart from more) (Some from)
+    _ => None
+  _ => None
+  where
+    opened _ [] = None
+    opened depth ((token, (start, _)) :: rest) = match token
+      TRParen | TRBracket | TRBrace | TRArray => opened (depth + 1) rest
+      TLParen | TLBracket | TLBracketTight | TLBrace | TDotLBrace | TLArray =>
+        if depth == 1 then Some (start, rest) else opened (depth - 1) rest
+      _ => opened depth rest

@@ -1,5 +1,5 @@
 # META
-source_lines=126
+source_lines=133
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/name_places.mdk — what kind of name each place of a source calls for,
@@ -7,6 +7,7 @@ stages=DESUGAR,MARK
 -- and a constructor are spelled alike, and only the place tells `R` in `f : R -> Int`
 -- from `R` in `f R = 1`.
 
+import array.{get as arrayGet}
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import list.{findMap, reverse, zip}
 import tools.source_tokens.{Tok, identifiersAmong}
@@ -75,6 +76,12 @@ placedIdentifiers src =
       (zip tokens (namePlaces tokens))
   zip (identifiersAmong src tokens offsets) places
 
+-- Whether an identifier is written with a capital, as a type, a constructor and a
+-- qualifier are.
+export
+isUpperName : String -> Bool
+isUpperName name = option False charIsUpper (stringToChars name |> arrayGet 0)
+
 isIdentifier : Token -> Bool
 isIdentifier (TIdent _ | TUpper _) = True
 isIdentifier _ = False
@@ -129,6 +136,7 @@ bracedPlace : NamePlace -> NamePlace
 bracedPlace (PlaceConstructor | PlaceType) = PlaceField
 bracedPlace now = now
 # DESUGAR
+(DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" false) (mem "identifiersAmong" false))))
@@ -145,6 +153,8 @@ bracedPlace now = now
 (DFunDef false "isLabel" (PWild PWild) (EVar "False"))
 (DTypeSig true "placedIdentifiers" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Tok") (TyCon "NamePlace")))))
 (DFunDef false "placedIdentifiers" ((PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoLet false false (PVar "places") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "t") (PVar "place"))) (EIf (EApp (EVar "isIdentifier") (EVar "t")) (EApp (EVar "Some") (EVar "place")) (EVar "None")))) (EApp (EApp (EVar "zip") (EVar "tokens")) (EApp (EVar "namePlaces") (EVar "tokens"))))) (DoExpr (EApp (EApp (EVar "zip") (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets"))) (EVar "places")))))
+(DTypeSig true "isUpperName" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUpperName" ((PVar "name")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "charIsUpper")) (EBinOp "|>" (EApp (EVar "stringToChars") (EVar "name")) (EApp (EVar "arrayGet") (ELit (LInt 0))))))
 (DTypeSig false "isIdentifier" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isIdentifier" ((POr (PCon "TIdent" PWild) (PCon "TUpper" PWild))) (EVar "True"))
 (DFunDef false "isIdentifier" (PWild) (EVar "False"))
@@ -158,6 +168,7 @@ bracedPlace now = now
 (DFunDef false "bracedPlace" ((POr (PCon "PlaceConstructor") (PCon "PlaceType"))) (EVar "PlaceField"))
 (DFunDef false "bracedPlace" ((PVar "now")) (EVar "now"))
 # MARK
+(DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" false) (mem "identifiersAmong" false))))
@@ -174,6 +185,8 @@ bracedPlace now = now
 (DFunDef false "isLabel" (PWild PWild) (EVar "False"))
 (DTypeSig true "placedIdentifiers" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Tok") (TyCon "NamePlace")))))
 (DFunDef false "placedIdentifiers" ((PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoLet false false (PVar "places") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "t") (PVar "place"))) (EIf (EApp (EVar "isIdentifier") (EVar "t")) (EApp (EVar "Some") (EVar "place")) (EVar "None")))) (EApp (EApp (EVar "zip") (EVar "tokens")) (EApp (EVar "namePlaces") (EVar "tokens"))))) (DoExpr (EApp (EApp (EVar "zip") (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets"))) (EVar "places")))))
+(DTypeSig true "isUpperName" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUpperName" ((PVar "name")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "charIsUpper")) (EBinOp "|>" (EApp (EVar "stringToChars") (EVar "name")) (EApp (EVar "arrayGet") (ELit (LInt 0))))))
 (DTypeSig false "isIdentifier" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isIdentifier" ((POr (PCon "TIdent" PWild) (PCon "TUpper" PWild))) (EVar "True"))
 (DFunDef false "isIdentifier" (PWild) (EVar "False"))

@@ -41,9 +41,10 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   keys as hmKeys, new as hmNew, deleteInPlace as hmRemove, values as hmValues
 }
-import list.{findMap, head, indexed, reverse, sort, sortOn, take, unique}
+import list.{findMap, head, indexed, last, reverse, sort, sortOn, take, unique}
 import string.{
-  contains, endsWith, join, lines as textLines, split, startsWith, toLower, trim
+  contains, endsWith, join, lines as textLines, split, startsWith, stripPrefix,
+  toLower, trim
 }
 import support.char.{isIdentChar}
 import support.path.{canonicalOrSelf, dirOf}
@@ -82,7 +83,10 @@ import tools.refindex.{
 }
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}
-import tools.doctest_code.{doctestSources, doctestTokens, withDoctests}
+import tools.name_places.{isUpperName}
+import tools.doctest_code.{
+  codeRecordHeads, doctestSources, doctestTokens, withDoctests
+}
 import tools.source_tokens.{
   identifierTokens, identifiersAmong, lastLineFrom, linesBelow
 }
@@ -135,6 +139,7 @@ export data Snapshot = Snapshot {
   snReaders : HashMap Int (Option (List Site)),
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
+  snHeads : Recent (HashMap Int Tok),
   snChars : Recent Text,
   snKept : Kept,
 }
@@ -217,13 +222,16 @@ keptFromStore storeFor ground files =
 -- not have.  A prelude module is indexed by every build, so its entry would be read
 -- by none.  Nothing is written here: the caller that waits for [snap] is not made
 -- to wait for the store, and `flushStores` writes.
-oweWalked : Snapshot -> Unit
-oweWalked snap =
+-- A file one of [buffers] stands for is left out: its text may never be saved.
+oweWalked : List String -> Snapshot -> Unit
+oweWalked buffers snap =
   let kept = snap.snKept
+  let open = filterMap (real => hmGet real snap.snByReal) buffers
   if isSome kept.kpStore then
     each
       (path => match (hmGet path kept.kpIndexed, hmGet path kept.kpExtras)
-        (Some held, Some extra) if not (isPrelude snap path) =>
+        (Some held, Some extra) if not
+          (isPrelude snap path || any (== path) open) =>
           kept.kpOwed := (path, held, extra) :: !kept.kpOwed
         _ => ())
       !kept.kpWalked
@@ -444,8 +452,28 @@ snapshotOf session stdlibDir root =
 
 -- `snapshotOf` with the store a first build over a set of files reads.
 snapshotWith : StoreFor -> Session -> String -> String -> <IO> Snapshot
-snapshotWith storeFor session stdlibDir root =
-  let files = gatherFiles stdlibDir root
+snapshotWith storeFor = snapshotFrom storeFor []
+
+{- | The snapshot of the project at [root] as an editor has it: [buffers] holds the
+   text of each open document by its real path, which is read in place of the file.  A
+   buffer below [root] with no file yet is a file of the project. -}
+export
+snapshotOver : Session ->
+  String ->
+  String ->
+  List (String, String) ->
+  <IO> Snapshot
+snapshotOver session stdlibDir root buffers =
+  snapshotFrom (openStore stdlibDir root) buffers session stdlibDir root
+
+snapshotFrom : StoreFor ->
+  List (String, String) ->
+  Session ->
+  String ->
+  String ->
+  <IO> Snapshot
+snapshotFrom storeFor buffers session stdlibDir root =
+  let files = gatherFiles buffers stdlibDir root
   let id = digestOf root files
   match find (s => s.snId == id && s.snRoot == root) !session
     Some snap =>
@@ -461,7 +489,7 @@ snapshotWith storeFor session stdlibDir root =
       session :=
         take (keptSnapshots - 1) (filter (s => s.snRoot /= root) !session)
       let snap = buildSnapshot stdlibDir root id files kept
-      oweWalked snap
+      oweWalked (map fst buffers) snap
       session := snap :: !session
       snap
 
@@ -469,7 +497,7 @@ snapshotWith storeFor session stdlibDir root =
 export
 isCurrent : String -> Snapshot -> <IO> Bool
 isCurrent stdlibDir snap =
-  digestOf snap.snRoot (gatherFiles stdlibDir snap.snRoot) == snap.snId
+  digestOf snap.snRoot (gatherFiles [] stdlibDir snap.snRoot) == snap.snId
 
 -- The snapshot of the same files with other texts for some, by path.  No session holds
 -- it, and nothing is written.
@@ -509,8 +537,12 @@ data Files = Files {
   flDeps : List (String, String),
 }
 
-gatherFiles : String -> String -> <IO> Files
-gatherFiles stdlibDir root =
+-- The files of the project at [root] and of what it reads.  [buffers] are texts that
+-- stand for those of the files at their real paths.
+gatherFiles : List (String, String) -> String -> String -> <IO> Files
+gatherFiles buffers stdlibDir root =
+  let texts = hmNew ()
+  each ((real, text) => hmSet real text texts) buffers
   let own = Package { pkRoot = root, pkDeps = readDeps root }
   let deps = dependencyPackages [canonicalOrSelf root] own.pkDeps
   let library = Package { pkRoot = stdlibDir, pkDeps = [] }
@@ -533,8 +565,11 @@ gatherFiles stdlibDir root =
         True
       else
         canonicalOrSelf dir == libraryReal
-  let project = filesOf seen whole isOther False own
-  let read = flatMap (filesOf seen whole (_ => False) True) (deps ++ [library])
+  let onDisk = filesOf texts seen whole isOther False own
+  let read =
+    flatMap (filesOf texts seen whole (_ => False) True) (deps ++ [library])
+  let unsaved = filterMap (unsavedFile seen (reverse !others) own) buffers
+  let project = onDisk ++ unsaved
   let nested = allNested whole isDependency (reverse !others)
   Files {
     flRows = project ++ read,
@@ -585,14 +620,35 @@ dependencyPackages seen ((_, dir) :: rest) =
     let found = Package { pkRoot = dir, pkDeps = readDeps dir }
     found :: dependencyPackages (real :: seen) (rest ++ found.pkDeps)
 
+-- The file of [own] a buffer of the real path [real] will be, when no file is there.
+unsavedFile : HashMap String Unit ->
+  List String ->
+  Package ->
+  (String, String) ->
+  <IO> Option Gathered
+unsavedFile seen others own (real, text) =
+  let below dir = stripPrefix "\{canonicalOrSelf dir}/" real
+  match below own.pkRoot
+    Some rest if endsWith ".mdk" real
+      && isNone (hmGet real seen)
+      && not (any (dir => isSome (below dir)) others) => Some Gathered {
+      gaPath = "\{own.pkRoot}/\{rest}",
+      gaReal = real,
+      gaPackage = own,
+      gaLibrary = False,
+      gaText = Some text,
+    }
+    _ => None
+
 -- A library's test files declare nothing a project can import.
-filesOf : HashMap String Unit ->
+filesOf : HashMap String String ->
+  HashMap String Unit ->
   Ref Bool ->
   (String -> <IO> Bool) ->
   Bool ->
   Package ->
   <IO> List Gathered
-filesOf seen whole closed isLibrary pkg =
+filesOf texts seen whole closed isLibrary pkg =
   let (paths, complete) = enumerateWithin walkLimit closed pkg.pkRoot
   if not complete then whole := False
   filterMap
@@ -607,7 +663,9 @@ filesOf seen whole closed isLibrary pkg =
           gaReal = real,
           gaPackage = pkg,
           gaLibrary = isLibrary,
-          gaText = toOption (readFile path),
+          gaText = match hmGet real texts
+            Some text => Some text
+            None => toOption (readFile path),
         })
     paths
 
@@ -803,6 +861,7 @@ buildSnapshot stdlibDir root id files kept =
     snChecks = hmNew (),
     snReaders = hmNew (),
     snLines = Ref None,
+    snHeads = Ref None,
     snTokens = Ref None,
     snChars = Ref None,
     snKept = kept,
@@ -1105,6 +1164,17 @@ export
 importsByModule : Snapshot -> HashMap String (List String)
 importsByModule snap = snap.snImports
 
+{- | The module an import spelled [spelling] in the file [path] names. -}
+export
+moduleSource : Snapshot -> String -> String -> Option Source
+moduleSource snap path spelling = do
+  importer <- hmGet path snap.snSources
+  imported <- hmGet importer.scModule snap.snImports
+  mid <- find
+    (m => m == spelling || endsWith ".\{spelling}" m)
+    (filter (== spelling) imported ++ imported)
+  find (s => s.scModule == mid) (hmValues snap.snSources)
+
 -- The text of a file as the snapshot read it.
 export
 sourceText : Snapshot -> String -> Option String
@@ -1265,6 +1335,7 @@ answerOf (Tok { tkText = name, ... }) why ts =
 readsRef : Tok -> Bool
 readsRef tok = tok.tkAfterDot && tok.tkText == refField
 
+export
 isField : Target -> Bool
 isField (OfSymbol s) = s.syKind == KindField
 isField (OfLocal _ _) = False
@@ -1279,15 +1350,104 @@ targetsOfKey snap path tok key = match split "\t" key
       map OfSymbol (symbolsOfKey snap key)
   _ => []
 
--- The fields [name] may mean at [tok]: the one whose declaration holds the token, else
--- each one declared in a module the file reaches.
+-- The fields [name] may mean at [tok]: the one whose declaration holds the token, that
+-- of the constructor whose braces it is in, else each one declared in a module the file
+-- reaches.
 fieldsAt : Snapshot -> String -> Tok -> String -> List Symbol
 fieldsAt snap path tok name =
   let reached = modulesReached snap path
   let known = flatMap (m => symbolsOfKey snap (mkKey m nsField name)) reached
   match filter (declares path (locLine tok.tkLoc)) known
-    [] => known
+    [] => match filter (fieldOfHead snap path tok.tkLoc) known
+      [] => known
+      headed => headed
     own => own
+
+{- | The fields a pun may stand for: `x` of `P { x }`, which is a variable too. -}
+export
+punnedFields : Snapshot -> String -> Tok -> List Symbol
+punnedFields snap path tok =
+  if tok.tkBraced then
+    modulesReached snap path
+      |> flatMap (m => symbolsOfKey snap (mkKey m nsField tok.tkText))
+      |> filter (fieldOfHead snap path tok.tkLoc)
+  else
+    []
+
+-- Whether the place [loc] is in the braces of a constructor of the record that declares
+-- the field [s].
+fieldOfHead : Snapshot -> String -> Loc -> Symbol -> Bool
+fieldOfHead snap path loc s = any (declaredWith s) (headSymbols snap path loc)
+
+-- What the constructor whose braces hold the name at [loc] directly may be.
+headSymbols : Snapshot -> String -> Loc -> List Symbol
+headSymbols snap path loc = optionOr [] (do
+  tok <- hmGet (placeKey loc) (headsOf snap path)
+  if isUpperName tok.tkText then Some (symbolsAt snap path tok) else None)
+
+symbolsAt : Snapshot -> String -> Tok -> List Symbol
+symbolsAt snap path tok =
+  let targets = match targetAt snap path [] tok
+    Names t => [t]
+    OneOf _ ts => ts
+    _ => []
+  filterMap
+    (t => match t
+      OfSymbol s => Some s
+      OfLocal _ _ => None)
+    targets
+
+{- | The value a field is read from or updated in, when it is a name: `r` at `x` of
+   `r.x` and of `{ r | x = 1 }`. -}
+export
+recordRead : Snapshot -> String -> Tok -> Option Tok
+recordRead snap path tok =
+  if tok.tkAfterDot then
+    let (Loc _ line col _ _) = tok.tkLoc
+    find
+      (t => match t.tkLoc
+        Loc _ _ _ endLine endCol => endLine == line && endCol == col - 1)
+      (tokensOf snap path)
+  else
+    hmGet (placeKey tok.tkLoc) (headsOf snap path)
+
+{- | The types and constructors in reach of the file [path] that [name] may be, its
+   qualifier left aside. -}
+export
+typesNamed : Snapshot -> String -> String -> List Symbol
+typesNamed snap path name =
+  let bare = optionOr name (last (split "." name))
+  modulesReached snap path
+    |> flatMap (m =>
+      symbolsOfKey snap (mkKey m nsTy bare)
+        ++ symbolsOfKey snap (mkKey m nsCtor bare))
+
+{- | The fields the declaration of [s] has. -}
+export
+fieldsBeside : Snapshot -> Symbol -> List Symbol
+fieldsBeside snap s =
+  filter (t => t.syKind == KindField && declaredWith s t) (allSymbols snap)
+
+-- Whether two symbols are of one declaration.
+declaredWith : Symbol -> Symbol -> Bool
+declaredWith s t =
+  let (Site here _) = s.sySite
+  let (Site there _) = t.sySite
+  here == there && s.syFirst == t.syFirst
+
+-- What says which record the braces are of that a name is directly in, by the name's
+-- place: a constructor, or the value they update (`recordHeads`).
+headsOf : Snapshot -> String -> HashMap Int Tok
+headsOf snap = recall snap snap.snHeads (src =>
+  let heads = hmNew ()
+  let tokens = hmNew ()
+  each (t => hmSet (placeKey t.tkLoc) t tokens) (codeTokens src)
+  each
+    ((label, head) => match hmGet (placeKey head) tokens
+      Some tok => hmSet (placeKey label) tok heads
+      None => ())
+    (codeRecordHeads src)
+  heads)
 
 declares : String -> Int -> Symbol -> Bool
 declares path line s =
@@ -1354,6 +1514,26 @@ definitionSite snap (OfLocal key _) = head (localSites snap key)
 definitionSite snap (OfSymbol s)
   | s.syExact = Some s.sySite
   | otherwise = Some (memberSite snap s)
+
+{- | [target] with the other symbol its word declares: `data R = { … }` writes the type's
+   name and its constructor's with one. -}
+export
+withTwin : Snapshot -> Target -> List Target
+withTwin _ (OfLocal key name) = [OfLocal key name]
+withTwin snap (OfSymbol s)
+  | isTypeOrConstructor s =
+    let site = definitionSite snap (OfSymbol s) |> map siteOrder
+    let isTwin t =
+      t.syOrdinal /= s.syOrdinal
+        && t.syName == s.syName
+        && t.syModule == s.syModule
+        && isTypeOrConstructor t
+        && map siteOrder (definitionSite snap (OfSymbol t)) == site
+    OfSymbol s :: map OfSymbol (filter isTwin (allSymbols snap))
+  | otherwise = [OfSymbol s]
+
+isTypeOrConstructor : Symbol -> Bool
+isTypeOrConstructor s = s.syKind == KindType || s.syKind == KindConstructor
 
 -- The binding sites of a local whose place is known.
 localSites : Snapshot -> String -> List Site
@@ -1666,17 +1846,25 @@ fieldReferences snap withDefinition s =
       b
   let sites = flatMap (r => r.rfSites) filed
   let mayReadRef = if s.syName == refField then followsDot snap else _ => False
+  -- a use may be of [s] and is of no other field, or may be of another too
+  let reading (site@(Site path loc)) =
+    let c = certain path
+    if not (any (== s.syOrdinal) c) then
+      (False, False)
+    else if length c == 1 then
+      (True, mayReadRef site)
+    else match headSymbols snap path loc
+      [] => (True, True)
+      heads => (any (declaredWith s) heads, length heads > 1)
+  let read = map (site => (site, reading site)) sites
   let mine =
-    filter
-      ((site@(Site path _)) =>
-        certain path == [s.syOrdinal] && not (mayReadRef site))
-      sites
+    filterMap
+      ((site, how) => if how == (True, False) then Some site else None)
+      read
   let shared =
-    filter
-      ((site@(Site path _)) =>
-        let c = certain path
-        (length c > 1 || mayReadRef site) && any (== s.syOrdinal) c)
-      sites
+    filterMap
+      ((site, how) => if how == (True, True) then Some site else None)
+      read
   let declared =
     if withDefinition then declarationSites snap (Some s) s.syKey else []
   { noReferences |

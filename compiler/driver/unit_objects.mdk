@@ -5,7 +5,10 @@
 -- The object a compiler makes of it under given flags is then a function of
 -- the file, and is kept beside it, in the store's `objects` directory: a build
 -- compiles the units whose objects are not there, several at a time, and links
--- objects.
+-- objects.  An object is kept with its digest (`build_vm_runtime.cachedWhole`)
+-- and a unit's IR with the store's, `<key>.sum`, which is asked before the IR is
+-- compiled: a unit whose IR was damaged is taken out of the store, for the
+-- caller to have it lowered again.
 --
 -- A unit that is not a store's file (`u<n>.ll` of a build with no store) has
 -- no such name and is handed to the link as IR, as is every unit when a build
@@ -16,7 +19,9 @@ import support.path.{baseOf, chopExt, dirOf, joinPath}
 import support.util.{dedup, envOr, listLen}
 import io.{runCommandOk}
 import driver.cc_version.{ccVersionText}
-import driver.build_vm_runtime.{touchEach}
+import driver.build_vm_runtime.{
+  cachedDigestPath, cachedWhole, fileDigest, recordCached, touchEach
+}
 import crypto.sha256_fast as Sha256Fast
 import bytes.{encodeUtf8}
 import hex as Hex
@@ -24,12 +29,14 @@ import list.{take, zip}
 import string.{endsWith}
 import string as S
 
--- What a build did for its units' objects: how many it compiled and how many
--- the cache held.
+-- What a build did for its units' objects: how many it compiled, how many the
+-- cache held, and how many units it took out of their store for their damaged IR,
+-- whose files are then not there to link.
 public export data UnitObjects = UnitObjects {
   uoInputs : List String,
   uoCompiled : Int,
   uoReused : Int,
+  uoDamaged : Int,
 }
 
 -- How many compilers run at once: `MEDAKA_CODEGEN_JOBS`, four unless it is a
@@ -79,6 +86,12 @@ objectPath cc flags path =
   else
     None
 
+-- Whether the stored unit at [path] holds the IR its store wrote.
+undamaged : String -> <IO> Bool
+undamaged path = match readFile "\{chopExt path}.sum"
+  Ok digest => fileDigest path == Ok (S.trimAscii digest)
+  Err _ => False
+
 -- What the link of a unit build is given for [units], the IR files its
 -- emitter listed: for each stored unit its object, compiled by [cc] under
 -- [flags] unless its store holds it, and every other unit as it is.  When the
@@ -87,30 +100,51 @@ objectPath cc flags path =
 export
 unitObjects : String -> List String -> Bool -> List String -> <IO> UnitObjects
 unitObjects cc flags kept units =
-  let asGiven = UnitObjects { uoInputs = units, uoCompiled = 0, uoReused = 0 }
-  if not kept || isEmpty units then
-    asGiven
+  let asGiven = UnitObjects {
+    uoInputs = units,
+    uoCompiled = 0,
+    uoReused = 0,
+    uoDamaged = 0,
+  }
+  let objects = map (if kept then objectPath cc flags else _ => None) units
+  let made = map (option False cachedWhole) objects
+  let damaged =
+    filterMap
+      ((unit, isMade) =>
+        if isMade || not (isStoredUnit (baseOf unit)) || undamaged unit then
+          None
+        else
+          Some unit)
+      (zip units made)
+  if not (isEmpty damaged) then
+    each
+      (unit =>
+        bestEffort
+          "a damaged unit that cannot be removed is reported by the compiler that reads it"
+          (removeFile unit))
+      damaged
+    { asGiven | uoDamaged = listLen damaged }
   else
-    let objects = map (objectPath cc flags) units
     let wanted =
       filterMap
-        ((unit, object) => match object
-          Some path if not (fileExists path) => Some (unit, path)
+        ((unit, (object, isMade)) => match object
+          Some path if not isMade => Some (unit, path)
           _ => None)
-        (zip units objects)
+        (zip units (zip objects made))
     let held = filterMap (object => object) objects
     if isEmpty held then
       asGiven
     else if compileInto cc flags wanted then
       bestEffort
         "an object whose time is not refreshed only ages out early, and is compiled again"
-        (touchEach held)
+        (touchEach (flatMap (path => [path, cachedDigestPath path]) held))
       each (sweepUnitObjects << dirOf << dirOf << snd) (take 1 wanted)
       UnitObjects {
         uoInputs =
           map ((unit, object) => optionOr unit object) (zip units objects),
         uoCompiled = listLen wanted,
         uoReused = listLen held - listLen wanted,
+        uoDamaged = 0,
       }
     else
       asGiven
@@ -136,7 +170,10 @@ compileInto cc flags wanted =
       let made =
         map
           (((_, object), result) => match result
-            Ok (0, _, _) => isOk (rename (mine object) object)
+            Ok (0, _, _) =>
+              let isPlaced = isOk (rename (mine object) object)
+              if isPlaced then recordCached object
+              isPlaced
             _ =>
               bestEffort
                 "a half-written object under this process's own name is read by no build"
@@ -164,6 +201,9 @@ sweepUnitObjects objects =
       "(",
       "-name",
       "*.o",
+      "-o",
+      "-name",
+      "*.sha256",
       "-o",
       "-name",
       "*.tmp",

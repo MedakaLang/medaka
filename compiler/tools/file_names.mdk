@@ -1,0 +1,140 @@
+-- compiler/tools/file_names.mdk — the names of a source that no declaration makes and no
+-- other file can use: the qualifier of an import and the variables of a type.  The
+-- reference index files them under no symbol, and the tokens of the one source say what
+-- each is.
+
+import frontend.ast.{Loc(..)}
+import frontend.import_qualifier.{moduleQualifier}
+import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import list.{reverse, take, zipWith}
+import tools.doctest_code.{doctestSources}
+import tools.name_places.{NamePlace(..), isUpperName, placedIdentifiers}
+import tools.source_tokens.{Tok(..)}
+
+-- Where a name is bound, one place or more, and every place it is written, those among
+-- them.
+public export data FileName = { fnBound : List Loc, fnWritten : List Loc }
+
+-- An identifier with what kind of name its place calls for and the scope a type variable
+-- there has: the number of its declaration, and of the member of an interface or an
+-- instance it is in, 0 for the head.
+data Placed = { plTok : Tok, plPlace : NamePlace, plDecl : Int, plMember : Int }
+
+{- | What the identifier [tok] of [src] is when it is a module's qualifier or a type
+   variable, a label of an argument's type among those. -}
+export
+fileNameAt : String -> Tok -> Option FileName
+fileNameAt src tok =
+  let names = placedNames src
+  do
+    here <- find (p => p.plTok.tkLoc == tok.tkLoc) names
+    if isQualifierName here then
+      Some (qualifierNamed names tok.tkText)
+    else if isTypeVariable here then
+      Some (typeVariable names here)
+    else
+      None
+
+isQualifierName : Placed -> Bool
+isQualifierName p =
+  p.plTok.tkQualifier && not p.plTok.tkPath || isWrittenQualifier p
+
+-- The `Q` of `import m as Q`.
+isWrittenQualifier : Placed -> Bool
+isWrittenQualifier p =
+  p.plPlace == PlaceImport
+    && isUpperName p.plTok.tkText
+    && not p.plTok.tkPath
+    && not p.plTok.tkBraced
+
+-- The qualifier [name] is bound where an `as` writes it, and else by each import whose
+-- module gives it, at the last segment of the module's path.
+qualifierNamed : List Placed -> String -> FileName
+qualifierNamed names name =
+  let isIt p = isQualifierName p && p.plTok.tkText == name
+  let written = filter isIt names
+  match filter isWrittenQualifier written
+    [] => FileName {
+      fnBound = map (t => t.tkLoc) (derivedFrom names name),
+      fnWritten = locsOf written,
+    }
+    binders => FileName { fnBound = locsOf binders, fnWritten = locsOf written }
+
+-- The last path segment of each import that gives its module's qualifier the name
+-- [name].
+derivedFrom : List Placed -> String -> List Tok
+derivedFrom names name =
+  let segments = map (p => p.plTok) (filter (p => p.plTok.tkPath) names)
+  let isLast t rest = match rest
+    next :: _ => not (next.tkAfterDot && next.tkLoc /= t.tkLoc)
+    [] => True
+  ends isLast segments |> filter (t => moduleQualifier t.tkText == name)
+  where
+    ends _ [] = []
+    ends isLast (t :: rest) =
+      if isLast t rest then t :: ends isLast rest else ends isLast rest
+
+isTypeVariable : Placed -> Bool
+isTypeVariable p =
+  (p.plPlace == PlaceType || p.plPlace == PlaceTypeHead)
+    && not (isUpperName p.plTok.tkText)
+
+-- A variable of an interface's or an instance's head is the same in each member; any
+-- other is its member's own.
+typeVariable : List Placed -> Placed -> FileName
+typeVariable names here =
+  let alike =
+    filter
+      (p =>
+        p.plDecl == here.plDecl
+          && p.plTok.tkText == here.plTok.tkText
+          && isTypeVariable p)
+      names
+  let own =
+    if any (p => p.plMember == 0) alike then
+      alike
+    else
+      filter (p => p.plMember == here.plMember) alike
+  FileName { fnBound = take 1 (locsOf own), fnWritten = locsOf own }
+
+locsOf : List Placed -> List Loc
+locsOf = map (p => p.plTok.tkLoc)
+
+placedNames : String -> List Placed
+placedNames src = flatMap placedIn (src :: doctestSources src)
+
+placedIn : String -> List Placed
+placedIn src =
+  zipWith
+    ((tok, place) (decl, member) => Placed {
+      plTok = tok,
+      plPlace = place,
+      plDecl = decl,
+      plMember = member,
+    })
+    (placedIdentifiers src)
+    (scopesIn (fst (tokenizeWithOffsetPairs src)))
+
+-- For each identifier of [tokens], the number of its declaration and of the member of an
+-- interface or an instance it is in.
+scopesIn : List Token -> List (Int, Int)
+scopesIn tokens = go 0 0 0 False [] tokens
+  where
+    go _ _ _ _ found [] = reverse found
+    go depth decl member hasMembers found (t :: ts) = match t
+      TIndent =>
+        go
+          (depth + 1)
+          decl
+          (if depth == 0 && hasMembers then 1 else member)
+          hasMembers
+          found
+          ts
+      TDedent => go (depth - 1) decl member hasMembers found ts
+      TNewline if depth <= 0 => go 0 (decl + 1) 0 False found ts
+      TNewline if depth == 1 && hasMembers =>
+        go depth decl (member + 1) hasMembers found ts
+      TInterface | TImpl => go depth decl member True found ts
+      TIdent _ | TUpper _ =>
+        go depth decl member hasMembers ((decl, member) :: found) ts
+      _ => go depth decl member hasMembers found ts

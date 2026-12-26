@@ -318,6 +318,8 @@ fixtureCompletionImport medaka fixDir =
 --       the freshly-introduced error by reusing an earlier clean parse), AND
 --   (b) the FINAL (good) edit CONVERGES to 0 diagnostics (the last publish reflects
 --       the final text, not a stale cached one).
+-- A request follows each edit: an edit the next message already replaces is
+-- not analysed.
 -- The bad variant adds an entry-module function whose body mis-applies the
 -- imported `describe` (Option String -> String) to an Int and returns it as Int —
 -- a clear entry-module type error, while helper.mdk (the reused dep) is unchanged.
@@ -335,8 +337,11 @@ fixtureDidChangeConverges medaka fixDir =
         initializedMsg,
         didOpenMsg uri good,
         didChangeMsg uri bad,
+        requestMsg 2 "textDocument/hover" (docPosParams uri 0 0),
         didChangeMsg uri good,
+        requestMsg 3 "textDocument/hover" (docPosParams uri 0 0),
         didChangeMsg uri bad,
+        requestMsg 4 "textDocument/hover" (docPosParams uri 0 0),
         didChangeMsg uri good,
         exitMsg,
       ]

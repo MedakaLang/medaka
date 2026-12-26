@@ -1,0 +1,227 @@
+-- compiler/tools/source_repair.mdk — a source in the middle of an edit, with the
+-- declarations that do not parse left out, for the requests of an editor that are about
+-- the others.
+--
+-- What is left keeps its lines and columns: a declaration is left out by writing blanks
+-- over it.  So every tool reads the result as it reads a file, and an answer about it is
+-- an answer about the source.
+
+import array.{get as arrayAt}
+import frontend.ast.{Loc(..)}
+import frontend.parser.{parseErrorDiagnostic, parseLocatedResult}
+import frontend.parse_diagnostic.{diagnosticLoc}
+import string as S
+import list as L
+import list.{dropWhileEnd, indexed, last, reverse, takeWhile}
+import string.{join, split, splitOnce, startsWith, stripPrefix, trim}
+import support.char.{isIdentChar}
+
+-- The declarations one source may have left out.  Each costs a parse.
+repairLimit : Int
+repairLimit = 12
+
+{- | [src] with what does not parse blanked, so that the rest does: one line of a
+   declaration when that is enough, and else the declaration.  A function with a
+   signature keeps its type: its body is a `panic`.  [src] itself when it parses, and
+   when no such text is found.
+
+   > repairedText "f x =\n  let y = (\n  x\n"
+   "f x =\n           \n  x\n"
+
+   > repairedText "a = (1\nb = 2\n"
+   "      \nb = 2\n"
+
+   > repairedText "impl A Int where\n  f = 1\n  g = (1\nb = 2\n"
+   "impl A Int where\n  f = 1\n        \nb = 2\n"
+
+   > repairedText "a = 1\nb = \"x\nc = 3\n"
+   "a = 1\n      \nc = 3\n"
+
+   > repairedText "a : Int\na = (1\nb = a\n"
+   "a : Int\na = panic \"\"\nb = a\n"
+
+   > repairedText "a = 1\n"
+   "a = 1\n" -}
+export
+repairedText : String -> String
+repairedText = repairedWith (line chunk text =>
+  let out =
+    if isSigned chunk text then
+      stubbed "panic \"\"" chunk text
+    else
+      blanked chunk text
+  mended line chunk out text)
+
+{- | `repairedText` with a function that is left out kept as a name, its body `()`, so
+   that its uses are still uses of it.  Its type is lost: this is a text to look names
+   up in.
+
+   > namesText "f x = (1\nb = f 2\n"
+   "f x = ()\nb = f 2\n" -}
+export
+namesText : String -> String
+namesText = repairedWith (line chunk text =>
+  mended line chunk (stubbed "()" chunk text) text)
+
+repairedWith : (Int -> Chunk -> String -> String) -> String -> String
+repairedWith repair src = go repairLimit src
+  where
+    go fuel text = match errorLine text
+      None => text
+      Some line =>
+        if fuel == 0 then
+          src
+        else match brokenChunk (chunksOf text) line
+          None => src
+          Some chunk => go (fuel - 1) (repair line chunk text)
+
+-- [text] with one line of [chunk] blanked when the rest of it then parses, the line its
+-- error is on or the one above, or the last of what is no function, and else
+-- [otherwise'].
+mended : Int -> Chunk -> String -> String -> String
+mended line chunk otherwise' text =
+  let without at = blankLines (== at) chunk.chText
+  let parses at = at > 0 && isNone (errorLine (without at))
+  let own = line - chunk.chFirst
+  -- a bracket left open on the last line is reported below the declaration
+  let ends =
+    if isSome (clauseHead chunk) then [] else [chunk.chLast - chunk.chFirst]
+  match find parses ([own, own - 1] ++ ends)
+    Some at => blankLines (== chunk.chFirst + at) text
+    None => otherwise'
+
+-- The first line of [chunk] that is no modifier, and how many are above it.
+headLine : Chunk -> (Int, String)
+headLine chunk =
+  let rows = split "\n" chunk.chText
+  let above = length (takeWhile isModifier rows)
+  (above, optionOr "" (arrayAt above (arrayFromList rows)))
+
+-- Whether [text] has a signature of the function [chunk] is a clause of.
+isSigned : Chunk -> String -> Bool
+isSigned chunk text =
+  let name = split " " (snd (headLine chunk)) |> L.head |> optionOr ""
+  let signs line =
+    startsWith "\{name} :" (optionOr line (stripPrefix "export " line))
+  name /= "" && any signs (split "\n" text)
+
+-- What is before the `=` of the function's clause that [chunk] is.
+clauseHead : Chunk -> Option String
+clauseHead chunk =
+  let head = snd (headLine chunk)
+  let kept = match splitOnce " =" (head ++ " ")
+    Some (before, _) => before
+    None => head
+  if isIdentStart (S.take 1 kept) && isNone (errorLine "\{kept} = ()\n") then
+    Some kept
+  else
+    None
+
+-- [text] with [chunk] blanked but for the head of a function's clause, of this [body].
+stubbed : String -> Chunk -> String -> String
+stubbed body chunk text =
+  let above = fst (headLine chunk)
+  let blank = blanked chunk text
+  match clauseHead chunk
+    None => blank
+    Some head =>
+      let put (i, line) =
+        if i == chunk.chFirst + above then "\{head} = \{body}" else line
+      join "\n" (map put (indexed (split "\n" blank)))
+
+isIdentStart : String -> Bool
+isIdentStart c = c /= "" && S.toLower c == c && c /= "@"
+
+-- The line a source's first parse error is on, from 0.
+errorLine : String -> Option Int
+errorLine text = match parseLocatedResult text
+  Ok _ => None
+  Err e =>
+    let (Loc _ line _ _ _) = diagnosticLoc (parseErrorDiagnostic e)
+    Some (line - 1)
+
+-- The lines of one declaration, from 0, the last included, with its text.
+data Chunk = { chFirst : Int, chLast : Int, chText : String }
+
+-- The declaration an error on [line] is of: the nearest at or above it that does not
+-- parse alone, since an open bracket is reported where a later declaration starts, and
+-- else the one the line is in.
+brokenChunk : List Chunk -> Int -> Option Chunk
+brokenChunk chunks line =
+  let above = reverse (filter (c => c.chFirst <= line) chunks)
+  match find (c => isSome (errorLine c.chText)) above
+    Some chunk => Some chunk
+    None => find (c => trim c.chText /= "") above
+
+-- The declarations of a source by its layout alone: each starts at a line whose first
+-- column has a name or an attribute, a modifier alone on its line belonging to what is
+-- below it.
+chunksOf : String -> List Chunk
+chunksOf text =
+  let rows = indexed (split "\n" text)
+  let (done, open, _) = fold step ([], [], False) rows
+  reverse (closed open done)
+  where
+    step (done, open, held) (i, line) =
+      if startsChunk line && not held then
+        (closed open done, [(i, line)], isModifier line)
+      else if isEmpty open then
+        (done, [], False)
+      else
+        (
+          done,
+          (i, line) :: open,
+          held && not (startsChunk line && not (isModifier line)),
+        )
+
+closed : List (Int, String) -> List Chunk -> List Chunk
+closed open done =
+  let rows = dropWhileEnd ((_, line) => isBetween line) (reverse open)
+  match (rows, last rows)
+    ((first, _) :: _, Some (end, _)) =>
+      Chunk {
+          chFirst = first,
+          chLast = end,
+          chText = join "\n" (map snd rows) ++ "\n",
+        }
+        :: done
+    _ => done
+
+startsChunk : String -> Bool
+startsChunk line = match arrayAt 0 (stringToChars line)
+  Some c => isIdentChar c || c == '@'
+  None => False
+
+isModifier : String -> Bool
+isModifier line =
+  let word = trim line
+  word == "export" || word == "public export" || startsWith "@" word
+
+-- A blank line or a comment of the first column, which is of the declaration below it.
+isBetween : String -> Bool
+isBetween line = trim line == "" || startsWith "--" line || startsWith "{-" line
+
+blanked : Chunk -> String -> String
+blanked chunk = blankLines (i => chunk.chFirst <= i && i <= chunk.chLast)
+
+blankLines : (Int -> Bool) -> String -> String
+blankLines isOut text =
+  let blank (i, line) =
+    if isOut i then
+      stringFromChars
+        (map (c => if c == '\r' then c else ' ') (stringToChars line))
+    else
+      line
+  join "\n" (map blank (indexed (split "\n" text)))
+
+{- | [src] with blanks for all but the declaration that has [line], counted from 1.
+
+   > declarationAlone 2 "a = 1\nb = 2\nc = 3\n"
+   "     \nb = 2\n     \n" -}
+export
+declarationAlone : Int -> String -> String
+declarationAlone line src =
+  let at = line - 1
+  match find (c => c.chFirst <= at && at <= c.chLast) (chunksOf src)
+    None => src
+    Some own => blankLines (i => i < own.chFirst || i > own.chLast) src

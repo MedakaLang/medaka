@@ -493,8 +493,8 @@ inferPatRec env at name org fields =
 -- (the record itself is already-reported unknown; see inferPatRec error path)
 bindRecPatFieldsFresh : TcEnv -> List RecPatField -> List (String, Scheme)
 bindRecPatFieldsFresh _env [] = []
-bindRecPatFieldsFresh env ((RecPatField fname _ bid mp) :: rest) =
-  inferRecPatFieldWith env (freshVar env.teDyn.dcModule ()) fname bid mp
+bindRecPatFieldsFresh env (field :: rest) =
+  inferRecPatFieldWith env (freshVar env.teDyn.dcModule ()) field
     ++ bindRecPatFieldsFresh env rest
 
 inferPatRecWith : TcEnv ->
@@ -534,7 +534,7 @@ inferRecPatField : TcEnv ->
   OrdMap Mono ->
   RecPatField ->
   List (String, Scheme)
-inferRecPatField env rname fieldTypes (RecPatField fname loc bid mp) =
+inferRecPatField env rname fieldTypes (field@(RecPatField fname loc _ _)) =
   match omLookup fname fieldTypes
     None =>
       pushTypeErrorAt
@@ -542,21 +542,15 @@ inferRecPatField env rname fieldTypes (RecPatField fname loc bid mp) =
         TUnknownField
         (orElseLoc (writtenLoc loc) env.teDyn.dcModule.mcLoc)
         (unknownFieldMsg fname rname)
-      inferRecPatFieldWith env (freshVar env.teDyn.dcModule ()) fname bid mp
-    Some ft => inferRecPatFieldWith env ft fname bid mp
+      inferRecPatFieldWith env (freshVar env.teDyn.dcModule ()) field
+    Some ft => inferRecPatFieldWith env ft field
 
--- A pun binds the field's own type.  It is published to the runtime-type table
--- but not to the LSP hover list, which has never carried puns.
-inferRecPatFieldWith : TcEnv ->
-  Mono ->
-  String ->
-  BinderId ->
-  Option Pat ->
-  List (String, Scheme)
-inferRecPatFieldWith env ft fname bid None =
-  recordBinderType env.teDyn.dcModule.mcGraph bid fname ft None False
+-- A pun binds the field's own type, at the label's place.
+inferRecPatFieldWith : TcEnv -> Mono -> RecPatField -> List (String, Scheme)
+inferRecPatFieldWith env ft (RecPatField fname loc bid None) =
+  recordLocalBind env.teDyn.dcModule fname (Some loc) bid ft []
   [(fname, monoScheme ft)]
-inferRecPatFieldWith env ft _ _ (Some p) =
+inferRecPatFieldWith env ft (RecPatField _ _ _ (Some p)) =
   let pr = inferPatNode env p
   bindPat env p (fst pr) ft
   snd pr

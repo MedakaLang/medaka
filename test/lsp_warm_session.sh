@@ -293,9 +293,9 @@ if before != "show : Int":
     bad.append("  before the disk edit: hover answered %r, expected 'show : Int'" % before)
 if after != "show : String":
     bad.append("  after the disk edit: hover answered %r, expected 'show : String'" % after)
-# The name in an import list is no use of it, so it is in no answer.
-MAIN = [("main.mdk", 2, 7)]
-OTHER = [("other.mdk", 2, 8)]
+# The name in an import list is a place of it too.
+MAIN = [("main.mdk", 0, 12), ("main.mdk", 2, 7)]
+OTHER = [("other.mdk", 0, 12), ("other.mdk", 2, 8)]
 want = [MAIN + OTHER + [("sib.mdk", 1, 0)]] * 2 + [
     MAIN + OTHER + [("sib.mdk", 3, 0)], [("sib.mdk", 3, 0)],
     MAIN + [("sib.mdk", 3, 0)]]

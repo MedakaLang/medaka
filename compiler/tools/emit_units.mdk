@@ -109,7 +109,7 @@ import backend.llvm_emit.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, keys as hashKeys}
 import list.{range, reverse, sort, sortOn, take, zip}
-import string.{contains, join, lines, split, startsWith}
+import string.{contains, join, lines, split, splitOnce, startsWith}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -582,6 +582,24 @@ candidatesPath store weak = "\{store.storeDir}/\{weak}.keys"
 candidateLimit : Int
 candidateLimit = 8
 
+-- Every text the store holds but a unit's IR and a list of candidate keys is
+-- kept under its own digest, a line before it, and one that does not answer to
+-- it is read as absent, as is one cut short: what a unit's files say decides
+-- the code of its readers, and the damage would show in none of them.  A
+-- candidate key is held to what it is the digest of (`isHeld`), and a unit's IR
+-- to the digest beside it, before it is compiled (`driver.unit_objects`).
+sealed : String -> String
+sealed text = "\{sha256Hex text}\n\{text}"
+
+readSealed : String -> <IO> Option String
+readSealed path = match map (splitOnce "\n") (readFile path)
+  Ok (Some (digest, text)) if sha256Hex text == digest => Some text
+  _ => None
+
+-- The digest of the IR of the unit keyed [key].
+irDigestPath : UnitStore -> String -> String
+irDigestPath store key = "\{store.storeDir}/\{key}.sum"
+
 -- The names the lowering of the unit keyed [key] read.
 readsPath : UnitStore -> String -> String
 readsPath store key = "\{store.storeDir}/\{key}.reads"
@@ -611,9 +629,10 @@ heldKey run state mid weak = match (
 -- Whether the store holds under [candidate] a lowering of the unit whose weak
 -- key is [weak], each of whose reads has the answer [answer] gives it.
 isHeld : UnitStore -> String -> (String -> String) -> String -> <IO> Bool
-isHeld store weak answer candidate = match readFile (readsPath store candidate)
-  Ok reads => strongKey weak (fileLines reads) answer == candidate
-  Err _ => False
+isHeld store weak answer candidate =
+  match readSealed (readsPath store candidate)
+    Some reads => strongKey weak (fileLines reads) answer == candidate
+    None => False
 
 -- The key `heldKey` finds for the unit [mid], or else the one the process of
 -- this run that claimed it left beside its claim (`attempt`).  The keys under a
@@ -1061,16 +1080,16 @@ storedFiles store key =
   ("\{stem}.ll", "\{stem}.rows", "\{stem}.facts", "\{stem}.iface")
 
 -- The IR file of the unit keyed [key] and what it tells the units that see
--- it, when the store holds all of the unit.
+-- it, when the store holds all of the unit undamaged but for its IR.
 storedUnit : UnitRun -> Option String -> <IO> Option (String, Handed)
 storedUnit run key = match (run.runStore, key)
   (Some store, Some k) =>
     let (ll, rows, facts, iface) = storedFiles store k
     if fileExists ll
-      && fileExists rows
-      && fileExists facts then match readFile iface
-      Ok text => Some (ll, handedOf text)
-      Err _ => None
+      && fileExists (irDigestPath store k)
+      && isSome (readSealed rows)
+      && isSome (readSealed facts) then
+      map (text => (ll, handedOf text)) (readSealed iface)
     else
       None
   _ => None
@@ -1079,8 +1098,8 @@ storedUnit run key = match (run.runStore, key)
 readStored : UnitStore -> String -> <IO> Result String UnitOut
 readStored store key =
   let (_, rowsPath, factsPath, _) = storedFiles store key
-  match (readFile rowsPath, readFile factsPath)
-    (Ok rowsText, Ok factsText) => match (
+  match (readSealed rowsPath, readSealed factsPath)
+    (Some rowsText, Some factsText) => match (
       decodeUnitRows rowsText,
       decodeUnitFacts factsText,
     )
@@ -1190,12 +1209,12 @@ withBodiesOf run (mid :: rest) state = match (
 )
   (Some store, Some key) if not (omHasKey mid state.stBodyUnits) =>
     let (_, _, _, iface) = storedFiles store key
-    match readFile iface
-      Ok text =>
+    match readSealed iface
+      Some text =>
         let known = withHanded mid (handedOf text) state
         -- the record gave this unit's interface digest
         withBodiesOf run rest { known | stIfaces = state.stIfaces }
-      Err _ => withBodiesOf run rest state
+      None => withBodiesOf run rest state
   _ => withBodiesOf run rest state
 
 -- Emit the program [units] a unit at a time: the entry's unit, the last, on
@@ -1439,7 +1458,7 @@ attempt run claims pass (mid, decls) =
               let after = Ref ready
               lowerOne
                 run
-                0
+                None
                 (mid, decls)
                 visible
                 weak
@@ -1533,7 +1552,7 @@ emitFrom run n ((mid, decls) :: rest) state =
         Ok ready =>
           lowerOne
             run
-            n
+            (Some n)
             (mid, decls)
             visible
             weak
@@ -2162,17 +2181,19 @@ patNamed name (PAnn p _ | PLoc _ p) = patNamed name p
 patNamed _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = ()
 
 -- Lower and emit the unit [mid], which sees [visible], and go on with [next]
--- from the state that holds what it hands on.
+-- from the state that holds what it hands on.  [number] names the file of a
+-- unit the store does not hold; none when another process looks for the unit
+-- in the store, and a store that does not take it then ends the emission.
 -- lint-disable-next-line rule-threaded-invariant
 lowerOne : UnitRun ->
-  Int ->
+  Option Int ->
   (String, List Decl) ->
   List (String, List Decl) ->
   Option String ->
   (UnitState -> <IO> Unit) ->
   UnitState ->
   <IO> Unit
-lowerOne run n (mid, decls) visible weak next state =
+lowerOne run number (mid, decls) visible weak next state =
   let imported =
     flatMap
       ((other, _) => match omLookup other state.stOuts
@@ -2226,9 +2247,9 @@ lowerOne run n (mid, decls) visible weak next state =
         let files =
           if isEntry then
             putStr made.lwText
-            Ok []
+            Ok ([], False)
           else
-            written run n key weak [
+            written run mid number key weak [
               made.lwText,
               rowsText,
               factsText,
@@ -2237,13 +2258,13 @@ lowerOne run n (mid, decls) visible weak next state =
             ]
         match files
           Err why => refuse "unit \{mid}: \{why}"
-          Ok file => match handedOn rows told rowsText factsText
+          Ok (file, isKept) => match handedOn rows told rowsText factsText
             Err why => refuse "unit \{mid}: \{why}"
             Ok out =>
               let after = withOut mid out state
               let kept = match key
-                Some k => withStored mid k handed after
-                None => after
+                Some k if isKept => withStored mid k handed after
+                _ => after
               next { kept |
                 stFiles = file ++ kept.stFiles,
                 stEntry = if isEntry then made.lwText else kept.stEntry,
@@ -2253,40 +2274,54 @@ lowerOne run n (mid, decls) visible weak next state =
 -- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
 -- are its IR, its rows, its emitter facts, what it tells the units that see it
 -- and the names its lowering read, to the store, and its key first among
--- those under its weak key; any other's IR beside the manifest.  Answers the IR
--- file the manifest lists.  The list of keys is moved into place last, so a
--- process that reads a key from it finds the unit.
+-- those under its weak key; any other's IR beside the manifest, where that of
+-- a keyed unit goes too when the store does not take it, on a full disk or one
+-- that may not be written: the store only saves time.  Answers the IR file the
+-- manifest lists and whether the store holds the unit.  The list of keys is moved
+-- into place last, so a process that reads a key from it finds the unit.
 written : UnitRun ->
-  Int ->
+  String ->
+  Option Int ->
   Option String ->
   Option String ->
   List String ->
-  <IO> Result String (List String)
-written run n key weak texts = match (run.runStore, key, weak, texts)
+  <IO> Result String (List String, Bool)
+written run mid number key weak texts = match (run.runStore, key, weak, texts)
   (Some store, Some k, Some w, [text, rowsText, factsText, handedText, readsText]) =>
     let (ll, rowsPath, factsPath, ifacePath) = storedFiles store k
     let earlier = match readFile (candidatesPath store w)
       Ok listed => filter (/= k) (fileLines listed)
       Err _ => []
-    map
-      (_ => [ll])
-      (writeAllAtomically [
-        (ll, text),
-        (rowsPath, rowsText),
-        (factsPath, factsText),
-        (ifacePath, handedText),
-        (readsPath store k, readsText),
-        (
-          candidatesPath store w,
-          joinNl (k :: take (candidateLimit - 1) earlier) ++ "\n",
-        ),
-      ])
-  (_, _, _, text :: _) =>
-    let file = "\{run.runDir}/u\{debug n}.ll"
-    match writeFile file text
-      Ok _ => Ok [file]
-      Err reason => Err "not written: \{debug reason}"
+    let kept = writeAllAtomically [
+      (ll, text),
+      (irDigestPath store k, sha256Hex text ++ "\n"),
+      (rowsPath, sealed rowsText),
+      (factsPath, sealed factsText),
+      (ifacePath, sealed handedText),
+      (readsPath store k, sealed readsText),
+      (
+        candidatesPath store w,
+        joinNl (k :: take (candidateLimit - 1) earlier) ++ "\n",
+      ),
+    ]
+    match (kept, number)
+      (Ok _, _) => Ok ([ll], True)
+      (Err why, None) => Err why
+      (Err why, Some n) =>
+        ePutStrLn "units: the store does not take \{mid}: \{why}"
+        besideManifest run n text
+  (_, _, _, text :: _) => besideManifest run (optionOr 0 number) text
   _ => Err "not written: no text"
+
+besideManifest : UnitRun ->
+  Int ->
+  String ->
+  <IO> Result String (List String, Bool)
+besideManifest run n text =
+  let file = "\{run.runDir}/u\{debug n}.ll"
+  match writeFile file text
+    Ok _ => Ok ([file], False)
+    Err reason => Err "not written: \{debug reason}"
 
 -- Whether every lowered unit goes through its stored form
 -- (`MEDAKA_UNIT_ROUNDTRIP=1`), so that a run with no store hands on what a
@@ -2398,7 +2433,7 @@ data ProgramRecord = ProgramRecord {
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-6"
+recordMagic = "mdk-prog-7"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -2473,7 +2508,7 @@ writeBase dir store keyConfig record entryIr = match encodeRecord record
   Some body =>
     let (recPath, llPath) =
       baseFiles dir store keyConfig record.prFiles (recordMids record)
-    attempted (writeAllAtomically [(llPath, entryIr), (recPath, body)])
+    attempted (writeAllAtomically [(llPath, entryIr), (recPath, sealed body)])
 
 -- The record and entry IR at [paths], when both read and the record is of the
 -- trap-site [files].
@@ -2481,10 +2516,10 @@ recordAt : (String, String) ->
   List (String, String) ->
   <IO> Option (ProgramRecord, String)
 recordAt (recPath, llPath) files = match (
-  map decodeRecord (readFile recPath),
+  andThen (readSealed recPath) decodeRecord,
   readFile llPath,
 )
-  (Ok (Some record), Ok entryText) if record.prFiles == files =>
+  (Some record, Ok entryText) if record.prFiles == files =>
     Some (record, entryText)
   _ => None
 
@@ -2637,10 +2672,9 @@ saveRecord run state = match run.runStore
         run.runSource
         run.runFileList
         (map fst run.runUnits)
-    let unitsAt path = match map decodeRecord (readFile path)
-      Ok (Some earlier) => earlier.prUnits
-      _ => []
-    let last = unitsAt recPath
+    let last = match andThen (readSealed recPath) decodeRecord
+      Some earlier => earlier.prUnits
+      None => []
     -- The surface of a module whose source is the one last recorded is the
     -- one recorded with it.  A program with no record of its own, one whose
     -- modules are not those of the last emission, reads the record of that
@@ -2761,10 +2795,10 @@ writeRecord store keyConfig srcName record entryIr =
               Some text => [(llPath, text)]
               None => [])
             ++ [
-              (recPath, body),
+              (recPath, sealed body),
               (lastPath store keyConfig srcName, joinNl mids ++ "\n"),
-              (lastRecordPath store keyConfig srcName, body),
-              (sharedRecordPath store keyConfig record.prEntry, body),
+              (lastRecordPath store keyConfig srcName, sealed body),
+              (sharedRecordPath store keyConfig record.prEntry, sealed body),
             ]))
 
 -- A copy of the record of the last emission of the entry [srcName] under
@@ -2797,11 +2831,12 @@ lastRecordOf : UnitStore ->
   String ->
   <IO> Option ProgramRecord
 lastRecordOf store keyConfig srcName entry =
-  match readFile (lastRecordPath store keyConfig srcName)
-    Ok text => decodeRecord text
-    Err _ => match readFile (sharedRecordPath store keyConfig entry)
-      Ok text => decodeRecord text
-      Err _ => None
+  match readSealed (lastRecordPath store keyConfig srcName)
+    Some text => decodeRecord text
+    None =>
+      andThen
+        (readSealed (sharedRecordPath store keyConfig entry))
+        decodeRecord
 
 -- The units of the last record whose surface is the one a module of the same
 -- source has in the program of [run].  A surface says whether the module's test
@@ -3482,7 +3517,8 @@ partFrom run plan pending start = go pending start []
               match readBack run (filter (/= mid) (map fst visible)) state
                 Err _ =>
                   gaveUp run.runDir "the store does not hold what \{mid} sees"
-                Ok ready => lowerOne run 0 (mid, decls) visible weak next ready
+                Ok ready =>
+                  lowerOne run None (mid, decls) visible weak next ready
             _ => gaveUp run.runDir "\{mid} is lowered under no key"
         None => gaveUp run.runDir "\{mid} is no unit of the last emission"
 
@@ -3504,8 +3540,8 @@ readersOf run plan mid was now = match run.runStore
   Some store if was /= now =>
     let (_, _, _, before) = storedFiles store was
     let (_, _, _, after) = storedFiles store now
-    match (readFile before, readFile after)
-      (Ok a, Ok b) =>
+    match (readSealed before, readSealed after)
+      (Some a, Some b) =>
         let moved =
           movedBodies (handedOf a).handedBodies (handedOf b).handedBodies
         if omSize moved == 0 then
@@ -3520,8 +3556,8 @@ readersOf run plan mid was now = match run.runStore
               ((u : UnitRecord) =>
                 if any (== u.recMid) plan.ppChanged then
                   None
-                else match readFile (readsPath store u.recKey)
-                  Ok text if not
+                else match readSealed (readsPath store u.recKey)
+                  Some text if not
                     (any (name => omHasKey name moved) (fileLines text)) => None
                   _ => Some u.recMid)
               plan.ppRecord.prUnits

@@ -208,7 +208,7 @@ import types.tc_diag.{
   typeScopeIn
 }
 import types.tc_elab.{selfDeclArities, selfDeclMask}
-import types.tc_pat.{recordBinderType, settleDeferredPatLits}
+import types.tc_pat.{recordBinderType, recordHoverBinder, settleDeferredPatLits}
 import types.tc_infer_records.{recordFieldNames}
 import types.invocation_basis.{recordInvocationView}
 import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
@@ -1310,6 +1310,7 @@ extendPropParams env ((PropParam x at _ ty) :: rest) =
   let mctx = mctxAtIfSome (Some at) env.teDyn.dcModule
   refuseBinderRow mctx ty
   let (declared, _, _) = astTypeFreshTbl mctx ty
+  recordHoverBinder env.teDyn.dcModule x (Some at) declared []
   extendPropParams (extendLocalVar env x (monoScheme declared)) rest
 
 -- The settle sequence at the module's quiescence (DICT-SEMANTICS §3, §6.2 T4), over the

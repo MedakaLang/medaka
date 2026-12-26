@@ -693,9 +693,15 @@ test "a name's definition, references, implementations and search follow its bin
               (at "main.mdk:   ^weigh : a -> Int")),
         ),
         (
-          "references of a field: certain where one field is reached, counted where two are",
+          "references of a field: certain where one field is reached or its constructor is written, counted where the type decides",
           expectEqual
-            (Some (["ring.mdk: onlyBeta c = c.^radius"], 3))
+            (Some (
+              [
+                "main.mdk: round = B.Circle { ^radius = 3 }",
+                "ring.mdk: onlyBeta c = c.^radius",
+              ],
+              1,
+            ))
             (map
               (s =>
                 let r = references snap False (OfSymbol s)
@@ -1807,7 +1813,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
         "a field another field may be",
         inBoth
           []
-          ["INCOMPLETE", "read a field of this name", "onlyBeta c = c.radius"]
+          ["INCOMPLETE", "reads a field of this name", "onlyBeta c = c.radius"]
           ["\"possibleFieldUses\"", "\"possibleUses\""]
           (ask
             ReferencesAnswer
