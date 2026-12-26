@@ -20,6 +20,7 @@ dNewtypeUnresolved : Bool -> String -> List String -> List (Option KindAnn) -> S
 dTypeAliasUnresolved : Bool -> String -> List String -> List (Option KindAnn) -> Ty -> Decl
 declAttrs : Decl -> List Attr
 declBinderNames : Decl -> List String
+declHeadSite : Loc
 declNameLoc : Decl -> Option Loc
 declaredRecordFieldOrders : List Decl -> List (String, List String)
 defaultReceiverDict : String -> String

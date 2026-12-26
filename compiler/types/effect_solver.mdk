@@ -9,7 +9,7 @@ import types.effect_authority.{
   authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
   linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
   authOrder, authTop, authvarDomain, pathReadingUnmet, authPathBeyond,
-  authUnknownTextVars
+  authUnknownTextVars, authUnheldTexts, authvarBinder, AuthBinder(..)
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -165,6 +165,10 @@ public export data ScopeOutcome c = ScopeOutcome {
   -- domain's top because the lower side names an open text variable
   -- (`orderWidened`)
   esoWidened : List (AuthWanted c),
+  -- the obligations whose upper variable, a pattern-ranging one, took its
+  -- domain's top from a text no pattern holds where a path is compared, each
+  -- with the domain the variable's binder writes (`unheldWidened`)
+  esoUnheld : List (String, AuthWanted c),
 }
 
 export
@@ -773,8 +777,10 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   -- Authorities first: an argument's lower bounds decide a callee's flexible
   -- authority before any row is compared, so a row check sees concrete atoms
   -- wherever the body determined them.
+  let patterned = patternUppers scope.essAuthorities.value
   let _ = solveOwnedStaged scope rigidAuths roles widen
   let widened = orderWidened (reverseL scope.essAuthorities.value)
+  let unheld = unheldWidened patterned (reverseL scope.essAuthorities.value)
   let summaries = M.values scope.essNodes.value
   let untransferred =
     filter
@@ -879,6 +885,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     esoFailures = failures ++ authFailures,
     esoResiduals = residuals,
     esoWidened = widened,
+    esoUnheld = unheld,
   }
 
 -- The obligations of a scope just solved whose upper side is a path or a
@@ -898,6 +905,41 @@ orderWidened wanteds =
           && authIsTop (AVar cell)
           && isNonEmptyL (authUnknownTextVars (authvarDomain cell) w.awLower)
       _ => False)
+    wanteds
+
+-- The pattern-ranging variables on the upper side of [wanteds], each with
+-- the domain its binder writes.  Read before the solve: a link keeps neither
+-- the range nor the binder.
+patternUppers : List (AuthWanted c) -> Map Int String
+patternUppers wanteds =
+  fold
+    (acc w => match w.awUpper
+      AVar cell if isUnboundAuth cell && authvarIsPattern cell =>
+        M.insert
+          (authvarId cell)
+          (optionOr "" (map (b => b.abDomain) (authvarBinder cell)))
+          acc
+      _ => acc)
+    M.empty
+    wanteds
+
+-- The obligations of a scope just solved whose upper variable, one of
+-- [patterned], stands for its domain's top while the lower side holds a text
+-- no pattern holds in both orders (`authUnheldTexts`): a pattern-ranging
+-- variable has no other least solution above one (`patternAbove`), and
+-- nothing else says which text widened it.  A variable of any other range
+-- keeps the exact text, and is the top for some other reason.
+unheldWidened : Map Int String ->
+  List (AuthWanted c) ->
+  List (String, AuthWanted c)
+unheldWidened patterned wanteds =
+  flatMap
+    (w => match w.awUpper
+      AVar cell => match M.get (authvarId cell) patterned
+        Some domain if authIsTop (AVar cell)
+          && isNonEmptyL (authUnheldTexts w.awLower) => [(domain, w)]
+        _ => []
+      _ => [])
     wanteds
 
 -- What still fails after the least solutions may hold a flexible row this

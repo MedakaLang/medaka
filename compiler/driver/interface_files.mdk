@@ -16,7 +16,7 @@ import driver.loader.{
   loadErrorMessage, loadedSourceOf, loadedSourceDigest, availableModuleIds
 }
 import io.{runCommandOk}
-import frontend.visibility.{declUseIds, useModuleIds}
+import frontend.visibility.{declUseIds, exportedValueNames, useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..),
@@ -44,7 +44,7 @@ import frontend.parser.{ParseError, parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
-import frontend.decl_heads.{declHeads}
+import frontend.decl_heads.{moduleHeads}
 import frontend.observed_decls.{observedDecls, observedRead, observedText}
 import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
@@ -556,7 +556,7 @@ sourcePart _ src = map (decls => (WholePart, decls)) (parseLocatedResult src)
 export
 savedSyntaxFile : InterfaceKey -> List Decl -> String
 savedSyntaxFile key decls =
-  encodeModuleDecls key (importsOf decls) (declHeads isDriverPin decls) decls
+  encodeModuleDecls key (importsOf decls) (headsOfModule decls) decls
 
 -- `savedSyntaxFile` with an empty whole part, for a keeper whose readers take
 -- the heads or the imports and parse the source for the rest (a check's store,
@@ -564,7 +564,13 @@ savedSyntaxFile key decls =
 export
 savedHeadsFile : InterfaceKey -> List Decl -> String
 savedHeadsFile key decls =
-  encodeModuleDecls key (importsOf decls) (declHeads isDriverPin decls) []
+  encodeModuleDecls key (importsOf decls) (headsOfModule decls) []
+
+-- A module's heads as a check hands them on and a file keeps them
+-- (`frontend.decl_heads.moduleHeads`).
+export
+headsOfModule : List Decl -> List Decl
+headsOfModule decls = moduleHeads isDriverPin (exportedValueNames decls) decls
 
 importsOf : List Decl -> List Decl
 importsOf decls = filter (decl => not (isEmpty (declUseIds decl))) decls
@@ -1093,10 +1099,7 @@ headsBefore heads already loaded = go loaded
     go [entry] = [entry]
     go ((mid, path, decls) :: rest) =
       let kept =
-        if heads mid && not (already path) then
-          declHeads isDriverPin decls
-        else
-          decls
+        if heads mid && not (already path) then headsOfModule decls else decls
       (mid, path, kept) :: go rest
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the

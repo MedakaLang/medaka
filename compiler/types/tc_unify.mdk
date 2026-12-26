@@ -103,9 +103,9 @@ import types.tc_diag.{
   pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
-  authorityWholeLabelCause, locKey, authorityCoverMsg, authorityIndexMsg,
-  authorityOrderMsg, authorityPathRefusal, orderRefusal, orderRefusalMsg,
-  namePatternRefusal, namePatternRefusalMsg, refusalSubject,
+  authorityWholeLabelCause, authorityUnheldCause, locKey, authorityCoverMsg,
+  authorityIndexMsg, authorityOrderMsg, authorityPathRefusal, orderRefusal,
+  orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg, refusalSubject,
   authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
   constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
   doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
@@ -134,6 +134,7 @@ import types.effect_authority.{
   authTop,
   authOpenTextVars,
   authUnknownTextVars,
+  authUnheldTexts,
   authvarDomain,
   authvarId,
   authvarIsPattern,
@@ -228,7 +229,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{head, drop, partition, replicate, somes, take}
+import list.{head, drop, findMap, partition, replicate, somes, take}
 import support.ordmap.{omHasKey, omInsert, omKeys, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -1085,7 +1086,47 @@ keepWholeLabelRead : ModuleCtx ->
   Unit
 keepWholeLabelRead mctx fn at cell lower =
   if isNonEmptyL (authUnknownTextVars (authvarDomain cell) lower) then
-    keepReadAt mctx fn at cell None
+    keepReadAt mctx (readingOf fn at cell)
+
+-- [cell], a pattern-ranging variable whose binder writes [domain], has taken
+-- a text of [lower] that no pattern holds where a path is compared, and
+-- stands for its domain's top (`patternAbove`,
+-- compiler/types/effect_authority.mdk).  The place is kept as a reading is,
+-- with the reason and the label.
+export
+keepUnheldRead : ModuleCtx ->
+  String ->
+  Option Loc ->
+  Ref Authvar ->
+  Authority ->
+  String ->
+  Unit
+keepUnheldRead mctx fn at cell lower domain =
+  let refusal =
+    findMap
+      (pair => authorityPathRefusal (fst pair) (snd pair))
+      (authUnheldTexts lower)
+  let read = readingOf fn at cell
+  match refusal
+    Some why => keepReadAt mctx { read |
+      wrWhy = Some why,
+      wrLabel = binderLabelName domain,
+    }
+    None => ()
+
+-- The label a binder's written domain names (` @Store*` names `Store`), and
+-- none where it writes anything else.
+binderLabelName : String -> String
+binderLabelName domain = match reverseL (splitOnChar '@' domain)
+  written :: _ :: _ => match splitOnChar '*' written
+    name :: _ if plainWord name => name
+    _ => ""
+  _ => ""
+
+plainWord : String -> Bool
+plainWord s = match (splitOnChar ' ' s, splitOnChar '"' s)
+  ([_], [_]) => True
+  _ => False
 
 -- Two qualifiers are about to be made one authority, [upper] above [lower]
 -- for this half.  Variables of two orders that bound each other each take
@@ -1096,28 +1137,29 @@ keepWholeLabelRead mctx fn at cell lower =
 keepWholeLabelCandidate : ModuleCtx -> Authority -> Authority -> Unit
 keepWholeLabelCandidate mctx (AVar cell) lower
   | isNonEmptyL (authOpenTextVars (authvarDomain cell) lower) =
-    keepReadAt mctx mctx.mcCells.currentFn.value mctx.mcLoc cell (Some cell)
+    let read = readingOf mctx.mcCells.currentFn.value mctx.mcLoc cell
+    keepReadAt mctx { read | wrAwaited = Some cell }
 keepWholeLabelCandidate _ _ _ = ()
 
+-- A reading at [at] in the binding [fn] of a variable of [cell]'s domain, as
+-- the solve finds one for a text not known.
+readingOf : String -> Option Loc -> Ref Authvar -> WholeLabelRead
+readingOf fn at cell = WholeLabelRead {
+  wrFn = fn,
+  wrOrder = orderKey (authvarDomain cell),
+  wrLabel = "",
+  wrWhy = None,
+  wrLoc = at,
+  wrDeclared = None,
+  wrAwaited = None,
+}
+
 -- A place the solve found replaces one still waiting on its variable there.
-keepReadAt : ModuleCtx ->
-  String ->
-  Option Loc ->
-  Ref Authvar ->
-  Option (Ref Authvar) ->
-  Unit
-keepReadAt mctx fn at cell awaited =
-  let top = authvarDomain cell
+keepReadAt : ModuleCtx -> WholeLabelRead -> Unit
+keepReadAt mctx read =
   let (open, reads) = mctx.mcCells.wholeLabelReads.value
-  let key = locKey at
-  let read = WholeLabelRead {
-    wrFn = fn,
-    wrOrder = orderKey top,
-    wrLoc = at,
-    wrDeclared = None,
-    wrAwaited = awaited,
-  }
-  match (omLookup key reads, awaited)
+  let key = locKey read.wrLoc
+  match (omLookup key reads, read.wrAwaited)
     (None, _) =>
       mctx.mcCells.wholeLabelReads := (key :: open, omInsert key read reads)
     (Some held, None) if isSome held.wrAwaited =>
@@ -1147,9 +1189,11 @@ export
 wholeLabelCause : ModuleCtx -> String -> List Atom -> String
 wholeLabelCause mctx fn escaping =
   let wholes = filter (atom => authIsTop (atomAuth atom)) escaping
+  let names read atom =
+    authOrder (atomAuth atom) == Some read.wrOrder
+      && (read.wrLabel == "" || labelKeyName (atomKey atom) == read.wrLabel)
   let about read =
-    readConfirmed read == Some True
-      && anyList (atom => authOrder (atomAuth atom) == Some read.wrOrder) wholes
+    readConfirmed read == Some True && anyList (names read) wholes
   let (_, table) = mctx.mcCells.wholeLabelReads.value
   let reads =
     filter about (filterMap (key => omLookup key table) (omKeys table))
@@ -1161,7 +1205,9 @@ wholeLabelCause mctx fn escaping =
         (filter (read => read.wrDeclared /= Some True) reads)
     own => own
   match chosen
-    Some read => authorityWholeLabelCause read.wrFn read.wrOrder read.wrLoc
+    Some read => match read.wrWhy
+      Some why => authorityUnheldCause read.wrFn why read.wrLoc
+      None => authorityWholeLabelCause read.wrFn read.wrOrder read.wrLoc
     None => ""
 
 earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead
@@ -1767,10 +1813,20 @@ authorityFailureMsg mctx name label origin lower upper written =
   let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
-  let hi = ppAuthority ctx cnt upper
+  let hi = ppAuthority ctx cnt (boundAsWritten upper written)
   match origin
     Some callee => residualFailureMsg callee lo hi
     None => boundFailureMsg mctx name label lower lo hi upper written
+
+-- The bound a refusal prints.  [upper] may be a written text bound as a path
+-- reads it (`unprovenFailure`, compiler/types/effect_solver.mdk), which is not
+-- what the program wrote: as a path, `"https://a.com/*"` has one slash.
+boundAsWritten : Authority -> Option Authority -> Authority
+boundAsWritten upper (Some bound)
+  | authOrder upper == Some "path"
+    && authOrder bound == Some ""
+    && not (authHasVars bound) = bound
+boundAsWritten upper _ = upper
 
 -- What keeps a value within the pattern-ranging binder it was read through.
 -- A path's may be a directory spelled with no `/` at its end, so only a text

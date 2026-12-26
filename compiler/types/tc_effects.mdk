@@ -61,6 +61,8 @@ import types.tc_mono.{
 }
 import types.tc_diag_text.{
   aliasesHeadRowMsg,
+  authorityUnheldHelp,
+  authorityUnheldMsg,
   authorityWholeLabelHelp,
   authorityWholeLabelMsg,
   argAtomsMsgFor,
@@ -99,6 +101,7 @@ import types.tc_unify.{
   atomsEscape,
   authorityFailureMsg,
   effectLeakIn,
+  keepUnheldRead,
   keepWholeLabelRead,
   readConfirmed,
   wholeLabelCause,
@@ -315,6 +318,7 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
       (freshEffvarAt mctx.mcGraph)
       (widenOpenedFor mctx)
   each (noteWholeLabel mctx) outcome.esoWidened
+  each (noteUnheld mctx) outcome.esoUnheld
   settleWholeLabelReads mctx (fn =>
     omHasKey fn mctx.mcCells.sigTyMapRef.value || isNone group && fn /= "")
   reportEffectSummaryFailures mctx group outcome.esoFailures
@@ -348,6 +352,29 @@ noteWholeLabel mctx w = match w.awUpper
       w.awLower
   _ => ()
 
+-- An obligation whose pattern-ranging variable a text widened to the whole
+-- label (`unheldWidened`), with the domain its binder writes.
+noteUnheld : ModuleCtx -> (String, AuthWanted ObligationSite) -> Unit
+noteUnheld mctx (domain, w) = match w.awUpper
+  AVar cell =>
+    keepUnheldRead
+      mctx
+      w.awContext.osFn
+      (orElseLoc w.awContext.osLoc mctx.mcLoc)
+      cell
+      w.awLower
+      domain
+  _ => ()
+
+-- The warning for a kept place, and its help.
+wholeLabelNote : WholeLabelRead -> (String, String)
+wholeLabelNote read = match read.wrWhy
+  Some why => (authorityUnheldMsg read.wrFn why, authorityUnheldHelp why)
+  None => (
+    authorityWholeLabelMsg read.wrFn read.wrOrder,
+    authorityWholeLabelHelp read.wrOrder,
+  )
+
 -- The places kept since a scope last closed are in the body this scope
 -- ends, and [declared] says whether a binding's type is a written one.  A
 -- binding with no written type is warned at each, since nothing else says its
@@ -375,8 +402,8 @@ settleWholeLabelReads mctx declared =
             WAuthorityWholeLabel
             2
             read.wrLoc
-            (authorityWholeLabelMsg read.wrFn read.wrOrder)
-            (Some (authorityWholeLabelHelp read.wrOrder))
+            (fst (wholeLabelNote read))
+            (Some (snd (wholeLabelNote read)))
             None
           :: mctx.mcCells.matchWarnings.value
     _ => ()

@@ -38,8 +38,19 @@ expectNoWholeLabelNoteAt place path = match runMedaka ["check", path]
       []
       (filter
         (line =>
-          contains "is a text one not known here" line && contains place line)
+          contains "authority it gives is the whole label" line
+            && contains place line)
         (lines out)),
+  ]
+
+-- `check` refuses [path], and no line of its output offers a text that
+-- widened a label as the cause.
+expectRejectNamesNoText : String -> <Exec, IO> Expectation
+expectRejectNamesNoText path = match runMedaka ["check", path]
+  Err e => fail "\{path}: could not run `medaka check`: \{e}"
+  Ok (code, out) => expectAll [
+    expectEqual 1 code,
+    expectEqual [] (filter (contains "passes a text") (lines out)),
   ]
 
 stripTrailingNewlines : String -> String
@@ -1162,6 +1173,59 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     (
       "a signed binding whose body moves text into a path index is not noted",
       expectNoWholeLabelNote (fixture "qualifier_text_variable_into_path.mdk"),
+    ),
+    (
+      "a text no pattern holds as a path, passed where a pattern is taken, is said with the reason",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "text_dots_pattern_whole_label.mdk"]
+        0
+        ""
+        [
+          "text_dots_pattern_whole_label.mdk:10:17: in `climbs`, no pattern holds this text where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink: the authority it gives is the whole label",
+          "help: write the text without the `..`",
+          "text_dots_pattern_whole_label.mdk:11:17: in `dotEnd`, no pattern holds this text where a path is compared, since the path's last component `.` names a directory",
+          "help: end the text with a `/`",
+        ],
+    ),
+    (
+      "a written whole label, an exact element and a text a pattern holds are not noted",
+      expectAll
+        (map
+          (place =>
+            expectNoWholeLabelNoteAt
+              place
+              (fixture "text_dots_pattern_whole_label.mdk"))
+          ["label.mdk:13:", "label.mdk:14:", "label.mdk:15:"]),
+    ),
+    (
+      "a refusal of the whole label names the text that widened it",
+      expectCheckRejectLine (fixture
+        "text_dots_pattern_whole_label_reject.mdk") [
+        "text_dots_pattern_whole_label_reject.mdk:6:14: performs <Net> where only <Net \"https://a.com/*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "the refusal's help says where the text is and what to write",
+      expectCheckReject (fixture "text_dots_pattern_whole_label_reject.mdk") [
+        "; `fetch` passes a text at line 6 that no pattern holds where a path is compared, since a `..` after a named directory is not resolved, because the directory can be a symlink; if this row comes from there, write the text without the `..`",
+      ],
+    ),
+    (
+      "a variable of another range, whole for another reason, names no text",
+      expectNoWholeLabelNote (fixture "text_dots_other_cause_quiet.mdk"),
+    ),
+    (
+      "a refusal of another label's whole domain is not offered the text",
+      expectRejectNamesNoText (fixture "text_dots_other_label_reject.mdk"),
+    ),
+    (
+      "a text bound read as a path is printed as it is written",
+      expectCheckRejectLine (fixture
+        "text_bound_printed_as_written_reject.mdk") [
+        "text_bound_printed_as_written_reject.mdk:6:13: `bad` reaches \"https://a.com/b/../c\" where its declared bound admits only \"https://a.com/*\"",
+        "a `..` after a named directory is not resolved",
+      ],
     ),
     (
       "an annotation states a text-indexed value's bound at a path label",

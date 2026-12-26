@@ -7,7 +7,8 @@ import list.{take}
 import frontend.ast.{Attr(..), Decl(..), Expr(..), Lit(..)}
 import frontend.ast_codec.{declsSExp}
 import frontend.ast_walk.{DeclBody(..), declBodies, mapDeclBodies}
-import frontend.decl_heads.{declHeads, hasHeadBody, isHeadBody}
+import frontend.decl_heads.{declHeads, hasHeadBody, isHeadBody, moduleHeads}
+import frontend.visibility.{exportedValueNames, leftOutNames}
 import frontend.parser.{parse}
 import support.sexp_value.{renderSExp}
 
@@ -140,3 +141,111 @@ test "a source body is never a head's" =
 
 bodyOf : DeclBody -> Expr
 bodyOf (DeclBody _ body) = body
+
+-- The names of the functions and signatures [decls] declare, in order, each
+-- function with its number of patterns, and the declarations of other forms by
+-- a word.
+rows : List Decl -> List String
+rows decls = map row decls
+  where
+    row (DAttrib _ inner) = "attr " ++ row inner
+    row (DTypeSig _ name _ _) = "sig " ++ name
+    row (DFunDef _ name pats _ _ _) = "\{name}/\{intToString (length pats)}"
+    row (DTest _ _ _ _) = "test"
+    row (DProp _ _ _ _ _) = "prop"
+    row (DData { dataName, ... }) = "data " ++ dataName
+    row (DImpl {}) = "impl"
+    row (DInterface {}) = "interface"
+    row (DExtern _ | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {} | DLetGroup _ _) =
+      "other"
+
+-- A module's heads as the driver takes them, with no function pinned.
+headsFor : List Decl -> List Decl
+headsFor decls = moduleHeads (_ => False) (exportedValueNames decls) decls
+
+moduleSrc : String
+moduleSrc =
+  """import test.{expectEqual}
+
+data Hidden = Hidden Int
+
+export
+area : Int -> Int
+area n = side n * side n
+
+side : Int -> Int
+side 0 = 1
+side n = n
+
+export
+twice n = side n + side n
+
+helper x = x
+
+test "t" = expectEqual 1 1
+
+prop "p" (n : Int) = n == n
+"""
+
+test "a module's heads leave out its private functions, their signatures, its tests and its props" =
+  expectEqual
+    ["other", "data Hidden", "sig area", "area/1", "side/0", "twice/1"]
+    (rows (headsFor (parse moduleSrc)))
+
+test "the first declaration a module's heads leave out stays, with a replaced body" =
+  let onlyPrivate = headsFor (parse "f : Int -> Int\nf x = x\ng y = y\n")
+  let onlyTests = headsFor (parse (testSrc ++ testSrc))
+  let onlyProps = headsFor (parse (propSrc ++ testSrc))
+  expectEqual
+    (["f/0"], ["test"], ["prop"], [True, True, True])
+    (
+      rows onlyPrivate,
+      rows onlyTests,
+      rows onlyProps,
+      map (any hasHeadBody) [onlyPrivate, onlyTests, onlyProps],
+    )
+
+test "a module's heads keep a private declaration under an attribute and a function the predicate keeps" =
+  let attributed =
+    map
+      (d => match d
+        DFunDef _ "side" _ _ _ _ => DAttrib [AttrInline] d
+        _ => d)
+      (parse moduleSrc)
+  expectEqual
+    (
+      [
+        "other",
+        "data Hidden",
+        "sig area",
+        "area/1",
+        "attr side/1",
+        "attr side/1",
+        "twice/1",
+        "helper/0",
+      ],
+      ["pin/1", "other/0"],
+    )
+    (
+      rows (headsFor attributed),
+      rows (moduleHeads (== "pin") [] (parse pinSrc)),
+    )
+
+test "a module with nothing private has the heads `declHeads` gives" =
+  let decls =
+    parse "export\nf : Int -> Int\nf x = x\n\npublic export data T = A | B\n"
+  expectEqual
+    (renderSExp (declsSExp (declHeads (_ => False) decls)))
+    (renderSExp (declsSExp (headsFor decls)))
+
+-- An import of a private function is told the function is there without
+-- `export`, so the heads say which private functions they left out.
+test "a module's heads name the private functions they left out" =
+  let decls = parse (moduleSrc ++ "last x = x\n")
+  expectEqual
+    (["helper", "last"], [], [])
+    (
+      leftOutNames (headsFor decls),
+      leftOutNames decls,
+      leftOutNames (headsFor (parse (testSrc ++ testSrc))),
+    )

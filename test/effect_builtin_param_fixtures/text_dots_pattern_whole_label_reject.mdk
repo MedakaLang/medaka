@@ -1,0 +1,7 @@
+-- A signed binding refused for the whole label is told which text widened it:
+-- the row prints the label bare, with no trace of the `..`.
+get : (h : String @Net*) -> <Net h, Stdout> Unit
+get h = println h
+fetch : Unit -> <Net "https://a.com/*", Stdout> Unit
+fetch _ = get "https://a.com/b/../c"
+main = println "x"

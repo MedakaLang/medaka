@@ -1,0 +1,39 @@
+baseline 248b7bc61 (heads.sh ip)
+store empty                                  rc=0   65.77 G  23.30 s checked=442 heads=
+warm                                         rc=0    8.80 G   2.59 s checked=1 heads=441
+comment in frontend/parser                   rc=0   13.81 G   4.39 s checked=2 heads=440
+comment in frontend/ast                      rc=0   19.82 G   6.04 s checked=2 heads=440
+comment in types/repr                        rc=0   17.81 G   6.01 s checked=2 heads=440
+comment in tools/fmt                         rc=0    9.70 G   3.00 s checked=2 heads=440
+error in a private body of frontend/parser   rc=1   13.74 G   4.39 s checked=2 heads=440
+restored                                     rc=0    8.80 G   2.52 s checked=1 heads=441
+entry types/tc_infer, warm                   rc=0    3.01 G   0.85 s checked=1 heads=84
+entry types/tc_infer, edited                 rc=0    3.01 G   0.90 s checked=1 heads=84
+entry frontend/parser, warm                  rc=0    1.67 G   0.45 s checked=1 heads=21
+entry frontend/parser, edited                rc=0    1.67 G   0.42 s checked=1 heads=21
+entry tools/fmt, warm                        rc=0    2.16 G   0.63 s checked=2 heads=25
+entry tools/fmt, edited                      rc=0    0.99 G   0.25 s checked=1 heads=26
+
+candidate (heads.sh lh)
+store empty                                  rc=0   62.41 G  20.50 s checked=442 heads=
+warm                                         rc=0    6.56 G   1.92 s checked=1 heads=441
+comment in frontend/parser                   rc=0   11.44 G   3.77 s checked=2 heads=440
+comment in frontend/ast                      rc=0   18.72 G   6.57 s checked=2 heads=440
+comment in types/repr                        rc=0   15.07 G   6.02 s checked=2 heads=440
+comment in tools/fmt                         rc=0    7.38 G   2.79 s checked=2 heads=440
+error in a private body of frontend/parser   rc=1   11.36 G   4.35 s checked=2 heads=440
+restored                                     rc=0    6.56 G   2.29 s checked=1 heads=441
+entry types/tc_infer, warm                   rc=0    2.39 G   0.77 s checked=1 heads=84
+entry types/tc_infer, edited                 rc=0    2.39 G   0.70 s checked=1 heads=84
+entry frontend/parser, warm                  rc=0    1.55 G   0.50 s checked=1 heads=21
+entry frontend/parser, edited                rc=0    1.55 G   0.48 s checked=1 heads=21
+entry tools/fmt, warm                        rc=0    1.87 G   0.58 s checked=2 heads=25
+entry tools/fmt, edited                      rc=0    0.78 G   0.23 s checked=1 heads=26
+
+text of the 14 checks compared between the arms:
+compared 14
+18M	hstore.ip/heads
+7.2M	hstore.lh/heads
+
+the variant with one clause for each private function (heads.sh, earlier build)
+warm  7.16 G

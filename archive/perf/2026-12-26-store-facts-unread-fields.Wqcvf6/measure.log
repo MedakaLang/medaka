@@ -1,0 +1,53 @@
+before: the commit before this one (heads.sh lh)
+store empty                                  rc=0   62.41 G  20.50 s checked=442 heads=
+warm                                         rc=0    6.56 G   1.92 s checked=1 heads=441
+comment in frontend/parser                   rc=0   11.44 G   3.77 s checked=2 heads=440
+comment in frontend/ast                      rc=0   18.72 G   6.57 s checked=2 heads=440
+comment in types/repr                        rc=0   15.07 G   6.02 s checked=2 heads=440
+comment in tools/fmt                         rc=0    7.38 G   2.79 s checked=2 heads=440
+error in a private body of frontend/parser   rc=1   11.36 G   4.35 s checked=2 heads=440
+restored                                     rc=0    6.56 G   2.29 s checked=1 heads=441
+entry types/tc_infer, warm                   rc=0    2.39 G   0.77 s checked=1 heads=84
+entry types/tc_infer, edited                 rc=0    2.39 G   0.70 s checked=1 heads=84
+entry frontend/parser, warm                  rc=0    1.55 G   0.50 s checked=1 heads=21
+entry frontend/parser, edited                rc=0    1.55 G   0.48 s checked=1 heads=21
+entry tools/fmt, warm                        rc=0    1.87 G   0.58 s checked=2 heads=25
+entry tools/fmt, edited                      rc=0    0.78 G   0.23 s checked=1 heads=26
+
+after (heads.sh lh)
+store empty                                  rc=0   60.64 G  18.76 s checked=442 heads=
+warm                                         rc=0    6.03 G   1.79 s checked=1 heads=441
+comment in frontend/parser                   rc=0   10.99 G   3.55 s checked=2 heads=440
+comment in frontend/ast                      rc=0   18.69 G   6.96 s checked=2 heads=440
+comment in types/repr                        rc=0   14.83 G   4.72 s checked=2 heads=440
+comment in tools/fmt                         rc=0    6.91 G   2.98 s checked=2 heads=440
+error in a private body of frontend/parser   rc=1   10.95 G   4.25 s checked=2 heads=440
+restored                                     rc=0    6.03 G   1.94 s checked=1 heads=441
+entry types/tc_infer, warm                   rc=0    2.25 G   0.70 s checked=1 heads=84
+entry types/tc_infer, edited                 rc=0    2.25 G   0.65 s checked=1 heads=84
+entry frontend/parser, warm                  rc=0    1.53 G   0.41 s checked=1 heads=21
+entry frontend/parser, edited                rc=0    1.53 G   0.50 s checked=1 heads=21
+entry tools/fmt, warm                        rc=0    1.84 G   0.72 s checked=2 heads=25
+entry tools/fmt, edited                      rc=0    0.74 G   0.22 s checked=1 heads=26
+
+bytes of each field of the interface node, summed over the 446 facts files of a store of the compiler (field_sizes.mdk.txt; field 1 is the diagnostics row, field 17 the binder rows)
+field 1: 8227218
+field 2: 2176332
+field 3: 892
+field 4: 1214970
+field 5: 1633465
+field 6: 1007811
+field 7: 4962
+field 8: 1701
+field 9: 1589
+field 10: 1140
+field 11: 892
+field 12: 892
+field 13: 892
+field 14: 892
+field 15: 892
+field 16: 2230
+field 17: 5754015
+field 18: 929
+field 19: 892
+field 20: 892
