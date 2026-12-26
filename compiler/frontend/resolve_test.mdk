@@ -3696,7 +3696,8 @@ test "reusing a library check preserves project and entry body diagnostics" =
   let graph = restrictionGraph ++ [("entry", desugar (parse "main = absent\n"))]
   let walk =
     { openWalk [] [] | rwAllowInternal = False, rwTrusted = ["a", "entry"] }
-  let checked = resolveGraphWithCheckedLibraries ["a", "b", "entry"] walk graph
+  let checked =
+    resolveGraphWithCheckedLibraries ["a", "b", "entry"] [] walk graph
   expectEqual
     [
       ("a", []),
@@ -3705,6 +3706,18 @@ test "reusing a library check preserves project and entry body diagnostics" =
       ("entry", ["unbound variable `absent`"]),
     ]
     (snd (programView checked))
+
+-- A check's store stands for a module's bodies whatever the module may name:
+-- the store keeps a module under the answer of the check that wrote it.
+test "a stored check stands for a module's bodies, trusted or not, and never for the entry's" =
+  let graph = restrictionGraph ++ [("entry", desugar (parse "main = absent\n"))]
+  let walk =
+    { openWalk [] [] | rwAllowInternal = False, rwTrusted = ["a", "entry"] }
+  let stored =
+    resolveGraphWithCheckedLibraries [] ["a", "b", "entry"] walk graph
+  expectEqual
+    [("a", []), ("b", []), ("c", []), ("entry", ["unbound variable `absent`"])]
+    (snd (programView stored))
 
 test "a checked library keeps its import errors and its public method exports" =
   let base = desugar (parse """
@@ -3751,7 +3764,7 @@ interface Hidden a where
       "reused body check",
       expectEqual
         want
-        (view (resolveGraphWithCheckedLibraries ["lib"] walk graph)),
+        (view (resolveGraphWithCheckedLibraries ["lib"] [] walk graph)),
     ),
   ]
 
@@ -3839,7 +3852,7 @@ test "library check reuse still reports orphan signatures in projects, test sibl
     rwTrusted = ["bit", "bit_test", "entry"],
     rwSibling = bitSibling,
   }
-  let resolved = resolveGraphWithCheckedLibraries (map fst graph) walk graph
+  let resolved = resolveGraphWithCheckedLibraries (map fst graph) [] walk graph
   let errors = [orphanMessage "orphan"]
   expectEqual
     [("bit", []), ("bit_test", errors), ("project", errors), ("entry", errors)]

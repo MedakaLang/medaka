@@ -9,6 +9,7 @@ import driver.module_store.{
 }
 import support.ordmap.{omKeys}
 import list.{partition, sort, zip}
+import fs.{removeTree}
 import string as S
 import int as Int
 import test.{
@@ -507,7 +508,11 @@ checkWith flags store =
 -- A check of [root]'s `main.mdk` under the environment settings [settings],
 -- which say what store it has.
 checkIn : List String -> List String -> String -> <IO> Result String Checked
-checkIn settings flags root = do
+checkIn settings flags root = checkEntry settings flags "\{root}/main.mdk"
+
+-- `checkIn` of the file [entry].
+checkEntry : List String -> List String -> String -> <IO> Result String Checked
+checkEntry settings flags entry = do
   (code, out, err) <- boundedVerbSeconds
     300
     "env"
@@ -515,7 +520,7 @@ checkIn settings flags root = do
       ++ settings
       ++ [medakaBin (), "check"]
       ++ flags
-      ++ ["\{root}/main.mdk"])
+      ++ [entry])
   let (counts, said) = partition (S.startsWith "[stage]\t") (S.lines err)
   Ok (Checked code out (S.join "\n" said) (S.join "\n" counts))
 
@@ -905,6 +910,326 @@ test "a served module's clause and guard warnings are its file's, and a module c
             "the whole check's warnings"
             (expectFalse (S.contains "non-exhaustive clauses" wholeSaid)),
         ])
+
+-- How many modules [checked] lexed, and how many it took as the heads its
+-- store keeps.
+lexed : Checked -> Int
+lexed (Checked _ _ _ counts) = countOf "lex.pairs" counts
+
+keptHeads : Checked -> Int
+keptHeads (Checked _ _ _ counts) = countOf "modstore.heads.served" counts
+
+test "a module the store serves is read as the heads the store keeps, and one checked again is parsed" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let hubWith n =
+      writeFile
+        "\{root}/hub.mdk"
+        "import relay.{Shape(..)}\n\nexport\narea : Shape -> Int\narea Circle = \{n}\narea Square = 2\n\nexport\ngrade : Int -> String\ngrade n\n  | n > 3 = \"big\"\n  | n < 0 = \"neg\"\n"
+    let run = do
+      _ <- stageChain root "  | Line\n"
+      first <- checkOver store root
+      served <- checkOver store root
+      plain <- checkOver "" root
+      _ <- hubWith "7"
+      edited <- checkOver store root
+      editedPlain <- checkOver "" root
+      after <- checkOver store root
+      _ <- stageChain root "  | Arc\n  | Line\n"
+      grown <- checkOver store root
+      grownPlain <- checkOver "" root
+      Ok (
+        (first, served, plain),
+        (edited, after, editedPlain),
+        (grown, grownPlain),
+      )
+    match run
+      Err e => fail e
+      Ok ((first, served, plain), (edited, after, editedPlain), (grown, grownPlain)) => expectAll
+        [
+          labelFail "the first check" (expectChecked 4 3 first plain),
+          labelFail "which parses each" (expectEqual 4 (lexed first)),
+          labelFail "served" (expectChecked 1 0 served plain),
+          labelFail "which parses the entry" (expectEqual 1 (lexed served)),
+          labelFail
+            "and takes the rest kept"
+            (expectEqual 3 (keptHeads served)),
+          labelFail "a body edited" (expectChecked 2 1 edited editedPlain),
+          labelFail
+            "which parses that module and the entry"
+            (expectEqual 2 (lexed edited)),
+          labelFail "after the edit" (expectChecked 1 0 after editedPlain),
+          labelFail "the entry alone again" (expectEqual 1 (lexed after)),
+          labelFail "grown" (expectChecked 4 3 grown grownPlain),
+        ])
+
+test "kept heads that are damaged, or gone, leave a check saying what it says with no store" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let kept = "\{store}/heads"
+    let damage _ =
+      map
+        (names =>
+          each
+            (name =>
+              bestEffort
+                "a file the check rewrites"
+                (writeFile
+                  "\{kept}/\{name}"
+                  "medaka-module-syntax\nnot a file\n"))
+            names)
+        (listDir kept)
+    let run = do
+      _ <- stageChain root "  | Line\n"
+      _ <- checkOver store root
+      plain <- checkOver "" root
+      _ <- mapErr (_ => "the kept heads were not listed") (damage ())
+      damaged <- checkOver store root
+      mended <- checkOver store root
+      _ <- mapErr (_ => "the kept heads were not removed") (removeTree kept)
+      gone <- checkOver store root
+      Ok (plain, damaged, mended, gone)
+    match run
+      Err e => fail e
+      Ok (plain, damaged, mended, gone) => expectAll [
+        labelFail "damaged" (expectChecked 1 0 damaged plain),
+        labelFail "each module parsed" (expectEqual 4 (lexed damaged)),
+        labelFail "mended" (expectChecked 1 0 mended plain),
+        labelFail "the entry alone parsed" (expectEqual 1 (lexed mended)),
+        labelFail "gone" (expectChecked 1 0 gone plain),
+        labelFail "each module parsed again" (expectEqual 4 (lexed gone)),
+      ])
+
+-- Resolve reads a module's bodies for the internal primitives they name, and a
+-- module kept by a check that allowed them says nothing of a check that does
+-- not.
+test "a module kept by a check that allowed internal primitives is read whole by one that does not" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    bestEffort "an earlier staging made it" (makeDir root)
+    let run = do
+      _ <- writeFile
+        "\{root}/side.mdk"
+        "export\ngrade : Int -> String\ngrade n = intToString (intBitAnd n 1)\n"
+      _ <- writeFile
+        "\{root}/main.mdk"
+        "import side.{grade}\n\nmain : <Stdout> Unit\nmain = println (grade 3)\n"
+      _ <- checkWith ["--allow-internal"] store root
+      allowed <- checkWith ["--allow-internal"] store root
+      allowedPlain <- checkWith ["--allow-internal"] "" root
+      refused <- checkOver store root
+      refusedPlain <- checkOver "" root
+      again <- checkWith ["--allow-internal"] store root
+      Ok (allowed, allowedPlain, refused, refusedPlain, again)
+    match run
+      Err e => fail e
+      Ok (allowed, allowedPlain, refused, refusedPlain, again) =>
+        let (Checked code _ said _) = refused
+        expectAll [
+          labelFail "allowed" (expectChecked 1 0 allowed allowedPlain),
+          labelFail "the entry alone parsed" (expectEqual 1 (lexed allowed)),
+          labelFail "refused" (expectChecked 0 0 refused refusedPlain),
+          labelFail "its exit code" (expectEqual 1 code),
+          labelFail
+            "its error"
+            (expectTextContainsAll
+              ["side.mdk", "`intBitAnd` is an internal-only primitive"]
+              said),
+          labelFail "allowed again" (expectChecked 1 0 again allowedPlain),
+          labelFail "from the kept heads" (expectEqual 1 (lexed again)),
+        ])
+
+-- What resolve says of a body depends on what the module's imports export as
+-- well: `intBitAnd` is `n`'s function while `n` exports one, and the internal
+-- primitive once it does not.  A check that read the bodies against the first
+-- `n` says nothing of them against the second.
+test "resolve's reading of a module's bodies is kept under what its imports exported then" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    bestEffort "an earlier staging made it" (makeDir root)
+    let run = do
+      _ <- writeFile
+        "\{root}/m.mdk"
+        "import n.*\n\nexport\nf : Int -> Int\nf x = intBitAnd x 1\n"
+      _ <- writeFile
+        "\{root}/main.mdk"
+        "import m.{f}\n\nmain : <Stdout> Unit\nmain = println (intToString (f 3))\n"
+      _ <- writeFile
+        "\{root}/n.mdk"
+        "export\nintBitAnd : Int -> Int -> Int\nintBitAnd a _ = a\n"
+      own <- checkOver store root
+      ownPlain <- checkOver "" root
+      _ <- writeFile "\{root}/n.mdk" "export\nother : Int\nother = 1\n"
+      _ <- checkWith ["--allow-internal"] store root
+      _ <- checkWith ["--allow-internal"] store root
+      refusedPlain <- checkOver "" root
+      refused <- checkOver store root
+      again <- checkOver store root
+      Ok (own, ownPlain, refused, again, refusedPlain)
+    match run
+      Err e => fail e
+      Ok (own, ownPlain, refused, again, refusedPlain) =>
+        let (Checked code _ _ _) = refusedPlain
+        expectAll [
+          labelFail "with `n`'s own function" (expectChecked 3 2 own ownPlain),
+          labelFail "with no store, refused" (expectEqual 1 code),
+          labelFail "refused" (expectChecked 0 0 refused refusedPlain),
+          labelFail "and again" (expectChecked 0 0 again refusedPlain),
+        ])
+
+-- The same with `export` on `n`'s definition and not on its signature, where
+-- the grant is the project's and comes and goes with its manifest.
+test "resolve's reading of a module's bodies is not kept past a change to what an import exports by its definition" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    bestEffort "an earlier staging made it" (makeDir root)
+    let base flag =
+      writeFile
+        "\{root}/n.mdk"
+        "intBitAnd : Int -> Int -> Int\n\{flag}intBitAnd a _ = a\n\nexport\nz = 1\n"
+    let run = do
+      _ <- writeFile
+        "\{root}/m.mdk"
+        "import n.*\n\nexport\nf : Int -> Int\nf x = intBitAnd x 1\n"
+      _ <- writeFile
+        "\{root}/main.mdk"
+        "import m.{f}\n\nmain : <Stdout> Unit\nmain = println (intToString (f 3))\n"
+      _ <- base "export "
+      _ <- checkOver store root
+      own <- checkOver store root
+      ownPlain <- checkOver "" root
+      _ <- base ""
+      _ <- writeFile
+        "\{root}/medaka.toml"
+        "name = \"p\"\nallow-internal = true\n"
+      _ <- checkOver store root
+      _ <- checkOver store root
+      _ <- mapErr
+        (_ => "the manifest was not removed")
+        (removeFile "\{root}/medaka.toml")
+      refusedPlain <- checkOver "" root
+      refused <- checkOver store root
+      again <- checkOver store root
+      Ok (own, ownPlain, refused, again, refusedPlain)
+    match run
+      Err e => fail e
+      Ok (own, ownPlain, refused, again, refusedPlain) =>
+        let (Checked code _ _ _) = refusedPlain
+        expectAll [
+          labelFail "with `n`'s own function" (expectChecked 1 0 own ownPlain),
+          labelFail "which reads `m` as kept" (expectEqual 1 (lexed own)),
+          labelFail "with no store, refused" (expectEqual 1 code),
+          labelFail "refused" (expectChecked 0 0 refused refusedPlain),
+          labelFail "and again" (expectChecked 0 0 again refusedPlain),
+        ])
+
+-- The file that says resolve read a module's bodies holds a mark of what the
+-- facts beside it record; one that holds another says nothing.
+test "a module whose bodies were read under other recorded imports is read whole" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let remark _ =
+      map
+        (dirs =>
+          each
+            (name =>
+              bestEffort
+                "a version with no such file"
+                (map
+                  (_ => ())
+                  (writeFile
+                    "\{store}/checked/\{name}/m.mdkr0"
+                    "\{S.repeat 64 "0"}\n")))
+            dirs)
+        (listDir "\{store}/checked")
+    let run = do
+      _ <- stageChain root "  | Line\n"
+      _ <- checkOver store root
+      served <- checkOver store root
+      plain <- checkOver "" root
+      _ <- mapErr (_ => "the store's versions were not listed") (remark ())
+      marked <- checkOver store root
+      mended <- checkOver store root
+      Ok (served, plain, marked, mended)
+    match run
+      Err e => fail e
+      Ok (served, plain, marked, mended) => expectAll [
+        labelFail "served" (expectEqual 1 (lexed served)),
+        labelFail "under another mark" (expectChecked 1 0 marked plain),
+        labelFail "each module parsed" (expectEqual 4 (lexed marked)),
+        labelFail "mended" (expectChecked 1 0 mended plain),
+        labelFail "the entry alone parsed" (expectEqual 1 (lexed mended)),
+      ])
+
+-- A test sibling that is not the entry is served like any module, and it reads
+-- what its subject imports for its own bodies.
+test "a served test sibling is checked again when its subject takes a name from another module" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    bestEffort "an earlier staging made it" (makeDir root)
+    let subject first second =
+      writeFile
+        "\{root}/foo.mdk"
+        "import p.{\{first}}\nimport q.{\{second}}\n\nexport\nf : Int -> Int\nf n = n\n"
+    let over place =
+      checkEntry
+        (if place == "" then
+          ["MEDAKA_NO_CHECK_STORE=1"]
+        else
+          ["MEDAKA_NO_CHECK_STORE=", "MEDAKA_CHECK_STORE=\{place}"])
+        []
+        "\{root}/all_test.mdk"
+    let run = do
+      _ <- writeFile
+        "\{root}/p.mdk"
+        "export\nx : Int\nx = 1\n\nexport\ny : Int\ny = 2\n"
+      _ <- writeFile
+        "\{root}/q.mdk"
+        "export\nx : String\nx = \"q\"\n\nexport\ny : String\ny = \"s\"\n"
+      _ <- writeFile
+        "\{root}/foo_test.mdk"
+        "import foo.*\n\nexport\nt : Int\nt = x + f 1\n"
+      _ <- writeFile
+        "\{root}/all_test.mdk"
+        "import foo_test.{t}\n\nmain : <Stdout> Unit\nmain = println (intToString t)\n"
+      _ <- subject "x" "y"
+      _ <- over store
+      -- The sibling is recorded against its subject once more on the second
+      -- check, and served from the third.
+      _ <- over store
+      served <- over store
+      plain <- over ""
+      _ <- subject "y" "x"
+      swappedPlain <- over ""
+      swapped <- over store
+      again <- over store
+      Ok (served, plain, swapped, again, swappedPlain)
+    match run
+      Err e => fail e
+      Ok (served, plain, swapped, again, swappedPlain) =>
+        let (Checked code _ said _) = swappedPlain
+        let (Checked _ _ _ counts) = swapped
+        expectAll
+          [
+            -- The subject of a sibling is checked each time, with the entry.
+            labelFail "served" (expectChecked 2 0 served plain),
+            labelFail "with no store, a type error" (expectEqual 1 code),
+            labelFail
+              "in the sibling"
+              (expectTextContainsAll ["foo_test.mdk", "type mismatch"] said),
+            labelFail
+              "the sibling checked again"
+              (expectAtLeast 3 (countOf "typecheck.module" counts)),
+            labelFail "its exit code" (expectSaysAs swapped swappedPlain),
+            labelFail "and again" (expectSaysAs again swappedPlain),
+          ])
 
 -- A profile's target gate reads each module's calls, which no file holds.
 test "a check under a target profile reads no store and writes none" = withScratchDir

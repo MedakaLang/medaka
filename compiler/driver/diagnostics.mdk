@@ -1234,8 +1234,7 @@ frontNamedProgram mods pairs = FrontGraph mods pairs
 -- `CheckServedLibraries served stored`: `NeverDriveRejected`'s complete warnings,
 -- and the graph's served modules resolved as checked libraries and replayed from
 -- their files in place of the raw-tree passes (`check`, `run` in a serving drive).
--- `stored` holds, for each module a store's file was read for, the raw-tree rows
--- that file carries: they stand for the module when the drive serves it.
+-- `stored` is what the check's store adds (`StoredModules`).
 -- `DriveUnblocked chainKey`: per-module resolve through the pass caches keyed by
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
@@ -1253,9 +1252,23 @@ frontNamedProgram mods pairs = FrontGraph mods pairs
 -- was handed over, by `build`'s gate (`driver/front_gate.frontGate`) or by an
 -- ungated emitter run, which refused a rejected program before this policy was
 -- built (`entries/entry_support.refuseResolved`), and `resolved` is driven as it is.
+-- What a check's store adds to a served graph: [smRows] holds, for each module
+-- a file of the store was read for, the raw-tree rows that file carries, which
+-- stand for the module when the drive serves it; [smHeaded] names the modules
+-- the store handed on as their heads, whose files stand for the checks of
+-- their bodies.
+public export data StoredModules = StoredModules {
+  smRows : OrdMap (List TcDiag),
+  smHeaded : List String,
+}
+
+export
+noStoredModules : StoredModules
+noStoredModules = StoredModules { smRows = omEmpty, smHeaded = [] }
+
 public export data FrontPolicy =
   | NeverDriveRejected
-  | CheckServedLibraries ServedLibraries (OrdMap (List TcDiag))
+  | CheckServedLibraries ServedLibraries StoredModules
   | DriveUnblocked String ChainSteps
   | DriveUnblockedServed String ChainSteps ServedFront
   | DriveUnblockedOf String ChainSteps ResolvedProgram
@@ -1424,8 +1437,12 @@ frontEnd exportsFor drive = go
             accepted CompleteWarnings (resolveGraph walk pairs)
           CheckServedLibraries served stored =>
             accepted
-              (ServedWarnings CompleteWarnings served.slDiags stored)
-              (resolveGraphWithCheckedLibraries served.slIds walk pairs)
+              (ServedWarnings CompleteWarnings served.slDiags stored.smRows)
+              (resolveGraphWithCheckedLibraries
+                served.slIds
+                stored.smHeaded
+                walk
+                pairs)
           DriveUnblocked chainKey steps =>
             unblocked
               chainKey

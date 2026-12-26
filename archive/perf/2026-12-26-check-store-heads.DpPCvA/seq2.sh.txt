@@ -1,0 +1,53 @@
+#!/bin/sh
+# seq2.sh TREE : edit sequences over a layered project; at each step `check` over a
+# store (twice) must say what `check` with no store says, and never panic.
+T=$1; W=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/rows/w2.$(basename $T)
+rm -rf "$W"; mkdir -p "$W/p" "$W/store"; P=$W/p; fails=0; steps=0
+norm() { grep -v '^\[stage\]' | sed "s#$W#W#g"; }
+step() { # step LABEL [entry] [flags]
+  steps=$((steps+1)); E=${2:-main.mdk}; F=$3
+  (cd $T && MEDAKA_NO_CHECK_STORE=1 ./medaka check $F $P/$E > $W/plain.out 2>&1; echo "rc=$?" >> $W/plain.out)
+  for pass in 1 2; do
+    (cd $T && MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$W/store MEDAKA_STAGE_COUNTS=1 ./medaka check $F $P/$E > $W/store.out 2>&1; echo "rc=$?" >> $W/store.out)
+    c=$(grep 'typecheck.module' $W/store.out | cut -f3); h=$(grep 'modstore.heads.served' $W/store.out | cut -f3); w=$(grep 'modstore.heads.write' $W/store.out | cut -f3); l=$(grep 'load.located' $W/store.out | cut -f3)
+    if [ "$(norm < $W/plain.out)" = "$(norm < $W/store.out)" ]; then r=same; else r=DIFF; fails=$((fails+1)); cp $W/plain.out $W/plain.$steps.$pass; cp $W/store.out $W/store.$steps.$pass; fi
+    if grep -q "internal error" $W/store.out; then r="PANIC"; fails=$((fails+1)); fi
+    echo "$r step $steps ($1) pass $pass: checked=${c:-0} heads=${h:-0} headwrites=${w:-0} rc=$(tail -1 $W/plain.out) warn=$(grep -c 'warning' $W/plain.out) err=$(grep -c '^error' $W/plain.out)"
+  done
+}
+base() { printf 'public export data Shape =\n  | Circle\n  | Square\n%b\nexport\nunit : Shape -> Int\nunit _ = %s\n\nexport\nloose n = n + %s\n' "$1" "$2" "$3" > $P/base.mdk; }
+mid() { printf 'import base.{Shape(..), unit, loose}\n\nexport\nedges : Shape -> Int\nedges Circle = 0\nedges Square = %s\n\nexport\nlifted = loose\n' "$1" > $P/mid.mdk; }
+top() { printf 'import mid.{edges, lifted}\nimport base.{Shape(..)}\n\nexport\ntotal : Shape -> Int\ntotal s = edges s + lifted %s\n' "$1" > $P/top.mdk; }
+side() { printf 'export\ngrade : Int -> String\ngrade n\n  | n > %s = "big"\n  | n < 0 = "neg"\n' "$1" > $P/side.mdk; }
+mainf() { printf 'import top.{total}\nimport side.{grade}\nimport base.{Shape(..)}\n\nmain : <Stdout> Unit\nmain = println (grade (total Circle + %s))\n' "$1" > $P/main.mdk; }
+base '  | Line' 1 1; mid 4; top 1; side 3; mainf 0
+step initial
+step again
+mainf 1; step "entry edited"
+side 4; step "leaf body"
+base '  | Line' 2 1; step "signed body at the bottom"
+base '  | Line' 2 2; step "unsigned body at the bottom"
+mid 5; step "middle body"
+base '  | Arc\n  | Line' 2 2; step "constructor added at the bottom"
+printf 'export\nloose : String -> String\nloose s = s\n\npublic export data Shape =\n  | Circle\n  | Square\n\nexport\nunit : Shape -> Int\nunit _ = 1\n' > $P/base.mdk; step "type error reaches top"
+base '  | Line' 2 2; step "back"
+step "top as entry" top.mdk
+step "main again"
+step "mid as entry" mid.mdk
+step "main once more"
+rm -rf $W/store/observed; step "kept digests removed"
+rm -rf $W/store/heads; step "heads removed"
+for f in $W/store/heads/*; do printf 'garbage\n' > $f; done; step "heads damaged"
+for f in $W/store/observed/*; do printf 'short\n' > $f; done; step "digests damaged"
+rm -rf $W/store/checked; step "facts removed"
+printf 'import top.{total}\nimport base.{Shape(..)}\n\ntest "t" = expectEqual 1 (total Circle)\n' > $P/top_test.mdk; step "a test sibling as entry" top_test.mdk
+step "main after the sibling"
+printf 'export\nmap : Int -> Int\nmap n = n\n' > $P/list.mdk; printf 'import list.{map}\nimport mid.{edges, lifted}\nimport base.{Shape(..)}\n\nexport\ntotal : Shape -> Int\ntotal s = edges s + lifted (map 1)\n' > $P/top.mdk; step "a local module named as a stdlib one"
+rm $P/list.mdk; step "and removed: the stdlib's answers"
+top 1; step "top restored"
+printf 'export\ngrade : Int -> String\ngrade n = intToString (intBitAnd n 1)\n' > $P/side.mdk; step "an internal extern, allowed" main.mdk --allow-internal
+step "the same, not allowed"
+step "allowed again" main.mdk --allow-internal
+side 3; step "side restored"
+step "types dump" main.mdk --types
+echo "steps=$steps fails=$fails"

@@ -1,5 +1,5 @@
 # META
-source_lines=7059
+source_lines=7095
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -5586,20 +5586,28 @@ resolveFile walk name prog =
 -- the modules before it.
 export
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraph = resolveGraphWithCheckedLibraries []
+resolveGraph = resolveGraphWithCheckedLibraries [] []
 
 -- A verified interface records a successful check of the module and its
 -- import closure. Resolve still builds its live scope and checks its imports.
+-- [libraries] are stdlib modules served from the files beside their sources,
+-- [stored] modules a check's store serves under the answer their check had to
+-- whether they may name an internal extern (`BodyChecks`).
 export
 resolveGraphWithCheckedLibraries : List String ->
+  List String ->
   ResolveWalk ->
   List (String, List Decl) ->
   ResolvedProgram
-resolveGraphWithCheckedLibraries libraries walk mods =
-  let checked = omFromNames libraries omEmpty
+resolveGraphWithCheckedLibraries libraries stored walk mods =
+  let checked =
+    omFromPairs
+      (map (mid => (mid, LibraryFile)) libraries
+        ++ map (mid => (mid, StoredCheck)) stored)
+      omEmpty
   assembleResolved walk (resolveGraphFrom checked walk omEmpty mods)
 
-resolveGraphFrom : OrdMap Unit ->
+resolveGraphFrom : OrdMap BodyChecks ->
   ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
@@ -5609,8 +5617,12 @@ resolveGraphFrom checked walk known0 mods = go known0 mods
     subjectOf = importerSubject walk.rwSibling mods
     go _ [] = []
     go known ((mid, prog) :: rest) =
-      let verified = omHasKey mid checked && isNonEmptyL rest
-      let m = resolveGraphModule verified walk (subjectOf mid) known mid prog
+      let bodies =
+        if isNonEmptyL rest then
+          optionOr ReadBodies (omLookup mid checked)
+        else
+          ReadBodies
+      let m = resolveModuleBodies bodies walk (subjectOf mid) known mid prog
       m :: go (knownAfter m known) rest
 
 -- One module of a graph: [known] holds the exports of the modules before it and
@@ -5634,13 +5646,37 @@ resolveGraphModule : Bool ->
   String ->
   List Decl ->
   ResolvedModule
-resolveGraphModule checked walk subject known mid written =
+resolveGraphModule checked =
+  resolveModuleBodies (if checked then LibraryFile else ReadBodies)
+
+-- What stands for the checks of a module's bodies: resolve reads them; or the
+-- file beside a stdlib module's source, which records a check of it as a
+-- module that may name an internal extern, so it stands only for a module that
+-- may; or a check's store, which names a module so only when it holds, under
+-- the module's key and this answer, that resolve read them and gave no error
+-- (`driver.module_store.bodiesPath`).  A test
+-- sibling's bodies are read in every case: they see its subject's private
+-- names, which no file of the sibling's records.
+data BodyChecks = ReadBodies | LibraryFile | StoredCheck
+
+resolveModuleBodies : BodyChecks ->
+  ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveModuleBodies bodies walk subject known mid written =
   let prog =
     punImportedRecords (importedRecordCtors known subject written) written
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
+  let filed = match bodies
+    ReadBodies => False
+    LibraryFile => trusted
+    StoredCheck => True
   let (exp, errs, scope) =
     resolveModuleUnder
-      (checked && trusted && isNone subject)
+      (filed && isNone subject)
       (internalGuardFor trusted (moduleClass walk.rwClasses mid))
       subject
       walk.rwPreludeKey
@@ -8457,15 +8493,18 @@ stampOneModule mid answer prog =
 (DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "name")))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
 (DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))
-(DFunDef false "resolveGraph" () (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)))
-(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram")))))
-(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromNames") (EVar "libraries")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
-(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
-(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "verified") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "checked")) (EApp (EVar "isNonEmptyL") (EVar "rest")))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "verified")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DFunDef false "resolveGraph" () (EApp (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)) (EListLit)))
+(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))))
+(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "stored") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "LibraryFile")))) (EVar "libraries")) (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "StoredCheck")))) (EVar "stored")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
+(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BodyChecks")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
+(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "bodies") (EIf (EApp (EVar "isNonEmptyL") (EVar "rest")) (EApp (EApp (EVar "optionOr") (EVar "ReadBodies")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "checked"))) (EVar "ReadBodies"))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleBodies") (EVar "bodies")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
 (DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
 (DFunDef false "resolveModuleIn" () (EApp (EVar "resolveGraphModule") (EVar "False")))
 (DTypeSig true "resolveGraphModule" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
-(DFunDef false "resolveGraphModule" ((PVar "checked") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EBinOp "&&" (EVar "checked") (EVar "trusted")) (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
+(DFunDef false "resolveGraphModule" ((PVar "checked")) (EApp (EVar "resolveModuleBodies") (EIf (EVar "checked") (EVar "LibraryFile") (EVar "ReadBodies"))))
+(DData Private "BodyChecks" () ((variant "ReadBodies" (ConPos)) (variant "LibraryFile" (ConPos)) (variant "StoredCheck" (ConPos))) ())
+(DTypeSig false "resolveModuleBodies" (TyFun (TyCon "BodyChecks") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
+(DFunDef false "resolveModuleBodies" ((PVar "bodies") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "filed") (EMatch (EVar "bodies") (arm (PCon "ReadBodies") () (EVar "False")) (arm (PCon "LibraryFile") () (EVar "trusted")) (arm (PCon "StoredCheck") () (EVar "True")))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EVar "filed") (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
 (DTypeSig false "importedRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "recordCtorsOf") (EVar "known"))) (EApp (EVar "useModuleIds") (EVar "prog"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "aliasRecordCtors") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
 (DTypeSig false "recordCtorsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -10240,15 +10279,18 @@ stampOneModule mid answer prog =
 (DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "name")))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
 (DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))
-(DFunDef false "resolveGraph" () (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)))
-(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram")))))
-(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromNames") (EVar "libraries")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
-(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
-(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "verified") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "checked")) (EApp (EVar "isNonEmptyL") (EVar "rest")))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "verified")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DFunDef false "resolveGraph" () (EApp (EApp (EVar "resolveGraphWithCheckedLibraries") (EListLit)) (EListLit)))
+(DTypeSig true "resolveGraphWithCheckedLibraries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))))
+(DFunDef false "resolveGraphWithCheckedLibraries" ((PVar "libraries") (PVar "stored") (PVar "walk") (PVar "mods")) (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "LibraryFile")))) (EVar "libraries")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (ETuple (EVar "mid") (EVar "StoredCheck")))) (EVar "stored")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "checked")) (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))))
+(DTypeSig false "resolveGraphFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "BodyChecks")) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))
+(DFunDef false "resolveGraphFrom" ((PVar "checked") (PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "bodies") (EIf (EApp (EVar "isNonEmptyL") (EVar "rest")) (EApp (EApp (EVar "optionOr") (EVar "ReadBodies")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "checked"))) (EVar "ReadBodies"))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleBodies") (EVar "bodies")) (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
 (DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
 (DFunDef false "resolveModuleIn" () (EApp (EVar "resolveGraphModule") (EVar "False")))
 (DTypeSig true "resolveGraphModule" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
-(DFunDef false "resolveGraphModule" ((PVar "checked") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EBinOp "&&" (EVar "checked") (EVar "trusted")) (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
+(DFunDef false "resolveGraphModule" ((PVar "checked")) (EApp (EVar "resolveModuleBodies") (EIf (EVar "checked") (EVar "LibraryFile") (EVar "ReadBodies"))))
+(DData Private "BodyChecks" () ((variant "ReadBodies" (ConPos)) (variant "LibraryFile" (ConPos)) (variant "StoredCheck" (ConPos))) ())
+(DTypeSig false "resolveModuleBodies" (TyFun (TyCon "BodyChecks") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
+(DFunDef false "resolveModuleBodies" ((PVar "bodies") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "filed") (EMatch (EVar "bodies") (arm (PCon "ReadBodies") () (EVar "False")) (arm (PCon "LibraryFile") () (EVar "trusted")) (arm (PCon "StoredCheck") () (EVar "True")))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EVar "filed") (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
 (DTypeSig false "importedRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "recordCtorsOf") (EVar "known"))) (EApp (EVar "useModuleIds") (EVar "prog"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "aliasRecordCtors") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
 (DTypeSig false "recordCtorsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
