@@ -219,7 +219,7 @@ main =
   42
 """
         ["closApplyLines", "stderrByteImportLines", "stderrWordLines"]
-        ["C_Tup2", "T_zZ_24_Tuple2", "argarr", "clos", "codety"],
+        ["C_Tup2", "T_zZ_24_Tuple2", "argarr", "clos"],
     ),
     (
       "list",
@@ -295,7 +295,7 @@ test "closure bodies below collection expressions retain their physical represen
   expectPrerequisites
     "main = let _ = [x => x] in 42"
     ["closApplyLines"]
-    ["clos", "argarr", "codety", "T_List", "C_Cons"]
+    ["clos", "argarr", "T_List", "C_Cons"]
 
 test "captured local-group arithmetic retains the outer binder stamp" =
   let demand =

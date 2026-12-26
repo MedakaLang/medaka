@@ -1522,7 +1522,7 @@ reemitStringStateP =
 
 reemitStringStateU : String
 reemitStringStateU =
-  "uExpr _ = \"u-expr\"\n\nuOther _ = \"u-other\"\n\nmain = 82\n"
+  "uExpr _ = \"u-expression\"\n\nuOther _ = \"u-other-one\"\n\nmain = 82\n"
 
 -- X-W.H2b.4: an inherited default is an instance's own per-instance entry, emitted
 -- once however many call sites reach it, and nothing about it survives from one

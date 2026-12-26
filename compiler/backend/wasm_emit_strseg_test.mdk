@@ -27,8 +27,7 @@ segments wat = filterMap segmentOf (lines wat)
 
 -- how many lines of the module read or write by [op] the global [name]
 uses : String -> String -> String -> Int
-uses op name wat =
-  count (l => trimLeft l == "\{op} $\{name}") (lines wat)
+uses op name wat = count (l => trimLeft l == "\{op} $\{name}") (lines wat)
 
 -- the bytes each constant string of the module spells, in declaration order
 constants : String -> List (List String)

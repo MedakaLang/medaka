@@ -10,6 +10,7 @@ backend.package_identity_sexp
 backend.package_plan
 backend.runtime_layout
 backend.trmc_analysis
+backend.wasm_closures
 backend.wasm_demand
 backend.wasm_fn_values
 backend.wasm_names

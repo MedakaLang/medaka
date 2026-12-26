@@ -121,35 +121,34 @@ TMC-ASSERT ok   $name: \$f.impl.4c697374.6d6170 is a dest-passing loop, 0 recurs
         msg="$(printf '%s\nTMC-ASSERT FAIL %s: recursive-call=%s loop=%s (expected 0 / >=1)' "$msg" "$name" "$rec" "$lp")"; st=1
       fi
     fi
-    # P0-7 return_call assertion: the un-annotated Num-poly self-tail-recursive
-    # `polyLoop` lowers its recursive call to a CDict head; it MUST become a
-    # `return_call` (constant stack), NOT a plain `call` + `return`.  We check the
-    # $..__polyLoop function body has >=1 `return_call $..__polyLoop` and 0 plain
-    # `call $..__polyLoop` (the sole plain call to it is from `main`, a separate fn).
+    # P0-7 assertion: the un-annotated Num-poly self-tail-recursive `polyLoop` lowers
+    # its recursive call to a CDict head; it MUST run in constant stack, as a jump to
+    # the `loop` around its body, NOT a plain `call` + `return`.  The $..__polyLoop
+    # body has one `loop` line and no call of itself.
     if [ "$st" = 0 ] && [ "$name" = "w_polynum_tail_stack.mdk" ]; then
       lpbody="$(awk '/func \$f[.]user[.][0-9a-f]*706f6c794c6f6f70 /{f=1} f&&/^  \(func /&&!/706f6c794c6f6f70 /{f=0} f' "$wat")"
-      plain="$(printf '%s' "$lpbody" | grep -cE '^\s*call \$f[.]user[.][0-9a-f]*706f6c794c6f6f70')"
-      rc="$(printf '%s' "$lpbody" | grep -cE 'return_call \$f[.]user[.][0-9a-f]*706f6c794c6f6f70')"
+      plain="$(printf '%s' "$lpbody" | grep -cE '^\s*(return_)?call \$f[.]user[.][0-9a-f]*706f6c794c6f6f70')"
+      rc="$(printf '%s' "$lpbody" | grep -cE '^\s*loop \$')"
       if [ "$rc" -ge 1 ] && [ "$plain" -eq 0 ]; then
         msg="$msg
-RETCALL-ASSERT ok   $name: recursive self-call is return_call, 0 plain call"
+RETCALL-ASSERT ok   $name: recursive self-call is a jump, 0 calls"
       else
-        msg="$(printf '%s\nRETCALL-ASSERT FAIL %s: plain-call=%s return_call=%s (expected 0 / >=1)' "$msg" "$name" "$plain" "$rc")"; st=1
+        msg="$(printf '%s\nRETCALL-ASSERT FAIL %s: self-call=%s loop=%s (expected 0 / >=1)' "$msg" "$name" "$plain" "$rc")"; st=1
       fi
     fi
-    # A dispatched implementation may use `return_call` only for its own exact
-    # callable key. The simple fixture pins one self edge; the multi-module
+    # A dispatched implementation may jump to its own start only for its own exact
+    # callable key. The simple fixture pins one self loop; the multi-module
     # fixture keeps same-spelled IA/IB implementations live and proves IA never
     # tail-calls IB just because both methods are named `walk`.
     if [ "$st" = 0 ] && [ "$name" = "w_selftail_dict.mdk" ]; then
       walkbody="$(awk '/func \$f.impl.7a5a775f35665f73656c667461696c5f35665f646963745f32655f436f756e746572.77616c6b /{f=1} f&&/^  \(func /&&!/f.impl.7a5a775f35665f73656c667461696c5f35665f646963745f32655f436f756e746572.77616c6b /{f=0} f' "$wat")"
-      plain="$(printf '%s' "$walkbody" | grep -cE '^[[:space:]]*call \$f.impl.7a5a775f35665f73656c667461696c5f35665f646963745f32655f436f756e746572.77616c6b')"
-      rc="$(printf '%s' "$walkbody" | grep -cF 'return_call $f.impl.7a5a775f35665f73656c667461696c5f35665f646963745f32655f436f756e746572.77616c6b')"
+      plain="$(printf '%s' "$walkbody" | grep -cE '^[[:space:]]*(return_)?call \$f.impl.7a5a775f35665f73656c667461696c5f35665f646963745f32655f436f756e746572.77616c6b')"
+      rc="$(printf '%s' "$walkbody" | grep -cE '^[[:space:]]*loop \$')"
       if [ "$rc" -eq 1 ] && [ "$plain" -eq 0 ]; then
         msg="$msg
-SELFKEY-ASSERT ok   $name: exactly 1 self return_call, 0 plain self call"
+SELFKEY-ASSERT ok   $name: exactly 1 loop, 0 self calls"
       else
-        msg="$(printf '%s\nSELFKEY-ASSERT FAIL %s: plain-self-call=%s self-return-call=%s (expected 0 / 1)' "$msg" "$name" "$plain" "$rc")"; st=1
+        msg="$(printf '%s\nSELFKEY-ASSERT FAIL %s: self-call=%s loop=%s (expected 0 / 1)' "$msg" "$name" "$plain" "$rc")"; st=1
       fi
     fi
     if [ "$st" = 0 ] && [ "$name" = "w_selfkey_foreign" ]; then

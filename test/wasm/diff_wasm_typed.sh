@@ -124,8 +124,8 @@ fi
 # (every run of spaces/newlines is one space), so `medaka fmt` re-wrapping a
 # long line does not read as the carrier having gone missing.
 for required in \
-  'data FnCtx = FnCtx { trmc : WTrmcCtx, disp : WDispCtx, site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, }' \
-  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, }' \
+  'data FnCtx = FnCtx { trmc : WTrmcCtx, disp : WDispCtx, site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, selfLoop : Option SelfLoopW, }' \
+  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, selfLoop = None, }' \
   'progInFn prog = progWithFnCtx prog { freshFnCtx () | binding = (progFnCtx prog).binding, origin = (progFnCtx prog).origin, censusBinding = (progFnCtx prog).censusBinding, }' \
   'progWithTrmc ctx prog =' \
   'progWithDisp ctx prog ='; do
@@ -185,8 +185,8 @@ for required in \
   'emitElemDeclare : WasmEmit -> String' \
   'let n = freshLamId (progEmit prog)' \
   'let gid = freshLamId (progEmit prog)' \
-  'addLifted prog lamName codeShapeW (emitLamDefine prog lamName pats captured (envRestrict captured env) body)' \
-  'addLifted prog lamName codeShapeW def' \
+  'addLifted prog lamName (codeShapeW (listLen pats)) (emitLamDefine prog lamName pats captured (envRestrict captured env) body)' \
+  'addLifted prog lamName (codeShapeW arity) def' \
   'let lifted = if progUseClos prog then flatMap (x => x) (reverseL (progEmit prog).liftedDefinitions.value) else []' \
   'let names = map ("$" ++ _) (elemNames !emit.symbols)' \
   'emitProgram input plan cp = emitProgramWith (freshWasmEmit WGapStrict) input plan cp' \
@@ -329,8 +329,8 @@ for required in \
   }
 done
 for required in \
-  'site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, }' \
-  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, }' \
+  'site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, selfLoop : Option SelfLoopW, }' \
+  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, selfLoop = None, }' \
   'progBinding : Prog -> String' \
   'progBinding prog = (progFnCtx prog).binding' \
   'progForBinding : String -> Loc -> Int -> Prog -> Prog' \
@@ -485,8 +485,12 @@ run_impl_self_check() {
     impl_self_expected="${impl_self_rest#* }"
     impl_self_wat="$INPUT_WORK/impl-self-$impl_self_name.wat"
     impl_self_hex="$(printf %s "$impl_self_tag" | od -An -tx1 | tr -d " \n")"
-    [ "$(grep -F "return_call \$f.impl.${impl_self_hex}.77616c6b" "$impl_self_wat" | wc -l | tr -d '[:space:]')" -eq 1 ] || {
-      echo "FAIL wasm typed impl-self-state lifecycle: $impl_self_name recursive return_call changed"
+    [ "$(awk -v head="  (func \$f.impl.${impl_self_hex}.77616c6b " 'index($0, head) == 1 {f=1} f && /^ *loop \$/ {n++} f && /^  \)$/ {exit} END {print n+0}' "$impl_self_wat")" -eq 1 ] || {
+      echo "FAIL wasm typed impl-self-state lifecycle: $impl_self_name recursive call is not one loop"
+      exit 1
+    }
+    [ "$(grep -F "return_call \$f.impl.${impl_self_hex}.77616c6b" "$impl_self_wat" | wc -l | tr -d '[:space:]')" -eq 0 ] || {
+      echo "FAIL wasm typed impl-self-state lifecycle: $impl_self_name gained a recursive return_call"
       exit 1
     }
     [ "$(grep -F "call \$f.impl.${impl_self_hex}.77616c6b" "$impl_self_wat" | grep -v 'return_call' | wc -l | tr -d '[:space:]')" -eq 0 ] || {
@@ -1932,18 +1936,18 @@ require_ctor_fields ctor-arity 2 "$P1_WAT"
 require_wat ctor-arity "$P1_WAT" 'struct.new $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72'
 require_ctor_fields ctor-arity 3 "$U_WAT"
 require_wat ctor-arity "$U_WAT" 'struct.new $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72'
-require_wat ctor-owner-type "$P1_WAT" '(type $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72 (sub $t.user.5f5f757365725f5f2e505375626a656374'
-require_wat ctor-owner-type "$P1_WAT" 'ref.cast (ref $t.user.5f5f757365725f5f2e505375626a656374)'
-require_wat ctor-owner-type "$U_WAT" '(type $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72 (sub $t.user.5f5f757365725f5f2e555375626a656374'
-require_wat ctor-owner-type "$U_WAT" 'ref.cast (ref $t.user.5f5f757365725f5f2e555375626a656374)'
+require_wat ctor-owner-type "$P1_WAT" '(type $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72 (sub final $t.user.5f5f757365725f5f2e505375626a656374'
+require_wat ctor-owner-type "$P1_WAT" 'ref.cast (ref $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72)'
+require_wat ctor-owner-type "$U_WAT" '(type $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72 (sub final $t.user.5f5f757365725f5f2e555375626a656374'
+require_wat ctor-owner-type "$U_WAT" 'ref.cast (ref $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72)'
 require_ctor_ordinal ctor-ordinal 1 "$P1_WAT"
 require_ctor_ordinal ctor-ordinal 0 "$U_WAT"
 require_wat type-to-ctors "$P1_WAT" '(type $t.user.5f5f757365725f5f2e505375626a656374 (sub (struct (field i32)))'
 forbid_wat type-to-ctors "$P1_WAT" '(type $t.user.5f5f757365725f5f2e555375626a656374 (sub (struct (field i32)))'
-require_wat type-to-ctors "$P1_WAT" 'ref.cast (ref $t.user.5f5f757365725f5f2e505375626a656374)'
+require_wat type-to-ctors "$P1_WAT" 'ref.cast (ref $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72)'
 require_wat type-to-ctors "$U_WAT" '(type $t.user.5f5f757365725f5f2e555375626a656374 (sub (struct (field i32)))'
 forbid_wat type-to-ctors "$U_WAT" '(type $t.user.5f5f757365725f5f2e505375626a656374 (sub (struct (field i32)))'
-require_wat type-to-ctors "$U_WAT" 'ref.cast (ref $t.user.5f5f757365725f5f2e555375626a656374)'
+require_wat type-to-ctors "$U_WAT" 'ref.cast (ref $t.ctor.6d356635663735373336353732356635665f5f53686172656443746f72)'
 
 run_impl_self_check
 run_trmc_state_check
@@ -2276,9 +2280,10 @@ cmp -s "$WORK/string-p1.wat" "$WORK/string-u.wat" && {
   echo "FAIL wasm typed string-state lifecycle: P/U positive control did not differ"
   exit 1
 }
+# A payload of at most eight bytes is a constant global and has no segment.
 # Check the segment namespace before parsing so duplicate or missing declarations
 # fail at this ownership assertion rather than being masked by wasm-tools.
-for string_spec in "string-p1 10" "string-u 2" "string-p2 10"; do
+for string_spec in "string-p1 7" "string-u 2" "string-p2 7"; do
   string_name="${string_spec% *}"
   string_count="${string_spec#* }"
   string_ids="$(awk '/^[[:space:]]*\(data \$strseg_[0-9]+ "/ { id = $0; sub(/^.*\$strseg_/, "", id); sub(/[[:space:]].*$/, "", id); print id }' "$WORK/$string_name.wat")"
@@ -2374,9 +2379,9 @@ assert_string_segments() {
     exit 1
   }
 }
-P_SEGMENTS="$(printf '0\t\\70\\2d\\65\\78\\70\\72\n1\t\\70\\2d\\63\\6c\\61\\75\\73\\65\n2\t\\70\\2d\\63\\6c\\61\\75\\73\\65\\2d\\62\\6f\\64\\79\n3\t\\70\\2d\\63\\6c\\61\\75\\73\\65\\2d\\6f\\74\\68\\65\\72\n4\t\\70\\2d\\74\\61\\69\\6c\n5\t\\70\\2d\\74\\61\\69\\6c\\2d\\62\\6f\\64\\79\n6\t\\70\\2d\\74\\61\\69\\6c\\2d\\6f\\74\\68\\65\\72\n7\t\\70\\2d\\6e\\6f\\6e\\2d\\74\\61\\69\\6c\n8\t\\70\\2d\\6e\\6f\\6e\\2d\\74\\61\\69\\6c\\2d\\62\\6f\\64\\79\n9\t\\70\\2d\\6e\\6f\\6e\\2d\\74\\61\\69\\6c\\2d\\6f\\74\\68\\65\\72')"
-P_REFS="$(printf '0\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9')"
-U_SEGMENTS="$(printf '0\t\\75\\2d\\65\\78\\70\\72\n1\t\\75\\2d\\6f\\74\\68\\65\\72')"
+P_SEGMENTS="$(printf '0\t\\70\\2d\\63\\6c\\61\\75\\73\\65\\2d\\62\\6f\\64\\79\n1\t\\70\\2d\\63\\6c\\61\\75\\73\\65\\2d\\6f\\74\\68\\65\\72\n2\t\\70\\2d\\74\\61\\69\\6c\\2d\\62\\6f\\64\\79\n3\t\\70\\2d\\74\\61\\69\\6c\\2d\\6f\\74\\68\\65\\72\n4\t\\70\\2d\\6e\\6f\\6e\\2d\\74\\61\\69\\6c\n5\t\\70\\2d\\6e\\6f\\6e\\2d\\74\\61\\69\\6c\\2d\\62\\6f\\64\\79\n6\t\\70\\2d\\6e\\6f\\6e\\2d\\74\\61\\69\\6c\\2d\\6f\\74\\68\\65\\72')"
+P_REFS="$(printf '0\n1\n2\n3\n4\n5\n6')"
+U_SEGMENTS="$(printf '0\t\\75\\2d\\65\\78\\70\\72\\65\\73\\73\\69\\6f\\6e\n1\t\\75\\2d\\6f\\74\\68\\65\\72\\2d\\6f\\6e\\65')"
 U_REFS="$(printf '0\n1')"
 assert_string_segments string-p1 "$WORK/string-p1.wat" "$P_SEGMENTS" "$P_REFS"
 assert_string_segments string-u "$WORK/string-u.wat" "$U_SEGMENTS" "$U_REFS"

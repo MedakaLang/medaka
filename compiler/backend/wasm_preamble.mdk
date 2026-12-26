@@ -8,8 +8,10 @@ import backend.wasm_demand.{
   helperOrder, hasWasmHelper, jsWireParam, jsWireResult, unaryF64Sig,
   binaryF64Sig
 }
-import backend.wasm_demand.{
-  JsImport(..), closTypeName, directArityMax, slotTypeName
+import backend.wasm_demand.{JsImport(..)}
+import backend.wasm_closures.{
+  ClosureReach(..), alwaysExact, appliesArray, ascending, closTypeName,
+  closureReach, isDirectArity, partialCounts, slotTypeName
 }
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
@@ -95,20 +97,27 @@ importLines = [
 -- A lifted lambda reads its captures from `self`'s $env array.  A capture-free top-level fn used as a VALUE gets a wrapper
 -- closure (arity = param count, env = []).  Direct saturated top-level calls stay
 -- a plain `call` (the fast path) and never touch this machinery.
+--
+-- [closures] are the parameter counts to declare a cell for.
 export
-closTypeLines : List String
-closTypeLines =
+closTypeLines : List Int -> List String
+closTypeLines closures =
   [
       "    ;; ── §4 closure ABI (one cell type an arity, code taking its operands) ──",
       "    (type $argarr (array (mut (ref null eq))))",
-      "    (type $codety (func (param (ref eq)) (param (ref $argarr)) (result (ref eq))))",
       "    (type $clos (sub (struct (field $arity i32) (field $env (ref $argarr)))))",
-      "    (type $closn (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $codety)))))",
     ]
+    ++ (if all isDirectArity closures then
+      []
+    else
+      [
+        "    (type $codety (func (param (ref eq)) (param (ref $argarr)) (result (ref eq))))",
+        "    (type $closn (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $codety)))))",
+      ])
     ++ map
       (n =>
         "    (type $\{closTypeName n} (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $\{slotTypeName (n + 1)})))))")
-      [1..=directArityMax]
+      (filter isDirectArity closures)
 
 -- the universal apply runtime (emitted once, after the function defs).  `$__mdk_apply`
 -- takes a closure value + an args array and dispatches on the closure's arity:
@@ -121,22 +130,42 @@ closTypeLines =
 -- them, any other goes through `$__mdk_apply`.  `$mdk_papN` is the code of a partial
 -- application N operands short: env[0] is the original closure, env[1..] the operands
 -- it was given.  `$mdk_pap` is the same past `directArityMax`, on an args array.
+-- A function, or an arm of one, that no application in [reach] takes is left out.
 export
 closApplyLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
+  ClosureReach ->
   List String
-closApplyLines callW tailW =
+closApplyLines callW tailW reach =
+  let partial = partialCounts reach
+  let applied = ascending reach.use.applied
+  ["  ;; ── §4 universal apply runtime (exact / under-PAP / over-saturate) ──"]
+    ++ (if all isDirectArity partial then [] else manyPapLines tailW)
+    ++ (if appliesArray reach then arrayApplyLines callW tailW reach else [])
+    ++ flatMap (applyOfW tailW reach) applied
+    ++ flatMap (papOfW tailW reach) (filter isDirectArity partial)
+
+manyPapLines : (String -> Int -> String) -> List String
+manyPapLines tailW = [
+  "  (func $mdk_pap (type $codety) (param $self (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
+  "    (local $env (ref $argarr)) (local $ne i32) (local $na i32) (local $total (ref $argarr))",
+  "    (local.set $env (struct.get $clos $env (ref.cast (ref $clos) (local.get $self))))",
+  "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
+  "    (local.set $na (array.len (local.get $args)))",
+  "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (local.get $na))))",
+  "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
+  "    (array.copy $argarr $argarr (local.get $total) (local.get $ne) (local.get $args) (i32.const 0) (local.get $na))",
+  "    (\{tailW "__mdk_apply" 2} (ref.as_non_null (array.get $argarr (local.get $env) (i32.const 0))) (local.get $total)))",
+]
+
+arrayApplyLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  ClosureReach ->
+  List String
+arrayApplyLines callW tailW reach =
+  let partial = partialCounts reach
+  let surplus = any (c => any (> c) reach.applied) reach.closures
   [
-      "  ;; ── §4 universal apply runtime (exact / under-PAP / over-saturate) ──",
-      "  (func $mdk_pap (type $codety) (param $self (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
-      "    (local $env (ref $argarr)) (local $ne i32) (local $na i32) (local $total (ref $argarr))",
-      "    (local.set $env (struct.get $clos $env (ref.cast (ref $clos) (local.get $self))))",
-      "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
-      "    (local.set $na (array.len (local.get $args)))",
-      "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (local.get $na))))",
-      "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
-      "    (array.copy $argarr $argarr (local.get $total) (local.get $ne) (local.get $args) (i32.const 0) (local.get $na))",
-      "    (\{tailW "__mdk_apply" 2} (ref.as_non_null (array.get $argarr (local.get $env) (i32.const 0))) (local.get $total)))",
       "  (func $__mdk_apply (param $f (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
       "    (local $ar i32) (local $na i32) (local $part (ref $argarr)) (local $r (ref eq))",
       "    (local.set $ar (struct.get $clos $arity (ref.cast (ref $clos) (local.get $f))))",
@@ -147,9 +176,19 @@ closApplyLines callW tailW =
     ++ map
       (n =>
         "        (if (ref.test (ref $\{closTypeName n}) (local.get $f)) (then (return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "args" i}") [0..n])} (struct.get $\{closTypeName n} $code (ref.cast (ref $\{closTypeName n}) (local.get $f))))))")
-      [1..=directArityMax]
+      (filter isDirectArity reach.closures)
     ++ [
-      "        (return_call_ref $codety (local.get $f) (local.get $args) (struct.get $closn $code (ref.cast (ref $closn) (local.get $f))))))",
+      if all isDirectArity reach.closures then
+        "        (unreachable)))"
+      else
+        "        (return_call_ref $codety (local.get $f) (local.get $args) (struct.get $closn $code (ref.cast (ref $closn) (local.get $f))))))",
+    ]
+    ++ (if isEmpty partial then [] else underApplyLines partial)
+    ++ (if surplus then overApplyLines callW tailW else ["    (unreachable))"])
+
+underApplyLines : List Int -> List String
+underApplyLines partial =
+  [
       "    (if (i32.lt_s (local.get $na) (local.get $ar))",
       "      (then",
       "        (local.set $ar (i32.sub (local.get $ar) (local.get $na)))",
@@ -159,18 +198,25 @@ closApplyLines callW tailW =
     ++ map
       (n =>
         "        (if (i32.eq (local.get $ar) (i32.const \{n})) (then (return (struct.new $\{closTypeName n} (local.get $ar) (local.get $part) (ref.func $mdk_pap\{n})))))")
-      [1..=directArityMax]
+      (filter isDirectArity partial)
     ++ [
-      "        (return (struct.new $closn (local.get $ar) (local.get $part) (ref.func $mdk_pap)))))",
-      "    (local.set $part (array.new $argarr (ref.null eq) (local.get $ar)))",
-      "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (i32.const 0) (local.get $ar))",
-      "    (local.set $r (\{callW "__mdk_apply" 2} (local.get $f) (local.get $part)))",
-      "    (local.set $part (array.new $argarr (ref.null eq) (i32.sub (local.get $na) (local.get $ar))))",
-      "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (local.get $ar) (i32.sub (local.get $na) (local.get $ar)))",
-      "    (\{tailW "__mdk_apply" 2} (local.get $r) (local.get $part)))",
+      if all isDirectArity partial then
+        "        (unreachable)))"
+      else
+        "        (return (struct.new $closn (local.get $ar) (local.get $part) (ref.func $mdk_pap)))))",
     ]
-    ++ flatMap (applyOfW tailW) [1..=directArityMax]
-    ++ flatMap (papOfW tailW) [1..=directArityMax]
+
+overApplyLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+overApplyLines callW tailW = [
+  "    (local.set $part (array.new $argarr (ref.null eq) (local.get $ar)))",
+  "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (i32.const 0) (local.get $ar))",
+  "    (local.set $r (\{callW "__mdk_apply" 2} (local.get $f) (local.get $part)))",
+  "    (local.set $part (array.new $argarr (ref.null eq) (i32.sub (local.get $na) (local.get $ar))))",
+  "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (local.get $ar) (i32.sub (local.get $na) (local.get $ar)))",
+  "    (\{tailW "__mdk_apply" 2} (local.get $r) (local.get $part)))",
+]
 
 -- item [i] of the argument array in local [arr]
 argItemW : String -> Int -> String
@@ -184,20 +230,30 @@ operandParamsW n = joinWith "" (map (i => " (param $a\{i} (ref eq))") [0..n])
 operandReadsW : Int -> String
 operandReadsW n = joinWith "" (map (i => " (local.get $a\{i})") [0..n])
 
-applyOfW : (String -> Int -> String) -> Int -> List String
-applyOfW tailW n =
+applyOfW : (String -> Int -> String) -> ClosureReach -> Int -> List String
+applyOfW tailW reach n =
   let cell = "(ref $\{closTypeName n})"
-  [
-    "  (func $mdk_ap\{n} (param $f (ref eq))\{operandParamsW n} (result (ref eq))",
-    "    (if (ref.test \{cell} (local.get $f))",
-    "      (then (return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{operandReadsW n} (struct.get $\{closTypeName n} $code (ref.cast \{cell} (local.get $f))))))",
-    "    (\{tailW "__mdk_apply" 2} (local.get $f) (array.new_fixed $argarr \{n}\{operandReadsW n})))",
-  ]
+  let enter =
+    "(return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{operandReadsW n} (struct.get $\{closTypeName n} $code (ref.cast \{cell} (local.get $f))))"
+  let head =
+    "  (func $mdk_ap\{n} (param $f (ref eq))\{operandParamsW n} (result (ref eq))"
+  if alwaysExact reach n then
+    [head, "    \{enter})"]
+  else
+    [head]
+      ++ (if elem n reach.closures then
+        ["    (if (ref.test \{cell} (local.get $f))", "      (then \{enter}))"]
+      else
+        [])
+      ++ [
+        "    (\{tailW "__mdk_apply" 2} (local.get $f) (array.new_fixed $argarr \{n}\{operandReadsW n})))",
+      ]
 
 -- A partial application [n] operands short, whose original has [n] parameters more than
 -- it was given: entered directly where those are at most `directArityMax`.
-papOfW : (String -> Int -> String) -> Int -> List String
-papOfW tailW n =
+papOfW : (String -> Int -> String) -> ClosureReach -> Int -> List String
+papOfW tailW reach n =
+  let originals = filter (> n) reach.closures
   let direct given =
     let cell = closTypeName (given + n)
     "    (if (i32.eq (array.len (local.get $env)) (i32.const \{given + 1})) (then (return_call_ref $\{slotTypeName (given + n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "env" i}") [1..=given])}\{operandReadsW n} (struct.get $\{cell} $code (ref.cast (ref $\{cell}) (local.get $f))))))"
@@ -207,8 +263,15 @@ papOfW tailW n =
       "    (local.set $env (struct.get $clos $env (ref.cast (ref $\{closTypeName n}) (local.get $self))))",
       "    (local.set $f \{argItemW "env" 0})",
     ]
-    ++ map direct [1..=directArityMax - n]
-    ++ [
+    ++ map (c => direct (c - n)) (filter isDirectArity originals)
+    ++ (if all isDirectArity originals then
+      ["    (unreachable))"]
+    else
+      papByArrayLines tailW n)
+
+papByArrayLines : (String -> Int -> String) -> Int -> List String
+papByArrayLines tailW n =
+  [
       "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
       "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (i32.const \{n}))))",
       "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
@@ -4317,8 +4380,8 @@ plannedHelperBlock : (String -> Int -> String) ->
   List (Int, List Int) ->
   String ->
   List String
-plannedHelperBlock callW tailW _plan _files "closApplyLines" =
-  closApplyLines callW tailW
+plannedHelperBlock callW tailW plan _files "closApplyLines" =
+  closApplyLines callW tailW (closureReach plan.closureUse)
 plannedHelperBlock callW tailW _plan _files "ioRuntimeLines" =
   ioRuntimeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioStrRuntimeLines" =

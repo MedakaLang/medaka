@@ -1,5 +1,5 @@
 # META
-source_lines=773
+source_lines=779
 stages=DESUGAR,MARK
 # SOURCE
 -- This audits named identities and checked descriptors. It does not reconstruct
@@ -17,7 +17,7 @@ import backend.wasm_symbols.{
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
 import support.symbol_origin.{SymbolOrigin(..)}
-import support.util.{joinWith, reverseL, startsWith}
+import support.util.{endsWith, joinWith, reverseL, startsWith}
 
 -- Closed output and previously justified gaps are distinct audit obligations.
 -- lint-disable-next-line rule-clone-type
@@ -83,6 +83,12 @@ checkedCall reg tailCall name operands origin (CallCoverage next entries) = do
       CallCoverage (next + 1) (omInsert key receipt entries),
       "\u{1e}W\{key}:\{text}\u{1f}",
     )
+
+-- Whether [line] is the text `checkedCall` gives for a `call` of [name].
+export
+isCheckedCall : String -> String -> Bool
+isCheckedCall name line =
+  startsWith "\u{1e}" line && endsWith ":call $\{name}\u{1f}" line
 
 byte : Array Int -> Int -> Int
 -- Target-local scanners retain independent token and receipt operations.
@@ -780,7 +786,7 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "WasmSymbol" true) (mem "WasmShape" true) (mem "SymbolRegistry" false) (mem "SymbolDefect" true) (mem "SymbolDeclaration" true) (mem "checkCall" false) (mem "declarations" false) (mem "isExcused" false) (mem "symbolName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinWith" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DData Public "CoveragePolicy" () ((variant "ClosedOutput" (ConPos)) (variant "RecordedGaps" (ConPos (TyApp (TyCon "List") (TyCon "WasmSymbol"))))) ())
 (DData Private "Token" () ((variant "Token" (ConPos (TyCon "String") (TyCon "Bool") (TyCon "SymbolOrigin")))) ())
 (DData Private "Receipt" () ((variant "Receipt" (ConNamed (field "text" (TyCon "String")) (field "name" (TyCon "String")) (field "operands" (TyCon "Int")) (field "tailCall" (TyCon "Bool")) (field "origin" (TyCon "SymbolOrigin")) (field "tokens" (TyApp (TyCon "List") (TyCon "Token")))))) ())
@@ -791,6 +797,8 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
 (DFunDef false "moduleOrigin" () (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (ELit (LString "module"))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "checkedCall" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "CallCoverage") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyTuple (TyCon "SymbolRegistry") (TyCon "CallCoverage") (TyCon "String"))))))))))
 (DFunDef false "checkedCall" ((PVar "reg") (PVar "tailCall") (PVar "name") (PVar "operands") (PVar "origin") (PCon "CallCoverage" (PVar "next") (PVar "entries"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkCall") (EApp (EVar "WasmFunc") (EVar "name"))) (EVar "operands")) (EVar "origin")) (EVar "reg"))) (ELam ((PVar "reg2")) (ELet false (PVar "instruction") (EIf (EVar "tailCall") (ELit (LString "return_call")) (ELit (LString "call"))) (ELet false (PVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "instruction"))) (ELit (LString " $"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "rawTokens") (EVar "text")) (arm (PCon "Err" (PCon "UncheckedText" (PVar "reason") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "UncheckedText") (EVar "reason")) (EVar "origin")))) (arm (PVar "result") () (EVar "result")))) (ELam ((PVar "tokens")) (EIf (EBinOp "/=" (EApp (EVar "callFacts") (EVar "tokens")) (EListLit (ETuple (EVar "instruction") (EBinOp "++" (ELit (LString "$")) (EVar "name"))))) (EApp (EVar "Err") (EApp (EApp (EVar "UncheckedText") (ELit (LString "checked instruction must contain exactly one matching named call"))) (EVar "origin"))) (EBlock (DoLet false false (PVar "key") (EApp (EVar "intToString") (EVar "next"))) (DoLet false false (PVar "receipt") (ERecordCreate "Receipt" ((fa "text" (EVar "text")) (fa "name" (EVar "name")) (fa "operands" (EVar "operands")) (fa "tailCall" (EVar "tailCall")) (fa "origin" (EVar "origin")) (fa "tokens" (EVar "tokens"))))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "reg2") (EApp (EApp (EVar "CallCoverage") (EBinOp "+" (EVar "next") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "receipt")) (EVar "entries"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\u{1e}W")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\u{1f}")))))))))))))))
+(DTypeSig true "isCheckedCall" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isCheckedCall" ((PVar "name") (PVar "line")) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "\u{1e}"))) (EVar "line")) (EApp (EApp (EVar "endsWith") (EBinOp "++" (EBinOp "++" (ELit (LString ":call $")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\u{1f}")))) (EVar "line"))))
 (DTypeSig false "byte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "byte" ((PVar "bytes") (PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "bytes")))) (EUnOp "-" (ELit (LInt 1))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "bytes"))))
 (DTypeSig false "space" (TyFun (TyCon "Int") (TyCon "Bool")))
@@ -961,7 +969,7 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "WasmSymbol" true) (mem "WasmShape" true) (mem "SymbolRegistry" false) (mem "SymbolDefect" true) (mem "SymbolDeclaration" true) (mem "checkCall" false) (mem "declarations" false) (mem "isExcused" false) (mem "symbolName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinWith" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DData Public "CoveragePolicy" () ((variant "ClosedOutput" (ConPos)) (variant "RecordedGaps" (ConPos (TyApp (TyCon "List") (TyCon "WasmSymbol"))))) ())
 (DData Private "Token" () ((variant "Token" (ConPos (TyCon "String") (TyCon "Bool") (TyCon "SymbolOrigin")))) ())
 (DData Private "Receipt" () ((variant "Receipt" (ConNamed (field "text" (TyCon "String")) (field "name" (TyCon "String")) (field "operands" (TyCon "Int")) (field "tailCall" (TyCon "Bool")) (field "origin" (TyCon "SymbolOrigin")) (field "tokens" (TyApp (TyCon "List") (TyCon "Token")))))) ())
@@ -972,6 +980,8 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
 (DFunDef false "moduleOrigin" () (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (ELit (LString "module"))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "checkedCall" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "SymbolOrigin") (TyFun (TyCon "CallCoverage") (TyApp (TyApp (TyCon "Result") (TyCon "SymbolDefect")) (TyTuple (TyCon "SymbolRegistry") (TyCon "CallCoverage") (TyCon "String"))))))))))
 (DFunDef false "checkedCall" ((PVar "reg") (PVar "tailCall") (PVar "name") (PVar "operands") (PVar "origin") (PCon "CallCoverage" (PVar "next") (PVar "entries"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkCall") (EApp (EVar "WasmFunc") (EVar "name"))) (EVar "operands")) (EVar "origin")) (EVar "reg"))) (ELam ((PVar "reg2")) (ELet false (PVar "instruction") (EIf (EVar "tailCall") (ELit (LString "return_call")) (ELit (LString "call"))) (ELet false (PVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "instruction"))) (ELit (LString " $"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "rawTokens") (EVar "text")) (arm (PCon "Err" (PCon "UncheckedText" (PVar "reason") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "UncheckedText") (EVar "reason")) (EVar "origin")))) (arm (PVar "result") () (EVar "result")))) (ELam ((PVar "tokens")) (EIf (EBinOp "/=" (EApp (EVar "callFacts") (EVar "tokens")) (EListLit (ETuple (EVar "instruction") (EBinOp "++" (ELit (LString "$")) (EVar "name"))))) (EApp (EVar "Err") (EApp (EApp (EVar "UncheckedText") (ELit (LString "checked instruction must contain exactly one matching named call"))) (EVar "origin"))) (EBlock (DoLet false false (PVar "key") (EApp (EVar "intToString") (EVar "next"))) (DoLet false false (PVar "receipt") (ERecordCreate "Receipt" ((fa "text" (EVar "text")) (fa "name" (EVar "name")) (fa "operands" (EVar "operands")) (fa "tailCall" (EVar "tailCall")) (fa "origin" (EVar "origin")) (fa "tokens" (EVar "tokens"))))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "reg2") (EApp (EApp (EVar "CallCoverage") (EBinOp "+" (EVar "next") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "receipt")) (EVar "entries"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\u{1e}W")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\u{1f}")))))))))))))))
+(DTypeSig true "isCheckedCall" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isCheckedCall" ((PVar "name") (PVar "line")) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "\u{1e}"))) (EVar "line")) (EApp (EApp (EVar "endsWith") (EBinOp "++" (EBinOp "++" (ELit (LString ":call $")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\u{1f}")))) (EVar "line"))))
 (DTypeSig false "byte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "byte" ((PVar "bytes") (PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "bytes")))) (EUnOp "-" (ELit (LInt 1))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "bytes"))))
 (DTypeSig false "space" (TyFun (TyCon "Int") (TyCon "Bool")))

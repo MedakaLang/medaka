@@ -260,8 +260,9 @@ printf '\n%d ok, %d failing\n' "$pass" "$fail"
 
 # ── W4 TCO IR-shape assertion (decisive: prove return_call FIRED, not just that the
 # program completed) ─────────────────────────────────────────────────────────────
-# A deep tail-recursive fn must lower its tail self-call to `return_call`, never a
-# plain `call`+fall-through (which would grow the wasm stack and crash at depth).
+# A deep tail-recursive fn must lower its tail self-call to a jump to the top of its
+# body, or to `return_call`, never a plain `call`+fall-through (which would grow the
+# wasm stack and crash at depth).
 # We re-emit two tail-recursive fixtures and grep their recursive fn bodies.
 tco_assert() {
   fix="$1"; fn="$2"
@@ -269,15 +270,15 @@ tco_assert() {
   emit_wat "$FIXDIR/$fix" > "$wat" 2>/dev/null || { echo "TCO-ASSERT FAIL $fix (emit)"; tco_fail=1; return; }
   # isolate the function body: from `(func $<fn>` to its closing `  )`.
   body="$(awk -v head="  (func \$$fn " 'index($0, head) == 1 {f=1} f{print} f&&/^  \)$/{exit}' "$wat")"
-  if printf '%s\n' "$body" | awk -v target="return_call \$$fn" '{line=$0; sub(/^[[:space:]]*/, "", line); if (line == target || index(line, target " ") == 1) found=1} END {exit !found}'; then
+  if printf '%s\n' "$body" | awk -v target="return_call \$$fn" '{line=$0; sub(/^[[:space:]]*/, "", line); if (line == target || index(line, target " ") == 1 || line ~ /^loop \$/) found=1} END {exit !found}'; then
     # also assert NO plain `call $<fn>` survives in the tail (would be non-TCO).
     if printf '%s\n' "$body" | awk -v target="call \$$fn" '{line=$0; sub(/^[[:space:]]*/, "", line); if (line == target || index(line, target " ") == 1) found=1} END {exit !found}'; then
       echo "TCO-ASSERT FAIL $fix: a plain 'call \$$fn' survives in the tail (not TCO'd)"; tco_fail=1
     else
-      echo "TCO-ASSERT ok   $fix: \$$fn tail-self-call emits return_call"
+      echo "TCO-ASSERT ok   $fix: \$$fn tail-self-call is a jump or return_call"
     fi
   else
-    echo "TCO-ASSERT FAIL $fix: \$$fn body has no return_call (TCO did not fire)"; tco_fail=1
+    echo "TCO-ASSERT FAIL $fix: \$$fn body has no loop and no return_call (TCO did not fire)"; tco_fail=1
   fi
 }
 tco_fail=0

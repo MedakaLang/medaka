@@ -25,6 +25,7 @@ import backend.wasm_demand.{
   appHead, isPlainParam, isValBind
 }
 import backend.wasm_demand as WD
+import backend.wasm_closures as WC
 import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
@@ -464,6 +465,8 @@ data WasmEmit = WasmEmit {
   constClosIdx : Ref (OrdMap String),
   constClosCells : Ref (List ConstCell),
   nextConstClosId : Ref Int,
+  -- the closures this emission made and applied, which the closure runtime serves
+  closureUse : Ref WC.ClosureUse,
   -- True while a `CStatic` root is being emitted, so a string literal takes the
   -- constant `array.new_fixed` spelling (`array.new_data` is not a constant expression).
   inStatic : Ref Bool,
@@ -547,6 +550,7 @@ freshWasmEmit mode = WasmEmit {
   liftedDefinitionNames = Ref omEmpty,
   constClosIdx = Ref omEmpty,
   constClosCells = Ref [],
+  closureUse = Ref WC.noClosureUse,
   nextConstClosId = Ref 0,
   inStatic = Ref False,
   symbols = Ref emptyRegistry,
@@ -1495,14 +1499,13 @@ addLiftedNamed prog name shape def =
     addLifted prog name shape def
 
 -- A closure's code takes the closure itself, then its parameters: one operand each up
--- to `WD.directArityMax` of them, past that an argument array.
+-- to `WC.directArityMax` of them, past that an argument array.
 codeTypeW : Int -> String
-codeTypeW arity =
-  if WD.isDirectArity arity then WD.slotTypeName (arity + 1) else "codety"
+codeTypeW arity = WC.codeTypeName arity
 
 -- the operands a call of a closure's code of [arity] parameters supplies
 codeOperandsW : Int -> Int
-codeOperandsW arity = if WD.isDirectArity arity then arity + 1 else 2
+codeOperandsW arity = if WC.isDirectArity arity then arity + 1 else 2
 
 codeShapeW : Int -> WasmShape
 codeShapeW arity = FuncOfType (codeTypeW arity) (codeOperandsW arity)
@@ -1511,7 +1514,7 @@ codeShapeW arity = FuncOfType (codeTypeW arity) (codeOperandsW arity)
 codeHeadW : String -> Int -> String
 codeHeadW name arity =
   let params =
-    if WD.isDirectArity arity then
+    if WC.isDirectArity arity then
       joinWith "" (map wParamDecl (synthWParams arity))
     else
       " (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr))"
@@ -1521,19 +1524,27 @@ codeHeadW name arity =
 -- parameter is in its positional local: nothing where they arrive that way.
 codeParamLocalsW : Int -> List String
 codeParamLocalsW arity =
-  if WD.isDirectArity arity then [] else map wParamLocal (synthWParams arity)
+  if WC.isDirectArity arity then [] else map wParamLocal (synthWParams arity)
 
 codeParamLoadsW : Int -> List String
 codeParamLoadsW arity =
-  if WD.isDirectArity arity then [] else flatMap argLoadPosition (range 0 arity)
+  if WC.isDirectArity arity then [] else flatMap argLoadPosition (range 0 arity)
 
 -- the instructions after a closure's arity and captures that make its cell
 closNewW : Prog -> String -> Int -> Int -> List String
-closNewW prog lamName arity captures = [
-  "array.new_fixed $argarr " ++ intToString captures,
-  refFuncW prog lamName,
-  "struct.new $" ++ WD.closTypeName arity,
-]
+closNewW prog lamName arity captures =
+  noteClosureMadeW (progEmit prog) arity
+  [
+    "array.new_fixed $argarr " ++ intToString captures,
+    refFuncW prog lamName,
+    "struct.new $" ++ WC.closTypeName arity,
+  ]
+
+noteClosureMadeW : WasmEmit -> Int -> Unit
+noteClosureMadeW emit arity =
+  let use = !emit.closureUse
+  if not (elem arity use.made) then
+    emit.closureUse := { use | made = arity :: use.made }
 
 -- Applies the closure [x] names, under [n] operands on the stack, to them: a local
 -- function given all its parameters is called itself.
@@ -1541,7 +1552,7 @@ applyLocalW : Prog -> Env -> String -> CallEndW -> Int -> List String
 applyLocalW prog env x end n = match WD.envLookup x env
   WD.LocalFunction _ symbol arity if arity == n =>
     let packed =
-      if WD.isDirectArity n then
+      if WC.isDirectArity n then
         []
       else
         ["array.new_fixed $argarr " ++ intToString n]
@@ -1553,13 +1564,23 @@ applyLocalW prog env x end n = match WD.envLookup x env
 -- Applies the closure under [n] operands on the stack to them, whatever its arity.
 applyW : Prog -> CallEndW -> Int -> List String
 applyW prog end n =
-  if WD.isDirectArity n then
+  if WC.isDirectArity n then
+    let emit = progEmit prog
+    let use = !emit.closureUse
+    if not (elem n use.applied) then
+      emit.closureUse := { use | applied = n :: use.applied }
     [callFnW prog end "mdk_ap\{n}" (n + 1)]
   else
-    [
-      "array.new_fixed $argarr " ++ intToString n,
-      callFnW prog end "__mdk_apply" 2,
-    ]
+    ["array.new_fixed $argarr " ++ intToString n, applyPackedW prog end n]
+
+-- the call that applies a closure to the array of [n] operands on top of it
+applyPackedW : Prog -> CallEndW -> Int -> String
+applyPackedW prog end n =
+  let emit = progEmit prog
+  let use = !emit.closureUse
+  if not (elem n use.packed) then
+    emit.closureUse := { use | packed = n :: use.packed }
+  callFnW prog end "__mdk_apply" 2
 
 -- ── the physical-identity registry (backend/wasm_symbols.mdk) ─────────────────
 
@@ -1583,11 +1604,18 @@ defineFnW prog name shape =
   let emit = progEmit prog
   let origin = (progFnCtx prog).origin
   let _ = match shape
-    FuncOfType t _ =>
-      if emit.closureChecked then
-        registerW emit (checkTypeUse t (symNameW name) origin)
+    FuncOfType t operands => noteCodeTypeW emit t operands
     _ => ()
   registerW emit (defineSymbol (WasmFunc (symNameW name)) shape origin)
+
+-- A type the plan does not declare is a closure's code type, which the module
+-- declares for each closure it is noted to make (`declareClosuresW`).
+noteCodeTypeW : WasmEmit -> String -> Int -> Unit
+noteCodeTypeW emit t operands =
+  if t == WC.codeTypeName 0 then
+    noteClosureMadeW emit (WC.directArityMax + 1)
+  else if not (contains t (emitDemandW emit).representationTypes) then
+    noteClosureMadeW emit (operands - 1)
 
 -- the instruction that calls `$<target>` with [operands] operands
 callFnW : Prog -> CallEndW -> String -> Int -> String
@@ -1701,11 +1729,25 @@ seedSymbolsW prog physical globals =
   let _ =
     if emit.closureChecked then
       forEachU (registerW emit) (checkPlannedHelperUses physical)
-  if progUseClos prog then
-    forEachU (name => declare (WasmElem name) ElemDecl) WD.papNames
-    forEachU
-      (name => registerW emit (checkRef (WasmFunc name) origin))
-      WD.papNames
+
+-- The identities of the closure types and runtime, once every body is written and
+-- [physical] says what closures they make and apply.
+declareClosuresW : WasmEmit -> WasmDemandPlan -> WC.ClosureReach -> Unit
+declareClosuresW emit physical reach =
+  let origin = SymbolOrigin "module" "" 0 0
+  let runtime = { physical | helpers = ["closApplyLines"] }
+  forEachU
+    (t =>
+      if not (contains t physical.representationTypes) then
+        registerW emit (declareSymbol (WasmType t) TypeDecl origin))
+    (WC.closureTypes reach)
+  forEachU (registerW emit) (declarePlannedHelpers runtime)
+  forEachU (registerW emit) (checkPlannedHelperUses runtime)
+  forEachU
+    (name =>
+      registerW emit (declareSymbol (WasmElem name) ElemDecl origin)
+      registerW emit (checkRef (WasmFunc name) origin))
+    (WC.partialCodes reach)
 
 -- every defect this emission found: those found as it went, then (unless it is
 -- the census or the input-isolation harness) one for each identity a use still
@@ -1757,19 +1799,17 @@ symbolDefectsW emit =
 wConstClos : Prog -> String -> Int -> List String
 wConstClos prog lamName arity =
   let emit = progEmit prog
+  noteClosureMadeW emit arity
   let origin = (progFnCtx prog).origin
   -- a global's initializer declares its own function reference, so only the
   -- function and the `$clos` type have to exist
   registerW emit (checkRef (WasmFunc (symNameW lamName)) origin)
   if emit.closureChecked then
-    registerW
-      emit
-      (checkTypeUse (WD.closTypeName arity) (symNameW lamName) origin)
     registerW emit (checkTypeUse "argarr" (symNameW lamName) origin)
   hoistConstW
     prog
     "$clos"
-    "(struct.new $\{WD.closTypeName arity} (i32.const \{intToString arity}) (array.new_fixed $argarr 0) (ref.func \{lamName}))"
+    "(struct.new $\{WC.closTypeName arity} (i32.const \{intToString arity}) (array.new_fixed $argarr 0) (ref.func \{lamName}))"
 
 -- A dictionary whose every part is known at compile time is one immutable global,
 -- built once at instantiation, instead of a table allocated at each use.  Its
@@ -2351,7 +2391,7 @@ emitCondW prog env0 d e0 = if rawProgramW prog then emitRefExpr prog env0 d e0 +
   where
     go _ (CLit (LBool b)) = [if b then "i32.const 1" else "i32.const 0"]
     go env (CBinPrim op l r tag _)
-      | isCmpOp op = emitCmpW prog env d op l r tag
+      | isCmpOp op = compareI32W prog env d op l r tag
     go env (CIf c t f) =
       go env c
         ++ ["if (result i32)"]
@@ -2507,14 +2547,6 @@ emitRefProgram : Prog ->
   Result (List SymbolDefect) String
 emitRefProgram prog plan groups =
   let header = preambleHeadLines
-  let typeSection =
-    if rawProgramW prog then
-      [
-        "  (rec", "    (type $boxint (sub final (struct (field i64))))",
-        "    (type $float (sub final (struct (field f64))))", "  )"
-      ]
-    else
-      emitTypeSection prog
   let physical = physicalPlanW plan
   let imports = plannedImportLines physical.imports
   let valNames = progValNames prog
@@ -2534,7 +2566,7 @@ emitRefProgram prog plan groups =
       ++ map (if rawProgramW prog then oneGlobalI32 else oneGlobalRef) valNames
   seedSymbolsW
     prog
-    physical
+    { physical | helpers = filterList (/= "closApplyLines") physical.helpers }
     ((if isEmptyL rngGlobal then
         []
       else
@@ -2547,6 +2579,20 @@ emitRefProgram prog plan groups =
   -- (ref eq) functions the RKey direct call / RDict if-chain dispatch into.
   let implFns = emitImplFns prog
   let initLines = emitRefInit prog plan groups
+  let startLines = emitRefStart prog plan
+  -- every body is written: the closure types and runtime are those they use
+  let physical = { physical | closureUse = !(progEmit prog).closureUse }
+  let reach = WC.closureReach physical.closureUse
+  if hasWasmHelper physical "closApplyLines" then
+    declareClosuresW (progEmit prog) physical reach
+  let typeSection =
+    if rawProgramW prog then
+      [
+        "  (rec", "    (type $boxint (sub final (struct (field i64))))",
+        "    (type $float (sub final (struct (field f64))))", "  )"
+      ]
+    else
+      emitTypeSection prog reach
   -- now drain the lifted-lambda defs + the closure-apply runtime + elem-declare.
   let lifted =
     if progUseClos prog then
@@ -2565,7 +2611,6 @@ emitRefProgram prog plan groups =
       (map
         ((id, path) => (id, strBytesW path))
         (identityW (progEmit prog)).orderedFiles)
-  let startLines = emitRefStart prog plan
   let dataSegs = emitDataSegs (progEmit prog)
   -- S-4: the capture-free closure globals (wConstClos), accumulated during fn / impl /
   -- default / init body emission.  Bound HERE, after every body-emit binding above, for
@@ -2637,14 +2682,15 @@ oneGlobalRef n =
 -- payload field.  Nullary ctors need no struct (they are i31 immediates).  The
 -- reserved Option/Result/Ordering types are appended (their structs only matter
 -- for the payload ctors Some/Ok/Err).
-emitTypeSection : Prog -> List String
-emitTypeSection prog =
+emitTypeSection : Prog -> WC.ClosureReach -> List String
+emitTypeSection prog reach =
+  let cells = WC.closureCells reach
   let userTypes = userTypesWithCtors prog
   let userStructs = flatMap (emitTypeStructs prog) userTypes
   let reservedStructs = emitReservedStructs prog
   let closTypes =
-    if contains "codety" (emitDemandW (progEmit prog)).representationTypes then
-      closTypeLines
+    if contains "clos" (emitDemandW (progEmit prog)).representationTypes then
+      closTypeLines cells
     else
       []
   let strTypes =
@@ -2653,7 +2699,11 @@ emitTypeSection prog =
     else
       []
   let slotTypes =
-    slotTypeLines (emitDemandW (progEmit prog)).representationTypes
+    slotTypeLines
+      ((emitDemandW (progEmit prog)).methodSlotTypes
+        ++ map
+          (n => WC.slotTypeName (n + 1))
+          (filterList WC.isDirectArity cells))
   let w7Types = emitW7Types (progEmit prog)
   [
       "  ;; ── §3 type section (rec group) — §3.4 ADT structs + §8.6 (ref eq)/i31 ──",
@@ -2688,9 +2738,9 @@ slotTypeLines : List String -> List String
 slotTypeLines types =
   map
     (n =>
-      "    (type $\{WD.slotTypeName n} (func\{joinWith "" (replicate n " (param (ref eq))")} (result (ref eq))))")
+      "    (type $\{WC.slotTypeName n} (func\{joinWith "" (replicate n " (param (ref eq))")} (result (ref eq))))")
     (filterList
-      (n => contains (WD.slotTypeName n) types)
+      (n => contains (WC.slotTypeName n) types)
       (range 1 (WD.slotTypeMax + 1)))
 
 -- ── W7 collection types (§3.3) ───────────────────────────────────────────────
@@ -3763,7 +3813,7 @@ codeFuncLines name arity body = [codeHeadW name arity] ++ indent body ++ ["  )"]
 -- argument [i] of a closure code function of [arity] parameters
 closArgW : Int -> Int -> List String
 closArgW arity i =
-  if WD.isDirectArity arity then
+  if WC.isDirectArity arity then
     ["local.get $" ++ wParamId (ParamPosition i)]
   else
     [
@@ -4034,7 +4084,7 @@ slotFieldW dpar field arr i = [
 -- the call of the funcref on top of the stack as a slot of [arity] operands
 callSlotW : Prog -> Int -> CallEndW -> List String
 callSlotW prog arity end =
-  let t = typeNameW prog (WD.slotTypeName arity)
+  let t = typeNameW prog (WC.slotTypeName arity)
   ["ref.cast (ref $\{t})"]
     ++ (match end
       CallValueW => ["call_ref $\{t}"]
@@ -4298,7 +4348,9 @@ liftSlotW prog name slot lines =
   liftOnceW
     prog
     name
-    (FuncOfType (WD.slotTypeName (slotArityW slot)) (slotArityW slot))
+    (FuncOfType
+      (typeNameW prog (WC.slotTypeName (slotArityW slot)))
+      (slotArityW slot))
     lines
   [refFuncW prog name]
 
@@ -4319,7 +4371,7 @@ liftOnceW prog name shape lines =
 slotFuncLines : MethodSlot -> String -> List String -> List String
 slotFuncLines slot name body =
   [
-      "  (func \{name} (type $\{WD.slotTypeName (slotArityW slot)}) \{slotParamsW slot} (result (ref eq))",
+      "  (func \{name} (type $\{WC.slotTypeName (slotArityW slot)}) \{slotParamsW slot} (result (ref eq))",
     ]
     ++ indent body
     ++ ["  )"]
@@ -5272,10 +5324,10 @@ emitBinRef prog env d "::" l r _ _ =
 -- structural check, so an absent/non-Float tag falls back to today's path.
 emitBinRef prog env d op l r tag site
   | isCmpOp op && not (rawProgramW prog) =
-    emitCmpW prog env d op l r tag ++ ["ref.i31"]
-  | otherwise = emitArithRef prog env d op l r tag site
+    compareI32W prog env d op l r tag ++ ["ref.i31"]
+  | otherwise = boxedBinW prog env d op l r tag site
 
-emitArithRef : Prog ->
+boxedBinW : Prog ->
   Env ->
   Int ->
   String ->
@@ -5284,7 +5336,7 @@ emitArithRef : Prog ->
   String ->
   Int ->
   List String
-emitArithRef prog env d op l r tag site =
+boxedBinW prog env d op l r tag site =
   let branch = binBranchW prog env op l r tag
   match branch
     "int-fixed" => emitIntBinRef prog env d op l r tag site
@@ -5311,7 +5363,7 @@ binBranchW prog env op l r tag =
     tag
 
 -- A comparison in a ref-mode program, as an i32 0 or 1.
-emitCmpW : Prog ->
+compareI32W : Prog ->
   Env ->
   Int ->
   String ->
@@ -5319,7 +5371,7 @@ emitCmpW : Prog ->
   CExpr ->
   String ->
   List String
-emitCmpW prog env d op l r tag = match binBranchW prog env op l r tag
+compareI32W prog env d op l r tag = match binBranchW prog env op l r tag
   "u64" =>
     emitRefExpr prog env d l
       ++ unboxU64W
@@ -5699,11 +5751,17 @@ emitValueCmpW : Prog ->
   List String
 emitValueCmpW prog env d suffix op l r =
   let operands = emitRefExpr prog env d l ++ emitRefExpr prog env d r
-  let helper = name => rtCallW prog "mdk_value_\{name}\{suffix}" 2
+  -- each helper answers with a boxed Bool
+  let helper =
+    name => [
+      rtCallW prog "mdk_value_\{name}\{suffix}" 2,
+      "ref.cast (ref i31)",
+      "i31.get_u",
+    ]
   match op
-    "==" => operands ++ [helper "eq"]
-    "/=" => operands ++ [helper "eq", "i32.eqz"]
-    _ => operands ++ [helper (valueRelName op)]
+    "==" => operands ++ helper "eq"
+    "/=" => operands ++ helper "eq" ++ ["i32.eqz"]
+    _ => operands ++ helper (valueRelName op)
 
 -- #305: the $mdk_value_* suffix for an ordering op.  Only `<`/`>`/`<=`/`>=` reach
 -- the ordering arms — `==`/`/=` are routed to $mdk_value_eq(_num) before them.
@@ -7647,7 +7705,7 @@ emitLateHeadApp prog env d head args end =
     ++ [
       "local.get " ++ argsL,
       "ref.as_non_null",
-      callFnW prog end "__mdk_apply" 2,
+      applyPackedW prog end (listLen args),
     ]
 
 -- How an application's final call is made: for its value, which the code after it
@@ -9173,8 +9231,8 @@ emitClosure prog env _d pats body =
         ++ closNewW prog lamName (listLen pats) (listLen captured)
 
 -- the lifted lambda body.  Prologue: bind each captured var from self's $env (cast
--- self to $clos, get $env, array.get i, non-null) into its local; bind each param
--- from the $args array.  Then TAIL-emit the body.
+-- self to its `$closN`, get $env, array.get i, non-null) into its local; bind each param
+-- from its operand or the $args array.  Then TAIL-emit the body.
 emitLamDefine : Prog ->
   String ->
   List Pat ->
@@ -9230,7 +9288,7 @@ emitLamDefine outer lamName pats captured capEnv body =
 selfClosureW : Int -> Bool -> (List String, List String)
 selfClosureW _ False = ([], [])
 selfClosureW arity True =
-  let cell = "(ref $\{WD.closTypeName arity})"
+  let cell = "(ref $\{WC.closTypeName arity})"
   (
     ["(local \{syntheticLocalName WN.WSelfClosure 0} \{cell})"],
     [
@@ -9244,7 +9302,7 @@ selfClosureW arity True =
 capLoadAt : Int -> (String, Int) -> List String
 capLoadAt arity (c, i) = [
   "local.get \{syntheticLocalName WN.WSelfClosure 0}",
-  "struct.get $\{WD.closTypeName arity} $env",
+  "struct.get $\{WC.closTypeName arity} $env",
   "i32.const " ++ intToString i,
   "array.get $argarr",
   "ref.as_non_null",

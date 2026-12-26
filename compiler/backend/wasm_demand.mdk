@@ -1,5 +1,10 @@
 import backend.package_identity.{sitePackable}
 import backend.wasm_symbols.{WasmSymbol(..)}
+import backend.wasm_closures.{
+  ClosureReach(..), ClosureUse(..), appliesArray, ascending, closureReach,
+  closureTypes, everyClosureUse, isDirectArity, partialCodes, partialCounts,
+  slotTypeName
+}
 import backend.wasm_fn_values.{fnValueUses}
 import ir.constructor_facts.{
   ConstructorFacts, declaredCtorArity, declaredRuntimeType
@@ -1017,6 +1022,11 @@ public export data WasmDemandPlan = WasmDemandPlan {
   imports : List PlannedImport,
   catalogFamilies : List (String, WasmFamily),
   fnValues : OrdMap Unit,
+  -- the slot function types of the program's own method tables
+  methodSlotTypes : List String,
+  -- What the closure runtime's text covers.  The plan covers every arity; emission
+  -- narrows it to what the bodies it wrote make and apply.
+  closureUse : ClosureUse,
 }
 
 data HelperAcc = HelperAcc {
@@ -1180,6 +1190,8 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
     imports = imports,
     catalogFamilies = families,
     fnValues = values,
+    methodSlotTypes = map slotTypeName (slotTypeArities cp),
+    closureUse = everyClosureUse,
   }
 
 hasUse : WasmDemand -> WasmUse -> Bool
@@ -1896,44 +1908,10 @@ physicalTypes constructors (cp@(CProgram _ _ ctorTypes _ _ _)) True clos rep =
           ctorTypes)
       omEmpty)
 
--- The function type of a slot wrapper taking [n] values: a method table's slot
--- holds a function of `1 + method-level dictionaries + declared values`
--- parameters, all `(ref eq)`.
-export
-slotTypeName : Int -> String
-slotTypeName n = "slot" ++ intToString n
-
--- A closure of at most this many parameters takes them as operands and is a cell of
--- its own type, `$clos1` to `$clos4`: one type test tells its arity and gives a typed
--- reference to its code.  Any other closure is a `$closn`, which takes an argument
--- array and holds its arity.  All are `$clos` cells: an arity, then the captures.
-export
-directArityMax : Int
-directArityMax = 4
-
-export
-isDirectArity : Int -> Bool
-isDirectArity arity = arity >= 1 && arity <= directArityMax
-
--- the closure cell type of [arity] parameters
-export
-closTypeName : Int -> String
-closTypeName arity =
-  if isDirectArity arity then "clos" ++ intToString arity else "closn"
-
--- the types a program with closures declares for them
+-- The types every program with closures declares for them.  The rest depend on the
+-- closures it makes (`closureTypes`).
 closPhysicalTypes : List String
-closPhysicalTypes =
-  ["argarr", "codety", "clos", "closn"]
-    ++ flatMap (n => [closTypeName n, slotTypeName (n + 1)]) directArities
-
-directArities : List Int
-directArities = [1..=directArityMax]
-
--- the partial application codes, by the number of parameters still to come
-export
-papNames : List String
-papNames = "mdk_pap" :: map (n => "mdk_pap" ++ intToString n) directArities
+closPhysicalTypes = ["argarr", "clos"]
 
 -- The widest slot function type the type section declares.
 export
@@ -2074,20 +2052,32 @@ export
 helperManifest : WasmDemandPlan -> String -> HelperManifest
 helperManifest plan name =
   let (HelperManifest defines calls _) =
-    helperManifestWith
-      (hasWasmHelper plan "i64RuntimeLines")
-      plan.intHelpers
-      plan.nonexhaustiveRuntime
-      name
+    if name == "closApplyLines" then
+      closApplyManifest (closureReach plan.closureUse)
+    else
+      helperManifestWith
+        (hasWasmHelper plan "i64RuntimeLines")
+        plan.intHelpers
+        plan.nonexhaustiveRuntime
+        name
   HelperManifest defines calls (helperNamedUses plan name)
+
+closApplyManifest : ClosureReach -> HelperManifest
+closApplyManifest reach =
+  let codes = partialCodes reach
+  let applied = ascending reach.use.applied
+  helperFunctions
+    (map (n => (n, 2)) (filterList (== "mdk_pap") codes)
+      ++ (if appliesArray reach then [("__mdk_apply", 2)] else [])
+      ++ map (n => ("mdk_ap" ++ intToString n, n + 1)) applied
+      ++ map
+        (n => ("mdk_pap" ++ intToString n, n + 1))
+        (filterList isDirectArity (partialCounts reach)))
+    []
 
 helperManifestWith : Bool -> List String -> Bool -> String -> HelperManifest
 helperManifestWith _ _ _ "closApplyLines" =
-  helperFunctions
-    ([("mdk_pap", 2), ("__mdk_apply", 2)]
-      ++ map (n => ("mdk_ap" ++ intToString n, n + 1)) directArities
-      ++ map (n => ("mdk_pap" ++ intToString n, n + 1)) directArities)
-    []
+  closApplyManifest (closureReach everyClosureUse)
 helperManifestWith _ _ _ "ioRuntimeLines" =
   helperFunctions
     [
@@ -2556,20 +2546,28 @@ resultStrUses =
 -- Counts include signatures, locals and instructions, so repeated uses cannot
 -- disappear behind a set-valued dependency. These rows never read rendered text.
 helperNamedUses : WasmDemandPlan -> String -> List (WasmSymbol, Int)
-helperNamedUses _ "closApplyLines" = [
-  (WasmType "argarr", 78),
-  (WasmType "clos", 8),
-  (WasmType "clos1", 8),
-  (WasmType "clos2", 10),
-  (WasmType "clos3", 12),
-  (WasmType "clos4", 14),
-  (WasmType "closn", 3),
-  (WasmType "codety", 2),
-  (WasmType "slot2", 3),
-  (WasmType "slot3", 4),
-  (WasmType "slot4", 5),
-  (WasmType "slot5", 6),
-]
+-- The counts are those of `everyClosureUse`; a narrower one names fewer types.
+helperNamedUses plan "closApplyLines" =
+  let declared =
+    closPhysicalTypes ++ closureTypes (closureReach plan.closureUse)
+  map
+    ((name, count) => (WasmType name, count))
+    (filterList
+      ((name, _) => contains name declared)
+      [
+        ("argarr", 78),
+        ("clos", 8),
+        ("clos1", 8),
+        ("clos2", 10),
+        ("clos3", 12),
+        ("clos4", 14),
+        ("closn", 3),
+        ("codety", 2),
+        ("slot2", 3),
+        ("slot3", 4),
+        ("slot4", 5),
+        ("slot5", 6),
+      ])
 helperNamedUses _ "ioRuntimeLines" = [(WasmType "boxint", 3)]
 helperNamedUses _ "ioStrRuntimeLines" =
   [(WasmType "str", 5), (WasmType "u8arr", 7)]

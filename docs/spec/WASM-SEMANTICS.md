@@ -76,7 +76,8 @@ above Core IR; these laws are the wasm peers of EMITTER-SEMANTICS §2 (V1–V6).
 - **WP6 — Closures.** **Arity carried in the closure struct**, and the code's
   type fixed by it: up to four parameters are Wasm parameters, more travel in
   an argument array. `$mdk_apN` (N arguments) and the universal `$__mdk_apply`
-  do exact/under (PAP)/over (saturate + re-apply) dispatch. This is the design that kills the native table-miss
+  do exact/under (PAP)/over (saturate + re-apply) dispatch; a module carries the
+  parts its own closures and applications reach. This is the design that kills the native table-miss
   class by construction; it is also the reference design EMITTER-SEMANTICS
   cites for node-carried decisions (the fallthrough label is threaded as an
   argument here, not stashed in a mutable Ref — why wasm never had the
