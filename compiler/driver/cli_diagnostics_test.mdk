@@ -1361,6 +1361,108 @@ test "a range has two bounds and one type to disagree with" = checks (only
   "error: main.mdk:2:2: type mismatch: Int vs String",
 ]
 
+test "an undetermined authority names the module's value that holds it" = expectEach
+  [
+    (
+      "a cell two exported bindings read is the one to sign",
+      checks (only
+        """
+        cached = Ref None
+
+        export load u = match !cached
+          Some p => Some (readFile p)
+          None => None
+
+        export put s = cached := Some s
+
+        main = println 1
+        """) [
+        "error: main.mdk:3:16: exported binding `load` has an authority in its type that nothing in this module determines; the authority is that of the module's value `cached`, so give `cached` a type signature that names it",
+      ],
+    ),
+    (
+      "the cell signed settles both",
+      checks
+        (only
+          """
+        cached : Ref (Option String)
+        cached = Ref None
+
+        export load u = match !cached
+          Some p => Some (readFile p)
+          None => None
+
+        export put s = cached := Some s
+
+        main = println 1
+        """)
+        [],
+    ),
+    (
+      "a binding that holds the authority alone is the one named",
+      checks (only
+        """
+        export readAll = map (p => readFile p)
+
+        main = println 1
+        """) [
+        "error: main.mdk:1:17: exported binding `readAll` has an authority in its type that nothing in this module determines; give `readAll`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+  ]
+
+test "a label left after a type says what a label is followed by" = expectEach [
+  (
+    "a signature's type",
+    checks (only "x : String @FileRead\nx = \"a\"\n\nmain = println x\n") [
+      "error: main.mdk:1:11: a label after `@` is followed by the pattern it reads, as in `String @FileRead \"config/*\"`, or is the domain of a binder, `(p : String @FileRead)`",
+    ],
+  ),
+  (
+    "a binder's domain is read as before",
+    checks
+      (only
+        "f : (p : String @FileRead) -> <FileRead p> String\nf s = s\n\nmain = println 1\n")
+      [],
+  ),
+  (
+    "an attribute is read as before",
+    checks (only "@inline\nx = 1\n\nmain = println x\n") [],
+  ),
+]
+
+test "a Product's authority beside a pattern in an invariant slot is one refusal" = expectEach
+  [
+    (
+      "the two are named once, each with how it compares",
+      checks (only
+        """
+        effect Web Product (Host : Prefix, Method : Set)
+
+        f : Ref (String @Web "a/*") -> Ref (String @"a/*")
+        f r = r
+
+        main = println 1
+        """) [
+        "error: main.mdk:4:6: authority index mismatch: \"a/*\" compares text and Host=\"a/*\" compares axis by axis; one pattern admits different strings in each, so the two are different authorities however they are spelt",
+      ],
+    ),
+    (
+      "one Product's authority on both sides is one authority",
+      checks
+        (only
+          """
+        effect Web Product (Host : Prefix, Method : Set)
+
+        f : Ref (String @Web "a/*") -> Ref (String @Web "a/*")
+        f r = r
+
+        main = println 1
+        """)
+        [],
+    ),
+  ]
+
 -- ── ambiguity ─────────────────────────────────────────────────────────────
 
 test "an ambiguous goal names the impls it could mean while they are few" =
