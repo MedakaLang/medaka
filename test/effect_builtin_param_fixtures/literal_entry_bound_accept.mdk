@@ -1,0 +1,56 @@
+-- A container literal read against a declared type that writes a bound: the
+-- entries take the type the container's one `FromEntries` instance gives, so
+-- a literal among them is held to the bound by its own text.
+import map.{Map, get}
+
+type C = String @FileRead "cfg/*"
+
+data Bag a = Bag (List a) deriving (Debug)
+
+impl FromEntries (Bag a) a where
+  fromEntries xs = Bag xs
+
+text : Map Int (String @"cfg/*")
+text = Map { 1 => "cfg/x" }
+
+paths : Map Int C
+paths = Map { 1 => "cfg/x", 2 => "cfg/y" }
+
+bag : Bag C
+bag = Bag { "cfg/one", "cfg/two" }
+
+nested : Map Int (Map Int C)
+nested = Map { 1 => Map { 2 => "cfg/x" } }
+
+size : Map Int C -> Int
+size _ = 1
+
+argument : Int
+argument = size Map { 1 => "cfg/x" }
+
+members : List (Map Int C)
+members = [Map { 1 => "cfg/x" }, Map {}]
+
+pair : (Int, Map Int C)
+pair = (1, Map { 1 => "cfg/y" })
+
+keyed : Int -> Map Int C
+keyed key = Map { key => "cfg/x", key + 1 => "cfg/" ++ "y" }
+
+branch : Bool -> Map Int C
+branch b = if b then Map { 1 => "cfg/x" } else Map {}
+
+local : Int
+local =
+  let m : Map Int C = Map { 1 => "cfg/x" }
+  size m
+
+main =
+  println (debug (get 1 text))
+  println (debug (toList paths))
+  println (debug bag)
+  println (debug (map toList (get 1 nested)))
+  println (debug (argument, local, map (m => length (toList m)) members))
+  println (debug (toList (keyed 4)))
+  println
+    (debug (toList (branch True), toList (branch False), toList (snd pair)))

@@ -1,0 +1,36 @@
+-- A container literal's entries are held to the declared bound one by one, and
+-- an entry outside it is refused at the entry, once.
+import map.{Map}
+
+type C = String @FileRead "cfg/*"
+
+data Bag a = Bag (List a) deriving (Debug)
+
+impl FromEntries (Bag a) a where
+  fromEntries xs = Bag xs
+
+other : String @FileRead "b/*"
+other = "b/secret"
+
+size : Map Int C -> Int
+size _ = 1
+
+plain : String -> Map Int C
+plain x = Map { 1 => x }
+
+outside : Map Int C
+outside = Map { 1 => "cfg/x", 2 => "etc/passwd" }
+
+named : Bag C
+named = Bag { other }
+
+nested : Map Int (Map Int C)
+nested = Map { 1 => Map { 2 => "etc/passwd" } }
+
+argument : Int
+argument = size Map { 1 => "etc/passwd" }
+
+wrongKey : Map Int C
+wrongKey = Map { "one" => "cfg/x" }
+
+main = println 1

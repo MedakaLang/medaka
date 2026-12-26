@@ -889,6 +889,24 @@ it, and does not weigh it against another goal: binding an enclosing variable to
 quantified one would let that one out of its scheme
 (`test/dict_fixtures/local-goal-of-uses-not-enclosing.mdk`).
 
+**At a container literal.** `Name { … }` is `fromEntries [ … ]` pinned to the
+container `Name`. Where the literal is read against a type that writes a
+qualifier (`m : Map Int (String @"cfg/*")`), the container's type is known
+before the entries are, and determination runs there over the one goal the
+builder poses, `FromEntries (Map Int (String @"cfg/*")) e`. No commit binds a
+variable of the type the literal is read against, and `e`, which nothing else
+mentions yet, is the literal's own. The rest of the program is still to be
+read, so a variable of that type with no type yet is not rigid: an instance
+that answers the goal at some type it could take is a candidate, as at a
+local boundary. One candidate gives the entries their type before they are
+read; none or two commit nothing, and the goal reaches the enclosing boundary
+as it always did, so a variable solved after the literal still chooses among
+the instances
+(`test/effect_builtin_param_fixtures/literal_entry_open_variable.mdk`). Any
+other literal is read entries first, so its goal is closed by the time a
+boundary meets it
+(`test/effect_builtin_param_fixtures/literal_entry_bound_accept.mdk`).
+
 **Inside a method body.** An `impl` body, and an interface's default method
 body, is inferred outside every binding group, so its obligations never reach a
 group's close. The body's own close runs the same steps over the obligations
