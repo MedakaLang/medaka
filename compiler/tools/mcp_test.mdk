@@ -4,16 +4,17 @@
 import fs.{withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
 import list.{sort}
-import support.path.{canonicalOrSelf}
 import test.{
   expectEach, expectEqual, expectNotEqual, expectTextContainsAll, fail,
   expectTrue, expectFalse
 }
-import string.{contains}
+import string.{contains, unlines}
 import tools.agent_symbols.{Session, newSession}
-import tools.change_check.{Toolchain(..)}
+import tools.change_check_test.{toolchain}
 import tools.mcp.{runCheckTool}
-import tools.mcp_changed.{changedFiles}
+import tools.mcp_changed.{
+  Changed(..), changedFiles, changedSince, checkWithDependents
+}
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
 
@@ -55,17 +56,9 @@ checked = checkedIn (newSession ())
 
 checkedIn : Session -> List (String, Json) -> <IO> Json
 checkedIn session arguments =
-  let stdlibDir = canonicalOrSelf "stdlib"
   toolResult
     Structured
-    (runCheckTool
-      session
-      Toolchain {
-        tcStdlibDir = stdlibDir,
-        tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
-        tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
-      }
-      (jObject arguments))
+    (runCheckTool session (toolchain ()) (jObject arguments))
 
 textOf : Json -> String
 textOf result = match elements "content" result
@@ -175,6 +168,128 @@ ran : List String -> <IO> Bool
 ran args = match runCommand "git" args
   Ok (0, _, _) => True
   _ => False
+
+test "a change to a manifest alone is a change to every file of its project" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("medaka.toml", "[package]\nname = \"job\"\nversion = \"0.1.0\"\n"),
+      (
+        "util.mdk",
+        "export\nsay : a -> <Stdout> Unit\nsay _ = println \"said\"\n",
+      ),
+      (
+        "main.mdk",
+        "import util.{say}\n\nmain = say (runCommand \"echo\" [\"x\"])\n",
+      ),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let before = changedSince dir "HEAD"
+      let rewritten = writeIn dir (
+        "medaka.toml",
+        "[package]\nname = \"job\"\nversion = \"0.1.0\"\n\n[target]\nprofile = \"wasmgc/node\"\n",
+      )
+      let manifest = "\{dir}/medaka.toml"
+      let found =
+        checkWithDependents (newSession ()) (toolchain ()) 50 None [] [manifest]
+      [
+        ("nothing differs at first", expectEqual (Ok ([], [])) before),
+        ("setup", expectTrue (isOk rewritten)),
+        (
+          "the manifest is what changed",
+          expectEqual (Ok ([], [manifest])) (changedSince dir "HEAD"),
+        ),
+        (
+          "the project's files are checked under the new target",
+          expectTextContainsAll
+            [
+              "Checked the 2 files of the project, whose `medaka.toml` changed, with this compiler under the profile wasmgc/node: 1 error.",
+              "`main` performs <Exec \"echo\">, and the target `wasmgc/node` does not grant Exec",
+            ]
+            (unlines found.cdLines),
+        ),
+        ("and the error counts", expectEqual 1 found.cdErrors),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "the manifest above the working directory counts where it governs it" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let package = name => "[package]\nname = \"\{name}\"\nversion = \"0.1.0\"\n"
+    let files = [
+      ("medaka.toml", package "job"),
+      ("kept/medaka.toml", package "kept"),
+      ("kept/other.mdk", "main = println 2\n"),
+      ("sub/inner.mdk", "main = println 1\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let before = changedSince "\{dir}/sub" "HEAD"
+      let rewritten =
+        writeIn dir ("medaka.toml", "\{package "job"}\n[dependencies]\n")
+      [
+        ("nothing differs at first", expectEqual (Ok ([], [])) before),
+        ("setup", expectTrue (isOk rewritten)),
+        (
+          "from a directory it governs",
+          expectEqual
+            (Ok ([], ["\{dir}/medaka.toml"]))
+            (changedSince "\{dir}/sub" "HEAD"),
+        ),
+        (
+          "and not from a project of its own below it",
+          expectEqual (Ok ([], [])) (changedSince "\{dir}/kept" "HEAD"),
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
+
+test "a manifest that is gone leaves its files programs of their own, and they are checked so" =
+  let result = withTempDir
+    "medaka-changed-"
+    (dir =>
+      let files = [
+        ("medaka.toml", "[package]\nname = \"job\"\nversion = \"0.1.0\"\n"),
+        (
+          "kept/medaka.toml",
+          "[package]\nname = \"kept\"\nversion = \"0.1.0\"\n",
+        ),
+        ("kept/other.mdk", "main = println 2\n"),
+        ("main.mdk", "main = println 1\n"),
+      ]
+      if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+        let manifest = "\{dir}/medaka.toml"
+        -- A rename git knows of: a diff that pairs the two names lists the new
+        -- one alone.
+        let renamed = ran ["-C", dir, "mv", "medaka.toml", "was.toml"]
+        let found =
+          checkWithDependents
+            (newSession ())
+            (toolchain ())
+            50
+            None
+            ["\{dir}/./main.mdk"]
+            [manifest]
+        [
+          ("setup", expectTrue renamed),
+          (
+            "the manifest that is gone is what changed",
+            expectEqual (Ok ([], [manifest])) (changedSince dir "HEAD"),
+          ),
+          (
+            "its file is checked alone and named once, and the project below it is left",
+            expectEqual ["\{dir}/./main.mdk"] found.cdAlone,
+          ),
+        ]
+      else
+        [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"
 
 test "the files that changed are those that differ from the commit, and the untracked" =
   let result = withTempDir "medaka-changed-" (dir =>

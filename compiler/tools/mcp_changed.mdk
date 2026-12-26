@@ -21,11 +21,12 @@ import list.{head, reverse, sort, take, unique}
 import string.{
   contains, endsWith, join, split, startsWith, stripPrefix, stripSuffix, trim
 }
+import support.cli_targets.{collectMdkFiles}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{gitAsksOnly}
 import tools.agent_symbols.{
-  Coverage(..), Session, coverageOf, isCurrent, openSnapshot, pathInSnapshot,
-  rootOf, snapshotRoot, sourceText
+  Coverage(..), Session, Source(..), coverageOf, isCurrent, openSnapshot,
+  pathInSnapshot, projectSources, rootOf, snapshotRoot, sourceText
 }
 import tools.change_check.{
   ScopeCheck(..), Toolchain(..), checkScope, packageReaders, reachingPackages
@@ -39,19 +40,66 @@ import tools.mcp_summary.{counted, fileLines, items}
 -- that git does not track and does not ignore.  A file that was deleted is not one.
 export
 changedFiles : String -> String -> <IO> Result String (List String)
-changedFiles dir since =
+changedFiles dir since = map fst (changedSince dir since)
+
+-- The same, and beside them the manifests (`medaka.toml`) that differ, are new,
+-- or are gone: those under [dir], and the one above it that governs it.  A
+-- manifest decides the target and the dependencies of every file of its project,
+-- so a change to one is a change to them all, and with it gone the files it held
+-- are another project's or programs of their own.
+export
+changedSince : String -> String -> <IO> Result String (List String, List String)
+changedSince dir since =
   if startsWith "-" since || trim since == "" then
     Err "`since` names a commit, such as `HEAD` or `origin/main`"
   else do
+    -- Without `--no-renames` a manifest that was renamed is listed under its
+    -- new name alone, and the name it left is not seen to be gone.
     tracked <- gitNames dir [
-      "diff", "--name-only", "--relative", "-z", since, "--"
+      "diff", "--name-only", "--no-renames", "--relative", "-z", since, "--"
     ]
     others <- gitNames dir ["ls-files", "--others", "--exclude-standard", "-z"]
     let under = if dir == "." then identity else path => "\{dir}/\{path}"
-    Ok
-      (filter
-        (path => endsWith ".mdk" path && fileExists path)
-        (map under (unique (sort (tracked ++ others)))))
+    let paths = map under (unique (sort (tracked ++ others)))
+    Ok (
+      filter (path => endsWith ".mdk" path && fileExists path) paths,
+      filter isManifest paths ++ manifestAbove dir since,
+    )
+
+-- The manifest above [dir] that governs it, when it differs from [since], is new
+-- or is gone.  The nearest decides: one further up is another project's, and with
+-- a manifest in [dir] itself none above governs it.
+manifestAbove : String -> String -> <IO> List String
+manifestAbove dir since =
+  if fileExists "\{dir}/medaka.toml" then
+    []
+  else match (runCommand
+    "git"
+    (gitAsksOnly ++ ["-C", dir, "rev-parse", "--show-cdup"]))
+    Ok (0, up, _) =>
+      nearestAbove since (dirAbove dir) (count (== "..") (split "/" (trim up)))
+    _ => []
+
+nearestAbove : String -> String -> Int -> <IO> List String
+nearestAbove since up levels =
+  if levels <= 0 then
+    []
+  else
+    let manifest = "\{up}/medaka.toml"
+    let differs = gitNames up [
+      "diff", "--name-only", "--relative", "-z", since, "--", "medaka.toml"
+    ]
+    let untracked = gitNames up [
+      "ls-files", "--others", "--exclude-standard", "-z", "--", "medaka.toml"
+    ]
+    match (differs, untracked)
+      (Ok [], Ok []) if fileExists manifest => []
+      (Ok [], Ok []) => nearestAbove since (dirAbove up) (levels - 1)
+      (Ok _, Ok _) => [manifest]
+      _ => []
+
+isManifest : String -> Bool
+isManifest path = path == "medaka.toml" || endsWith "/medaka.toml" path
 
 gitNames : String -> List String -> <IO> Result String (List String)
 gitNames dir args = match runCommand "git" (gitAsksOnly ++ ["-C", dir] ++ args)
@@ -82,17 +130,20 @@ public export data Changed = Changed {
 mostNamed : Int
 mostNamed = 20
 
--- The check of [files], each with the files of its project that depend on it.  The
--- checks load about [limit] files in all, and with [within] none that the files do not
--- need is started after that many seconds.
+-- The check of [files], each with the files of its project that depend on it, and
+-- of every file of a project whose manifest is one of [manifests]; where a manifest
+-- is gone and no project is above it, of each file under its directory as a program
+-- of its own.  The checks of dependents load about [limit] files in all, and with
+-- [within] none that the files do not need is started after that many seconds.
 export
 checkWithDependents : Session ->
   Toolchain ->
   Int ->
   Option Int ->
   List String ->
+  List String ->
   <IO> Changed
-checkWithDependents session toolchain limit within files =
+checkWithDependents session toolchain limit within files manifests =
   let stdlibDir = toolchain.tcStdlibDir
   let started = monotonicSec ()
   let mayStart () = match within
@@ -101,6 +152,13 @@ checkWithDependents session toolchain limit within files =
   let roots = hmNew ()
   let order = Ref []
   let alone = Ref []
+  let standing = hmNew ()
+  let standAlone =
+    file =>
+      let real = canonicalOrSelf file
+      if isNone (hmGet real standing) then
+        hmSet real () standing
+        alone := file :: !alone
   each
     (file =>
       let root = rootOf stdlibDir file
@@ -108,8 +166,30 @@ checkWithDependents session toolchain limit within files =
         if isNone (hmGet root roots) then order := root :: !order
         hmSet root (file :: optionOr [] (hmGet root roots)) roots
       else
-        alone := file :: !alone)
+        standAlone file)
     files
+  let governed = hmNew ()
+  each
+    (manifest =>
+      let root = rootOf stdlibDir (dirAt manifest)
+      if isProject stdlibDir root then
+        hmSet (canonicalOrSelf root) () governed
+        if isNone (hmGet root roots) then
+          order := root :: !order
+          hmSet root [] roots
+      else
+        -- A file under a manifest of its own further down is that project's
+        -- still, and that project did not change.  The directory can be gone
+        -- with its manifest.
+        match listDir (dirAt manifest)
+          Ok _ =>
+            each
+              (file =>
+                if not (isProject stdlibDir (rootOf stdlibDir file)) then
+                  standAlone file)
+              (collectMdkFiles (dirAt manifest))
+          Err _ => ())
+    manifests
   let changedRoots = reverse !order
   let changed = hmNew ()
   each (root => hmSet (canonicalOrSelf root) () changed) changedRoots
@@ -150,6 +230,7 @@ checkWithDependents session toolchain limit within files =
           (optionOr
             Reading { rdPackages = [], rdFiles = [] }
             (hmGet (canonicalOrSelf root) around))
+          (isSome (hmGet (canonicalOrSelf root) governed))
           (reverse (optionOr [] (hmGet root roots))))
       (changedRoots ++ reverse !readingRoots)
   let several = length reports > 1
@@ -163,6 +244,12 @@ checkWithDependents session toolchain limit within files =
     cdErrors = sum (map (r => r.prErrors) reports),
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
   }
+
+-- The directory that holds the file [path].
+dirAt : String -> String
+dirAt path = match dirOf path
+  "" => "."
+  dir => dir
 
 -- The directory that holds the directory [dir].
 dirAbove : String -> String
@@ -203,15 +290,31 @@ projectReport : Session ->
   (Option Int, Unit -> <IO> Bool) ->
   String ->
   Reading ->
+  Bool ->
   List String ->
   <IO> ProjectReport
-projectReport session toolchain limit (within, mayStart) root reading files =
+projectReport session toolchain limit (within, mayStart) root reading manifestChanged files =
   let stdlibDir = toolchain.tcStdlibDir
   let snap = openSnapshot session stdlibDir (optionOr root (head files))
   let held = filterMap (pathInSnapshot snap) files
   let outside = filter (f => isNone (pathInSnapshot snap f)) files
-  let importing = filter (p => not (any (== p) held)) reading.rdFiles
-  let subjects = held ++ importing
+  let named = hmNew ()
+  each (p => hmSet p () named) held
+  let fresh p =
+    if isSome (hmGet p named) then
+      False
+    else
+      hmSet p () named
+      True
+  -- Every other file of a project whose manifest changed: the manifest decides
+  -- the target and the dependencies each is checked under.
+  let underManifest =
+    if manifestChanged then
+      filter fresh (map (s => s.scPath) (projectSources snap))
+    else
+      []
+  let importing = filter fresh reading.rdFiles
+  let subjects = held ++ underManifest ++ importing
   let scoped = checkScope toolchain snap limit mayStart subjects
   let check = { scoped | skFindings = withImportHints snap scoped.skFindings }
   let asked = hmNew ()
@@ -253,10 +356,28 @@ projectReport session toolchain limit (within, mayStart) root reading files =
       "the \{intToString n} files that import \{reachedPackages reading.rdPackages}"
   let comma =
     if isEmpty importing || not (isEmpty check.skDependents) then "" else ","
-  let subject = match (held, importing)
-    (_, []) => counted (length held) "file"
-    ([], _) => importers
-    _ => "\{counted (length held) "file"}, \{importers}"
+  let ofProject = match (length underManifest, isEmpty held)
+    (0, _) => []
+    (1, True) => ["the 1 file of the project, whose `medaka.toml` changed"]
+    (n, True) =>
+      ["the \{intToString n} files of the project, whose `medaka.toml` changed"]
+    (1, False) =>
+      ["the 1 other file of the project, whose `medaka.toml` changed"]
+    (n, False) => [
+      "the \{intToString n} other files of the project, whose `medaka.toml` changed",
+    ]
+  let subject =
+    join
+      ", "
+      ((if isEmpty held && not (isEmpty underManifest && isEmpty importing) then
+          []
+        else
+          [counted (length held) "file"])
+        ++ ofProject
+        ++ (if isEmpty importing then [] else [importers]))
+  -- Every file of a project whose manifest changed is checked for itself, so
+  -- none is left to depend on them.
+  let others = if manifestChanged then "" else "\{comma} \{dependents}"
   let ran = check.skMade
   let left = check.skWaiting + check.skLeft
   let seconds = if check.skWaiting > 0 then within else None
@@ -267,7 +388,7 @@ projectReport session toolchain limit (within, mayStart) root reading files =
     _ =>
       "that takes \{counted left "more check"} of a program; this call made \{intToString ran}, and a larger `limit` makes more"
   let headline =
-    "Checked \{subject}\{comma} \{dependents}, with this compiler\{profileText check.skProfile}: \{found}."
+    "Checked \{subject}\{others}, with this compiler\{profileText check.skProfile}: \{found}."
   let stale =
     if isCurrent stdlibDir snap then
       []
@@ -309,6 +430,7 @@ projectReport session toolchain limit (within, mayStart) root reading files =
             ("root", JString (snapshotRoot snap)),
             ("files", names held),
           ]
+          ++ (if manifestChanged then [("manifestChanged", JBool True)] else [])
           ++ (if isEmpty importing then
             []
           else

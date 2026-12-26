@@ -129,6 +129,18 @@ a tool error. The server continues handling subsequent requests.
   Outside a git repository the call is an argument error that says to pass `paths`,
   the files edited, which are checked with their dependents.
   With nothing changed the answer starts `Nothing to check:`.
+- **A changed manifest is a change to its project.** A `medaka.toml` under the
+  working directory that differs from `since`, is new, or is gone decides the
+  target and the dependencies of the files of its project, so each of them is
+  checked: `Checked the 12 files of the project, whose medaka.toml changed`.
+  They are files asked for, so `limit` and `seconds` do not bound them. A
+  project so checked has `manifestChanged: true` in its member of `projects`.
+  Where a manifest is gone (deleted, or renamed), the files it held are checked
+  in the project above it, or each as a program of its own when there is none.
+  The nearest manifest above the working directory counts as one under it
+  does, as far up as the top of the git repository. A manifest git ignores,
+  and a project's files in a directory whose name starts with a dot, are not
+  looked at.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
   process. A file with no manifest above it is a program of its own and is checked
