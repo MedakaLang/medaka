@@ -9,6 +9,7 @@ headedModules : (String -> Bool) -> List (String, List String) -> Map String Uni
 holdsOpenRow : ExportBinding -> Bool
 importIdentities : ServeState -> List String -> List (String, String)
 isSubject : ModuleCtx -> String -> Bool
+knownIdentity : ServeState -> ModuleKey -> ModuleInterface -> String
 lookupStep : ServeState -> ModuleCtx -> String -> String -> List String -> (ModuleKey, Option ModuleInterface)
 noServedLibraries : ServedLibraries
 ownRootsOpen : ServeOps -> GraphCtx -> String -> QueueMark -> Bool
