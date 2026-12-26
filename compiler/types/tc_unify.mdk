@@ -2356,17 +2356,25 @@ typeMismatchReportRest dyn a b = match activeDo dyn
 -- Silent when the pair is the two whole types, which the head already names,
 -- and at a head desugar wrote, whose argument is not one the program wrote.
 argumentNote : DynCtx -> Mono -> Mono -> Option String
-argumentNote dyn a b = do
-  (slot, arg) <- dyn.dcArgument
-  let whole = (ppMono slot, ppMono arg)
-  let part = (ppMono a, ppMono b)
-  if generatedHead dyn.dcCallee
-    || whole == part
-    || whole == (snd part, fst part) then
-    None
-  else
-    let (takes, given) = mismatchSides (typeScopeHere dyn.dcModule) slot arg
-    Some (argumentText dyn.dcCallee takes given)
+argumentNote dyn a b = match dyn.dcArgument
+  Some (slot, Some arg) =>
+    let whole = (ppMono slot, ppMono arg)
+    let part = (ppMono a, ppMono b)
+    if generatedHead dyn.dcCallee
+      || whole == part
+      || whole == (snd part, fst part) then
+      None
+    else
+      let (takes, given) = mismatchSides (typeScopeHere dyn.dcModule) slot arg
+      Some (argumentText dyn.dcCallee takes given)
+  -- A part of an argument, held to its slot before the argument has a type.
+  Some (slot, None) =>
+    let takes = ppMono slot
+    if generatedHead dyn.dcCallee || takes == ppMono a || takes == ppMono b then
+      None
+    else
+      Some (argumentPartText dyn.dcCallee takes)
+  None => None
 
 -- Desugar's own references start with `$`, which no surface name can.
 generatedHead : Option String -> Bool
@@ -2380,6 +2388,12 @@ argumentText (Some name) slot arg =
   "the argument is `\{arg}` where `\{name}` takes `\{slot}`"
 argumentText None slot arg =
   "the argument is `\{arg}` where `\{slot}` is expected"
+
+argumentPartText : Option String -> String -> String
+argumentPartText (Some name) slot =
+  "this is in an argument where `\{name}` takes `\{slot}`"
+argumentPartText None slot =
+  "this is in an argument where `\{slot}` is expected"
 
 -- The mismatch is at an application whose head is a selectively imported stdlib
 -- name: the import, not an unqualified `name` from some other module, chose the type.

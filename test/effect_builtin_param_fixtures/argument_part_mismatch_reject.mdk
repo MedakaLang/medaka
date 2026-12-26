@@ -1,0 +1,11 @@
+-- A value of another type inside an argument that builds a value for a bounded
+-- parameter is reported where it stands, with the parameter it is part of.
+takeList : List (String @FileRead "cfg/*") -> Int
+takeList _ = 1
+
+takePair : (Int, List (String @FileRead "cfg/*")) -> Int
+takePair _ = 1
+
+main =
+  println (takeList [True])
+  println (takePair (1, [True]))
