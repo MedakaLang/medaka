@@ -322,7 +322,7 @@ wasmHelperKeyRows = [
     "fetchText",
     grantChannelKeys
       ++ [
-        "mdk_path_reset", "mdk_path_push", "mdk_result_len", "mdk_result_byte"
+        "mdk_path_reset", "mdk_path_push", "mdk_result_len", "mdk_result_word"
       ],
   ),
   (
@@ -335,7 +335,7 @@ wasmHelperKeyRows = [
         "mdk_write_file_push",
         "mdk_write_file_commit",
         "mdk_result_len",
-        "mdk_result_byte",
+        "mdk_result_word",
       ],
   ),
   (
@@ -372,7 +372,7 @@ wasmHelperKeyRows = [
       "mdk_path_push",
       "mdk_make_temp_dir",
       "mdk_result_len",
-      "mdk_result_byte",
+      "mdk_result_word",
     ],
   ),
   ("listDir", fileOpKeys "mdk_list_dir"),
@@ -393,7 +393,7 @@ wasmHelperKeyRows = [
       "mdk_path_push",
       "mdk_get_env",
       "mdk_result_len",
-      "mdk_result_byte",
+      "mdk_result_word",
     ],
   ),
   ("args", ["mdk_args_count", "mdk_arg_len", "mdk_arg_byte"]),
@@ -428,7 +428,7 @@ fileOpKeys key =
   grantChannelKeys
     ++ [
       "mdk_path_reset", "mdk_path_push", key, "mdk_result_len",
-      "mdk_result_byte"
+      "mdk_result_word"
     ]
 
 -- the path channel in, and a refusal read from the result channel and written
@@ -438,7 +438,7 @@ refusalPanicKeys = ["mdk_path_reset", "mdk_path_push"] ++ refusedPanicKeys
 
 -- what `$mdk_refused_panic` calls: the result channel, then the stderr writer
 refusedPanicKeys : List String
-refusedPanicKeys = ["mdk_result_len", "mdk_result_byte", "mdk_write_err_byte"]
+refusedPanicKeys = ["mdk_result_len", "mdk_result_word", "mdk_write_err_byte"]
 
 -- A declared bound of a file label or of `Net` (`$withFileReadBound` and its
 -- like, which the type checker writes around the body of a binding with a
@@ -451,7 +451,7 @@ fileBoundHostKeys =
 
 -- a host call that answers through the result channel: the call, then the channel out
 hostResultKeys : String -> List String
-hostResultKeys key = [key, "mdk_result_len", "mdk_result_byte"]
+hostResultKeys key = [key, "mdk_result_len", "mdk_result_word"]
 
 -- the path channel in, the file read, the result channel out
 readChannelKeys : List String
@@ -460,7 +460,7 @@ readChannelKeys = [
   "mdk_path_push",
   "mdk_read_file",
   "mdk_result_len",
-  "mdk_result_byte",
+  "mdk_result_word",
 ]
 
 -- The tuple arities an extern's wasm lowering builds, which the module must

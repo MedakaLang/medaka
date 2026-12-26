@@ -70,10 +70,14 @@ above Core IR; these laws are the wasm peers of EMITTER-SEMANTICS §2 (V1–V6).
   hashed spaces.
 - **WP5 — Strings.** `(array i8)` UTF-8 bytes + cached codepoint count —
   the same locked rep as native (RUNTIME-DESIGN §7 decision 2), so
-  `stringLength` is a field read and string equality is byte equality.
-- **WP6 — Closures.** Uniform code type + **arity carried in the closure
-  struct** + universal `$mdk_apply` doing exact/under (PAP)/over (saturate +
-  re-apply) dispatch. This is the design that kills the native table-miss
+  `stringLength` is a field read and string equality is byte equality. Each
+  distinct literal is one immutable cell of the module, built before any value
+  global runs.
+- **WP6 — Closures.** **Arity carried in the closure struct**, and the code's
+  type fixed by it: up to four parameters are Wasm parameters, more travel in
+  an argument array. `$mdk_apN` (N arguments) and the universal `$__mdk_apply`
+  do exact/under (PAP)/over (saturate + re-apply) dispatch; a module carries the
+  parts its own closures and applications reach. This is the design that kills the native table-miss
   class by construction; it is also the reference design EMITTER-SEMANTICS
   cites for node-carried decisions (the fallthrough label is threaded as an
   argument here, not stashed in a mutable Ref — why wasm never had the
@@ -93,6 +97,14 @@ above Core IR; these laws are the wasm peers of EMITTER-SEMANTICS §2 (V1–V6).
   (Status: ✅ the `floatToInt` violation is FIXED — #346/#372; `$mdk_float_to_int`
   now saturates via `i64.trunc_sat_f64_s` and never reaches the range trap, so
   there is no uncoded engine trap left on that path. See §4 N7 row.)
+  Two limits belong to the engine and cannot be tested for by the module: the
+  stack, and an array longer than the engine allows. `$mdk_array_size` and its
+  peers check a requested length against V8's limits (134,217,724 elements,
+  1,073,741,799 bytes) and fire `E-OUT-OF-MEMORY`; `runProgram` words what
+  still reaches the engine as `E-STACK-OVERFLOW` or `E-OUT-OF-MEMORY`
+  (`EngineLimitError` in `playground/medaka_host.mjs`). The depth itself is
+  the engine's: about 11,000 to 15,000 frames of a small function on V8's
+  default stack, where a native build has room for over a million.
 - **WP9 — The wasm reflective surface.** The `$mdk_value_*` WAT helpers
   (`$mdk_value_add/sub/mul/div/mod`, `$mdk_value_cmp`, `$mdk_value_eq`,
   `$mdk_value_cmp_num`/`$mdk_value_eq_num`, hash helpers, `$mdk_append`) are
@@ -162,9 +174,11 @@ import surface part of the semantics, with laws:
   `NotProvided` row in `compiler/backend/extern_catalog.mdk` if any engine withholds it.
   The entry is closed the same way: an emitted module's `(start $__init)` runs
   only the eager value-global initializers, and the program runs when the host
-  calls the `mdk_main` export. When the engine has JSPI, `runProgram` calls `mdk_main` through
-  `WebAssembly.promising` and awaits it, so the imports that wait on a promise (`mdk_sleep_ms`,
-  `mdk_fetch_text`) are `WebAssembly.Suspending`; the start function is never promising, so a
+  calls the `mdk_main` export. When the engine has JSPI and the module imports one of the keys
+  that wait on a promise (`mdk_sleep_ms`, `mdk_fetch_text`),
+  `runProgram` binds them as `WebAssembly.Suspending`, calls `mdk_main` through
+  `WebAssembly.promising` and awaits it; any other module is entered as an ordinary export, which
+  spares each host call a stack switch. The start function is never promising, so a
   top-level value that reaches one fails with a named error. Every host calls `exports.mdk_main()` after
   `instantiate`, inside the same exit and trap handling as the instantiation,
   so a value init that panics still fails at instantiate time, before any
@@ -217,7 +231,8 @@ import surface part of the semantics, with laws:
 - **WH5 — GC refs never cross the boundary.** Strings and buffers marshal
   through the byte-channel protocol only: guest pushes path/name bytes
   (`mdk_path_reset`/`mdk_path_push`), host caches result bytes exposed as
-  `(mdk_result_len, mdk_result_byte)`; args as `(count, len(i), byte(i,j))`;
+  `(mdk_result_len, mdk_result_word)`, four bytes to a word; stdout text
+  leaves sixteen bytes to a call (`mdk_write_words`); args as `(count, len(i), byte(i,j))`;
   file writes stream through `mdk_write_file_push` and commit atomically.
   The protocol is stateful per module instance; imports that consume the path
   buffer (`takePath`) must be called in the guest's push→consume order.
@@ -241,6 +256,7 @@ import surface part of the semantics, with laws:
 | Import | Declared (`wasm_preamble.mdk`) | Emitted when | `run.js` | `worker.js` | `compile.mjs` | Contract | Law risk |
 |---|---|---|---|---|---|---|---|
 | `mdk_write_byte` | ~184 | unconditional | real (accumulate, decode at end) | real (accumulate, flush on `\n`) | real (accumulate, decode at end) | one stdout byte | — |
+| `mdk_write_words` | `hostImportSig` | any String use | real (as `mdk_write_byte`) | same | same | `(n, a, b, c, d)`: `n` stdout bytes are left to write, and the four `i32` words hold the first sixteen of them, low byte first | — |
 | `mdk_write_err_byte` | ~319 | ePutStr/panic use (its plan host key) or a coded trap emitted (`trapImportNeeded`), declared once at the late trap-import site | real (buffered; flushed on `mdk_exit` too, WH4) | real (streams + trap-copy) | real (accumulate) | one stderr byte | T1 |
 | `mdk_float_fmt` / `mdk_float_fmt_byte` | ~922 | any Float use | real (`fmt12g`, `medaka_host.mjs`) | same | same (the one copy; until #543 this host held a pre-#361 `%.12g` copy) | float → cached shortest-round-trip lexeme (≡ `mdk_float_lexeme`) | N9 — **verified equivalent by review + probe battery** (the #361 ask); comments still say `%.12g` |
 | `mdk_float_fixed` / `mdk_float_fixed_byte` | `hostImportSigOf` | `floatToFixed` use (its plan host key `mdk_float_fixed`) | real (`fmtFixed`, `medaka_host.mjs`) | same | same | digit count `k` (0..100) and a double → cached exact fixed-point text (ties to even), byte length back; the module copies the bytes via `mdk_float_fixed_byte` | — (exact decimal expansion; equal to the C runtime's `toFixed` on 150,477 fuzzed doubles) |
@@ -259,7 +275,7 @@ import surface part of the semantics, with laws:
 | `mdk_os_entropy` | `hostImportSig` | `osEntropyBytes` reached | real (`crypto.getRandomValues`, in chunks of at most 65,536 bytes) | real (the same) | withheld (the compiler host grants no `Rand`) | 1 + the n random bytes on the result channel; 0 + native's panic text for a negative or oversized count, which the guest panics with (`$mdk_refused_panic`) | entropy |
 | `mdk_fetch_text` | `hostImportSig` | `fetchText` reached | real, edge profile only (`net` slice; `fetch` from `createHost`'s options, default `globalThis.fetch`); answers a promise, so it runs only under JSPI and otherwise raises the named JSPI `CapabilityError` | withheld (`Net` is not granted) | withheld | the url on the path channel, its grant on the grant channel; the url is judged as text against the grant and every `Net` bound entered (0 + `ENOTCAPABLE: …`, with no `fetch` call), and when one of them leaves some url out the request is made with `redirect: "manual"` and a redirect is 0 + `ENOTCAPABLE: …`; 1 + the body of a 2xx response on the result channel (decoded leniently when not valid UTF-8); 0 + `<status> <statusText>` (just `<status>` when the text is empty) for any other status, or the failure's message when no response arrives or the URL is not an absolute `http:`/`https:` URL (no `fetch` call is made for any other scheme, `file:` included) | edge-only, confinement |
 | `mdk_executable_path` | `hostImportSig` | `executablePath` reached | real (`createHost`'s `executablePath`, which `test/wasm/run.js` sets to the absolute path of the module) | withheld (`Env` is not granted) | the empty path (the `env` host answers no module path) | 1 + the path on the result channel; `""` when the host was given none | capability |
-| `mdk_result_len` / `mdk_result_byte` | ~1114–1115 | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `rename`, `listDir`, `statFile`, `fileExists`, `canonicalizePath`, `getEnv`, `readLine`, `readLineOpt`, `readAll`, `readExactly`, `osEntropyBytes`, `executablePath` reached | real | real (the `fs` slice's result channel) | real | read cached result | — |
+| `mdk_result_len` / `mdk_result_word` | ~1114–1115 | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `rename`, `listDir`, `statFile`, `fileExists`, `canonicalizePath`, `getEnv`, `readLine`, `readLineOpt`, `readAll`, `readExactly`, `osEntropyBytes`, `executablePath` reached | real | real (the `fs` slice's result channel) | real | the length of the cached result, and its four bytes from an offset as an `i32`, low byte first, a byte past the end 0 | — |
 | `mdk_exit` | `hostImportSig` | `exit` use (its plan host key) | real (`ExitSignal` unwind, flush stdout then stderr, exit) | refused at `check`; capability error (`exit` withheld) | real (`ExitSignal` unwind) | flush + exit | T1/WH4 ✅ (#376) |
 | `mdk_wall_time_sec` / `mdk_monotonic_sec` / `mdk_sleep_ms` | `hostImportSig` | `wallTimeSec` / `monotonicSec` / `sleepMs` use, each its own plan host key | real (the host's wall clock, its monotonic clock; sleep is a `Suspending` timer under JSPI, else a blocking wait on a shared cell) | wall and monotonic reads real; sleep is a `Suspending` timer under JSPI (no isolation needed), else real only when the page is cross-origin isolated, else a named capability error | real (same keys; never sleeps, present to avoid a LinkError) | f64 seconds; f64 seconds; sleep `i64` ms, non-positive returns at once | — |
 | `mdk_write_file_reset` / `_push` / `_commit` | ~1223–1225 | `writeFileBytes` reached (`writeFile` reaches `_reset` and `_push` too) | real | real over the per-run vfs (`fs` slice) | real over the source vfs (`fs` slice) | streamed file write; the commit confines the path in write mode first | WH3 ✅ (#375) |
@@ -388,7 +404,7 @@ before anything crosses, as on native.
 | `Char` | `i32` (the scalar value) | `i32` | a one-code-point string, so a character above the BMP is two UTF-16 units. The host returns `codePointAt(0)` of a one-code-point string. The guest refuses a result that is not a Unicode scalar value (above 1114111, or in `55296..57343`) with `runtime error [E-PANIC]: foreign call '<jsName>' returned a value that is not a valid Char …`, as native does |
 | `U8` `U16` `U32` `I32` | `i32` | `i32` | a `Number` (`U32` read unsigned). The host refuses a result that is not an integer `Number` in the type's range, with a `JsBindingError` such as ``js binding `f` returned the Number 300, not U8``; it never masks or wraps |
 | `U64` `I64` | `i64` | `i64` | a `BigInt` (`U64` read unsigned) |
-| `String` | `i32`: the byte length | none | a JS string. The guest resets the path channel once per call (`mdk_path_reset`), then appends each `String` and `Array` argument in parameter order (`$mdk_push_path_more`); the host splits the channel by the lengths in the parameters and decodes each `String` as UTF-8, which a Medaka `String` always is. A `String` result goes to the result channel (`mdk_result_len`/`mdk_result_byte`) after any copy-back words, encoded as UTF-8 |
+| `String` | `i32`: the byte length | none | a JS string. The guest resets the path channel once per call (`mdk_path_reset`), then appends each `String` and `Array` argument in parameter order (`$mdk_push_path_more`); the host splits the channel by the lengths in the parameters and decodes each `String` as UTF-8, which a Medaka `String` always is. A `String` result goes to the result channel (`mdk_result_len`/`mdk_result_word`) after any copy-back words, encoded as UTF-8 |
 | `Array` | `i32`: the element count | refused | a `BigInt64Array` holding the elements, 8 bytes each, little-endian two's complement on the path channel. The binding may write to it. After the call the host writes every `Array` argument's elements back, in parameter order and at the same count, to the start of the result channel, and the guest copies them into the caller's array. The copy-back is unconditional, as native's is (FFI-ABI §2.4). Before it writes any element of an array, the guest checks that every element fits `Int`. If one does not, it stops with `runtime error [E-PANIC]: foreign call '<jsName>' wrote a value outside Int's range … into an Array Int argument`, as native does. An `Array Int` result is refused on wasm as it is on native (`T-FFI-NONCROSSABLE`): native has no length channel for it, and the two targets must not give one declaration two meanings |
 | `Unit` | none | none | nothing. A `Unit` argument is still evaluated, and the JS function receives no argument for it. The host ignores a `Unit` binding's return value when it is not a thenable. A thenable result (any non-null object or function with a function-valued `then`) is refused with a `JsBindingError`, for every result type, `Unit` included: a binding answers synchronously (TARGETS-DESIGN §7.6), and the guest cannot wait on a promise |
 

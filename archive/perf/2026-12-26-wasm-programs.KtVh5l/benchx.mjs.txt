@@ -1,0 +1,20 @@
+// benchx.mjs HOST WASM INPUT REPS -> "best-process-user-ms md5 state"
+// A warmed engine: one compiled module, REPS fresh instances in one process.
+import fs from 'node:fs'; import crypto from 'node:crypto';
+const [,, hostPath, f, input, reps] = process.argv;
+const { createHost, runProgram, MemoryVfs } = await import(hostPath);
+const m = await WebAssembly.compile(fs.readFileSync(f));
+const data = input && fs.existsSync(input) ? fs.readFileSync(input) : Buffer.alloc(0);
+let best = Infinity, md5 = '', st = '';
+for (let i = 0; i < +reps; i++) {
+  let off = 0; const out = [], err = [];
+  const stdin = () => { const b = data.subarray(off, off + 65536); off += b.length; return b; };
+  const host = createHost('wasmgc/node', { vfs: new MemoryVfs(), args: [], getEnv: () => undefined, stdin,
+    sink: { write(s, b) { (s === 'stdout' ? out : err).push(Buffer.from(b)); } } });
+  const t0 = process.cpuUsage().user;
+  const r = await runProgram(m, host);
+  best = Math.min(best, (process.cpuUsage().user - t0) / 1000);
+  md5 = crypto.createHash('md5').update(Buffer.concat(out)).digest('hex').slice(0, 8);
+  st = r.kind === 'done' ? 'ok' : (r.error?.message ?? r.kind).slice(0, 60).replace(/ /g, '_');
+}
+console.log(best.toFixed(0), md5, st);

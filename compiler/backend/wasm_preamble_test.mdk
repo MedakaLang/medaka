@@ -8,6 +8,9 @@
 -- rows below then give each defect a seeded registry raises beside a valid
 -- control that uses the same names.
 
+import backend.wasm_closures.{
+  ClosureUse(..), closureReach, closureTypes, everyClosureUse, isDirectArity
+}
 import backend.wasm_demand.{
   HelperManifest(..),
   JsImport(..),
@@ -184,6 +187,8 @@ planOf helpers ints nonexh = WasmDemandPlan {
   imports = [],
   catalogFamilies = [],
   fnValues = omEmpty,
+  methodSlotTypes = [],
+  closureUse = everyClosureUse,
 }
 
 intNames : List String
@@ -233,6 +238,125 @@ test "each helper block's text defines and calls what its manifest row states" =
         []
         (driftUnder (planOf helperOrder intNames False) "siteRuntimeLines")),
   ]
+
+closuresUnder : ClosureUse -> WasmDemandPlan
+closuresUnder use = { planOf ["closApplyLines"] [] True | closureUse = use }
+
+-- what the closure runtime defines when a module makes and applies [use]
+closureFunctions : ClosureUse -> List String
+closureFunctions use =
+  let (HelperManifest defines _ _) =
+    helperManifest (closuresUnder use) "closApplyLines"
+  map fst defines
+
+test "the closure runtime holds what the closures made and the applications reach" = expectAll
+  [
+    labelFail
+      "one parameter count, always given in full"
+      (expectEqual
+        ["mdk_ap2"]
+        (closureFunctions ClosureUse {
+          made = [2],
+          applied = [2],
+          packed = [],
+        })),
+    labelFail
+      "a surplus operand goes on to the result"
+      (expectEqual
+        ["__mdk_apply", "mdk_ap2"]
+        (closureFunctions ClosureUse {
+          made = [1],
+          applied = [2],
+          packed = [],
+        })),
+    labelFail
+      "one operand of three leaves a closure of two, and one of that a closure of one"
+      (expectEqual
+        ["__mdk_apply", "mdk_ap1", "mdk_pap1", "mdk_pap2"]
+        (closureFunctions ClosureUse {
+          made = [3],
+          applied = [1],
+          packed = [],
+        })),
+    labelFail
+      "two of six leave four, then two"
+      (expectEqual
+        ["__mdk_apply", "mdk_ap2", "mdk_pap2", "mdk_pap4"]
+        (closureFunctions ClosureUse {
+          made = [6],
+          applied = [2],
+          packed = [],
+        })),
+    labelFail
+      "one closure of many parameters reaches every form"
+      (expectEqual
+        (closureFunctions everyClosureUse)
+        (closureFunctions ClosureUse {
+          made = [300],
+          applied = [1],
+          packed = [],
+        })),
+    labelFail
+      "an application where no closure is made"
+      (expectEqual
+        ["mdk_ap1"]
+        (closureFunctions ClosureUse { made = [], applied = [1], packed = [] })),
+  ]
+
+-- the types [text] names that [use] does not declare
+undeclaredUnder : ClosureUse -> List String -> List String
+undeclaredUnder use text =
+  let declared = ["argarr", "clos"] ++ closureTypes (closureReach use)
+  match namedUses (joinWith "\n" text)
+    Err d => ["tokenization: \{debug d}"]
+    Ok found =>
+      filter
+        (n => not (contains n declared))
+        (flatMap (typeNameOf << fst) found)
+
+typeNameOf : WasmSymbol -> List String
+typeNameOf (WasmType n) = [n]
+typeNameOf _ = []
+
+test "the closure runtime's text agrees with its row for every set of closures and applications" =
+  let counts = [[], [1], [2], [4], [5], [1, 2], [3, 6], [1, 4, 7], [2, 3, 5]]
+  let uses =
+    flatMap
+      (made =>
+        flatMap
+          (applied =>
+            map
+              (packed => ClosureUse {
+                made = made,
+                applied = filter isDirectArity applied,
+                packed = packed,
+              })
+              [[], [5], [0, 6]])
+          counts)
+      counts
+  expectEqual
+    []
+    (flatMap
+      (use =>
+        let plan = closuresUnder use
+        let text =
+          plannedHelperBlock
+            (n _ => "call $" ++ n)
+            (n _ => "return_call $" ++ n)
+            plan
+            []
+            "closApplyLines"
+        let (HelperManifest defines _ _) = helperManifest plan "closApplyLines"
+        let own = map fst defines
+        (if textDefines text == defines then
+            []
+          else
+            [
+              "\{debug use.made} \{debug use.applied}: defines \{showDefines (textDefines text)}",
+            ])
+          ++ filter (n => not (contains n own)) (textCalls text)
+          ++ undeclaredUnder use text)
+      uses)
 
 test "a block whose text and row disagree is reported" = expectAll [
   labelFail
@@ -347,7 +471,10 @@ test "a helper the plan does not select is undefined where it is called" = expec
       (expectEqual
         [
           UndefinedReference
-            (WasmFunc "mdk_str_compare")
+            (WasmFunc "mdk_str_cmp")
+            (helperAt "valueEqRuntimeLines"),
+          UndefinedReference
+            (WasmFunc "mdk_str_eq")
             (helperAt "valueEqRuntimeLines"),
         ]
         (seeded ["ioRuntimeLines", "valueEqRuntimeLines"] [])),

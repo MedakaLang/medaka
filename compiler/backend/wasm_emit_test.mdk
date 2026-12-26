@@ -3,7 +3,6 @@
 -- pinned end to end by the wasm fixtures (`test/wasm/fixtures_modules`).
 
 import backend.wasm_emit.{
-  slotNullCheckW,
   slotFieldW,
   slotTypeLines,
   slotParamsW,
@@ -12,28 +11,15 @@ import backend.wasm_emit.{
   ownValuesW,
 }
 import backend.emit_plan.{MethodSlot(..), SlotCallee(..)}
-import backend.wasm_emit_test_support_test.{funcBlock, watOf}
+import backend.wasm_emit_test_support_test.{funcBlock, watOf, watWithEvidence}
 import frontend.ast.{Lit(..), Loc(..), Pat(..), noBinderId}
 import ir.core_ir.{CClause(..), CExpr(..)}
 import list.{partition}
 import string.{contains, startsWith, trimLeft}
 import support.util.{filterList}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, labelFail}
 
--- A word that is no `$dict` (the `i31 0` of a null witness) must not be read as a
--- table: the check branches to `unreachable` before any field load.
-test "a null word at a slot load traps at unreachable" =
-  expectEqual
-    [
-      "local.get $\{gname "d"}",
-      "ref.test (ref $dict)",
-      "i32.eqz",
-      "if",
-      "  unreachable",
-      "end",
-    ]
-    (slotNullCheckW "d")
-
+-- The cast traps on a word that is no `$dict`, so none is read as a table.
 test "a slot load reads the slot array field of the dictionary" =
   expectEqual
     [
@@ -157,3 +143,91 @@ test "a function declares the stash locals its body names and no other" =
     expectEqual (1, False) (counts "split"),
     expectEqual (3, False) (counts "guarded"),
   ]
+
+calls : String
+calls =
+  """
+data T = L | N Int T
+hold a b c d e = a
+arity1 f x = f x
+arity4 f x = f x x x x
+arity5 f x = f x x x x x
+local k n = go n 0
+  where
+    go 0 acc = acc
+    go m acc = k + go (m - 1) (acc + k)
+count n acc = if n == 0 then acc else count (n - 1) (acc + n)
+held n f = if n == 0 then f 0 else held (n - 1) (x => x + n)
+size t = match t
+  L => 0
+  N _ rest => 1
+main = arity1 (x => x) (arity4 (hold 1) (arity5 hold (local 1 2)))
+  + count 3 0 + held 2 (x => x) + size (N 1 L)
+"""
+
+-- how many lines of the function [name] hold [text]
+linesWith : String -> String -> Int
+linesWith name text = linesOf name text (watOf calls)
+
+linesOf : String -> String -> String -> Int
+linesOf name text wat = length (filterList (contains text) (funcBlock name wat))
+
+test "a closure of up to four values is applied without an argument array" = expectAll
+  [
+    labelFail "one value" (expectEqual 1 (linesWith "arity1" "call $mdk_ap1")),
+    labelFail
+      "four values"
+      (expectEqual 1 (linesWith "arity4" "call $mdk_ap4")),
+    labelFail "no array" (expectEqual 0 (linesWith "arity4" "$argarr")),
+    labelFail
+      "five values travel in an array"
+      (expectEqual 1 (linesWith "arity5" "array.new_fixed $argarr 5")),
+  ]
+
+test "a saturated call of a local function names the function" = expectAll [
+  labelFail "no application" (expectEqual 0 (linesWith "local" "$mdk_ap")),
+  labelFail
+    "a tail call of it"
+    (expectEqual 1 (linesWith "local" "return_call $f.gen.group.")),
+]
+
+-- `held` hands its own parameter to a closure made in the turn before: each turn has
+-- its own binding, which a loop over Wasm locals gives because a closure copies what
+-- it captures.
+test "a self call in tail position is a jump" = expectAll [
+  labelFail "one loop" (expectEqual 1 (linesWith "count" "loop $")),
+  labelFail "no call" (expectEqual 0 (linesWith "count" "return_call $f.user")),
+  labelFail "a loop of closures" (expectEqual 1 (linesWith "held" "loop $")),
+]
+
+integers : String
+integers =
+  """
+data B = B Int Int Int
+halves : Int -> Int
+halves n = if n > 900 then halves (n - 1) else n / 2
+ratio : Int -> Int -> Int
+ratio n m = if n > 900 then ratio (n - 1) m else n / m
+less : Int -> Int -> Int
+less n m = if n * 2 < m + 1 then less (n + 1) m else n
+main = B (halves 9) (ratio 9 2) (less 1 2)
+"""
+
+test "an integer operation takes raw operands" =
+  let wat = watWithEvidence integers
+  expectAll [
+    labelFail
+      "a literal divisor needs no check"
+      (expectEqual 1 (linesOf "halves" "i64.div_s" wat)),
+    labelFail
+      "a divisor that may be zero keeps it"
+      (expectEqual 0 (linesOf "ratio" "i64.div_s" wat)),
+    labelFail
+      "only the next turn's value is boxed"
+      (expectEqual 1 (linesOf "less" "$mdk_box_int" wat)),
+  ]
+
+test "one constructor is told from another by its struct type" = expectAll [
+  labelFail "one test" (expectEqual 1 (linesWith "size" "ref.eq")),
+  labelFail "no tag read" (expectEqual 0 (linesWith "size" "i31.get_u")),
+]
