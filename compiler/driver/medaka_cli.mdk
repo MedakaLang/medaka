@@ -71,7 +71,7 @@ import types.prelude_decls.{SyntaxPart(..)}
 import driver.module_store.{
   ModuleStore(..), CheckPending(..), checkMadeBy, checkStoreOfEnv,
   seedCheckStore, persistChecked, persistBodies, keepHeads, storedHeads,
-  savedObserved, ObservedAsk(..)
+  savedObserved, ObservedAsk(..), Found(..)
 }
 import driver.source_closure.{noteMakers}
 import support.util.{
@@ -116,7 +116,7 @@ import types.target_profile.{
   selectedProfile,
 }
 import tools.target_check.{ppTargetDiag}
-import tools.target_gate.{checkTargetJson, checkTargetRefusal}
+import tools.target_gate.{checkTargetJson, checkTargetRefusal, entryRowRefusal}
 import string.{lines, trimAscii}
 import int as Int
 -- The ONE argument parser.  Every verb's flag
@@ -174,15 +174,15 @@ import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
   CheckFiles(..), ppDiagOrBare, frontProgramOf, CheckDrive(..), CheckDump(..),
   frontEnd, checkFrontDrive, checkFrontDriveWith, ChainSteps(..), rawPassRows,
-  FrontProgram(..), FrontInput(..), FrontPolicy(..), FrontOutput(..),
-  StoredModules(..), noStoredModules, FrontDriveIn(..), ppDiagCliSrc,
-  ppDiagCliLines, mainEntryError, ppMainEntryError, readFileSafe, ppDiagBuckets,
-  stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..), diagIdIsSyntax,
-  Severity(..), Severity(..), cjAllToJson, pendingStaleNotice, sourceReadDiag,
-  pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
-  CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, joinedOrNone,
-  readDiagSrc, renderTripleErrors, renderTripleWarnings, residualOrGeneric,
-  mainShapeWarnings
+  errorsOfRows, FrontProgram(..), FrontInput(..), FrontPolicy(..),
+  FrontOutput(..), StoredModules(..), noStoredModules, FrontDriveIn(..),
+  ppDiagCliSrc, ppDiagCliLines, mainEntryError, ppMainEntryError, readFileSafe,
+  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..),
+  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
+  sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes,
+  siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError, diagIsWarn,
+  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
+  residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -1024,7 +1024,7 @@ data CheckPlan = CheckPlan {
   ckServed : ServedLibraries,
   ckStored : StoredModules,
   ckPending : Option CheckPending,
-  ckKeep : CheckPending -> (String -> Option (List TcDiag)) -> <IO> Unit,
+  ckKeep : CheckPending -> (String -> List TcDiag -> Option Found) -> <IO> Unit,
 }
 
 -- The plan of a check with no store.  A check reads no body of a stdlib
@@ -1231,20 +1231,28 @@ storePlan ask again first =
     ckKeep = seeded rows => persistBodies seeded ask.saPrelude rows asks,
   }
 
--- The raw-tree rows of each module of [mods] by its id, from the front end's
--- buckets by file: None for a module with an error, which a store does not
--- hold.
+-- What the report says of each module of [mods] by its id, from the front
+-- end's buckets by file, given the error rows of the interface the check
+-- recorded for it ([errs]).  None for a module the report holds an error of
+-- that neither [errs] nor its raw-tree rows give: a store's file of the module
+-- would not print that one again (`module_store.persistChecked`).
 checkedRows : List (String, String, List Decl) ->
   List (String, List Diag) ->
   String ->
-  Option (List TcDiag)
+  List TcDiag ->
+  Option Found
 checkedRows mods buckets =
   let byFile = omFromPairs buckets omEmpty
   let files = omFromPairs (map ((mid, file, _) => (mid, file)) mods) omEmpty
-  mid => do
+  mid errs => do
     file <- omLookup mid files
     let diags = optionOr [] (omLookup file byFile)
-    if any diagIsError diags then None else Some (rawPassRows diags)
+    let carried = rawPassRows diags
+    let said = filter diagIsError diags
+    if said == errorsOfRows carried errs then
+      Some Found { fdClean = isEmpty said, fdRows = carried }
+    else
+      None
 
 -- `check`'s single-file report over its front-end run.  `target` is the entry as
 -- typed; `file` is the entry as the loader spells it, which a diagnostic names.
@@ -3114,8 +3122,16 @@ analyzeTarget : String ->
   String ->
   EntryAsked ->
   <IO> Result String EntryAnalysis
-analyzeTarget verb target entry =
-  analyzeEntries verb target entry.enProfile [entry.enFn] (src => src)
+analyzeTarget verb target entry = andThen (analyzeEntries
+  verb
+  target
+  entry.enProfile
+  [entry.enFn]
+  (src =>
+    src)) (analysis =>
+  match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
+    Some refusal => Err refusal
+    None => Ok analysis)
 
 -- `analyzeTarget` for the functions [fns] of the target as [rewritten] gives
 -- its text: the file as it is, or with functions written after it that the

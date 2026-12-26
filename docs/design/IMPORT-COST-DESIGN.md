@@ -292,6 +292,11 @@ lands with its numbers.
    them: an edit to `frontend/ast` 18.70 G to 6.68 G
    (`archive/perf/2026-12-26-check-edited-first.dU9SSK/REPORT.md`). No prediction is
    made, so there is nothing to fall back from.
+   A module with an error was never kept, so while one stood every check typechecked
+   it again and read its importers whole. A module with type errors of its own, over
+   imports that have none, is now kept with them and served as a clean one is: a check
+   with an error standing in `frontend/ast` 18.72 G to 6.00 G
+   (`archive/perf/2026-12-26-store-keeps-errored.E1LK9o/REPORT.md`).
 3. **The target gate's facts of a library module saved** with its interface, then `run`
    on the VM reads heads too; its fallback to a whole lowering reads the syntax whole.
 4. **The surface and the heads** saved and read in place of declarations (§3).

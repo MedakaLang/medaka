@@ -1,5 +1,5 @@
 # META
-source_lines=3773
+source_lines=3775
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -208,7 +208,8 @@ import frontend.resolve.{stampDeclWith, stampTopScope}
 import list.{findMap, last, take, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
-  pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, typeScopeIn
+  leavingEarlierErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorOnce,
+  typeScopeIn
 }
 import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, settleDeferredPatLits}
@@ -605,7 +606,8 @@ containsRowKey k (r :: rest)
 -- found by its interface's identity, never by a name.  A method signature is judged
 -- against the kinds its own module's heads declare, and a private head's are in no
 -- later module's table, so the rows of [prior] are built with the kinds of the heads
--- [prior] holds beside its interfaces.
+-- [prior] holds beside its interfaces.  What that build finds wrong in an earlier
+-- module's signature, that module said (`leavingEarlierErrors`).
 growMethodRows : ModuleCtx ->
   List Decl ->
   List MethodSchemeRow ->
@@ -618,8 +620,8 @@ growMethodRows mctx prior own prog =
     if isEmptyL unread then
       read
     else
-      withDeclaredKinds mctx prior (_ =>
-        addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read)
+      withDeclaredKinds mctx prior (_ => leavingEarlierErrors mctx (_ =>
+        addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read))
   let grown = addMethodRows mctx prog own withPrior
   mctx.mcGraph.crossRun.universeMethodRowsRef := grown
   grown
@@ -3822,7 +3824,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "take" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "leavingEarlierErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "recordBinderType" false) (mem "settleDeferredPatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "recordFieldNames" false))))
@@ -3877,7 +3879,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "containsRowKey" (PWild (PList)) (EVar "False"))
 (DFunDef false "containsRowKey" ((PVar "k") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "ceRowDoneKey") (EVar "r")) (EVar "k")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "containsRowKey") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "growMethodRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "MethodSchemeRow")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "MethodRowUniverse"))))))
-(DFunDef false "growMethodRows" ((PVar "mctx") (PVar "prior") (PVar "own") (PVar "prog")) (EBlock (DoLet false false (PVar "read") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef") "value")) (DoLet false false (PVar "unread") (EApp (EApp (EApp (EVar "unreadInterfaces") (EFieldAccess (EVar "read") "mruIfaces")) (EVar "prior")) (EListLit))) (DoLet false false (PVar "withPrior") (EIf (EApp (EVar "isEmptyL") (EVar "unread")) (EVar "read") (EApp (EApp (EApp (EVar "withDeclaredKinds") (EVar "mctx")) (EVar "prior")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "unread")) (EApp (EApp (EVar "ifaceMethodSchemeRows") (EVar "mctx")) (EVar "unread"))) (EVar "read")))))) (DoLet false false (PVar "grown") (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "prog")) (EVar "own")) (EVar "withPrior"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef")) (EVar "grown"))) (DoExpr (EVar "grown"))))
+(DFunDef false "growMethodRows" ((PVar "mctx") (PVar "prior") (PVar "own") (PVar "prog")) (EBlock (DoLet false false (PVar "read") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef") "value")) (DoLet false false (PVar "unread") (EApp (EApp (EApp (EVar "unreadInterfaces") (EFieldAccess (EVar "read") "mruIfaces")) (EVar "prior")) (EListLit))) (DoLet false false (PVar "withPrior") (EIf (EApp (EVar "isEmptyL") (EVar "unread")) (EVar "read") (EApp (EApp (EApp (EVar "withDeclaredKinds") (EVar "mctx")) (EVar "prior")) (ELam (PWild) (EApp (EApp (EVar "leavingEarlierErrors") (EVar "mctx")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "unread")) (EApp (EApp (EVar "ifaceMethodSchemeRows") (EVar "mctx")) (EVar "unread"))) (EVar "read")))))))) (DoLet false false (PVar "grown") (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "prog")) (EVar "own")) (EVar "withPrior"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef")) (EVar "grown"))) (DoExpr (EVar "grown"))))
 (DTypeSig false "unreadInterfaces" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "unreadInterfaces" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "unreadInterfaces" ((PVar "seen") (PCons (PVar "d") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EVar "ifaceReadKey") (EVar "d")) (arm (PCon "Some" (PVar "key")) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen")))) (EVar "acc")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "unreadInterfaces") (EVar "seen")) (EVar "rest")) (EBinOp "::" (EVar "d") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unreadInterfaces") (EVar "seen")) (EVar "rest")) (EVar "acc")))))
@@ -4185,7 +4187,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "last" false) (mem "take" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "leavingEarlierErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "recordBinderType" false) (mem "settleDeferredPatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "recordFieldNames" false))))
@@ -4240,7 +4242,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "containsRowKey" (PWild (PList)) (EVar "False"))
 (DFunDef false "containsRowKey" ((PVar "k") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "ceRowDoneKey") (EVar "r")) (EVar "k")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "containsRowKey") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "growMethodRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "MethodSchemeRow")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "MethodRowUniverse"))))))
-(DFunDef false "growMethodRows" ((PVar "mctx") (PVar "prior") (PVar "own") (PVar "prog")) (EBlock (DoLet false false (PVar "read") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef") "value")) (DoLet false false (PVar "unread") (EApp (EApp (EApp (EVar "unreadInterfaces") (EFieldAccess (EVar "read") "mruIfaces")) (EVar "prior")) (EListLit))) (DoLet false false (PVar "withPrior") (EIf (EApp (EVar "isEmptyL") (EVar "unread")) (EVar "read") (EApp (EApp (EApp (EVar "withDeclaredKinds") (EVar "mctx")) (EVar "prior")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "unread")) (EApp (EApp (EVar "ifaceMethodSchemeRows") (EVar "mctx")) (EVar "unread"))) (EVar "read")))))) (DoLet false false (PVar "grown") (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "prog")) (EVar "own")) (EVar "withPrior"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef")) (EVar "grown"))) (DoExpr (EVar "grown"))))
+(DFunDef false "growMethodRows" ((PVar "mctx") (PVar "prior") (PVar "own") (PVar "prog")) (EBlock (DoLet false false (PVar "read") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef") "value")) (DoLet false false (PVar "unread") (EApp (EApp (EApp (EVar "unreadInterfaces") (EFieldAccess (EVar "read") "mruIfaces")) (EVar "prior")) (EListLit))) (DoLet false false (PVar "withPrior") (EIf (EApp (EVar "isEmptyL") (EVar "unread")) (EVar "read") (EApp (EApp (EApp (EVar "withDeclaredKinds") (EVar "mctx")) (EVar "prior")) (ELam (PWild) (EApp (EApp (EVar "leavingEarlierErrors") (EVar "mctx")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "unread")) (EApp (EApp (EVar "ifaceMethodSchemeRows") (EVar "mctx")) (EVar "unread"))) (EVar "read")))))))) (DoLet false false (PVar "grown") (EApp (EApp (EApp (EApp (EVar "addMethodRows") (EVar "mctx")) (EVar "prog")) (EVar "own")) (EVar "withPrior"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeMethodRowsRef")) (EVar "grown"))) (DoExpr (EVar "grown"))))
 (DTypeSig false "unreadInterfaces" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "unreadInterfaces" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "unreadInterfaces" ((PVar "seen") (PCons (PVar "d") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EVar "ifaceReadKey") (EVar "d")) (arm (PCon "Some" (PVar "key")) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "seen")))) (EVar "acc")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "unreadInterfaces") (EVar "seen")) (EVar "rest")) (EBinOp "::" (EVar "d") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unreadInterfaces") (EVar "seen")) (EVar "rest")) (EVar "acc")))))

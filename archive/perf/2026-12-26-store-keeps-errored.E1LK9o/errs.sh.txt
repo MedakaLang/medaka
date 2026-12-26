@@ -1,0 +1,30 @@
+#!/bin/sh
+# errs.sh ARM: a copy of the compiler's sources checked from its driver's entry into an empty
+# store and checked again; then, in each of four modules in turn, a private function with a type
+# error is appended (checked twice), the error is changed for another (checked), a comment is
+# appended to tools/fmt while the error stands (checked twice), and the module is restored.
+# Both processes of a check are counted.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+A=$1; P=$S/imp/eproj.$A; F=$P/compiler/driver/medaka_cli.mdk
+run() {
+  perf stat -x, -e instructions:u,task-clock -o /dev/shm/er.$$ env MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$S/imp/estore.$A MEDAKA_STAGE_COUNTS=1 $S/$A/medaka check $F > $S/imp/er.$A.out 2>&1
+  rc=$?
+  grep -v '^\[stage\]' $S/imp/er.$A.out | sed "s#$P#P#g" > "$S/imp/er.$A.$2.said"
+  printf '%-52s rc=%s %7s G %6s s checked=%s first=%s\n' "$1" "$rc" "$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' /dev/shm/er.$$)" "$(awk -F, '/task-clock/{printf "%.2f", $1/1e3}' /dev/shm/er.$$)" "$(awk -F'\t' '$2=="typecheck.module"{print $3}' $S/imp/er.$A.out)" "$(awk -F'\t' '$2=="check.edited.first"{print $3}' $S/imp/er.$A.out)"
+}
+rm -rf $S/imp/estore.$A $P; mkdir -p $P; cp -r $S/lh/compiler $P/compiler
+run "store empty" cold; run "warm" warm
+for m in frontend/ast frontend/parser types/repr tools/fmt; do
+  n=$(echo $m | tr '/' '_')
+  cp $P/compiler/$m.mdk $S/imp/ekeep.$A.mdk; cp $P/compiler/tools/fmt.mdk $S/imp/ekeepf.$A.mdk
+  printf '\nbrokenProbe : Int -> Int\nbrokenProbe n = "x"\n' >> $P/compiler/$m.mdk
+  run "error in a private body of $m" e1.$n; run "  again" e2.$n
+  cp $S/imp/ekeep.$A.mdk $P/compiler/$m.mdk; printf '\nbrokenProbe : Int -> Int\nbrokenProbe n = n ++ 1\n' >> $P/compiler/$m.mdk
+  run "  the error changed for another" e3.$n
+  if [ $m != tools/fmt ]; then
+    printf '\n-- a comment\n' >> $P/compiler/tools/fmt.mdk
+    run "  a comment in tools/fmt under the error" e4.$n; run "  again" e5.$n
+    cp $S/imp/ekeepf.$A.mdk $P/compiler/tools/fmt.mdk
+  fi
+  cp $S/imp/ekeep.$A.mdk $P/compiler/$m.mdk; run "  restored" e6.$n
+done
