@@ -3,8 +3,8 @@
 -- dictionary selection; atoms and rows are built over them in `effect_rows`.
 
 import support.util.{
-  listLen, filterList, joinWith, sortUniqS, startsWith, contains, allList,
-  anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL
+  listLen, filterList, joinWith, sortUniqS, startsWith, endsWith, contains,
+  allList, anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL
 }
 import set as S
 
@@ -105,6 +105,50 @@ extendParam p = match canonParam p
   PProduct ((name, v) :: rest) => productNorm ((name, extendParam v) :: rest)
   q => subTopOf q
 
+-- `extendParam` for a suffix that may be empty or begin with a `/`.  An exact
+-- text that stops on a `..` component is then closed, and climbs out of any
+-- pattern it begins, so it is the whole domain.  An exact
+-- text that stops on a lone `.` component is then a directory or a path under
+-- it (`"cfg/."`, `"cfg/./x"`), neither of them one of the names `"cfg/.*"`
+-- holds, so it is extended as its directory, `"cfg/*"`.  The `.` alone is the
+-- working directory: `"./*"` as a path, every text as a text (`".x"` does not
+-- begin with `./`), and the whole domain as a program, where `"./x"` is a
+-- path and `".x"` a name.
+export
+extendClosedParam : Param -> Param
+extendClosedParam p = match canonParam p
+  PPrefix (Some s) if stopsOnDots s => PPrefix None
+  PPath (Some s) if stopsOnDots s => PPath None
+  PProgram (Some s) if stopsOnDots s => PProgram None
+  PPrefix (Some s) => match dotDirectory s
+    Some "" => PPrefix None
+    Some dir => PPrefix (Some (dir ++ "*"))
+    None => extendParam p
+  PPath (Some s) => match dotDirectory s
+    Some "" => canonParam (PPath (Some "./*"))
+    Some dir => canonParam (PPath (Some (dir ++ "*")))
+    None => extendParam p
+  PProgram (Some s) => match dotDirectory s
+    Some "" => PProgram None
+    Some dir => canonParam (PProgram (Some (dir ++ "*")))
+    None => extendParam p
+  PProduct ((name, v) :: rest) =>
+    productNorm ((name, extendClosedParam v) :: rest)
+  PUnit | PSet _ | PPrefix None | PPath None | PProgram None | PProduct [] =>
+    extendParam p
+
+-- Whether the exact text [s] stops on a `..` component.
+stopsOnDots : String -> Bool
+stopsOnDots s = not (isPrefixPattern s) && (s == ".." || endsWith "/.." s)
+
+-- The text before the lone `.` component the exact text [s] stops on.
+dotDirectory : String -> Option String
+dotDirectory s
+  | isPrefixPattern s = None
+  | s == "." = Some ""
+  | endsWith "/." s = Some (stringSlice 0 (stringLength s - 1) s)
+  | otherwise = None
+
 -- The element a value denotes once a known suffix is appended: an exact
 -- element grows by the suffix, a pattern already admits it, and a Set member
 -- becomes an unknown member.  A pattern admits a suffix it can be extended by
@@ -199,7 +243,7 @@ patternKeepsSuffix top suffix =
 
 -- Whether a suffix holds a `..` component, at either end included: the text it
 -- is appended to may end in a `/`.  A run of literal suffixes is judged as one
--- (`literalRun`, compiler/types/effect_infer.mdk), so a `..` cannot be closed
+-- (`appendSpine`, compiler/types/effect_infer.mdk), so a `..` cannot be closed
 -- across two of them.
 climbsBack : String -> Bool
 climbsBack suffix = contains ".." (splitOnChar '/' suffix)
@@ -755,6 +799,10 @@ dsubN _ (PSet None) = True
 dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
 dsubN (PSet None) (PSet (Some _)) = False
 dsubN _ (PProduct []) = True
+-- A Product with every axis at its top is the label whole, as the other tops
+-- are: it holds a text element that has not been lifted into an axis yet.
+dsubN _ (q@(PProduct (_ :: _)))
+  | isSubTop q = True
 dsubN (p@(PProduct ax)) (q@(PProduct bx)) =
   domainKey p == domainKey q && allList (axisSub ax) bx
 dsubN _ _ = False

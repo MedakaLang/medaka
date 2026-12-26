@@ -1,0 +1,36 @@
+-- A cell whose authority is a Product label's whole domain holds a string of
+-- any text bound, whichever write the checker reads first.
+effect Http Product (Host : Prefix, Method : Set)
+
+data Dir (p : Authority Http) = Dir (List (String @p))
+
+un : Dir p -> List (String @p)
+un (Dir xs) = xs
+
+one : String @"cfg/*"
+one = "cfg/a"
+
+wide : String
+wide = "x"
+
+c = Ref []
+
+prime : Unit -> Unit
+prime _ = c := un (Dir [])
+
+wideFirst : Unit -> Unit
+wideFirst _ =
+  c := [wide]
+  c := [one]
+
+d = Ref []
+
+primeD : Unit -> Unit
+primeD _ = d := un (Dir [])
+
+boundFirst : Unit -> Unit
+boundFirst _ =
+  d := [one]
+  d := [wide]
+
+main = println 1

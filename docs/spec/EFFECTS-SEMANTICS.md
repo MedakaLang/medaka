@@ -889,9 +889,39 @@ An exact text that stops on a `..`, followed by a part the checker does not
 see, is the domain's top: the part closes the `..` (below), and `"a/.." ++
 name` may be `a/../x`.
 
-A value read through a qualifier that compares text may still end in `/.`, a
-spelling the pattern does not record, and `k ++ "./x"` for such a `k` is not
-seen to close a `..` (below).
+An exact text that stops on a lone `.` names a directory until a name is
+added to it. Where what follows may add nothing or begin with a `/` (a part
+the checker does not see, or a form with such a branch), the value may be that
+directory or a path under it, neither of them a name that begins with `.`, so
+the text extends as its directory: `"cfg/." ++ name` is `"cfg/*"`, and
+`"cfg/." ++ (if c then "" else "env")` is too. Where every continuation the
+checker sees adds to the name, the pattern is the name's: `"cfg/." ++ (if c
+then "env" else "npmrc")` is within `"cfg/.*"`. A form is read with the
+texts and forms the same run of appends writes after it, however the appends
+are grouped, so `"cfg/." ++ (if c then "local-" else "") ++ "env"` is within
+`"cfg/.*"` as well. The `.` alone extends to `"./*"`, the working directory's
+pattern, at a path label, and to the whole domain in the text order and at a
+program label, where `".x"` is a name looked up in `PATH` and `"./x"` a file.
+A left operand that a `let` binds, or that an annotation wraps, is a finished
+value: `let stem = "cfg/." ++ (if c then "local-" else "")` is `"cfg/*"`
+whatever is appended to `stem`.
+As with `..` (below), the rule is the same in the text order, where it costs
+a row precision it did not need: `put ("." ++ ext)` is charged `<Store>`
+whole and `put ("k/." ++ name)` is `<Store "k/*">`, though a row of `Store`
+compares text, because the appended value may be read where a path is taken.
+
+An exact element is judged by its own text wherever the value came from, a
+literal or a qualifier: with `d : String @"cfg/."`, `d ++ "./x"` and `d ++
+(if c then "./x" else "y")` close a `..`, `d ++ name` extends as the
+directory, and with `d : String @Exec ".."`, `d ++ name` is the whole domain.
+A value passed on with nothing appended keeps its qualifier as written.
+An exact element that a pattern takes in, a branch's or the label's reading of
+the qualifier, is that pattern's value from then on, and still stops where its
+text did: `(if c then d else "cfg/" ++ name) ++ "./x"` closes a `..`.
+
+A value read through a pattern of a qualifier that compares text may still
+end in `/.`, a spelling the pattern does not record, and `k ++ "./x"` for
+such a `k` is not seen to close a `..` (below).
 
 **An append is judged on the whole text its value shows.** The checker reads
 the literal text of a value from left to right through the forms it reads a
