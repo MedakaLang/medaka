@@ -433,17 +433,28 @@ export
 authNorm : Authority -> Authority
 authNorm (AVar cell) = match !cell
   ALink _ _ _ (Some normed) => normed
-  ALink _ _ target None => authNorm target
+  ALink _ _ target None => authNorm (shortenLink cell target)
   AUnbound _ _ _ _ _ => AVar cell
 authNorm a =
   let (consts, tuples, vars) = collect [a] (Parts [] [] M.empty)
   normParts consts tuples vars
 
+-- The next term of a chain of links from [cell], linked to [target], once [cell] skips a
+-- variable that is itself linked to a variable.  A long chain is so walked in full once,
+-- as `normalizeLink` has it for types.
+shortenLink : Ref Authvar -> Authority -> Authority
+shortenLink cell (target@(AVar next)) = match !next
+  ALink _ _ (beyond@(AVar _)) None =>
+    cell := ALink (authvarId cell) (authvarDomain cell) beyond None
+    beyond
+  _ => target
+shortenLink _ target = target
+
 -- The canonical form of a term that holds no variable; none of any other term.
 closedNorm : Authority -> Option Authority
 closedNorm (AVar cell) = match !cell
   ALink _ _ _ (normed@(Some _)) => normed
-  ALink _ _ target None => closedNorm target
+  ALink _ _ target None => closedNorm (shortenLink cell target)
   AUnbound _ _ _ _ _ => None
 closedNorm a = match collect [a] (Parts [] [] M.empty)
   (consts, [], vars) if M.isEmpty vars => Some (normParts consts [] vars)
@@ -474,6 +485,8 @@ collect [] (Parts consts tuples vars) = (consts, reverseL tuples, vars)
 collect ((AConst p) :: rest) (Parts consts tuples vars) =
   collect rest (Parts (p :: consts) tuples vars)
 collect ((AVar cell) :: rest) (Parts consts tuples vars) = match !cell
+  ALink _ _ target None =>
+    collect (shortenLink cell target :: rest) (Parts consts tuples vars)
   ALink _ _ target _ => collect (target :: rest) (Parts consts tuples vars)
   AUnbound id _ _ _ _ =>
     collect rest (Parts consts tuples (M.insert id cell vars))
