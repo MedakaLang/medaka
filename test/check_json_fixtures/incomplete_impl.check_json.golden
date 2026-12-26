@@ -1,1 +1,1 @@
-{"files":[{"file":"<fixture>","diagnostics":[{"code":"T-INCOMPLETE-IMPL","kind":"type","message":"`impl Greet Foo` is missing the method `shout`; define `shout` in the impl","range":{"end":{"character":16,"line":10},"start":{"character":12,"line":10}},"severity":1,"source":"medaka"}]}]}
+{"files":[{"file":"<fixture>","diagnostics":[{"code":"T-INCOMPLETE-IMPL","kind":"type","message":"`impl Greet Foo` is missing the method `shout`; define `shout` in the impl","range":{"end":{"character":10,"line":9},"start":{"character":5,"line":9}},"severity":1,"source":"medaka"}]}]}
