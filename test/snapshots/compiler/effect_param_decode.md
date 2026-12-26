@@ -12,24 +12,24 @@ import types.effect_rows.{
   effLabelOrigin, hostLabels, originPhrase
 }
 import support.util.{
-  sortUniqS, filterList, contains, escStr, initList, joinWith
+  sortUniqS, filterList, contains, escStr, initList, joinWith, lookupAssoc
 }
 import string.{split}
-
-lookupDomain : String -> List (String, Param) -> Param
-lookupDomain _ [] = PUnit
-lookupDomain l ((k, p) :: rest) = if l == k then p else lookupDomain l rest
 
 -- `dtopFor` over the effect domains [domains] a drive left (`doEffectDomains`).
 export
 dtopIn : List (String, Param) -> EffLabel -> Param
-dtopIn domains label = match lookupDomain (labelKey label) domains
-  PPrefix None => PPrefix None
-  PPath None => PPath None
-  PProgram None => PProgram None
-  PSet None => PSet None
-  p@(PProduct _) => p
-  _ => PUnit
+dtopIn domains label = domainTop (lookupAssoc (labelKey label) domains)
+
+-- The top of the domain a label is registered with; an atomic label's is the unit.
+export
+domainTop : Option Param -> Param
+domainTop (Some (PPrefix None)) = PPrefix None
+domainTop (Some (PPath None)) = PPath None
+domainTop (Some (PProgram None)) = PProgram None
+domainTop (Some (PSet None)) = PSet None
+domainTop (Some (p@(PProduct _))) = p
+domainTop _ = PUnit
 
 -- lift one of the language's own labels to its ⊤-param atom, under the effect
 -- domains [domains] (`doEffectDomains` of the drive that registered them; `[]`
@@ -330,13 +330,17 @@ axisProblems schema name p = match lookupAxis name schema
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhrase" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
-(DTypeSig false "lookupDomain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
-(DFunDef false "lookupDomain" (PWild (PList)) (EVar "PUnit"))
-(DFunDef false "lookupDomain" ((PVar "l") (PCons (PTuple (PVar "k") (PVar "p")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "l") (EVar "k")) (EVar "p") (EApp (EApp (EVar "lookupDomain") (EVar "l")) (EVar "rest"))))
 (DTypeSig true "dtopIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyCon "Param"))))
-(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EMatch (EApp (EApp (EVar "lookupDomain") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains")) (arm (PCon "PPrefix" (PCon "None")) () (EApp (EVar "PPrefix") (EVar "None"))) (arm (PCon "PPath" (PCon "None")) () (EApp (EVar "PPath") (EVar "None"))) (arm (PCon "PProgram" (PCon "None")) () (EApp (EVar "PProgram") (EVar "None"))) (arm (PCon "PSet" (PCon "None")) () (EApp (EVar "PSet") (EVar "None"))) (arm (PAs "p" (PCon "PProduct" PWild)) () (EVar "p")) (arm PWild () (EVar "PUnit"))))
+(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EApp (EVar "domainTop") (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains"))))
+(DTypeSig true "domainTop" (TyFun (TyApp (TyCon "Option") (TyCon "Param")) (TyCon "Param")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PPrefix" (PCon "None")))) (EApp (EVar "PPrefix") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PPath" (PCon "None")))) (EApp (EVar "PPath") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PProgram" (PCon "None")))) (EApp (EVar "PProgram") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PSet" (PCon "None")))) (EApp (EVar "PSet") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PAs "p" (PCon "PProduct" PWild)))) (EVar "p"))
+(DFunDef false "domainTop" (PWild) (EVar "PUnit"))
 (DTypeSig true "atomOfLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyCon "Atom"))))
 (DFunDef false "atomOfLabel" ((PVar "domains") (PVar "l")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))))
 (DTypeSig true "writtenParam" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Param"))))
@@ -435,13 +439,17 @@ axisProblems schema name p = match lookupAxis name schema
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhrase" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
-(DTypeSig false "lookupDomain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
-(DFunDef false "lookupDomain" (PWild (PList)) (EVar "PUnit"))
-(DFunDef false "lookupDomain" ((PVar "l") (PCons (PTuple (PVar "k") (PVar "p")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "l") (EVar "k")) (EVar "p") (EApp (EApp (EVar "lookupDomain") (EVar "l")) (EVar "rest"))))
 (DTypeSig true "dtopIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyCon "Param"))))
-(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EMatch (EApp (EApp (EVar "lookupDomain") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains")) (arm (PCon "PPrefix" (PCon "None")) () (EApp (EVar "PPrefix") (EVar "None"))) (arm (PCon "PPath" (PCon "None")) () (EApp (EVar "PPath") (EVar "None"))) (arm (PCon "PProgram" (PCon "None")) () (EApp (EVar "PProgram") (EVar "None"))) (arm (PCon "PSet" (PCon "None")) () (EApp (EVar "PSet") (EVar "None"))) (arm (PAs "p" (PCon "PProduct" PWild)) () (EVar "p")) (arm PWild () (EVar "PUnit"))))
+(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EApp (EVar "domainTop") (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains"))))
+(DTypeSig true "domainTop" (TyFun (TyApp (TyCon "Option") (TyCon "Param")) (TyCon "Param")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PPrefix" (PCon "None")))) (EApp (EVar "PPrefix") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PPath" (PCon "None")))) (EApp (EVar "PPath") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PProgram" (PCon "None")))) (EApp (EVar "PProgram") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PCon "PSet" (PCon "None")))) (EApp (EVar "PSet") (EVar "None")))
+(DFunDef false "domainTop" ((PCon "Some" (PAs "p" (PCon "PProduct" PWild)))) (EVar "p"))
+(DFunDef false "domainTop" (PWild) (EVar "PUnit"))
 (DTypeSig true "atomOfLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyCon "Atom"))))
 (DFunDef false "atomOfLabel" ((PVar "domains") (PVar "l")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))))
 (DTypeSig true "writtenParam" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Param"))))

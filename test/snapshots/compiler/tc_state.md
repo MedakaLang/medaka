@@ -1,5 +1,5 @@
 # META
-source_lines=1162
+source_lines=1234
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -22,7 +22,7 @@ import types.tc_mono.{locEq, monoScheme, tconBuiltin}
 import frontend.ast.{
   Decl(..), Loc(..), TyConOrigin(..), defaultReceiverDict, Ns(..), mkIdent
 }
-import types.repr.{IfaceRef(..), Scheme(..)}
+import types.repr.{IfaceRef(..), Scheme(..), Tyvar(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
   emptyMethodRowUniverse, qualEmpty, MethodRowUniverse(..), AliasTable(..),
@@ -33,12 +33,12 @@ import types.tc_types.{
   InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
   ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
-  predicateSlotIndexOf
+  TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
+  funSlotTableOf, predicateSlotIndexOf
 }
 import map as M
 import map.{Map}
-import list.{take}
+import list.{dropWhile, splitAt, take}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
@@ -46,7 +46,7 @@ import types.scopes.{
 import types.scopes as Scopes
 import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
 import support.ordmap.{omEmpty, omKeys}
-import support.util.{joinWith, preludeModuleId}
+import support.util.{allList, filterList, joinWith, preludeModuleId, reverseL}
 import types.effect_rows.{Atom}
 import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
 import types.runtime_types.{emptyBinderTypes}
@@ -360,6 +360,7 @@ initialGraphCtx ctors run = GraphCtx {
   crossRun = freshCrossRun ctors,
   graphRun = run,
   effectDomains = Ref [],
+  effectDomainIndex = Ref omEmpty,
   config = Ref emptyTcConfig,
   trace = None,
   graphRejected = [],
@@ -514,7 +515,7 @@ freshSubRecordsOf g = GraphCtx { g |
 -- obligations: pendingDictApps routes the dict, this list checks the impl exists.
 
 wNew : Unit -> Windowed a
-wNew _ = Windowed { items = Ref [], n = Ref 0 }
+wNew _ = Windowed { items = Ref [], n = Ref 0, resting = Ref [] }
 
 -- the ONLY extend.
 export
@@ -533,6 +534,76 @@ wMark w = !w.n
 export
 wWindow : Windowed a -> Int -> List a
 wWindow w mark = take (!w.n - mark) !w.items
+
+-- `wWindow` less the entries that rest (`wRest`), for the boundary that closed at the
+-- current level.
+export
+wLive : ModuleCtx -> Windowed a -> Int -> List a
+wLive mctx w mark =
+  let (live, _, _) = liveSince mctx w mark
+  live
+
+-- Puts to rest the entries of [w] since [mark] that [restsOn] gives variables for: no
+-- closing of a local boundary does anything with one while those are as `Resting` says.
+export
+wRest : ModuleCtx ->
+  Windowed a ->
+  Int ->
+  (a -> Option (List (Ref Tyvar))) ->
+  Unit
+wRest mctx w mark restsOn =
+  let (entries, known, older) = liveSince mctx w mark
+  let sorted (live, cells, some) x = match restsOn x
+    None => (x :: live, cells, some)
+    Some on => (live, on ++ cells, True)
+  let (live, cells, some) = fold sorted ([], known, False) entries
+  if some then
+    w.resting :=
+      Resting {
+          rsFrom = mark,
+          rsTo = !w.n,
+          rsLive = reverseL live,
+          rsOlder = older,
+          rsOn = map snd (distinctCells cells),
+        }
+        :: dropWhile (r => r.rsFrom >= mark) w.resting.value
+
+-- The entries of [w] since [mark] that do not rest, the variables the others rest on, and
+-- the channel below [mark].
+liveSince : ModuleCtx -> Windowed a -> Int -> (List a, List (Ref Tyvar), List a)
+liveSince mctx w mark = go !w.n !w.items w.resting.value [] []
+  where
+    go now xs (r :: rest) chunks cells
+      | r.rsFrom >= mark =
+        if allList (isDeeperThanOwner mctx) r.rsOn then
+          go
+            r.rsFrom
+            r.rsOlder
+            rest
+            (r.rsLive :: take (now - r.rsTo) xs :: chunks)
+            (r.rsOn ++ cells)
+        else
+          go r.rsFrom r.rsOlder rest (take (now - r.rsFrom) xs :: chunks) cells
+    go now xs _ chunks cells =
+      let (oldest, older) = splitAt (now - mark) xs
+      (fold (later chunk => chunk ++ later) oldest chunks, cells, older)
+
+-- Whether the variable is free and below neither the level the boundary closing at the
+-- current one owns nor an enclosing binder's.
+export
+isDeeperThanOwner : ModuleCtx -> Ref Tyvar -> Bool
+isDeeperThanOwner mctx cell = match cell.value
+  Unbound _ level => level > mctx.mcCells.currentLevel.value + 1
+  Link _ => False
+
+-- The free variables of [cells], each once with its id.
+export
+distinctCells : List (Ref Tyvar) -> List (Int, Ref Tyvar)
+distinctCells cells =
+  let add byId cell = match cell.value
+    Unbound id _ => M.insert id cell byId
+    Link _ => byId
+  M.entries (fold add M.empty cells)
 
 -- the WHOLE channel, newest-first, with no copy — the unwindowed read `wWindow w 0`
 -- performs (take n items).  For a per-binding reader of a module-wide channel
@@ -553,6 +624,7 @@ wRestore : Windowed a -> (List a, Int) -> Unit
 wRestore w snap =
   w.items := fst snap
   w.n := snd snap
+  w.resting := filterList (r => r.rsTo <= snd snap) w.resting.value
 
 -- #1114: re-push a list of items in order, for a GROUND-PRESERVING rollback (DICT
 -- §4.2 D6(b)) — `wRestore` to the snapshot, then `wPushAll` the subset the policy
@@ -1168,19 +1240,19 @@ mintGraphCtx inputs =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locEq" false) (mem "monoScheme" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "TyConOrigin" true) (mem "defaultReceiverDict" false) (mem "Ns" true) (mem "mkIdent" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Resting" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "splitAt" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "joinWith" false) (mem "preludeModuleId" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "SpellingPop" false) (mem "spInsert" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "emptyBinderTypes" false))))
@@ -1215,7 +1287,7 @@ mintGraphCtx inputs =
 (DTypeSig true "tcConfigOf" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "DriveInputs") (TyCon "TcConfig"))))
 (DFunDef false "tcConfigOf" ((PVar "ioJoin") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EVar "ioJoin")) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcIncrements" (EFieldAccess (EVar "inputs") "diIncrements")) (fa "tcCompiled" (EFieldAccess (EVar "inputs") "diCompiled")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
-(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "effectDomainIndex" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "interners" (TyApp (TyCon "Ref") (TyCon "Interners")))
 (DFunDef false "interners" () (EApp (EVar "Ref") (EApp (EVar "internersOf") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig true "internersOf" (TyFun (TyCon "GraphCtx") (TyCon "Interners")))
@@ -1237,19 +1309,29 @@ mintGraphCtx inputs =
 (DTypeSig true "freshSubRecordsOf" (TyFun (TyCon "GraphCtx") (TyCon "GraphCtx")))
 (DFunDef false "freshSubRecordsOf" ((PVar "g")) (EVariantUpdate "GraphCtx" (EVar "g") ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "builtinCtors"))) (fa "graphRun" (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig false "wNew" (TyFun (TyCon "Unit") (TyApp (TyCon "Windowed") (TyVar "a"))))
-(DFunDef false "wNew" (PWild) (ERecordCreate "Windowed" ((fa "items" (EApp (EVar "Ref") (EListLit))) (fa "n" (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DFunDef false "wNew" (PWild) (ERecordCreate "Windowed" ((fa "items" (EApp (EVar "Ref") (EListLit))) (fa "n" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "resting" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "wPush" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
 (DFunDef false "wPush" ((PVar "w") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EBinOp "::" (EVar "x") (EUnOp "!" (EFieldAccess (EVar "w") "items"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "w") "n")) (ELit (LInt 1)))))))
 (DTypeSig true "wMark" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "wMark" ((PVar "w")) (EUnOp "!" (EFieldAccess (EVar "w") "n")))
 (DTypeSig true "wWindow" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "wWindow" ((PVar "w") (PVar "mark")) (EApp (EApp (EVar "take") (EBinOp "-" (EUnOp "!" (EFieldAccess (EVar "w") "n")) (EVar "mark"))) (EUnOp "!" (EFieldAccess (EVar "w") "items"))))
+(DTypeSig true "wLive" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "wLive" ((PVar "mctx") (PVar "w") (PVar "mark")) (EBlock (DoLet false false (PTuple (PVar "live") PWild PWild) (EApp (EApp (EApp (EVar "liveSince") (EVar "mctx")) (EVar "w")) (EVar "mark"))) (DoExpr (EVar "live"))))
+(DTypeSig true "wRest" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))))) (TyCon "Unit"))))))
+(DFunDef false "wRest" ((PVar "mctx") (PVar "w") (PVar "mark") (PVar "restsOn")) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "known") (PVar "older")) (EApp (EApp (EApp (EVar "liveSince") (EVar "mctx")) (EVar "w")) (EVar "mark"))) (DoLet false true (PVar "sorted") (ELam ((PTuple (PVar "live") (PVar "cells") (PVar "some"))) (ELam ((PVar "x")) (EMatch (EApp (EVar "restsOn") (EVar "x")) (arm (PCon "None") () (ETuple (EBinOp "::" (EVar "x") (EVar "live")) (EVar "cells") (EVar "some"))) (arm (PCon "Some" (PVar "on")) () (ETuple (EVar "live") (EBinOp "++" (EVar "on") (EVar "cells")) (EVar "True"))))))) (DoLet false false (PTuple (PVar "live") (PVar "cells") (PVar "some")) (EApp (EApp (EApp (EVar "fold") (EVar "sorted")) (ETuple (EListLit) (EVar "known") (EVar "False"))) (EVar "entries"))) (DoExpr (EIf (EVar "some") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "resting")) (EBinOp "::" (ERecordCreate "Resting" ((fa "rsFrom" (EVar "mark")) (fa "rsTo" (EUnOp "!" (EFieldAccess (EVar "w") "n"))) (fa "rsLive" (EApp (EVar "reverseL") (EVar "live"))) (fa "rsOlder" (EVar "older")) (fa "rsOn" (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "distinctCells") (EVar "cells")))))) (EApp (EApp (EVar "dropWhile") (ELam ((PVar "r")) (EBinOp ">=" (EFieldAccess (EVar "r") "rsFrom") (EVar "mark")))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value")))) (ELit LUnit)))))
+(DTypeSig false "liveSince" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "liveSince" ((PVar "mctx") (PVar "w") (PVar "mark")) (ELetGroup ((lgb "go" (clause ((PVar "now") (PVar "xs") (PCons (PVar "r") (PVar "rest")) (PVar "chunks") (PVar "cells")) (EIf (EBinOp ">=" (EFieldAccess (EVar "r") "rsFrom") (EVar "mark")) (EIf (EApp (EApp (EVar "allList") (EApp (EVar "isDeeperThanOwner") (EVar "mctx"))) (EFieldAccess (EVar "r") "rsOn")) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "rsFrom")) (EFieldAccess (EVar "r") "rsOlder")) (EVar "rest")) (EBinOp "::" (EFieldAccess (EVar "r") "rsLive") (EBinOp "::" (EApp (EApp (EVar "take") (EBinOp "-" (EVar "now") (EFieldAccess (EVar "r") "rsTo"))) (EVar "xs")) (EVar "chunks")))) (EBinOp "++" (EFieldAccess (EVar "r") "rsOn") (EVar "cells"))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "rsFrom")) (EFieldAccess (EVar "r") "rsOlder")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EVar "take") (EBinOp "-" (EVar "now") (EFieldAccess (EVar "r") "rsFrom"))) (EVar "xs")) (EVar "chunks"))) (EVar "cells"))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "now") (PVar "xs") PWild (PVar "chunks") (PVar "cells")) (EBlock (DoLet false false (PTuple (PVar "oldest") (PVar "older")) (EApp (EApp (EVar "splitAt") (EBinOp "-" (EVar "now") (EVar "mark"))) (EVar "xs"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "later") (PVar "chunk")) (EBinOp "++" (EVar "chunk") (EVar "later")))) (EVar "oldest")) (EVar "chunks")) (EVar "cells") (EVar "older"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EUnOp "!" (EFieldAccess (EVar "w") "n"))) (EUnOp "!" (EFieldAccess (EVar "w") "items"))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value")) (EListLit)) (EListLit))))
+(DTypeSig true "isDeeperThanOwner" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "Bool"))))
+(DFunDef false "isDeeperThanOwner" ((PVar "mctx") (PVar "cell")) (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "Unbound" PWild (PVar "level")) () (EBinOp ">" (EVar "level") (EBinOp "+" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (arm (PCon "Link" PWild) () (EVar "False"))))
+(DTypeSig true "distinctCells" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Tyvar"))))))
+(DFunDef false "distinctCells" ((PVar "cells")) (EBlock (DoLet false true (PVar "add") (ELam ((PVar "byId")) (ELam ((PVar "cell")) (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "Unbound" (PVar "id") PWild) () (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (EVar "cell")) (EVar "byId"))) (arm (PCon "Link" PWild) () (EVar "byId")))))) (DoExpr (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "fold") (EVar "add")) (EVar "M.empty")) (EVar "cells"))))))
 (DTypeSig true "wAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "wAll" ((PVar "w")) (EUnOp "!" (EFieldAccess (EVar "w") "items")))
 (DTypeSig true "wSnapshot" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int"))))
 (DFunDef false "wSnapshot" ((PVar "w")) (ETuple (EUnOp "!" (EFieldAccess (EVar "w") "items")) (EUnOp "!" (EFieldAccess (EVar "w") "n"))))
 (DTypeSig true "wRestore" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyCon "Unit"))))
-(DFunDef false "wRestore" ((PVar "w") (PVar "snap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EApp (EVar "fst") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EApp (EVar "snd") (EVar "snap"))))))
+(DFunDef false "wRestore" ((PVar "w") (PVar "snap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EApp (EVar "fst") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EApp (EVar "snd") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "resting")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "<=" (EFieldAccess (EVar "r") "rsTo") (EApp (EVar "snd") (EVar "snap"))))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value"))))))
 (DTypeSig true "wPushAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "wPushAll" (PWild (PList)) (ELit LUnit))
 (DFunDef false "wPushAll" ((PVar "w") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "wPushAll") (EVar "w")) (EVar "rest")))))
@@ -1325,19 +1407,19 @@ mintGraphCtx inputs =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locEq" false) (mem "monoScheme" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "TyConOrigin" true) (mem "defaultReceiverDict" false) (mem "Ns" true) (mem "mkIdent" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Resting" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "splitAt" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "joinWith" false) (mem "preludeModuleId" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "SpellingPop" false) (mem "spInsert" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "emptyBinderTypes" false))))
@@ -1372,7 +1454,7 @@ mintGraphCtx inputs =
 (DTypeSig true "tcConfigOf" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "DriveInputs") (TyCon "TcConfig"))))
 (DFunDef false "tcConfigOf" ((PVar "ioJoin") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EVar "ioJoin")) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcIncrements" (EFieldAccess (EVar "inputs") "diIncrements")) (fa "tcCompiled" (EFieldAccess (EVar "inputs") "diCompiled")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
-(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "effectDomainIndex" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "interners" (TyApp (TyCon "Ref") (TyCon "Interners")))
 (DFunDef false "interners" () (EApp (EVar "Ref") (EApp (EVar "internersOf") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig true "internersOf" (TyFun (TyCon "GraphCtx") (TyCon "Interners")))
@@ -1394,19 +1476,29 @@ mintGraphCtx inputs =
 (DTypeSig true "freshSubRecordsOf" (TyFun (TyCon "GraphCtx") (TyCon "GraphCtx")))
 (DFunDef false "freshSubRecordsOf" ((PVar "g")) (EVariantUpdate "GraphCtx" (EVar "g") ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "builtinCtors"))) (fa "graphRun" (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig false "wNew" (TyFun (TyCon "Unit") (TyApp (TyCon "Windowed") (TyVar "a"))))
-(DFunDef false "wNew" (PWild) (ERecordCreate "Windowed" ((fa "items" (EApp (EVar "Ref") (EListLit))) (fa "n" (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DFunDef false "wNew" (PWild) (ERecordCreate "Windowed" ((fa "items" (EApp (EVar "Ref") (EListLit))) (fa "n" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "resting" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "wPush" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
 (DFunDef false "wPush" ((PVar "w") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EBinOp "::" (EVar "x") (EUnOp "!" (EFieldAccess (EVar "w") "items"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "w") "n")) (ELit (LInt 1)))))))
 (DTypeSig true "wMark" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "wMark" ((PVar "w")) (EUnOp "!" (EFieldAccess (EVar "w") "n")))
 (DTypeSig true "wWindow" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "wWindow" ((PVar "w") (PVar "mark")) (EApp (EApp (EVar "take") (EBinOp "-" (EUnOp "!" (EFieldAccess (EVar "w") "n")) (EVar "mark"))) (EUnOp "!" (EFieldAccess (EVar "w") "items"))))
+(DTypeSig true "wLive" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "wLive" ((PVar "mctx") (PVar "w") (PVar "mark")) (EBlock (DoLet false false (PTuple (PVar "live") PWild PWild) (EApp (EApp (EApp (EVar "liveSince") (EVar "mctx")) (EVar "w")) (EVar "mark"))) (DoExpr (EVar "live"))))
+(DTypeSig true "wRest" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))))) (TyCon "Unit"))))))
+(DFunDef false "wRest" ((PVar "mctx") (PVar "w") (PVar "mark") (PVar "restsOn")) (EBlock (DoLet false false (PTuple (PVar "entries") (PVar "known") (PVar "older")) (EApp (EApp (EApp (EVar "liveSince") (EVar "mctx")) (EVar "w")) (EVar "mark"))) (DoLet false true (PVar "sorted") (ELam ((PTuple (PVar "live") (PVar "cells") (PVar "some"))) (ELam ((PVar "x")) (EMatch (EApp (EVar "restsOn") (EVar "x")) (arm (PCon "None") () (ETuple (EBinOp "::" (EVar "x") (EVar "live")) (EVar "cells") (EVar "some"))) (arm (PCon "Some" (PVar "on")) () (ETuple (EVar "live") (EBinOp "++" (EVar "on") (EVar "cells")) (EVar "True"))))))) (DoLet false false (PTuple (PVar "live") (PVar "cells") (PVar "some")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "sorted")) (ETuple (EListLit) (EVar "known") (EVar "False"))) (EVar "entries"))) (DoExpr (EIf (EVar "some") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "resting")) (EBinOp "::" (ERecordCreate "Resting" ((fa "rsFrom" (EVar "mark")) (fa "rsTo" (EUnOp "!" (EFieldAccess (EVar "w") "n"))) (fa "rsLive" (EApp (EVar "reverseL") (EVar "live"))) (fa "rsOlder" (EVar "older")) (fa "rsOn" (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "distinctCells") (EVar "cells")))))) (EApp (EApp (EVar "dropWhile") (ELam ((PVar "r")) (EBinOp ">=" (EFieldAccess (EVar "r") "rsFrom") (EVar "mark")))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value")))) (ELit LUnit)))))
+(DTypeSig false "liveSince" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "liveSince" ((PVar "mctx") (PVar "w") (PVar "mark")) (ELetGroup ((lgb "go" (clause ((PVar "now") (PVar "xs") (PCons (PVar "r") (PVar "rest")) (PVar "chunks") (PVar "cells")) (EIf (EBinOp ">=" (EFieldAccess (EVar "r") "rsFrom") (EVar "mark")) (EIf (EApp (EApp (EVar "allList") (EApp (EVar "isDeeperThanOwner") (EVar "mctx"))) (EFieldAccess (EVar "r") "rsOn")) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "rsFrom")) (EFieldAccess (EVar "r") "rsOlder")) (EVar "rest")) (EBinOp "::" (EFieldAccess (EVar "r") "rsLive") (EBinOp "::" (EApp (EApp (EVar "take") (EBinOp "-" (EVar "now") (EFieldAccess (EVar "r") "rsTo"))) (EVar "xs")) (EVar "chunks")))) (EBinOp "++" (EFieldAccess (EVar "r") "rsOn") (EVar "cells"))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EFieldAccess (EVar "r") "rsFrom")) (EFieldAccess (EVar "r") "rsOlder")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EVar "take") (EBinOp "-" (EVar "now") (EFieldAccess (EVar "r") "rsFrom"))) (EVar "xs")) (EVar "chunks"))) (EVar "cells"))) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "now") (PVar "xs") PWild (PVar "chunks") (PVar "cells")) (EBlock (DoLet false false (PTuple (PVar "oldest") (PVar "older")) (EApp (EApp (EVar "splitAt") (EBinOp "-" (EVar "now") (EVar "mark"))) (EVar "xs"))) (DoExpr (ETuple (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "later") (PVar "chunk")) (EBinOp "++" (EVar "chunk") (EVar "later")))) (EVar "oldest")) (EVar "chunks")) (EVar "cells") (EVar "older"))))))) (EApp (EApp (EApp (EApp (EApp (EVar "go") (EUnOp "!" (EFieldAccess (EVar "w") "n"))) (EUnOp "!" (EFieldAccess (EVar "w") "items"))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value")) (EListLit)) (EListLit))))
+(DTypeSig true "isDeeperThanOwner" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "Bool"))))
+(DFunDef false "isDeeperThanOwner" ((PVar "mctx") (PVar "cell")) (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "Unbound" PWild (PVar "level")) () (EBinOp ">" (EVar "level") (EBinOp "+" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value") (ELit (LInt 1))))) (arm (PCon "Link" PWild) () (EVar "False"))))
+(DTypeSig true "distinctCells" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Tyvar"))))))
+(DFunDef false "distinctCells" ((PVar "cells")) (EBlock (DoLet false true (PVar "add") (ELam ((PVar "byId")) (ELam ((PVar "cell")) (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "Unbound" (PVar "id") PWild) () (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (EVar "cell")) (EVar "byId"))) (arm (PCon "Link" PWild) () (EVar "byId")))))) (DoExpr (EApp (EVar "M.entries") (EApp (EApp (EApp (EMethodRef "fold") (EMethodRef "add")) (EVar "M.empty")) (EVar "cells"))))))
 (DTypeSig true "wAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "wAll" ((PVar "w")) (EUnOp "!" (EFieldAccess (EVar "w") "items")))
 (DTypeSig true "wSnapshot" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int"))))
 (DFunDef false "wSnapshot" ((PVar "w")) (ETuple (EUnOp "!" (EFieldAccess (EVar "w") "items")) (EUnOp "!" (EFieldAccess (EVar "w") "n"))))
 (DTypeSig true "wRestore" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyCon "Unit"))))
-(DFunDef false "wRestore" ((PVar "w") (PVar "snap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EApp (EVar "fst") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EApp (EVar "snd") (EVar "snap"))))))
+(DFunDef false "wRestore" ((PVar "w") (PVar "snap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EApp (EVar "fst") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EApp (EVar "snd") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "resting")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "<=" (EFieldAccess (EVar "r") "rsTo") (EApp (EVar "snd") (EVar "snap"))))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value"))))))
 (DTypeSig true "wPushAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "wPushAll" (PWild (PList)) (ELit LUnit))
 (DFunDef false "wPushAll" ((PVar "w") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "wPushAll") (EVar "w")) (EVar "rest")))))

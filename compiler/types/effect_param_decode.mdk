@@ -8,24 +8,24 @@ import types.effect_rows.{
   effLabelOrigin, hostLabels, originPhrase
 }
 import support.util.{
-  sortUniqS, filterList, contains, escStr, initList, joinWith
+  sortUniqS, filterList, contains, escStr, initList, joinWith, lookupAssoc
 }
 import string.{split}
-
-lookupDomain : String -> List (String, Param) -> Param
-lookupDomain _ [] = PUnit
-lookupDomain l ((k, p) :: rest) = if l == k then p else lookupDomain l rest
 
 -- `dtopFor` over the effect domains [domains] a drive left (`doEffectDomains`).
 export
 dtopIn : List (String, Param) -> EffLabel -> Param
-dtopIn domains label = match lookupDomain (labelKey label) domains
-  PPrefix None => PPrefix None
-  PPath None => PPath None
-  PProgram None => PProgram None
-  PSet None => PSet None
-  p@(PProduct _) => p
-  _ => PUnit
+dtopIn domains label = domainTop (lookupAssoc (labelKey label) domains)
+
+-- The top of the domain a label is registered with; an atomic label's is the unit.
+export
+domainTop : Option Param -> Param
+domainTop (Some (PPrefix None)) = PPrefix None
+domainTop (Some (PPath None)) = PPath None
+domainTop (Some (PProgram None)) = PProgram None
+domainTop (Some (PSet None)) = PSet None
+domainTop (Some (p@(PProduct _))) = p
+domainTop _ = PUnit
 
 -- lift one of the language's own labels to its ⊤-param atom, under the effect
 -- domains [domains] (`doEffectDomains` of the drive that registered them; `[]`

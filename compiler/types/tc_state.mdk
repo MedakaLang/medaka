@@ -18,7 +18,7 @@ import types.tc_mono.{locEq, monoScheme, tconBuiltin}
 import frontend.ast.{
   Decl(..), Loc(..), TyConOrigin(..), defaultReceiverDict, Ns(..), mkIdent
 }
-import types.repr.{IfaceRef(..), Scheme(..)}
+import types.repr.{IfaceRef(..), Scheme(..), Tyvar(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
   emptyMethodRowUniverse, qualEmpty, MethodRowUniverse(..), AliasTable(..),
@@ -29,12 +29,12 @@ import types.tc_types.{
   InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
   ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
-  predicateSlotIndexOf
+  TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
+  funSlotTableOf, predicateSlotIndexOf
 }
 import map as M
 import map.{Map}
-import list.{take}
+import list.{dropWhile, splitAt, take}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
@@ -42,7 +42,7 @@ import types.scopes.{
 import types.scopes as Scopes
 import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
 import support.ordmap.{omEmpty, omKeys}
-import support.util.{joinWith, preludeModuleId}
+import support.util.{allList, filterList, joinWith, preludeModuleId, reverseL}
 import types.effect_rows.{Atom}
 import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
 import types.runtime_types.{emptyBinderTypes}
@@ -356,6 +356,7 @@ initialGraphCtx ctors run = GraphCtx {
   crossRun = freshCrossRun ctors,
   graphRun = run,
   effectDomains = Ref [],
+  effectDomainIndex = Ref omEmpty,
   config = Ref emptyTcConfig,
   trace = None,
   graphRejected = [],
@@ -510,7 +511,7 @@ freshSubRecordsOf g = GraphCtx { g |
 -- obligations: pendingDictApps routes the dict, this list checks the impl exists.
 
 wNew : Unit -> Windowed a
-wNew _ = Windowed { items = Ref [], n = Ref 0 }
+wNew _ = Windowed { items = Ref [], n = Ref 0, resting = Ref [] }
 
 -- the ONLY extend.
 export
@@ -529,6 +530,76 @@ wMark w = !w.n
 export
 wWindow : Windowed a -> Int -> List a
 wWindow w mark = take (!w.n - mark) !w.items
+
+-- `wWindow` less the entries that rest (`wRest`), for the boundary that closed at the
+-- current level.
+export
+wLive : ModuleCtx -> Windowed a -> Int -> List a
+wLive mctx w mark =
+  let (live, _, _) = liveSince mctx w mark
+  live
+
+-- Puts to rest the entries of [w] since [mark] that [restsOn] gives variables for: no
+-- closing of a local boundary does anything with one while those are as `Resting` says.
+export
+wRest : ModuleCtx ->
+  Windowed a ->
+  Int ->
+  (a -> Option (List (Ref Tyvar))) ->
+  Unit
+wRest mctx w mark restsOn =
+  let (entries, known, older) = liveSince mctx w mark
+  let sorted (live, cells, some) x = match restsOn x
+    None => (x :: live, cells, some)
+    Some on => (live, on ++ cells, True)
+  let (live, cells, some) = fold sorted ([], known, False) entries
+  if some then
+    w.resting :=
+      Resting {
+          rsFrom = mark,
+          rsTo = !w.n,
+          rsLive = reverseL live,
+          rsOlder = older,
+          rsOn = map snd (distinctCells cells),
+        }
+        :: dropWhile (r => r.rsFrom >= mark) w.resting.value
+
+-- The entries of [w] since [mark] that do not rest, the variables the others rest on, and
+-- the channel below [mark].
+liveSince : ModuleCtx -> Windowed a -> Int -> (List a, List (Ref Tyvar), List a)
+liveSince mctx w mark = go !w.n !w.items w.resting.value [] []
+  where
+    go now xs (r :: rest) chunks cells
+      | r.rsFrom >= mark =
+        if allList (isDeeperThanOwner mctx) r.rsOn then
+          go
+            r.rsFrom
+            r.rsOlder
+            rest
+            (r.rsLive :: take (now - r.rsTo) xs :: chunks)
+            (r.rsOn ++ cells)
+        else
+          go r.rsFrom r.rsOlder rest (take (now - r.rsFrom) xs :: chunks) cells
+    go now xs _ chunks cells =
+      let (oldest, older) = splitAt (now - mark) xs
+      (fold (later chunk => chunk ++ later) oldest chunks, cells, older)
+
+-- Whether the variable is free and below neither the level the boundary closing at the
+-- current one owns nor an enclosing binder's.
+export
+isDeeperThanOwner : ModuleCtx -> Ref Tyvar -> Bool
+isDeeperThanOwner mctx cell = match cell.value
+  Unbound _ level => level > mctx.mcCells.currentLevel.value + 1
+  Link _ => False
+
+-- The free variables of [cells], each once with its id.
+export
+distinctCells : List (Ref Tyvar) -> List (Int, Ref Tyvar)
+distinctCells cells =
+  let add byId cell = match cell.value
+    Unbound id _ => M.insert id cell byId
+    Link _ => byId
+  M.entries (fold add M.empty cells)
 
 -- the WHOLE channel, newest-first, with no copy — the unwindowed read `wWindow w 0`
 -- performs (take n items).  For a per-binding reader of a module-wide channel
@@ -549,6 +620,7 @@ wRestore : Windowed a -> (List a, Int) -> Unit
 wRestore w snap =
   w.items := fst snap
   w.n := snd snap
+  w.resting := filterList (r => r.rsTo <= snd snap) w.resting.value
 
 -- #1114: re-push a list of items in order, for a GROUND-PRESERVING rollback (DICT
 -- §4.2 D6(b)) — `wRestore` to the snapshot, then `wPushAll` the subset the policy

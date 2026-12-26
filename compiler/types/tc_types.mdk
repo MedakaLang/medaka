@@ -36,6 +36,7 @@ import types.repr.{
   IfaceRef(..),
   Mono(..),
   Scheme(..),
+  Tyvar(..),
   VecObl(..),
 }
 import support.ordmap.{
@@ -869,6 +870,7 @@ public export data GraphCtx = GraphCtx {
   crossRun : CrossRun,
   graphRun : GraphRun,
   effectDomains : Ref (List (String, Param)),
+  effectDomainIndex : Ref (OrdMap Param),
   -- The drive's configuration, built once per drive by `graphPreamble` (`tcConfigOf`)
   -- after the effect domains its IO join reads.
   config : Ref TcConfig,
@@ -1175,7 +1177,26 @@ manifestDriverFor inputs None = inputs.diExecutedMainDriver
 -- `compiler/types/typecheck.mdk`'s `obls` field below.  #841 ported
 -- the impl-obligation list onto it too (the `implObls` field); the dictionary
 -- application channel lives on `GraphRun.goals` since #2547 unit 2.
-public export data Windowed a = Windowed { items : Ref (List a), n : Ref Int }
+--
+-- [resting] are stretches of the channel whose settled entries `wLive` passes over, the
+-- newest first and none overlapping another.
+public export data Windowed a = Windowed {
+  items : Ref (List a),
+  n : Ref Int,
+  resting : Ref (List (Resting a)),
+}
+
+-- The entries a channel gained between the marks [rsFrom] and [rsTo]: [rsLive] are those
+-- a local boundary can still act on, and [rsOlder] is the channel below [rsFrom].  The
+-- others rest while each variable of [rsOn] is free and at a level deeper than the
+-- boundary that reads them.
+public export data Resting a = Resting {
+  rsFrom : Int,
+  rsTo : Int,
+  rsLive : List a,
+  rsOlder : List a,
+  rsOn : List (Ref Tyvar),
+}
 
 -- U1b (#1482): ONE dict slot of a constrained callee — the interface the slot
 -- discharges, paired with the scheme-var id it is keyed on.

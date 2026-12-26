@@ -19,7 +19,7 @@ import frontend.exhaust_test.{oracleTables}
 import frontend.parser.{parse}
 import support.ordmap.{omKeys}
 import support.util.{contains}
-import types.repr.{ppScheme}
+import types.repr.{Mono(..), Tyvar(..), ppScheme}
 import types.tc_mono.{monoScheme}
 import types.tc_test_support.{intM}
 import frontend.ast.{Decl, Loc(..)}
@@ -43,7 +43,9 @@ import types.tc_state.{
   wAll,
   wMark,
   wPush,
+  wLive,
   wPushAll,
+  wRest,
   wRestore,
   wSnapshot,
   wWindow,
@@ -65,7 +67,7 @@ import types.repr.{IfaceRef(..)}
 -- A channel as `wNew` would mint it; `wNew` is not exported, and the record's own fields
 -- are the whole of its state.
 emptyChannel : Unit -> Windowed Int
-emptyChannel _ = Windowed { items = Ref [], n = Ref 0 }
+emptyChannel _ = Windowed { items = Ref [], n = Ref 0, resting = Ref [] }
 
 pushAll : Windowed Int -> List Int -> Unit
 pushAll w xs = wPushAll w xs
@@ -118,6 +120,45 @@ prop "wPushAll equals pushing each item in order" (xs : List Int) =
   wPushAll bulk xs
   let _ = map (wPush one) xs
   wAll bulk == wAll one && wMark bulk == wMark one && wMark bulk == length xs
+
+-- [mctx]'s current level, and a channel whose entries 1 to 6 are read with 2, 3 and 5
+-- resting on a variable at [level].
+restingAt : ModuleCtx -> Int -> (Ref Tyvar, Windowed Int)
+restingAt mctx level =
+  let cell = Ref (Unbound 7 level)
+  let w = emptyChannel ()
+  let restsOn some x = if any (== x) some then Some [cell] else None
+  pushAll w [1, 2, 3]
+  wRest mctx w 1 (restsOn [2, 3])
+  pushAll w [4, 5]
+  wRest mctx w 0 (restsOn [5])
+  pushAll w [6]
+  (cell, w)
+
+test "a boundary passes over the entries that rest, and reads them once a variable they rest on is its own" =
+  let mctx = initialModuleCtx (probeGraphCtx ())
+  let owner = mctx.mcCells.currentLevel.value + 1
+  let (deeper, w) = restingAt mctx (owner + 1)
+  let live = (wLive mctx w 0, wLive mctx w 4, wWindow w 0)
+  deeper := Unbound 7 owner
+  let owned = wLive mctx w 0
+  deeper := Link intM
+  expectAll [
+    expectEqual ([6, 4, 1], [6, 5], [6, 5, 4, 3, 2, 1]) live,
+    expectEqual [6, 5, 4, 3, 2, 1] owned,
+    expectEqual [6, 5, 4, 3, 2, 1] (wLive mctx w 0),
+  ]
+
+test "a rollback drops what was put to rest after it" =
+  let mctx = initialModuleCtx (probeGraphCtx ())
+  let w = emptyChannel ()
+  pushAll w [1, 2]
+  let before = wSnapshot w
+  pushAll w [3]
+  wRest mctx w 0 (_ => Some [])
+  wRestore w before
+  pushAll w [4]
+  expectEqual [4, 2, 1] (wLive mctx w 0)
 
 test "a span copy shares the module's cells and replaces only the span" =
   let m = blankModuleCtx (probeGraphCtx ()) "m"
