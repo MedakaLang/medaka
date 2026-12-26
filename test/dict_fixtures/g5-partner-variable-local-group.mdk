@@ -1,0 +1,38 @@
+-- §4.1 G5 at a `where` component: `od`'s type lacks the element `k` of `ev`'s list, and
+-- the goal `Tag k a u` joins it to `a`, which both types mention, so each use of `od`
+-- poses the goal at a variable of its own.  `u` is the enclosing function's, a constant
+-- to the group.  `at` joins `Num k` to `Ix a k e` the same way, and each use's `k`
+-- defaults or takes its instance's type.
+-- Hand-derived: ACCEPT on all three verbs, the lines below.
+interface Tag k a u where
+  tag : List k -> a -> u -> String
+
+impl Tag Int Char Bool where
+  tag ks _ u = "int-char \{debug (length ks)} \{debug u}"
+
+impl Tag Bool String Bool where
+  tag ks _ u = "bool-string \{debug (length ks)} \{debug u}"
+
+interface Ix c k where
+  at : c -> k -> String
+
+impl Ix Char Int where
+  at _ k = "int \{debug (k + 1)}"
+
+impl Ix String Float where
+  at _ k = "float \{debug (k + 0.5)}"
+
+tags u = "\{od 2 'c'}, \{od 1 "s"}, \{ev 0 [1, 2] 'c'}, \{ev 0 [True] "s"}"
+  where
+    ev n ks j = if n == 0 then tag ks j u else od (n - 1) j
+    od n j = ev n [] j
+
+keys : Unit -> String
+keys _ = "\{two 1 'c'}, \{two 1 "s"}"
+  where
+    one n k c = if n == 0 then at c k else two (n - 1) c
+    two n c = one n 1 c
+
+main =
+  println (tags True)
+  println (keys ())

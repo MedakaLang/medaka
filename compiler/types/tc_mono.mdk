@@ -1353,12 +1353,6 @@ groupArgUnboundIds : List Mono -> List Int
 groupArgUnboundIds members =
   idsInEveryMember members (flatMap monoArgUnboundIds members)
 
--- As `groupArgUnboundIds`, for the variables a member's type mentions inside an arrow.
-export
-groupArrowUnboundIds : List Mono -> List Int
-groupArrowUnboundIds members =
-  idsInEveryMember members (flatMap monoArrowUnboundIds members)
-
 -- Those of [ids], each the variable of some member's type, that every member's type
 -- mentions.  A group's members take one dictionary prefix, so a member whose own type
 -- lacks a variable has no caller that could supply a dictionary at it.

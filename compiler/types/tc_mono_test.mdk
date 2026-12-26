@@ -42,7 +42,6 @@ import types.tc_mono.{
   headTyconMono,
   headTyconNameMono,
   groupArgUnboundIds,
-  groupArrowUnboundIds,
   monoArrowUnboundIds,
   monoClosed,
   monoHasAuthority,
@@ -608,7 +607,6 @@ test "a group's argument variable is one every member's type mentions" =
     expectEqual [91, 92] (groupArgUnboundIds [start]),
     expectEqual [91, 92] (groupArgUnboundIds [start, inResult]),
     expectEqual [91] (groupArgUnboundIds [start, inResult, without]),
-    expectEqual [91] (groupArrowUnboundIds [start, without]),
     expectEqual [] (groupArgUnboundIds [start, int]),
     expectEqual [] (groupArgUnboundIds []),
   ]

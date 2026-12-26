@@ -1,5 +1,5 @@
 # META
-source_lines=1643
+source_lines=1693
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -51,18 +51,23 @@ import ir.core_walk.{
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
+  stmtBinders,
 }
 import ir.constructor_facts.{declaredCtorArity, declaredCtorOwner}
 import ir.core_opt_held.{
   Held(..),
   Store,
   allocations,
-  freeIn,
   hasIf,
   holdAll,
   holdParts,
+  inlineMarker,
   mentions,
   opened,
+  readsBound,
+  renamedStmt,
+  setAside,
+  standsForLarge,
   walkHeld,
   withHeld,
 }
@@ -78,7 +83,6 @@ import list.{drop, findMap, get, indexed, last, take, zip}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
-import string.{indexOf}
 import support.content_digest.{sha256Hex}
 import support.util.{fallthroughName, lenKey, reverseL, startsWith}
 import types.runtime_types.{
@@ -555,42 +559,18 @@ visitSite inliner spent scope e =
 -- One node of the walk at nesting [depth]; [spent] counts the inlinings the
 -- enclosing outermost site has opened.
 visit : Inliner -> Int -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
-visit inliner depth spent scope (e@(CApp (CVar f _) args call)) =
-  optionOr
+visit inliner depth spent scope (e@(CApp (CVar f _) _ _)) =
+  plainCall inliner depth spent scope (lookupFunction inliner scope f) e
+visit inliner depth spent scope (e@(CApp (CMethod name ev) _ _)) =
+  plainCall inliner depth spent scope (lookupEntry inliner name ev) e
+visit inliner depth spent scope (e@(CApp (CDict f routes) _ _)) =
+  plainCall
+    inliner
+    depth
+    spent
+    scope
+    (lookupDictCallee inliner scope f (length routes))
     e
-    (inlineAt
-      inliner
-      depth
-      spent
-      scope
-      SitePlain
-      call
-      (lookupFunction inliner scope f)
-      args)
-visit inliner depth spent scope (e@(CApp (CMethod name ev) args call)) =
-  optionOr
-    e
-    (inlineAt
-      inliner
-      depth
-      spent
-      scope
-      SitePlain
-      call
-      (lookupEntry inliner name ev)
-      args)
-visit inliner depth spent scope (e@(CApp (CDict f routes) args call)) =
-  optionOr
-    e
-    (inlineAt
-      inliner
-      depth
-      spent
-      scope
-      SitePlain
-      call
-      (lookupDictCallee inliner scope f (length routes))
-      args)
 visit inliner depth spent scope (e@(CBlock stmts)) =
   if any destructuresCall stmts then
     CBlock (destructuredStmts inliner depth spent scope stmts)
@@ -612,6 +592,93 @@ visit inliner depth spent scope (e@(CDecision (CApp (CDict f routes) args _) _ _
     args
     e
 visit _ _ _ _ e = e
+
+-- The call [e] of [found], inlined where that pays; its large arguments are set
+-- aside first, inlined or not, so no enclosing call simplifies them again.
+plainCall : Inliner ->
+  Int ->
+  Ref Int ->
+  OrdMap Unit ->
+  Option Callee ->
+  CExpr ->
+  CExpr
+plainCall inliner depth spent scope (found@(Some _)) (CApp f args call) =
+  let settled = map (asideArg inliner scope) args
+  optionOr
+    (CApp f settled call)
+    (inlineAt inliner depth spent scope SitePlain call found settled)
+plainCall _ _ _ _ _ e = e
+
+-- An argument, simplified and set aside when it is large and no rule reads its
+-- root; of a lambda, its body.  A trial sets nothing aside: it reads the marks
+-- in what it builds (`paramMarks`).
+asideArg : Inliner -> OrdMap Unit -> CExpr -> CExpr
+asideArg inliner scope arg
+  | !inliner.inTrial = arg
+  | otherwise = match arg
+    CLam pats body =>
+      CLam pats (asideTerm inliner.inFacts (bindPats pats scope) body)
+    _ => asideTerm inliner.inFacts scope arg
+
+asideTerm : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
+asideTerm facts scope e
+  | not (standsForLarge facts.store asideNodes e) = e
+  | otherwise =
+    let settled = settle facts scope e
+    if hidesRoot facts scope (opened facts.store settled) then
+      setAside facts.store settled
+    else
+      e
+
+-- The fewest nodes an argument is set aside at.
+asideNodes : Int
+asideNodes = 32
+
+-- No rule reads the root of [e], wherever an inlined call or a rule puts it:
+-- its value is neither an atom, which R1 copies, nor a lambda, a constructor or
+-- a tuple, which R4 to R8 take apart, and as a scrutinee it has a result R7
+-- cannot select an arm for.
+hidesRoot : SimplifyFacts -> OrdMap Unit -> CExpr -> Bool
+hidesRoot facts scope (CBlock stmts) = match last stmts
+  Some (CSExpr result) =>
+    let inner = bindPats (map stmtPat stmts) scope
+    hidesRoot facts inner (opened facts.store result)
+  _ => False
+hidesRoot facts scope (CIf _ yes no) =
+  hidesResult facts scope yes || hidesResult facts scope no
+hidesRoot facts scope (CDecision _ arms _) = any (hidesArm facts scope) arms
+hidesRoot facts _ (CApp (CVar f _) _ _) =
+  isNone (declaredCtorArity facts.ctors f)
+hidesRoot _ _ (CApp _ _ _) = True
+hidesRoot _ _ (CBinPrim _ _ _ _ _) = True
+hidesRoot _ _ (CUnOp _ _ _ _) = True
+hidesRoot _ _ (CFieldAccess _ _ _ _) = True
+-- A value, or a shape a later rule may yet take apart: it stays in place.
+-- lint-disable-next-line rule-walker-wildcard
+hidesRoot _ _ _ = False
+
+stmtPat : CStmt -> Pat
+stmtPat (CSLet _ pat _) = pat
+stmtPat _ = PWild
+
+hidesArm : SimplifyFacts -> OrdMap Unit -> CArm -> Bool
+hidesArm facts scope (CArm pat _ body) =
+  hidesResult facts (bindPats [pat] scope) body
+hidesArm _ _ _ = False
+
+-- [e], a result of a branch, is one R7 cannot select an arm for.  A variable is
+-- when it names a constructor or a top-level value.
+hidesResult : SimplifyFacts -> OrdMap Unit -> CExpr -> Bool
+hidesResult facts scope e = match opened facts.store e
+  CVar x _ =>
+    isNone (declaredCtorArity facts.ctors x)
+      && (omHasKey x scope || not (omHasKey x facts.values))
+  CLit _ => True
+  CBlock stmts => match last stmts
+    Some (CSExpr result) =>
+      hidesResult facts (bindPats (map stmtPat stmts) scope) result
+    _ => False
+  result => hidesRoot facts scope result
 
 -- The decision [e] with its scrutinee call, a call of [found] on [args], inlined
 -- where that pays.
@@ -1077,22 +1144,14 @@ floated st moved stmts = go stmts
     go ((stmt@(CSLet False pat (CBlock inner))) :: rest) =
       let after = go rest
       match floatable st inner
-        Some (lead, e) if not (readsBinders st lead pat rest) =>
+        Some (lead, e) if not (readsBound st (bindersOf lead) pat rest) =>
           moved := !moved + 1
           lead ++ (CSLet False pat e :: after)
         _ => stmt :: after
     go (stmt :: rest) = stmt :: go rest
 
--- [rest], which follows a `let` of [pat], reads a name that [lead] binds.
-readsBinders : Store -> List CStmt -> Pat -> List CStmt -> Bool
-readsBinders st lead pat rest =
-  let own = omFromNames (patBinders pat) omEmpty
-  let bound = omFromNames (flatMap stmtBinders lead) omEmpty
-  any (x => omHasKey x bound && not (omHasKey x own)) (freeIn st (CBlock rest))
-
-stmtBinders : CStmt -> List String
-stmtBinders (CSLet _ pat _) = patBinders pat
-stmtBinders _ = []
+bindersOf : List CStmt -> OrdMap Unit
+bindersOf stmts = omFromNames (flatMap stmtBinders stmts) omEmpty
 
 -- The statements before the last expression of a block, and that expression,
 -- when there is at least one statement before it and each binds renamed names.
@@ -1101,15 +1160,6 @@ floatable st inner = match reverseL inner
   (CSExpr e) :: rest@(_ :: _) =>
     if all renamedStmt rest then Some (reverseL rest, opened st e) else None
   _ => None
-
-renamedStmt : CStmt -> Bool
-renamedStmt (CSLet _ pat _) =
-  all (x => isSome (indexOf inlineMarker x)) (patBinders pat)
-renamedStmt (CSExpr _) = True
-renamedStmt (CSAssign _ _) = False
-
-inlineMarker : String
-inlineMarker = "$inl"
 
 -- The callee's parameters and body with every binder suffixed by [suffix].
 expansion : String -> Callee -> (List Pat, CExpr)
@@ -1649,14 +1699,13 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CallSite" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "DeclFacts" true) (mem "FailSite" true) (mem "LinkedRows" true) (mem "MethodEvidence" true) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindPats" false) (mem "clauseBody" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "mapChildren" false) (mem "mapOwnedBodies" false) (mem "patBinders" false) (mem "readsFallthrough" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindPats" false) (mem "clauseBody" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "mapChildren" false) (mem "mapOwnedBodies" false) (mem "patBinders" false) (mem "readsFallthrough" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "stmtBinders" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "declaredCtorOwner" false))))
-(DUse false (UseGroup ("ir" "core_opt_held") ((mem "Held" true) (mem "Store" false) (mem "allocations" false) (mem "freeIn" false) (mem "hasIf" false) (mem "holdAll" false) (mem "holdParts" false) (mem "mentions" false) (mem "opened" false) (mem "walkHeld" false) (mem "withHeld" false))))
+(DUse false (UseGroup ("ir" "core_opt_held") ((mem "Held" true) (mem "Store" false) (mem "allocations" false) (mem "hasIf" false) (mem "holdAll" false) (mem "holdParts" false) (mem "inlineMarker" false) (mem "mentions" false) (mem "opened" false) (mem "readsBound" false) (mem "renamedStmt" false) (mem "setAside" false) (mem "standsForLarge" false) (mem "walkHeld" false) (mem "withHeld" false))))
 (DUse false (UseGroup ("ir" "core_opt_wrapper") ((mem "forwardsToWorker" false))))
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "coreOtherwise" false) (mem "programFacts" false) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "last" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
-(DUse false (UseGroup ("string") ((mem "indexOf" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "lenKey" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "binderRowIn" false))))
@@ -1779,15 +1828,42 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "visitSite" (TyFun (TyCon "Inliner") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))
 (DFunDef false "visitSite" ((PVar "inliner") (PVar "spent") (PVar "scope") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EVar "spent")) (EVar "scope")) (EApp (EApp (EVar "holdParts") (EFieldAccess (EFieldAccess (EVar "inliner") "inFacts") "store")) (EVar "e"))))
 (DTypeSig false "visit" (TyFun (TyCon "Inliner") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))
-(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") (PVar "call")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EApp (EApp (EApp (EVar "lookupFunction") (EVar "inliner")) (EVar "scope")) (EVar "f"))) (EVar "args"))))
-(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CMethod" (PVar "name") (PVar "ev")) (PVar "args") (PVar "call")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EApp (EApp (EApp (EVar "lookupEntry") (EVar "inliner")) (EVar "name")) (EVar "ev"))) (EVar "args"))))
-(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args") (PVar "call")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EApp (EApp (EApp (EApp (EVar "lookupDictCallee") (EVar "inliner")) (EVar "scope")) (EVar "f")) (EApp (EVar "length") (EVar "routes")))) (EVar "args"))))
+(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plainCall") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupFunction") (EVar "inliner")) (EVar "scope")) (EVar "f"))) (EVar "e")))
+(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CMethod" (PVar "name") (PVar "ev")) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plainCall") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupEntry") (EVar "inliner")) (EVar "name")) (EVar "ev"))) (EVar "e")))
+(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plainCall") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EApp (EVar "lookupDictCallee") (EVar "inliner")) (EVar "scope")) (EVar "f")) (EApp (EVar "length") (EVar "routes")))) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CBlock" (PVar "stmts")))) (EIf (EApp (EApp (EVar "any") (EVar "destructuresCall")) (EVar "stmts")) (EApp (EVar "CBlock") (EApp (EApp (EApp (EApp (EApp (EVar "destructuredStmts") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "stmts"))) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PCon "CLet" (PCon "False") (PVar "pat") (PVar "rhs") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EVar "pat")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "destructured") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "pat")) (EVar "rhs"))) (EVar "body")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CDecision" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scrutinized") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupFunction") (EVar "inliner")) (EVar "scope")) (EVar "f"))) (EVar "args")) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CDecision" (PCon "CApp" (PCon "CMethod" (PVar "name") (PVar "ev")) (PVar "args") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scrutinized") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupEntry") (EVar "inliner")) (EVar "name")) (EVar "ev"))) (EVar "args")) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CDecision" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scrutinized") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EApp (EVar "lookupDictCallee") (EVar "inliner")) (EVar "scope")) (EVar "f")) (EApp (EVar "length") (EVar "routes")))) (EVar "args")) (EVar "e")))
 (DFunDef false "visit" (PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "plainCall" (TyFun (TyCon "Inliner") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Callee")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
+(DFunDef false "plainCall" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "found" (PCon "Some" PWild)) (PCon "CApp" (PVar "f") (PVar "args") (PVar "call"))) (EBlock (DoLet false false (PVar "settled") (EApp (EApp (EVar "map") (EApp (EApp (EVar "asideArg") (EVar "inliner")) (EVar "scope"))) (EVar "args"))) (DoExpr (EApp (EApp (EVar "optionOr") (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "settled")) (EVar "call"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EVar "found")) (EVar "settled"))))))
+(DFunDef false "plainCall" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "asideArg" (TyFun (TyCon "Inliner") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "asideArg" ((PVar "inliner") (PVar "scope") (PVar "arg")) (EIf (EUnOp "!" (EFieldAccess (EVar "inliner") "inTrial")) (EVar "arg") (EIf (EVar "otherwise") (EMatch (EVar "arg") (arm (PCon "CLam" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "CLam") (EVar "pats")) (EApp (EApp (EApp (EVar "asideTerm") (EFieldAccess (EVar "inliner") "inFacts")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "scope"))) (EVar "body")))) (arm PWild () (EApp (EApp (EApp (EVar "asideTerm") (EFieldAccess (EVar "inliner") "inFacts")) (EVar "scope")) (EVar "arg")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "asideTerm" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "asideTerm" ((PVar "facts") (PVar "scope") (PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "standsForLarge") (EFieldAccess (EVar "facts") "store")) (EVar "asideNodes")) (EVar "e"))) (EVar "e") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "settled") (EApp (EApp (EApp (EVar "settle") (EVar "facts")) (EVar "scope")) (EVar "e"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "hidesRoot") (EVar "facts")) (EVar "scope")) (EApp (EApp (EVar "opened") (EFieldAccess (EVar "facts") "store")) (EVar "settled"))) (EApp (EApp (EVar "setAside") (EFieldAccess (EVar "facts") "store")) (EVar "settled")) (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "asideNodes" (TyCon "Int"))
+(DFunDef false "asideNodes" () (ELit (LInt 32)))
+(DTypeSig false "hidesRoot" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "hidesRoot" ((PVar "facts") (PVar "scope") (PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "last") (EVar "stmts")) (arm (PCon "Some" (PCon "CSExpr" (PVar "result"))) () (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPats") (EApp (EApp (EVar "map") (EVar "stmtPat")) (EVar "stmts"))) (EVar "scope"))) (DoExpr (EApp (EApp (EApp (EVar "hidesRoot") (EVar "facts")) (EVar "inner")) (EApp (EApp (EVar "opened") (EFieldAccess (EVar "facts") "store")) (EVar "result")))))) (arm PWild () (EVar "False"))))
+(DFunDef false "hidesRoot" ((PVar "facts") (PVar "scope") (PCon "CIf" PWild (PVar "yes") (PVar "no"))) (EBinOp "||" (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EVar "scope")) (EVar "yes")) (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EVar "scope")) (EVar "no"))))
+(DFunDef false "hidesRoot" ((PVar "facts") (PVar "scope") (PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "any") (EApp (EApp (EVar "hidesArm") (EVar "facts")) (EVar "scope"))) (EVar "arms")))
+(DFunDef false "hidesRoot" ((PVar "facts") PWild (PCon "CApp" (PCon "CVar" (PVar "f") PWild) PWild PWild)) (EApp (EVar "isNone") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "f"))))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CApp" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CBinPrim" PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CUnOp" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CFieldAccess" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "stmtPat" (TyFun (TyCon "CStmt") (TyCon "Pat")))
+(DFunDef false "stmtPat" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EVar "pat"))
+(DFunDef false "stmtPat" (PWild) (EVar "PWild"))
+(DTypeSig false "hidesArm" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyCon "Bool")))))
+(DFunDef false "hidesArm" ((PVar "facts") (PVar "scope") (PCon "CArm" (PVar "pat") PWild (PVar "body"))) (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EApp (EApp (EVar "bindPats") (EListLit (EVar "pat"))) (EVar "scope"))) (EVar "body")))
+(DFunDef false "hidesArm" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "hidesResult" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "hidesResult" ((PVar "facts") (PVar "scope") (PVar "e")) (EMatch (EApp (EApp (EVar "opened") (EFieldAccess (EVar "facts") "store")) (EVar "e")) (arm (PCon "CVar" (PVar "x") PWild) () (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "x"))) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "facts") "values")))))) (arm (PCon "CLit" PWild) () (EVar "True")) (arm (PCon "CBlock" (PVar "stmts")) () (EMatch (EApp (EVar "last") (EVar "stmts")) (arm (PCon "Some" (PCon "CSExpr" (PVar "result"))) () (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EApp (EApp (EVar "bindPats") (EApp (EApp (EVar "map") (EVar "stmtPat")) (EVar "stmts"))) (EVar "scope"))) (EVar "result"))) (arm PWild () (EVar "False")))) (arm (PVar "result") () (EApp (EApp (EApp (EVar "hidesRoot") (EVar "facts")) (EVar "scope")) (EVar "result")))))
 (DTypeSig false "scrutinized" (TyFun (TyCon "Inliner") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Callee")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
 (DFunDef false "scrutinized" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PVar "found") (PVar "args") (PAs "e" (PCon "CDecision" (PCon "CApp" PWild PWild (PVar "call")) (PVar "arms") (PVar "tree")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "block")) (EApp (EApp (EApp (EVar "CDecision") (EVar "block")) (EVar "arms")) (EVar "tree")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EVar "SiteScrutinee") (EVar "arms")) (EVar "tree"))) (EVar "call")) (EVar "found")) (EVar "args")))))
 (DFunDef false "scrutinized" (PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
@@ -1881,20 +1957,11 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "tidyHeld" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
 (DFunDef false "tidyHeld" ((PVar "st") (PVar "moved") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "walkHeld") (EVar "st")) (ELam ((PVar "h")) (EFieldAccess (EVar "h") "heTidied"))) (ELam ((PVar "own")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "tidy") (EVar "st")) (EVar "own"))))) (EVar "moved")) (EVar "e")))
 (DTypeSig false "floated" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt"))))))
-(DFunDef false "floated" ((PVar "st") (PVar "moved") (PVar "stmts")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "stmt" (PCon "CSLet" (PCon "False") (PVar "pat") (PCon "CBlock" (PVar "inner")))) (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "floatable") (EVar "st")) (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "lead") (PVar "e"))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "readsBinders") (EVar "st")) (EVar "lead")) (EVar "pat")) (EVar "rest"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moved")) (EBinOp "+" (EUnOp "!" (EVar "moved")) (ELit (LInt 1))))) (DoExpr (EBinOp "++" (EVar "lead") (EBinOp "::" (EApp (EApp (EApp (EVar "CSLet") (EVar "False")) (EVar "pat")) (EVar "e")) (EVar "after")))))) (arm PWild () (EBinOp "::" (EVar "stmt") (EVar "after"))))))) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "::" (EVar "stmt") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "stmts"))))
-(DTypeSig false "readsBinders" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool"))))))
-(DFunDef false "readsBinders" ((PVar "st") (PVar "lead") (PVar "pat") (PVar "rest")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "omEmpty"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "stmtBinders")) (EVar "lead"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "x")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "bound")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "own")))))) (EApp (EApp (EVar "freeIn") (EVar "st")) (EApp (EVar "CBlock") (EVar "rest")))))))
-(DTypeSig false "stmtBinders" (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stmtBinders" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EVar "patBinders") (EVar "pat")))
-(DFunDef false "stmtBinders" (PWild) (EListLit))
+(DFunDef false "floated" ((PVar "st") (PVar "moved") (PVar "stmts")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "stmt" (PCon "CSLet" (PCon "False") (PVar "pat") (PCon "CBlock" (PVar "inner")))) (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "floatable") (EVar "st")) (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "lead") (PVar "e"))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "readsBound") (EVar "st")) (EApp (EVar "bindersOf") (EVar "lead"))) (EVar "pat")) (EVar "rest"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moved")) (EBinOp "+" (EUnOp "!" (EVar "moved")) (ELit (LInt 1))))) (DoExpr (EBinOp "++" (EVar "lead") (EBinOp "::" (EApp (EApp (EApp (EVar "CSLet") (EVar "False")) (EVar "pat")) (EVar "e")) (EVar "after")))))) (arm PWild () (EBinOp "::" (EVar "stmt") (EVar "after"))))))) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "::" (EVar "stmt") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "stmts"))))
+(DTypeSig false "bindersOf" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DFunDef false "bindersOf" ((PVar "stmts")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "stmtBinders")) (EVar "stmts"))) (EVar "omEmpty")))
 (DTypeSig false "floatable" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "CExpr"))))))
 (DFunDef false "floatable" ((PVar "st") (PVar "inner")) (EMatch (EApp (EVar "reverseL") (EVar "inner")) (arm (PCons (PCon "CSExpr" (PVar "e")) (PAs "rest" (PCons PWild PWild))) () (EIf (EApp (EApp (EVar "all") (EVar "renamedStmt")) (EVar "rest")) (EApp (EVar "Some") (ETuple (EApp (EVar "reverseL") (EVar "rest")) (EApp (EApp (EVar "opened") (EVar "st")) (EVar "e")))) (EVar "None"))) (arm PWild () (EVar "None"))))
-(DTypeSig false "renamedStmt" (TyFun (TyCon "CStmt") (TyCon "Bool")))
-(DFunDef false "renamedStmt" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EApp (EVar "all") (ELam ((PVar "x")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (EVar "inlineMarker")) (EVar "x"))))) (EApp (EVar "patBinders") (EVar "pat"))))
-(DFunDef false "renamedStmt" ((PCon "CSExpr" PWild)) (EVar "True"))
-(DFunDef false "renamedStmt" ((PCon "CSAssign" PWild PWild)) (EVar "False"))
-(DTypeSig false "inlineMarker" (TyCon "String"))
-(DFunDef false "inlineMarker" () (ELit (LString "$inl")))
 (DTypeSig false "expansion" (TyFun (TyCon "String") (TyFun (TyCon "Callee") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))))
 (DFunDef false "expansion" ((PVar "suffix") (PVar "callee")) (EMatch (EApp (EApp (EVar "renameBinders") (ELam ((PVar "x")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString "")))))) (EApp (EApp (EVar "CLam") (EFieldAccess (EVar "callee") "ceParams")) (EFieldAccess (EVar "callee") "ceBody"))) (arm (PCon "CLam" (PVar "params") (PVar "body")) () (ETuple (EVar "params") (EVar "body"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "inline: renaming a lambda gave another node (internal error)"))))))
 (DTypeSig false "callBlock" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))
@@ -2059,14 +2126,13 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" false) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CallSite" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "DeclFacts" true) (mem "FailSite" true) (mem "LinkedRows" true) (mem "MethodEvidence" true) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindPats" false) (mem "clauseBody" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "mapChildren" false) (mem "mapOwnedBodies" false) (mem "patBinders" false) (mem "readsFallthrough" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindPats" false) (mem "clauseBody" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "mapChildren" false) (mem "mapOwnedBodies" false) (mem "patBinders" false) (mem "readsFallthrough" false) (mem "renameBinders" false) (mem "rewriteExpr" false) (mem "rewriteExprScoped" false) (mem "stmtBinders" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "declaredCtorOwner" false))))
-(DUse false (UseGroup ("ir" "core_opt_held") ((mem "Held" true) (mem "Store" false) (mem "allocations" false) (mem "freeIn" false) (mem "hasIf" false) (mem "holdAll" false) (mem "holdParts" false) (mem "mentions" false) (mem "opened" false) (mem "walkHeld" false) (mem "withHeld" false))))
+(DUse false (UseGroup ("ir" "core_opt_held") ((mem "Held" true) (mem "Store" false) (mem "allocations" false) (mem "hasIf" false) (mem "holdAll" false) (mem "holdParts" false) (mem "inlineMarker" false) (mem "mentions" false) (mem "opened" false) (mem "readsBound" false) (mem "renamedStmt" false) (mem "setAside" false) (mem "standsForLarge" false) (mem "walkHeld" false) (mem "withHeld" false))))
 (DUse false (UseGroup ("ir" "core_opt_wrapper") ((mem "forwardsToWorker" false))))
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "SimplifyFacts" true) (mem "coreOtherwise" false) (mem "programFacts" false) (mem "simpleComponent" false) (mem "simplifyExpr" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "last" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
-(DUse false (UseGroup ("string") ((mem "indexOf" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "lenKey" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "BinderTypeTable" false) (mem "RuntimeType" true) (mem "binderRowIn" false))))
@@ -2189,15 +2255,42 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "visitSite" (TyFun (TyCon "Inliner") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))
 (DFunDef false "visitSite" ((PVar "inliner") (PVar "spent") (PVar "scope") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "visit") (EVar "inliner")) (ELit (LInt 0))) (EVar "spent")) (EVar "scope")) (EApp (EApp (EVar "holdParts") (EFieldAccess (EFieldAccess (EVar "inliner") "inFacts") "store")) (EVar "e"))))
 (DTypeSig false "visit" (TyFun (TyCon "Inliner") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))
-(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") (PVar "call")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EApp (EApp (EApp (EVar "lookupFunction") (EVar "inliner")) (EVar "scope")) (EVar "f"))) (EVar "args"))))
-(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CMethod" (PVar "name") (PVar "ev")) (PVar "args") (PVar "call")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EApp (EApp (EApp (EVar "lookupEntry") (EVar "inliner")) (EVar "name")) (EVar "ev"))) (EVar "args"))))
-(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args") (PVar "call")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EApp (EApp (EApp (EApp (EVar "lookupDictCallee") (EVar "inliner")) (EVar "scope")) (EVar "f")) (EApp (EMethodRef "length") (EVar "routes")))) (EVar "args"))))
+(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plainCall") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupFunction") (EVar "inliner")) (EVar "scope")) (EVar "f"))) (EVar "e")))
+(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CMethod" (PVar "name") (PVar "ev")) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plainCall") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupEntry") (EVar "inliner")) (EVar "name")) (EVar "ev"))) (EVar "e")))
+(DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plainCall") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EApp (EVar "lookupDictCallee") (EVar "inliner")) (EVar "scope")) (EVar "f")) (EApp (EMethodRef "length") (EVar "routes")))) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CBlock" (PVar "stmts")))) (EIf (EApp (EApp (EDictApp "any") (EVar "destructuresCall")) (EVar "stmts")) (EApp (EVar "CBlock") (EApp (EApp (EApp (EApp (EApp (EVar "destructuredStmts") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "stmts"))) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PCon "CLet" (PCon "False") (PVar "pat") (PVar "rhs") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EVar "pat")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "destructured") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "pat")) (EVar "rhs"))) (EVar "body")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CDecision" (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scrutinized") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupFunction") (EVar "inliner")) (EVar "scope")) (EVar "f"))) (EVar "args")) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CDecision" (PCon "CApp" (PCon "CMethod" (PVar "name") (PVar "ev")) (PVar "args") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scrutinized") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EVar "lookupEntry") (EVar "inliner")) (EVar "name")) (EVar "ev"))) (EVar "args")) (EVar "e")))
 (DFunDef false "visit" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "e" (PCon "CDecision" (PCon "CApp" (PCon "CDict" (PVar "f") (PVar "routes")) (PVar "args") PWild) PWild PWild))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scrutinized") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EApp (EApp (EVar "lookupDictCallee") (EVar "inliner")) (EVar "scope")) (EVar "f")) (EApp (EMethodRef "length") (EVar "routes")))) (EVar "args")) (EVar "e")))
 (DFunDef false "visit" (PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "plainCall" (TyFun (TyCon "Inliner") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Callee")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))))))
+(DFunDef false "plainCall" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PAs "found" (PCon "Some" PWild)) (PCon "CApp" (PVar "f") (PVar "args") (PVar "call"))) (EBlock (DoLet false false (PVar "settled") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "asideArg") (EVar "inliner")) (EVar "scope"))) (EVar "args"))) (DoExpr (EApp (EApp (EVar "optionOr") (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "settled")) (EVar "call"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EVar "SitePlain")) (EVar "call")) (EVar "found")) (EVar "settled"))))))
+(DFunDef false "plainCall" (PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
+(DTypeSig false "asideArg" (TyFun (TyCon "Inliner") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "asideArg" ((PVar "inliner") (PVar "scope") (PVar "arg")) (EIf (EUnOp "!" (EFieldAccess (EVar "inliner") "inTrial")) (EVar "arg") (EIf (EVar "otherwise") (EMatch (EVar "arg") (arm (PCon "CLam" (PVar "pats") (PVar "body")) () (EApp (EApp (EVar "CLam") (EVar "pats")) (EApp (EApp (EApp (EVar "asideTerm") (EFieldAccess (EVar "inliner") "inFacts")) (EApp (EApp (EVar "bindPats") (EVar "pats")) (EVar "scope"))) (EVar "body")))) (arm PWild () (EApp (EApp (EApp (EVar "asideTerm") (EFieldAccess (EVar "inliner") "inFacts")) (EVar "scope")) (EVar "arg")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "asideTerm" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "asideTerm" ((PVar "facts") (PVar "scope") (PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "standsForLarge") (EFieldAccess (EVar "facts") "store")) (EVar "asideNodes")) (EVar "e"))) (EVar "e") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "settled") (EApp (EApp (EApp (EVar "settle") (EVar "facts")) (EVar "scope")) (EVar "e"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "hidesRoot") (EVar "facts")) (EVar "scope")) (EApp (EApp (EVar "opened") (EFieldAccess (EVar "facts") "store")) (EVar "settled"))) (EApp (EApp (EVar "setAside") (EFieldAccess (EVar "facts") "store")) (EVar "settled")) (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "asideNodes" (TyCon "Int"))
+(DFunDef false "asideNodes" () (ELit (LInt 32)))
+(DTypeSig false "hidesRoot" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "hidesRoot" ((PVar "facts") (PVar "scope") (PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "last") (EVar "stmts")) (arm (PCon "Some" (PCon "CSExpr" (PVar "result"))) () (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPats") (EApp (EApp (EMethodRef "map") (EVar "stmtPat")) (EVar "stmts"))) (EVar "scope"))) (DoExpr (EApp (EApp (EApp (EVar "hidesRoot") (EVar "facts")) (EVar "inner")) (EApp (EApp (EVar "opened") (EFieldAccess (EVar "facts") "store")) (EVar "result")))))) (arm PWild () (EVar "False"))))
+(DFunDef false "hidesRoot" ((PVar "facts") (PVar "scope") (PCon "CIf" PWild (PVar "yes") (PVar "no"))) (EBinOp "||" (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EVar "scope")) (EVar "yes")) (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EVar "scope")) (EVar "no"))))
+(DFunDef false "hidesRoot" ((PVar "facts") (PVar "scope") (PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EDictApp "any") (EApp (EApp (EVar "hidesArm") (EVar "facts")) (EVar "scope"))) (EVar "arms")))
+(DFunDef false "hidesRoot" ((PVar "facts") PWild (PCon "CApp" (PCon "CVar" (PVar "f") PWild) PWild PWild)) (EApp (EVar "isNone") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "f"))))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CApp" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CBinPrim" PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CUnOp" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild (PCon "CFieldAccess" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "hidesRoot" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "stmtPat" (TyFun (TyCon "CStmt") (TyCon "Pat")))
+(DFunDef false "stmtPat" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EVar "pat"))
+(DFunDef false "stmtPat" (PWild) (EVar "PWild"))
+(DTypeSig false "hidesArm" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyCon "Bool")))))
+(DFunDef false "hidesArm" ((PVar "facts") (PVar "scope") (PCon "CArm" (PVar "pat") PWild (PVar "body"))) (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EApp (EApp (EVar "bindPats") (EListLit (EVar "pat"))) (EVar "scope"))) (EVar "body")))
+(DFunDef false "hidesArm" (PWild PWild PWild) (EVar "False"))
+(DTypeSig false "hidesResult" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
+(DFunDef false "hidesResult" ((PVar "facts") (PVar "scope") (PVar "e")) (EMatch (EApp (EApp (EVar "opened") (EFieldAccess (EVar "facts") "store")) (EVar "e")) (arm (PCon "CVar" (PVar "x") PWild) () (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "facts") "ctors")) (EVar "x"))) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EFieldAccess (EVar "facts") "values")))))) (arm (PCon "CLit" PWild) () (EVar "True")) (arm (PCon "CBlock" (PVar "stmts")) () (EMatch (EApp (EVar "last") (EVar "stmts")) (arm (PCon "Some" (PCon "CSExpr" (PVar "result"))) () (EApp (EApp (EApp (EVar "hidesResult") (EVar "facts")) (EApp (EApp (EVar "bindPats") (EApp (EApp (EMethodRef "map") (EVar "stmtPat")) (EVar "stmts"))) (EVar "scope"))) (EVar "result"))) (arm PWild () (EVar "False")))) (arm (PVar "result") () (EApp (EApp (EApp (EVar "hidesRoot") (EVar "facts")) (EVar "scope")) (EVar "result")))))
 (DTypeSig false "scrutinized" (TyFun (TyCon "Inliner") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Option") (TyCon "Callee")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))))
 (DFunDef false "scrutinized" ((PVar "inliner") (PVar "depth") (PVar "spent") (PVar "scope") (PVar "found") (PVar "args") (PAs "e" (PCon "CDecision" (PCon "CApp" PWild PWild (PVar "call")) (PVar "arms") (PVar "tree")))) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "block")) (EApp (EApp (EApp (EVar "CDecision") (EVar "block")) (EVar "arms")) (EVar "tree")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inlineAt") (EVar "inliner")) (EVar "depth")) (EVar "spent")) (EVar "scope")) (EApp (EApp (EVar "SiteScrutinee") (EVar "arms")) (EVar "tree"))) (EVar "call")) (EVar "found")) (EVar "args")))))
 (DFunDef false "scrutinized" (PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
@@ -2291,20 +2384,11 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DTypeSig false "tidyHeld" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
 (DFunDef false "tidyHeld" ((PVar "st") (PVar "moved") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "walkHeld") (EVar "st")) (ELam ((PVar "h")) (EFieldAccess (EVar "h") "heTidied"))) (ELam ((PVar "own")) (EApp (EVar "rewriteExpr") (EApp (EApp (EVar "tidy") (EVar "st")) (EVar "own"))))) (EVar "moved")) (EVar "e")))
 (DTypeSig false "floated" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CStmt"))))))
-(DFunDef false "floated" ((PVar "st") (PVar "moved") (PVar "stmts")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "stmt" (PCon "CSLet" (PCon "False") (PVar "pat") (PCon "CBlock" (PVar "inner")))) (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "floatable") (EVar "st")) (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "lead") (PVar "e"))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "readsBinders") (EVar "st")) (EVar "lead")) (EVar "pat")) (EVar "rest"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moved")) (EBinOp "+" (EUnOp "!" (EVar "moved")) (ELit (LInt 1))))) (DoExpr (EBinOp "++" (EVar "lead") (EBinOp "::" (EApp (EApp (EApp (EVar "CSLet") (EVar "False")) (EVar "pat")) (EVar "e")) (EVar "after")))))) (arm PWild () (EBinOp "::" (EVar "stmt") (EVar "after"))))))) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "::" (EVar "stmt") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "stmts"))))
-(DTypeSig false "readsBinders" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool"))))))
-(DFunDef false "readsBinders" ((PVar "st") (PVar "lead") (PVar "pat") (PVar "rest")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "omEmpty"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "stmtBinders")) (EVar "lead"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "x")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "bound")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "own")))))) (EApp (EApp (EVar "freeIn") (EVar "st")) (EApp (EVar "CBlock") (EVar "rest")))))))
-(DTypeSig false "stmtBinders" (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stmtBinders" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EVar "patBinders") (EVar "pat")))
-(DFunDef false "stmtBinders" (PWild) (EListLit))
+(DFunDef false "floated" ((PVar "st") (PVar "moved") (PVar "stmts")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "stmt" (PCon "CSLet" (PCon "False") (PVar "pat") (PCon "CBlock" (PVar "inner")))) (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "floatable") (EVar "st")) (EVar "inner")) (arm (PCon "Some" (PTuple (PVar "lead") (PVar "e"))) ((GBool (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "readsBound") (EVar "st")) (EApp (EVar "bindersOf") (EVar "lead"))) (EVar "pat")) (EVar "rest"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moved")) (EBinOp "+" (EUnOp "!" (EVar "moved")) (ELit (LInt 1))))) (DoExpr (EBinOp "++" (EVar "lead") (EBinOp "::" (EApp (EApp (EApp (EVar "CSLet") (EVar "False")) (EVar "pat")) (EVar "e")) (EVar "after")))))) (arm PWild () (EBinOp "::" (EVar "stmt") (EVar "after"))))))) (clause ((PCons (PVar "stmt") (PVar "rest"))) (EBinOp "::" (EVar "stmt") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "stmts"))))
+(DTypeSig false "bindersOf" (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DFunDef false "bindersOf" ((PVar "stmts")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "stmtBinders")) (EVar "stmts"))) (EVar "omEmpty")))
 (DTypeSig false "floatable" (TyFun (TyCon "Store") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "CExpr"))))))
 (DFunDef false "floatable" ((PVar "st") (PVar "inner")) (EMatch (EApp (EVar "reverseL") (EVar "inner")) (arm (PCons (PCon "CSExpr" (PVar "e")) (PAs "rest" (PCons PWild PWild))) () (EIf (EApp (EApp (EDictApp "all") (EVar "renamedStmt")) (EVar "rest")) (EApp (EVar "Some") (ETuple (EApp (EVar "reverseL") (EVar "rest")) (EApp (EApp (EVar "opened") (EVar "st")) (EVar "e")))) (EVar "None"))) (arm PWild () (EVar "None"))))
-(DTypeSig false "renamedStmt" (TyFun (TyCon "CStmt") (TyCon "Bool")))
-(DFunDef false "renamedStmt" ((PCon "CSLet" PWild (PVar "pat") PWild)) (EApp (EApp (EDictApp "all") (ELam ((PVar "x")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (EVar "inlineMarker")) (EVar "x"))))) (EApp (EVar "patBinders") (EVar "pat"))))
-(DFunDef false "renamedStmt" ((PCon "CSExpr" PWild)) (EVar "True"))
-(DFunDef false "renamedStmt" ((PCon "CSAssign" PWild PWild)) (EVar "False"))
-(DTypeSig false "inlineMarker" (TyCon "String"))
-(DFunDef false "inlineMarker" () (ELit (LString "$inl")))
 (DTypeSig false "expansion" (TyFun (TyCon "String") (TyFun (TyCon "Callee") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))))
 (DFunDef false "expansion" ((PVar "suffix") (PVar "callee")) (EMatch (EApp (EApp (EVar "renameBinders") (ELam ((PVar "x")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString "")))))) (EApp (EApp (EVar "CLam") (EFieldAccess (EVar "callee") "ceParams")) (EFieldAccess (EVar "callee") "ceBody"))) (arm (PCon "CLam" (PVar "params") (PVar "body")) () (ETuple (EVar "params") (EVar "body"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "inline: renaming a lambda gave another node (internal error)"))))))
 (DTypeSig false "callBlock" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))))

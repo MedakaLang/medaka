@@ -706,8 +706,8 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    coherence verdict, which is pushed to neither channel), so a consumer renders one of them,
    never both.  (b) The alias-qualified method spelling `A.mth` now survives inference
    (#1386): the `UseAlias` occurrence rewrite in `renameAliasedMethods` is gone, the
-   spelling is supplied to the four spelling-keyed readers (the mark sets through
-   `withAliasMethodNames`; the dispatch index and the impl-row queries through
+   spelling is supplied to the four spelling-keyed readers (the mark contexts through
+   `aliasesMarked`; the dispatch index and the impl-row queries through
    `originMethodName`), and `resolveAliasMethodSpellings` restores the origin name at the
    end of the driver so eval and emit see the tree they always saw.  This was the
    precondition: without it, dropping the check pass turned the correct reject of

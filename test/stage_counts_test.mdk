@@ -19,9 +19,8 @@
    The `lsp.` rows each feed one `medaka lsp` process a framed transcript
    ending `shutdown` then `exit`. Their frames are built here because
    compiler/tools/lsp_harness.mdk is not importable from a test project.
-   `lsp.d_hover.parse.positions` 1 and its extra `lex.offsets` are the
-   current value of the open hover second parse (#4148, hover/completion second
-   parse), not a minimum.
+   `lsp.f_unchanged` asks everything of one unchanged buffer, twice: the
+   second round parses nothing and indexes nothing.
 
    `typecheck.module` counts the typechecker's per-module entries, the prelude
    (core) included, so it is not a count of user modules. `typecheck.drive`
@@ -296,6 +295,28 @@ lspProbes dir =
           didChangeMsg leafUri (replaceFirst "= 1" "= 2" leafText),
           posRequest 2 "textDocument/hover" entryUri 3 14,
         ]
+        ++ tail),
+    lspRows
+      dir
+      "f_unchanged"
+      "m1.mdk"
+      (open
+        ++ flatMap
+          (n =>
+            map
+              ((i, verb) =>
+                posRequest (n + i) "textDocument/\{verb}" mainUri 9 8)
+              [
+                (1, "hover"),
+                (2, "completion"),
+                (3, "definition"),
+                (4, "references"),
+                (5, "documentHighlight"),
+                (6, "inlayHint"),
+                (7, "documentSymbol"),
+                (8, "semanticTokens/full"),
+              ])
+          [10, 20]
         ++ tail),
   ]
 

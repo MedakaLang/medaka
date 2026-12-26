@@ -41,7 +41,8 @@ import types.tc_test_support.{
 import support.ordmap.{omEmpty, omInsert}
 import support.util.{joinWith}
 import types.tc_types.{
-  DynCtx(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), Polarity(..), dynFor
+  qualTableOf, DynCtx(..), GraphCtx(..), MarkSets(..), ModuleCtx(..),
+  Polarity(..), dynFor
 }
 import types.tc_unify.{
   bindFrom,
@@ -226,7 +227,8 @@ test "a function with no recorded constraint row reads as unconstrained" =
     msPreludeDictNames = omInsert "sum" () omEmpty,
   }
   g.markSetsRef := Some marks
-  g.crossRun.crossModuleFunPredicateSlotsQualRef := [(("", "sum"), [])]
+  g.crossRun.crossModuleFunPredicateSlotsQualRef :=
+    qualTableOf [(("", "sum"), [])]
   let found src n = isSome (qualPredicateSlots g src n)
   expectEach [
     ("the prelude's recorded function", expectTrue (found "" "sum")),

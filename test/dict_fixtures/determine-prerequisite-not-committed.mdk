@@ -1,4 +1,4 @@
--- §3 determination never commits through a prerequisite.  `eq2 (Cons 1 Nil) …`
+-- §3: a sibling refutes no candidate of a prerequisite.  `eq2 (Cons 1 Nil) …`
 -- poses `Eq2 (MyList ?n)` beside the literals' `Num ?n`; the one instance it
 -- selects poses the prerequisite `Eq2 ?n`, with candidates `Bool` (refuted: the
 -- closed `Num Bool` has no instance) and `MyList ?m`, whose `Num (MyList ?m)` no

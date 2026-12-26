@@ -7,11 +7,12 @@ addRecordIdentRaw : String -> String -> Ident -> List Field -> DataEnv -> DataEn
 addVariantIdentsRaw : String -> TyConOrigin -> List Variant -> DataEnv -> DataEnv
 addVariants : TcEnv -> TyConOrigin -> String -> List (String, Mono) -> SigVars -> List Int -> List Int -> List Int -> Mono -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 aliasDeclaredBy : String -> TabKey -> Bool
-aliasExpansionStep : List (TabKey, (List String, Ty)) -> Ty -> Option (TabKey, Ty)
+aliasExpansionStep : AliasTable -> Ty -> Option (TabKey, Ty)
 aliasNode : TabKey -> String
-aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
-aliasNormalMethod : List (TabKey, (List String, Ty)) -> IfaceMethod -> IfaceMethod
-aliasNormalRequire : List (TabKey, (List String, Ty)) -> Require -> Require
+aliasNormalDecl : AliasTable -> Decl -> Decl
+aliasNormalMethod : AliasTable -> IfaceMethod -> IfaceMethod
+aliasNormalRequire : AliasTable -> Require -> Require
+aliasSeedChain : List DeclEnvModule -> List (TabKey, AliasDecl) -> Map String AliasTable
 aliasesNamingAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
 ambiguousExportRows : String -> Map String (List (String, String)) -> List (String, List String)
@@ -24,18 +25,20 @@ buildDeclEnvs : GraphCtx -> DeclEnvAcc -> DeclEnvModule -> List DeclEnvModule ->
 builtinClassSet : String -> TyConOrigin -> Bool -> BuiltinClasses -> BuiltinClasses
 builtinClassesGo : List Decl -> BuiltinClasses -> BuiltinClasses
 builtinClassesOf : List Decl -> BuiltinClasses
-constraintAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Constraint -> Constraint
+constraintAliasNormalForm : AliasTable -> List TabKey -> Constraint -> Constraint
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
 constraintMethodPredicateSlot : ModuleCtx -> List (String, Mono) -> SigVars -> List Int -> Constraint -> MethodPredicateSlot
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
 constraintVarNames : Constraint -> List String
 constraintVarNamesTy : Ty -> List String
+cyclicAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 cyclicNodes : Map String (List String) -> List String -> List String
 dataEnvAddDecl : Int -> Decl -> DataEnv -> DataEnv
 dataEnvFinish : DataEnv -> DataEnv
 dataEnvFromDeclsGo : Int -> List Decl -> DataEnv -> DataEnv
 dataEnvFromRowsGo : List DeclEnvModule -> DataEnv -> DataEnv
+decideIfaceCycles : ClassEnv -> ClassEnv
 declEnvAccOf : GraphCtx -> List DeclEnvModule -> DeclEnvAcc -> DeclEnvAcc
 declEnvDeclFieldOwners : List Decl -> Map String (List String) -> Map String (List String)
 declEnvDeclOwnerModules : String -> List Decl -> Map String (List String) -> Map String (List String)
@@ -88,7 +91,7 @@ kindIsDeclared : Kind -> Bool
 krowArgVarAtoms : GraphCtx -> List Kind -> List (Option (List Atom)) -> List Ty -> List (String, List Atom)
 krowRows : List String -> List Kind -> List Mono -> List (String, Ref Effvar)
 ktypeTvs : List String -> List Kind -> List Mono -> List (String, Mono)
-loadDataUniverse : ModuleCtx -> Int -> Unit
+loadDataUniverse : ModuleCtx -> String -> Unit
 locateTyAt : Option Loc -> Ty -> Ty
 mapTyLocs : (Option Loc -> Option Loc) -> Ty -> Ty
 methodDictArityOf : ModuleCtx -> String -> Int
@@ -101,6 +104,7 @@ mintParamReprs : ModuleCtx -> List String -> List Kind -> List Mono
 moduleBindingsUnder : Map String Unit -> ExportView -> List String -> List Decl -> ModuleBindings -> List (String, ExportBinding)
 moduleDefinersUnder : ExportView -> Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
 modulePubDefiners : Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
+numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
 overlayIndexDecl : DeclEnvModule -> Map String (List OverlayHit) -> Decl -> Map String (List OverlayHit)
 overlayIndexRow : Map String (List OverlayHit) -> DeclEnvModule -> Map String (List OverlayHit)
 overlayNamesOf : Decl -> List String
@@ -159,8 +163,8 @@ tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 topFnNamesUnder : ExportView -> List Decl -> List String
 topValueNamesUnder : ExportView -> List Decl -> List String
-tyAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty
-tyAliasNormalFormKids : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty
+tyAliasNormalForm : AliasTable -> List TabKey -> Ty -> Ty
+tyAliasNormalFormKids : AliasTable -> List TabKey -> Ty -> Ty
 tyConNamesInConstraint : Constraint -> List String
 tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String

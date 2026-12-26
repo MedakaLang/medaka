@@ -1,5 +1,5 @@
 # META
-source_lines=54
+source_lines=66
 stages=DESUGAR,MARK
 # SOURCE
 -- Text a verb prints for a person to read: a diagnostic's message, a type, a
@@ -46,10 +46,22 @@ displaySource line =
 
 escaped : (Int -> Bool) -> String -> String
 escaped hidden text =
-  let hides c = hidden (charCode c) && c /= '\n' && c /= '\t'
-  let shown c = if hides c then "\\u{\{hexPairs (charCode c)}}" else charToStr c
-  let cs = chars text
-  if any hides cs then stringConcat (map shown cs) else text
+  let hides n = hidden n && n /= charCode '\n' && n /= charCode '\t'
+  let shown c =
+    if hides (charCode c) then "\\u{\{hexPairs (charCode c)}}" else charToStr c
+  if anyCode hides text then stringConcat (map shown (chars text)) else text
+
+-- Whether [p] holds of a codepoint of [text], which is read in place: most text has
+-- nothing to escape.
+anyCode : (Int -> Bool) -> String -> Bool
+anyCode p text = go 0
+  where
+    n = stringByteLength text
+    go off
+      | off >= n = False
+      | otherwise =
+        let packed = stringCodepointAtByte text off
+        p (packed / 8) || go (off + packed % 8)
 
 -- [n] in hexadecimal, an even number of digits.
 hexPairs : Int -> String
@@ -66,7 +78,9 @@ hexPairs n
 (DTypeSig true "displaySource" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "displaySource" ((PVar "line")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "line"))) (DoLet false false (PVar "kept") (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "line")) (ELit (LString "\r")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "line")) (EVar "line"))) (DoExpr (EApp (EApp (EVar "escaped") (EVar "hiddenInSource")) (EVar "kept")))))
 (DTypeSig false "escaped" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "escaped" ((PVar "hidden") (PVar "text")) (EBlock (DoLet false true (PVar "hides") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hidden") (EApp (EVar "charCode") (EVar "c"))) (EBinOp "/=" (EVar "c") (ELit (LChar "\n")))) (EBinOp "/=" (EVar "c") (ELit (LChar "\t")))))) (DoLet false true (PVar "shown") (ELam ((PVar "c")) (EIf (EApp (EVar "hides") (EVar "c")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "hexPairs") (EApp (EVar "charCode") (EVar "c"))))) (ELit (LString "}"))) (EApp (EVar "charToStr") (EVar "c"))))) (DoLet false false (PVar "cs") (EApp (EVar "chars") (EVar "text"))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "hides")) (EVar "cs")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "shown")) (EVar "cs"))) (EVar "text")))))
+(DFunDef false "escaped" ((PVar "hidden") (PVar "text")) (EBlock (DoLet false true (PVar "hides") (ELam ((PVar "n")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hidden") (EVar "n")) (EBinOp "/=" (EVar "n") (EApp (EVar "charCode") (ELit (LChar "\n"))))) (EBinOp "/=" (EVar "n") (EApp (EVar "charCode") (ELit (LChar "\t"))))))) (DoLet false true (PVar "shown") (ELam ((PVar "c")) (EIf (EApp (EVar "hides") (EApp (EVar "charCode") (EVar "c"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "hexPairs") (EApp (EVar "charCode") (EVar "c"))))) (ELit (LString "}"))) (EApp (EVar "charToStr") (EVar "c"))))) (DoExpr (EIf (EApp (EApp (EVar "anyCode") (EVar "hides")) (EVar "text")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "shown")) (EApp (EVar "chars") (EVar "text")))) (EVar "text")))))
+(DTypeSig false "anyCode" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "anyCode" ((PVar "p") (PVar "text")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "text")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "False") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "off"))) (DoExpr (EBinOp "||" (EApp (EVar "p") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "hexPairs" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexPairs" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 256))) (EApp (EVar "escOneHex2") (EVar "n")) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EVar "hexPairs") (EBinOp "/" (EVar "n") (ELit (LInt 256)))) (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
@@ -79,6 +93,8 @@ hexPairs n
 (DTypeSig true "displaySource" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "displaySource" ((PVar "line")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "line"))) (DoLet false false (PVar "kept") (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "line")) (ELit (LString "\r")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "line")) (EVar "line"))) (DoExpr (EApp (EApp (EVar "escaped") (EVar "hiddenInSource")) (EVar "kept")))))
 (DTypeSig false "escaped" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "escaped" ((PVar "hidden") (PVar "text")) (EBlock (DoLet false true (PVar "hides") (ELam ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hidden") (EApp (EVar "charCode") (EVar "c"))) (EBinOp "/=" (EVar "c") (ELit (LChar "\n")))) (EBinOp "/=" (EVar "c") (ELit (LChar "\t")))))) (DoLet false true (PVar "shown") (ELam ((PVar "c")) (EIf (EApp (EVar "hides") (EVar "c")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "hexPairs") (EApp (EVar "charCode") (EVar "c"))))) (ELit (LString "}"))) (EApp (EVar "charToStr") (EVar "c"))))) (DoLet false false (PVar "cs") (EApp (EVar "chars") (EVar "text"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "hides")) (EVar "cs")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "shown")) (EVar "cs"))) (EVar "text")))))
+(DFunDef false "escaped" ((PVar "hidden") (PVar "text")) (EBlock (DoLet false true (PVar "hides") (ELam ((PVar "n")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hidden") (EVar "n")) (EBinOp "/=" (EVar "n") (EApp (EVar "charCode") (ELit (LChar "\n"))))) (EBinOp "/=" (EVar "n") (EApp (EVar "charCode") (ELit (LChar "\t"))))))) (DoLet false true (PVar "shown") (ELam ((PVar "c")) (EIf (EApp (EVar "hides") (EApp (EVar "charCode") (EVar "c"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "hexPairs") (EApp (EVar "charCode") (EVar "c"))))) (ELit (LString "}"))) (EApp (EVar "charToStr") (EVar "c"))))) (DoExpr (EIf (EApp (EApp (EVar "anyCode") (EVar "hides")) (EVar "text")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "shown")) (EApp (EVar "chars") (EVar "text")))) (EVar "text")))))
+(DTypeSig false "anyCode" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "anyCode" ((PVar "p") (PVar "text")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "text")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "False") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "text")) (EVar "off"))) (DoExpr (EBinOp "||" (EApp (EVar "p") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "hexPairs" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexPairs" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 256))) (EApp (EVar "escOneHex2") (EVar "n")) (EIf (EVar "otherwise") (EBinOp "++" (EApp (EVar "hexPairs") (EBinOp "/" (EVar "n") (ELit (LInt 256)))) (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

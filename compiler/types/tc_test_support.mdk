@@ -49,6 +49,7 @@ import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerAllData}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
+  aliasTable,
   buildClassEnvGo,
   buildImplEnvGo,
   classEnvFinish,
@@ -72,6 +73,7 @@ import types.tc_state.{
 }
 import types.evidence.{ScopeId(..)}
 import types.tc_types.{
+  AliasTable,
   CheckRunSeed(..),
   EvCell(..),
   Kind(..),
@@ -108,9 +110,8 @@ noPreludeFacts = PreludeMarkFacts {
 export
 placeholderMarkSets : MarkSets
 placeholderMarkSets = MarkSets {
-  msMarkSharedNames = [],
-  msGraphShadowNames = [],
-  msArgNames = [],
+  msReturnMarks = omEmpty,
+  msArgMarks = omEmpty,
   msPreludeDictNames = omEmpty,
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
@@ -235,11 +236,14 @@ varM id = TVar (Ref (Unbound id 0))
 -- The alias table of [ds]: each alias keyed by its identity, with its parameters and
 -- right-hand side.
 export
-aliasTableOf : List Decl -> List (TabKey, (List String, Ty))
-aliasTableOf [] = []
-aliasTableOf ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) :: rest) =
-  (tyTabKey o n, (ps, rhs)) :: aliasTableOf rest
-aliasTableOf (_ :: rest) = aliasTableOf rest
+aliasTableOf : List Decl -> AliasTable
+aliasTableOf ds = aliasTable (aliasRowsOf ds)
+
+aliasRowsOf : List Decl -> List (TabKey, (List String, Ty))
+aliasRowsOf [] = []
+aliasRowsOf ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) :: rest) =
+  (tyTabKey o n, (ps, rhs)) :: aliasRowsOf rest
+aliasRowsOf (_ :: rest) = aliasRowsOf rest
 
 -- Records in [m] the parameter kinds each data, newtype or alias head of [ds] declares.
 -- A head whose parameters are all of kind `Type` has no entry, as it has none at a real
@@ -451,7 +455,7 @@ envsOfModules m modules =
           (snd (snd p)))
       (zip (range 0 (length modules)) modules)
   (
-    classEnvFinish (buildClassEnvGo m.mcGraph [] dms emptyClassEnv),
+    classEnvFinish (buildClassEnvGo m.mcGraph [] omEmpty dms emptyClassEnv),
     implAccFinish (buildImplEnvGo dms emptyDeclEnvAcc.daImpls),
   )
 

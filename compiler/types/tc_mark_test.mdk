@@ -58,10 +58,10 @@ import frontend.resolve.{
   userModuleId,
 }
 import support.ordmap.{
+  omFromNames,
   OrdMap,
   omEmpty,
   omInsert,
-  omKeys,
 }
 import types.tc_env.{
   envFor,
@@ -634,9 +634,13 @@ prop "the shadows of a program do not depend on the order its standalones are de
 -- the argument names [args].
 marksOf : List String -> List String -> MarkSets
 marksOf shared args = { placeholderMarkSets |
-  msMarkSharedNames = shared,
-  msArgNames = args,
+  msReturnMarks = omFromNames shared omEmpty,
+  msArgMarks = omFromNames args omEmpty,
 }
+
+-- The method names these tests' mark sets draw on that [marked] holds.
+marksAmong : (String -> Bool) -> List String
+marksAmong marked = filter marked ["other", "size", "zap"]
 
 -- A graph whose interface index lists the interface `Sizeable` and its method `size` under core.
 withCoreIndex : GraphCtx -> GraphCtx
@@ -659,7 +663,7 @@ test "a module marked over a graph with no interface index may name every method
       []
   expectEqual
     (["size", "zap"], ["size", "zap"])
-    (sort (omKeys ctx.mcRp), sort (omKeys ctx.mcAn))
+    (marksAmong ctx.mcRp, marksAmong ctx.mcAn)
 
 test "the prelude marked over an interface index names only the methods of an interface core declares" =
   let ctx =
@@ -668,7 +672,7 @@ test "the prelude marked over an interface index names only the methods of an in
       (marksOf ["size", "zap"] ["size", "zap"])
       "core"
       []
-  expectEqual (["size"], ["size"]) (omKeys ctx.mcRp, omKeys ctx.mcAn)
+  expectEqual (["size"], ["size"]) (marksAmong ctx.mcRp, marksAmong ctx.mcAn)
 
 test "a module marked over an interface index names core's methods and its own, and no others" =
   let own = parse """
@@ -683,7 +687,7 @@ interface Zap a where
       own
   expectEqual
     (["size", "zap"], ["size", "zap"])
-    (sort (omKeys ctx.mcRp), sort (omKeys ctx.mcAn))
+    (marksAmong ctx.mcRp, marksAmong ctx.mcAn)
 
 -- ── moduleMarkCtx ─────────────────────────────────────────────────────────
 
@@ -699,15 +703,13 @@ test "a name the module declares as an extern is never a method occurrence in it
       ["size", "zap"]
       ["size", "zap"]
       (parse "extern size : Int -> Int")
-  expectEqual
-    (["zap"], ["zap"])
-    (sort (omKeys ctx.mcRp), sort (omKeys ctx.mcAn))
+  expectEqual (["zap"], ["zap"]) (marksAmong ctx.mcRp, marksAmong ctx.mcAn)
 
 test "a module with no extern keeps every name the method mark sets hold" =
   let ctx = markedWith ["size", "zap"] ["size"] (parse (standalone "f"))
   expectEqual
     (["size", "zap"], ["size"])
-    (sort (omKeys ctx.mcRp), sort (omKeys ctx.mcAn))
+    (marksAmong ctx.mcRp, marksAmong ctx.mcAn)
 
 -- ── the tail declarations ─────────────────────────────────────────────────
 

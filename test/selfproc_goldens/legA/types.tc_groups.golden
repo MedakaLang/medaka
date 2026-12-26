@@ -50,6 +50,8 @@ defaultMethodClauses : ModuleCtx -> ImplRow -> String -> Option (String, List (L
 deferQuantified : ModuleCtx -> Scheme -> Unit
 depGraphMap : List String -> Map String (List (List Pat, Expr)) -> Map String (List String)
 depsOf : String -> Map String Unit -> Map String (List (List Pat, Expr)) -> List String
+determineBelow : ModuleCtx -> Map String Unit -> List GoalWindow -> (UObligation -> Bool) -> List UObligation -> Bool
+determineGoals : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
 dictGoalIsValue : TcEnv -> String -> NameRef -> Obligation -> Bool
 doStmtEVars : DoStmt -> List String
 escapedSigVariables : TcEnv -> ScopedMember -> List String
@@ -59,7 +61,7 @@ fieldAssignEVars : FieldAssign -> List String
 fileGoalVars : Map Int (List (List Int)) -> List Int -> Map Int (List (List Int))
 filterNonSelf : String -> List String -> List String
 fixedSibling : Int -> List (Int, String) -> Option String
-followRequireGoal : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
+followRequireGoal : ModuleCtx -> RequireWalk -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 freeArmEVars : Map String Unit -> Arm -> List String -> List String
 freeEVars : Map String Unit -> Expr -> List String -> List String
 freeEach : (a -> List String -> List String) -> List a -> List String -> List String
@@ -76,6 +78,7 @@ genBindingRestricted : DynCtx -> Map Int Unit -> List AuthResidual -> Bool -> Ef
 genLocalBinding : DynCtx -> GoalMarks -> List AuthResidual -> Bool -> Mono -> Scheme
 generalizeGroup : TcEnv -> GoalMarks -> Map Int (List AuthResidual) -> List (LetBind, (String, Scheme)) -> TcEnv
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
+goalsBelow : ModuleCtx -> RequireWalk -> List UObligation -> List (UObligation, ReqWalk)
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)
 groupCallGoals : ModuleCtx -> (String -> Option Loc) -> Obligation -> List UObligation
@@ -132,6 +135,7 @@ methodGoalIsValue : ModuleCtx -> String -> Obligation -> Bool
 nestedRequireGoals : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation
 openCellsOf : List OpenGoal -> List (Ref Tyvar)
 openGoals : ModuleCtx -> Map Int Unit -> Map Int Unit -> List UObligation -> List OpenGoal
+openPrerequisites : ModuleCtx -> Map String Unit -> List UObligation -> List UObligation
 overExpansiveMsg : ScopedMember -> Obstacle -> Ty -> Option String
 partnerGoals : ModuleCtx -> Map Int Unit -> Map Int Unit -> List UObligation -> List (List Int)
 quantifiableAuthorities : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> ScopeRoles
@@ -139,7 +143,6 @@ quantifyGoalVars : ModuleCtx -> GoalMarks -> List Scheme -> List Scheme
 quantifyingPartners : List (List Int) -> List Scheme -> List Scheme
 quantifyingToo : List Int -> Scheme -> Scheme
 reachedGoals : OpenGoalGraph -> Map Int Unit -> Map Int Unit -> List Int -> Map Int Unit
-reachedVars : Map Int (List (List Int)) -> Map Int Unit -> List Int -> List Int
 recordSchemeContext : ModuleCtx -> Map String Int -> String -> List VecObl -> Unit
 refIsValue : TcEnv -> Map Int (List Obligation) -> Expr -> Bool
 referenceText : Expr -> String
@@ -147,7 +150,8 @@ regSigVarsFor : String -> List ConstraintReg -> Option SigVars
 registerSchemeObligations : ModuleCtx -> Map String Int -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List (String, Scheme) -> Unit
 reportLocalCycle : ModuleCtx -> Map String (Option Loc) -> InitViolation -> Unit
 requireGoalAt : UObligation -> List Int -> (IfaceRef, List Mono) -> List UObligation
-requireGoalsBelow : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
+requireGoalsBelow : ModuleCtx -> RequireWalk -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
+requiresEnd : ModuleCtx -> Map String Unit -> UObligation -> Bool
 residualOblArgs : List Int -> List Mono -> List Mono
 residualVecObls : ModuleCtx -> Bool -> List Int -> IfaceRef -> List Mono -> Option Loc -> List VecObl
 residualsOf : Int -> Map Int (List AuthResidual) -> List AuthResidual

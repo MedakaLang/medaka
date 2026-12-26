@@ -47,18 +47,23 @@ import ir.core_walk.{
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
+  stmtBinders,
 }
 import ir.constructor_facts.{declaredCtorArity, declaredCtorOwner}
 import ir.core_opt_held.{
   Held(..),
   Store,
   allocations,
-  freeIn,
   hasIf,
   holdAll,
   holdParts,
+  inlineMarker,
   mentions,
   opened,
+  readsBound,
+  renamedStmt,
+  setAside,
+  standsForLarge,
   walkHeld,
   withHeld,
 }
@@ -74,7 +79,6 @@ import list.{drop, findMap, get, indexed, last, take, zip}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
-import string.{indexOf}
 import support.content_digest.{sha256Hex}
 import support.util.{fallthroughName, lenKey, reverseL, startsWith}
 import types.runtime_types.{
@@ -551,42 +555,18 @@ visitSite inliner spent scope e =
 -- One node of the walk at nesting [depth]; [spent] counts the inlinings the
 -- enclosing outermost site has opened.
 visit : Inliner -> Int -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
-visit inliner depth spent scope (e@(CApp (CVar f _) args call)) =
-  optionOr
+visit inliner depth spent scope (e@(CApp (CVar f _) _ _)) =
+  plainCall inliner depth spent scope (lookupFunction inliner scope f) e
+visit inliner depth spent scope (e@(CApp (CMethod name ev) _ _)) =
+  plainCall inliner depth spent scope (lookupEntry inliner name ev) e
+visit inliner depth spent scope (e@(CApp (CDict f routes) _ _)) =
+  plainCall
+    inliner
+    depth
+    spent
+    scope
+    (lookupDictCallee inliner scope f (length routes))
     e
-    (inlineAt
-      inliner
-      depth
-      spent
-      scope
-      SitePlain
-      call
-      (lookupFunction inliner scope f)
-      args)
-visit inliner depth spent scope (e@(CApp (CMethod name ev) args call)) =
-  optionOr
-    e
-    (inlineAt
-      inliner
-      depth
-      spent
-      scope
-      SitePlain
-      call
-      (lookupEntry inliner name ev)
-      args)
-visit inliner depth spent scope (e@(CApp (CDict f routes) args call)) =
-  optionOr
-    e
-    (inlineAt
-      inliner
-      depth
-      spent
-      scope
-      SitePlain
-      call
-      (lookupDictCallee inliner scope f (length routes))
-      args)
 visit inliner depth spent scope (e@(CBlock stmts)) =
   if any destructuresCall stmts then
     CBlock (destructuredStmts inliner depth spent scope stmts)
@@ -608,6 +588,93 @@ visit inliner depth spent scope (e@(CDecision (CApp (CDict f routes) args _) _ _
     args
     e
 visit _ _ _ _ e = e
+
+-- The call [e] of [found], inlined where that pays; its large arguments are set
+-- aside first, inlined or not, so no enclosing call simplifies them again.
+plainCall : Inliner ->
+  Int ->
+  Ref Int ->
+  OrdMap Unit ->
+  Option Callee ->
+  CExpr ->
+  CExpr
+plainCall inliner depth spent scope (found@(Some _)) (CApp f args call) =
+  let settled = map (asideArg inliner scope) args
+  optionOr
+    (CApp f settled call)
+    (inlineAt inliner depth spent scope SitePlain call found settled)
+plainCall _ _ _ _ _ e = e
+
+-- An argument, simplified and set aside when it is large and no rule reads its
+-- root; of a lambda, its body.  A trial sets nothing aside: it reads the marks
+-- in what it builds (`paramMarks`).
+asideArg : Inliner -> OrdMap Unit -> CExpr -> CExpr
+asideArg inliner scope arg
+  | !inliner.inTrial = arg
+  | otherwise = match arg
+    CLam pats body =>
+      CLam pats (asideTerm inliner.inFacts (bindPats pats scope) body)
+    _ => asideTerm inliner.inFacts scope arg
+
+asideTerm : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
+asideTerm facts scope e
+  | not (standsForLarge facts.store asideNodes e) = e
+  | otherwise =
+    let settled = settle facts scope e
+    if hidesRoot facts scope (opened facts.store settled) then
+      setAside facts.store settled
+    else
+      e
+
+-- The fewest nodes an argument is set aside at.
+asideNodes : Int
+asideNodes = 32
+
+-- No rule reads the root of [e], wherever an inlined call or a rule puts it:
+-- its value is neither an atom, which R1 copies, nor a lambda, a constructor or
+-- a tuple, which R4 to R8 take apart, and as a scrutinee it has a result R7
+-- cannot select an arm for.
+hidesRoot : SimplifyFacts -> OrdMap Unit -> CExpr -> Bool
+hidesRoot facts scope (CBlock stmts) = match last stmts
+  Some (CSExpr result) =>
+    let inner = bindPats (map stmtPat stmts) scope
+    hidesRoot facts inner (opened facts.store result)
+  _ => False
+hidesRoot facts scope (CIf _ yes no) =
+  hidesResult facts scope yes || hidesResult facts scope no
+hidesRoot facts scope (CDecision _ arms _) = any (hidesArm facts scope) arms
+hidesRoot facts _ (CApp (CVar f _) _ _) =
+  isNone (declaredCtorArity facts.ctors f)
+hidesRoot _ _ (CApp _ _ _) = True
+hidesRoot _ _ (CBinPrim _ _ _ _ _) = True
+hidesRoot _ _ (CUnOp _ _ _ _) = True
+hidesRoot _ _ (CFieldAccess _ _ _ _) = True
+-- A value, or a shape a later rule may yet take apart: it stays in place.
+-- lint-disable-next-line rule-walker-wildcard
+hidesRoot _ _ _ = False
+
+stmtPat : CStmt -> Pat
+stmtPat (CSLet _ pat _) = pat
+stmtPat _ = PWild
+
+hidesArm : SimplifyFacts -> OrdMap Unit -> CArm -> Bool
+hidesArm facts scope (CArm pat _ body) =
+  hidesResult facts (bindPats [pat] scope) body
+hidesArm _ _ _ = False
+
+-- [e], a result of a branch, is one R7 cannot select an arm for.  A variable is
+-- when it names a constructor or a top-level value.
+hidesResult : SimplifyFacts -> OrdMap Unit -> CExpr -> Bool
+hidesResult facts scope e = match opened facts.store e
+  CVar x _ =>
+    isNone (declaredCtorArity facts.ctors x)
+      && (omHasKey x scope || not (omHasKey x facts.values))
+  CLit _ => True
+  CBlock stmts => match last stmts
+    Some (CSExpr result) =>
+      hidesResult facts (bindPats (map stmtPat stmts) scope) result
+    _ => False
+  result => hidesRoot facts scope result
 
 -- The decision [e] with its scrutinee call, a call of [found] on [args], inlined
 -- where that pays.
@@ -1073,22 +1140,14 @@ floated st moved stmts = go stmts
     go ((stmt@(CSLet False pat (CBlock inner))) :: rest) =
       let after = go rest
       match floatable st inner
-        Some (lead, e) if not (readsBinders st lead pat rest) =>
+        Some (lead, e) if not (readsBound st (bindersOf lead) pat rest) =>
           moved := !moved + 1
           lead ++ (CSLet False pat e :: after)
         _ => stmt :: after
     go (stmt :: rest) = stmt :: go rest
 
--- [rest], which follows a `let` of [pat], reads a name that [lead] binds.
-readsBinders : Store -> List CStmt -> Pat -> List CStmt -> Bool
-readsBinders st lead pat rest =
-  let own = omFromNames (patBinders pat) omEmpty
-  let bound = omFromNames (flatMap stmtBinders lead) omEmpty
-  any (x => omHasKey x bound && not (omHasKey x own)) (freeIn st (CBlock rest))
-
-stmtBinders : CStmt -> List String
-stmtBinders (CSLet _ pat _) = patBinders pat
-stmtBinders _ = []
+bindersOf : List CStmt -> OrdMap Unit
+bindersOf stmts = omFromNames (flatMap stmtBinders stmts) omEmpty
 
 -- The statements before the last expression of a block, and that expression,
 -- when there is at least one statement before it and each binds renamed names.
@@ -1097,15 +1156,6 @@ floatable st inner = match reverseL inner
   (CSExpr e) :: rest@(_ :: _) =>
     if all renamedStmt rest then Some (reverseL rest, opened st e) else None
   _ => None
-
-renamedStmt : CStmt -> Bool
-renamedStmt (CSLet _ pat _) =
-  all (x => isSome (indexOf inlineMarker x)) (patBinders pat)
-renamedStmt (CSExpr _) = True
-renamedStmt (CSAssign _ _) = False
-
-inlineMarker : String
-inlineMarker = "$inl"
 
 -- The callee's parameters and body with every binder suffixed by [suffix].
 expansion : String -> Callee -> (List Pat, CExpr)

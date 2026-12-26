@@ -68,12 +68,14 @@ export import tools.lint_walk.{
   fileSummaries,
   findingToDiag,
   fixPlaceOf,
+  fixPlaceFor,
   indexForRoster,
   indexForRun,
   indexKeyFor,
   isFindingError,
   lintFileDiagTriple,
   lintFileDiagTripleParsed,
+  lintParsedFindings,
   lintSourceFindings,
   lintParseSource,
   lintProgram,
@@ -117,11 +119,25 @@ fixSource : StdlibIndex ->
   String ->
   String ->
   Result String LF.FixRun
-fixSource idx limit only disable place path src0 = rounds LF.fixPassLimit src0 0
+fixSource idx limit only disable place path src = do
+  parsed <- mapErr (parseFailure src path) (lintParseSource src)
+  fixParsed idx limit only disable place path src parsed
+
+-- `fixSource` of a source whose parse, `lintParseSource src0`, is at hand.
+export
+fixParsed : StdlibIndex ->
+  Applicability ->
+  List String ->
+  List String ->
+  FixPlace ->
+  String ->
+  String ->
+  (List Decl, Positions) ->
+  Result String LF.FixRun
+fixParsed idx limit only disable place path src0 parsed0 = rounds LF.fixPassLimit src0 parsed0 0
   where
     editRules = filter emitsEdits (selectRules only disable)
-    rounds left src made = do
-      parsed <- mapErr (parseFailure src path) (lintParseSource src)
+    rounds left src parsed made = do
       edited <- if isEmpty editRules then
         Ok (LF.Settled src 0)
       else
@@ -145,11 +161,11 @@ fixSource idx limit only disable place path src0 = rounds LF.fixPassLimit src0 0
         Err e =>
           let why = parseFailure out path e
           Err "\{path}: \{LF.fixErrorText (LF.FixedOutputDoesNotParse 1 why)}"
-        Ok _ =>
+        Ok reparsed =>
           if left <= 1 then
             Ok (LF.Capped out total)
           else
-            rounds (left - 1) out total
+            rounds (left - 1) out reparsed total
 
 parseFailure : String -> String -> ParseError -> String
 parseFailure src path e = ppDiagCliSrc src path (parseErrDiag path e)

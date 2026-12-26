@@ -15,8 +15,10 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{
+  ImplMethod(..),
   ImplSource(..),
   Decl(..),
+  Expr(..),
   IfaceMethod(..),
   Ty(..),
   TyConOrigin(..),
@@ -26,8 +28,10 @@ import types.registry.{RegKey, headKeyOfCon, regKeyOfTab}
 import types.repr.{IfaceRef(..), Mono(..), Scheme, ppScheme}
 import types.tc_test_support.{noCtorOrigin}
 import types.tc_env.{
-  importerReachIndex,
   addCtor,
+  aliasRow,
+  aliasTable,
+  aliasTableWith,
   buildClassEnvGo,
   buildImplEnvGo,
   builtinClassName,
@@ -47,6 +51,7 @@ import types.tc_env.{
   extendTermBindings,
   extendVar,
   extendVars,
+  ieDefinesReqMethodAt,
   ieHeadRows,
   ieIfaceHeadRows,
   ieRowInst,
@@ -104,25 +109,6 @@ import support.util.{joinWith, lookupAssoc, reverseL}
 import types.tc_env.{ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames}
 import types.tc_types.{MethodEnv(..)}
 
-test "import reachability preserves cycles, forward edges and missing modules" =
-  let graph = [
-    ("leaf", parse "import missing\n"),
-    ("loopa", parse "import loopb\n"),
-    ("loopb", parse "import loopa\nimport leaf\n"),
-    ("diamond", parse "import loopa\nimport leaf\nimport loopb\n"),
-    ("leaf", parse "import ignored\n"),
-    ("unrelated", []),
-  ]
-  let rows = importerReachIndex graph
-  let members mid = map ScopeMap.keys (omLookup mid rows)
-  expectAll [
-    expectEqual (Some ["missing"]) (members "leaf"),
-    expectEqual (Some ["leaf", "loopa", "loopb", "missing"]) (members "loopa"),
-    expectEqual (members "loopa") (members "loopb"),
-    expectEqual (members "loopa") (members "diamond"),
-    expectEqual (Some []) (members "unrelated"),
-  ]
-
 blobTy : Ty
 blobTy = TyCon {
   tyConName = "Blob",
@@ -166,7 +152,8 @@ buildImplEnv : List DeclEnvModule -> ImplEnv
 buildImplEnv mods = implAccFinish (buildImplEnvGo mods emptyDeclEnvAcc.daImpls)
 
 buildClassEnv : GraphCtx -> List DeclEnvModule -> ClassEnv
-buildClassEnv g mods = classEnvFinish (buildClassEnvGo g [] mods emptyClassEnv)
+buildClassEnv g mods =
+  classEnvFinish (buildClassEnvGo g [] omEmpty mods emptyClassEnv)
 
 implEnv : Unit -> ImplEnv
 implEnv _ =
@@ -1364,3 +1351,61 @@ test "an interface's rows at a head are its own, in order, however many others t
         expectEqual ["amod"] (owners n "F2" "amod" ScopeAll),
       ])
       [3, 200])
+
+-- `Blob`'s impls of `amod`'s interfaces: one with a context that defines `held`, one
+-- with none that defines `bare`; and one of module 1, with a context, that defines `far`.
+test "a method of an impl with a context is found at its head, inside the scope" =
+  let withMethod decl name =
+    DImpl { decl | methods = [ImplMethod name [] (EVar name)] }
+  let context = Require {
+    requireHead = "Same",
+    requireArgs = [TyVar "a"],
+    requireOrigin = OriginModule "amod",
+    requireLoc = None,
+  }
+  let requiring decl = DImpl { decl | reqs = [context] }
+  let g = probeGraphCtx ()
+  let env = buildImplEnv [
+    declEnvModule g 0 "amod" [
+      withMethod (implOf "amod" "Bare") "bare",
+      requiring (withMethod (implOf "amod" "Held") "held"),
+    ],
+    declEnvModule g 1 "zmod" [
+      requiring (withMethod (implOf "amod" "Far") "far"),
+    ],
+  ]
+  let at scope name method =
+    ieDefinesReqMethodAt
+      ImplEnv { env | ieScope = scope }
+      method
+      (Some (headKeyOfCon (OriginModule "amod") name))
+  let onlyFirst = ScopeReach (ScopeMap.fromList [(0, ())])
+  expectAll [
+    expectTrue (at ScopeAll "Blob" "held"),
+    expectFalse (at ScopeAll "Blob" "bare"),
+    expectFalse (at ScopeAll "Other" "held"),
+    expectTrue (at ScopeAll "Blob" "far"),
+    expectFalse (at onlyFirst "Blob" "far"),
+    expectTrue (at onlyFirst "Blob" "held"),
+  ]
+
+-- ── the alias table ───────────────────────────────────────────────────────
+
+test "an alias is found under its own module, and a row put in front hides the one behind it" =
+  let ma = OriginModule "ma"
+  let mb = OriginModule "mb"
+  let row origin param =
+    (tyTabKey origin "A", ([param], tyConBuiltin "Int" None))
+  let table = aliasTable [row ma "int", row mb "bool", row ma "char"]
+  let paramsOf t origin = map fst (aliasRow t (tyTabKey origin "A"))
+  expectAll [
+    expectEqual (Some ["int"]) (paramsOf table ma),
+    expectEqual (Some ["bool"]) (paramsOf table mb),
+    expectEqual None (paramsOf table (OriginModule "mc")),
+    expectEqual
+      (Some ["string"])
+      (paramsOf (aliasTableWith (row mb "string") table) mb),
+    expectEqual
+      (Some ["int"])
+      (paramsOf (aliasTableWith (row mb "string") table) ma),
+  ]

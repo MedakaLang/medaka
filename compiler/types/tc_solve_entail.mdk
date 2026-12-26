@@ -1555,13 +1555,24 @@ entailOpenHead sx name (Some goal) encl useScope kind = do
       map
         (m => (nestedRowRoute sx encl useScope m goals walk row, []))
         (head goals)
-    _ => Some (
-      instanceRoute
-        (rowRouteKey row)
-        []
-        (selectedCallSupers sx name (Some row) encl useScope goals),
-      implDictRoutesForRow sx encl useScope goals row,
-    )
+    _ => Some (rowSiteRoutes sx name encl useScope goals row)
+
+-- The route and the prerequisite routes of a site of the method [name] at [goals], both
+-- read from the one instance [row].
+rowSiteRoutes : SiteCtx ->
+  String ->
+  String ->
+  ScopeId ->
+  List Mono ->
+  ImplRow ->
+  (Route, List Route)
+rowSiteRoutes sx name encl useScope goals row = (
+  instanceRoute
+    (rowRouteKey row)
+    []
+    (selectedCallSupers sx name (Some row) encl useScope goals),
+  implDictRoutesForRow sx encl useScope goals row,
+)
 
 noteNumericEntailment : SiteCtx ->
   EntailKind ->
@@ -1780,16 +1791,27 @@ entailInst sx name m encl useScope tag (EKArg fullMono omitted) =
   let subject = match goals
     g :: _ => g
     [] => m
-  -- No instance answers the vector: the site keeps no route word, and its
-  -- obligation is the verdict.
-  let word = match siteKey
-    Some routeKey =>
+  match siteKey
+    Some routeKey => (
       instanceRoute
         routeKey
         []
-        (selectedCallSupers sx name selected encl useScope goals)
-    None => RNone
-  (word, argImplDictRoutesForEncl sx encl useScope dictName tag subject goals)
+        (selectedCallSupers sx name selected encl useScope goals),
+      argImplDictRoutesForEncl sx encl useScope dictName tag subject goals,
+    )
+    -- The argument has a constructor and the interface's first parameter none: the
+    -- evidence is the instance a boundary's determination took, if one did.  Without
+    -- it the site keeps no route word, and its obligation is the verdict.
+    None =>
+      let determined =
+        methodIfaceHere sx.sxModule name
+          |> flatMap (iface => determinedGoalInstance sx.sxModule iface goals)
+      match determined
+        Some row => rowSiteRoutes sx name encl useScope goals row
+        None => (
+          RNone,
+          argImplDictRoutesForEncl sx encl useScope dictName tag subject goals,
+        )
 entailInst sx name m encl useScope tag (EKOp isBinop) =
   (stampOpRouteVal sx isBinop encl useScope name m tag, [])
 entailInst sx name m encl useScope _ (EKPredicateOp _ predicate) =

@@ -1,0 +1,19 @@
+-- §3 "Through a prerequisite", clause 3: `Q (Box ?n)` poses `P ?n`, whose one instance
+-- would make `?n` a list, where the literal's `Num (List ?b)` has no instance.  It is not
+-- committed; `?n` defaults.  Hand-derived: REJECT on all three verbs with one T-NO-IMPL
+-- for `P Int` at the call of `q`, and no mismatch between a literal and a list.
+data Box a = Box a
+
+interface P a where
+  p : a -> Int
+
+impl P (List b) where
+  p xs = length xs
+
+interface Q a where
+  q : a -> Int
+
+impl Q (Box a) requires P a where
+  q (Box x) = p x
+
+main = println (q (Box 1))

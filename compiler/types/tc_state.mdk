@@ -21,6 +21,7 @@ import frontend.ast.{
 import types.repr.{IfaceRef(..), Scheme(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
+  emptyMethodRowUniverse, qualEmpty, MethodRowUniverse(..), AliasTable(..),
   AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
   CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
   DynCtx(..), GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..),
@@ -210,6 +211,8 @@ emptyDeclEnvs = DeclEnvs {
   deOwnerModules = omEmpty,
   deReach = omEmpty,
   deScopes = omEmpty,
+  deAliasesBefore = omEmpty,
+  deAliasesAcyclic = False,
   deOverlayIdx = omEmpty,
 }
 
@@ -282,6 +285,7 @@ emptyImplEnv = ImplEnv {
   ieConcrete = mregEmpty,
   ieHeadless = mregEmpty,
   ieByHead = mregEmpty,
+  ieRequiringByHead = mregEmpty,
   ieOwned = M.empty,
   ieScope = ScopeAll,
   ieMalformedHeads = False,
@@ -289,7 +293,7 @@ emptyImplEnv = ImplEnv {
 
 export
 emptyClassEnv : ClassEnv
-emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty }
+emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty, ceAcyclic = False }
 
 -- the blank line above is load-BEARING — do not close the gap.  Same trap
 -- A-3.2a's own banner documents: a doctest's expected output runs to the end
@@ -581,9 +585,8 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- checkModuleFullImpl re-seeds the per-run carrier after reset.  The defining
 -- module's complete record, registered first, wins lookupPredicateSlots first-match.
 -- WS-2/D2: module-attributed mirror of the bare cross-run carrier.  Keyed by
--- (owning module id, fn name) so the final scopePredicateSlots projection keeps only
--- the inferred-arity entry whose DEFINING module is in the dict-passed module's
--- scope.  Without this, two distinct top-level fns sharing a bare name but with
+-- (owning module id, fn name) so the dictionary pass sizes a definition off the entry of
+-- the module that defines it.  Without this, two distinct top-level fns sharing a bare name but with
 -- different `=>`-constraint arity (e.g. `wrap : Tag a => …` in module A vs
 -- `wrap : (P a, Q a) => …` in module B) both land in the bare cross-module table;
 -- a bare-name-only scope keeps both, and
@@ -591,7 +594,7 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- importer is sized to B's 2 dict params (over-application) → run-path crash while
 -- the emit path's arg-stamp recovers (the §1 D2 repro).  Populated per-module in
 -- checkModuleFullImpl (each fn DEFINED in this module's program is attributed to mid);
--- consumed by scopePredicateSlots.  The bare cross-run carrier is kept — the
+-- consumed by `selfDeclArities`.  The bare cross-run carrier is kept — the
 -- per-module reseed at checkModuleFullImpl:7546 needs the bare form for the current
 -- module's E6 cross-module call-site discovery.
 -- Predicate interface identity is stored in the same cross-module carrier record as
@@ -649,19 +652,20 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- (`initialGraphCtx builtinCtors`).
 freshCrossRun : SpellingPop Scheme -> CrossRun
 freshCrossRun ctors = CrossRun {
+  universeMethodRowsRef = Ref emptyMethodRowUniverse,
   universeMethodDispatchIdxByIdRef = Ref [],
   universeDataCtors = Ref [],
   universeCtorPop = Ref ctors,
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
   crossModuleFunPredicateSlotsRef = Ref (funSlotTableOf []),
-  crossModuleFunPredicateSlotsQualRef = Ref [],
+  crossModuleFunPredicateSlotsQualRef = Ref qualEmpty,
   crossModuleFunConstraintDeclaredRef = Ref [],
-  crossModuleFunConstraintDeclaredQualRef = Ref [],
+  crossModuleFunConstraintDeclaredQualRef = Ref qualEmpty,
   crossModuleMethodPredicateSlotsRef = Ref [],
-  crossModuleMethodPredicateSlotsQualRef = Ref [],
+  crossModuleMethodPredicateSlotsQualRef = Ref qualEmpty,
   coreSchemeObligationsRef = Ref omEmpty,
-  crossModuleSchemeOblsQualRef = Ref [],
+  crossModuleSchemeOblsQualRef = Ref qualEmpty,
   initOrdersRef = Ref [],
   foreignSymbolsRef = Ref omEmpty,
 }
@@ -862,6 +866,7 @@ freshModuleCells seed mid = ModuleCells {
   curEffect = Ref [],
   effectSummaries = EffectSolver.newSolver (),
   pendingJoinsRef = Ref [],
+  pendingJoinRoots = Ref M.empty,
   fileValueFlows = wNew (),
   openEffectScopes = Ref [],
   fileBoundCandidates = Ref [],
@@ -886,7 +891,7 @@ freshModuleCells seed mid = ModuleCells {
   dataParamPolarityIdxRef = Ref omEmpty,
   dataParamPolarityRef = Ref [],
   dataParamRowAtomsRef = Ref omEmpty,
-  aliasTableRef = Ref [],
+  aliasTableRef = Ref AliasTable { atRows = [], atByName = omEmpty },
   numLitFromIntAnchorRef = Ref None,
   bodyImplEnvRef = Ref emptyImplEnv,
   malformedHeadsRef = Ref None,

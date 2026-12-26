@@ -1,5 +1,5 @@
 # META
-source_lines=901
+source_lines=908
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_pat: pattern inference: literal, constructor, tuple, list, record and existential-opening
@@ -15,7 +15,9 @@ stages=DESUGAR,MARK
 -- `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import support.ordmap.{omEmpty, omHasKey, omInsert}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
+}
 import types.tc_types.{
   DynCtx,
   dynFor,
@@ -99,7 +101,8 @@ import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
 import types.tc_diag_text.{mismatchSides}
 import types.publish.{TcDiag(..)}
 import support.util.{
-  allList, anyList, i64HalvesLiteral, listLen, lookupAssoc, u64HalvesHex, zipL
+  allList, anyList, filterList, i64HalvesLiteral, listLen, lookupAssoc,
+  reverseL, u64HalvesHex, zipL
 }
 import list.{filterMap, findMap}
 import types.effect_rows.{Effvar}
@@ -515,6 +518,11 @@ inferRecPatFields : TcEnv ->
   List (String, Scheme)
 inferRecPatFields env rname fieldTypes xs0 = go omEmpty xs0
   where
+    written = omFromNames (map ((RecPatField f _ _ _) => f) xs0) omEmpty
+    types =
+      omFromPairs
+        (reverseL (filterList (ft => omHasKey (fst ft) written) fieldTypes))
+        omEmpty
     go _ [] = []
     go seen ((field@(RecPatField fname loc _ _)) :: rest) =
       if omHasKey fname seen then
@@ -523,16 +531,15 @@ inferRecPatFields env rname fieldTypes xs0 = go omEmpty xs0
           TRepeatedField
           (orElseLoc (writtenLoc loc) env.teDyn.dcModule.mcLoc)
           (repeatedPatFieldMsg fname rname)
-      inferRecPatField env rname fieldTypes field
-        ++ go (omInsert fname () seen) rest
+      inferRecPatField env rname types field ++ go (omInsert fname () seen) rest
 
 inferRecPatField : TcEnv ->
   String ->
-  List (String, Mono) ->
+  OrdMap Mono ->
   RecPatField ->
   List (String, Scheme)
 inferRecPatField env rname fieldTypes (RecPatField fname loc bid mp) =
-  match lookupAssoc fname fieldTypes
+  match omLookup fname fieldTypes
     None =>
       pushTypeErrorAt
         env.teDyn.dcModule
@@ -906,7 +913,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "LocalBinder" true) (mem "ModuleCtx" false) (mem "PendingBinder" true) (mem "RecordInfo" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "funArity" false) (mem "headsClash" false) (mem "litType" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "recordAuthCells" false) (mem "resultAfterArrows" false) (mem "spineArgs" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "repeatedPatFieldMsg" false))))
@@ -922,7 +929,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "mismatchSides" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "i64HalvesLiteral" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "u64HalvesHex" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "i64HalvesLiteral" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "u64HalvesHex" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -1022,9 +1029,9 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DTypeSig false "inferPatRecWith" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))
 (DFunDef false "inferPatRecWith" ((PVar "env") (PVar "rname") (PVar "ri") (PVar "fields")) (EBlock (DoLet false false (PTuple (PVar "ir") (PVar "opened")) (EApp (EApp (EVar "instantiateRecordOpening") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ri"))) (DoExpr (EApp (EApp (EVar "openExistentials") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "opened"))) (DoExpr (ETuple (EApp (EVar "fst") (EVar "ir")) (EApp (EApp (EApp (EApp (EVar "inferRecPatFields") (EVar "env")) (EVar "rname")) (EApp (EVar "snd") (EVar "ir"))) (EVar "fields"))))))
 (DTypeSig false "inferRecPatFields" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
-(DFunDef false "inferRecPatFields" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PAs "field" (PCon "RecPatField" (PVar "fname") (PVar "loc") PWild PWild)) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TRepeatedField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "repeatedPatFieldMsg") (EVar "fname")) (EVar "rname"))) (ELit LUnit))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "inferRecPatField") (EVar "env")) (EVar "rname")) (EVar "fieldTypes")) (EVar "field")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "fname")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "xs0"))))
-(DTypeSig false "inferRecPatField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
-(DFunDef false "inferRecPatField" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PCon "RecPatField" (PVar "fname") (PVar "loc") (PVar "bid") (PVar "mp"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "fname")) (EVar "fieldTypes")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TUnknownField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (EVar "fname")) (EVar "bid")) (EVar "mp"))))) (arm (PCon "Some" (PVar "ft")) () (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EVar "ft")) (EVar "fname")) (EVar "bid")) (EVar "mp")))))
+(DFunDef false "inferRecPatFields" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PVar "xs0")) (ELetGroup ((lgb "written" (clause () (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PCon "RecPatField" (PVar "f") PWild PWild PWild)) (EVar "f"))) (EVar "xs0"))) (EVar "omEmpty")))) (lgb "types" (clause () (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (ELam ((PVar "ft")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "ft"))) (EVar "written")))) (EVar "fieldTypes")))) (EVar "omEmpty")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PAs "field" (PCon "RecPatField" (PVar "fname") (PVar "loc") PWild PWild)) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TRepeatedField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "repeatedPatFieldMsg") (EVar "fname")) (EVar "rname"))) (ELit LUnit))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "inferRecPatField") (EVar "env")) (EVar "rname")) (EVar "types")) (EVar "field")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "fname")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "xs0"))))
+(DTypeSig false "inferRecPatField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Mono")) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
+(DFunDef false "inferRecPatField" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PCon "RecPatField" (PVar "fname") (PVar "loc") (PVar "bid") (PVar "mp"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fname")) (EVar "fieldTypes")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TUnknownField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (EVar "fname")) (EVar "bid")) (EVar "mp"))))) (arm (PCon "Some" (PVar "ft")) () (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EVar "ft")) (EVar "fname")) (EVar "bid")) (EVar "mp")))))
 (DTypeSig false "inferRecPatFieldWith" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyApp (TyCon "Option") (TyCon "Pat")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))
 (DFunDef false "inferRecPatFieldWith" ((PVar "env") (PVar "ft") (PVar "fname") (PVar "bid") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "bid")) (EVar "fname")) (EVar "ft")) (EVar "None")) (EVar "False"))) (DoExpr (EListLit (ETuple (EVar "fname") (EApp (EVar "monoScheme") (EVar "ft")))))))
 (DFunDef false "inferRecPatFieldWith" ((PVar "env") (PVar "ft") PWild PWild (PCon "Some" (PVar "p"))) (EBlock (DoLet false false (PVar "pr") (EApp (EApp (EVar "inferPatNode") (EVar "env")) (EVar "p"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "bindPat") (EVar "env")) (EVar "p")) (EApp (EVar "fst") (EVar "pr"))) (EVar "ft"))) (DoExpr (EApp (EVar "snd") (EVar "pr")))))
@@ -1103,7 +1110,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "LocalBinder" true) (mem "ModuleCtx" false) (mem "PendingBinder" true) (mem "RecordInfo" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "funArity" false) (mem "headsClash" false) (mem "litType" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "recordAuthCells" false) (mem "resultAfterArrows" false) (mem "spineArgs" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "repeatedPatFieldMsg" false))))
@@ -1119,7 +1126,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "mismatchSides" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "i64HalvesLiteral" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "u64HalvesHex" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "i64HalvesLiteral" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "u64HalvesHex" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -1219,9 +1226,9 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DTypeSig false "inferPatRecWith" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))
 (DFunDef false "inferPatRecWith" ((PVar "env") (PVar "rname") (PVar "ri") (PVar "fields")) (EBlock (DoLet false false (PTuple (PVar "ir") (PVar "opened")) (EApp (EApp (EVar "instantiateRecordOpening") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ri"))) (DoExpr (EApp (EApp (EVar "openExistentials") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "opened"))) (DoExpr (ETuple (EApp (EVar "fst") (EVar "ir")) (EApp (EApp (EApp (EApp (EVar "inferRecPatFields") (EVar "env")) (EVar "rname")) (EApp (EVar "snd") (EVar "ir"))) (EVar "fields"))))))
 (DTypeSig false "inferRecPatFields" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
-(DFunDef false "inferRecPatFields" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PAs "field" (PCon "RecPatField" (PVar "fname") (PVar "loc") PWild PWild)) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TRepeatedField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "repeatedPatFieldMsg") (EVar "fname")) (EVar "rname"))) (ELit LUnit))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "inferRecPatField") (EVar "env")) (EVar "rname")) (EVar "fieldTypes")) (EVar "field")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "fname")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "xs0"))))
-(DTypeSig false "inferRecPatField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
-(DFunDef false "inferRecPatField" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PCon "RecPatField" (PVar "fname") (PVar "loc") (PVar "bid") (PVar "mp"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "fname")) (EVar "fieldTypes")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TUnknownField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (EVar "fname")) (EVar "bid")) (EVar "mp"))))) (arm (PCon "Some" (PVar "ft")) () (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EVar "ft")) (EVar "fname")) (EVar "bid")) (EVar "mp")))))
+(DFunDef false "inferRecPatFields" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PVar "xs0")) (ELetGroup ((lgb "written" (clause () (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PCon "RecPatField" (PVar "f") PWild PWild PWild)) (EVar "f"))) (EVar "xs0"))) (EVar "omEmpty")))) (lgb "types" (clause () (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (ELam ((PVar "ft")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "ft"))) (EVar "written")))) (EVar "fieldTypes")))) (EVar "omEmpty")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PAs "field" (PCon "RecPatField" (PVar "fname") (PVar "loc") PWild PWild)) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TRepeatedField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "repeatedPatFieldMsg") (EVar "fname")) (EVar "rname"))) (ELit LUnit))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "inferRecPatField") (EVar "env")) (EVar "rname")) (EVar "types")) (EVar "field")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "fname")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "xs0"))))
+(DTypeSig false "inferRecPatField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Mono")) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
+(DFunDef false "inferRecPatField" ((PVar "env") (PVar "rname") (PVar "fieldTypes") (PCon "RecPatField" (PVar "fname") (PVar "loc") (PVar "bid") (PVar "mp"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fname")) (EVar "fieldTypes")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TUnknownField")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "writtenLoc") (EVar "loc"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc"))) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (EVar "fname")) (EVar "bid")) (EVar "mp"))))) (arm (PCon "Some" (PVar "ft")) () (EApp (EApp (EApp (EApp (EApp (EVar "inferRecPatFieldWith") (EVar "env")) (EVar "ft")) (EVar "fname")) (EVar "bid")) (EVar "mp")))))
 (DTypeSig false "inferRecPatFieldWith" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyApp (TyCon "Option") (TyCon "Pat")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))
 (DFunDef false "inferRecPatFieldWith" ((PVar "env") (PVar "ft") (PVar "fname") (PVar "bid") (PCon "None")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "bid")) (EVar "fname")) (EVar "ft")) (EVar "None")) (EVar "False"))) (DoExpr (EListLit (ETuple (EVar "fname") (EApp (EVar "monoScheme") (EVar "ft")))))))
 (DFunDef false "inferRecPatFieldWith" ((PVar "env") (PVar "ft") PWild PWild (PCon "Some" (PVar "p"))) (EBlock (DoLet false false (PVar "pr") (EApp (EApp (EVar "inferPatNode") (EVar "env")) (EVar "p"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "bindPat") (EVar "env")) (EVar "p")) (EApp (EVar "fst") (EVar "pr"))) (EVar "ft"))) (DoExpr (EApp (EVar "snd") (EVar "pr")))))

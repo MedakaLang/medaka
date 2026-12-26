@@ -27,8 +27,9 @@
 # process. A hit that quietly replays the previous state's verdict fails in the
 # direction that matters — the stale verdict is usually the CLEAN one.
 #
-# The second property is the same hazard for hover: the analysis a publish
-# keeps must not answer once a sibling changes on disk between two requests.
+# The second property is the same hazard for hover, references and definition: the
+# analysis a publish keeps, and the index a request keeps, must not answer once a
+# sibling changes on disk, or is deleted, between two requests.
 #
 # Usage: sh test/lsp_warm_session.sh
 #   MEDAKA      the binary to drive (default: the one beside this tree)
@@ -205,6 +206,7 @@ mkdir -p "$P7"
 printf '[package]\nname = "p7"\n' > "$P7/medaka.toml"
 printf 'export\nbase = 7\n' > "$P7/sib.mdk"
 printf 'import sib.{base}\n\nshow = base\n\nmain = println show\n' > "$P7/main.mdk"
+printf 'import sib.{base}\n\nother = base\n' > "$P7/other.mdk"
 perl -e 'alarm 300; exec @ARGV or die qq(exec: $!)' -- python3 - "$MEDAKA" "$ROOT" "$P7" <<'PY'
 import json, os, subprocess, sys
 
@@ -257,6 +259,17 @@ def hover(i):
     return "\n".join(l for l in v.splitlines() if not l.startswith("```"))
 
 
+def places(i, method):
+    """(file, line, first column) of each location of `base`, asked at its use."""
+    send({"jsonrpc": "2.0", "id": i, "method": "textDocument/" + method,
+          "params": {"textDocument": {"uri": URI},
+                     "position": {"line": 2, "character": 7},
+                     "context": {"includeDeclaration": True}}})
+    o = reply(i) or {}
+    return [(os.path.basename(l["uri"]), l["range"]["start"]["line"],
+             l["range"]["start"]["character"]) for l in o.get("result") or []]
+
+
 send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
       "params": {"rootUri": "file://" + P7, "capabilities": {}}})
 reply(1)
@@ -264,8 +277,13 @@ send({"jsonrpc": "2.0", "method": "textDocument/didOpen",
       "params": {"textDocument": {"uri": URI, "languageId": "medaka", "version": 1,
                                   "text": open(ENTRY).read()}}})
 before = hover(2)
+index = [places(4, "references"), places(5, "references")]
 open(os.path.join(P7, "sib.mdk"), "w").write('export\nbase = "seven"\n')
 after = hover(3)
+open(os.path.join(P7, "sib.mdk"), "w").write('\n\nexport\nbase = "seven"\n')
+index += [places(6, "references"), places(7, "definition")]
+os.remove(os.path.join(P7, "other.mdk"))
+index.append(places(8, "references"))
 send({"jsonrpc": "2.0", "id": 9, "method": "shutdown", "params": {}})
 send({"jsonrpc": "2.0", "method": "exit", "params": {}})
 p.stdin.close()
@@ -275,11 +293,20 @@ if before != "show : Int":
     bad.append("  before the disk edit: hover answered %r, expected 'show : Int'" % before)
 if after != "show : String":
     bad.append("  after the disk edit: hover answered %r, expected 'show : String'" % after)
+# The name in an import list is no use of it, so it is in no answer.
+MAIN = [("main.mdk", 2, 7)]
+OTHER = [("other.mdk", 2, 8)]
+want = [MAIN + OTHER + [("sib.mdk", 1, 0)]] * 2 + [
+    MAIN + OTHER + [("sib.mdk", 3, 0)], [("sib.mdk", 3, 0)],
+    MAIN + [("sib.mdk", 3, 0)]]
+for got, exp in zip(index, want):
+    if got != exp:
+        bad.append("  locations of `base`: %r, expected %r" % (got, exp))
 for line in bad:
     sys.stderr.write(line + "\n")
 sys.exit(1 if bad else 0)
 PY
-check "sibling rewritten on disk, no didChange → the next hover answers from the new content" "$?"
+check "sibling rewritten on disk, no didChange → the next hover, references and definition answer from the new content" "$?"
 
 printf '\n%d ok, %d failing\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

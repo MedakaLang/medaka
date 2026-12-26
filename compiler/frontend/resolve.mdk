@@ -3511,17 +3511,22 @@ declClauseArityErrors _ = []
 
 implArityErrors : List ImplMethod -> List ResError
 implArityErrors ms =
+  let arities = implClauseArities ms
   flatMap
-    (n => clauseArityErrors n (implClauseArities n ms))
+    (n => clauseArityErrors n (optionOr [] (omLookup n arities)))
     (dedup (map implMethodName ms))
 
-implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
-implClauseArities n ms = filterMap (implClauseArity n) ms
-
-implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
-implClauseArity n (ImplMethod m ps body)
-  | m == n = Some (listLen ps, firstExprLoc body)
-  | otherwise = None
+-- Each method's clauses in source order.
+implClauseArities : List ImplMethod -> OrdMap (List (Int, Option Loc))
+implClauseArities ms =
+  fold
+    (acc (ImplMethod m ps body) =>
+      omInsert
+        m
+        ((listLen ps, firstExprLoc body) :: optionOr [] (omLookup m acc))
+        acc)
+    omEmpty
+    (reverseL ms)
 
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceDefaultArityErrors (IfaceMethod n _ (Some (MethodDefault cs)) mloc) =

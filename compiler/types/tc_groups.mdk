@@ -28,12 +28,14 @@ import types.tc_types.{
   DeclEnvModule,
   DynCtx,
   GoalPayload(..),
+  GoalWindow,
   GraphCtx,
   HeldWrittenGoal(..),
   ImplRow(..),
   InstRef(..),
   ModuleCtx,
   Obligation,
+  ReqStep(..),
   ReqWalk,
   ScopedMember,
   SigVars,
@@ -112,6 +114,7 @@ import types.tc_unify.{
   freeGenVars,
   generalizeBindingDeclared,
   lowerAuthLevels,
+  monoUnboundVarLevels,
   lowerRowLevels,
   lowerToCurrent,
   quantifiesNothing,
@@ -137,10 +140,15 @@ import types.tc_solve_entail.{
   occurrenceParamMonos,
   rowHeadMatches,
   selectedRowReqMatch,
+  reqWalkEnter,
   reqWalkSeed,
 }
 import types.tc_solve.{
+  determineByUniqueInstance,
+  determinePrerequisite,
   goalVarsAllHeld,
+  goalWindowOf,
+  posedByLocalUses,
   goalsSince,
   isLocalAbsName,
   localSourceName,
@@ -154,8 +162,11 @@ import types.tc_solve.{
 }
 import types.tc_solve_check.{
   goalPredsOver,
+  handOffPartialVars,
+  joinedVars,
   predsLeftOver,
   residualBoundPreds,
+  uncarriedVars,
   undeterminedGoalExempt,
   prerequisiteOnWalk,
 }
@@ -722,15 +733,21 @@ quantifyGoalVars mctx marks schemes = match dedupI (flatMap schemeIds schemes)
           |> quantifyingPartners (partnerGoals mctx typed shared goals)
           |> map (quantifyingToo own)
 
--- The variables of each of [goals] over the members' own variables alone that has one
--- only some members' types mention.
+-- The group's own variables in each of [goals] that has one only some members' types
+-- mention, and none that is in no member's type.  A variable of an enclosing binder is a
+-- constant to the group.
 partnerGoals : ModuleCtx ->
   Map Int Unit ->
   Map Int Unit ->
   List UObligation ->
   List (List Int)
 partnerGoals mctx typed shared goals =
-  let varsOf o = dedupI (flatMap monoUnboundIds (uOblArgs mctx.mcGraph o))
+  let level = mctx.mcCells.currentLevel.value
+  let varsOf o =
+    flatMap monoUnboundVarLevels (uOblArgs mctx.mcGraph o)
+      |> filterList (v => snd v > level)
+      |> map fst
+      |> dedupI
   filterList
     (ids =>
       allList (i => IdMap.has i typed) ids
@@ -744,9 +761,10 @@ quantifyingPartners : List (List Int) -> List Scheme -> List Scheme
 quantifyingPartners [] schemes = schemes
 quantifyingPartners goals schemes =
   let goalsAt = fold fileGoalVars IdMap.empty goals
+  let joinedTo i = flatMap identity (optionOr [] (IdMap.get i goalsAt))
   let joined sch =
     let own = schemeIds sch
-    let reached = reachedVars goalsAt (idSetInsertAll own IdMap.empty) own
+    let reached = joinedVars joinedTo (idSetInsertAll own IdMap.empty) own
     quantifyingToo (filterList (i => not (containsI i own)) reached) sch
   map joined schemes
 
@@ -755,17 +773,6 @@ fileGoalVars : Map Int (List (List Int)) ->
   Map Int (List (List Int))
 fileGoalVars at ids =
   fold (m i => IdMap.insert i (ids :: optionOr [] (IdMap.get i m)) m) at ids
-
--- [queue] and the variables [goalsAt] joins to it, beside those of [seen].
-reachedVars : Map Int (List (List Int)) -> Map Int Unit -> List Int -> List Int
-reachedVars _ _ [] = []
-reachedVars goalsAt seen (i :: rest) =
-  let next =
-    optionOr [] (IdMap.get i goalsAt)
-      |> flatMap identity
-      |> dedupI
-      |> filterList (j => not (IdMap.has j seen))
-  i :: reachedVars goalsAt (idSetInsertAll next seen) (next ++ rest)
 
 quantifyingToo : List Int -> Scheme -> Scheme
 quantifyingToo own (Forall ids rows auths kept force body) =
@@ -1162,6 +1169,16 @@ generalizeGroup env marks residuals members =
   each
     ((_, mono, isVal) => if not isVal then keepOneType env.teDyn pureRow mono)
     judged
+  -- A member that keeps one type has no use of its own, so what it held apart from
+  -- the others is judged again.
+  if anyList ((_, _, isVal) => not isVal) judged then
+    let mctx = env.teDyn.dcModule
+    handOffPartialVars
+      mctx
+      (mctx.mcCells.currentLevel.value + 1)
+      (map ((_, mono, _) => mono) judged)
+      (wWindow mctx.mcCells.implObls marks.gmObls
+        ++ callUOblsWindow mctx marks.gmCalls)
   let schemes =
     mapWithIndex
       (index (_, mono, isVal) =>
@@ -1219,14 +1236,23 @@ clauseIsValue : TcEnv -> FunClause -> Bool
 clauseIsValue env (FunClause [] rhs) = isNonexpansive env rhs
 clauseIsValue _env (FunClause _ _) = True
 
--- [o]'s prerequisites under the one instance its goal selects as it stands, each
--- entered on [o]'s walk.
+-- How a walk goes from a goal to its prerequisites: the variables the boundary holds
+-- rigid, those that are live, whether it also follows an instance the goal does not
+-- select as it stands, and how it enters a prerequisite.
+data RequireWalk = RequireWalk {
+  rwRigid : OrdMap Unit,
+  rwLive : OrdMap Unit,
+  rwUnselected : Bool,
+  rwEnter : ReqWalk -> UObligation -> List (UObligation, ReqWalk),
+}
+
+-- [o]'s prerequisites under the one instance its goal reaches, each entered on [o]'s
+-- walk.
 requireGoalsBelow : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
+  RequireWalk ->
   (UObligation, ReqWalk) ->
   List (UObligation, ReqWalk)
-requireGoalsBelow mctx rigidIds liveIds (o, walk) =
+requireGoalsBelow mctx (RequireWalk { rwRigid = rigidIds, rwLive = liveIds, rwUnselected, rwEnter }) (o, walk) =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let iface = o.pred.iface
   let parentIds = flatMap monoUnboundIds args
@@ -1251,11 +1277,12 @@ requireGoalsBelow mctx rigidIds liveIds (o, walk) =
             flatMap
               (req =>
                 flatMap
-                  (prerequisiteOnWalk mctx walk)
+                  (rwEnter walk)
                   (requireGoalAt o ids (reqToObligation mctx subst req)))
               reqs
         match selectedRowReqMatch mctx args row
           Some (subst, reqs) => goalsOf parentIds subst reqs
+          None if not rwUnselected => []
           None => match unifiedRowReqs mctx rigidIds args row
             Some (subst, fresh, reqs) => goalsOf (parentIds ++ fresh) subst reqs
             None => []
@@ -1348,10 +1375,7 @@ groupCallGoals mctx spanOf o =
 -- The prerequisites of the instances [obls]' goals select, as goals of the same
 -- boundary at their parents' sites (DICT-SEMANTICS §3).  An instance answers a goal
 -- only once its `requires` is answered too, so a prerequisite left open is judged
--- like a goal the boundary posed itself.  It is not determined: an open sibling
--- refutes no candidate, so a commit through a prerequisite could choose a
--- structural instance whose open sibling no instance meets (`Num (MyList ?m)`).
--- A goal a given
+-- like a goal the boundary posed itself.  A goal a given
 -- answers whole selects no instance; a goal every variable of which is held rigid
 -- leaves its prerequisites to the enclosing scope; a closed goal's are closed, and
 -- the obligation gate's.  A goal whose verdict waits for quiescence, on a variable
@@ -1370,7 +1394,25 @@ nestedRequireGoals : ModuleCtx ->
   OrdMap Unit ->
   List UObligation ->
   List UObligation
-nestedRequireGoals mctx rigidIds liveIds obls = flatMap identity (foldRight mergeLevels [] (map levelsBelowSeed obls))
+nestedRequireGoals mctx rigidIds liveIds obls =
+  map
+    fst
+    (goalsBelow
+      mctx
+      RequireWalk {
+        rwRigid = rigidIds,
+        rwLive = liveIds,
+        rwUnselected = True,
+        rwEnter = prerequisiteOnWalk mctx,
+      }
+      obls)
+
+-- The goals [how] reaches from each of [obls], with the walk each ends.
+goalsBelow : ModuleCtx ->
+  RequireWalk ->
+  List UObligation ->
+  List (UObligation, ReqWalk)
+goalsBelow mctx how obls = flatMap identity (foldRight mergeLevels [] (map levelsBelowSeed obls))
   where
     levelsBelowSeed o =
       let walk = reqWalkSeed o.pred.iface (uOblGoalArgs mctx.mcGraph o)
@@ -1379,10 +1421,122 @@ nestedRequireGoals mctx rigidIds liveIds obls = flatMap identity (foldRight merg
       foldRight
         mergeLevels
         []
-        (map levelsFrom (followRequireGoal mctx rigidIds liveIds goal))
+        (map levelsFrom (followRequireGoal mctx how goal))
     levelsFrom (o, walk)
       | walkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o) = []
-      | otherwise = [o] :: levelsBelow (o, walk)
+      | otherwise = [(o, walk)] :: levelsBelow (o, walk)
+
+-- Determination at a boundary's close (DICT-SEMANTICS §3): the goals [obls] it posed, and
+-- once they rest, the open prerequisites of the instances they select as they stand.  A
+-- prerequisite that takes its one instance can make a posed goal's unique, so the
+-- posed goals are swept again.
+--
+-- Each round but the last gives a variable of some goal a type, and no round follows a
+-- chain that grows without end (`requiresEnd`), so the rounds end.
+--
+-- [quantified] are the types of the members the boundary may generalize.  A prerequisite
+-- on a variable of one is a predicate of its scheme, which each use answers, so it binds
+-- none, except one no use can answer for (`uncarriedVars`): the group owns that.
+export
+determineGoals : ModuleCtx ->
+  OrdMap Unit ->
+  List Mono ->
+  List UObligation ->
+  Unit
+determineGoals mctx unownedIds quantified obls = sweep ()
+  where
+    sweep () =
+      determineByUniqueInstance mctx unownedIds obls
+      let owner = mctx.mcCells.currentLevel.value + 1
+      let uncarried = uncarriedVars mctx owner quantified obls
+      let typedIds =
+        filterList
+          (i => not (IdMap.has i uncarried))
+          (flatMap monoUnboundIds quantified)
+      let rigidIds = omFromNames (map intToString typedIds) unownedIds
+      match openPrerequisites mctx rigidIds obls
+        [] => ()
+        below =>
+          let window = goalWindowOf mctx.mcGraph (obls ++ below)
+          let ends = requiresEnd mctx rigidIds
+          if determineBelow mctx rigidIds [window] ends below then sweep ()
+
+-- Determines each of the prerequisites [goals], and those below one that took its
+-- instance's shape; True when some goal did.  [windows] hold the goals beside them, and
+-- [ends] is whether the prerequisites below a goal come to an end: where they do, so do
+-- those below each of them.
+determineBelow : ModuleCtx ->
+  OrdMap Unit ->
+  List GoalWindow ->
+  (UObligation -> Bool) ->
+  List UObligation ->
+  Bool
+determineBelow mctx rigidIds outer endsBelow = level outer endsBelow False
+  where
+    level _ _ changed [] = changed
+    level windows ends changed (o :: rest) =
+      let now = determinePrerequisite mctx rigidIds windows (_ => ends o) o
+      if now then descend windows (openPrerequisites mctx rigidIds [o])
+      level windows ends (now || changed) rest
+    descend _ [] = ()
+    descend windows below =
+      let window = goalWindowOf mctx.mcGraph below
+      let _ = level (window :: windows) (_ => True) False below
+      ()
+
+-- The prerequisites with a variable the boundary may bind, below the instances the
+-- goals [obls] select as they stand.  One that repeats on its walk, or runs it out of
+-- fuel, is `nestedRequireGoals`'s to report.
+openPrerequisites : ModuleCtx ->
+  OrdMap Unit ->
+  List UObligation ->
+  List UObligation
+openPrerequisites mctx rigidIds obls =
+  let argsOf o = uOblGoalArgs mctx.mcGraph o
+  let isOpen o =
+    let args = argsOf o
+    not (monoVectorClosed args)
+      && not (goalVarsAllHeld rigidIds args)
+      && not (posedByLocalUses mctx.mcGraph (flatMap monoUnboundIds args))
+  match filterList isOpen obls
+    [] => []
+    open =>
+      goalsBelow
+          mctx
+          RequireWalk {
+            rwRigid = rigidIds,
+            rwLive = omEmpty,
+            rwUnselected = False,
+            rwEnter =
+              walk g => match reqWalkEnter walk g.pred.iface (argsOf g)
+                ReqOn next => [(g, next)]
+                _ => [],
+          }
+          open
+        |> map fst
+        |> filterList isOpen
+
+-- Whether the prerequisites below [o], each taken from its one instance, come to an end.
+requiresEnd : ModuleCtx -> OrdMap Unit -> UObligation -> Bool
+requiresEnd mctx rigidIds o =
+  let cut = Ref False
+  let enter walk g =
+    match reqWalkEnter walk g.pred.iface (uOblGoalArgs mctx.mcGraph g)
+      ReqOn next => [(g, next)]
+      _ =>
+        cut := True
+        []
+  let _ =
+    goalsBelow
+      mctx
+      RequireWalk {
+        rwRigid = rigidIds,
+        rwLive = omEmpty,
+        rwUnselected = True,
+        rwEnter = enter,
+      }
+      [o]
+  not !cut
 
 -- The goals of two subtrees, level with level, the left subtree's first.
 mergeLevels : List (List a) -> List (List a) -> List (List a)
@@ -1394,16 +1548,15 @@ mergeLevels (x :: xs) (y :: ys) = x ++ y :: mergeLevels xs ys
 -- recorded as followed when selecting them minted none of their variables
 -- (`solvedReusably`).
 followRequireGoal : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
+  RequireWalk ->
   (UObligation, ReqWalk) ->
   List (UObligation, ReqWalk)
-followRequireGoal mctx rigidIds liveIds (o, walk) =
+followRequireGoal mctx how (o, walk) =
   let (reusable, below) =
     solvedReusably
       mctx
       (goals => flatMap (g => uOblArgs mctx.mcGraph (fst g)) goals)
-      (_ => requireGoalsBelow mctx rigidIds liveIds (o, walk))
+      (_ => requireGoalsBelow mctx how (o, walk))
   if reusable then
     noteWalkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o)
   below

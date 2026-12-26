@@ -3,7 +3,8 @@
 import frontend.ast.{Loc(..), Pat(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{allList, filterList, dedupBy}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import support.util.{filterList, dedupBy}
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
@@ -77,10 +78,11 @@ ruleSelfShadowExtern _ _ facts _ _ =
 
 selfShadowFindings : List (String, List Pat, Expr, Option Loc) -> List Finding
 selfShadowFindings clauses =
+  let spared = omFromNames (filterMap terminatingName clauses) omEmpty
   map
     selfShadowFinding
     (filterList
-      (allClausesSelfCall clauses)
+      ((name, _) => not (omHasKey name spared))
       (dedupBy fst (map clauseNameLoc clauses)))
 
 -- one (name, params, body, loc) tuple per top-level DFunDef (through DAttrib)
@@ -94,16 +96,10 @@ selfShadowClauseL _ = []
 clauseNameLoc : (String, List Pat, Expr, Option Loc) -> (String, Option Loc)
 clauseNameLoc (n, _, _, l) = (n, l)
 
--- every clause defining `name` is an unconditional self-call
-allClausesSelfCall : List (String, List Pat, Expr, Option Loc) ->
-  (String, Option Loc) ->
-  Bool
-allClausesSelfCall clauses (name, _) =
-  allList (clauseSelfCallOrOther name) clauses
-
-clauseSelfCallOrOther : String -> (String, List Pat, Expr, Option Loc) -> Bool
-clauseSelfCallOrOther name (cn, pats, body, _) =
-  cn /= name || unconditionalSelfCall name pats body
+-- The name of a clause that is no unconditional self-call: one is enough to spare it.
+terminatingName : (String, List Pat, Expr, Option Loc) -> Option String
+terminatingName (name, pats, body, _) =
+  if unconditionalSelfCall name pats body then None else Some name
 
 -- nullary: body is exactly the bare self reference; n-ary: body is an application
 -- spine whose head is the bare self reference.

@@ -52,7 +52,6 @@ exhaustToLinesWith : (Unit -> Bool) -> List Decl -> List Decl -> String
 expandOrHeads : Oracle -> List (List Pat) -> List (List Pat)
 expandOrRows : List (List Pat) -> List (List Pat)
 fieldAssignBinds : FieldAssign -> List LetBind
-findRecField : String -> List RecPatField -> Option (Option Pat)
 firstMissing : List String -> Map String (List (List Pat)) -> Option String
 firstSeenNames : List (String, (List Pat, Expr)) -> Map String Unit -> List String
 firstWitnessBranch : Oracle -> List String -> (String -> List (List Pat)) -> Int -> Option (List Pat)
@@ -96,7 +95,7 @@ listConsCtor : String
 listNilCtor : String
 litEq : Lit -> Lit -> Bool
 locatedAt : (Unit -> Option Loc) -> (DiagCode, String, Option Loc) -> (DiagCode, String, Option Loc)
-lookupRecField : Oracle -> List RecPatField -> String -> Pat
+lookupRecField : Oracle -> Map String (Option Pat) -> String -> Pat
 missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
 nestedSites : (Pat -> Pat) -> Pat -> List OrSite
 newHead : Map String Unit -> Option String -> Bool

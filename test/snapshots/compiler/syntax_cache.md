@@ -17,7 +17,7 @@ export data SyntaxCache =
 
 export
 defaultSyntaxCacheLimits : SyntaxCacheLimits
-defaultSyntaxCacheLimits = SyntaxCacheLimits 4 65536 131072 65536
+defaultSyntaxCacheLimits = SyntaxCacheLimits 4 524288 1048576 524288
 
 export
 emptySyntaxCache : SyntaxCacheLimits -> SyntaxCache
@@ -109,7 +109,7 @@ insertSyntax options prepared cache =
 (DData Private "CacheEntry" () ((variant "CacheEntry" (ConPos (TyCon "ParseOptions") (TyCon "PreparedSyntax") (TyCon "Int") (TyCon "Int")))) ())
 (DData Abstract "SyntaxCache" () ((variant "SyntaxCache" (ConPos (TyCon "SyntaxCacheLimits") (TyApp (TyCon "OrdMap") (TyCon "CacheEntry")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int") (TyCon "Int")))) ())
 (DTypeSig true "defaultSyntaxCacheLimits" (TyCon "SyntaxCacheLimits"))
-(DFunDef false "defaultSyntaxCacheLimits" () (EApp (EApp (EApp (EApp (EVar "SyntaxCacheLimits") (ELit (LInt 4))) (ELit (LInt 65536))) (ELit (LInt 131072))) (ELit (LInt 65536))))
+(DFunDef false "defaultSyntaxCacheLimits" () (EApp (EApp (EApp (EApp (EVar "SyntaxCacheLimits") (ELit (LInt 4))) (ELit (LInt 524288))) (ELit (LInt 1048576))) (ELit (LInt 524288))))
 (DTypeSig true "emptySyntaxCache" (TyFun (TyCon "SyntaxCacheLimits") (TyCon "SyntaxCache")))
 (DFunDef false "emptySyntaxCache" ((PVar "limits")) (EApp (EApp (EApp (EApp (EApp (EVar "SyntaxCache") (EVar "limits")) (EVar "omEmpty")) (EListLit)) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "lookupSyntax" (TyFun (TyCon "SnapshotId") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "ParseOptions") (TyFun (TyCon "SyntaxCache") (TyApp (TyCon "Option") (TyCon "PreparedSyntax")))))))
@@ -134,7 +134,7 @@ insertSyntax options prepared cache =
 (DData Private "CacheEntry" () ((variant "CacheEntry" (ConPos (TyCon "ParseOptions") (TyCon "PreparedSyntax") (TyCon "Int") (TyCon "Int")))) ())
 (DData Abstract "SyntaxCache" () ((variant "SyntaxCache" (ConPos (TyCon "SyntaxCacheLimits") (TyApp (TyCon "OrdMap") (TyCon "CacheEntry")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int") (TyCon "Int")))) ())
 (DTypeSig true "defaultSyntaxCacheLimits" (TyCon "SyntaxCacheLimits"))
-(DFunDef false "defaultSyntaxCacheLimits" () (EApp (EApp (EApp (EApp (EVar "SyntaxCacheLimits") (ELit (LInt 4))) (ELit (LInt 65536))) (ELit (LInt 131072))) (ELit (LInt 65536))))
+(DFunDef false "defaultSyntaxCacheLimits" () (EApp (EApp (EApp (EApp (EVar "SyntaxCacheLimits") (ELit (LInt 4))) (ELit (LInt 524288))) (ELit (LInt 1048576))) (ELit (LInt 524288))))
 (DTypeSig true "emptySyntaxCache" (TyFun (TyCon "SyntaxCacheLimits") (TyCon "SyntaxCache")))
 (DFunDef false "emptySyntaxCache" ((PVar "limits")) (EApp (EApp (EApp (EApp (EApp (EVar "SyntaxCache") (EVar "limits")) (EVar "omEmpty")) (EListLit)) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig true "lookupSyntax" (TyFun (TyCon "SnapshotId") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "ParseOptions") (TyFun (TyCon "SyntaxCache") (TyApp (TyCon "Option") (TyCon "PreparedSyntax")))))))

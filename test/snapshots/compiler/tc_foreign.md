@@ -1,5 +1,5 @@
 # META
-source_lines=417
+source_lines=420
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_foreign: extern signatures checked against the FFI-ABI crossable set and the FFI-ABI rules on
@@ -18,7 +18,9 @@ stages=DESUGAR,MARK
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_env.{aliasTable}
 import types.tc_types.{
+  AliasTable,
   ForeignSymbol(..),
   GraphCtx,
   ModuleCtx,
@@ -191,21 +193,21 @@ ffiCheckExternsGo mctx (_ :: rest) = ffiCheckExternsGo mctx rest
 -- `expandAliasHeadTy` at each step for the reason `ffiCheckExternSig` needs it: an
 -- alias-named arrow is invisible to a purely syntactic walk.  Cycles cannot recur
 -- here: `rejectCyclicAliases` has emptied the table of them before the check seam.
-ffiSigArgHeadsWith : List (TabKey, (List String, Ty)) -> Ty -> List String
+ffiSigArgHeadsWith : AliasTable -> Ty -> List String
 ffiSigArgHeadsWith aliases ty = match expandAliasHeadTyWith aliases ty
   TyConstrained _ inner => ffiSigArgHeadsWith aliases inner
   TyEffect _ _ inner => ffiSigArgHeadsWith aliases inner
   TyFun a r => ffiTyHeadNameWith aliases a :: ffiSigArgHeadsWith aliases r
   _ => []
 
-ffiSigRetHeadWith : List (TabKey, (List String, Ty)) -> Ty -> String
+ffiSigRetHeadWith : AliasTable -> Ty -> String
 ffiSigRetHeadWith aliases ty = match expandAliasHeadTyWith aliases ty
   TyConstrained _ inner => ffiSigRetHeadWith aliases inner
   TyEffect _ _ inner => ffiSigRetHeadWith aliases inner
   TyFun _ r => ffiSigRetHeadWith aliases r
   t => ffiTyHeadNameWith aliases t
 
-ffiTyHeadNameWith : List (TabKey, (List String, Ty)) -> Ty -> String
+ffiTyHeadNameWith : AliasTable -> Ty -> String
 ffiTyHeadNameWith aliases ty = match expandAliasHeadTyWith aliases ty
   TyCon { tyConName = n } => n
   TyApp a _ => ffiTyHeadNameWith aliases a
@@ -225,8 +227,9 @@ export
 ffiExternTypeRowsWith : List (TabKey, (List String, Ty)) ->
   List Decl ->
   List (String, (List (String, String), (List String, String)))
-ffiExternTypeRowsWith aliases xs0 = go xs0
+ffiExternTypeRowsWith rows xs0 = go xs0
   where
+    aliases = aliasTable rows
     go [] = []
     go ((DExtern d) :: rest) =
       (
@@ -323,7 +326,7 @@ ffiCheckExternSymbols mctx True ds =
 -- The C symbols the externs of module [mid] bind, in declaration order, each with
 -- its binding's place and its signature read through [aliases].
 export
-foreignSymbolsOf : List (TabKey, (List String, Ty)) ->
+foreignSymbolsOf : AliasTable ->
   String ->
   List Decl ->
   List (ExternBind, ForeignSymbol)
@@ -421,7 +424,8 @@ declExternNames : List Decl -> List String
 declExternNames decls = map fst (directExternSigs decls)
 # DESUGAR
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" false) (mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
@@ -450,14 +454,14 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiCheckExternsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "ffiCheckExternsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true)) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EApp (EVar "generatedExternSpelling") (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "ffiCheckExternSig") (EVar "mctx")) (EVar "n")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EVar "ty")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "ffiCheckExternsGo") (EVar "mctx")) (EVar "rest")))))
 (DFunDef false "ffiCheckExternsGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckExternsGo") (EVar "mctx")) (EVar "rest")))
-(DTypeSig false "ffiSigArgHeadsWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "ffiSigArgHeadsWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ffiSigArgHeadsWith" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyEffect" PWild PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyFun" (PVar "a") (PVar "r")) () (EBinOp "::" (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "a")) (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EVar "r")))) (arm PWild () (EListLit))))
-(DTypeSig false "ffiSigRetHeadWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyCon "String"))))
+(DTypeSig false "ffiSigRetHeadWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiSigRetHeadWith" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyEffect" PWild PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EVar "r"))) (arm (PVar "t") () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t")))))
-(DTypeSig false "ffiTyHeadNameWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyCon "String"))))
+(DTypeSig false "ffiTyHeadNameWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiTyHeadNameWith" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "ty")) (arm (PRec "TyCon" ((rf "tyConName" (PVar "n"))) false) () (EVar "n")) (arm (PCon "TyApp" (PVar "a") PWild) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "a"))) (arm (PCon "TyVar" PWild) () (ELit (LString "_"))) (arm (PCon "TyConstrained" PWild (PVar "t")) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyEffect" PWild PWild (PVar "t")) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyNamed" PWild (PVar "t") PWild) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyQual" (PVar "t") PWild PWild) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyFun" PWild PWild) () (ELit (LString "->"))) (arm PWild () (ELit (LString "?")))))
 (DTypeSig true "ffiExternTypeRowsWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "ffiExternTypeRowsWith" ((PVar "aliases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBinOp "::" (ETuple (EFieldAccess (EVar "d") "edName") (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "d"))) (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "inner") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "ffiExternTypeRowsWith" ((PVar "rows") (PVar "xs0")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "aliasTable") (EVar "rows")))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBinOp "::" (ETuple (EFieldAccess (EVar "d") "edName") (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "d"))) (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "inner") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "ffiCheckExternSig" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
 (DFunDef false "ffiCheckExternSig" ((PVar "mctx") (PVar "n") (PVar "fb") (PVar "ty0")) (ELetGroup ((lgb "go" (clause ((PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EVar "go") (EVar "inner"))) (arm (PCon "TyFun" (PVar "a") (PVar "r")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "ffiCheckExternPos") (EVar "mctx")) (EVar "n")) (EVar "fb")) (EVar "a"))) (DoExpr (EApp (EVar "go") (EVar "r"))))) (arm (PCon "TyEffect" PWild PWild (PVar "inner")) () (EApp (EVar "go") (EVar "inner"))) (arm (PVar "t") () (EApp (EApp (EApp (EApp (EVar "ffiCheckExternPos") (EVar "mctx")) (EVar "n")) (EVar "fb")) (EVar "t"))))))) (EApp (EVar "go") (EVar "ty0"))))
 (DTypeSig false "ffiCheckExternPos" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
@@ -472,7 +476,7 @@ declExternNames decls = map fst (directExternSigs decls)
 (DTypeSig true "ffiCheckExternSymbols" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "each") (EApp (EVar "bindForeignSymbol") (EVar "mctx"))) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "ds"))))
-(DTypeSig true "foreignSymbolsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")))))))
+(DTypeSig true "foreignSymbolsOf" (TyFun (TyCon "AliasTable") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")))))))
 (DFunDef false "foreignSymbolsOf" ((PVar "aliases") (PVar "mid") (PVar "decls")) (ELetGroup ((lgb "symbolsIn" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "symbolsIn") (EVar "d"))) (clause ((PCon "DExtern" (PVar "d"))) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EVar "b") (ERecordCreate "ForeignSymbol" ((fa "fsExtern" (EFieldAccess (EVar "d") "edName")) (fa "fsModule" (EVar "mid")) (fa "fsHeads" (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (ELit (LString "c"))))) (EApp (EVar "externBindings") (EVar "d"))))) (clause (PWild) (EListLit)))) (EApp (EApp (EVar "flatMap") (EVar "symbolsIn")) (EVar "decls"))))
 (DTypeSig false "symbolRival" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyApp (TyCon "Option") (TyCon "ForeignSymbol")))))
 (DFunDef false "symbolRival" ((PVar "gctx") (PTuple (PVar "b") (PVar "sym"))) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "b") "ebSymbol")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef") "value")) (arm (PCon "Some" (PVar "first")) ((GBool (EBinOp "/=" (EFieldAccess (EVar "first") "fsHeads") (EFieldAccess (EVar "sym") "fsHeads")))) (EApp (EVar "Some") (EVar "first"))) (arm PWild () (EVar "None"))))
@@ -500,7 +504,8 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "declExternNames" ((PVar "decls")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "directExternSigs") (EVar "decls"))))
 # MARK
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" false) (mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
@@ -529,14 +534,14 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiCheckExternsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "ffiCheckExternsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true)) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EApp (EVar "generatedExternSpelling") (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "ffiCheckExternSig") (EVar "mctx")) (EVar "n")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EVar "ty")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "ffiCheckExternsGo") (EVar "mctx")) (EVar "rest")))))
 (DFunDef false "ffiCheckExternsGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckExternsGo") (EVar "mctx")) (EVar "rest")))
-(DTypeSig false "ffiSigArgHeadsWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "ffiSigArgHeadsWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ffiSigArgHeadsWith" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyEffect" PWild PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyFun" (PVar "a") (PVar "r")) () (EBinOp "::" (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "a")) (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EVar "r")))) (arm PWild () (EListLit))))
-(DTypeSig false "ffiSigRetHeadWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyCon "String"))))
+(DTypeSig false "ffiSigRetHeadWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiSigRetHeadWith" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyEffect" PWild PWild (PVar "inner")) () (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EVar "inner"))) (arm (PCon "TyFun" PWild (PVar "r")) () (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EVar "r"))) (arm (PVar "t") () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t")))))
-(DTypeSig false "ffiTyHeadNameWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyCon "String"))))
+(DTypeSig false "ffiTyHeadNameWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiTyHeadNameWith" ((PVar "aliases") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "ty")) (arm (PRec "TyCon" ((rf "tyConName" (PVar "n"))) false) () (EVar "n")) (arm (PCon "TyApp" (PVar "a") PWild) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "a"))) (arm (PCon "TyVar" PWild) () (ELit (LString "_"))) (arm (PCon "TyConstrained" PWild (PVar "t")) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyEffect" PWild PWild (PVar "t")) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyNamed" PWild (PVar "t") PWild) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyQual" (PVar "t") PWild PWild) () (EApp (EApp (EVar "ffiTyHeadNameWith") (EVar "aliases")) (EVar "t"))) (arm (PCon "TyFun" PWild PWild) () (ELit (LString "->"))) (arm PWild () (ELit (LString "?")))))
 (DTypeSig true "ffiExternTypeRowsWith" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "ffiExternTypeRowsWith" ((PVar "aliases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBinOp "::" (ETuple (EFieldAccess (EVar "d") "edName") (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "d"))) (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "inner") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "ffiExternTypeRowsWith" ((PVar "rows") (PVar "xs0")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "aliasTable") (EVar "rows")))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBinOp "::" (ETuple (EFieldAccess (EVar "d") "edName") (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "d"))) (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "inner") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "ffiCheckExternSig" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
 (DFunDef false "ffiCheckExternSig" ((PVar "mctx") (PVar "n") (PVar "fb") (PVar "ty0")) (ELetGroup ((lgb "go" (clause ((PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "inner")) () (EApp (EVar "go") (EVar "inner"))) (arm (PCon "TyFun" (PVar "a") (PVar "r")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "ffiCheckExternPos") (EVar "mctx")) (EVar "n")) (EVar "fb")) (EVar "a"))) (DoExpr (EApp (EVar "go") (EVar "r"))))) (arm (PCon "TyEffect" PWild PWild (PVar "inner")) () (EApp (EVar "go") (EVar "inner"))) (arm (PVar "t") () (EApp (EApp (EApp (EApp (EVar "ffiCheckExternPos") (EVar "mctx")) (EVar "n")) (EVar "fb")) (EVar "t"))))))) (EApp (EVar "go") (EVar "ty0"))))
 (DTypeSig false "ffiCheckExternPos" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyCon "Unit"))))))
@@ -551,7 +556,7 @@ declExternNames decls = map fst (directExternSigs decls)
 (DTypeSig true "ffiCheckExternSymbols" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
 (DFunDef false "ffiCheckExternSymbols" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EDictApp "each") (EApp (EVar "bindForeignSymbol") (EVar "mctx"))) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "ds"))))
-(DTypeSig true "foreignSymbolsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")))))))
+(DTypeSig true "foreignSymbolsOf" (TyFun (TyCon "AliasTable") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")))))))
 (DFunDef false "foreignSymbolsOf" ((PVar "aliases") (PVar "mid") (PVar "decls")) (ELetGroup ((lgb "symbolsIn" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "symbolsIn") (EVar "d"))) (clause ((PCon "DExtern" (PVar "d"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EVar "b") (ERecordCreate "ForeignSymbol" ((fa "fsExtern" (EFieldAccess (EVar "d") "edName")) (fa "fsModule" (EVar "mid")) (fa "fsHeads" (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (ELit (LString "c"))))) (EApp (EVar "externBindings") (EVar "d"))))) (clause (PWild) (EListLit)))) (EApp (EApp (EDictApp "flatMap") (EVar "symbolsIn")) (EVar "decls"))))
 (DTypeSig false "symbolRival" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyApp (TyCon "Option") (TyCon "ForeignSymbol")))))
 (DFunDef false "symbolRival" ((PVar "gctx") (PTuple (PVar "b") (PVar "sym"))) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "b") "ebSymbol")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef") "value")) (arm (PCon "Some" (PVar "first")) ((GBool (EBinOp "/=" (EFieldAccess (EVar "first") "fsHeads") (EFieldAccess (EVar "sym") "fsHeads")))) (EApp (EVar "Some") (EVar "first"))) (arm PWild () (EVar "None"))))

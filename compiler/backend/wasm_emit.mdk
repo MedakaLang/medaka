@@ -2638,12 +2638,8 @@ emitRefInit prog plan groups =
     None => []
   let mainLocals =
     if rawProgramW prog then [] else flatMap collectExprLocals mainBodies
-  let mainDepth = if rawProgramW prog then 0 else foldMaxDepth mainBodies
-  let mainLocalDecls =
-    map (l => "  " ++ localDeclRef l) (dedupKeep mainLocals)
-      ++ map (l => "  " ++ syntheticDecl l) (scratchLocals mainDepth)
-      ++ ["  " ++ guardDecl]
-  let mainW7Decls = map ("  " ++ _) (w7LocalDecls mainProg mainDepth)
+  let mainLocalDecls = map (l => "  " ++ localDeclRef l) (dedupKeep mainLocals)
+  let mainW7Decls = map ("  " ++ _) (w7LocalDecls mainProg)
   -- `start` runs only the value initialisers; `main` is the exported
   -- `mdk_main`, which every host calls after instantiation.  A module
   -- instantiated without that call runs no `main`.  A suspending
@@ -2678,13 +2674,8 @@ emitRefModuleInit prog bindMap row =
   let valInit = flatMap (emitRefValInit initProg) binds
   let valLocals =
     if rawProgramW prog then [] else flatMap collectBindLocals binds
-  let valDepth =
-    if rawProgramW prog then 0 else foldMaxDepth (flatMap bindBodies binds)
-  let localDecls =
-    map (l => "  " ++ localDeclRef l) (dedupKeep valLocals)
-      ++ map (l => "  " ++ syntheticDecl l) (scratchLocals valDepth)
-      ++ ["  " ++ guardDecl]
-  let w7Decls = map ("  " ++ _) (w7LocalDecls initProg valDepth)
+  let localDecls = map (l => "  " ++ localDeclRef l) (dedupKeep valLocals)
+  let w7Decls = map ("  " ++ _) (w7LocalDecls initProg)
   ["  (func $" ++ moduleInitW row.module]
     ++ numericDeclsW initProg
     ++ rawScratchW initProg
@@ -2692,16 +2683,6 @@ emitRefModuleInit prog bindMap row =
     ++ w7Decls
     ++ valInit
     ++ ["  )"]
-
-bindBodies : CBind -> List CExpr
-bindBodies (CBind _ clauses _ _) = flatMap clauseBody clauses
-
-clauseBody : CClause -> List CExpr
-clauseBody (CClause _ body) = [body]
-
-foldMaxDepth : List CExpr -> Int
-foldMaxDepth [] = 0
-foldMaxDepth (e :: rest) = maxI (maxRefDepth e) (foldMaxDepth rest)
 
 emitRefValInit : Prog -> CBind -> List String
 emitRefValInit outer (CBind name [CClause [] body] bindLoc _) =
@@ -3003,8 +2984,6 @@ emitOrdinaryFnW prog name params arity clauses =
       filterList
         (notIn (sourceParams params))
         (dedupKeep (clauseLocals clauses))
-  let depth = if rawProgramW prog then 0 else clausesMaxDepth clauses
-  let scratch = if rawProgramW prog then [] else scratchLocals depth
   let paramDecls =
     if rawProgramW prog then
       map (_ => " (param i64)") params
@@ -3013,9 +2992,8 @@ emitOrdinaryFnW prog name params arity clauses =
   defineFnW prog (userFnW name) (FuncParams (listLen params))
   let sig =
     "  (func $\{userFnW name}\{joinWith "" paramDecls} (result \{physicalType (programReprW prog)})"
-  let localDecls =
-    guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-  let w7Decls = w7LocalDecls prog depth
+  let localDecls = map localDeclRef extraLocals
+  let w7Decls = w7LocalDecls prog
   let fnDef =
     [sig]
       ++ numericDeclsW prog
@@ -3483,9 +3461,6 @@ clauseLocals clauses = flatMap oneClauseLocals clauses
 oneClauseLocals : CClause -> List String
 oneClauseLocals (CClause pats body) =
   flatMap patBinders pats ++ collectExprLocals body
-
-clausesMaxDepth : List CClause -> Int
-clausesMaxDepth clauses = foldMaxDepth (flatMap clauseBody clauses)
 
 -- whether a top-level fn needs its closure wrapper. The pre-emission program-index
 -- build scans value positions once and stores the immutable membership set in this
@@ -4496,13 +4471,11 @@ emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
       let allLocals = clauseLocals clauses
       let extraLocals =
         filterList (notIn (sourceParams params)) (dedupKeep allLocals)
-      let scratch = scratchLocals (clausesMaxDepth clauses)
       defineFnW prog fnName (FuncParams arity)
       let sig =
         "  (func $\{fnName}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
-      let localDecls =
-        guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-      let w7Decls = w7LocalDecls prog (clausesMaxDepth clauses)
+      let localDecls = map localDeclRef extraLocals
+      let w7Decls = w7LocalDecls prog
       [sig]
         ++ map ("  " ++ _) (localDecls ++ w7Decls)
         ++ indent bodyLines
@@ -4547,8 +4520,7 @@ findByKeyArityW tag siteArity xs0 = go xs0
 -- Common expression traversal; physical mode chooses i64 or (ref eq) values.
 -- `d` is the current match/switch nesting DEPTH: a CDecision/CTSwitch stashes a
 -- value into the scratch local `$__rf<d>` and recurses at d+1, so simultaneously-
--- live stash locals never collide.  The function header declares `$__rf0..` up to
--- the body's max depth (`maxRefDepth`).  No mutable counter needed → re-derivable.
+-- live stash locals never collide.
 
 emitRefExpr : Prog -> Env -> Int -> CExpr -> List String
 emitRefExpr prog env d expr = valueLines (emitValueW prog env d expr)
@@ -5008,7 +4980,7 @@ emitExternEtaDefine outer lamName name arity =
   let arrayScratch = match family
     Some WasmArray => arrayEtaScratchLocals
     Some WasmByteBlock => arrayEtaScratchLocals
-    _ => w7LocalDecls prog 0
+    _ => w7LocalDecls prog
   let localLines = map wParamLocal (synthWParams arity) ++ arrayScratch
   [
       "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
@@ -5611,9 +5583,9 @@ emitUnRef prog _ _ op _ _ _ =
 emitDestructureLet : Prog -> Env -> Int -> Pat -> CExpr -> (List String, Env)
 emitDestructureLet prog env d pat e1 =
   let de = maxIndexAt e1 d + 1
-  let sv = scratchLocal de
-  let rhs = emitRefExpr prog env d e1 ++ ["local.set $" ++ sv]
-  let (binds, env2) = bindPatRef prog env pat ["local.get $" ++ sv]
+  let sv = w7Local prog WN.WScratch de
+  let rhs = emitRefExpr prog env d e1 ++ ["local.set " ++ sv]
+  let (binds, env2) = bindPatRef prog env pat ["local.get " ++ sv]
   (rhs ++ binds, env2)
 
 -- Binding emission is shared by value and tail descent; the caller keeps the
@@ -8236,10 +8208,8 @@ emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
   let allLocals = clauseLocals clauses
   let extraLocals =
     filterList (notIn (sourceParams params)) (dedupKeep allLocals)
-  let scratch = scratchLocals (clausesMaxDepth clauses)
-  let localDecls =
-    guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-  let w7Decls = w7LocalDecls prog (clausesMaxDepth clauses)
+  let localDecls = map localDeclRef extraLocals
+  let w7Decls = w7LocalDecls prog
   defineFnW prog funcSym (FuncParams (listLen params))
   let sig =
     "  (func $\{funcSym}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
@@ -8480,7 +8450,6 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
   let allLocals = clauseLocals clauses
   let extraLocals =
     filterList (notIn (sourceParams params)) (dedupKeep allLocals)
-  let scratch = scratchLocals (clausesMaxDepth clauses)
   let physicalName = if emitName == origName then userFnW origName else emitName
   defineFnW prog physicalName (FuncParams arity)
   let sig =
@@ -8494,9 +8463,8 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
       []
   -- the member needs the tmc temp local ($s.tmctemp.0 = the fresh cell stash).
   let tmcLocal = ["(local " ++ wTrmcTempL 0 ++ " (ref null eq))"]
-  let localDecls =
-    guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-  let w7Decls = w7LocalDecls prog (clausesMaxDepth clauses)
+  let localDecls = map localDeclRef extraLocals
+  let w7Decls = w7LocalDecls prog
   marker
     ++ [sig]
     ++ map ("  " ++ _) (tmcLocal ++ localDecls ++ w7Decls)
@@ -8735,13 +8703,13 @@ emitDecisionTail : Prog ->
   List String
 emitDecisionTail prog env arity scrut arms tree =
   let st = emitRefExpr prog env 0 scrut
-  let scrutL = scratchLocal 0
-  let occ0 = ["local.get $" ++ scrutL]
+  let scrutL = w7Local prog WN.WScratch 0
+  let occ0 = ["local.get " ++ scrutL]
   let shared = orArms "$ort" arms tree
   let progT = progWithOrBlocks shared prog
   let treeCode = emitTreeTail progT env arity 1 occ0 [occ0] arms tree
   st
-    ++ ["local.set $" ++ scrutL]
+    ++ ["local.set " ++ scrutL]
     ++ withOrBodies
       ["unreachable"]
       (a => emitRefTail prog (orBodyEnv env a) arity a.oaBody)
@@ -8861,10 +8829,10 @@ emitConSwitchTail : Prog ->
 emitConSwitchTail prog env arity d root foc rest arms branches dft =
   let ty = switchTypeName prog branches
   let nOrd = typeCtorCount prog ty
-  let sv = scratchLocal d
-  let svRead = ["local.get $" ++ sv]
+  let sv = w7Local prog WN.WScratch d
+  let svRead = ["local.get " ++ sv]
   foc
-    ++ ["local.set $" ++ sv]
+    ++ ["local.set " ++ sv]
     ++ emitBrTableTowerTail
       prog
       env
@@ -9064,13 +9032,10 @@ emitLamDefine outer lamName pats captured capEnv body =
     filterList
       (notIn (captured ++ patBoundVars))
       (dedupKeep (collectExprLocals body))
-  let scratch = scratchLocals (maxRefDepth body)
   let localLines =
     ["(local \{syntheticLocalName WN.WSelfClosure 0} (ref $clos))"]
       ++ map (l => localDeclRef l) (captured ++ patBoundVars ++ bodyLocals)
       ++ map wParamLocal synthPs
-      ++ map syntheticDecl scratch
-      ++ [guardDecl]
   let setup = [
     "local.get \{syntheticLocalName WN.WAbiSelf 0}",
     "ref.cast (ref $clos)",
@@ -9086,7 +9051,7 @@ emitLamDefine outer lamName pats captured capEnv body =
         ++ indent (paramTests ++ paramBinds ++ bodyLines)
         ++ ["end"]
         ++ wasmNonexhTrap (progEmit prog) 0
-  let w7Decls = w7LocalDecls prog (maxRefDepth body)
+  let w7Decls = w7LocalDecls prog
   [
       "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
     ]
@@ -9300,15 +9265,12 @@ emitLgLifted prog gid groupEnv m =
       clauses
   let bodyLocals =
     filterList (notIn (captured ++ siblings)) (dedupKeep (clauseLocals clauses))
-  let scratch = scratchLocals (clausesMaxDepth clauses)
   let localLines =
     ["(local \{syntheticLocalName WN.WSelfClosure 0} (ref $clos))"]
       ++ map (n => "(local $" ++ gname n ++ " (ref eq))") siblings
       ++ map wParamLocal params
       ++ map localDeclRef (captured ++ bodyLocals)
-      ++ map syntheticDecl scratch
-      ++ [guardDecl]
-      ++ w7LocalDecls memberProg (clausesMaxDepth clauses)
+      ++ w7LocalDecls memberProg
   let setup = [
     "local.get \{syntheticLocalName WN.WAbiSelf 0}",
     "ref.cast (ref $clos)",
@@ -9690,11 +9652,11 @@ emitDecisionRef : Prog ->
   List String
 emitDecisionRef prog env d scrut arms tree =
   let st = emitRefExpr prog env d scrut
-  let scrutL = scratchLocal d
+  let scrutL = w7Local prog WN.WScratch d
   let decLabel = labelName WN.WDecision d
-  let occ0 = ["local.get $" ++ scrutL]
+  let occ0 = ["local.get " ++ scrutL]
   st
-    ++ ["local.set $" ++ scrutL]
+    ++ ["local.set " ++ scrutL]
     ++ ["block " ++ decLabel ++ " (result (ref eq))"]
     ++ indent (emitTreeShared prog env (d + 1) decLabel occ0 arms tree)
     ++ ["end"]
@@ -9949,10 +9911,10 @@ emitGuardChainRef prog env0 d gLabel xs0 = go env0 xs0
       let (more, env2) = go env rest
       (boolTest ++ more, env2)
     go env ((CGBind p ex) :: rest) =
-      let sv = WN.wasmName (WN.WSyntheticLocal WN.WGuard 0)
-      let rhs = emitRefExpr prog env d ex ++ ["local.set $" ++ sv]
+      let sv = w7Local prog WN.WGuard 0
+      let rhs = emitRefExpr prog env d ex ++ ["local.set " ++ sv]
       let (tests, binds, env2) =
-        patTestBind prog p ["local.get $" ++ sv] gLabel env
+        patTestBind prog p ["local.get " ++ sv] gLabel env
       let (more, env3) = go env2 rest
       (rhs ++ tests ++ binds ++ more, env3)
 
@@ -10003,10 +9965,10 @@ emitConSwitchRef : Prog ->
 emitConSwitchRef prog env d decLabel root foc rest arms branches dft =
   let ty = switchTypeName prog branches
   let nOrd = typeCtorCount prog ty
-  let sv = scratchLocal d
-  let svRead = ["local.get $" ++ sv]
+  let sv = w7Local prog WN.WScratch d
+  let svRead = ["local.get " ++ sv]
   foc
-    ++ ["local.set $" ++ sv]
+    ++ ["local.set " ++ sv]
     ++ emitBrTableTower
       prog
       env
@@ -10481,22 +10443,15 @@ w7Local prog family depth =
   ctx.w7Used := omInsert name depth !ctx.w7Used
   "$" ++ name
 
--- The `(local …)` lines for the W7 locals the body emitted with [prog] recorded, over
--- depths 0..maxDepth (the bound `maxRefDepth` already computes for $__rf<d>) and
--- through the deepest depth a recorded local names, in depth-major then `w7LocalKinds`
--- order.  A site's emit depth can pass `maxRefDepth` (a leaf operand of an array
--- extern under nested matches reports no depth of its own), so the recorded depths
--- bound the declarations too.
-w7LocalDecls : Prog -> Int -> List String
-w7LocalDecls prog maxDepth =
+-- The `(local …)` lines for the W7 locals the body emitted with [prog] recorded, in
+-- depth-major then `w7LocalKinds` order.
+w7LocalDecls : Prog -> List String
+w7LocalDecls prog =
   let used = (progFnCtx prog).w7Used.value
   if omSize used == 0 then
     []
   else
-    let usedBound = 1 + foldMaxI (values used)
-    flatMap
-      (d => w7LocalsAtDepth used d)
-      (range 0 (maxI (maxI maxDepth 1) usedBound))
+    flatMap (d => w7LocalsAtDepth used d) (range 0 (1 + foldMaxI (values used)))
 
 w7LocalsAtDepth : OrdMap Int -> Int -> List String
 w7LocalsAtDepth used d =
@@ -10513,6 +10468,10 @@ divrLocal prog d = w7Local prog WN.W7Divr d
 -- every W7 scratch local's name stem and WAT type, in declaration order.
 w7LocalKinds : List (WN.WasmGeneratedFamily, String)
 w7LocalKinds = [
+  -- the scrutinee or focus a match stashes at its nesting depth, and the value of
+  -- a pattern guard.
+  (WN.WScratch, "(ref eq)"),
+  (WN.WGuard, "(ref eq)"),
   (WN.W7Rlacc, "(ref eq)"),
   (WN.W7Rli, "i64"),
   (WN.W7Rllo, "i64"),
@@ -10854,22 +10813,11 @@ fstConHead prog h = match conHeadInfo h
       "ref-mode: non-constructor head where a ctor struct id was needed"
 
 -- ── scratch locals for match scrutinee/focus stashes ─────────────────────────
--- a CDecision/CTSwitch at nesting depth d stashes its value into `$__rf<d>`.  The
--- function header declares `$__rf0..$__rf<maxDepth-1>`.
-scratchLocal : Int -> String
-scratchLocal d = WN.wasmName (WN.WSyntheticLocal WN.WScratch d)
-
-scratchLocals : Int -> List String
-scratchLocals n = map scratchLocal (range 0 n)
-
--- the number of scratch locals an expression needs = (highest scratch index used
--- anywhere) + 1.  This MIRRORS the actual depth threading: emitDecisionRef at depth
--- d uses local d and recurses its tree at d+1; emitConSwitchRef at depth d uses
--- local d and recurses subtrees at d+1.  `maxIndexAt e d` = the highest local index
--- used when `e` is emitted at depth d (or d-1 if `e` uses no stash, meaning no
--- scratch beyond what the caller already accounts for).
-maxRefDepth : CExpr -> Int
-maxRefDepth e = maxIndexAt e 0 + 1
+-- a CDecision/CTSwitch at nesting depth d stashes its value into `$__rf<d>`:
+-- emitDecisionRef at depth d uses local d and emits its tree at d+1, and
+-- emitConSwitchRef at depth d uses local d and emits its subtrees at d+1.  A
+-- destructuring `let` stashes above every local its right side uses, which
+-- `maxIndexAt` answers.
 
 -- the highest scratch-local index used emitting `e` at depth `d`.  Returns d-1 as a
 -- "nothing used here" sentinel (so `+1` gives d, i.e. no extra slot).
@@ -10889,8 +10837,7 @@ maxIndexAt (CIf c t f) d =
 maxIndexAt (CLet _ pat a b) d =
   maxI (letStashIndex pat a d) (maxI (maxIndexAt a d) (maxIndexAt b d))
 -- a `/` or `%` stashes its divisor in `$__divr<d>` (emitDivZeroGuard), so like the
--- four nodes below it counts `d` even over leaf operands, or an Int or `U64`
--- division nested two matches deep names an undeclared `$__divr2`.
+-- four nodes below it counts `d` even over leaf operands.
 maxIndexAt (CBinPrim op a b _ _) d =
   let sub = maxI (maxIndexAt a d) (maxIndexAt b d)
   if op == "/" || op == "%" then maxI d sub else sub
@@ -10899,12 +10846,8 @@ maxIndexAt (app@(CApp f args _)) d = match fileBoundW app
   Some (g, body, _) => maxI (maxIndexAt g d) (maxIndexAt body d)
   None => foldMaxI (maxIndexAt f d :: map (a => maxIndexAt a d) args)
 maxIndexAt (CBlock stmts) d = foldMaxI (map (s => maxIndexAtStmt s d) stmts)
--- a let-group's BODY is emitted at this same depth `d` at the use site (its lifted
--- members carry their own scratch in their own functions); descend into the body so
--- the enclosing function declares enough `$__rf` slots (a match in the body uses them).
--- P1: a nullary VALUE member's rhs is emitted INLINE at the use site (function members
--- are lifted and size their own scratch), so its depth must be folded in here — else the
--- enclosing fn under-declares scratch locals for it.
+-- a let-group's BODY and the rhs of a nullary VALUE member are emitted at this same
+-- depth `d` at the use site; function members are lifted and have their own locals.
 maxIndexAt (CLetGroup binds body) d =
   foldMaxI (maxIndexAt body d :: map (b => maxIndexAtLgVal b d) binds)
 -- compound value nodes emit their sub-expressions at depth `d` (no own stash slot);
@@ -10931,10 +10874,7 @@ maxIndexAt (CVariantUpdate _ b fields) d =
 maxIndexAt (CFieldAccess e1 _ _ _) d = maxIndexAt e1 d
 -- These four nodes each allocate depth-`d` scratch locals ($__rl*/$__ra*/$__ix*/
 -- $__sl* at suffix `d`) at their OWN emit site, so they must contribute `d` even
--- when their subexpressions are leaves (which report d-1).  Omitting the `maxI d`
--- undercounts by one — masked at depths 0/1 by the `maxI maxDepth 1` floor in
--- w7LocalDecls, but at depth >= 2 (e.g. an `arr[i]` nested inside two matches, as in
--- the sqlite lib) it left `$__ixarr2` undeclared → wasm-tools "unknown local".
+-- when their subexpressions are leaves (which report d-1).
 maxIndexAt (CRangeList lo hi _) d =
   maxI d (maxI (maxIndexAt lo d) (maxIndexAt hi d))
 maxIndexAt (CRangeArray lo hi _) d =
@@ -11098,12 +11038,6 @@ labelBranch family depth ordinal =
 syntheticLocalName : WN.WasmGeneratedFamily -> Int -> String
 syntheticLocalName family ordinal =
   "$" ++ WN.wasmName (WN.WSyntheticLocal family ordinal)
-
-syntheticDecl : String -> String
-syntheticDecl n = "(local $" ++ n ++ " (ref eq))"
-
-guardDecl : String
-guardDecl = syntheticDecl (WN.wasmName (WN.WSyntheticLocal WN.WGuard 0))
 
 notIn : List String -> String -> Bool
 notIn xs =
