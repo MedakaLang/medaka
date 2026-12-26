@@ -134,6 +134,7 @@ fixtureNames = [
   "foldable-on-result",
   "fuse-list-pipeline",
   "hand-rolled-derivable",
+  "hashed-raw-block",
   "if-max-min",
   "lambda-section",
   "let-underscore-unit",
@@ -451,6 +452,8 @@ unsaturated text = total (rows text)
 test "rule-fuse-list-pipeline fixture" = fixtureHolds "fuse-list-pipeline"
 
 test "rule-hand-rolled-derivable fixture" = fixtureHolds "hand-rolled-derivable"
+
+test "rule-hashed-raw-block fixture" = fixtureHolds "hashed-raw-block"
 
 test "rule-if-max-min fixture" = fixtureHolds "if-max-min"
 

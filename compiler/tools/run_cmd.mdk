@@ -18,10 +18,13 @@ import tools.run_drive.{
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
+import types.prelude_decls.{SyntaxPart(..)}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
-  loadsStdlibModule, packageSourceDigests, preludeSourceHash, staleLinesReported
+  stdlibPartParser, readAsLoaded, noticeOnce, newPartLoad, wholeAfter,
+  PartLoad(..), loadsStdlibModule, packageSourceDigests, preludeSourceHash,
+  staleLinesReported
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc, preludeModuleId}
 import support.ordmap.{omKeys}
@@ -325,18 +328,23 @@ data RunSlotFacts = RunSlotFacts {
 -- is not the loader's to digest, and when the run does something an entry does
 -- not replay: it counts stages, writes a link report or a listing, checks
 -- against a selected target profile or has reported a stale file.
+-- Whether this run does only what an entry replays: it counts no stages, writes
+-- no link report and no listing, checks against no selected target profile and
+-- has reported no stale file.
+replayedRun : Unit -> <IO> Bool
+replayedRun _ =
+  envOr "MEDAKA_STAGE_COUNTS" "" == ""
+    && envOr "MEDAKA_VM_LINK_REPORT" "" == ""
+    && envOr "MEDAKA_VM_LISTING" "" == ""
+    && isNone !selectedProfile
+    && !staleLinesReported == 0
+
 runSlot : RunSlotFacts -> <IO> Option (String, String)
 runSlot facts = do
   dir <- runCacheDir ()
   binary <- binaryIdentity ()
   modules <- traverse moduleField facts.slotModules
-  let replayable =
-    envOr "MEDAKA_STAGE_COUNTS" "" == ""
-      && envOr "MEDAKA_VM_LINK_REPORT" "" == ""
-      && envOr "MEDAKA_VM_LISTING" "" == ""
-      && isNone !selectedProfile
-      && !staleLinesReported == 0
-  if replayable then
+  if replayedRun () then
     Some (
       dir,
       runCacheKey [
@@ -599,13 +607,31 @@ prepareInvocation invocation sourcesMatch argv =
       let csrc = prelude.pnCoreSrc
       let tsrc = if isStdin then stdinText else readFileSafe target
       let readEntry = stdinReadOverride stdinText
-      let parseModule =
-        stdlibModuleParser
-          (not jsonMode)
-          (msg => reportStaleLine runAbort None (Some msg))
-          prelude
-      let modsWithPath =
-        match loadProgramFilesUsing parseModule readEntry target roots
+      let notice = noticeOnce (msg => reportStaleLine runAbort None (Some msg))
+      let parseModule = stdlibModuleParser (not jsonMode) notice prelude
+      -- A run that reports, measures or builds a probe prepares its program
+      -- itself, and a program read from standard input has no file to key.
+      let cacheable = match (invocation, engine)
+        (UserRun, VmEngine) => not (jsonMode || perfOn || isStdin)
+        _ => False
+      -- What says whether a kept object is this run's is each module's file
+      -- and source, which a load gives without a declaration read: a run that
+      -- may be kept takes each stdlib module's imports, or its heads under a
+      -- policy, whose remarks read the labels a module declares, and loads the
+      -- program whole only once nothing was kept for it.
+      let parts = newPartLoad ()
+      let probeParser =
+        if cacheable && isSome (runCacheDir ()) && replayedRun () then
+          stdlibPartParser
+            (if isSome policy then HeadsPart else ImportsPart)
+            target
+            parts
+            notice
+            prelude
+        else
+          parseModule
+      let loadWith parser read first =
+        match loadProgramFilesUsing parser read target roots
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
             match readTargetE target
@@ -621,14 +647,15 @@ prepareInvocation invocation sourcesMatch argv =
               runAbort (loadFailureText stdlibDir tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
-            if not jsonMode then emitOverrideNotes notes
+            if first && not jsonMode then emitOverrideNotes notes
             mp
-      let mods = map dropPathTriple modsWithPath
-      match (invocation, last mods)
+      let probed = loadWith probeParser readEntry True
+      let probedMods = map dropPathTriple probed
+      match (invocation, last probedMods)
         (ProbeBuild { sourceTarget }, Some (mid, _)) =>
           noteStandIn stdlibDir mid sourceTarget
         _ => ()
-      let pathMap = map modIdToPath modsWithPath
+      let pathMap = map modIdToPath probed
       modulePathMap := pathMap
       match (invocation, terms.policy)
         (UserRun, Some held) if not jsonMode =>
@@ -636,21 +663,16 @@ prepareInvocation invocation sourcesMatch argv =
           each
             (remark => ePutStrLn "warning: \{held.file}: \{remark}")
             (labelRemarks
-              (map ((mid, decls) => (moduleNameOf mid, decls)) mods)
+              (map ((mid, decls) => (moduleNameOf mid, decls)) probedMods)
               held)
         _ => ()
       -- The prelude has no other beside it to run over, so an entry that is the
       -- prelude is refused for its `main` first, as `build` does.
-      if any (entry => fst entry == preludeModuleId) (last mods) then
-        refuseMain target jsonMode (last mods) runAbort runAbortJson
-      -- A run that reports, measures or builds a probe prepares its program
-      -- itself, and a program read from standard input has no file to key.
-      let cacheable = match (invocation, engine)
-        (UserRun, VmEngine) => not (jsonMode || perfOn || isStdin)
-        _ => False
+      if any (entry => fst entry == preludeModuleId) (last probedMods) then
+        refuseMain target jsonMode (last probedMods) runAbort runAbortJson
       let (trusted, classes) = match policy
-        Some _ => heldTrust target roots stdlibDir mods
-        None => projectTrust target roots stdlibDir mods
+        Some _ => heldTrust target roots stdlibDir probedMods
+        None => projectTrust target roots stdlibDir probedMods
       let standsFor = match invocation
         UserRun => None
         ProbeBuild { sourceTarget } => Some sourceTarget
@@ -658,12 +680,11 @@ prepareInvocation invocation sourcesMatch argv =
         scratchOwnership
           stdlibDir
           standsFor
-          mods
-          (stdlibOwnership target roots stdlibDir mods)
+          probedMods
+          (stdlibOwnership target roots stdlibDir probedMods)
       let siblings = match invocation
-        UserRun => siblingPairsOf roots modsWithPath
-        ProbeBuild { sourceTarget } =>
-          siblingPairsAt sourceTarget roots modsWithPath
+        UserRun => siblingPairsOf roots probed
+        ProbeBuild { sourceTarget } => siblingPairsAt sourceTarget roots probed
       let slot =
         if cacheable then
           runSlot RunSlotFacts {
@@ -674,7 +695,7 @@ prepareInvocation invocation sourcesMatch argv =
             slotRoots = roots,
             slotSourcesMatch = sourcesMatch,
             slotPrelude = prelude,
-            slotModules = modsWithPath,
+            slotModules = probed,
             slotTrusted = trusted,
             slotClasses = classes,
             slotFlatStdlib = flatStdlib,
@@ -686,6 +707,15 @@ prepareInvocation invocation sourcesMatch argv =
       match keptRun slot
         Some kept => _ => runKept confine progArgs kept
         None =>
+          let modsWithPath =
+            if isEmpty !parts.plPartial then
+              probed
+            else
+              loadWith
+                (wholeAfter parts parseModule)
+                (readAsLoaded probed readEntry)
+                False
+          let mods = map dropPathTriple modsWithPath
           let rtD = desugaredPrelude rsrc
           let coreD = desugaredPrelude csrc
           let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods

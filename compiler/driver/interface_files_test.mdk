@@ -5,7 +5,8 @@
 -- `check` serving its stdlib modules from their files, through the built binary.
 
 import test.{
-  Expectation, expectAll, expectEqual, expectNotEqual, fail, labelFail
+  Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
+  labelFail
 }
 import test_process.{underRoot, withScratchDir}
 import list.{get, indexed, zip, take, drop}
@@ -14,6 +15,7 @@ import int as Int
 import support.util.{lookupAssoc}
 import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.build_cmd.{readPreludeSourcesAs}
+import driver.main_autoprint.{isDriverPin}
 import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
@@ -21,8 +23,12 @@ import driver.interface_files.{
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
   stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedCheckedNotice,
-  seedSessionFacts, seedCheckedLibraries, libraryIdentitiesOf
+  seedSessionFacts, seedCheckedLibraries, libraryIdentitiesOf, stdlibPartParser,
+  servedFromHeads, servedHeads, PartLoad(..), newPartLoad, wholeAfter,
+  savedSyntaxFile
 }
+import frontend.decl_heads.{declHeads, hasHeadBody}
+import types.typecheck.{driveInputsFor}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,
   currentModuleInterfaces
@@ -31,16 +37,16 @@ import types.module_interface_sexp.{encodeModuleFile}
 import types.module_interface_test_support.{
   stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
 }
-import frontend.ast.{Decl(..), Ty(..), noDeclLoc}
+import frontend.ast.{Decl(..), Ty(..), bareDecl, noDeclLoc}
 import frontend.desugar.{desugarPrelude, reserveBinderOrdinals}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
 import frontend.parser.{parseLocated}
-import types.interface_frame.{sha256Hex}
+import types.interface_frame.{noGate, sha256Hex}
 import types.framed_test_support.{treeText, withDigestOf}
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile,
-  moduleDeclsKey, moduleDeclsGate, encodeModuleDecls
+  SyntaxPart(..), moduleDeclsKey, moduleDeclsGate, readModulePart
 }
 import types.prelude_interface.{InterfaceKey(..)}
 import types.prelude_elab.{binderSpan, relocDecls}
@@ -54,7 +60,7 @@ test "saved module syntax uses the caller's exact text and source spans" = withS
     let key = moduleDeclsKey "a" digest "test-compiler"
     let saved = do
       _ <- writeFile path original
-      writeFile (path ++ "d") (encodeModuleDecls key (parseLocated original))
+      writeFile (path ++ "d") (savedSyntaxFile key (parseLocated original))
     match saved
       Err e => fail e
       Ok _ =>
@@ -78,6 +84,171 @@ test "saved module syntax uses the caller's exact text and source spans" = withS
             (Some "compiler")
             (moduleDeclsGate "a" digest "other-compiler" key),
         ])
+
+-- A stdlib of two modules in [dir], `lib` and `entry` which imports it, each
+-- with its saved syntax beside it, and a part parser over them that reads
+-- [part] of every module but `entry`.  Gives the parser, the two paths and the
+-- paths the parser says it gave in part.
+partStdlib : SyntaxPart ->
+  String ->
+  <IO> Option (String -> String -> <IO> Option (List Decl), String, String, PartLoad)
+partStdlib part dir =
+  let save name src =
+    let path = "\{dir}/\{name}.mdk"
+    let key = moduleDeclsKey name (sha256Hex src) "test-compiler"
+    do
+      _ <- writeFile path src
+      _ <- writeFile (path ++ "d") (savedSyntaxFile key (parseLocated src))
+      Ok path
+  match (save "lib" libSrc, save "entry" entrySrc)
+    (Ok lib, Ok entry) =>
+      let state = newPartLoad ()
+      let parser =
+        stdlibPartParser
+          part
+          entry
+          state
+          ePutStrLn
+          (shippedInputsFor "test-compiler" dir "" "")
+      Some (path src => toOption (parser path src), lib, entry, state)
+    _ => None
+
+libSrc : String
+libSrc = "import list.{map}\n\ntwice : Int -> Int\ntwice n = n + n\n"
+
+entrySrc : String
+entrySrc = "import lib.{twice}\n\nfour = twice 2\n"
+
+test "a part parser gives the part of every stdlib module but the entry, and says which" = withScratchDir
+  (dir => match partStdlib HeadsPart dir
+    None => fail "the scratch stdlib was not written"
+    Some (parser, lib, entry, state) =>
+      let libDecls = parser lib libSrc
+      let entryDecls = parser entry entrySrc
+      let partialThen = !state.plPartial
+      let edited = parser lib (libSrc ++ "\n")
+      -- The load after: a module given whole is given again for the text it
+      -- was given for, and [never] reads every other.
+      let never = _ _ => Ok []
+      let again path src = toOption (wholeAfter state never path src)
+      expectAll
+        [
+          expectEqual
+            (Some (treeText (declHeads isDriverPin (parseLocated libSrc))))
+            (map treeText libDecls),
+          expectEqual
+            (Some (treeText (parseLocated entrySrc)))
+            (map treeText entryDecls),
+          -- A text the saved syntax was not written for is parsed, whole.
+          expectEqual
+            (Some (treeText (parseLocated (libSrc ++ "\n"))))
+            (map treeText edited),
+          expectEqual [lib] partialThen,
+          expectEqual
+            (Some (treeText (parseLocated entrySrc)))
+            (map treeText (again entry entrySrc)),
+          expectEqual
+            (Some (treeText []))
+            (map treeText (again entry (entrySrc ++ "\n"))),
+          expectEqual
+            (Some (treeText (parseLocated (libSrc ++ "\n"))))
+            (map treeText (again lib (libSrc ++ "\n"))),
+          expectEqual (Some (treeText [])) (map treeText (again lib libSrc)),
+        ])
+
+test "a part parser asked for imports gives a module's import declarations alone" = withScratchDir
+  (dir => match partStdlib ImportsPart dir
+    None => fail "the scratch stdlib was not written"
+    Some (parser, lib, _, state) => expectAll [
+      expectEqual
+        (Some (treeText (take 1 (parseLocated libSrc))))
+        (map treeText (parser lib libSrc)),
+      expectEqual [lib] !state.plPartial,
+    ])
+
+-- Of the saved syntax beside the stdlib module at [path], what is wrong with
+-- its parts, or nothing: the heads are `declHeads` of the whole under the pins
+-- the check door keeps, and the imports are the whole's import declarations.
+-- A module with no saved syntax (the prelude's two) says nothing.
+partsFault : String -> <FileRead> List String
+partsFault path = match readFile (path ++ "d")
+  Err _ => []
+  Ok text => match (
+    readModulePart ImportsPart noGate text,
+    readModulePart HeadsPart noGate text,
+    readModulePart WholePart noGate text,
+  )
+    (Ok (_, imports), Ok (_, heads), Ok (_, whole)) =>
+      let headsOk = treeText heads == treeText (declHeads isDriverPin whole)
+      let importsOk =
+        treeText imports
+          == treeText
+            (filter
+              (d => match bareDecl d
+                DUse _ _ _ => True
+                _ => False)
+              whole)
+      if headsOk && importsOk then
+        []
+      else
+        ["\{path}: heads \{debug headsOk}, imports \{debug importsOk}"]
+    _ =>
+      if S.startsWith "(medaka-module-syntax " text then
+        ["\{path}: a part does not read"]
+      else
+        []
+
+test "the saved heads and imports of every stdlib module are those of its saved whole" =
+  let root = underRoot "stdlib"
+  let paths = stdlibModulePaths root
+  let saved = filter (path => isOk (readFile (path ++ "d"))) paths
+  expectAll
+    [
+      expectEqual [] (flatMap partsFault paths),
+      -- The tree under test has its interface files written, or the row above
+      -- holds of nothing.
+      expectTrue (length saved > 10),
+    ]
+
+-- A load of `lib` then `entry`, `lib` given as [libDecls] from the file
+-- [libPath].
+loadedWith : String -> List Decl -> List (String, String, List Decl)
+loadedWith libPath libDecls = [
+  ("lib", libPath, libDecls),
+  ("entry", "entry.mdk", parseLocated entrySrc),
+]
+
+test "heads a load read are the heads a whole load is handed on as, or the load is refused" =
+  let inputs = driveInputsFor None False ["lib"]
+  let serving = ServedLibraries { slIds = ["lib"], slDiags = omEmpty }
+  let nothing = ServedLibraries { slIds = [], slDiags = omEmpty }
+  let whole = loadedWith "lib.mdk" (parseLocated libSrc)
+  let heads = loadedWith "lib.mdk" (declHeads isDriverPin (parseLocated libSrc))
+  let texts loaded = map ((_, _, decls) => treeText decls) loaded
+  expectAll
+    [
+      -- Read as heads and served: handed on as read.
+      expectEqual
+        (Some (texts (servedHeads inputs serving whole)))
+        (map texts (servedFromHeads inputs serving ["lib.mdk"] heads)),
+      -- Read whole and served: its heads are cut here, as before.
+      expectEqual
+        (Some (texts (servedHeads inputs serving whole)))
+        (map texts (servedFromHeads inputs serving [] whole)),
+      expectEqual
+        [True, False]
+        (map
+          ((_, _, decls) => any hasHeadBody decls)
+          (servedHeads inputs serving whole)),
+      -- Read as heads and checked: the load is to be taken again.
+      expectEqual
+        None
+        (map texts (servedFromHeads inputs nothing ["lib.mdk"] heads)),
+      -- The entry is never served.
+      expectEqual
+        None
+        (map texts (servedFromHeads inputs serving ["entry.mdk"] whole)),
+    ]
 
 -- ── the prelude texts' loader ───────────────────────────────────────────────
 -- Each case copies the stdlib's prelude files into a directory of its own with

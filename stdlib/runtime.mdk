@@ -777,10 +777,10 @@ extern osEntropyBytes : Int -> <Rand> Array Int
 -- # Hashing
 
 -- Specified deterministic algorithms, implemented in runtime/medaka_rt.c:
--- hashInt/hashChar/hashFloat = SplitMix64-finalizer mix, hashString =
--- FNV-1a, hashBool = 0/1; all masked to [0, 2^30) (non-negative).  Called by
--- the primitive `Hashable` impls in core.mdk; derived/compound impls compose
--- them via `hash`.
+-- hashInt/hashChar/hashFloat = SplitMix64-finalizer mix, hashString = the
+-- UTF-8 bytes eight at a time, hashBool = 0/1; all masked to [0, 2^30)
+-- (non-negative).  Called by the primitive `Hashable` impls in core.mdk;
+-- derived/compound impls compose them via `hash`.
 
 -- | The hash of an integer.
 extern hashInt : Int -> Int

@@ -1,5 +1,5 @@
 # META
-source_lines=6182
+source_lines=6209
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -4049,18 +4049,47 @@ pFloatToBytes64 _ = panic "floatToBytes64: not a Float"
 -- The native mdk_hash_* are a SplitMix64/FNV-1a spec over uint64. We reproduce
 -- them faithfully on `U64` above (issue #98: an approximate
 -- mixer made `medaka run` and `medaka build` disagree on hash values, both silent).
--- hashInt/hashChar/hashFloat = mix64 then mask to [0, 2^30); hashString = 64-bit
--- FNV-1a; hashBool = 0/1. `n`/codepoint arrive as the untagged native Int, so a
--- negative Int's two's-complement 64-bit value flows straight into
--- `U64.truncate`.
+-- hashInt/hashChar/hashFloat = mix64 then mask to [0, 2^30); hashString = the
+-- UTF-8 bytes eight at a time, then mix64 and the mask; hashBool = 0/1.
+-- `n`/codepoint arrive as the untagged native Int, so a negative Int's
+-- two's-complement 64-bit value flows straight into `U64.truncate`.
 
--- One 64-bit FNV-1a step: h = (h XOR byte) * prime (low 64 bits).
-fnvStep64 : U64 -> Int -> U64
-fnvStep64 h byte = U64.bitXor h (U64.truncate byte) * 0x100000001B3
+-- One step of the string hash over a 64-bit word: h = (rotl(h, 5) XOR w) * K.
+stringHashStep : U64 -> U64 -> U64
+stringHashStep h w = U64.bitXor (U64.rotateLeft h 5) w * 0x517CC1B727220A95
 
-fnvFold64 : List Int -> U64 -> U64
-fnvFold64 [] h = h
-fnvFold64 (x :: xs) h = fnvFold64 xs (fnvStep64 h x)
+-- The `count` bytes of `bs` from `at` as one word, low byte first.
+bytesLEToU64 : Array Int -> Int -> Int -> U64
+bytesLEToU64 bs at count = go (count - 1) 0
+  where
+    go i acc
+      | i < 0 = acc
+      | otherwise =
+        go (i - 1) (acc * 256 + U64.truncate (arrayGetUnsafe (at + i) bs))
+
+-- The whole words of the `n` bytes of `bs`, then its last eight bytes when
+-- bytes are left over. `n` is eight or more.
+stringHashWords : Array Int -> Int -> U64 -> U64
+stringHashWords bs n h0 = go 0 h0
+  where
+    go i h
+      | i + 8 <= n = go (i + 8) (stringHashStep h (bytesLEToU64 bs i 8))
+      | i < n = stringHashStep h (bytesLEToU64 bs (n - 8) 8)
+      | otherwise = h
+
+-- The state of the string hash after every byte of `bs`, before mix64: it
+-- starts as the seed XOR the byte count, and a string under eight bytes is one
+-- zero-padded word.
+stringHashState : Array Int -> U64
+stringHashState bs =
+  let n = arrayLength bs
+  let h = U64.bitXor 0x9E3779B97F4A7C15 (U64.truncate n)
+  if n == 0 then
+    h
+  else if n < 8 then
+    stringHashStep h (bytesLEToU64 bs 0 n)
+  else
+    stringHashWords bs n h
 
 -- 8 big-endian bytes (bs[0] = MSB, as floatToBytes64 emits) -> uint64.
 bytesBEToU64 : Array Int -> U64
@@ -4110,9 +4139,7 @@ pHashFloat _ = panic "hashFloat: not a Float"
 
 pHashString : Value e -> <e> Value e
 pHashString (VString s) =
-  VInt
-    (u64Low30
-      (fnvFold64 (arrayToListG (stringToUtf8Bytes s)) 0xCBF29CE484222325))
+  VInt (u64Low30 (u64Mix (stringHashState (stringToUtf8Bytes s))))
 pHashString _ = panic "hashString: not a String"
 
 pFloatToString : Value e -> <e> Value e
@@ -7476,11 +7503,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pFloatToBytes64" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pFloatToBytes64" ((PCon "VFloat" (PVar "f"))) (EBlock (DoLet false false (PVar "bs") (EApp (EVar "floatToBytes64") (EVar "f"))) (DoExpr (EApp (EVar "VArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 8))) (ELam ((PVar "i")) (EApp (EVar "VInt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "bs")))))))))
 (DFunDef false "pFloatToBytes64" (PWild) (EApp (EVar "panic") (ELit (LString "floatToBytes64: not a Float"))))
-(DTypeSig false "fnvStep64" (TyFun (TyCon "U64") (TyFun (TyCon "Int") (TyCon "U64"))))
-(DFunDef false "fnvStep64" ((PVar "h") (PVar "byte")) (EBinOp "*" (EApp (EApp (EVar "U64.bitXor") (EVar "h")) (EApp (EVar "U64.truncate") (EVar "byte"))) (ELit (LInt 1099511628211))))
-(DTypeSig false "fnvFold64" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "U64") (TyCon "U64"))))
-(DFunDef false "fnvFold64" ((PList) (PVar "h")) (EVar "h"))
-(DFunDef false "fnvFold64" ((PCons (PVar "x") (PVar "xs")) (PVar "h")) (EApp (EApp (EVar "fnvFold64") (EVar "xs")) (EApp (EApp (EVar "fnvStep64") (EVar "h")) (EVar "x"))))
+(DTypeSig false "stringHashStep" (TyFun (TyCon "U64") (TyFun (TyCon "U64") (TyCon "U64"))))
+(DFunDef false "stringHashStep" ((PVar "h") (PVar "w")) (EBinOp "*" (EApp (EApp (EVar "U64.bitXor") (EApp (EApp (EVar "U64.rotateLeft") (EVar "h")) (ELit (LInt 5)))) (EVar "w")) (ELit (LU64 1367130551 656542357))))
+(DTypeSig false "bytesLEToU64" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "U64")))))
+(DFunDef false "bytesLEToU64" ((PVar "bs") (PVar "at") (PVar "count")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 256))) (EApp (EVar "U64.truncate") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "at") (EVar "i"))) (EVar "bs"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "count") (ELit (LInt 1)))) (ELit (LInt 0)))))
+(DTypeSig false "stringHashWords" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyCon "U64")))))
+(DFunDef false "stringHashWords" ((PVar "bs") (PVar "n") (PVar "h0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "h")) (EIf (EBinOp "<=" (EBinOp "+" (EVar "i") (ELit (LInt 8))) (EVar "n")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 8)))) (EApp (EApp (EVar "stringHashStep") (EVar "h")) (EApp (EApp (EApp (EVar "bytesLEToU64") (EVar "bs")) (EVar "i")) (ELit (LInt 8))))) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "stringHashStep") (EVar "h")) (EApp (EApp (EApp (EVar "bytesLEToU64") (EVar "bs")) (EBinOp "-" (EVar "n") (ELit (LInt 8)))) (ELit (LInt 8)))) (EIf (EVar "otherwise") (EVar "h") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "h0"))))
+(DTypeSig false "stringHashState" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "U64")))
+(DFunDef false "stringHashState" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "bs"))) (DoLet false false (PVar "h") (EApp (EApp (EVar "U64.bitXor") (ELit (LU64 2654435769 2135587861))) (EApp (EVar "U64.truncate") (EVar "n")))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EVar "h") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 8))) (EApp (EApp (EVar "stringHashStep") (EVar "h")) (EApp (EApp (EApp (EVar "bytesLEToU64") (EVar "bs")) (ELit (LInt 0))) (EVar "n"))) (EApp (EApp (EApp (EVar "stringHashWords") (EVar "bs")) (EVar "n")) (EVar "h")))))))
 (DTypeSig false "bytesBEToU64" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "U64")))
 (DFunDef false "bytesBEToU64" ((PVar "bs")) (EApp (EApp (EApp (EVar "bytesBEGo") (EVar "bs")) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "bytesBEGo" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyCon "U64")))))
@@ -7502,7 +7532,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pHashFloat" ((PCon "VFloat" (PVar "f"))) (EApp (EVar "VInt") (EApp (EVar "u64Low30") (EApp (EVar "u64Mix") (EApp (EVar "bytesBEToU64") (EApp (EVar "floatToBytes64") (EApp (EVar "canonHashFloat") (EVar "f"))))))))
 (DFunDef false "pHashFloat" (PWild) (EApp (EVar "panic") (ELit (LString "hashFloat: not a Float"))))
 (DTypeSig false "pHashString" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pHashString" ((PCon "VString" (PVar "s"))) (EApp (EVar "VInt") (EApp (EVar "u64Low30") (EApp (EApp (EVar "fnvFold64") (EApp (EVar "arrayToListG") (EApp (EVar "stringToUtf8Bytes") (EVar "s")))) (ELit (LU64 3421674724 2216829733))))))
+(DFunDef false "pHashString" ((PCon "VString" (PVar "s"))) (EApp (EVar "VInt") (EApp (EVar "u64Low30") (EApp (EVar "u64Mix") (EApp (EVar "stringHashState") (EApp (EVar "stringToUtf8Bytes") (EVar "s")))))))
 (DFunDef false "pHashString" (PWild) (EApp (EVar "panic") (ELit (LString "hashString: not a String"))))
 (DTypeSig false "pFloatToString" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pFloatToString" ((PCon "VFloat" (PVar "f"))) (EApp (EVar "VString") (EApp (EVar "floatToString") (EVar "f"))))
@@ -9480,11 +9510,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pFloatToBytes64" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pFloatToBytes64" ((PCon "VFloat" (PVar "f"))) (EBlock (DoLet false false (PVar "bs") (EApp (EVar "floatToBytes64") (EVar "f"))) (DoExpr (EApp (EVar "VArray") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 8))) (ELam ((PVar "i")) (EApp (EVar "VInt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "bs")))))))))
 (DFunDef false "pFloatToBytes64" (PWild) (EApp (EVar "panic") (ELit (LString "floatToBytes64: not a Float"))))
-(DTypeSig false "fnvStep64" (TyFun (TyCon "U64") (TyFun (TyCon "Int") (TyCon "U64"))))
-(DFunDef false "fnvStep64" ((PVar "h") (PVar "byte")) (EBinOp "*" (EApp (EApp (EVar "U64.bitXor") (EVar "h")) (EApp (EVar "U64.truncate") (EVar "byte"))) (ELit (LInt 1099511628211))))
-(DTypeSig false "fnvFold64" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "U64") (TyCon "U64"))))
-(DFunDef false "fnvFold64" ((PList) (PVar "h")) (EVar "h"))
-(DFunDef false "fnvFold64" ((PCons (PVar "x") (PVar "xs")) (PVar "h")) (EApp (EApp (EVar "fnvFold64") (EVar "xs")) (EApp (EApp (EVar "fnvStep64") (EVar "h")) (EVar "x"))))
+(DTypeSig false "stringHashStep" (TyFun (TyCon "U64") (TyFun (TyCon "U64") (TyCon "U64"))))
+(DFunDef false "stringHashStep" ((PVar "h") (PVar "w")) (EBinOp "*" (EApp (EApp (EVar "U64.bitXor") (EApp (EApp (EVar "U64.rotateLeft") (EVar "h")) (ELit (LInt 5)))) (EVar "w")) (ELit (LU64 1367130551 656542357))))
+(DTypeSig false "bytesLEToU64" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "U64")))))
+(DFunDef false "bytesLEToU64" ((PVar "bs") (PVar "at") (PVar "count")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 256))) (EApp (EVar "U64.truncate") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "at") (EVar "i"))) (EVar "bs"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EBinOp "-" (EDictApp "count") (ELit (LInt 1)))) (ELit (LInt 0)))))
+(DTypeSig false "stringHashWords" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyCon "U64")))))
+(DFunDef false "stringHashWords" ((PVar "bs") (PVar "n") (PVar "h0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "h")) (EIf (EBinOp "<=" (EBinOp "+" (EVar "i") (ELit (LInt 8))) (EVar "n")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 8)))) (EApp (EApp (EVar "stringHashStep") (EVar "h")) (EApp (EApp (EApp (EVar "bytesLEToU64") (EVar "bs")) (EVar "i")) (ELit (LInt 8))))) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "stringHashStep") (EVar "h")) (EApp (EApp (EApp (EVar "bytesLEToU64") (EVar "bs")) (EBinOp "-" (EVar "n") (ELit (LInt 8)))) (ELit (LInt 8)))) (EIf (EVar "otherwise") (EVar "h") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "h0"))))
+(DTypeSig false "stringHashState" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "U64")))
+(DFunDef false "stringHashState" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "bs"))) (DoLet false false (PVar "h") (EApp (EApp (EVar "U64.bitXor") (ELit (LU64 2654435769 2135587861))) (EApp (EVar "U64.truncate") (EVar "n")))) (DoExpr (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EVar "h") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 8))) (EApp (EApp (EVar "stringHashStep") (EVar "h")) (EApp (EApp (EApp (EVar "bytesLEToU64") (EVar "bs")) (ELit (LInt 0))) (EVar "n"))) (EApp (EApp (EApp (EVar "stringHashWords") (EVar "bs")) (EVar "n")) (EVar "h")))))))
 (DTypeSig false "bytesBEToU64" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "U64")))
 (DFunDef false "bytesBEToU64" ((PVar "bs")) (EApp (EApp (EApp (EVar "bytesBEGo") (EVar "bs")) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "bytesBEGo" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "U64") (TyCon "U64")))))
@@ -9506,7 +9539,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pHashFloat" ((PCon "VFloat" (PVar "f"))) (EApp (EVar "VInt") (EApp (EVar "u64Low30") (EApp (EVar "u64Mix") (EApp (EVar "bytesBEToU64") (EApp (EVar "floatToBytes64") (EApp (EVar "canonHashFloat") (EVar "f"))))))))
 (DFunDef false "pHashFloat" (PWild) (EApp (EVar "panic") (ELit (LString "hashFloat: not a Float"))))
 (DTypeSig false "pHashString" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pHashString" ((PCon "VString" (PVar "s"))) (EApp (EVar "VInt") (EApp (EVar "u64Low30") (EApp (EApp (EVar "fnvFold64") (EApp (EVar "arrayToListG") (EApp (EVar "stringToUtf8Bytes") (EVar "s")))) (ELit (LU64 3421674724 2216829733))))))
+(DFunDef false "pHashString" ((PCon "VString" (PVar "s"))) (EApp (EVar "VInt") (EApp (EVar "u64Low30") (EApp (EVar "u64Mix") (EApp (EVar "stringHashState") (EApp (EVar "stringToUtf8Bytes") (EVar "s")))))))
 (DFunDef false "pHashString" (PWild) (EApp (EVar "panic") (ELit (LString "hashString: not a String"))))
 (DTypeSig false "pFloatToString" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pFloatToString" ((PCon "VFloat" (PVar "f"))) (EApp (EVar "VString") (EApp (EVar "floatToString") (EVar "f"))))

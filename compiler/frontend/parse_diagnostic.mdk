@@ -282,7 +282,7 @@ problemHelp (QuoteAfterBlock False) =
     "to end the block's text with a quote, escape it: `\\\"` before the closing `\"\"\"`"
 problemHelp (QuoteAfterBlock True) =
   Some
-    "append the quote outside the block, `r\"\"\"...\"\"\" ++ \"\\\"\"`, or use a plain `\"\"\"` block and escape it as `\\\"`"
+    "write the text as `r#\"...\"#`, which ends only at `\"#` and so may hold any quotes"
 problemHelp RawStringAfterDot =
   Some "insert a space between the `r` and the opening quote"
 problemHelp PositiveIntOverflow =

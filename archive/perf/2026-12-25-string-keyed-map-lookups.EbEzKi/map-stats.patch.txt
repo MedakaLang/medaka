@@ -1,0 +1,126 @@
+diff --git a/compiler/support/stage_count.mdk b/compiler/support/stage_count.mdk
+index 194d87b3e..d55e6c66c 100644
+--- a/compiler/support/stage_count.mdk
++++ b/compiler/support/stage_count.mdk
+@@ -20,6 +20,7 @@
+ -- binding the one being inferred (`-` outside every binding).
+ 
+ import list.{partition, reverse}
++import map as Map
+ import string.{split, startsWith, takeWhile}
+ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
+ import support.util.{joinNl}
+@@ -64,7 +65,7 @@ stageReport () = match !stageCountOn
+ -- Print `stageReport`, then the type-error trace, to stderr.
+ export
+ stageDump : Unit -> <IO> Unit
+-stageDump () = match stageReport () ++ typeTraceReport ()
++stageDump () = match stageReport () ++ typeTraceReport () ++ (if isSome (getEnv "MEDAKA_MAP_STATS") then Map.statReport () else "")
+   "" => ()
+   report => ePutStr report
+ 
+diff --git a/stdlib/map.mdk b/stdlib/map.mdk
+index e46d36727..54666cde1 100644
+--- a/stdlib/map.mdk
++++ b/stdlib/map.mdk
+@@ -402,11 +402,47 @@ isEmpty _ = False
+    None -}
+ export
+ get : Ord k => k -> Map k v -> Option v
+-get _k Tip = None
+-get k (Bin _ k2 v l r) = match compare k k2
+-  Lt => get k l
+-  Gt => get k r
+-  Eq => Some v
++get k m =
++  statCall 0 (size m)
++  getGo k m (statSlot (size m))
++
++getGo : Ord k => k -> Map k v -> Int -> Option v
++getGo _k Tip _ = None
++getGo k (Bin _ k2 v l r) slot =
++  statLevel slot
++  match compare k k2
++    Lt => getGo k l slot
++    Gt => getGo k r slot
++    Eq => Some v
++
++export
++statTable : Array Int
++statTable = arrayMake 40 0
++
++statSlot : Int -> Int
++statSlot n = if n <= 8 then 0 else if n <= 64 then 1 else if n <= 512 then 2 else if n <= 4096 then 3 else 4
++
++statCall : Int -> Int -> Unit
++statCall op n =
++  let i = op * 10 + statSlot n
++  arraySetUnsafe i (arrayGetUnsafe i statTable + 1) statTable
++
++statLevel : Int -> Unit
++statLevel slot =
++  let i = 5 + slot
++  arraySetUnsafe i (arrayGetUnsafe i statTable + 1) statTable
++
++statLevelOf : Int -> Int -> Unit
++statLevelOf op slot =
++  let i = op * 10 + 5 + slot
++  arraySetUnsafe i (arrayGetUnsafe i statTable + 1) statTable
++
++export
++statReport : Unit -> String
++statReport () =
++  let row = op name =>
++    name ++ " calls " ++ debug (map (i => arrayGetUnsafe (op * 10 + i) statTable) [0, 1, 2, 3, 4]) ++ " levels " ++ debug (map (i => arrayGetUnsafe (op * 10 + 5 + i) statTable) [0, 1, 2, 3, 4]) ++ "\n"
++  "map stats by size (<=8, <=64, <=512, <=4096, more)\n" ++ row 0 "get" ++ row 1 "has" ++ row 2 "insert"
+ 
+ {- | `m[k]` is the value at `k`.
+ 
+@@ -426,11 +462,18 @@ export impl Index (Map k v) k v requires Ord k, Debug k where
+    False -}
+ export
+ has : Ord k => k -> Map k v -> Bool
+-has _k Tip = False
+-has k (Bin _ k2 _ l r) = match compare k k2
+-  Lt => has k l
+-  Gt => has k r
+-  Eq => True
++has k m =
++  statCall 1 (size m)
++  hasGo k m (statSlot (size m))
++
++hasGo : Ord k => k -> Map k v -> Int -> Bool
++hasGo _k Tip _ = False
++hasGo k (Bin _ k2 _ l r) slot =
++  statLevelOf 1 slot
++  match compare k k2
++    Lt => hasGo k l slot
++    Gt => hasGo k r slot
++    Eq => True
+ 
+ {- | The value at `k`, or `d` when the key is absent.
+ 
+@@ -458,11 +501,18 @@ export
+ insert : Ord k => k -> v -> Map k v -> Map k v
+ -- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
+ -- lint-disable-next-line rule-threaded-invariant
+-insert k v Tip = singleton k v
+-insert k v (Bin s k2 v2 l r) = match compare k k2
+-  Lt => balanceL k2 v2 (insert k v l) r
+-  Gt => balanceR k2 v2 l (insert k v r)
+-  Eq => Bin s k v l r
++insert k v m =
++  statCall 2 (size m)
++  insertGo k v m (statSlot (size m))
++
++insertGo : Ord k => k -> v -> Map k v -> Int -> Map k v
++insertGo k v Tip _ = singleton k v
++insertGo k v (Bin s k2 v2 l r) slot =
++  statLevelOf 2 slot
++  match compare k k2
++    Lt => balanceL k2 v2 (insertGo k v l slot) r
++    Gt => balanceR k2 v2 l (insertGo k v r slot)
++    Eq => Bin s k v l r
+ 
+ {- | The map with `v` stored at `k`, combining with an existing value.
+ 

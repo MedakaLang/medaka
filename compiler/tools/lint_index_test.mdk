@@ -708,7 +708,7 @@ f x = x
         ]
 
 -- Two same-length sources that differ in one exported signature and collide
--- under `hashString` (FNV-1a masked to 30 bits), the key row shards once used.
+-- under `hashString` (masked to 30 bits), the key row shards once used.
 -- Found by a birthday search over a free 8-letter trailing comment.
 collideA : String
 collideA =
@@ -717,7 +717,7 @@ import list.{map}
 
 export zorble : Int -> Bool
 zorble n = n > 0
--- kdyesfjj
+-- fuclvrvc
 """
 
 collideB : String
@@ -727,7 +727,7 @@ import list.{map}
 
 export zorble : Int -> Char
 zorble n = n > 0
--- jpsicaii
+-- bszyteaq
 """
 
 test "a same-length edit that collides under the 30-bit hash is still seen" =

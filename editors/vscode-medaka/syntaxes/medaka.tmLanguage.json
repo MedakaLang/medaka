@@ -6,6 +6,7 @@
   "patterns": [
     { "include": "#shebang" },
     { "include": "#comment" },
+    { "include": "#raw-string-hashed" },
     { "include": "#raw-string-triple" },
     { "include": "#raw-string" },
     { "include": "#string" },
@@ -53,6 +54,12 @@
       "begin": "\\{-",
       "end": "-\\}",
       "patterns": [{ "include": "#comment-block-nested" }]
+    },
+    "raw-string-hashed": {
+      "comment": "Raw hashed literal: any text over any number of lines, no escapes or interpolation, ends at the first quote followed by as many hashes as opened it. Listed before the other raw forms so the r is never read as an identifier.",
+      "name": "string.quoted.double.raw.medaka",
+      "begin": "(?<![A-Za-z0-9_'])r(#+)\"",
+      "end": "\"\\1"
     },
     "raw-string-triple": {
       "comment": "Raw triple-quoted literal: multi-line, no escapes or interpolation, ends at the first triple quote. Listed before #string so the r is never read as an identifier.",

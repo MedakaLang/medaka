@@ -120,6 +120,7 @@ import types.tc_mono.{
   unrigidSig,
 }
 import types.tc_diag_text.{
+  unqualified,
   ambiguousImplMsg,
   elselessIfHelp,
   appendsNumber,
@@ -3065,7 +3066,7 @@ numlitReframeLoc _mctx None = False
 -- a bare literal-vs-type mismatch.  `Int` is the numeric default the literal takes.
 numlitMismatchMsg : ModuleCtx -> Option Loc -> List Mono -> String
 numlitMismatchMsg mctx loc args0 =
-  let args = typesHere mctx args0
+  let args = typesHere mctx (map unqualified args0)
   match numlitCtxKind mctx loc
     Some JoinIf =>
       "`if` branches have different types: Int vs \{ppMonosShared args}"

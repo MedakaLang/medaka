@@ -205,6 +205,7 @@ qualifierBinderTypeMsg : String -> String -> String
 qualifierLabelOrderMsg : String -> Param -> Param -> String
 qualifierShapeMsg : String -> String -> String
 quotedNames : List String -> String
+refusalSubject : String -> String
 renderAtomsOrEmpty : List Atom -> String
 renderCallArg : Expr -> Option String
 renderCallArgs : List Expr -> Option (List String)
@@ -212,6 +213,7 @@ renderDeclaredRow : List Atom -> List String -> String
 renderEffTailVars : List String -> String
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderKindArrow : List Kind -> String
+renderedSides : (String -> TyConOrigin -> Bool) -> Mono -> Mono -> (String, String)
 repeatedFieldMsg : String -> String -> String
 repeatedPatFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
@@ -262,6 +264,7 @@ undeclaredImplPrerequisiteMsg : String -> String -> String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String
+unqualified : Mono -> Mono
 unreachableAltWarning : DeadAlt -> String
 unreachableArmWarning : String
 updateMultiCtorMsg : String -> String -> String -> List String -> List String -> String

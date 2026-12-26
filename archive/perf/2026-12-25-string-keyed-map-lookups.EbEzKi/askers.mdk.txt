@@ -1,0 +1,109 @@
+-- askers.mdk <perf script -F period,ip,sym> [rows]: who asks for the ordered-map lookups.
+-- A sample is walked from its leaf up to the first frame that is neither the collector, the
+-- runtime, a comparison instance nor a function of `map`, `set` or `support.ordmap`: the asker.
+import fs.{readLines}
+import hex
+import io.{eprintln}
+import list.{head, drop, sortBy, take, reverse}
+import map as Map
+import regex as R
+import string.{startsWith, trim, replaceAll, replaceFirst, splitOnce, contains}
+
+data Kind = KMem | KCmp | KMap | KRun | KOther deriving (Eq)
+
+decoded : String -> String
+decoded sym =
+  if startsWith "mdk.user." sym then resultOr sym (Hex.decodeString (replaceFirst "mdk.user." "" sym))
+  else if startsWith "mdk.impl." sym then
+    match splitOnce "." (replaceFirst "mdk.impl." "" sym)
+      Some (a, b) => "impl " ++ resultOr a (Hex.decodeString a) ++ "." ++ resultOr b (Hex.decodeString b)
+      None => sym
+  else sym
+
+moduleOf : R.Regex -> String -> String
+moduleOf seg name =
+  match head (R.findAll seg name)
+    None => ""
+    Some m => resultOr m.text (Hex.decodeString (replaceAll "__" "" (replaceFirst "m" "" m.text)))
+
+pretty : R.Regex -> String -> String
+pretty seg name =
+  fold
+    (acc m => replaceAll m.text (resultOr m.text (Hex.decodeString (replaceAll "__" "" (replaceFirst "m" "" m.text))) ++ ".") acc)
+    name
+    (R.findAll seg name)
+
+kindOf : R.Regex -> String -> Kind
+kindOf seg name =
+  if startsWith "__mem" name || startsWith "__str" name || startsWith "mem" name then KMem
+  else if startsWith "impl " name then (if contains "Ord" name || contains "Eq" name then KCmp else KOther)
+  else if startsWith "GC_" name || startsWith "mdk_" name || startsWith "__" name || startsWith "pthread" name || startsWith "[" name || name == "" then KRun
+  else
+    let m = moduleOf seg name
+    if m == "map" || m == "set" || m == "support.ordmap" then KMap else KOther
+
+-- (leaf kind, outermost map frame, asker) of one sample's frames, leaf first.
+walk : Map.Map String (Kind, String) -> List String -> Option Kind -> String -> (Kind, String, String)
+walk table frames leaf entry =
+  match frames
+    [] => (optionOr KRun leaf, entry, "(no asker)")
+    f :: rest =>
+      match Map.get f table
+        None => walk table rest leaf entry
+        Some (k, name) =>
+          if k == KOther then (optionOr KOther leaf, entry, name)
+          else if k == KRun then walk table rest leaf entry
+          else walk table rest (if isSome leaf then leaf else Some k) (if k == KMap then name else entry)
+
+kindName : Kind -> String
+kindName k = match k
+  KMem => "memcmp"
+  KCmp => "comparison instance"
+  KMap => "map code"
+  KRun => "allocation and collector"
+  KOther => "other"
+
+report title total n rows =
+  println "== \{title}"
+  each ((k, c) => println "  \{c * 10000 / total}\t\{k}") (take n (sortBy (a b => compare (snd b) (snd a)) rows))
+
+tally : List (String, Int) -> List (String, Int)
+tally rows = Map.entries (fold (m (k, c) => Map.insertWith (+) k c m) Map.empty rows)
+
+-- Samples as (period, frames leaf first).
+samples : List String -> Int -> List String -> List (Int, List String) -> List (Int, List String)
+samples ls period frames acc =
+  match ls
+    [] => if period > 0 then (period, reverse frames) :: acc else acc
+    l :: rest =>
+      if startsWith "\t" l then
+        samples rest period (optionOr "" (map snd (splitOnce " " (trim l))) :: frames) acc
+      else if trim l == "" then
+        samples rest 0 [] (if period > 0 then (period, reverse frames) :: acc else acc)
+      else samples rest (optionOr 0 (stringToInt (trim l))) [] acc
+
+main =
+  let file = optionOr "" (head (args ()))
+  let n = optionOr 30 (flatMap stringToInt (head (drop 1 (args ()))))
+  match readLines file
+    Err e =>
+      eprintln "cannot read \{file}: \{display e}"
+      exit 2
+    Ok ls =>
+      let seg = R.compileOrPanic "m[0-9a-f]+__"
+      let ss = samples ls 0 [] []
+      let syms = fold (m (_, fs) => fold (m2 f => Map.insert f () m2) m fs) Map.empty ss
+      let table = Map.fromList (map (f => let d = decoded f in (f, (kindOf seg d, d))) (Map.keys syms))
+      let rows = map ((p, fs) => (p, walk table fs None "")) ss
+      let leaves = map ((p, fs) => (p, optionOr "" (map (f => optionOr f (map snd (Map.get f table))) (head fs)), walk table fs None "")) ss
+      let total = sum (map fst rows)
+      let inMap = filter ((_, (_, entry, _)) => entry /= "") rows
+      let outside = filter ((_, (leaf, entry, _)) => entry == "" && (leaf == KMem || leaf == KCmp)) rows
+      println "samples \{length ss}, period total \{total}; shares in hundredths of a percent of all instructions"
+      println "under a map, set or ordmap function: \{sum (map fst inMap) * 10000 / total}"
+      report "under a map function, by where the instruction is" total 6 (tally (map ((p, (leaf, _, _)) => (kindName leaf, p)) inMap))
+      report "under a map function, by the map function entered" total n (tally (map ((p, (_, entry, _)) => (pretty seg entry, p)) inMap))
+      report "under a map function, by asker" total n (tally (map ((p, (_, _, asker)) => (pretty seg asker, p)) inMap))
+      report "under a map function, by leaf symbol" total n (tally (flatMap ((p, leaf, (_, entry, _)) => if entry /= "" then [(pretty seg leaf, p)] else []) leaves))
+      println "string and key comparison outside any map function: \{sum (map fst outside) * 10000 / total}"
+      report "comparison outside a map function, by asker" total n (tally (map ((p, (_, _, asker)) => (pretty seg asker, p)) outside))

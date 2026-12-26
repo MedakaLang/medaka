@@ -1,0 +1,16 @@
+#!/bin/sh
+# run.sh: instructions of each mode at three sizes; lookups and builds apart, the key gathering subtracted.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+cd "$S/wt-mk" || exit 2
+B="$S/mk/bench/bench"
+ins() { GC_MARKERS=1 perf stat -x, -e instructions:u -o "$S/mk/bench/p.txt" "$@" > "$S/mk/bench/p.out" 2>&1; awk -F, '/instructions/ {print $1}' "$S/mk/bench/p.txt"; }
+for spec in "32 200000 50000" "1000 6000 1500" "30000 200 50"; do
+  set -- $spec; n=$1; r=$2; b=$3
+  prep=$(ins "$B" prep "$n" 0 compiler 1)
+  for mode in map hmap hashmap; do
+    base=$(ins "$B" "$mode" "$n" 0 compiler 1)
+    look=$(ins "$B" "$mode" "$n" "$r" compiler 1); depth=$(grep -o "depth=[0-9]*" "$S/mk/bench/p.out")
+    bld=$(ins "$B" "$mode" "$n" 0 compiler "$b")
+    awk -v m="$mode" -v n="$n" -v r="$r" -v b="$b" -v base="$base" -v look="$look" -v bld="$bld" -v d="$depth" 'BEGIN {printf "%-8s n=%-6d %-9s per lookup %7.1f   per insert %7.1f\n", m, n, d, (look-base)/(r*2*n), (bld-base)/((b-1)*n)}'
+  done
+done

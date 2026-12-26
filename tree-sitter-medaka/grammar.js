@@ -136,10 +136,15 @@ module.exports = grammar({
     /* Raw literals take no escapes and no interpolation. `r` is the token's first
      * character, so `xr"a"` lexes as ident `xr` then a string, and `r "x"` is an
      * application (the `"` must follow the `r` directly). A one-line body stops at
-     * the first `"` and may not cross a line break; a triple body stops at `"""`. */
+     * the first `"` and may not cross a line break; a triple body stops at `"""`.
+     * A hashed body stops at the first `"` its hashes follow and may cross line
+     * breaks. A regular token cannot count hashes, so one and two are spelled out;
+     * the compiler's lexer takes any number. */
     raw_string_lit: $ => token(choice(
       /r"[^"\r\n]*"/,
       /r"""([^"]|"[^"]|""[^"])*"""/,
+      /r#"([^"]|"+[^"#])*"+#/,
+      /r##"([^"]|"+(#"+)*([^"#]|#[^"#]))*"+(#"+)*##/,
     )),
     char_lit:   $ => /'([^'\\]|\\.)'/,
     bool_lit:   $ => choice('True', 'False'),

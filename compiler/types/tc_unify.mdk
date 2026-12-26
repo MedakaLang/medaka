@@ -103,13 +103,13 @@ import types.tc_diag.{
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
   orderRefusal, orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg,
-  authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
-  constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
-  doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
-  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
-  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
-  residualFailureMsg, mismatchSides, sameSpellingHint, sharedLabelClause,
-  shapeMismatchHint, typeMismatchMsg, starSpelling
+  refusalSubject, authorityTermTextIn, closedJoinMismatchMsg,
+  closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
+  deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp, appendsNumber,
+  interpolateHelp, indexRowMismatchMsg, joinMismatchMsg,
+  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
+  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
+  sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -1608,12 +1608,12 @@ boundFailureMsg : ModuleCtx ->
   String
 boundFailureMsg mctx name label lower lo hi upper written =
   if mentionsOpened mctx upper then
-    "`\{name}` reaches \{lo} where only \{hi} is admitted, the authority of the value this arm or clause opened; derive the operation from the opened value, or widen the declared row to the label bare"
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the authority of the value this arm or clause opened; derive the operation from the opened value, or widen the declared row to the label bare"
   else if authHasVars upper
     && binderIn mctx.mcCells.displayHiddenBindersRef upper then
-    "`\{name}` reaches \{lo} where only \{hi} is admitted: the `display` call written here is this module's own, not the prelude's, so the string is not known to derive from \{hi}; build it with `++` from the named argument"
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted: the `display` call written here is this module's own, not the prelude's, so the string is not known to derive from \{hi}; build it with `++` from the named argument"
   else if authHasVars upper && allList authvarIsPattern (authVars upper) then
-    "`\{name}` reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; build the value by appending to the named argument, `root ++ suffix`, or widen the declared row to the label bare"
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; build the value by appending to the named argument, `root ++ suffix`, or widen the declared row to the label bare"
   else if authHasVars upper then
     ordinaryBoundFailureMsg mctx name label lower lo hi upper
   else if solvedUpper mctx written then match authorityPathRefusal lower upper
@@ -1621,9 +1621,9 @@ boundFailureMsg mctx name label lower lo hi upper written =
       let remedy = match why
         ClimbsOut => "write the path without the `..`"
         FinalDots _ => "end the path with a `/`"
-      "`\{name}` reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
+      "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
     None =>
-      "`\{name}` reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
+      "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
   else match (
     orderRefusal lower upper,
     authConsts upper,
@@ -1635,7 +1635,7 @@ boundFailureMsg mctx name label lower lo hi upper written =
       let why = match authorityPathRefusal lower upper
         Some refusal => "; \{pathRefusalText refusal}"
         None => ""
-      "`\{name}` reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
+      "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
 
 -- An ordinary binder: an extension of it is the whole domain.  The `*` is
 -- offered, spelled with the program's own label, only when the body
@@ -1650,7 +1650,7 @@ ordinaryBoundFailureMsg : ModuleCtx ->
   String
 ordinaryBoundFailureMsg mctx name label lower lo hi upper =
   let head =
-    "`\{name}` reaches \{lo} where only \{hi} is admitted, an authority the caller chooses"
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, an authority the caller chooses"
   let extended =
     filterList
       (c => IdMap.has (authvarId c) mctx.mcCells.extendedBindersRef.value)

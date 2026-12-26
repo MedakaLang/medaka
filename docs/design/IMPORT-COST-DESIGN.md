@@ -133,12 +133,17 @@ In memory the loader's record of a checked module carries a handle to the file a
 declaration list. A stage that still wants declarations asks the handle for them and
 gets what it gets today, so the stages move one at a time.
 
-The first move needs none of that. The saved syntax gains a second part, the module's
-heads as `declHeads` gives them, written when the file is. The loader reads heads; what
-a module needs to be served is its file's key, its imports and the drive's key, none of
-which is a body; a module that turns out not to be served, and every module of a drive
-that reads bodies, is read again whole. One producer writes the heads, and a test holds
-the saved heads of every stdlib module equal to `declHeads` of its saved syntax.
+The first move needs none of that, and is in the tree (`types.prelude_decls`,
+`driver.interface_files.stdlibPartParser`). The saved syntax is three parts, each a line
+with its own digest and its place in the header: the module's imports, its heads as
+`declHeads` gives them, and the whole. A reader cuts out, hashes and decodes one. What a
+module needs to be served is its file's key, its imports and the drive's key, none of
+which is a body, so `check` loads heads and takes the load again, whole, only when a
+module read so turns out to be checked. What says whether a kept object answers a `run`
+is each module's file and source, so a `run` that may be kept loads imports and takes
+the load again once nothing was kept. The second load parses no module the first parsed
+whole. One writer cuts the heads, and a test holds the saved heads of every stdlib
+module equal to `declHeads` of its saved whole.
 
 Who reads a library body, by reading the drivers (the survey is in the report):
 
@@ -262,7 +267,10 @@ lands with its numbers.
    member, is 0.15% of the compiler's own check and is left to step 5, which removes it.
 2. **Heads saved beside the syntax** (§3) and read first by `check`; a module that is not
    served is read again whole. `refuseHeads` already makes a check of heads an internal
-   error.
+   error. Done, with the imports as a third part that a `run` reads to find its kept
+   object: on the four-import script `check` 361 M to 286 M instructions, a repeated
+   `run` 179 M to 55 M (52 ms to 28 ms), a first `run` 638 M to 647 M
+   (`archive/perf/2026-12-26-saved-syntax-parts.dzqOKL/REPORT.md`).
 3. **The target gate's facts of a library module saved** with its interface, then `run`
    on the VM reads heads too; its fallback to a whole lowering reads the syntax whole.
 4. **The surface and the heads** saved and read in place of declarations (§3).

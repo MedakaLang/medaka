@@ -1893,7 +1893,7 @@ rngRuntimeLines callW _tailW = [
 
 -- ── W8 Hashable per-type hashers — SPECIFIED, byte-identical to medaka_rt.c ────
 -- hashInt/hashChar : SplitMix64 finalizer (mix64) of the value, masked to [0,2^30).
--- hashBool : 0/1 direct.  hashString : FNV-1a over UTF-8 BYTES, masked.  hashFloat
+-- hashBool : 0/1 direct.  hashString : the UTF-8 bytes eight at a time.  hashFloat
 -- is DEFERRED (W8b, Float work).  Mask 0x3FFFFFFF = 2^30-1 fits i31 (non-negative).
 export
 hashRuntimeLines : (String -> Int -> String) ->
@@ -1918,23 +1918,44 @@ hashRuntimeLines callW _tailW = [
   "    (if (result i32) (local.get $b) (then (i32.const 1)) (else (i32.const 0))))",
 ]
 
--- the $str-dependent hasher (hashString): FNV-1a over UTF-8 BYTES, masked.  offset
--- 0xCBF29CE484222325, prime 0x100000001B3 (all i64 wrapping).  Emitted only when the
--- program uses strings (a hashInt-only program never names the absent `$str`).
+-- the $str-dependent hasher (hashString), as medaka_rt.c's mdk_hash_string: the
+-- state starts as the seed XOR the byte count and takes 64-bit little-endian
+-- words by h = (rotl(h, 5) XOR w) * K (all i64 wrapping).  Each turn of the outer
+-- loop takes one word, the bytes [$at, $at + $k): a whole word from $i while one
+-- is left, then the last eight bytes, or every byte of a string under eight.  The
+-- finalizer of $mdk_hash_mix64 is written out so that this group needs no other.
+-- Emitted only when the program uses strings (a hashInt-only program never names
+-- the absent `$str`).
 export
 hashStringRuntimeLines : List String
 hashStringRuntimeLines = [
-  "  ;; hashString : FNV-1a over UTF-8 BYTES, masked.",
+  "  ;; hashString : the UTF-8 bytes eight at a time, then the mix64 finalizer and the mask.",
   "  (func $mdk_hash_string (param $s (ref $str)) (result i32)",
-  "    (local $b (ref $u8arr)) (local $n i32) (local $i i32) (local $h i64)",
+  "    (local $b (ref $u8arr)) (local $n i32) (local $i i32) (local $at i32) (local $k i32)",
+  "    (local $h i64) (local $w i64)",
   "    (local.set $b (struct.get $str $bytes (local.get $s)))",
   "    (local.set $n (array.len (local.get $b)))",
-  "    (local.set $h (i64.const 0xCBF29CE484222325))",
-  "    (local.set $i (i32.const 0))", "    (block $d (loop $l",
-  "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (local.set $h (i64.mul (i64.xor (local.get $h) (i64.extend_i32_u (array.get_u $u8arr (local.get $b) (local.get $i)))) (i64.const 0x100000001B3)))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
-  "    (i32.wrap_i64 (i64.and (local.get $h) (i64.const 0x3FFFFFFF))))"
+  "    (local.set $h (i64.xor (i64.const 0x9E3779B97F4A7C15) (i64.extend_i32_u (local.get $n))))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.ge_u (local.get $i) (local.get $n)))",
+  "      (if (i32.le_u (i32.add (local.get $i) (i32.const 8)) (local.get $n))",
+  "        (then (local.set $at (local.get $i)) (local.set $k (i32.const 8))",
+  "          (local.set $i (i32.add (local.get $i) (i32.const 8))))",
+  "        (else", "          (if (i32.ge_u (local.get $n) (i32.const 8))",
+  "            (then (local.set $at (i32.sub (local.get $n) (i32.const 8))) (local.set $k (i32.const 8)))",
+  "            (else (local.set $at (i32.const 0)) (local.set $k (local.get $n))))",
+  "          (local.set $i (local.get $n))))",
+  "      (local.set $w (i64.const 0))", "      (block $wd (loop $wl",
+  "        (br_if $wd (i32.eqz (local.get $k)))",
+  "        (local.set $k (i32.sub (local.get $k) (i32.const 1)))",
+  "        (local.set $w (i64.or (i64.shl (local.get $w) (i64.const 8)) (i64.extend_i32_u (array.get_u $u8arr (local.get $b) (i32.add (local.get $at) (local.get $k))))))",
+  "        (br $wl)))",
+  "      (local.set $h (i64.mul (i64.xor (i64.rotl (local.get $h) (i64.const 5)) (local.get $w)) (i64.const 0x517CC1B727220A95)))",
+  "      (br $l)))",
+  "    (local.set $h (i64.add (local.get $h) (i64.const 0x9E3779B97F4A7C15)))",
+  "    (local.set $h (i64.mul (i64.xor (local.get $h) (i64.shr_u (local.get $h) (i64.const 30))) (i64.const 0xBF58476D1CE4E5B9)))",
+  "    (local.set $h (i64.mul (i64.xor (local.get $h) (i64.shr_u (local.get $h) (i64.const 27))) (i64.const 0x94D049BB133111EB)))",
+  "    (i32.wrap_i64 (i64.and (i64.xor (local.get $h) (i64.shr_u (local.get $h) (i64.const 31))) (i64.const 0x3FFFFFFF))))"
 ]
 
 -- ── W11b: ASCII char classification + case-mapping runtime ────────────────────

@@ -123,7 +123,7 @@ True
 
 ```
 get : (Eq k, Hashable k) => k -> HashMap k v -> Option v
-get key _
+get key m
 ```
 
 The value at `key`, or `None` when the key is absent.
@@ -169,7 +169,7 @@ The value at `key`, or `d` when the key is absent.
 
 ```
 insertInPlace : (Eq k, Hashable k) => k -> v -> HashMap k v -> Unit
-insertInPlace key val _
+insertInPlace key val m
 ```
 
 Stores `val` at `key`, replacing any existing value.
@@ -237,7 +237,7 @@ answers `40`, and afterwards `get 4 m` answers `Some 40`.
 
 ```
 deleteInPlace : (Eq k, Hashable k) => k -> HashMap k v -> Unit
-deleteInPlace key _
+deleteInPlace key m
 ```
 
 Removes the entry at `key` from the table, in place.

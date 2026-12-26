@@ -8893,16 +8893,44 @@ long long mdk_hash_float(double d) {
   }
   return (long long)(mdk_hash_mix64(bits) & MDK_HASH_MASK);
 }
-/* hashString : String -> Int.  FNV-1a over the cell's raw UTF-8 bytes (byte_len@8,
- * bytes@24).  offset basis 0xCBF29CE484222325, prime 0x100000001B3. */
+/* hashString : String -> Int, over the cell's raw UTF-8 bytes (byte_len@8,
+ * bytes@24), eight at a time.  The state starts as MDK_HS_SEED ^ byte_len and
+ * takes each little-endian 64-bit word w by h = (rotl(h, 5) ^ w) * MDK_HS_K.
+ * The words are the whole ones from the start; then, when bytes are left over,
+ * one more: the string's last eight bytes if it has eight, else its bytes
+ * packed low byte first into a zero-padded word.  The SplitMix64 finalizer
+ * spreads the result before the mask, since a table indexes by the low bits.
+ * compiler/eval/eval.mdk (pHashString) and compiler/backend/wasm_preamble.mdk
+ * ($mdk_hash_string) compute the same value. */
+#define MDK_HS_SEED 0x9E3779B97F4A7C15ULL
+#define MDK_HS_K 0x517CC1B727220A95ULL
+static inline unsigned long long mdk_hs_round(unsigned long long h,
+                                              unsigned long long w) {
+  return (((h << 5) | (h >> 59)) ^ w) * MDK_HS_K;
+}
 long long mdk_hash_string(long long w) {
   const char *cell = (const char *)w;
-  long long byte_len = ((const long long *)cell)[1];
-  const unsigned char *bytes = (const unsigned char *)(cell + 24);
-  unsigned long long h = 0xCBF29CE484222325ULL;
-  for (long long i = 0; i < byte_len; i++)
-    h = (h ^ (unsigned long long)bytes[i]) * 0x100000001B3ULL;
-  return (long long)(h & MDK_HASH_MASK);
+  size_t n = (size_t)((const long long *)cell)[1];
+  const unsigned char *b = (const unsigned char *)(cell + 24);
+  unsigned long long h = MDK_HS_SEED ^ (unsigned long long)n, x;
+  if (n < 8) {
+    if (n > 0) {
+      x = 0;
+      for (size_t i = 0; i < n; i++) x |= (unsigned long long)b[i] << (8 * i);
+      h = mdk_hs_round(h, x);
+    }
+  } else {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+      memcpy(&x, b + i, 8);
+      h = mdk_hs_round(h, x);
+    }
+    if (i < n) {
+      memcpy(&x, b + n - 8, 8);
+      h = mdk_hs_round(h, x);
+    }
+  }
+  return (long long)(mdk_hash_mix64(h) & MDK_HASH_MASK);
 }
 
 /* intBitsToFloat : Int -> Float.  Reinterpret the 64-bit pattern of the

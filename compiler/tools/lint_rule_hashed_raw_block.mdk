@@ -1,0 +1,81 @@
+-- lint rule rule-hashed-raw-block: a `r#"…"#` literal whose text begins and ends with two double quotes. Write one quote on each side.
+
+import driver.diagnostics.{Severity(..)}
+import frontend.ast.{Loc(..), Decl}
+import frontend.lexer.{
+  Token(..), lineStartsOf, offsetToLineColFast, tokenizeWithOffsetPairs
+}
+import frontend.parser.{Positions}
+import string.{contains as holdsText, endsWith, startsWith}
+import tools.lint_core.{
+  Category(..), FileFacts(..), Finding(..), Fixability(..), Ratchet(..), Rule,
+  RuleMeta(..), Scope(..), StdlibIndex, mkRule, noFix
+}
+import tools.lint_shared.{ruleNameHashedRawBlock}
+
+export
+rule : Rule
+rule =
+  mkRule
+    RuleMeta {
+      name = ruleNameHashedRawBlock,
+      summary =
+        "a `r#\"…\"#` literal whose text begins and ends with `\"\"`, the quotes of a block written as text",
+      doc =
+        "In `r#\"…\"#` everything between `r#\"` and `\"#` is text, and it may run over any number of lines. So the three quotes of a block are not delimiters there: `r#\"\"\"x\"\"\"#` is the text `\"\"x\"\"`, not `x`. The form is one quote on each side. A text that does begin and end with two double quotes keeps the literal, and silences the rule with `-- lint-disable-next-line rule-hashed-raw-block` and a reason.\n\nBefore:\n  r#\"\"\"x\"\"\"#\nAfter:\n  r#\"x\"#",
+      category = Suspicious,
+      scope = Universal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = NotFixable,
+      needs = [],
+    }
+    ruleHashedRawBlock
+    None
+
+-- A literal this rule flags spells `#"""` where it opens, so no other file is
+-- read into tokens a second time.
+ruleHashedRawBlock : StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Finding
+ruleHashedRawBlock _ _ facts _ _
+  | holdsText "#\"\"\"" facts.ffSrc =
+    let (tokens, offsets) = tokenizeWithOffsetPairs facts.ffSrc
+    findingsAmong facts.ffSrc tokens offsets
+  | otherwise = []
+
+-- One finding for each string token of [src] that opens `r#` and holds a
+-- block's quotes; [tokens] and [offsets] are `tokenizeWithOffsetPairs src`.
+findingsAmong : String -> List Token -> List (Int, Int) -> List Finding
+findingsAmong src tokens offsets = go tokens offsets
+  where
+    chars = stringToChars src
+    starts = lineStartsOf src
+    opensHashed at =
+      arrayGetUnsafe at chars == 'r' && arrayGetUnsafe (at + 1) chars == '#'
+    go ((TString text) :: ts) ((start, end) :: os)
+      | holdsBlockQuotes text && opensHashed start =
+        findingAt starts start end :: go ts os
+    go (_ :: ts) (_ :: os) = go ts os
+    go _ _ = []
+
+-- Whether [text] is what `r#"""…"""#` holds: two double quotes at each end.
+holdsBlockQuotes : String -> Bool
+holdsBlockQuotes text =
+  stringLength text >= 4 && startsWith "\"\"" text && endsWith "\"\"" text
+
+findingAt : Array Int -> Int -> Int -> Finding
+findingAt starts start end =
+  let (line, col) = offsetToLineColFast starts start
+  let (endLine, endCol) = offsetToLineColFast starts end
+  Finding {
+    rule = ruleNameHashedRawBlock,
+    message =
+      "the text of this raw string begins and ends with `\"\"`: in `r#\"…\"#` everything between `r#\"` and `\"#` is text, so the three quotes of a block are not delimiters here",
+    severity = SevWarning,
+    loc = Some (Loc "" line col endLine endCol),
+    fix = noFix,
+  }

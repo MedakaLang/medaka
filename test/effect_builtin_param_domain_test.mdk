@@ -1384,6 +1384,19 @@ test "a still-open type takes the type of the bounded slot it meets" = expectEac
     ),
   ]
 
+test "a refusal names what it can, and a mismatch prints what differs" = expectEach
+  [
+    (
+      "a refusal in a `prop` body names the value, and a type that is no `Bool`, no `Int` and has no `Num` prints without its authority",
+      expectCheckReject (fixture "refusal_wording_reject.mdk") [
+        "refusal_wording_reject.mdk:8:46: the value here reaches the whole domain where its declared bound admits only \"cfg/*\"",
+        "refusal_wording_reject.mdk:12:30: type mismatch: String vs Bool",
+        "refusal_wording_reject.mdk:14:39: list elements have different types: Int vs String",
+        "refusal_wording_reject.mdk:18:11: no impl of Num for String",
+      ],
+    ),
+  ]
+
 test "a literal passed through an application meets the declared bound" = expectEach
   [
     (

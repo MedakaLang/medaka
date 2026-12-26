@@ -1,0 +1,25 @@
+#!/bin/sh
+# usage: measure.sh BASE_TREE CAND_TREE ; alternating arms, instructions and wall medians
+B=$1; C=$2; F=$S/gsp/imp/st
+K=$S/hdcache
+ins() { perf stat -x, -e instructions:u -o /dev/shm/m.$$ "$@" >/dev/null 2>&1; awk -F, '/instructions/{printf "%.1f", $1/1e6}' /dev/shm/m.$$; }
+wall() { python3 - "$@" <<'PY'
+import subprocess,sys,time,statistics,os
+n=int(sys.argv[1]); cmd=sys.argv[2:]; ts=[]
+for i in range(n):
+    t=time.perf_counter(); subprocess.run(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); ts.append((time.perf_counter()-t)*1e3)
+print(f"{statistics.median(ts):.1f}")
+PY
+}
+for f in startup0 startup4 prog; do
+  for arm in "$B" "$C" "$B" "$C"; do
+    c=$(MEDAKA_NO_CHECK_STORE=1 ins $arm/medaka check $F/$f.mdk)
+    rm -rf $K/*; miss=$(MEDAKA_CACHE_DIR=$K ins $arm/medaka run $F/$f.mdk); hit=$(MEDAKA_CACHE_DIR=$K ins $arm/medaka run $F/$f.mdk)
+    nc=$(MEDAKA_NO_RUN_CACHE=1 ins $arm/medaka run $F/$f.mdk)
+    wc=$(MEDAKA_NO_CHECK_STORE=1 wall 15 $arm/medaka check $F/$f.mdk)
+    wh=$(MEDAKA_CACHE_DIR=$K wall 15 $arm/medaka run $F/$f.mdk)
+    wm=$(MEDAKA_NO_RUN_CACHE=1 wall 9 $arm/medaka run $F/$f.mdk)
+    echo "$f $(basename $arm) | check $c M ${wc} ms | run first $miss M | run again $hit M ${wh} ms | run uncached $nc M ${wm} ms"
+  done
+done
+rm -f /dev/shm/m.$$

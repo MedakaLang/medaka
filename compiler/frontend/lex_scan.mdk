@@ -3,7 +3,7 @@ import frontend.lex_token.{Token(..), RawTok(..)}
 import frontend.lex_literal.{
   LiteralFlavor(..), LiteralPart(..), LiteralCursor(..), LiteralRead(..),
   LiteralStop(..), LexError(..), readLiteral, readCharacter, readByteLiteral,
-  readRawLiteral, copyCharRange, dedentSegments, dedentTripleInterp
+  readRawLiteral, hashRun, copyCharRange, dedentSegments, dedentTripleInterp
 }
 import support.char.{
   isSp, isTab, isNL, isCR, isQuote, isApos, isBackslash, isBacktick, isSpace,
@@ -741,10 +741,11 @@ opensByteLiteral src len pos =
     && (isBackslash (at src (pos + 2)) || singleCharBody src len (pos + 2))
 
 -- `r` opens a raw literal when it does not continue an identifier and the
--- `"` follows with no space.
+-- `"` follows with no space, straight away or after a run of `#`.
 opensRawLiteral : Array Char -> Int -> Int -> Bool
 opensRawLiteral src len pos =
-  pos + 1 < len && isQuote (at src (pos + 1)) && not (afterIdentChar src pos)
+  let quote = pos + 1 + hashRun src len (pos + 1)
+  quote < len && isQuote (at src quote) && not (afterIdentChar src pos)
 
 -- The token starts at the `r`, so a consumer reading source text at a literal's
 -- span start sees the raw prefix.

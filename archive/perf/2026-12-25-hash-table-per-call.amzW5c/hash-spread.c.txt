@@ -1,0 +1,41 @@
+/* hq.c <file of keys, one a line>: collisions at 30 bits and bucket spread, old hash and new. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define MASK 0x3FFFFFFFULL
+static unsigned long long mix64(unsigned long long x) {
+  unsigned long long z = x + 0x9E3779B97F4A7C15ULL;
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31);
+}
+static unsigned long long fnv(const unsigned char *b, size_t n) {
+  unsigned long long h = 0xCBF29CE484222325ULL;
+  for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001B3ULL;
+  return h & MASK;
+}
+static unsigned long long rnd(unsigned long long h, unsigned long long w) { return (((h << 5) | (h >> 59)) ^ w) * 0x517CC1B727220A95ULL; }
+static unsigned long long neu(const unsigned char *b, size_t n) {
+  unsigned long long h = 0x9E3779B97F4A7C15ULL ^ n, x;
+  if (n < 8) { if (n > 0) { x = 0; for (size_t i = 0; i < n; i++) x |= (unsigned long long)b[i] << (8 * i); h = rnd(h, x); } }
+  else { size_t i = 0; for (; i + 8 <= n; i += 8) { memcpy(&x, b + i, 8); h = rnd(h, x); } if (i < n) { memcpy(&x, b + n - 8, 8); h = rnd(h, x); } }
+  return mix64(h) & MASK;
+}
+static int cmp(const void *a, const void *b) { unsigned long long x = *(const unsigned long long *)a, y = *(const unsigned long long *)b; return x < y ? -1 : x > y; }
+static void report(const char *name, unsigned long long *hs, size_t n) {
+  unsigned long long *s = malloc(n * 8); memcpy(s, hs, n * 8); qsort(s, n, 8, cmp);
+  size_t coll = 0; for (size_t i = 1; i < n; i++) coll += s[i] == s[i - 1];
+  printf("%s: %zu keys, %zu colliding at 30 bits;", name, n, coll);
+  for (int bits = 6; bits <= 16; bits += 5) {
+    size_t cap = (size_t)1 << bits, m = n < cap * 3 / 4 ? n : cap * 3 / 4; int *c = calloc(cap, sizeof(int)); int mx = 0; double probes = 0;
+    for (size_t i = 0; i < m; i++) { int k = ++c[hs[i] & (cap - 1)]; if (k > mx) mx = k; probes += k; }
+    printf("  cap 2^%d (%zu keys): longest chain %d, mean probes %.3f;", bits, m, mx, probes / m); free(c);
+  }
+  printf("\n"); free(s);
+}
+int main(int argc, char **argv) {
+  FILE *f = fopen(argv[1], "r"); char line[4096]; size_t n = 0, capn = 1 << 20;
+  unsigned long long *a = malloc(capn * 8), *b = malloc(capn * 8);
+  while (fgets(line, sizeof line, f) && n < capn) { size_t l = strlen(line); if (l && line[l - 1] == '\n') line[--l] = 0; a[n] = fnv((unsigned char *)line, l); b[n] = neu((unsigned char *)line, l); n++; }
+  report("FNV-1a", a, n); report("new   ", b, n); return 0;
+}

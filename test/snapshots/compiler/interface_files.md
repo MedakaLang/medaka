@@ -1,24 +1,26 @@
 # META
-source_lines=1495
+source_lines=1646
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
 -- its stdlib modules, their verdicts and stale lines, and the caches they seed.
 
-import list.{take, zip, reverse}
+import list.{take, zip, reverse, last}
 import string as S
-import support.path.{joinPath, dirOf, stripMdk, hostTextAt}
+import support.path.{joinPath, dirOf, stripMdk, hostTextAt, canonicalOrSelf}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames, omFromPairs,
   omKeys
 }
-import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
+import support.util.{
+  lookupAssoc, envOr, dedup, joinNl, joinWith, initList, anyList
+}
 import driver.loader.{
   LoadedDecls, ModuleParser, loadProgramFilesLocatedCachedSourcesE,
   loadErrorMessage, loadedSourceOf, loadedSourceDigest, availableModuleIds
 }
 import io.{runCommandOk}
-import frontend.visibility.{useModuleIds}
+import frontend.visibility.{declUseIds, useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..),
@@ -42,7 +44,7 @@ import frontend.desugar_cache.{
 }
 import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl, noBinderId, unminted}
-import frontend.parser.{parseLocatedResult}
+import frontend.parser.{ParseError, parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
@@ -66,7 +68,8 @@ import types.prelude_elab.{
 }
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), acceptedDeclsBody, declsKeyOf,
-  readDeclsFramedGated, readModuleDecls, moduleDeclsGate
+  SyntaxPart(..), checkModuleParts, encodeModuleDecls, readDeclsFramedGated,
+  readModulePart, moduleDeclsGate
 }
 
 -- ---- the prelude interface file ----
@@ -544,35 +547,122 @@ shippedModuleParser : (String -> <IO> Unit) ->
   Option PreludeInputs ->
   <IO> ModuleParser
 shippedModuleParser notice inputs =
-  let source = _ src => parseLocatedResult src
+  let read = partReader (_ => WholePart) notice inputs
+  path src => map snd (read path src)
+
+-- The saved syntax of the parse [decls] under [key].  This is the one writer of
+-- the file, so the heads a load reads are the heads `servedHeads` cuts of the
+-- whole (`headsBefore`), and the imports are the whole's.
+export
+savedSyntaxFile : InterfaceKey -> List Decl -> String
+savedSyntaxFile key decls =
+  encodeModuleDecls
+    key
+    (filter (decl => not (isEmpty (declUseIds decl))) decls)
+    (declHeads isDriverPin decls)
+    decls
+
+-- What a load that reads parts leaves for the load that may follow it: the
+-- path of each module it gave in part, and each module it gave whole, by
+-- path, with the text it was given for.
+public export data PartLoad = PartLoad {
+  plPartial : Ref (List String),
+  plWhole : Ref (OrdMap (String, List Decl)),
+}
+
+export
+newPartLoad : Unit -> PartLoad
+newPartLoad _ = PartLoad { plPartial = Ref [], plWhole = Ref omEmpty }
+
+-- `stdlibModuleParser` for a load that reads [part] of the saved syntax of each
+-- stdlib module but the one at [entry], which it reads whole, as it does a
+-- module with no fresh saved syntax, from its source.  What it gave is noted
+-- in [state].  What the loader itself reads of a module is its imports, which
+-- every part holds.
+export
+stdlibPartParser : SyntaxPart ->
+  String ->
+  PartLoad ->
+  (String -> <IO> Unit) ->
+  PreludeInputs ->
+  <IO> ModuleParser
+stdlibPartParser part entry state notice inputs =
+  let entryFile = canonicalOrSelf entry
+  let read =
+    partReader
+      (file => if file == entryFile then WholePart else part)
+      notice
+      (Some inputs)
+  path src => match read path src
+    Err e => Err e
+    Ok (WholePart, decls) =>
+      state.plWhole := omInsert path (src, decls) !state.plWhole
+      Ok decls
+    Ok (ImportsPart | HeadsPart, decls) =>
+      state.plPartial := path :: !state.plPartial
+      Ok decls
+
+-- The parser of the load that follows a part load, of the same sources
+-- (`readAsLoaded`): a module the first load gave whole is given again as it
+-- was, so the entry and every module outside the stdlib is parsed once, and
+-- [whole] reads the rest.
+export
+wholeAfter : PartLoad -> ModuleParser -> ModuleParser
+wholeAfter state whole path src = match omLookup path !state.plWhole
+  Some (text, decls) if text == src => Ok decls
+  _ => whole path src
+
+-- [notice], given each line once: a program loaded a second time has each of
+-- its stale files noticed by both loads.
+export
+noticeOnce : (String -> <IO> Unit) -> <IO> (String -> <IO> Unit)
+noticeOnce notice =
+  let seen = Ref []
+  msg =>
+    if not (elem msg !seen) then
+      seen := msg :: !seen
+      notice msg
+
+-- A module's declarations and which part of it they are.
+partReader : (String -> SyntaxPart) ->
+  (String -> <IO> Unit) ->
+  Option PreludeInputs ->
+  <IO> (String -> String -> <IO> Result ParseError (SyntaxPart, List Decl))
+partReader partOf notice inputs =
+  let source =
+    _ src => map (decls => (WholePart, decls)) (parseLocatedResult src)
   match inputs
     Some prelude if prelude.pnCompiler /= ""
       && not
         (interfacesDisabled ()) => match canonicalizePath prelude.pnStdlibDir
       Err _ => source
       Ok root =>
-        path src => match savedSyntax notice root prelude.pnCompiler path src
-          Some decls => Ok decls
-          None => parseLocatedResult src
+        path src =>
+          match savedSyntax partOf notice root prelude.pnCompiler path src
+            Some read => Ok read
+            None => source path src
     _ => source
 
-savedSyntax : (String -> <IO> Unit) ->
+savedSyntax : (String -> SyntaxPart) ->
+  (String -> <IO> Unit) ->
   String ->
   String ->
   String ->
   String ->
-  <IO> Option (List Decl)
-savedSyntax notice root compiler path src = do
+  <IO> Option (SyntaxPart, List Decl)
+savedSyntax partOf notice root compiler path src = do
   file <- toOption (canonicalizePath path)
   mid <- moduleIdUnder root file
   if mid == "core" then
     None
   else do
     text <- toOption (readFile (file ++ "d"))
-    match (readModuleDecls
+    let part = partOf file
+    match (readModulePart
+      part
       (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
       text)
-      Ok (_, decls) => Some decls
+      Ok (_, decls) => Some (part, decls)
       Err (StaleKey "sources") => None
       Err fault =>
         notice
@@ -764,7 +854,7 @@ syntaxVerdict : FileKey -> String -> <IO> FileVerdict
 syntaxVerdict key path = match readFile (path ++ "d")
   Err _ => FileStale "parsed declarations (.mdkd) missing"
   Ok syntax =>
-    match (readModuleDecls
+    match (checkModuleParts
       (moduleDeclsGate key.fkModule key.fkSource key.fkCompiler)
       syntax)
       Err fault =>
@@ -870,13 +960,64 @@ servedHeads : DriveInputs ->
   List LoadedDecls ->
   List LoadedDecls
 servedHeads inputs served loaded =
+  let headed = headedOf inputs served loaded
+  headsBefore (mid => omHasKey mid headed) (_ => False) loaded
+
+-- The modules of [loaded] that `servedHeads` hands on as their heads.
+headedOf : DriveInputs -> ServedLibraries -> List LoadedDecls -> OrdMap Unit
+headedOf inputs served loaded =
   let seeded = omFromNames served.slIds omEmpty
   let capture = captureModulesOf inputs None
-  let headed =
-    headedModules
-      (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
-      (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
-  headsBefore (mid => omHasKey mid headed) loaded
+  headedModules
+    (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
+    (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
+
+-- `servedHeads` of the whole program, from [loaded] as `stdlibPartParser`
+-- gave it reading the heads of the files [partial] names: a module read as its
+-- heads is already what `servedHeads` would make of it, the saved heads having
+-- one writer (`types.prelude_decls.encodeModuleDecls`).  None when a module
+-- read as its heads is one the drive checks, or is the entry, and when a
+-- profile is selected: the caller loads the program again, whole.
+export
+servedFromHeads : DriveInputs ->
+  ServedLibraries ->
+  List String ->
+  List LoadedDecls ->
+  Option (List LoadedDecls)
+servedFromHeads inputs served partial loaded =
+  let headed = headedOf inputs served loaded
+  let read = omFromNames partial omEmpty
+  let checkedAsHeads =
+    anyList
+        ((mid, path, _) => omHasKey path read && not (omHasKey mid headed))
+        (initList loaded)
+      || any ((_, path, _) => omHasKey path read) (last loaded)
+  if checkedAsHeads || isSome !selectedProfile then
+    None
+  else
+    Some
+      (headsBefore
+        (mid => omHasKey mid headed)
+        (path => omHasKey path read)
+        loaded)
+
+-- A read of the sources [loaded] was loaded from, for a second load of the
+-- same program: each module's text as the first load parsed it, and [held] for
+-- any other path.
+export
+readAsLoaded : List LoadedDecls ->
+  (String -> <FileRead> Option String) ->
+  <IO> (String -> <FileRead> Option String)
+readAsLoaded loaded held =
+  let sources =
+    omFromPairs
+      (filterMap
+        ((_, path, _) => map (src => (path, src)) (loadedSourceOf path))
+        loaded)
+      omEmpty
+  path => match omLookup path sources
+    Some src => Some src
+    None => held path
 
 -- `servedHeads` for a door that reads no served body: none when a profile is
 -- selected, whose target gate walks every module's bodies.
@@ -889,13 +1030,23 @@ servedHeadsUnlessProfile inputs served loaded = match !selectedProfile
   None => Some (servedHeads inputs served loaded)
   Some _ => None
 
--- [loaded] with each module but the last that [heads] names given as its heads.
-headsBefore : (String -> Bool) -> List LoadedDecls -> List LoadedDecls
-headsBefore _ [] = []
-headsBefore _ [entry] = [entry]
-headsBefore heads ((mid, path, decls) :: rest) =
-  let kept = if heads mid then declHeads isDriverPin decls else decls
-  (mid, path, kept) :: headsBefore heads rest
+-- [loaded] with each module but the last that [heads] names given as its heads,
+-- unless [already] says the module at its path was read as them.
+headsBefore : (String -> Bool) ->
+  (String -> Bool) ->
+  List LoadedDecls ->
+  List LoadedDecls
+headsBefore heads already loaded = go loaded
+  where
+    go [] = []
+    go [entry] = [entry]
+    go ((mid, path, decls) :: rest) =
+      let kept =
+        if heads mid && not (already path) then
+          declHeads isDriverPin decls
+        else
+          decls
+      (mid, path, kept) :: go rest
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
@@ -1499,14 +1650,14 @@ staleModule (mid, FileStale component) =
 staleModule _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false) (mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false) (mem "reverse" false) (mem "last" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false) (mem "anyList" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false) (mem "availableModuleIds" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "declUseIds" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleKey" true) (mem "ModuleInterface" true) (mem "ModuleTrees" true) (mem "fileKeysFromDigests" false) (mem "moduleInterfaceIdentity" false) (mem "moduleSourceKey" false) (mem "seedModuleInterfaces" false) (mem "forgetModuleInterfaces" false) (mem "moduleKeyText" false) (mem "fileKeyText" false))))
 (DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "keyDifference" false) (mem "ModuleFileCodec" true) (mem "ModuleSection" true) (mem "factsFileCodec" false) (mem "factsFileCodecReading" false) (mem "factsSectionReader" false) (mem "fullSectionReader" false) (mem "decodeModuleSectionCarriedWith" false) (mem "decodeModuleFileGatedWith" false) (mem "readModuleFileKeyWith" false))))
@@ -1519,7 +1670,7 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "noBinderId" false) (mem "unminted" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "captureModulesOf" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "ServedLibraries" true))))
@@ -1532,7 +1683,7 @@ staleModule _ = None
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "InterfaceSection" false) (mem "readInterfaceGated" false) (mem "readInterfaceKey" false) (mem "cacheOfSections" false) (mem "interfaceFormatVersion" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" false) (mem "interfaceKeyOf" false) (mem "keysMatch" false) (mem "seedPreludeInterface" false) (mem "joinKey" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" false) (mem "elabKeyOf" false) (mem "readElabFileGated" false) (mem "readElabKeyGated" false) (mem "relocDecls" false) (mem "seedPreludeElab" false) (mem "heldPreludeEvCounter" false) (mem "binderSpan" false) (mem "ownedBinderSpan" false) (mem "BinderRun" true) (mem "mapTreeIds" false))))
-(DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "PreludeTree" true) (mem "acceptedDeclsBody" false) (mem "declsKeyOf" false) (mem "readDeclsFramedGated" false) (mem "readModuleDecls" false) (mem "moduleDeclsGate" false))))
+(DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "PreludeTree" true) (mem "acceptedDeclsBody" false) (mem "declsKeyOf" false) (mem "SyntaxPart" true) (mem "checkModuleParts" false) (mem "encodeModuleDecls" false) (mem "readDeclsFramedGated" false) (mem "readModulePart" false) (mem "moduleDeclsGate" false))))
 (DData Public "FileVerdict" () ((variant "FileLoaded" (ConPos)) (variant "FileMissing" (ConPos)) (variant "FileStale" (ConPos (TyCon "String"))) (variant "FileDisabled" (ConPos))) ())
 (DData Public "SideFile" () ((variant "InterfaceFile" (ConPos)) (variant "TreesFile" (ConPos)) (variant "DeclsFile" (ConPos))) ())
 (DData Public "PreludeInputs" () ((variant "PreludeInputs" (ConNamed (field "pnStdlibDir" (TyCon "String")) (field "pnRuntimeSrc" (TyCon "String")) (field "pnCoreSrc" (TyCon "String")) (field "pnCompiler" (TyCon "String"))))) ())
@@ -1626,9 +1777,22 @@ staleModule _ = None
 (DTypeSig true "stdlibModuleParser" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))
 (DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EApp (EApp (EVar "shippedModuleParser") (EVar "notice")) (EIf (EVar "enabled") (EApp (EVar "Some") (EVar "inputs")) (EVar "None"))))
 (DTypeSig true "shippedModuleParser" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyCon "ModuleParser")))))
-(DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))) (arm PWild () (EVar "source"))))))
-(DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
+(DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "partReader") (ELam (PWild) (EVar "WholePart"))) (EVar "notice")) (EVar "inputs"))) (DoExpr (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "read") (EVar "path")) (EVar "src")))))))
+(DTypeSig true "savedSyntaxFile" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "savedSyntaxFile" ((PVar "key") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "encodeModuleDecls") (EVar "key")) (EApp (EApp (EVar "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "declUseIds") (EVar "decl")))))) (EVar "decls"))) (EApp (EApp (EVar "declHeads") (EVar "isDriverPin")) (EVar "decls"))) (EVar "decls")))
+(DData Public "PartLoad" () ((variant "PartLoad" (ConNamed (field "plPartial" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "plWhole" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))) ())
+(DTypeSig true "newPartLoad" (TyFun (TyCon "Unit") (TyCon "PartLoad")))
+(DFunDef false "newPartLoad" (PWild) (ERecordCreate "PartLoad" ((fa "plPartial" (EApp (EVar "Ref") (EListLit))) (fa "plWhole" (EApp (EVar "Ref") (EVar "omEmpty"))))))
+(DTypeSig true "stdlibPartParser" (TyFun (TyCon "SyntaxPart") (TyFun (TyCon "String") (TyFun (TyCon "PartLoad") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))))
+(DFunDef false "stdlibPartParser" ((PVar "part") (PVar "entry") (PVar "state") (PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "entryFile") (EApp (EVar "canonicalOrSelf") (EVar "entry"))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "partReader") (ELam ((PVar "file")) (EIf (EBinOp "==" (EVar "file") (EVar "entryFile")) (EVar "WholePart") (EVar "part")))) (EVar "notice")) (EApp (EVar "Some") (EVar "inputs")))) (DoExpr (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "read") (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PCon "WholePart") (PVar "decls"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "state") "plWhole")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (ETuple (EVar "src") (EVar "decls"))) (EUnOp "!" (EFieldAccess (EVar "state") "plWhole"))))) (DoExpr (EApp (EVar "Ok") (EVar "decls"))))) (arm (PCon "Ok" (PTuple (POr (PCon "ImportsPart") (PCon "HeadsPart")) (PVar "decls"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "state") "plPartial")) (EBinOp "::" (EVar "path") (EUnOp "!" (EFieldAccess (EVar "state") "plPartial"))))) (DoExpr (EApp (EVar "Ok") (EVar "decls"))))))))))
+(DTypeSig true "wholeAfter" (TyFun (TyCon "PartLoad") (TyFun (TyCon "ModuleParser") (TyCon "ModuleParser"))))
+(DFunDef false "wholeAfter" ((PVar "state") (PVar "whole") (PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EUnOp "!" (EFieldAccess (EVar "state") "plWhole"))) (arm (PCon "Some" (PTuple (PVar "text") (PVar "decls"))) ((GBool (EBinOp "==" (EVar "text") (EVar "src")))) (EApp (EVar "Ok") (EVar "decls"))) (arm PWild () (EApp (EApp (EVar "whole") (EVar "path")) (EVar "src")))))
+(DTypeSig true "noticeOnce" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "noticeOnce" ((PVar "notice")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoExpr (ELam ((PVar "msg")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "msg")) (EUnOp "!" (EVar "seen")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "msg") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "notice") (EVar "msg")))) (ELit LUnit))))))
+(DTypeSig false "partReader" (TyFun (TyFun (TyCon "String") (TyCon "SyntaxPart")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyTuple (TyCon "SyntaxPart") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
+(DFunDef false "partReader" ((PVar "partOf") (PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EApp (EVar "map") (ELam ((PVar "decls")) (ETuple (EVar "WholePart") (EVar "decls")))) (EApp (EVar "parseLocatedResult") (EVar "src"))))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "partOf")) (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "read")) () (EApp (EVar "Ok") (EVar "read"))) (arm (PCon "None") () (EApp (EApp (EVar "source") (EVar "path")) (EVar "src")))))))) (arm PWild () (EVar "source"))))))
+(DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyCon "SyntaxPart")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "SyntaxPart") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
+(DFunDef false "savedSyntax" ((PVar "partOf") (PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (ELet false (PVar "part") (EApp (EVar "partOf") (EVar "file")) (EMatch (EApp (EApp (EApp (EVar "readModulePart") (EVar "part")) (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (ETuple (EVar "part") (EVar "decls")))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None"))))))))))))))
 (DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "probeText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "probeText" ((PVar "ids")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "p")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "p"))))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EApp (EVar "length") (EVar "ids")) true)) (EVar "ids")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EVar "imports") (EListLit (ELit (LString "main = 1 + 2")) (ELit (LString ""))))))))
@@ -1658,7 +1822,7 @@ staleModule _ = None
 (DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
 (DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EMatch (EApp (EVar "readFile") (EApp (EVar "moduleInterfacePath") (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "FileMissing")) (arm (PCon "Ok" (PVar "facts")) () (EMatch (EApp (EApp (EApp (EVar "headerVerdictOf") (EVar "factsFileCodec")) (EVar "key")) (EVar "facts")) (arm (PCon "FileLoaded") () (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "e")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "marked trees (.mdke) missing")))) (arm (PCon "Ok" (PVar "text")) () (EBlock (DoLet false false (PVar "receiver") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (ELit (LString ""))) (fa "mkImports" (EListLit)) (fa "mkGraph" (ELit (LString "")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "decodeModuleFileGatedWith") (EApp (EVar "treeFileCodec") (EVar "facts"))) (EApp (EVar "keyDifference") (EVar "key"))) (EVar "receiver")) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "marked trees (.mdke) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "syntaxVerdict") (EVar "key")) (EVar "path"))))))))) (arm (PVar "other") () (EVar "other"))))))))))
 (DTypeSig false "syntaxVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
-(DFunDef false "syntaxVerdict" ((PVar "key") (PVar "path")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "d")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "parsed declarations (.mdkd) missing")))) (arm (PCon "Ok" (PVar "syntax")) () (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EFieldAccess (EVar "key") "fkModule")) (EFieldAccess (EVar "key") "fkSource")) (EFieldAccess (EVar "key") "fkCompiler"))) (EVar "syntax")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "parsed declarations (.mdkd) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded"))))))
+(DFunDef false "syntaxVerdict" ((PVar "key") (PVar "path")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "d")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "parsed declarations (.mdkd) missing")))) (arm (PCon "Ok" (PVar "syntax")) () (EMatch (EApp (EApp (EVar "checkModuleParts") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EFieldAccess (EVar "key") "fkModule")) (EFieldAccess (EVar "key") "fkSource")) (EFieldAccess (EVar "key") "fkCompiler"))) (EVar "syntax")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "parsed declarations (.mdkd) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded"))))))
 (DTypeSig true "highWaterOfSections" (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "Int")))
 (DFunDef false "highWaterOfSections" ((PVar "sections")) (EApp (EApp (EApp (EVar "fold") (EVar "max")) (ELit (LInt 0))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miExistentials") (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miPatternAuth")))) (EVar "sections"))))
 (DTypeSig true "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
@@ -1670,13 +1834,17 @@ staleModule _ = None
 (DTypeSig true "seedNamedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "ServedLibraries") (TyApp (TyCon "OrdMap") (TyCon "String"))))))))))
 (DFunDef false "seedNamedLibraries" ((PVar "stop") (PVar "maker") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EApp (EVar "libraryIdentities") (EVar "maker")) (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoLet false false (PVar "done") (EApp (EApp (EApp (EApp (EVar "seedModuleFiles") (EApp (EApp (EVar "FactFiles") (EVar "None")) (EApp (EVar "Some") (EVar "named")))) (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts"))))) (DoExpr (ETuple (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))) (EFieldAccess (EVar "done") "sdSeeded")))))
 (DTypeSig true "servedHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))
-(DFunDef false "servedHeads" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoLet false false (PVar "headed") (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded")))) (DoExpr (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (EVar "loaded")))))
+(DFunDef false "servedHeads" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "headed") (EApp (EApp (EApp (EVar "headedOf") (EVar "inputs")) (EVar "served")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (ELam (PWild) (EVar "False"))) (EVar "loaded")))))
+(DTypeSig false "headedOf" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "headedOf" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoExpr (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded"))))))
+(DTypeSig true "servedFromHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))))
+(DFunDef false "servedFromHeads" ((PVar "inputs") (PVar "served") (PVar "partial") (PVar "loaded")) (EBlock (DoLet false false (PVar "headed") (EApp (EApp (EApp (EVar "headedOf") (EVar "inputs")) (EVar "served")) (EVar "loaded"))) (DoLet false false (PVar "read") (EApp (EApp (EVar "omFromNames") (EVar "partial")) (EVar "omEmpty"))) (DoLet false false (PVar "checkedAsHeads") (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))))) (EApp (EVar "initList") (EVar "loaded"))) (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EApp (EVar "last") (EVar "loaded"))))) (DoExpr (EIf (EBinOp "||" (EVar "checkedAsHeads") (EApp (EVar "isSome") (EUnOp "!" (EVar "selectedProfile")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (ELam ((PVar "path")) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EVar "loaded")))))))
+(DTypeSig true "readAsLoaded" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyEffect ("IO") None (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "readAsLoaded" ((PVar "loaded") (PVar "held")) (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "filterMap") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "src")) (ETuple (EVar "path") (EVar "src")))) (EApp (EVar "loadedSourceOf") (EVar "path"))))) (EVar "loaded"))) (EVar "omEmpty"))) (DoExpr (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")) (arm (PCon "Some" (PVar "src")) () (EApp (EVar "Some") (EVar "src"))) (arm (PCon "None") () (EApp (EVar "held") (EVar "path"))))))))
 (DTypeSig true "servedHeadsUnlessProfile" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls")))))))
 (DFunDef false "servedHeadsUnlessProfile" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "servedHeads") (EVar "inputs")) (EVar "served")) (EVar "loaded")))) (arm (PCon "Some" PWild) () (EVar "None"))))
-(DTypeSig false "headsBefore" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls")))))
-(DFunDef false "headsBefore" (PWild (PList)) (EListLit))
-(DFunDef false "headsBefore" (PWild (PList (PVar "entry"))) (EListLit (EVar "entry")))
-(DFunDef false "headsBefore" ((PVar "heads") (PCons (PTuple (PVar "mid") (PVar "path") (PVar "decls")) (PVar "rest"))) (EBlock (DoLet false false (PVar "kept") (EIf (EApp (EVar "heads") (EVar "mid")) (EApp (EApp (EVar "declHeads") (EVar "isDriverPin")) (EVar "decls")) (EVar "decls"))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "kept")) (EApp (EApp (EVar "headsBefore") (EVar "heads")) (EVar "rest"))))))
+(DTypeSig false "headsBefore" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))
+(DFunDef false "headsBefore" ((PVar "heads") (PVar "already") (PVar "loaded")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PList (PVar "entry"))) (EListLit (EVar "entry"))) (clause ((PCons (PTuple (PVar "mid") (PVar "path") (PVar "decls")) (PVar "rest"))) (EBlock (DoLet false false (PVar "kept") (EIf (EBinOp "&&" (EApp (EVar "heads") (EVar "mid")) (EApp (EVar "not") (EApp (EVar "already") (EVar "path")))) (EApp (EApp (EVar "declHeads") (EVar "isDriverPin")) (EVar "decls")) (EVar "decls"))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "kept")) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "loaded"))))
 (DTypeSig false "seedModuleFiles" (TyFun (TyCon "SeedFiles") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "SeedState")))))))
 (DFunDef false "seedModuleFiles" ((PVar "source") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EApp (EVar "seedFilesFrom") (EVar "source")) (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EVar "forgetModuleInterfaces") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "mid") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "done") "sdSeeded")) (EVar "None") (EApp (EVar "Some") (EVar "mid"))))) (EFieldAccess (EVar "done") "sdVerdicts")))) (DoExpr (EVar "done"))))
 (DData Abstract "FactReceipt" () ((variant "FactReceipt" (ConPos (TyCon "String") (TyCon "FileKey") (TyCon "Int") (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))) ())
@@ -1756,14 +1924,14 @@ staleModule _ = None
 (DFunDef false "staleModule" (PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false) (mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false) (mem "reverse" false) (mem "last" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false) (mem "anyList" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false) (mem "availableModuleIds" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "declUseIds" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleKey" true) (mem "ModuleInterface" true) (mem "ModuleTrees" true) (mem "fileKeysFromDigests" false) (mem "moduleInterfaceIdentity" false) (mem "moduleSourceKey" false) (mem "seedModuleInterfaces" false) (mem "forgetModuleInterfaces" false) (mem "moduleKeyText" false) (mem "fileKeyText" false))))
 (DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "keyDifference" false) (mem "ModuleFileCodec" true) (mem "ModuleSection" true) (mem "factsFileCodec" false) (mem "factsFileCodecReading" false) (mem "factsSectionReader" false) (mem "fullSectionReader" false) (mem "decodeModuleSectionCarriedWith" false) (mem "decodeModuleFileGatedWith" false) (mem "readModuleFileKeyWith" false))))
@@ -1776,7 +1944,7 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "noBinderId" false) (mem "unminted" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "captureModulesOf" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "ServedLibraries" true))))
@@ -1789,7 +1957,7 @@ staleModule _ = None
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "InterfaceSection" false) (mem "readInterfaceGated" false) (mem "readInterfaceKey" false) (mem "cacheOfSections" false) (mem "interfaceFormatVersion" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" false) (mem "interfaceKeyOf" false) (mem "keysMatch" false) (mem "seedPreludeInterface" false) (mem "joinKey" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" false) (mem "elabKeyOf" false) (mem "readElabFileGated" false) (mem "readElabKeyGated" false) (mem "relocDecls" false) (mem "seedPreludeElab" false) (mem "heldPreludeEvCounter" false) (mem "binderSpan" false) (mem "ownedBinderSpan" false) (mem "BinderRun" true) (mem "mapTreeIds" false))))
-(DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "PreludeTree" true) (mem "acceptedDeclsBody" false) (mem "declsKeyOf" false) (mem "readDeclsFramedGated" false) (mem "readModuleDecls" false) (mem "moduleDeclsGate" false))))
+(DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "PreludeTree" true) (mem "acceptedDeclsBody" false) (mem "declsKeyOf" false) (mem "SyntaxPart" true) (mem "checkModuleParts" false) (mem "encodeModuleDecls" false) (mem "readDeclsFramedGated" false) (mem "readModulePart" false) (mem "moduleDeclsGate" false))))
 (DData Public "FileVerdict" () ((variant "FileLoaded" (ConPos)) (variant "FileMissing" (ConPos)) (variant "FileStale" (ConPos (TyCon "String"))) (variant "FileDisabled" (ConPos))) ())
 (DData Public "SideFile" () ((variant "InterfaceFile" (ConPos)) (variant "TreesFile" (ConPos)) (variant "DeclsFile" (ConPos))) ())
 (DData Public "PreludeInputs" () ((variant "PreludeInputs" (ConNamed (field "pnStdlibDir" (TyCon "String")) (field "pnRuntimeSrc" (TyCon "String")) (field "pnCoreSrc" (TyCon "String")) (field "pnCompiler" (TyCon "String"))))) ())
@@ -1883,9 +2051,22 @@ staleModule _ = None
 (DTypeSig true "stdlibModuleParser" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))
 (DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EApp (EApp (EVar "shippedModuleParser") (EVar "notice")) (EIf (EVar "enabled") (EApp (EVar "Some") (EVar "inputs")) (EVar "None"))))
 (DTypeSig true "shippedModuleParser" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyCon "ModuleParser")))))
-(DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))) (arm PWild () (EVar "source"))))))
-(DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
+(DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "partReader") (ELam (PWild) (EVar "WholePart"))) (EVar "notice")) (EVar "inputs"))) (DoExpr (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "read") (EVar "path")) (EVar "src")))))))
+(DTypeSig true "savedSyntaxFile" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "savedSyntaxFile" ((PVar "key") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "encodeModuleDecls") (EVar "key")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "declUseIds") (EVar "decl")))))) (EVar "decls"))) (EApp (EApp (EVar "declHeads") (EVar "isDriverPin")) (EVar "decls"))) (EVar "decls")))
+(DData Public "PartLoad" () ((variant "PartLoad" (ConNamed (field "plPartial" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "plWhole" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))) ())
+(DTypeSig true "newPartLoad" (TyFun (TyCon "Unit") (TyCon "PartLoad")))
+(DFunDef false "newPartLoad" (PWild) (ERecordCreate "PartLoad" ((fa "plPartial" (EApp (EVar "Ref") (EListLit))) (fa "plWhole" (EApp (EVar "Ref") (EVar "omEmpty"))))))
+(DTypeSig true "stdlibPartParser" (TyFun (TyCon "SyntaxPart") (TyFun (TyCon "String") (TyFun (TyCon "PartLoad") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))))
+(DFunDef false "stdlibPartParser" ((PVar "part") (PVar "entry") (PVar "state") (PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "entryFile") (EApp (EVar "canonicalOrSelf") (EVar "entry"))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EVar "partReader") (ELam ((PVar "file")) (EIf (EBinOp "==" (EVar "file") (EVar "entryFile")) (EVar "WholePart") (EVar "part")))) (EVar "notice")) (EApp (EVar "Some") (EVar "inputs")))) (DoExpr (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "read") (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PCon "WholePart") (PVar "decls"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "state") "plWhole")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (ETuple (EVar "src") (EVar "decls"))) (EUnOp "!" (EFieldAccess (EVar "state") "plWhole"))))) (DoExpr (EApp (EVar "Ok") (EVar "decls"))))) (arm (PCon "Ok" (PTuple (POr (PCon "ImportsPart") (PCon "HeadsPart")) (PVar "decls"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "state") "plPartial")) (EBinOp "::" (EVar "path") (EUnOp "!" (EFieldAccess (EVar "state") "plPartial"))))) (DoExpr (EApp (EVar "Ok") (EVar "decls"))))))))))
+(DTypeSig true "wholeAfter" (TyFun (TyCon "PartLoad") (TyFun (TyCon "ModuleParser") (TyCon "ModuleParser"))))
+(DFunDef false "wholeAfter" ((PVar "state") (PVar "whole") (PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EUnOp "!" (EFieldAccess (EVar "state") "plWhole"))) (arm (PCon "Some" (PTuple (PVar "text") (PVar "decls"))) ((GBool (EBinOp "==" (EVar "text") (EVar "src")))) (EApp (EVar "Ok") (EVar "decls"))) (arm PWild () (EApp (EApp (EVar "whole") (EVar "path")) (EVar "src")))))
+(DTypeSig true "noticeOnce" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "noticeOnce" ((PVar "notice")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoExpr (ELam ((PVar "msg")) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "msg")) (EUnOp "!" (EVar "seen")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "seen")) (EBinOp "::" (EVar "msg") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "notice") (EVar "msg")))) (ELit LUnit))))))
+(DTypeSig false "partReader" (TyFun (TyFun (TyCon "String") (TyCon "SyntaxPart")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyTuple (TyCon "SyntaxPart") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
+(DFunDef false "partReader" ((PVar "partOf") (PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "decls")) (ETuple (EVar "WholePart") (EVar "decls")))) (EApp (EVar "parseLocatedResult") (EVar "src"))))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "partOf")) (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "read")) () (EApp (EVar "Ok") (EVar "read"))) (arm (PCon "None") () (EApp (EApp (EVar "source") (EVar "path")) (EVar "src")))))))) (arm PWild () (EVar "source"))))))
+(DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyCon "SyntaxPart")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "SyntaxPart") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))
+(DFunDef false "savedSyntax" ((PVar "partOf") (PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "toOption") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (ELet false (PVar "part") (EApp (EVar "partOf") (EVar "file")) (EMatch (EApp (EApp (EApp (EVar "readModulePart") (EVar "part")) (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (ETuple (EVar "part") (EVar "decls")))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replaceFirst") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None"))))))))))))))
 (DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "probeText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "probeText" ((PVar "ids")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "p")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "p"))))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EApp (EMethodRef "length") (EVar "ids")) true)) (EVar "ids")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EVar "imports") (EListLit (ELit (LString "main = 1 + 2")) (ELit (LString ""))))))))
@@ -1915,7 +2096,7 @@ staleModule _ = None
 (DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
 (DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EMatch (EApp (EVar "readFile") (EApp (EVar "moduleInterfacePath") (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "FileMissing")) (arm (PCon "Ok" (PVar "facts")) () (EMatch (EApp (EApp (EApp (EVar "headerVerdictOf") (EVar "factsFileCodec")) (EVar "key")) (EVar "facts")) (arm (PCon "FileLoaded") () (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "e")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "marked trees (.mdke) missing")))) (arm (PCon "Ok" (PVar "text")) () (EBlock (DoLet false false (PVar "receiver") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (ELit (LString ""))) (fa "mkImports" (EListLit)) (fa "mkGraph" (ELit (LString "")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "decodeModuleFileGatedWith") (EApp (EVar "treeFileCodec") (EVar "facts"))) (EApp (EVar "keyDifference") (EVar "key"))) (EVar "receiver")) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "marked trees (.mdke) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "syntaxVerdict") (EVar "key")) (EVar "path"))))))))) (arm (PVar "other") () (EVar "other"))))))))))
 (DTypeSig false "syntaxVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
-(DFunDef false "syntaxVerdict" ((PVar "key") (PVar "path")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "d")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "parsed declarations (.mdkd) missing")))) (arm (PCon "Ok" (PVar "syntax")) () (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EFieldAccess (EVar "key") "fkModule")) (EFieldAccess (EVar "key") "fkSource")) (EFieldAccess (EVar "key") "fkCompiler"))) (EVar "syntax")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "parsed declarations (.mdkd) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded"))))))
+(DFunDef false "syntaxVerdict" ((PVar "key") (PVar "path")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "d")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "parsed declarations (.mdkd) missing")))) (arm (PCon "Ok" (PVar "syntax")) () (EMatch (EApp (EApp (EVar "checkModuleParts") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EFieldAccess (EVar "key") "fkModule")) (EFieldAccess (EVar "key") "fkSource")) (EFieldAccess (EVar "key") "fkCompiler"))) (EVar "syntax")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "parsed declarations (.mdkd) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded"))))))
 (DTypeSig true "highWaterOfSections" (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "Int")))
 (DFunDef false "highWaterOfSections" ((PVar "sections")) (EApp (EApp (EApp (EMethodRef "fold") (EMethodRef "max")) (ELit (LInt 0))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miExistentials") (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miPatternAuth")))) (EVar "sections"))))
 (DTypeSig true "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
@@ -1927,13 +2108,17 @@ staleModule _ = None
 (DTypeSig true "seedNamedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "ServedLibraries") (TyApp (TyCon "OrdMap") (TyCon "String"))))))))))
 (DFunDef false "seedNamedLibraries" ((PVar "stop") (PVar "maker") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EApp (EApp (EVar "libraryIdentities") (EVar "maker")) (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoLet false false (PVar "done") (EApp (EApp (EApp (EApp (EVar "seedModuleFiles") (EApp (EApp (EVar "FactFiles") (EVar "None")) (EApp (EVar "Some") (EVar "named")))) (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts"))))) (DoExpr (ETuple (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))) (EFieldAccess (EVar "done") "sdSeeded")))))
 (DTypeSig true "servedHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))
-(DFunDef false "servedHeads" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoLet false false (PVar "headed") (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded")))) (DoExpr (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (EVar "loaded")))))
+(DFunDef false "servedHeads" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "headed") (EApp (EApp (EApp (EVar "headedOf") (EVar "inputs")) (EVar "served")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (ELam (PWild) (EVar "False"))) (EVar "loaded")))))
+(DTypeSig false "headedOf" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "headedOf" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "captureModulesOf") (EVar "inputs")) (EVar "None"))) (DoExpr (EApp (EApp (EVar "headedModules") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))) (EVar "loaded"))))))
+(DTypeSig true "servedFromHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))))
+(DFunDef false "servedFromHeads" ((PVar "inputs") (PVar "served") (PVar "partial") (PVar "loaded")) (EBlock (DoLet false false (PVar "headed") (EApp (EApp (EApp (EVar "headedOf") (EVar "inputs")) (EVar "served")) (EVar "loaded"))) (DoLet false false (PVar "read") (EApp (EApp (EVar "omFromNames") (EVar "partial")) (EVar "omEmpty"))) (DoLet false false (PVar "checkedAsHeads") (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))))) (EApp (EVar "initList") (EVar "loaded"))) (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EApp (EVar "last") (EVar "loaded"))))) (DoExpr (EIf (EBinOp "||" (EVar "checkedAsHeads") (EApp (EVar "isSome") (EUnOp "!" (EVar "selectedProfile")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "headed")))) (ELam ((PVar "path")) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "read")))) (EVar "loaded")))))))
+(DTypeSig true "readAsLoaded" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyEffect ("IO") None (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "readAsLoaded" ((PVar "loaded") (PVar "held")) (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "src")) (ETuple (EVar "path") (EVar "src")))) (EApp (EVar "loadedSourceOf") (EVar "path"))))) (EVar "loaded"))) (EVar "omEmpty"))) (DoExpr (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")) (arm (PCon "Some" (PVar "src")) () (EApp (EVar "Some") (EVar "src"))) (arm (PCon "None") () (EApp (EVar "held") (EVar "path"))))))))
 (DTypeSig true "servedHeadsUnlessProfile" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls")))))))
 (DFunDef false "servedHeadsUnlessProfile" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "servedHeads") (EVar "inputs")) (EVar "served")) (EVar "loaded")))) (arm (PCon "Some" PWild) () (EVar "None"))))
-(DTypeSig false "headsBefore" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls")))))
-(DFunDef false "headsBefore" (PWild (PList)) (EListLit))
-(DFunDef false "headsBefore" (PWild (PList (PVar "entry"))) (EListLit (EVar "entry")))
-(DFunDef false "headsBefore" ((PVar "heads") (PCons (PTuple (PVar "mid") (PVar "path") (PVar "decls")) (PVar "rest"))) (EBlock (DoLet false false (PVar "kept") (EIf (EApp (EVar "heads") (EVar "mid")) (EApp (EApp (EVar "declHeads") (EVar "isDriverPin")) (EVar "decls")) (EVar "decls"))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "kept")) (EApp (EApp (EVar "headsBefore") (EVar "heads")) (EVar "rest"))))))
+(DTypeSig false "headsBefore" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))
+(DFunDef false "headsBefore" ((PVar "heads") (PVar "already") (PVar "loaded")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PList (PVar "entry"))) (EListLit (EVar "entry"))) (clause ((PCons (PTuple (PVar "mid") (PVar "path") (PVar "decls")) (PVar "rest"))) (EBlock (DoLet false false (PVar "kept") (EIf (EBinOp "&&" (EApp (EVar "heads") (EVar "mid")) (EApp (EVar "not") (EApp (EVar "already") (EVar "path")))) (EApp (EApp (EVar "declHeads") (EVar "isDriverPin")) (EVar "decls")) (EVar "decls"))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "kept")) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "loaded"))))
 (DTypeSig false "seedModuleFiles" (TyFun (TyCon "SeedFiles") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "SeedState")))))))
 (DFunDef false "seedModuleFiles" ((PVar "source") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EApp (EVar "seedFilesFrom") (EVar "source")) (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EVar "forgetModuleInterfaces") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "mid") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "done") "sdSeeded")) (EVar "None") (EApp (EVar "Some") (EVar "mid"))))) (EFieldAccess (EVar "done") "sdVerdicts")))) (DoExpr (EVar "done"))))
 (DData Abstract "FactReceipt" () ((variant "FactReceipt" (ConPos (TyCon "String") (TyCon "FileKey") (TyCon "Int") (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))) ())

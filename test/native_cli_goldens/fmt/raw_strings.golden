@@ -6,3 +6,11 @@ src = r"""
 """
 
 use = [r"a", "b", r"c\"]
+
+quoted = r#"say "hi""#
+tripled = r#"x = """a""""#
+deep = r##"a"#b"##
+many = r#"
+  one
+    two "
+"#

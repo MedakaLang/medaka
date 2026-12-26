@@ -38,6 +38,7 @@ buildStampExterns : Unit -> List (String, Value e)
 builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
 bytesBEGo : Array Int -> Int -> U64 -> U64
 bytesBEToU64 : Array Int -> U64
+bytesLEToU64 : Array Int -> Int -> Int -> U64
 cPathText : String -> String
 candIface : Value e -> String
 candIfaceKey : Value e -> (String, String)
@@ -157,8 +158,6 @@ findCell : List (String, Ref (Value e)) -> String -> Ref (Value e)
 firstOrEmpty : List String -> String
 flattenEnv : EvalEnv (Value e) -> <e> List (String, Value e)
 fmtSentinel : String
-fnvFold64 : List Int -> U64 -> U64
-fnvStep64 : U64 -> Int -> U64
 force : Value e -> <e> Value e
 forceThunks : Value e -> <e> Value e
 foreignCallMessage : String -> String
@@ -605,6 +604,9 @@ streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -
 streamIsOpen : Value <IO> -> Bool
 streamPaths : HashMap Int (Option String)
 streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
+stringHashState : Array Int -> U64
+stringHashStep : U64 -> U64 -> U64
+stringHashWords : Array Int -> Int -> U64 -> U64
 stripBody : Value e -> Value e -> <e> Value e
 stripResolved : Value e -> <e> Value e
 subClampZero : Int -> Int -> Int

@@ -257,6 +257,35 @@ doc = r"""say "hi" \{x}
       (raw_string_lit))))
 
 ==================
+Raw hashed string literal
+==================
+
+doc = r#"say "hi" """x""" \{x}
+  next""#
+
+---
+
+(source_file
+  (fun_def
+    name: (ident)
+    body: (literal
+      (raw_string_lit))))
+
+==================
+Raw string with two hashes
+==================
+
+doc = r##"a"#b"##
+
+---
+
+(source_file
+  (fun_def
+    name: (ident)
+    body: (literal
+      (raw_string_lit))))
+
+==================
 Raw string after a space is an application
 ==================
 

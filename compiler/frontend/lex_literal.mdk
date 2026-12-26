@@ -613,18 +613,46 @@ isInitial : LiteralPart -> Bool
 isInitial InitialLiteral = True
 isInitial _ = False
 
--- `pos` is the offset of the `r` of `r"…"` / `r"""…"""`; returns the body
--- verbatim and the offset just past the closing delimiter.  A one-line body
--- stops at the first `"` and may not cross a line break; a triple body stops
--- at the first `"""`.  Failure is located at the opening `r`.
+-- `pos` is the offset of the `r` of `r"…"`, `r"""…"""` or `r#"…"#`; returns
+-- the body verbatim and the offset just past the closing delimiter.  A one-line
+-- body stops at the first `"` and may not cross a line break; a triple body
+-- stops at the first `"""`; a hashed body stops at the first `"` that as many
+-- `#` follow as opened it, and may cross line breaks.  Failure is located at
+-- the opening `r`.
 export
 readRawLiteral : Array Char -> Int -> Result LexError (String, Int)
 readRawLiteral src pos =
   let len = arrayLength src
-  if isTripleAt src len (pos + 1) then
+  let hashes = hashRun src len (pos + 1)
+  if hashes > 0 then
+    rawHashGo src len pos hashes (pos + 2 + hashes)
+  else if isTripleAt src len (pos + 1) then
     rawTripleGo src len pos (pos + 4)
   else
     rawLineGo src len pos (pos + 2)
+
+-- How many `#` stand in a row from `p`.
+export
+hashRun : Array Char -> Int -> Int -> Int
+hashRun src len p0 = go p0
+  where
+    go p
+      | p < len && at src p == '#' = go (p + 1)
+      | otherwise = p - p0
+
+rawHashGo : Array Char ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Result LexError (String, Int)
+rawHashGo src len open hashes p0 = go p0
+  where
+    go p
+      | p >= len = lexFailure open len UnterminatedString
+      | isQuote (at src p) && hashRun src len (p + 1) >= hashes =
+        Ok (copyCharRange src (open + 2 + hashes) p, p + 1 + hashes)
+      | otherwise = go (p + 1)
 
 rawLineGo : Array Char -> Int -> Int -> Int -> Result LexError (String, Int)
 rawLineGo src len open p0 = go p0

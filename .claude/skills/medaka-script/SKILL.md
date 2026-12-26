@@ -45,11 +45,11 @@ main =
         replaceEach [
           ("walkUp dir = ", "walkUp root dir = "),
           (
-            r"""  let found = probe dir
+            r#"  let found = probe dir
   found
-""",
-            r"""  probe root dir
-""",
+"#,
+            r#"  probe root dir
+"#,
           ),
         ],
       ),
@@ -75,12 +75,16 @@ A failed edit says where the old text nearly is: the lines of each occurrence wh
 there are several, and when there is none the line where its first lines are and the
 first line that differs. Read that before reading the file again.
 
-Quote a multi-line text as a raw block, `r"""..."""`: nothing in it is an escape,
-and it keeps every space and line break as written, the one after the opening quotes
-included. Two texts a raw block cannot hold: one that contains `"""`, and one that
-ends in `"`. Write those as a plain string with `\"` and `\n`, or end the raw block
-before the last quote and add `++ "\""`. In a plain string `\{` starts an
-interpolation, so a literal `\{` there is `\\{`.
+Quote text taken from a file as `r#"..."#`. Everything between `r#"` and `"#` is the
+text: nothing is an escape, every space and line break is kept, and quotes of any
+number may be in it or end it. Two things to know:
+
+- Do not put the three quotes of a block inside the hashes: `r#"""x"""#` is the text
+  `""x""`, not `x`.
+- A text that itself holds `"#` takes two hashes, `r##"..."##`.
+
+`r"..."` is the short form for one line with no quote in it, a regular expression for
+one. In a plain string `\{` starts an interpolation, so a literal `\{` there is `\\{`.
 
 ## When the script needs more
 

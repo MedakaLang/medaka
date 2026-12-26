@@ -1,0 +1,23 @@
+#!/bin/sh
+# order_probe.sh <tag>: outputs of the compiler that could depend on hash order, into $S/mk/order/<tag>/.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+W=$S/wt-mk
+O=$S/mk/order/$1
+mkdir -p "$O"
+cd "$W" || exit 1
+./medaka build --keep-ir compiler/driver/medaka_cli.mdk -o "$O/cli" > "$O/build.out" 2>&1
+echo "build=$?" >> "$O/status"
+md5sum "$O/cli.ll" | cut -d' ' -f1 > "$O/ir.md5"
+./medaka lint --internal "$W/compiler/tools/lint_dup.mdk" "$W/compiler/types/tc_infer.mdk" "$W/compiler/backend/llvm_emit.mdk" "$W/stdlib/list.mdk" > "$O/lint.out" 2>&1
+echo "lint=$?" >> "$O/status"
+for f in "$W"/test/error_quality_fixtures/*.mdk "$W"/test/check_json_fixtures/*.mdk; do MEDAKA_NO_CHECK_STORE=1 ./medaka check --json "$f"; done > "$O/check.out" 2>&1
+echo "check=$?" >> "$O/status"
+./medaka fmt "$W/compiler/tools/lint_dup.mdk" > "$O/fmt.out" 2>&1
+echo "fmt=$?" >> "$O/status"
+MEDAKA_VM_LISTING="$O/vm.lst" ./medaka run "$S/mk/eng/hs.mdk" > "$O/run.out" 2>&1
+echo "run=$?" >> "$O/status"
+./medaka gate list --json > "$O/gate.out" 2>&1
+echo "gate=$?" >> "$O/status"
+./medaka test "$W/stdlib/hash_map_test.mdk" > "$O/test.out" 2>&1
+echo "test=$?" >> "$O/status"
+cat "$O/status"
