@@ -490,7 +490,7 @@ readSigningKey () = do
   secretKeyFromBytes bytes
 
 sessionSecretPath : DataDir d -> String @d
-sessionSecretPath (DataDir root) = "\{root}session-secret"
+sessionSecretPath (DataDir root) = "\{root}/session-secret"
 
 {- | How many distinct byte values a 32-byte session-token secret must carry.
 
@@ -746,9 +746,8 @@ runKeygenChosen parsed = match (
     () <- keygenSecretsDir ()
     keygenSigningKeyAndTokenSecret ()
 
--- The root is spelled with its trailing separator (`shell.datadir`), so a
--- plain file there fails the stat itself with `ENOTDIR` rather than
--- answering `Ok False`; both are the same refusal.
+-- A plain file at the root answers `Ok False`, and a root under a plain file
+-- fails the stat itself with `ENOTDIR`; both are the same refusal.
 requireDir : DataDir d -> <FileRead d> Result String Unit
 requireDir (DataDir root) = match isDir root
   Err e =>
