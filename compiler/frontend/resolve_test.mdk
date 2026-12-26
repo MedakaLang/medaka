@@ -584,7 +584,7 @@ test "a type of a module the file does not import is answered with its import" =
       "unknown type `Bytes`\n  help: add `import blob.{Bytes}` or `import bytes.{Bytes}`",
       "unknown type `Byte`\n  help: did you mean `Bytes`?",
       "unknown type `load`",
-      "unbound variable `Bytes`",
+      "unbound variable `Bytes`\n  help: add `import bytes`, which binds the qualifier `Bytes`",
       "unknown type `Bytes`\n  help: add `import mine.{Bytes}`, `import blob.{Bytes}` or `import bytes.{Bytes}`",
     ]
     (map

@@ -2644,3 +2644,171 @@ fill _ =
   last := [True]
 main = println (shown ())
 """
+
+-- ── help that names the form to write ──────────────────────────────────────
+
+-- The one diagnostic of [src] that contains [needle] contains [part] too.
+explains : String -> String -> String -> <IO> Expectation
+explains src needle part = withPrelude
+  (rsrc csrc => match diagsContaining needle rsrc csrc src
+    [one] => expectTextContainsAll [part] one
+    others => fail "expected one diagnostic, got \{debug others}")
+
+-- A type that runs its effect later, with the deferred instances and no others.
+laterProgram : String -> String
+laterProgram use =
+  """
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+force : Later e a -> <e> a
+force (Later f) = f ()
+
+impl DeferredMappable Later where
+  deferMap f x = Later (_ => f (force x))
+
+impl DeferredApplicative Later where
+  deferPure a = Later (_ => a)
+  deferAp f x = Later (_ => (force f) (force x))
+
+impl DeferredThenable Later where
+  deferThen x k = Later (_ => force (k (force x)))
+
+one : Later e Int
+one = Later (_ => 1)
+
+\{use}
+"""
+
+test "a missing instance whose deferred twin the type has names the twin" = expectEach
+  [
+    (
+      "do",
+      explains
+        (laterProgram
+          "two : Later <> Int\ntwo = do\n  x <- one\n  Later (_ => x + 1)\n")
+        "no impl of Thenable for Later"
+        "`Later` implements `DeferredThenable`, not `Thenable`: write a `defer` block for `do`",
+    ),
+    (
+      "map",
+      explains
+        (laterProgram "two : Later <> Int\ntwo = map (+ 1) one\n")
+        "no impl of Mappable for Later"
+        "write `deferMap` for `map`",
+    ),
+    (
+      "a type with neither",
+      withPrelude (rsrc csrc =>
+        expectEqual
+          []
+          (diagsContaining
+            "Deferred"
+            rsrc
+            csrc
+            "data Box a = Box a\ntwo = map (+ 1) (Box 1)\n")),
+    ),
+  ]
+
+test "an instance that stores a function is shown the type that carries its row" =
+  explains
+    """
+data Infer a = Infer (Int -> (a, Int))
+impl Mappable Infer where
+  map f (Infer g) = Infer (s => let (a, t) = g s in (f a, t))
+"""
+    "`map` runs the caller-chosen row <e>"
+    "implements `DeferredMappable` instead of `Mappable`"
+
+-- `total` is refused once, and its uses are read at the type it declares.
+test "a signed binding that may not be generalized is one error, not one more at each use" = expectAll
+  [
+    explains (refusedTotal "1.5") "" "the signature of `total` is polymorphic",
+    explains (refusedTotal "\"a\"") "String" "no impl of Num for String",
+  ]
+
+refusedTotal : String -> String
+refusedTotal item =
+  """
+total : Num a => List a -> a
+total = fold (+) (fromInt 0) >> identity
+
+average : Num a => List a -> a
+average xs = total xs + fromInt 1
+
+shown = debug (average [\{item}])
+"""
+
+test "a type read as a module, and a positional constructor read as a record" = expectEach
+  [
+    (
+      "a prelude function",
+      explains
+        "x = Result.mapErr identity (Ok 3)\n"
+        "Result.mapErr"
+        "`Result` is a type, not a module; write `mapErr` alone",
+    ),
+    (
+      "a constructor",
+      explains
+        "data Color = Red | Blue\nx = Color.Red\n"
+        "Color.Red"
+        "`Color` is a type, not a module; write `Red` alone",
+    ),
+    (
+      "a constructor in a pattern",
+      explains
+        "data Color = Red | Blue\nf c = match c\n  Color.Red => 1\n  _ => 0\n"
+        "unknown constructor"
+        "`Color` is a type, not a module; write `Red` alone",
+    ),
+    (
+      "a name that is not in scope either",
+      explains
+        "x = Result.frob 3\n"
+        "unbound variable"
+        "unbound variable `Result`",
+    ),
+    (
+      "a value of the type's name",
+      withPrelude (rsrc csrc =>
+        expectEqual
+          []
+          (diagsContaining
+            "is a type"
+            rsrc
+            csrc
+            "data Pt = Pt { x : Int }\nf p = p.x\ny = f (Pt { x = 1 })\n")),
+    ),
+  ]
+
+test "a missing method is reported at its impl's header" = withPrelude
+  (rsrc csrc =>
+    expectEqual
+      [(6, 5)]
+      (filterMap
+        startOf
+        (analyzeFrom
+          noStdlibExports
+          "main"
+          rsrc
+          csrc
+          (parseLocated
+            """
+interface Shape a where
+  area : a -> Int
+  name : a -> String
+
+data Dot = Dot
+impl Shape Dot where
+  name _ = "dot"
+"""))))
+
+startOf : Diag -> Option (Int, Int)
+startOf (Diag _ _ _ (Some (Loc _ l c _ _)) _ _) = Some (l, c)
+startOf _ = None
+
+test "a record pattern of a positional constructor is told how its argument is read" =
+  explains
+    "f o = match o\n  Some { x, y } => x\n  None => 0\n"
+    "no named fields"
+    "write that record's own pattern in parentheses, as in `Some (Point { x, y })`"
