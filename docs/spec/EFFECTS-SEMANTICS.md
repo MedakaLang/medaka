@@ -867,8 +867,9 @@ expressions); past the bound it is taken to show a `..` and a `/`. What the
 checker does not see stays the runtime's to judge.
 
 **A new value meets the bound declared for its parts.** A list (`[a, b]`,
-`a :: rest`), a tuple and a constructor application build a value nothing else
-holds yet, so the type it is written against gives each part its slot, and a
+`a :: rest`), a tuple and an application, of a constructor or of a function,
+build a value nothing else holds yet, so the type it is written against gives
+each part its slot, and a
 part that is text with no type of its own (a literal, an append, a plain
 `String`) is held to its slot as an argument is held to a parameter: under
 `List (String @"cfg/*")`, `["cfg/a", "cfg/" ++ name]` is judged part by part,
@@ -887,13 +888,21 @@ The type a new value is written against is a signature's result, an
 annotation, a field's type, the parameter it is passed to, and the type of the
 `if`, `match`, `let` or block it ends. A value that exists already is judged by
 the type it has: `let xs = ["cfg/a"]` followed by `takes xs` passes a
-`List String`, and a function's result (`singleton "cfg/a"`, `xs ++ ["cfg/a"]`,
-`Ref ["cfg/a"]`) is the function's, so each is the whole domain at a bound. The
-same holds where the slot is not written at the value: a record literal whose
-field has the record's type parameter (`Rec { x = "cfg/a" }` at
-`Rec (String @"cfg/*")`), a constructor applied to fewer arguments than it
-takes, and a value passed by `|>`. Name the bounded value first
-(`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+`List String`, and an operator's result (`xs ++ ["cfg/a"]`, `f >> g`) is the
+operator's, so each is the whole domain at a bound. The same holds where the
+slot is not written at the value: a record literal whose field has the record's
+type parameter (`Rec { x = "cfg/a" }` at `Rec (String @"cfg/*")`). Name the
+bounded value first (`a : String @"cfg/*"`, `a = "cfg/a"`) to use it there.
+
+An application is read the same way whatever its head. Against
+`List (String @"cfg/*")`, `singleton "cfg/a"` gives the parameter `a` of
+`singleton : a -> List a` its slot before the argument is read, so the literal
+is held to the bound by its own text and the function is used at that type; a
+function applied to fewer arguments than it takes is matched by what it still
+returns. A lambda passed for a parameter that is a function returns at the slot
+too (`map (_ => "cfg/a") xs`); its own parameters stay the function's to type.
+`x |> f` is `f x`, and a `do` block is the chain of binds it lowers to, so its
+last expression is read against the type the block is written against.
 
 A constructor's argument is written against its field's type, with each
 parameter of the built type at what the type the value is written against gives
@@ -1080,7 +1089,27 @@ the suffix, a same-body
 `let`, a branch join) and otherwise the argument's checked type: the qualifier
 of a `τ @q` when `q` is an element of the domain, else the domain's top (a
 qualifier of another domain, such as another schema's Product, bounds
-nothing here). The same judgment checks every expression that flows into a
+nothing here). An argument whose type nothing has fixed yet (a parameter no
+annotation types, what is read out of a cell or a field whose type is still
+open) has no qualifier to read and is not text either: it takes the type
+`τ @κ′` for a fresh flexible `κ′`, and the judgment is `κ′ ⊑ κ`. So in
+`p => load p` the parameter has the type `load` declares, at an authority of
+its own that whatever is later passed for `p` bounds below, as `load` alone
+would; an unsigned binding generalises that authority with its bound
+(`measure p = size p` is `(a <= "cfg/*") => (a : String) -> Int`), and each use
+is held to it. A binding the value restriction keeps from generalising (a
+partial application, a composition, a cell, a function that reads a module's
+cell) keeps that authority as one variable; an exported one whose variable
+nothing in its module determines is refused as any other is
+(`T-EXPORT-UNSOLVED-AUTHORITY`), in the lambda form (`app (p => load p)`) as in
+the point-free one (`app load`), and a signature names the authority. Two orders
+still matter. A value that first meets plain text (a literal stored in the same
+cell, a use at a plain `String` parameter) is a plain `String` from then on,
+and the whole domain at a bound. And the argument of a pipe is read before the
+function it is passed to unless a declared type gives it a slot, so
+`["cfg/a"] |> map (p => load p)` reads the list as text where
+`map (p => load p) ["cfg/a"]` does not. The same judgment
+checks every expression that flows into a
 declared qualified type: a signed binding's body against its declared result
 (a value binding's against its whole signature, `v : String @"cfg/*"`), a
 lambda or method body against the arrow it is checked against, and an
@@ -1107,7 +1136,9 @@ host boundary renders it conservatively (a manifest charges the label). A
 variable a binding's type mentions is not decided this way inside a binding
 group: its scheme may quantify it, and each use supplies it. The module root
 decides every variable left, a monomorphic top-level binding's included, as
-the least solution over the module's own uses; a binding the module keeps
+the least solution over the module's own uses. It does so once, when every
+binding and every `impl`, default, `prop` and `test` body of the module has
+been read, so no use is too late to count; a binding the module keeps
 private takes `⊥` for an authority nothing in the module bounds below. An
 EXPORTED binding whose type holds such an authority is refused
 (`T-EXPORT-UNSOLVED-AUTHORITY`): the value restriction keeps it from being
@@ -1129,13 +1160,22 @@ arm through the solve. An obligation over a variable no binding owns — a value
 monomorphic by the value restriction — is decided once over every use in the
 module. An unresolved constraint remains an obligation; it is not successful
 coverage. At a definition, universally bound `κ` is rigid: an unrelated literal
-cannot establish `literal ⊑ κ`, and an obligation naming a binder of the
-group being closed (one of its own universals, or a variable its schemes
-generalize) is decided there, as a residual or a failure, never handed to an
-enclosing scope: outside the group the binder means nothing, and the
-enclosing scope would solve it as a flexible variable. An obligation naming
-an enclosing function's universal moves to that function's scope with the
-rest. An honest wrapper may forward the argument or
+cannot establish `literal ⊑ κ`, and an obligation naming a variable the
+schemes of the group being closed generalize is decided there, as a residual
+or a failure, never handed to an enclosing scope: outside the group the
+binder means nothing, and the enclosing scope would solve it as a flexible
+variable. An obligation that names a universal of the declaration being
+closed (a signed binding's, a method's or a default's), or an authority one
+of its patterns opened, beside a variable of an enclosing scope leaves the
+declaration without it. It has to hold for every authority the universal can
+stand for, so its lower side reads the universal as its domain's top and its
+upper side reads it as `⊥`; a member of the lower side the upper side already
+holds is left out first, so `κ ⊔ p ⊑ p` asks `κ ⊑ ⊥`. A signed function that
+writes a caller's `String @p` into a module-level cell therefore makes the cell
+the whole domain, and one that returns the cell's content at `String @p` asks
+the cell to hold nothing. A failure names the obligation as it was written.
+An obligation naming an enclosing function's universal moves to that
+function's scope with the rest. An honest wrapper may forward the argument or
 perform a domain-preserving operation on it. Publication quantifies an authority
 variable only where the published type gives a caller a way to supply it, a
 qualified argument slot; a variable occurring only in rows has no source and

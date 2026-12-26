@@ -18,6 +18,10 @@ import string.{
   indent,
   repeat,
   replaceOnce,
+  replaceEach,
+  replaceExactly,
+  insertAfter,
+  insertBefore,
   indexOf,
   indexOfFrom,
   indicesOf,
@@ -1290,6 +1294,196 @@ test "replaceOnce quotes an empty needle with no ellipsis" =
 
 test "replaceOnce counts non-overlapping occurrences" =
   expectEqual (Ok "baa") (replaceOnce "aaa" "b" "aaaaa")
+
+-- # Where a text that is not there once is
+
+test "an occurrence message gives no line for a string of one line" =
+  expectEqual
+    (Err "expected 1 occurrence of `l`, found 2")
+    (replaceOnce "l" "L" "hello")
+
+test "an occurrence message lists one line, two, three, and the first five of more" =
+  expectEqual
+    [
+      Err "expected 2 occurrences of `a`, found 1, on line 2",
+      Err "expected 1 occurrence of `a`, found 2, on lines 1 and 3",
+      Err "expected 1 occurrence of `a`, found 3, on lines 1, 2 and 3",
+      Err
+        "expected 1 occurrence of `a`, found 7, the first on lines 1, 2, 3, 4 and 5",
+    ]
+    [
+      replaceExactly 2 "a" "b" "x\na\n",
+      replaceOnce "a" "b" "a\nx\na",
+      replaceOnce "a" "b" "a\na\na",
+      replaceOnce "a" "b" (repeat 7 "a\n"),
+    ]
+
+test "an occurrence message names a line once, however often the text is on it" =
+  expectEqual
+    (Err "expected 1 occurrence of `a`, found 3, on lines 1 and 2")
+    (replaceOnce "a" "b" "a a\na\n")
+
+test "a text that is nowhere is placed by the lines it begins with" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `  let x = 1…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 11:\n  wanted: \"  println y\"\n  found:  \"  println x\"")
+    (replaceOnce
+      "  let x = 1\n  let y = 2\n  println y\n"
+      ""
+      "main =\n  let x = 1\n  let y = 2\n  println x\n")
+
+test "a text whose last line stops short is placed by the lines before it" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `b…`, found 0; its first line is at line 2, and its line 2 differs at column 2:\n  wanted: \"cd\"\n  found:  \"ce\"")
+    (replaceOnce "b\ncd" "" "a\nb\nce\n")
+
+test "a text whose first line only ends a line of the string is not placed by it" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `= 1…`, found 0; the nearest is line 1: \"x = 1\"",
+      Err
+        "expected 1 occurrence of `x = 1…`, found 0; the nearest is line 1: \"max = 1\"",
+    ]
+    [
+      replaceOnce "= 1\nz" "" "x = 1\ny = 2\n",
+      replaceOnce "x = 1\ny = 2" "" "max = 1\nz",
+    ]
+
+test "a blank first line is placed only by a blank line of the string" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `…`, found 0; the nearest is line 2: \"foo\"",
+      Err
+        "expected 1 occurrence of `…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 3:\n  wanted: \"bar\"\n  found:  \"baz\"",
+    ]
+    [
+      replaceOnce "\nfoo\nbar" "" "a\nfoo\nbaz",
+      replaceOnce "\nfoo\nbar" "" "a\n\nfoo\nbaz",
+    ]
+
+test "a text that wants a blank line where the string ends is told so" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `foo…`, found 0; its first line is at line 1, where the string ends",
+      Err
+        "expected 1 occurrence of `foo…`, found 0; its first line is at line 2, where the string ends",
+    ]
+    [replaceOnce "foo\n\n" "" "foo\n", replaceOnce "foo\n\nbar" "" "x\nfoo\n"]
+
+test "lines that end the string with no line feed are found there, past an earlier and shorter match" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 4, where the string ends with no line feed")
+    (replaceOnce "a\nb\nc" "" "a\nx\nq\na\nb")
+
+test "a difference far along a line is quoted from 40 characters before it" =
+  let long = repeat 250 "a"
+  expectEqual
+    (Err
+      "expected 1 occurrence of `h…`, found 0; its first line is at line 1, and its line 2 differs at column 251:\n  wanted: \"…\{repeat 40 "a"}X\"\n  found:  \"…\{repeat 40 "a"}Y\"")
+    (replaceOnce "h\n\{long}X\n" "" "h\n\{long}Y\n")
+
+test "occurrences on one line of several are one line in the message" =
+  expectEqual
+    (Err "expected 1 occurrence of `ab`, found 3, on line 2")
+    (replaceOnce "ab" "" "x\nab ab ab\n")
+
+test "an old text of several lines that occurs twice gives the line each begins on" =
+  expectEqual
+    (Err "expected 1 occurrence of `a…`, found 2, on lines 1 and 3")
+    (replaceOnce "a\nb" "" "a\nb\na\nb\n")
+
+test "a text whose first line differs only in the space around it gets that line, tabs shown" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `  done`, found 0; the nearest is line 2: \"\\tdone\"")
+    (replaceOnce "  done" "" "start\n\tdone\n")
+
+test "a text that runs past the end of the string is placed where the string ends" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 1, where the string ends with no line feed")
+    (replaceOnce "a\nb\nc" "" "a\nb")
+
+test "a text whose first line is nowhere gets the line that begins with most of it" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `port = 8080`, found 0; the nearest is line 3: \"  port = 9090\"")
+    (replaceOnce "port = 8080" "" "[server]\npo = 1\n  port = 9090\nport = 7\n")
+
+test "a line that begins with less than half of the text is not near it" =
+  expectEqual
+    (Err "expected 1 occurrence of `port = 8080`, found 0")
+    (replaceOnce "port = 8080" "" "[server]\nporch = 1\n")
+
+test "a text written with line feeds is shown the carriage return it did not match" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `a…`, found 0; the nearest is line 1: \"a\\r\"",
+      Err
+        "expected 1 occurrence of `a…`, found 0; its first line is at line 1, and its line 2 differs at column 2:\n  wanted: \"b\"\n  found:  \"b\\r\"",
+    ]
+    [
+      replaceOnce "a\nb\n" "" "a\r\nb\r\n",
+      replaceOnce "a\r\nb\n" "" "a\r\nb\r\n",
+    ]
+
+test "a text with nothing near it gets the counts alone" =
+  expectEqual
+    (Err "expected 1 occurrence of `nowhere…`, found 0")
+    (replaceOnce "nowhere\nat all" "" "a\nb\n")
+
+test "the nearest line of a text that begins with blank lines is its first written one" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `…`, found 0; the nearest is line 1: \"x = 1\"")
+    (replaceOnce "\n\n  x = 1  \n" "" "x = 1\n")
+
+-- # replaceExactly, replaceEach, insertAfter and insertBefore
+
+test "replaceExactly replaces every occurrence when the count is right" =
+  expectEqual (Ok "b b b") (replaceExactly 3 "a" "b" "a a a")
+
+test "replaceExactly counts an empty text as occurring nowhere" =
+  expectEqual
+    [Ok "abc", Err "expected 1 occurrence of ``, found 0"]
+    [replaceExactly 0 "" "x" "abc", replaceExactly 1 "" "x" "abc"]
+
+test "replaceEach gives the first pair that fails by its place in the list" =
+  expectEqual
+    (Err "replacement 3: expected 1 occurrence of `c`, found 2")
+    (replaceEach [("a", "b"), ("b", "c"), ("c", "d")] "a c")
+
+test "replaceEach reads each pair against what the pairs before it left" =
+  expectEqual
+    [Ok "c", Err "replacement 2: expected 1 occurrence of `a`, found 0"]
+    [
+      replaceEach [("a", "b"), ("b", "c")] "a",
+      replaceEach [("a", "b"), ("a", "c")] "a",
+    ]
+
+prop "replaceEach answers Ok as replaceOnce does, one pair after another" (pairs : List (String, String)) (s : String) =
+  let folded =
+    fold
+      (acc (old, new) => andThen acc (t => toOption (replaceOnce old new t)))
+      (Some s)
+      pairs
+  toOption (replaceEach pairs s) == folded
+
+test "insertAfter and insertBefore keep the anchor and put the text beside it" =
+  expectEqual
+    [Ok "[x]", Ok "x[]", Ok "[]x", Err "expected 1 occurrence of `[]`, found 0"]
+    [
+      replaceOnce "[]" "[x]" "[]",
+      insertBefore "[]" "x" "[]",
+      insertAfter "[]" "x" "[]",
+      insertAfter "[]" "x" "()",
+    ]
 
 test "cutBetween counts codepoints, not bytes" =
   expectEqual (Ok ("é", "ü", "ö")) (cutBetween "<" ">" "é<ü>ö")

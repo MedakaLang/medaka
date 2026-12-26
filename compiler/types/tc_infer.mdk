@@ -148,6 +148,7 @@ import types.tc_unify.{
   optionOrFresh,
   performEffect,
   poisonMismatchVars,
+  unknownAtSlot,
   predicateSlotArgs,
   predicateSlotCSlots,
   recordFileValueFlow,
@@ -479,7 +480,16 @@ infer env (ELoc l e) =
 -- error (see typeMismatch).  The chain's walk gets its own context; an inline
 -- nested `do` block (`a <- (do ...)`) mints another, so its first report never
 -- un-blames a LATER statement of the outer chain (#894 review finding 2).
-infer env (EDoOrigin l e) =
+infer env (EDoOrigin l e) = infer (inDoChain env l e) e
+
+-- A pattern written as an expression, which resolve refuses.  An editor's drive types a
+-- refused module too, and its other names keep their types.
+infer env (EAsPat _ _ | EOrPat _) = freshVar env.teDyn.dcModule ()
+infer _env _ = panic "typecheck: unsupported expression"
+
+-- [env] for the walk of the do-lowered chain [e], whose block is at [l].
+inDoChain : TcEnv -> Loc -> Expr -> TcEnv
+inDoChain env l e =
   if isDoLoweredAndThenCalleeExpr (EDoOrigin l e) then noteDoStatement env.teDyn
   -- #824: the lowered chain's synthesized callee names the herald
   -- (`deferThen` for a `defer` block), so the "requires a monad" reframe can
@@ -490,12 +500,7 @@ infer env (EDoOrigin l e) =
     doReported = Ref False,
     doUnitReported = Ref False,
   }
-  infer { env | teDyn = { env.teDyn | dcDo = Some doCtx } } e
-
--- A pattern written as an expression, which resolve refuses.  An editor's drive types a
--- refused module too, and its other names keep their types.
-infer env (EAsPat _ _ | EOrPat _) = freshVar env.teDyn.dcModule ()
-infer _env _ = panic "typecheck: unsupported expression"
+  { env | teDyn = { env.teDyn | dcDo = Some doCtx } }
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
 -- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the
@@ -1855,6 +1860,21 @@ inferExpected env (EBinOp "::" h t (OpPlace decl ev)) expected =
     binopOf env ev "::" h t dref ht tt
   else
     infer env (EBinOp "::" h t (OpPlace decl ev))
+-- `x |> f` is `f x`: the function is read against an arrow to [expected] and
+-- the argument against the parameter that leaves, as that application's are.
+inferExpected env (EBinOp "|>" x f (OpPlace decl ev)) expected
+  | monoHasQualifier expected =
+    let mctx = env.teDyn.dcModule
+    let arrow = TFun (freshVar mctx ()) (openRow mctx ()) expected
+    let ft = inferExpected env f arrow
+    let xt = pipedArgument env x ft expected
+    binopOf env ev "|>" x f (siteRouteCell mctx.mcGraph ev) xt ft
+  | otherwise = infer env (EBinOp "|>" x f (OpPlace decl ev))
+-- A `do` block is the chain of binds it lowers to, read against [expected] as
+-- that application is.  The marker on a bind's own callee is no chain.
+inferExpected env (EDoOrigin l e) expected
+  | isDoLoweredAndThenCalleeExpr (EDoOrigin l e) = infer env (EDoOrigin l e)
+  | otherwise = inferExpected (inDoChain env l e) e expected
 inferExpected env (ETuple es) expected =
   let slots = map (_ => freshVar env.teDyn.dcModule ()) es
   if builtAt env (tupleMono slots) expected then
@@ -1868,8 +1888,8 @@ inferExpected env e expected
   | otherwise = inferResultFirst env e expected
 
 -- ── A new value meets a declared qualifier (EFFECTS-SEMANTICS §4.1) ───────
--- A list, a tuple and a constructor application build a value nothing else
--- holds yet, so the declared type chooses the type each part is stored at
+-- A list, a tuple and an application build a value nothing else holds yet, so
+-- the declared type chooses the type each part is stored at
 -- before the parts are inferred, and each part then flows into its slot as an
 -- argument flows into a parameter: a literal under `List (String @"a/*")` is
 -- held to the bound by its own text.  Inferred parts first, the literal is a
@@ -1882,9 +1902,7 @@ inferExpected env e expected
 -- own check reports a mismatch as it always did.
 builtAt : TcEnv -> Mono -> Mono -> Bool
 builtAt env built expected =
-  if monoHasQualifier expected
-    && isSome (headTyconNameMono expected)
-    && not (spineHeadsClash built expected) then
+  if monoHasQualifier expected && meetsBuilt built expected then
     unifyIn env.teDyn built expected
     True
   else
@@ -1931,25 +1949,20 @@ partInto env e slot actual = match normalize actual
   TQual _ _ | TVar _ => actual
   _ => checkedInto env e slot actual
 
--- Whether [e] builds a new value: a list, a cons, a tuple, or a constructor
--- applied.
+-- Whether [e] builds a new value: a list, a cons, a tuple, or an application,
+-- whose result nothing else holds yet (a pipe is an application, and a `do`
+-- block the one it lowers to).
 buildsValue : Expr -> Bool
 buildsValue (ELoc _ inner) = buildsValue inner
 buildsValue (EListLit _) = True
 buildsValue (EBinOp "::" _ _ _) = True
 buildsValue (ETuple _) = True
-buildsValue (EApp f _) = constructorHead (appHead f)
+buildsValue (EApp _ _) = True
+buildsValue (EBinOp "|>" _ _ _) = True
+buildsValue (EDoOrigin _ inner) = buildsValue inner
 -- Every other form names or computes a value that exists already.
 -- lint-disable-next-line rule-walker-wildcard
 buildsValue _ = False
-
--- The head of an application spine.
-appHead : Expr -> Expr
-appHead (EApp f _) = appHead f
-appHead (ELoc _ (EApp f _)) = appHead f
--- Any other form is the head itself.
--- lint-disable-next-line rule-walker-wildcard
-appHead e = e
 
 -- An argument that builds a new value meets the qualifier its parameter
 -- declares as a declared binding's right-hand side meets its own.
@@ -1964,35 +1977,27 @@ inferArgumentAt env x domain
   | endsIn buildsValue x && monoHasQualifier domain = inferExpected env x domain
   | otherwise = infer env x
 
--- Whether [e] is a data constructor, by the namespace resolve stamped on it.
-constructorHead : Expr -> Bool
-constructorHead (ELoc _ inner) = constructorHead inner
-constructorHead (ERef _ (Global (Ident NsCtor _ _))) = True
--- Every other head is a function or a value, whose result is its own.
--- lint-disable-next-line rule-walker-wildcard
-constructorHead _ = False
-
--- A constructor applied to [args], read against [expected].  An argument the
--- constructor stores at one of its type's parameters is read against the type
--- [expected] gives that parameter (`slotFor`) and judged as a part is; any
--- other argument is read against the type the constructor declares for it,
--- with each parameter in that type at what [expected] gives it (`atSlots`): a
--- field `List a` is read as the list [expected] says it is, whichever
--- argument would have fixed `a` first.
+-- A constructor or a function applied to [args], read against [expected].  An
+-- argument stored at one of the parameters of the type the application builds
+-- is read against the type [expected] gives that parameter (`slotFor`) and
+-- judged as a part is; any other argument is read against the type declared
+-- for it, with each parameter in that type at what [expected] gives it
+-- (`atSlots`): a field `List a` is read as the list [expected] says it is,
+-- whichever argument would have fixed `a` first.
 inferBuiltAt : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferBuiltAt env hd args expected =
   let ft = infer env hd
   let built = match resultAfterArrows (listLen args) ft
-    Some res if isSome (headTyconNameMono expected)
-      && not (spineHeadsClash res expected) => Some res
+    Some res if meetsBuilt res expected => Some res
     _ => None
   snd (fold (builtArgument env built expected) (hd, ft) args)
 
--- One more argument of a constructor read against [expected]: the application
--- so far and its type, before and after.  Only an argument stored at a type
--- parameter has a slot.  A lambda, and any argument without one, is read as
--- `inferAppExpr` reads an argument, with the arguments before it applied: a
--- lambda's parameter may be typed by an earlier argument alone.
+-- One more argument of an application read against [expected]: the
+-- application so far and its type, before and after.  Only an argument stored
+-- at a type parameter has a slot.  A lambda is read against its parameter's
+-- type with the arguments before it applied, which may alone type its
+-- parameter, and returns at what [expected] gives (`returningAtSlots`); any
+-- other argument without a slot is read as `inferAppExpr` reads one.
 builtArgument : TcEnv ->
   Option Mono ->
   Mono ->
@@ -2003,7 +2008,8 @@ builtArgument env built expected (appSoFar, ft) x =
   let dom = funDomain env.teDyn.dcModule (normalize ft)
   let res = match (lamUnderLoc x, parameterSlot dom built expected)
     (Some (loc, pats, body), _) =>
-      let xt = inferLamChecked (envAtIfSome loc env) (Some dom) pats body
+      let want = returningAtSlots built expected dom
+      let xt = inferLamChecked (envAtIfSome loc env) (Some want) pats body
       inferApp env (EApp appSoFar x) ft xt
     (None, Some slot) => inferCall env appSoFar x ft (inferPart env x slot)
     (None, None) =>
@@ -2013,6 +2019,49 @@ builtArgument env built expected (appSoFar, ft) x =
       inferCall env appSoFar x ft (inferArgumentAt env x declared)
   settleFieldReads env.teDyn.dcModule False
   (EApp appSoFar x, res)
+
+-- The argument of a pipe into a function of type [ft], read as the one
+-- argument of that application is (`builtArgument`).
+pipedArgument : TcEnv -> Expr -> Mono -> Mono -> Mono
+pipedArgument env x ft expected = match normalize ft
+  TFun dom _ res if meetsBuilt
+    res
+    expected => match parameterSlot dom (Some res) expected
+    Some slot => inferPart env x slot
+    None => inferArgumentAt env x (atSlots res expected dom)
+  _ => infer env x
+
+-- Whether [res], the type an application builds, can be read against
+-- [expected]: the two have one head, [res] is still a parameter, or both are
+-- functions whose results can.
+meetsBuilt : Mono -> Mono -> Bool
+meetsBuilt res expected = match (normalize res, normalize expected)
+  (TFun _ _ a, TFun _ _ b) => meetsBuilt a b
+  _ =>
+    (isSome (headTyconNameMono expected) || isApplied expected)
+      && not (spineHeadsClash res expected)
+
+-- A type applied to an argument, whatever its head: `f a` with `f` still open.
+isApplied : Mono -> Bool
+isApplied t = match normalize t
+  TApp _ _ => True
+  _ => False
+
+-- [dom], the type of a parameter that is a function, with the type it returns
+-- read at what [expected] gives each parameter of the type the application
+-- builds (`atSlots`): the lambda passed for it returns a value the application
+-- stores there.  A parameter that is itself one of those parameters stays
+-- open, so the lambda keeps parameters of its own and joins a named function
+-- stored beside it.
+returningAtSlots : Option Mono -> Mono -> Mono -> Mono
+returningAtSlots None _ dom = dom
+returningAtSlots (Some res) expected dom = match normalize dom
+  TFun a row b => TFun a row (returning b)
+  _ => dom
+  where
+    returning t = match normalize t
+      TFun a row b => TFun a row (returning b)
+      other => atSlots res expected other
 
 -- The type [expected] gives a constructor's parameter [dom], when [dom] is
 -- still one of the parameters of the type the constructor builds.
@@ -2087,9 +2136,7 @@ inferResultFirst env e expected =
         inferAppResultFirst env hd args expected
   else match appSpineExpr e
     (hd, args) =>
-      if isNonEmptyL args
-        && constructorHead hd
-        && monoHasQualifier expected then
+      if isNonEmptyL args && monoHasQualifier expected then
         inferBuiltAt env hd args expected
       else
         infer env e
@@ -2232,11 +2279,13 @@ inferCall env f x ft xt = match tupleCallShapeHint f x ft
         (res, help, fix) :: mctx.mcCells.tupleCallCandidates.value
       res
 
--- peek through an ELoc wrapper to a lambda; returns its loc, params and body.
--- Non-lambda arguments (the common case) take the ordinary inference path.
+-- A lambda under its location wrappers, with the innermost location, its
+-- parameters and its body.  A parenthesised lambda is under two: the atom's
+-- and the lambda's own.  Any other argument takes the ordinary path.
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 lamUnderLoc (ELam pats body) = Some (None, pats, body)
 lamUnderLoc (ELoc l (ELam pats body)) = Some (Some l, pats, body)
+lamUnderLoc (ELoc _ (inner@(ELoc _ _))) = lamUnderLoc inner
 lamUnderLoc _ = None
 
 -- the function's first parameter type (the lambda's expected type), or a fresh
@@ -2522,6 +2571,7 @@ argumentIntoOrd valueFirst env arg dom xt =
     None => ()
   match normalize dom
     TQual d q =>
+      unknownAtSlot env.teDyn xt d q
       -- A value of another type is reported as that, and has no authority to
       -- hold to the slot's.
       let (mistyped, _) = erredDuring env.teDyn.dcModule (_ =>

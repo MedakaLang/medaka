@@ -1,0 +1,79 @@
+diff --git a/compiler/frontend/ast_codec.mdk b/compiler/frontend/ast_codec.mdk
+index bad0d9801..fbae04955 100644
+--- a/compiler/frontend/ast_codec.mdk
++++ b/compiler/frontend/ast_codec.mdk
+@@ -27,11 +27,24 @@ import list.{splitAt}
+ import support.sexp_value.{
+   SExp(..), SexpCursor, SexpError(..), cursorAdvance, cursorAtEnd, cursorAtom,
+   cursorClose, cursorFail, cursorFailed, cursorInt, cursorList, cursorOf,
+-  cursorOffset, cursorOpen, cursorPeek, cursorChar, isCloseByte, isOpenByte
++  cursorOffset, cursorOpen, cursorPeek, cursorChar, cursorSkip, isCloseByte,
++  isOpenByte
+ }
+ 
+ -- ── entry points ────────────────────────────────────────────────────────────
+ 
++export
++elideBodiesRef : Ref Bool
++elideBodiesRef = Ref False
++
++bodyOrSkip : SexpCursor -> Expr
++bodyOrSkip cur =
++  if elideBodiesRef.value then
++    cursorSkip cur
++    EVar "__elided_body__"
++  else
++    readExpr cur
++
+ export
+ declsSExp : List Decl -> SExp
+ declsSExp ds = sexpList sexpDecl ds
+@@ -2050,7 +2063,7 @@ readImplMethod cur =
+   cursorOpen cur
+   let a0 = readString cur
+   let a1 = cursorList readPat cur
+-  let a2 = readExpr cur
++  let a2 = bodyOrSkip cur
+   cursorClose cur
+   ImplMethod a0 a1 a2
+ 
+@@ -2170,7 +2183,7 @@ readDeclTagged t cur
+     let a0 = readBool cur
+     let a1 = readString cur
+     let a2 = cursorList readPat cur
+-    let a3 = readExpr cur
++    let a3 = bodyOrSkip cur
+     let a4 = readLoc cur
+     let a5 = readBinderId cur
+     DFunDef a0 a1 a2 a3 a4 a5
+diff --git a/compiler/types/prelude_decls.mdk b/compiler/types/prelude_decls.mdk
+index e6e03bcbc..5aaf70eb5 100644
+--- a/compiler/types/prelude_decls.mdk
++++ b/compiler/types/prelude_decls.mdk
+@@ -20,7 +20,7 @@
+ -- `frontend.ast_codec`, never built as an `SExp`.
+ 
+ import frontend.ast.{Decl}
+-import frontend.ast_codec.{declsSExp, readDecls, decodeDecls}
++import frontend.ast_codec.{declsSExp, readDecls, decodeDecls, elideBodiesRef}
+ import string as S
+ import support.sexp_value.{
+   SExp(..), SexpError(..), atomInt, cursorAtEnd, cursorOf, cursorOffset,
+@@ -241,9 +241,16 @@ readModuleDecls : KeyGate ->
+   Result InterfaceFault (InterfaceKey, List Decl)
+ readModuleDecls gate text = do
+   (key, body) <- checkedFramed moduleDeclsTag moduleDeclsVersion gate text
+-  decls <- mapErr Malformed (decodeDecls body)
++  decls <- mapErr Malformed (decodeHeads body)
+   Ok (key, decls)
+ 
++decodeHeads : String -> Result SexpError (List Decl)
++decodeHeads body =
++  elideBodiesRef := True
++  let decoded = decodeDecls body
++  elideBodiesRef := False
++  decoded
++
+ -- A newer text of the same module is an ordinary parser-cache miss. A file
+ -- installed under another module's name is a misplaced artifact.
+ export

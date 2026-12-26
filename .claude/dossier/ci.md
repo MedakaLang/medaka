@@ -8,13 +8,13 @@ cache (each partition's compiled bitcode, keyed by
 flags) and lld's content-addressed ThinLTO objects. This does not restore a
 compiler binary or its provenance stamps: the build still starts from the
 committed seed, and each object's key comes from the current build. The
-namespace includes the actual compiler, linker and GC archive hashes and the
-runner image; a change to the build scripts prefers a matching archive and
+namespace includes the actual compiler and linker hashes, the vendored libgc's
+sources and the runner image; a change to the build scripts prefers a matching archive and
 otherwise takes any archive of the same toolchain. If the identity cannot be
 established, the action builds without the caches. Scheduled and explicitly
 dispatched runs publish an archive (192 MiB of partition objects, 256 MiB of
 ThinLTO objects at most); PR and merge-queue runs can restore it without
-writing their own. The separate seed-health job does not opt in.
+writing their own. The seed step runs ahead of the restore, in the same job.
 
 Measured on the dev box on 2026-12-22 (4 codegen jobs, unchanged source, the
 CI starting state of a seed-bootstrapped emitter and no stamps): stage A plus
@@ -34,14 +34,39 @@ nearly every merge. A dispatch run on a branch saves the cache in that branch's
 scope, which is how a second probe measures a restore. Report:
 `archive/perf/2026-12-25-ci-codegen-cache.vtgl4w6k/REPORT.md`.
 
-The build job takes no stage A. seed-health's emitter is this commit's emitter as
+The build job takes no stage A. Its seed step's emitter is this commit's emitter as
 the seed compiled it, so it compiles `./medaka`, which then takes the emitter's
 name (`MEDAKA_EMITTER_FROM_SEED=1`, THE SEED'S EMITTER in
 `test/build_native_medaka.sh`). The chain is seed, emitter, `medaka`: the stage a
 bootstrapping compiler ships, with the self-compile fixpoint checked at merge by
 `test/selfcompile_build_fixpoint.sh`. Measured on the dev box on 2026-12-24 (4
 codegen jobs, empty caches): 261 s against 348 s with stage A, and the same
-`./medaka` byte for byte. The build job also takes the libgc seed-health built.
+`./medaka` byte for byte. The build also links the libgc the seed step built.
+
+The seed check was a job of its own, ahead of the build job, until 2026-12-25. It
+is now the build job's first compile (`id: seed`), on the fresh runner, before
+any cache is restored or artifact taken; the required context `seed-health` is a
+job that runs nothing and reads that step's result from the build job's `seed`
+output (`pass`), failing when it is anything else on a run that is not docs-only.
+What the two jobs cost between them was an artifact upload, a runner pickup, a
+checkout and a download. Adopted under decision-triage: the check is the same
+script on the same starting state, and a context that reports another job's
+result is the shape `inlang` already has. The alternative is the two jobs as they
+were. `test/diff_compiler_ci_guard_failsafe.sh` holds the shape.
+
+The build job installs no package: the runner image holds clang, lld and llvm 21,
+and it links the vendored libgc (`system-libgc: 'false'` on the setup action).
+Seven jobs begin by reading the package indexes in the background, ahead of the
+checkout (`*read_indexes_beside` in `ci.yml`); the setup action waits for that
+read and repeats it when it failed, so every job still installs from current
+indexes and the jobs of a run agree on their compiler packages.
+`test/bootstrap_from_seed.sh` compiles the seed while libgc is built. Measured on
+2026-12-25: the build job's toolchain step 23 s to 1 s, the seed check's 10 s to
+1 s, the build job 117 s to 87 s with warm codegen caches (before the seed check
+moved into it). What was tried on the
+two emits and does not pay (an optimised emitter binary, a larger initial heap,
+dropping the self-checks) is in
+`archive/perf/2026-12-25-ci-build-job.iI1mbP/REPORT.md`.
 
 `.github/workflows/ci.yml` itself now carries only short, imperative, number-free invariant
 statements. This file holds the post-mortems, measurements, and dated-run-ID paragraphs that used
@@ -249,9 +274,9 @@ This is NOT a cache — see "Why the Medaka binary is not cached (#111)" above. 
 artifact transport at a FIXED SHA, which that note explicitly is not about: no key to mis-hit, no
 cross-SHA restore.
 
-`seed-health` deliberately does NOT consume this artifact. It asks a different question ("can the
-committed seed still bootstrap a working emitter?") and must keep answering it from the seed
-itself.
+The seed step deliberately does NOT consume this artifact, or any other. It asks a different
+question ("can the committed seed still bootstrap a working emitter?") and must keep answering
+it from the seed itself: it is the first compile of the job that makes the artifact.
 
 ## Shards are scheduled by cost, not by theme (2026-07-14)
 
@@ -378,7 +403,7 @@ oracle-build cost to whichever row holds it.
 **`eval` shard**: the 4 `bootstrap_*` stage gates ran in NO CI job until 2026-07-13, found by the
 coverage gate once it was taught to look past the `diff_compiler_*` family — all 4 green, ~2s.
 Each is its own registry row. `test/bootstrap_from_seed.sh`, the cold bootstrap, is not a registry
-gate: the `seed-health` job runs it.
+gate: the seed step of the `build` job runs it.
 `diff_compiler_dispatch_shape` (a backend gate, ~3s, two `medaka build --keep-ir` of tiny probes)
 sits here deliberately because `backend` is one of the heaviest shards and this one has room.
 `diff_compiler_prelude_obj` (39s, the soundness gate for the `MEDAKA_PRELUDE_OBJ` fast path,

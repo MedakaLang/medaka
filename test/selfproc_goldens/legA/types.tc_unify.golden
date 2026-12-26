@@ -243,6 +243,7 @@ unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
 unifySourceDomains : DynCtx -> List (Mono -> DynCtx) -> Int -> Mono -> Mono -> Unit
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
+unknownAtSlot : DynCtx -> Mono -> Mono -> Authority -> Unit
 valueJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)
 varDeeperThan : Int -> Mono -> Bool
 variableEscaped : Int -> Mono -> Bool

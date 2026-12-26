@@ -835,6 +835,7 @@ test "one residual is kept of several that state one relation, whichever cells s
       awLabel = None,
       awExact = exact,
       awResidualOf = None,
+      awStated = None,
     },
   )
   let config = AConst (PPrefix (Some "config/"))

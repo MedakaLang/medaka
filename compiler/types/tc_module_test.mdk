@@ -650,6 +650,18 @@ test "a module alias of a hub reaches the re-exported prelude function's qual ro
       importer
       (qualTableOf [(("core", "clamp"), 1), (("hub", "clamp"), 2)]))
 
+test "a module alias takes every row of a definer's key, in the table's order" =
+  let importer = declsOf "main" "import hub as H\n"
+  let g = hubClampGraph importer
+  expectEqual
+    [("H.clamp", 1), ("H.clamp", 3)]
+    (aliasConstraintEntries (importerDefiners g "main") importer [
+      (("core", "clamp"), 1),
+      (("hub", "clamp"), 2),
+      (("core", "clamp"), 3),
+      (("core", "other"), 4),
+    ])
+
 test "the elaborating check is the module check over an impl universe" =
   let src = callingSz "True"
   let (m, decls) = prepared [("m", src)]

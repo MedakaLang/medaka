@@ -141,6 +141,7 @@ import types.effect_authority.{
   markAuthvarPattern,
 }
 import types.effect_rows.{
+  atomsAsWritten,
   Atom(..),
   EffLabel(..),
   EffRow(..),
@@ -1022,7 +1023,7 @@ export
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectLeakMsg gctx bound extras =
   let render = if ioJoinIsNarrowed gctx then renderAtomsListed else renderAtoms
-  "performs <\{render extras}> where only <\{render bound}> is allowed\{ioJoinClause gctx bound extras}\{sharedLabelClause "performed one" extras "allowed one" bound}\{pathRefusalClause extras bound}"
+  "performs <\{render (atomsAsWritten extras)}> where only <\{render bound}> is allowed\{ioJoinClause gctx bound extras}\{sharedLabelClause "performed one" extras "allowed one" bound}\{pathRefusalClause extras bound}"
 
 -- What `IO` means on the selected profile, for a message whose rows hold all of
 -- it: a reader who wrote `IO` cannot otherwise tell why a host label is missing.
@@ -1450,6 +1451,19 @@ wantSlotAuthority mctx xt lower q = match slotOrderRefusal xt lower q
         bound
         p)
   None => wantAuthority mctx lower q
+
+-- A value whose type nothing has fixed yet takes the slot's underlying type
+-- [d] at an authority of its own, which the slot's judgment then holds under
+-- [q]: `p => readFile p` has a parameter of the type `readFile` takes,
+-- whatever is passed for it later, and is not text that reaches the whole
+-- domain.
+export
+unknownAtSlot : DynCtx -> Mono -> Mono -> Authority -> Unit
+unknownAtSlot dyn xt d q = match normalize xt
+  TVar _ =>
+    let own = AVar (freshAuthvar dyn.dcModule (authDomainTop q) None)
+    unifyIn dyn xt (TQual d own)
+  _ => ()
 
 slotOrderRefusal : Mono -> Authority -> Authority -> Option (Param, Param)
 slotOrderRefusal xt lower q = match (normalize xt, authConsts (authNorm q))
@@ -3387,6 +3401,7 @@ applicationRowTyped dyn ft xt result = match normalize ft
 argumentIntoTyped : DynCtx -> Mono -> Mono -> Unit
 argumentIntoTyped dyn dom xt = match normalize dom
   TQual d q =>
+    unknownAtSlot dyn xt d q
     unifyInto dyn True d xt
     wantSlotAuthority dyn.dcModule xt (typeAuthority (authDomainTop q) xt) q
   _ => unifyInto dyn True dom xt

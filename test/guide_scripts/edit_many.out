@@ -1,0 +1,7 @@
+client.toml: expected 1 occurrence of `port = 8080…`, found 0; its first line is at line 2, and its line 2 differs at column 11:
+  wanted: "retries = 5"
+  found:  "retries = 3"
+[server]
+port = 9090
+host = "0.0.0.0"
+workers = 4

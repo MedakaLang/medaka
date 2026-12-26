@@ -1,5 +1,5 @@
 # META
-source_lines=2587
+source_lines=2595
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1177,6 +1177,8 @@ slotFor v built expected = match (normalize built, normalize expected)
   (TApp f a, TApp g b) => match slotFor v a b
     Some slot => Some slot
     None => slotFor v f g
+  -- Two functions are matched by what they return.
+  (TFun _ _ a, TFun _ _ b) => slotFor v a b
   _ => None
 
 -- [t] with each variable of [built] in it replaced by the part of [expected]
@@ -1354,6 +1356,12 @@ export
 groupArgUnboundIds : List Mono -> List Int
 groupArgUnboundIds members =
   idsInEveryMember members (flatMap monoArgUnboundIds members)
+
+-- As `groupArgUnboundIds`, for the variables a member's type mentions inside an arrow.
+export
+groupArrowUnboundIds : List Mono -> List Int
+groupArrowUnboundIds members =
+  idsInEveryMember members (flatMap monoArrowUnboundIds members)
 
 -- Those of [ids], each the variable of some member's type, that every member's type
 -- mentions.  A group's members take one dictionary prefix, so a member whose own type
@@ -2899,7 +2907,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "resultAfterArrows" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "resultAfterArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "t")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild (PVar "b")) () (EApp (EApp (EVar "resultAfterArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b"))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "slotFor" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
-(DFunDef false "slotFor" ((PVar "v") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "built")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TVar" (PVar "cell")) (PVar "slot")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "v")) (EApp (EVar "Some") (EVar "slot")) (EVar "None"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "a")) (PCon "TApp" (PVar "g") (PVar "b"))) () (EMatch (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Some") (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "f")) (EVar "g"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "slotFor" ((PVar "v") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "built")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TVar" (PVar "cell")) (PVar "slot")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "v")) (EApp (EVar "Some") (EVar "slot")) (EVar "None"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "a")) (PCon "TApp" (PVar "g") (PVar "b"))) () (EMatch (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Some") (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "f")) (EVar "g"))))) (arm (PTuple (PCon "TFun" PWild PWild (PVar "a")) (PCon "TFun" PWild PWild (PVar "b"))) () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "atSlots" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "atSlots" ((PVar "built") (PVar "expected")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EApp (EVar "slotFor") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "built")) (EVar "expected")))) (arm (PCon "TApp" (PVar "f") (PVar "a")) () (EApp (EApp (EVar "TApp") (EApp (EVar "go") (EVar "f"))) (EApp (EVar "go") (EVar "a")))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TFun" PWild PWild PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "t")))))) (EVar "go")))
 (DTypeSig true "monoHasArrowInSlot" (TyFun (TyCon "Mono") (TyCon "Bool")))
@@ -2940,6 +2948,8 @@ implDeclWithReqs _ = []
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "groupArgUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "groupArgUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EVar "flatMap") (EVar "monoArgUnboundIds")) (EVar "members"))))
+(DTypeSig true "groupArrowUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "groupArrowUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EVar "flatMap") (EVar "monoArrowUnboundIds")) (EVar "members"))))
 (DTypeSig true "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "idsInEveryMember" ((POr (PList) (PList PWild)) (PVar "ids")) (EVar "ids"))
 (DFunDef false "idsInEveryMember" ((PVar "members") (PVar "ids")) (EApp (EApp (EApp (EVar "fold") (EVar "keepIdsIn")) (EApp (EVar "dedupI") (EVar "ids"))) (EVar "members")))
@@ -3572,7 +3582,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "resultAfterArrows" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "resultAfterArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "t")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild (PVar "b")) () (EApp (EApp (EVar "resultAfterArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b"))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "slotFor" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
-(DFunDef false "slotFor" ((PVar "v") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "built")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TVar" (PVar "cell")) (PVar "slot")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "v")) (EApp (EVar "Some") (EVar "slot")) (EVar "None"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "a")) (PCon "TApp" (PVar "g") (PVar "b"))) () (EMatch (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Some") (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "f")) (EVar "g"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "slotFor" ((PVar "v") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "built")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TVar" (PVar "cell")) (PVar "slot")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "v")) (EApp (EVar "Some") (EVar "slot")) (EVar "None"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "a")) (PCon "TApp" (PVar "g") (PVar "b"))) () (EMatch (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Some") (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "f")) (EVar "g"))))) (arm (PTuple (PCon "TFun" PWild PWild (PVar "a")) (PCon "TFun" PWild PWild (PVar "b"))) () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "atSlots" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "atSlots" ((PVar "built") (PVar "expected")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EApp (EVar "slotFor") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "built")) (EVar "expected")))) (arm (PCon "TApp" (PVar "f") (PVar "a")) () (EApp (EApp (EVar "TApp") (EApp (EVar "go") (EVar "f"))) (EApp (EVar "go") (EVar "a")))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TFun" PWild PWild PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "t")))))) (EVar "go")))
 (DTypeSig true "monoHasArrowInSlot" (TyFun (TyCon "Mono") (TyCon "Bool")))
@@ -3613,6 +3623,8 @@ implDeclWithReqs _ = []
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "groupArgUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "groupArgUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EDictApp "flatMap") (EVar "monoArgUnboundIds")) (EVar "members"))))
+(DTypeSig true "groupArrowUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "groupArrowUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EDictApp "flatMap") (EVar "monoArrowUnboundIds")) (EVar "members"))))
 (DTypeSig true "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "idsInEveryMember" ((POr (PList) (PList PWild)) (PVar "ids")) (EVar "ids"))
 (DFunDef false "idsInEveryMember" ((PVar "members") (PVar "ids")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "keepIdsIn")) (EApp (EVar "dedupI") (EVar "ids"))) (EVar "members")))

@@ -1,0 +1,12 @@
+#!/bin/sh
+# run.sh K N FORM: generate, then report instructions, CPU and peak memory of `check main.mdk`.
+S=${S:?set S to a scratch directory}; MEDAKA=${MEDAKA:?set MEDAKA to the binary under test}
+d=$S/t_$1_$2_$3
+python3 "$(dirname "$0")/gen.py" $d $1 $2 $3
+cd $d
+ulimit -s unlimited
+MEDAKA_NO_CHECK_STORE=1 GC_MARKERS=1 perf stat -x, -e instructions:u,task-clock -o $d/stat.txt /usr/bin/time -f "%M" -o $d/mem.txt $MEDAKA check main.mdk > $d/out.txt 2>&1
+rc=$?
+ins=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' $d/stat.txt)
+cpu=$(awk -F, '/task-clock/{printf "%.2f", $1/1e3}' $d/stat.txt)
+printf "K=%-6s N=%-4s %-6s rc=%s  %8s G instr  %6s s CPU  %7s MB\n" "$1" "$2" "$3" "$rc" "$ins" "$cpu" "$(( $(cat $d/mem.txt) / 1024 ))"

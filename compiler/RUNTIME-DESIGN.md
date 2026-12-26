@@ -203,7 +203,7 @@ literal/print/`intToString` path on this layout (`runtime/medaka_rt.c`,
 ### Array slots — `INTRINSIC`
 | `arrayLength` | `Array a -> Int` | INTRINSIC | header load |
 | `arrayGetUnsafe` | `Int -> Array a -> a` | INTRINSIC | GEP + load |
-| `arraySetUnsafe` | `Int -> a -> Array a -> <Mut> Unit` | INTRINSIC | GEP + store |
+| `arraySetUnsafe` | `Int -> a -> Array a -> Unit` | INTRINSIC | GEP + store |
 
 ### Pure leaf helpers (allocate output via GC; C-ABI) — `LEAF`
 | Extern | Signature | Disposition | Note |
@@ -229,8 +229,8 @@ literal/print/`intToString` path on this layout (`runtime/medaka_rt.c`,
 | `stringLength` | `String -> Int` | INTRINSIC `(rep)` | **DECIDED INTRINSIC** (cached `cp_count` header read) — string rep locked 2026-06-07, §7 decision 2 |
 | `arrayMake` | `Int -> a -> Array a` | LEAF | alloc + fill (opaque slots; no reflection) |
 | `arrayCopy` | `Array a -> Array a` | LEAF | |
-| `arrayBlit` | `Array a -> Int -> Array a -> Int -> Int -> <Mut> Unit` | LEAF | memmove of slots |
-| `arrayFill` | `a -> Array a -> <Mut> Unit` | LEAF | |
+| `arrayBlit` | `Array a -> Int -> Array a -> Int -> Int -> Unit` | LEAF | memmove of slots |
+| `arrayFill` | `a -> Array a -> Unit` | LEAF | |
 | `arrayFromList` | `List a -> Array a` | LEAF | walk list, alloc array |
 
 ### Unicode (best in Rust) — `UNICODE`
@@ -283,14 +283,14 @@ The WasmGC host imports carry the path alone and do not confine.
 
 ### GC / control — `GC/CTRL`
 | `Ref` | `a -> Ref a` | GC/CTRL | alloc one-slot cell |
-| `set_ref` | `Ref a -> a -> <Mut> Unit` | GC/CTRL | store; **add write barrier if GC changes** |
+| `set_ref` | `Ref a -> a -> Unit` | GC/CTRL | store; **add write barrier if GC changes** |
 | `panic` | `String -> a` | GC/CTRL | stderr + abort/unwind |
 | `exit` | `Int -> <Panic> Unit` | GC/CTRL | process exit |
 | `__fallthrough__` | `Unit -> a` | GC/CTRL | non-exhaustive-match trap (compiler-internal) |
 
 ### Rewrite in Medaka (no native helper) — `→MEDAKA`  *(sort logic DONE 2026-06-07 in `stdlib/array.mdk`; `arrayMakeWith` native treatment + dead-sort-extern cleanup pending — see PLAN.md)*
 | `arraySortBy` | `(a -> a -> Ordering) -> Array a -> Array a` | →MEDAKA | comparator is a Medaka closure |
-| `arraySortInPlaceBy` | `(a -> a -> Ordering) -> Array a -> <Mut> Unit` | →MEDAKA | |
+| `arraySortInPlaceBy` | `(a -> a -> Ordering) -> Array a -> Unit` | →MEDAKA | |
 | `arrayMakeWith` | `Int -> (Int -> a) -> Array a` | →MEDAKA | builder is a Medaka closure |
 
 ### Convert to typeclass (no extern) — `→METHOD`  *(both DONE 2026-06-07)*

@@ -1,5 +1,5 @@
 # META
-source_lines=1533
+source_lines=1592
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -8,8 +8,8 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  FileKind(..), copyFile, copyTree, createNew, editFile, entryKind, errCode,
-  findProgram, fixtureFilesIn, glob, isDir, isFile, makeDirAll,
+  FileKind(..), copyFile, copyTree, createNew, editFile, editFiles, entryKind,
+  errCode, findProgram, fixtureFilesIn, glob, isDir, isFile, makeDirAll,
   makeDirAllDurably, readLines, replaceDurably, replaceDurablyBytes, stat,
   walkDir, walkFiles, walkFilesLenient, walkFilesLenientSkipping,
   walkFilesSkipping, walkTree
@@ -423,6 +423,65 @@ test "editFile runs a function that reads another file" = withScratchDir (dir =>
     () <- mapErr toHostText (editFile path appendOther)
     readFile path
   expectEqual (Ok "abcdef") outcome)
+
+-- # editFiles
+
+-- Two files `a.txt` and `b.txt` holding `a` and `b`, the result of `edits`
+-- on them, and their texts afterwards.
+editedPair : String ->
+  (String -> String -> List (String, String -> Result String String)) ->
+  <FileRead, FileWrite> Result String (Result String Unit, String, String)
+editedPair dir edits = do
+  let a = join dir "a.txt"
+  let b = join dir "b.txt"
+  () <- writeFile a "a"
+  () <- writeFile b "b"
+  let r = mapErr display (editFiles (edits a b))
+  ta <- readFile a
+  tb <- readFile b
+  Ok (r, ta, tb)
+
+test "editFiles writes every file when every function answers Ok" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Ok (), "a!", "b?"))
+      (editedPair dir (a b => [
+        (a, t => Ok (t ++ "!")),
+        (b, t => Ok (t ++ "?")),
+      ])))
+
+test "editFiles writes no file when a later function answers Err" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Err "\{join dir "b.txt"}: no", "a", "b"))
+      (editedPair dir (a b => [(a, t => Ok (t ++ "!")), (b, _ => Err "no")])))
+
+test "editFiles writes no file when a later file cannot be read" = withScratchDir
+  (dir =>
+    expectOkThen
+      ((r, ta, _) => expectAll [
+        expectEqual "a" ta,
+        expectErrContains "absent.txt" r,
+      ])
+      (editedPair dir (a _ => [
+        (a, t => Ok (t ++ "!")),
+        (join dir "absent.txt", Ok),
+      ])))
+
+test "editFiles gives a file's later function the text its earlier one left, under any spelling of the path" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Ok (), "a12", "b"))
+      (editedPair dir (a _ => [
+        (a, t => Ok (t ++ "1")),
+        (join dir "./a.txt", t => Ok (t ++ "2")),
+      ])))
+
+test "editFiles holds back the first edit of a file when a later one of the same file fails" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (Err "\{join dir "a.txt"}: no", "a", "b"))
+      (editedPair dir (a _ => [(a, t => Ok (t ++ "1")), (a, _ => Err "no")])))
 
 test "editFile of a file that is not UTF-8 names the path once" = withScratchDir
   (dir =>
@@ -1540,7 +1599,7 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "editFiles" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
 (DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
@@ -1619,6 +1678,13 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DTest false "editFile with an Ok that changes nothing leaves text and mtime alone" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "editOutcome") (EVar "dir")) (ELit (LString "abc"))) (EVar "Ok")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "s0") (PVar "s1") (PVar "r"))) () (EApp (EApp (EVar "expectEqual") (ETuple (EVar "s0") (EApp (EVar "Ok") (ELit LUnit)))) (ETuple (EVar "s1") (EVar "r"))))))))
 (DTest false "editFile writes when the text changes" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "editOutcome") (EVar "dir")) (ELit (LString "abc"))) (ELam ((PVar "s")) (EApp (EVar "Ok") (EBinOp "++" (EVar "s") (ELit (LString "d")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PTuple (PVar "t0") (PVar "m0")) (PTuple (PVar "t1") (PVar "m1")) (PVar "r"))) () (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "abc")) (ELit (LString "abcd")) (EVar "True") (EApp (EVar "Ok") (ELit LUnit)))) (ETuple (EVar "t0") (EVar "t1") (EBinOp ">" (EVar "m1") (EVar "m0")) (EVar "r"))))))))
 (DTest false "editFile runs a function that reads another file" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "target.txt")))) (DoLet false false (PVar "other") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "other.txt")))) (DoLet false true (PVar "appendOther") (ELam ((PVar "text")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "text") (EVar "$sec$s")))) (EApp (EVar "readFile") (EVar "other"))))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "abc")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "other")) (ELit (LString "def")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EApp (EApp (EVar "editFile") (EVar "path")) (EVar "appendOther")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "readFile") (EVar "path"))))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "abcdef")))) (EVar "outcome")))))))
+(DTypeSig false "editedPair" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyCon "String") (TyCon "String")))))))
+(DFunDef false "editedPair" ((PVar "dir") (PVar "edits")) (ELet false (PVar "a") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.txt"))) (ELet false (PVar "b") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.txt"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "a")) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "b")) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PVar "r") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "editFiles") (EApp (EApp (EVar "edits") (EVar "a")) (EVar "b")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "a"))) (ELam ((PVar "ta")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "b"))) (ELam ((PVar "tb")) (EApp (EVar "Ok") (ETuple (EVar "r") (EVar "ta") (EVar "tb")))))))))))))))))))
+(DTest false "editFiles writes every file when every function answers Ok" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (ELit (LString "a!")) (ELit (LString "b?"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") (PVar "b")) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "!")))))) (ETuple (EVar "b") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "?")))))))))))))
+(DTest false "editFiles writes no file when a later function answers Err" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.txt"))))) (ELit (LString ": no")))) (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") (PVar "b")) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "!")))))) (ETuple (EVar "b") (ELam (PWild) (EApp (EVar "Err") (ELit (LString "no"))))))))))))
+(DTest false "editFiles writes no file when a later file cannot be read" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "r") (PVar "ta") PWild)) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EVar "ta")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "absent.txt"))) (EVar "r")))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") PWild) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "!")))))) (ETuple (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "absent.txt"))) (EVar "Ok")))))))))
+(DTest false "editFiles gives a file's later function the text its earlier one left, under any spelling of the path" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (ELit (LString "a12")) (ELit (LString "b"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") PWild) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "1")))))) (ETuple (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "./a.txt"))) (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "2")))))))))))))
+(DTest false "editFiles holds back the first edit of a file when a later one of the same file fails" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.txt"))))) (ELit (LString ": no")))) (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") PWild) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "1")))))) (ETuple (EVar "a") (ELam (PWild) (EApp (EVar "Err") (ELit (LString "no"))))))))))))
 (DTest false "editFile of a file that is not UTF-8 names the path once" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam (PWild) (ELit LUnit))) (EApp (EVar "readFile") (EVar "path")))) (EApp (EVar "text") (EApp (EApp (EVar "editFile") (EVar "path")) (EVar "Ok")))))))))))
 (DTypeSig false "ignoresModes" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "ignoresModes" ((PVar "dir")) (ELet false (PVar "probe") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "mode-probe"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "probe")) (ELit (LInt 0))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "isOk") (EApp (EApp (EVar "appendFile") (EVar "probe")) (ELit (LString "x")))))))))))
@@ -1789,7 +1855,7 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
+(DUse false (UseGroup ("fs") ((mem "FileKind" true) (mem "copyFile" false) (mem "copyTree" false) (mem "createNew" false) (mem "editFile" false) (mem "editFiles" false) (mem "entryKind" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "makeDirAll" false) (mem "makeDirAllDurably" false) (mem "readLines" false) (mem "replaceDurably" false) (mem "replaceDurablyBytes" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesLenient" false) (mem "walkFilesLenientSkipping" false) (mem "walkFilesSkipping" false) (mem "walkTree" false))))
 (DUse false (UseGroup ("io_error") ((mem "IoError" true) (mem "Kind" true) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "repeat" false) (mem "startsWith" false))))
@@ -1868,6 +1934,13 @@ test "walkTree lists a directory it cannot read and reports it" = withScratchDir
 (DTest false "editFile with an Ok that changes nothing leaves text and mtime alone" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "editOutcome") (EVar "dir")) (ELit (LString "abc"))) (EVar "Ok")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "s0") (PVar "s1") (PVar "r"))) () (EApp (EApp (EVar "expectEqual") (ETuple (EVar "s0") (EApp (EVar "Ok") (ELit LUnit)))) (ETuple (EVar "s1") (EVar "r"))))))))
 (DTest false "editFile writes when the text changes" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "editOutcome") (EVar "dir")) (ELit (LString "abc"))) (ELam ((PVar "s")) (EApp (EVar "Ok") (EBinOp "++" (EVar "s") (ELit (LString "d")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PTuple (PVar "t0") (PVar "m0")) (PTuple (PVar "t1") (PVar "m1")) (PVar "r"))) () (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "abc")) (ELit (LString "abcd")) (EVar "True") (EApp (EVar "Ok") (ELit LUnit)))) (ETuple (EVar "t0") (EVar "t1") (EBinOp ">" (EVar "m1") (EVar "m0")) (EVar "r"))))))))
 (DTest false "editFile runs a function that reads another file" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "target.txt")))) (DoLet false false (PVar "other") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "other.txt")))) (DoLet false true (PVar "appendOther") (ELam ((PVar "text")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "text") (EVar "$sec$s")))) (EApp (EVar "readFile") (EVar "other"))))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "abc")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "other")) (ELit (LString "def")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "toHostText")) (EApp (EApp (EVar "editFile") (EVar "path")) (EVar "appendOther")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "readFile") (EVar "path"))))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "abcdef")))) (EVar "outcome")))))))
+(DTypeSig false "editedPair" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))) (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyCon "String") (TyCon "String")))))))
+(DFunDef false "editedPair" ((PVar "dir") (PVar "edits")) (ELet false (PVar "a") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.txt"))) (ELet false (PVar "b") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.txt"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "a")) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "b")) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (ELet false (PVar "r") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "editFiles") (EApp (EApp (EVar "edits") (EVar "a")) (EVar "b")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "a"))) (ELam ((PVar "ta")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "b"))) (ELam ((PVar "tb")) (EApp (EVar "Ok") (ETuple (EVar "r") (EVar "ta") (EVar "tb")))))))))))))))))))
+(DTest false "editFiles writes every file when every function answers Ok" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (ELit (LString "a!")) (ELit (LString "b?"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") (PVar "b")) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "!")))))) (ETuple (EVar "b") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "?")))))))))))))
+(DTest false "editFiles writes no file when a later function answers Err" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "b.txt"))))) (ELit (LString ": no")))) (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") (PVar "b")) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "!")))))) (ETuple (EVar "b") (ELam (PWild) (EApp (EVar "Err") (ELit (LString "no"))))))))))))
+(DTest false "editFiles writes no file when a later file cannot be read" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "r") (PVar "ta") PWild)) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "a"))) (EVar "ta")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "absent.txt"))) (EVar "r")))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") PWild) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "!")))))) (ETuple (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "absent.txt"))) (EVar "Ok")))))))))
+(DTest false "editFiles gives a file's later function the text its earlier one left, under any spelling of the path" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (ELit (LString "a12")) (ELit (LString "b"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") PWild) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "1")))))) (ETuple (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "./a.txt"))) (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "2")))))))))))))
+(DTest false "editFiles holds back the first edit of a file when a later one of the same file fails" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "a.txt"))))) (ELit (LString ": no")))) (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EApp (EVar "editedPair") (EVar "dir")) (ELam ((PVar "a") PWild) (EListLit (ETuple (EVar "a") (ELam ((PVar "t")) (EApp (EVar "Ok") (EBinOp "++" (EVar "t") (ELit (LString "1")))))) (ETuple (EVar "a") (ELam (PWild) (EApp (EVar "Err") (ELit (LString "no"))))))))))))
 (DTest false "editFile of a file that is not UTF-8 names the path once" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit LUnit))) (EApp (EVar "readFile") (EVar "path")))) (EApp (EVar "text") (EApp (EApp (EVar "editFile") (EVar "path")) (EVar "Ok")))))))))))
 (DTypeSig false "ignoresModes" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "ignoresModes" ((PVar "dir")) (ELet false (PVar "probe") (EApp (EApp (EVar "join") (EVar "dir")) (ELit (LString "mode-probe"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "probe")) (ELit (LInt 0))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "isOk") (EApp (EApp (EVar "appendFile") (EVar "probe")) (ELit (LString "x")))))))))))

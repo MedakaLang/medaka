@@ -5,11 +5,10 @@
 import map as M
 import map.{Map}
 import types.effect_authority.{
-  renderAuthority, renderAuthorityWith, Authority(..), Authvar(..), authvarId,
-  authvarLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars,
-  authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
-  markAuthvarPattern, authOrder, authTop, authvarDomain, pathReadingUnmet,
-  authPathBeyond
+  renderAuthorityWith, Authority(..), Authvar(..), authvarId, authvarLevel,
+  authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
+  linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
+  authOrder, authTop, authvarDomain, pathReadingUnmet, authPathBeyond
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -61,6 +60,9 @@ public export data AuthWanted c = AuthWanted {
   -- the binding whose inferred scheme carried this obligation as a residual,
   -- re-emitted at one of its uses
   awResidualOf : Option String,
+  -- the obligation as its scope recorded it, once a universal of that scope
+  -- has been read out of it (`leavingScope`); a failure names these
+  awStated : Option (Authority, Authority),
 }
 
 data SummaryNode = SummaryNode {
@@ -118,6 +120,11 @@ public export data ScopeRoles = ScopeRoles {
   -- each member's authorities in group order, read when asked: a solve links
   -- one member's variable to another's, and membership must follow the link
   rlMemberAuths : Unit -> List (Map Int Unit),
+  -- the universals that are still rigid once this scope has closed, for a
+  -- scope whose close ends some: a declaration's own, and the authorities its
+  -- patterns opened, mean nothing to the scope an obligation moves out to
+  -- (`leavingScope`)
+  rlRigidAfter : Option (Map Int Unit),
 }
 
 export
@@ -129,6 +136,7 @@ noScopeRoles = ScopeRoles {
   rlTyped = None,
   rlBindsMembers = False,
   rlMemberAuths = _ => [],
+  rlRigidAfter = None,
 }
 
 -- The roles of a scope that closes no binding and whose value has the type
@@ -166,6 +174,13 @@ newSolver _ = SummarySolver {
 export
 hasSummaryScope : SummarySolver c -> Bool
 hasSummaryScope solver = isNonEmptyL solver.essStack.value
+
+-- Whether no authority obligation waits for a scope or for the root: every
+-- scope has closed and the root holds none (`closeRootAuthorities`).
+export
+authoritiesSettled : SummarySolver c -> Bool
+authoritiesSettled solver =
+  isEmptyL solver.essStack.value && isEmptyL solver.essRoot.value
 
 -- Whether some relation waits for the rows no binding owns (`closeRootRows`).
 export
@@ -301,6 +316,7 @@ recordAuthorityAt solver label origin exact context lower upper =
         awLabel = label,
         awExact = exact,
         awResidualOf = origin,
+        awStated = None,
       }
       :: scope.essAuthorities.value
 
@@ -693,6 +709,7 @@ authorityEscapes scope context exact upper xs0 = go xs0
                     awLabel = Some (atomKey x),
                     awExact = exact,
                     awResidualOf = None,
+                    awStated = None,
                   })
                   (authSplit (atomAuth x) (atomAuth y))
                 ++ scope.essAuthorities.value
@@ -847,6 +864,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
       rigidAuths
       outward
       (binderAuth scope rigidAuths outward roles)
+      (leavingScope rigidAuths roles)
       eligible
   solver.essStack := match solver.essStack.value
     _ :: rest => rest
@@ -1535,23 +1553,24 @@ isVar id (AVar cell) = authvarId cell == id
 isVar _ _ = False
 
 -- Decide each obligation: proved; owed to an enclosing scope, when it
--- mentions a variable that scope owns and none this scope declared rigid;
--- else a failure of this scope.
+-- mentions a variable that scope owns, without the universals this scope's
+-- close ends ([leaving], `withoutLeaving`); else a failure of this scope.
 checkAuthorities : SummarySolver c ->
   SummaryScope c ->
   Map Int Unit ->
   Map Int Unit ->
   (Ref Authvar -> Bool) ->
+  (Ref Authvar -> Bool) ->
   Map Int (List Int) ->
   (List (List Int, AuthWanted c), List (SummaryFailure c))
-checkAuthorities solver scope rigid outward binder eligible =
+checkAuthorities solver scope rigid outward binder leaving eligible =
   let wanteds = reverseL scope.essAuthorities.value
   let keep = keptResidual (outsideAuth scope outward) eligible
   let kept = filterMap keep wanteds
   let decided = filter (w => isNone (keep w)) wanteds
   (
     distinctResiduals kept M.empty,
-    decideAuthorities solver scope rigid outward binder decided,
+    decideAuthorities solver scope rigid outward binder leaving decided,
   )
 
 -- [kept] with each relation once: every member of a recursive group can record one,
@@ -1603,6 +1622,7 @@ keptResidual outside eligible w =
         awLabel = w.awLabel,
         awExact = w.awExact,
         awResidualOf = w.awResidualOf,
+        awStated = w.awStated,
       }
       Some (members, kept)
     _ => None
@@ -1612,10 +1632,12 @@ decideAuthorities : SummarySolver c ->
   Map Int Unit ->
   Map Int Unit ->
   (Ref Authvar -> Bool) ->
+  (Ref Authvar -> Bool) ->
   List (AuthWanted c) ->
   List (SummaryFailure c)
-decideAuthorities solver scope rigid outward binder wanteds =
+decideAuthorities solver scope rigid outward binder leaves wanteds =
   distinctFailures
+    (_ => "")
     (flatMap
       (w =>
         let (lo, lowerVars) = authNormVars w.awLower
@@ -1623,91 +1645,119 @@ decideAuthorities solver scope rigid outward binder wanteds =
         if proven w lo hi then
           []
         else
-          let cells = lowerVars ++ upperVars
+          let leaving = filter leaves (lowerVars ++ upperVars)
+          let moved =
+            if isEmptyL leaving then w else withoutLeaving leaving w lo hi
+          let (outLo, outLowerVars) = authNormVars moved.awLower
+          let (outHi, outUpperVars) = authNormVars moved.awUpper
+          let cells = outLowerVars ++ outUpperVars
           -- an obligation moves out over an outward authority (the
           -- enclosing scope owns it once this group closes) or an outer
-          -- variable, and never when it names a binder of this group (a
-          -- universal, or a variable its schemes generalize): the binder
-          -- means nothing outside the group, and the enclosing scope would
-          -- solve it as a flexible variable
+          -- variable, and never when it names a binder of this group that
+          -- its schemes generalize: the binder means nothing outside the
+          -- group, and the enclosing scope would solve it as a flexible
+          -- variable
           let transferable =
             (anyList (c => M.has (authvarId c) outward) cells
                 || anyList (outerFlexibleAuth scope rigid) cells)
               && not (anyList binder cells)
-          match solver.essStack.value
-            _ :: parent :: _ =>
-              if transferable then
-                parent.essAuthorities :=
-                  AuthWanted {
-                      awLower = lo,
-                      awUpper = w.awUpper,
-                      awContext = w.awContext,
-                      awLabel = w.awLabel,
-                      awExact = w.awExact,
-                      awResidualOf = w.awResidualOf,
-                    }
-                    :: parent.essAuthorities.value
-                []
-              else
-                [unprovenFailure w lo hi]
-            _ =>
-              if transferable then
-                solver.essRoot :=
-                  AuthWanted {
-                      awLower = lo,
-                      awUpper = w.awUpper,
-                      awContext = w.awContext,
-                      awLabel = w.awLabel,
-                      awExact = w.awExact,
-                      awResidualOf = w.awResidualOf,
-                    }
-                    :: solver.essRoot.value
-                []
-              else
-                [unprovenFailure w lo hi])
+          if isNonEmptyL leaving && proven moved outLo outHi then
+            []
+          else if transferable then
+            let owed = { moved | awLower = outLo }
+            match solver.essStack.value
+              _ :: parent :: _ =>
+                parent.essAuthorities := owed :: parent.essAuthorities.value
+              _ => solver.essRoot := owed :: solver.essRoot.value
+            []
+          else
+            [unprovenFailure w lo hi])
       wanteds)
+
+-- A universal this scope's close ends: rigid in it and not after it.
+leavingScope : Map Int Unit -> ScopeRoles -> Ref Authvar -> Bool
+leavingScope rigid roles cell = match (roles.rlRigidAfter, !cell)
+  (Some after, AUnbound id _ _ _ _) => M.has id rigid && not (M.has id after)
+  _ => False
+
+-- [w] as it holds for every authority the [leaving] universals may stand for,
+-- which is how the scope it moves out to must hold it: that scope does not
+-- know them, and would solve one as a variable of its own.  The lower side
+-- reads each at its domain's top and the upper side at the empty authority.
+-- A member of the lower side the upper side already holds is left out first
+-- (`p` of `a | p` within `p`), so a universal on both sides is not read twice.
+withoutLeaving : List (Ref Authvar) ->
+  AuthWanted c ->
+  Authority ->
+  Authority ->
+  AuthWanted c
+withoutLeaving leaving w lo hi =
+  let ids = fold (acc cell => M.insert (authvarId cell) () acc) M.empty leaving
+  let unheld = filter (m => not (proven w m hi)) (joinMembers lo)
+  { w |
+    awLower =
+      readingAs (cell => authTop (authvarDomain cell)) ids (authJoinAll unheld),
+    awUpper = readingAs (_ => AJoin []) ids hi,
+    awStated = Some (optionOr (lo, w.awUpper) w.awStated),
+  }
+
+-- [q] with each variable of [ids] replaced by what [reading] gives it.
+readingAs : (Ref Authvar -> Authority) -> Map Int Unit -> Authority -> Authority
+readingAs reading ids q = go q
+  where
+    go term = match authNorm term
+      AVar cell =>
+        if M.has (authvarId cell) ids then reading cell else AVar cell
+      AJoin ms => authJoinAll (map go ms)
+      AProduct axes => authNorm (AProduct (map (a => (fst a, go (snd a))) axes))
+      c@(AConst _) => c
 
 -- One obligation, one report: the same `lower ⊑ upper` pair recorded from two
 -- sites (an invariant index meeting a declared one, then the result flowing
 -- into the same declaration) is one defect, reported where it was first
 -- recorded.  The two halves of one index equality are one pair, unordered.
-distinctFailures : List (SummaryFailure c) -> List (SummaryFailure c)
-distinctFailures failures = distinctFailuresGo failures M.empty
-
-distinctFailuresGo : List (SummaryFailure c) ->
-  Map String Unit ->
+-- Two variables are one by identity, not by spelling: two signatures may each
+-- name a `p`.  [site] tells apart the declarations whose obligations meet in
+-- one list, as they do at the module root.
+distinctFailures : (c -> String) ->
+  List (SummaryFailure c) ->
   List (SummaryFailure c)
-distinctFailuresGo [] _ = []
-distinctFailuresGo (f :: rest) seen = match f.esfAuthority
-  Some (lo, hi) =>
-    let a = renderAuthority lo
-    let b = renderAuthority hi
-    let key =
-      if not f.esfExact then
-        "\{a}\t\{b}"
-      else if a <= b then
-        "=\{a}\t\{b}"
-      else
-        "=\{b}\t\{a}"
-    if M.has key seen then
-      distinctFailuresGo rest seen
-    else
-      f :: distinctFailuresGo rest (M.insert key () seen)
-  None => f :: distinctFailuresGo rest seen
+distinctFailures site failures = go failures M.empty
+  where
+    go [] _ = []
+    go (f :: rest) seen = match f.esfAuthority
+      Some (lo, hi) =>
+        let a = relationSideKey lo
+        let b = relationSideKey hi
+        let pair =
+          if not f.esfExact then
+            "\{a}\t\{b}"
+          else if a <= b then
+            "=\{a}\t\{b}"
+          else
+            "=\{b}\t\{a}"
+        let key = "\{site f.esfContext}\t\{pair}"
+        if M.has key seen then
+          go rest seen
+        else
+          f :: go rest (M.insert key () seen)
+      None => f :: go rest seen
 
 -- Once every binding of the module is inferred, the variables no binding
 -- owned take their least solution over every use, and each obligation over
 -- them is decided.  [exported] are the cells an exported monomorphic
 -- binding's type holds: an importer's uses are not this module's, so such a
 -- cell is solved from this module's lower bounds but never defaulted to the
--- empty authority; the caller refuses one left unsolved.
+-- empty authority; the caller refuses one left unsolved.  [site] names the
+-- declaration an obligation was recorded in (`distinctFailures`).
 export
 closeRootAuthorities : SummarySolver c ->
   Map Int Unit ->
   Map Int Unit ->
   (Int -> Authority -> Authority) ->
+  (c -> String) ->
   List (SummaryFailure c)
-closeRootAuthorities solver rigid exported widen =
+closeRootAuthorities solver rigid exported widen site =
   let wanteds = reverseL solver.essRoot.value
   let owned = cell => not (M.has (authvarId cell) rigid)
   solveAuthorities
@@ -1722,6 +1772,7 @@ closeRootAuthorities solver rigid exported widen =
     wanteds
   solver.essRoot := []
   distinctFailures
+    site
     (flatMap
       (w =>
         let lo = authNorm w.awLower
@@ -1751,9 +1802,13 @@ beyondFor w bound = match w.awLabel
 -- is reported against the bound as a path reads it, which is the reading it
 -- fails; an index equality names the two indices as they are written.
 unprovenFailure : AuthWanted c -> Authority -> Authority -> SummaryFailure c
-unprovenFailure w lo hi = match (w.awLabel, w.awExact, pathReadingUnmet lo hi)
-  (None, False, Some asPath) => authorityFailure w lo asPath
-  _ => authorityFailure w lo hi
+unprovenFailure w lo hi = match w.awStated
+  Some (statedLo, statedHi) =>
+    let stated = { w | awUpper = statedHi, awStated = None }
+    authorityFailure stated (authNorm statedLo) (authNorm statedHi)
+  None => match (w.awLabel, w.awExact, pathReadingUnmet lo hi)
+    (None, False, Some asPath) => authorityFailure w lo asPath
+    _ => authorityFailure w lo hi
 
 -- [relations] less those the outermost scope leaves to the module root: each
 -- names a flexible row made before the scope opened, or lowered below it, which

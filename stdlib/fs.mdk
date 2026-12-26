@@ -11,7 +11,7 @@
    `statFile` and `isSymlink` are primitives only. This module also has a
    `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
    what an entry is, and the composed operations `createNew`, `copyFile`,
-   `editFile`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
+   `editFile`, `editFiles`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
    `makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
    `walkFilesLenient`,
    `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
@@ -54,7 +54,7 @@ import fs_host as Host
 import io_error.{
   IoError, Kind(..), fromHostText, fromHostTextAt, new, newAt, toHostText
 }
-import list.{last, sort, sortOn}
+import list.{last, reverse, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
   contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines, startsWith,
@@ -457,6 +457,80 @@ editFile path f = do
   text <- readFile path
   edited <- mapErr (newAt path InvalidData) (f text)
   if edited == text then Ok () else writeFile path edited
+
+{- | Rewrites each file with the result of its function applied to its text,
+   and writes none of them unless every function answers `Ok`.
+
+   The files are read and their functions run in the order of the list. The
+   first file that cannot be found or read ends the call with an error about
+   its path, and the first function that answers `Err` with the error
+   `editFile` gives for it; nothing has been written. A file that is in the
+   list more than once, under one spelling of its path or several, has each
+   later function applied to the text the earlier ones left. A second hard
+   link to a file is not known for the same file.
+
+   The files are then written in the order they first appear, each only if
+   its text changed. A write that fails ends the call with its error, and
+   the files written before it stay written.
+
+   The paths are not in the type of this function as the path of `editFile`
+   is in its own, so a policy that grants `FileRead` or `FileWrite` for some
+   paths only refuses a program that calls it. -}
+export
+editFiles : List (String, String -> <e> Result String String) ->
+  <FileRead, FileWrite | e> Result IoError Unit
+editFiles edits = do
+  planned <- planEdits edits []
+  writeChanged planned
+
+-- A file being edited: the file itself, the path it was first given by, the
+-- text read and the text to write.
+data Planned = Planned {
+  file : String,
+  path : String,
+  before : String,
+  after : String,
+}
+
+-- The files of `edits` after their functions, newest first in `done`.
+planEdits : List (String, String -> <e> Result String String) ->
+  List Planned ->
+  <FileRead | e> Result IoError (List Planned)
+planEdits [] done = Ok (reverse done)
+planEdits ((path, f) :: rest) done = do
+  file <- canonicalizePath path
+  entry <- plannedFor file path done
+  after <- mapErr (newAt path InvalidData) (f entry.after)
+  planEdits rest (replacePlanned { entry | after = after } done)
+
+plannedFor : String ->
+  String ->
+  List Planned ->
+  <FileRead> Result IoError Planned
+plannedFor file path done = match find (p => p.file == file) done
+  Some entry => Ok entry
+  None =>
+    map
+      (text =>
+        Planned { file = file, path = path, before = text, after = text })
+      (readFile path)
+
+-- `done` with `entry` in the place of the one for its file, or in front.
+replacePlanned : Planned -> List Planned -> List Planned
+replacePlanned entry done =
+  if any (p => p.file == entry.file) done then
+    map (p => if p.file == entry.file then entry else p) done
+  else
+    entry :: done
+
+writeChanged : List Planned -> <FileWrite> Result IoError Unit
+writeChanged [] = Ok ()
+writeChanged (entry :: rest) = do
+  () <- if entry.after == entry.before then
+    Ok ()
+  else
+    writeFile entry.path entry.after
+  writeChanged rest
 
 {- | Copies the directory `src` to a new directory `dst`, every regular file
    and every directory under it, empty ones included. Other entries (named

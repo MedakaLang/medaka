@@ -23,7 +23,6 @@ checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map Strin
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
-closeRoot : TcEnv -> Map Int Unit -> List (SummaryFailure ObligationSite)
 closedBodyRigidIds : ModuleCtx -> Int -> List UObligation -> Map String Unit
 containsRowKey : String -> List CeRow -> Bool
 contextIn : Map String (List VecObl) -> String -> List VecObl
@@ -32,7 +31,6 @@ cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Op
 declOwnedBy : String -> String -> TyConOrigin -> Bool
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
-exportedRootCells : Map String Unit -> List (String, Scheme) -> Map Int Unit
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
@@ -91,7 +89,7 @@ preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
 preludeStepOf : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String)))
 processSCC : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> BindingGroup -> (TcEnv, List (String, Scheme), Map String (List (List Pat, Expr)))
 processSCCs : TcEnv -> List (String, Ty) -> Map String (List String) -> Map String (List (List Pat, Expr)) -> List (List String) -> (List (String, Scheme), Map String (List (List Pat, Expr)))
-processTopGroups : TcEnv -> List (String, Ty) -> List (String, (List Pat, Expr)) -> List String -> Map String Unit -> (List (String, Scheme), Map String (List (List Pat, Expr)))
+processTopGroups : TcEnv -> List (String, Ty) -> List (String, (List Pat, Expr)) -> List String -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 publicDataScopeDecls : List Decl -> List Decl
 recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
 recordModuleStart : GraphCtx -> String -> Unit
@@ -106,6 +104,7 @@ reportAmbiguousImports : ModuleCtx -> List Decl -> Unit
 reportRefFaults : ModuleCtx -> List RefFault -> Unit
 reportUnsolvedExport : ModuleCtx -> Map String (List (List Pat, Expr)) -> Map Int Unit -> (String, Map Int Unit) -> Map Int Unit
 rootCellsOf : Map String Unit -> List (String, Scheme) -> List (String, Map Int Unit)
+rootUnsettledMsg : String
 runFinalChecks : ModuleCtx -> String -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
 scopeMembers : ModuleCtx -> ScopeId -> Map String (List (List Pat, Expr)) -> List (String, Mono) -> List ScopedMember
 scopeNamesOf : ModuleCtx -> String -> Unit -> ScopeNames
@@ -117,6 +116,7 @@ selfNameRows : List Decl -> List (String, a) -> List (String, a)
 settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
 settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
 settleLiveGoals : ModuleCtx -> Unit -> Unit
+settleRoot : TcEnv -> Map String Unit -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit
 signedTopNames : List Decl -> Map String Unit -> Map String Unit
 sigsOf : List Decl -> List (String, Ty)

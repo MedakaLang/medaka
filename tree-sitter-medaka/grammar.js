@@ -198,7 +198,7 @@ module.exports = grammar({
       $.effect_type,
     ),
 
-    /* <IO> String  or  <IO, Mut> String */
+    /* <IO> String  or  <IO, FileRead> String */
     effect_type: $ => seq(
       '<',
       field('effect', $.upper),

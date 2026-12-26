@@ -193,6 +193,7 @@ public export data DiagCode =
   | TIncompleteImpl
   | TInfiniteType
   | TInternalOrdinal
+  | TInternalRoot
   | TInternalStamp
   | TMainUsed
   | TManifestEntry
@@ -413,6 +414,7 @@ codeText TImplTooSpecific = "T-IMPL-TOO-SPECIFIC"
 codeText TIncompleteImpl = "T-INCOMPLETE-IMPL"
 codeText TInfiniteType = "T-INFINITE-TYPE"
 codeText TInternalOrdinal = "T-INTERNAL-ORDINAL"
+codeText TInternalRoot = "T-INTERNAL-ROOT"
 codeText TInternalStamp = "T-INTERNAL-STAMP"
 codeText TMainUsed = "T-MAIN-USED"
 codeText TManifestEntry = "T-MANIFEST-ENTRY"
@@ -532,9 +534,9 @@ allDiagCodes = [
   TFfiUnboundHost, TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors,
   TFieldPositionDiffers, TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch,
   TImplMissingRequires, TImplTooSpecific, TIncompleteImpl, TInfiniteType,
-  TInternalOrdinal, TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid,
-  TManifestWrapper, TMethodMismatch, TMissingConstraint, TMissingField,
-  TMissingSuperImpl, TNoImpl, TNonrecValueLet, TNotAFunction,
+  TInternalOrdinal, TInternalRoot, TInternalStamp, TMainUsed, TManifestEntry,
+  TManifestInvalid, TManifestWrapper, TMethodMismatch, TMissingConstraint,
+  TMissingField, TMissingSuperImpl, TNoImpl, TNonrecValueLet, TNotAFunction,
   TOrPatternBinderTypes, TOrPatternTooMany, TOrphanImpl, TPatternArity,
   TPhantomMethod, TRecursiveAlias, TRepeatedField, TRequiresCycle,
   TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive, TTargetCapability,

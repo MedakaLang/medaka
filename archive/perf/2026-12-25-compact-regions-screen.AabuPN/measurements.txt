@@ -1,0 +1,75 @@
+## Runs (perf stat, GC_PRINT_STATS; one binary, arms differ by environment)
+check default run 1 exit=0 out=dc62e17e15 maxrss_kb 2143792 cycles 43.44 G  instructions 53.07 G  cpu 13.93 s
+  gc collections=12 full_marks=0 mark_ms=3701 pointer_kib_sum=2211274 pointer_kib_peak=475767 other_kib_peak=82023 dirty_pages=0 heap_kib_last=1925184
+check gen64 run 1 exit=0 out=dc62e17e15 maxrss_kb 1548656 cycles 36.88 G  instructions 48.84 G  cpu 11.84 s
+  gc collections=22 full_marks=1 mark_ms=1420 pointer_kib_sum=4312557 pointer_kib_peak=502950 other_kib_peak=98099 dirty_pages=6632 heap_kib_last=1343552
+check gen64nofull run 1 exit=0 out=dc62e17e15 maxrss_kb 1554584 cycles 41.02 G  instructions 48.83 G  cpu 13.11 s
+  gc collections=22 full_marks=1 mark_ms=1544 pointer_kib_sum=4311013 pointer_kib_peak=502787 other_kib_peak=98074 dirty_pages=5925 heap_kib_last=1343552
+check gen1 run 1 exit=0 out=dc62e17e15 maxrss_kb 1578844 cycles 45.04 G  instructions 49.42 G  cpu 14.51 s
+  gc collections=32 full_marks=5 mark_ms=1937 pointer_kib_sum=4634638 pointer_kib_peak=550352 other_kib_peak=85429 dirty_pages=21992 heap_kib_last=1441856
+check gen1nofull run 1 exit=0 out=dc62e17e15 maxrss_kb 1548092 cycles 39.01 G  instructions 49.09 G  cpu 12.43 s
+  gc collections=31 full_marks=4 mark_ms=1565 pointer_kib_sum=4339875 pointer_kib_peak=502349 other_kib_peak=83665 dirty_pages=4602 heap_kib_last=1327168
+check default run 2 exit=0 out=dc62e17e15 maxrss_kb 2144252 cycles 51.20 G  instructions 53.07 G  cpu 16.51 s
+  gc collections=12 full_marks=0 mark_ms=4211 pointer_kib_sum=2211420 pointer_kib_peak=475095 other_kib_peak=82041 dirty_pages=0 heap_kib_last=1925184
+check gen64 run 2 exit=0 out=dc62e17e15 maxrss_kb 1563132 cycles 46.07 G  instructions 48.79 G  cpu 14.72 s
+  gc collections=22 full_marks=1 mark_ms=1604 pointer_kib_sum=4302452 pointer_kib_peak=501659 other_kib_peak=97940 dirty_pages=3869 heap_kib_last=1343552
+check gen64nofull run 2 exit=0 out=dc62e17e15 maxrss_kb 1559316 cycles 41.13 G  instructions 48.82 G  cpu 13.30 s
+  gc collections=22 full_marks=1 mark_ms=1489 pointer_kib_sum=4306187 pointer_kib_peak=502520 other_kib_peak=97998 dirty_pages=5544 heap_kib_last=1343552
+check gen1 run 2 exit=0 out=dc62e17e15 maxrss_kb 1579172 cycles 38.32 G  instructions 49.42 G  cpu 12.40 s
+  gc collections=32 full_marks=5 mark_ms=1676 pointer_kib_sum=4634956 pointer_kib_peak=550563 other_kib_peak=85429 dirty_pages=22030 heap_kib_last=1441856
+check gen1nofull run 2 exit=0 out=dc62e17e15 maxrss_kb 1556484 cycles 37.98 G  instructions 49.07 G  cpu 12.39 s
+  gc collections=31 full_marks=4 mark_ms=1462 pointer_kib_sum=4329081 pointer_kib_peak=501192 other_kib_peak=84484 dirty_pages=3232 heap_kib_last=1318976
+emit default run 1 exit=0 out=3dd719b22d maxrss_kb 4197960 cycles 142.09 G  instructions 145.72 G  cpu 45.07 s
+  gc collections=21 full_marks=0 mark_ms=12217 pointer_kib_sum=6837571 pointer_kib_peak=697860 other_kib_peak=820986 dirty_pages=0 heap_kib_last=3654500
+emit gen64 run 1 exit=0 out=3dd719b22d maxrss_kb 3426232 cycles 139.50 G  instructions 134.11 G  cpu 44.29 s
+  gc collections=37 full_marks=4 mark_ms=6569 pointer_kib_sum=13819553 pointer_kib_peak=1174890 other_kib_peak=787720 dirty_pages=28243 heap_kib_last=3079596
+emit gen64nofull run 1 exit=0 out=3dd719b22d maxrss_kb 3449480 cycles 141.32 G  instructions 136.05 G  cpu 44.66 s
+  gc collections=37 full_marks=5 mark_ms=7461 pointer_kib_sum=13719640 pointer_kib_peak=1184647 other_kib_peak=776063 dirty_pages=27128 heap_kib_last=3015896
+emit gen1 run 1 exit=0 out=3dd719b22d maxrss_kb 3400476 cycles 141.97 G  instructions 136.52 G  cpu 45.18 s
+  gc collections=47 full_marks=9 mark_ms=7394 pointer_kib_sum=13530179 pointer_kib_peak=1065239 other_kib_peak=773182 dirty_pages=28422 heap_kib_last=2915168
+emit gen1nofull run 1 exit=0 out=3dd719b22d maxrss_kb 3969820 cycles 129.25 G  instructions 134.19 G  cpu 40.90 s
+  gc collections=45 full_marks=6 mark_ms=6193 pointer_kib_sum=14828897 pointer_kib_peak=1018696 other_kib_peak=815628 dirty_pages=100609 heap_kib_last=3441508
+
+## Share of instructions by collector phase (perf record -e instructions:u, percent)
+check default      mark  17.6  sweep   2.9  allocation   9.7  barrier   0.0  every GC_ symbol  21.9
+check gen64        mark   7.2  sweep   4.4  allocation  11.1  barrier   1.4  every GC_ symbol  14.2
+check gen64nofull  mark   7.3  sweep   4.3  allocation  11.2  barrier   1.3  every GC_ symbol  14.1
+check gen1         mark   7.7  sweep   4.1  allocation  11.4  barrier   1.2  every GC_ symbol  14.2
+check gen1nofull   mark   8.3  sweep   4.1  allocation  11.3  barrier   1.3  every GC_ symbol  14.8
+emit  default      mark  19.6  sweep   2.9  allocation   9.4  barrier   0.0  every GC_ symbol  24.1
+emit  gen64        mark  10.8  sweep   4.1  allocation  10.3  barrier   0.9  every GC_ symbol  17.4
+emit  gen64nofull  mark  12.6  sweep   4.2  allocation   9.8  barrier   1.2  every GC_ symbol  19.5
+emit  gen1         mark  12.4  sweep   4.0  allocation   9.6  barrier   1.0  every GC_ symbol  18.8
+emit  gen1nofull   mark  13.0  sweep   4.1  allocation   9.4  barrier   1.0  every GC_ symbol  19.6
+
+## Marking a collection (stopped time / pointer-bearing data in use after it; F = full mark)
+== check/default_1
+#1:0ms/0MB #2:14ms/13MB #3:30ms/24MB #4:51ms/35MB #5:81ms/52MB #6:127ms/87MB #7:199ms/125MB #8:337ms/226MB #9:520ms/336MB #10:653ms/374MB #11:794ms/418MB #12:889ms/464MB
+collections=12 full=0 mark_ms=3701 in_full_ms=0 in_partial_ms=3701
+== check/default_2
+#1:0ms/0MB #2:16ms/13MB #3:32ms/24MB #4:51ms/35MB #5:88ms/52MB #6:137ms/87MB #7:206ms/125MB #8:421ms/226MB #9:628ms/336MB #10:729ms/375MB #11:802ms/418MB #12:1095ms/463MB
+collections=12 full=0 mark_ms=4211 in_full_ms=0 in_partial_ms=4211
+== check/gen64_1
+#1:0ms/0MB #2:16ms/13MB #3:16ms/13MB #4:7ms/17MB #5:10ms/23MB #6:14ms/31MB #7:16ms/39MB #8:19ms/50MB #9:26ms/64MB #10:32ms/81MB #11:39ms/104MB #12:48ms/130MB #13:91ms/197MB #14F:342ms/229MB #15:145ms/317MB #16:71ms/339MB #17:80ms/361MB #18:91ms/387MB #19:77ms/411MB #20:89ms/440MB #21:81ms/465MB #22:99ms/491MB
+collections=22 full=1 mark_ms=1420 in_full_ms=342 in_partial_ms=1078
+== check/gen64_2
+#1:0ms/0MB #2:16ms/13MB #3:16ms/13MB #4:7ms/17MB #5:9ms/23MB #6:14ms/31MB #7:15ms/39MB #8:21ms/49MB #9:24ms/64MB #10:35ms/81MB #11:46ms/103MB #12:53ms/129MB #13:127ms/197MB #14F:369ms/228MB #15:185ms/317MB #16:70ms/339MB #17:75ms/361MB #18:83ms/386MB #19:87ms/410MB #20:124ms/439MB #21:116ms/464MB #22:102ms/489MB
+collections=22 full=1 mark_ms=1604 in_full_ms=369 in_partial_ms=1234
+== check/gen1_1
+#1:0ms/0MB #2:0ms/0MB #3:0ms/0MB #4:0ms/0MB #5F:0ms/0MB #6:0ms/1MB #7:1ms/1MB #8:1ms/3MB #9:3ms/5MB #10F:7ms/7MB #11:5ms/10MB #12:5ms/13MB #13:8ms/17MB #14F:32ms/19MB #15:11ms/25MB #16F:53ms/32MB #17:19ms/41MB #18:22ms/53MB #19:29ms/69MB #20:42ms/89MB #21:44ms/113MB #22:73ms/157MB #23:90ms/212MB #24F:529ms/269MB #25:146ms/330MB #26:79ms/353MB #27:89ms/376MB #28:93ms/402MB #29:92ms/432MB #30:130ms/459MB #31:116ms/485MB #32:202ms/537MB
+collections=32 full=5 mark_ms=1937 in_full_ms=623 in_partial_ms=1313
+== emit/default_1
+#1:0ms/0MB #2:17ms/11MB #3:35ms/21MB #4:55ms/33MB #5:85ms/51MB #6:131ms/82MB #7:226ms/136MB #8:344ms/233MB #9:547ms/348MB #10:739ms/408MB #11:960ms/477MB #12:1013ms/544MB #13:584ms/335MB #14:761ms/475MB #15:918ms/518MB #16:827ms/491MB #17:698ms/375MB #18:663ms/376MB #19:921ms/476MB #20:1382ms/681MB #21:1300ms/599MB
+collections=21 full=0 mark_ms=12217 in_full_ms=0 in_partial_ms=12217
+== emit/gen64_1
+#1:0ms/0MB #2:19ms/11MB #3:15ms/11MB #4:7ms/14MB #5:10ms/19MB #6:11ms/25MB #7:18ms/32MB #8:17ms/43MB #9:22ms/56MB #10:28ms/72MB #11:40ms/98MB #12:52ms/125MB #13:104ms/197MB #14F:341ms/226MB #15:161ms/318MB #16:96ms/349MB #17:105ms/381MB #18:95ms/413MB #19:124ms/451MB #20:122ms/486MB #21:128ms/529MB #22:133ms/564MB #23:344ms/651MB #24:326ms/786MB #25:453ms/1056MB #26:228ms/1147MB #27F:926ms/494MB #28:280ms/609MB #29F:662ms/354MB #30:43ms/362MB #31F:673ms/360MB #32:152ms/415MB #33:194ms/469MB #34:218ms/527MB #35:226ms/590MB #36:121ms/615MB #37:58ms/622MB
+collections=37 full=4 mark_ms=6569 in_full_ms=2603 in_partial_ms=3966
+== emit/gen1_1
+#1:0ms/0MB #2:0ms/0MB #3:0ms/0MB #4:0ms/0MB #5F:0ms/0MB #6:3ms/1MB #7:1ms/3MB #8:2ms/4MB #9:3ms/6MB #10F:12ms/6MB #11:4ms/8MB #12:5ms/11MB #13:7ms/15MB #14F:25ms/17MB #15:10ms/22MB #16F:44ms/28MB #17:15ms/35MB #18:19ms/45MB #19:25ms/59MB #20:31ms/76MB #21:40ms/98MB #22:56ms/128MB #23:107ms/196MB #24F:399ms/234MB #25:182ms/323MB #26:95ms/355MB #27:129ms/388MB #28:110ms/422MB #29:115ms/459MB #30:125ms/492MB #31:160ms/535MB #32:126ms/571MB #33:373ms/674MB #34:412ms/872MB #35:325ms/1040MB #36F:830ms/485MB #37:172ms/552MB #38F:877ms/529MB #39:184ms/616MB #40F:711ms/378MB #41:82ms/405MB #42F:741ms/394MB #43:178ms/447MB #44:200ms/503MB #45:242ms/567MB #46:118ms/592MB #47:77ms/605MB
+collections=47 full=9 mark_ms=7394 in_full_ms=3642 in_partial_ms=3751
+
+## Warm check store, and a one-line program
+check of the compiler, store warm: instructions 20.37 G  cpu 5.24 s
+check of the compiler, store warm: instructions 20.37 G  cpu 5.21 s
+check of a one-line program: instructions 0.088 G  cpu 80 ms
+check of a one-line program: instructions 0.088 G  cpu 29 ms

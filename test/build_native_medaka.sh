@@ -1155,8 +1155,8 @@ fi
 #
 # $OUT then takes the emitter's name, as after a one-stage build.  FROM_SEED says
 # the emitter in place is such a one: the cold start above made it, or the caller
-# says so (MEDAKA_EMITTER_FROM_SEED=1: CI's seed-health job makes it at this commit
-# and the build job installs it with no stamp).  FORCE_EMITTER_REBUILD=1 takes
+# says so (MEDAKA_EMITTER_FROM_SEED=1: the seed step of CI's build job makes it at
+# this commit, with no stamp).  FORCE_EMITTER_REBUILD=1 takes
 # stage A all the same.
 FROM_SEED=0
 [ "${MEDAKA_EMITTER_FROM_SEED:-}" = "1" ] && [ -x "$EMITTER" ] && FROM_SEED=1

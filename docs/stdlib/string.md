@@ -631,6 +631,24 @@ ellipsis after the quote when the quote is shorter than `old`. The number
 of occurrences found follows. Occurrences are counted as
 `countOccurrences` counts them.
 
+The message goes on to say where. For occurrences in a string of more
+than one line it gives the lines they begin on, the first five when
+there are more. For none, when the lines `old` begins with are lines of
+`s`, it gives the line they are at and the first line of `old` that
+differs from the line there, with 200 characters of each quoted.
+Otherwise it quotes the line of `s` nearest the first line of `old`: the
+first that holds it with the space around it taken off, or else the one
+that begins with most of it, when that is at least half of it.
+
+```medaka
+> replaceOnce "b\nx" "y" "a\nb\nc"
+Err "expected 1 occurrence of `b…`, found 0; its first line is at line 2, and its line 2 differs at column 1:\n  wanted: \"x\"\n  found:  \"c\""
+> replaceOnce " b" "y" "a\nb\nb"
+Err "expected 1 occurrence of ` b`, found 0; the nearest is line 2: \"b\""
+> replaceOnce "b" "y" "a\nb\nb"
+Err "expected 1 occurrence of `b`, found 2, on lines 2 and 3"
+```
+
 ```medaka
 > replaceOnce "l" "L" "help"
 Ok "heLp"
@@ -640,6 +658,93 @@ Err "expected 1 occurrence of `z`, found 0"
 Err "expected 1 occurrence of `l`, found 2"
 > replaceOnce "" "x" "hello"
 Err "expected 1 occurrence of ``, found 0"
+```
+
+### `replaceExactly`
+
+```
+replaceExactly : Int -> String -> String -> String -> Result String String
+replaceExactly count old new s
+```
+
+The string with every occurrence of `old` replaced by `new`, provided
+`old` occurs exactly `count` times.
+
+`Err` when it occurs any other number of times, with the message
+`replaceOnce` gives and `count` as the number expected. A `count` of `0`
+asks that `old` be absent and answers the string as it is.
+
+```medaka
+> replaceExactly 2 "l" "L" "hello"
+Ok "heLLo"
+> replaceExactly 2 "l" "L" "help"
+Err "expected 2 occurrences of `l`, found 1"
+> replaceExactly 0 "z" "Z" "hello"
+Ok "hello"
+```
+
+### `replaceEach`
+
+```
+replaceEach : List (String, String) -> String -> Result String String
+replaceEach pairs s
+```
+
+The string after every pair's replacement, made in order: each pair is
+an `old` text and the `new` text that takes its place.
+
+Each `old` must occur exactly once in the string as the pairs before it
+left it. `Err` at the first that does not, with the message `replaceOnce`
+gives after the pair's position in the list, counted from 1. A line number
+in the message counts lines of the string as the earlier pairs left it.
+
+```medaka
+> replaceEach [("a", "b"), ("c", "d")] "a c"
+Ok "b d"
+> replaceEach [("a", "c"), ("c", "d")] "a"
+Ok "d"
+> replaceEach [("a", "b"), ("z", "d")] "a c"
+Err "replacement 2: expected 1 occurrence of `z`, found 0"
+> replaceEach [] "a c"
+Ok "a c"
+```
+
+### `insertAfter`
+
+```
+insertAfter : String -> String -> String -> Result String String
+insertAfter anchor new s
+```
+
+The string with `new` put straight after `anchor`, provided `anchor`
+occurs exactly once.
+
+`Err` as `replaceOnce` gives it, about `anchor`.
+
+```medaka
+> insertAfter "a\n" "b\n" "a\nc\n"
+Ok "a\nb\nc\n"
+> insertAfter "z" "b" "abc"
+Err "expected 1 occurrence of `z`, found 0"
+```
+
+### `insertBefore`
+
+```
+insertBefore : String -> String -> String -> Result String String
+insertBefore anchor new s
+```
+
+The string with `new` put straight before `anchor`, provided `anchor`
+occurs exactly once.
+
+`Err` as `replaceOnce` gives it, about `anchor`.
+
+```medaka
+> insertBefore "c\n" "b\n" "a\nc\n"
+Ok "a\nb\nc\n"
+> insertBefore "a" "b" "aa"
+Err "expected 1 occurrence of `a`, found 2"
 ```
 
 ### `cutBetween`

@@ -117,7 +117,7 @@ The mechanical loop:
    context-free message builders live there). Grep for an
    existing `Msg` builder near the error family you're adding and mirror it.
    **When a message names two or more types**, render them through one shared
-   naming context — `ppMonosShared : List Mono -> <Mut> String` (`repr.mdk`) — not
+   naming context — `ppMonosShared : List Mono -> String` (`repr.mdk`) — not
    separate `ppMono` calls, or two distinct tyvars can both print as `a`.
    (`ppMono` / `ppScheme`, `repr.mdk`, render a single type/scheme.)
 2. **Raise site** — `pushTypeError mctx TYourCode (yourMsg …)` from the phase that
@@ -153,8 +153,8 @@ layer table is in `compiler/types/ARCHITECTURE.md` (section "Layer order"), and 
 | The entry and the verbs | `typecheck.mdk`: `checkOneDiags`, `checkOneSchemeFullK`, `driveGraphK`, `checkModules`, `elaborateModules` |
 
 **`fromAstType` gotcha.** Its signature is
-`fromAstType : List (String, Mono) -> Ty -> <Mut> Mono` (`tc_decls_types.mdk`) — the tvar table
-is an **ordinary first positional argument** (`tvs`). (Medaka has **no labeled
+`fromAstType : ModuleCtx -> List (String, Mono) -> Ty -> Mono` (`tc_decls_types.mdk`) — the tvar table
+is an **ordinary positional argument** (`tvs`). (Medaka has **no labeled
 arguments**.) Call it with a fresh `[]` and the same source name `a` in two separate
 calls becomes two unrelated TVars. When two `Ty` values must share variables (impl
 head ↔ `requires`, signature ↔ its constraints), **thread one `tvs` list through

@@ -1,7 +1,7 @@
 admittedIfaceWord : ModuleCtx -> String -> String
 admittedRowFor : ModuleCtx -> String -> Registry MethodSchemeRow -> Option MethodSchemeRow
-aliasConstraintEntries : (String -> List (String, (String, String))) -> List Decl -> QualTable a -> List (String, a)
-aliasEntriesFor : (String -> List (String, (String, String))) -> String -> UsePath -> QualTable a -> List (String, a)
+aliasConstraintEntries : (String -> List (String, (String, String))) -> List Decl -> List ((String, String), a) -> List (String, a)
+aliasEntriesFor : (String -> List (String, (String, String))) -> String -> UsePath -> List ((String, String), a) -> Map String (Map String (List a)) -> List (String, a)
 aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
 aliasMethodKeyApply : ModuleCtx -> String -> Map String (List (String, String, Ident)) -> List String -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
 aliasMethodKeyCands : GraphCtx -> String -> List Decl -> List (String, String, Ident)
@@ -33,7 +33,7 @@ depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
 dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Option Int
 exportedValuesPerMid : List (String, List Decl) -> Map String (List (String, Unit))
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
-graphAliasEntry : String -> QualTable a -> (String, (String, String)) -> List (String, a)
+graphAliasEntry : String -> Map String (Map String (List a)) -> (String, (String, String)) -> List (String, a)
 ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
 ifaceSortKey : IfaceRef -> String
 importFormRows : UsePath -> List (String, a) -> List (String, a)
@@ -47,11 +47,11 @@ insertRecordRow : ModuleCtx -> String -> TyConOrigin -> String -> SpellingPop Re
 insertRecordVariants : ModuleCtx -> String -> TyConOrigin -> List Variant -> SpellingPop RecordInfo -> SpellingPop RecordInfo
 isAliasRowName : List Decl -> String -> Bool
 memberAliasCands : GraphCtx -> String -> List Decl -> List (String, String, Ident)
-memberAliasEntry : String -> QualTable a -> UseMember -> List (String, a)
+memberAliasEntry : String -> List ((String, String), a) -> UseMember -> List (String, a)
 memberAliasKeys : GraphCtx -> String -> UsePath -> List (String, String, Ident)
 memberAliasMethodKeys : GraphCtx -> String -> String -> UseMember -> List (String, String, Ident)
 memberAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
-memberSchemeOblEntry : String -> QualTable (List VecObl) -> UseMember -> List (String, List VecObl)
+memberSchemeOblEntry : String -> List ((String, String), List VecObl) -> UseMember -> List (String, List VecObl)
 methodAdmissionHere : ModuleCtx -> String -> Option (List IfaceRef)
 methodAdmittedHere : ModuleCtx -> String -> List IfaceRef
 methodAliasedScope : GraphCtx -> String -> List Decl -> String -> List MethodRow -> MethodScope
@@ -70,13 +70,14 @@ methodScopeHere : ModuleCtx -> String -> MethodScope
 methodUndecided : GraphCtx -> String -> List Decl -> String -> List MethodRow -> List MethodRow -> MethodScope
 methodVisibleHere : ModuleCtx -> String -> List MethodRow
 methodsPerMid : List SiblingPair -> (Unit -> Map String (List (String, Unit))) -> List (String, List String) -> Map String (List (String, List String)) -> List (String, List Decl) -> List (String, List String, List String)
+moduleAliasEntry : String -> String -> ((String, String), a) -> List (String, a)
 moduleAliasKeys : GraphCtx -> String -> UsePath -> List (String, String, Ident)
-moduleAliasRows : String -> String -> QualTable a -> List (String, a)
 nameableIfaceMethodSet : GraphCtx -> String -> List Decl -> Map String Unit
 nameableIfaceRows : GraphCtx -> String -> List Decl -> List (String, List String)
 nameableIfaceRowsIn : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 ownMethodIdent : List Decl -> String -> Option Ident
 pushAmbiguousImports : ModuleCtx -> String -> Loc -> List (String, List String) -> Unit
+qualByKey : List ((String, String), a) -> Map String (Map String (List a))
 qualifiedAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
 renameAliasedMethods : List SiblingPair -> List Decl -> List (String, List Decl) -> List (String, List Decl)
 renameAliasedMethodsIn : List (String, List String) -> (String, List Decl) -> (String, List Decl)
@@ -84,7 +85,7 @@ reportAmbiguousAliasUse : ModuleCtx -> String -> Unit
 reportAmbiguousImport : ModuleCtx -> Map String Unit -> String -> UsePath -> Loc -> Unit
 reportAmbiguousImportsIn : ModuleCtx -> Map String Unit -> List Decl -> Unit
 resolveMemberRows : (String, String) -> List (String, a) -> List (String, a)
-schemeOblEntriesFor : String -> UsePath -> QualTable (List VecObl) -> List (String, List VecObl)
+schemeOblEntriesFor : String -> UsePath -> List ((String, String), List VecObl) -> List (String, List VecObl)
 scopeAmbiguous : ModuleCtx -> String -> Bool
 seedExplicitOverWild : (List Decl -> a -> List (String, (Option String, b))) -> List Decl -> a -> List (String, (Option String, b))
 seedFromBindings : List (String, Scheme) -> List (String, ExportBinding) -> Map String (Option String) -> ModuleSeed
@@ -92,9 +93,10 @@ seededRow : (String, Option a) -> List a
 sortIfaceRefs : List IfaceRef -> List IfaceRef
 sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef
 sortInsertIfaceRef : IfaceRef -> List IfaceRef -> List IfaceRef
-standaloneValueHere : ModuleCtx -> String -> Bool
 useKeyCands : (UsePath -> List (String, String, Ident)) -> List Decl -> List (String, String, Ident)
 usePathAdmitsDecl : UsePath -> NameReach -> String -> IfaceRef -> Bool
 usePathBindsName : UsePath -> String -> Bool
 usePathWitnesses : GraphCtx -> String -> UsePath -> NameReach -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
+wildSchemeOblEntry : String -> ((String, String), List VecObl) -> List (String, List VecObl)
+withAliasMethodNames : List (String, String) -> Map String Unit -> Map String Unit
 withoutAliasRows : List Decl -> List (String, a) -> List (String, a)

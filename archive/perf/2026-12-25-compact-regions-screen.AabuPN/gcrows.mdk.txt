@@ -1,0 +1,31 @@
+-- gcrows.mdk <GC_PRINT_STATS log>: marking time a collection, full marks apart from partial ones.
+import fs.{readLines}
+import io.{eprintln}
+import list.{head, drop, zip}
+import regex as R
+import string.{contains, startsWith, join}
+
+numbers : R.Regex -> String -> List Int
+numbers digits line = flatMap (m => optionOr [] (map (n => [n]) (stringToInt m.text))) (R.findAll digits line)
+
+nth : Int -> List Int -> Int
+nth i xs = optionOr 0 (head (drop i xs))
+
+main =
+  let file = optionOr "" (head (args ()))
+  match readLines file
+    Err e =>
+      eprintln "cannot read \{file}: \{display e}"
+      exit 2
+    Ok ls =>
+      let digits = R.compileOrPanic "[0-9]+"
+      let fulls = map (l => nth 0 (numbers digits l)) (filter (contains "Full mark for collection") ls)
+      let ids = map (l => nth 0 (numbers digits l)) (filter (startsWith "--> Marking for collection") ls)
+      let marks = map (l => let ns = numbers digits l in nth 0 ns * 1000 + nth 1 ns / 1000) (filter (startsWith "World-stopped marking took") ls)
+      let live = map (l => nth 1 (numbers digits l) / 1024) (filter (startsWith "In-use heap:") ls)
+      let rows = zip ids (zip marks live)
+      let isFull = id => elem id fulls
+      let fullUs = sum (map ((id, (us, _)) => if isFull id then us else 0) rows)
+      let allUs = sum (map ((_, (us, _)) => us) rows)
+      println (join " " (map ((id, (us, mb)) => "#\{id}\{if isFull id then "F" else ""}:\{us / 1000}ms/\{mb}MB") rows))
+      println "collections=\{length rows} full=\{length fulls} mark_ms=\{allUs / 1000} in_full_ms=\{fullUs / 1000} in_partial_ms=\{(allUs - fullUs) / 1000}"

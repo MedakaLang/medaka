@@ -355,6 +355,7 @@ scopeRolesOf members = ScopeRoles {
   rlTyped = Some (fold (acc (_, mono) => authIdsIn mono acc) Map.empty members),
   rlBindsMembers = True,
   rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Map.empty) members,
+  rlRigidAfter = None,
 }
 
 -- Each authority with the indices of the members that quantify it, ascending.
@@ -660,10 +661,9 @@ finishEffectContract dyn contract =
     finishEffectSummaryScopeKeeping
       dyn.dcModule
       dyn.dcGroup
-      (valueScopeRoles
-        (authIdsIn
-          contract.ecValue
-          (authIdsIn (TEff contract.ecForce) Map.empty)))
+      { valueScopeRoles (authIdsIn contract.ecValue (authIdsIn (TEff contract.ecForce) Map.empty)) |
+        rlRigidAfter = Some contract.ecRigidAuths,
+      }
       Map.empty
       Map.empty
   dyn.dcModule.mcCells.rigidEffvarsRef := contract.ecRigidRows

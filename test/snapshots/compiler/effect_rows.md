@@ -1,5 +1,5 @@
 # META
-source_lines=542
+source_lines=560
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -14,8 +14,8 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.effect_domain.{Param}
 import types.effect_authority.{
   Authority(..), Authvar, GrantShape(..), authJoin, authJoinOnto, authSub,
-  authConst, authvarDefaultName, authGrantShape, authIsTop, authNorm,
-  renderAuthorityWith
+  authConst, authDomainTop, authvarDefaultName, authvarName, authGrantShape,
+  authIsTop, authNorm, renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
 import map.{Map, entries, has, insert}
@@ -144,6 +144,24 @@ renderAtomWith name a = match authNorm (atomAuth a)
 export
 renderAtoms : List Atom -> String
 renderAtoms atoms = renderAtomsWith authvarDefaultName atoms
+
+-- [atoms] as a message tells a reader to write them.  An authority that still
+-- names a variable no signature wrote has no spelling, so its atom is shown
+-- at the whole domain, which is what a signature must declare to admit it.
+export
+atomsAsWritten : List Atom -> List Atom
+atomsAsWritten atoms = map atomAsWritten atoms
+
+atomAsWritten : Atom -> Atom
+atomAsWritten (Atom l q)
+  | namesUnwritten (authNorm q) = Atom l (AConst (authDomainTop q))
+  | otherwise = Atom l q
+
+namesUnwritten : Authority -> Bool
+namesUnwritten (AVar cell) = isNone (authvarName cell)
+namesUnwritten (AJoin ms) = anyList namesUnwritten ms
+namesUnwritten (AProduct axes) = anyList (a => namesUnwritten (snd a)) axes
+namesUnwritten (AConst _) = False
 
 -- The twelve host labels: the labels a written `IO` stands for where the
 -- target grants them all.  `FFI` is not one of them: `<IO>` must not cover an
@@ -550,7 +568,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authJoinOnto" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authJoinOnto" false) (mem "authSub" false) (mem "authConst" false) (mem "authDomainTop" false) (mem "authvarDefaultName" false) (mem "authvarName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "has" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -598,6 +616,15 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "renderAtomWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "a"))) (arm (PCon "AJoin" (PList)) () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EApp (EVar "AJoin") (EListLit))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "m"))))) (EVar "ms")))) (arm (PVar "q") () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "q"))))))
 (DTypeSig true "renderAtoms" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "renderAtoms" ((PVar "atoms")) (EApp (EApp (EVar "renderAtomsWith") (EVar "authvarDefaultName")) (EVar "atoms")))
+(DTypeSig true "atomsAsWritten" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))
+(DFunDef false "atomsAsWritten" ((PVar "atoms")) (EApp (EApp (EVar "map") (EVar "atomAsWritten")) (EVar "atoms")))
+(DTypeSig false "atomAsWritten" (TyFun (TyCon "Atom") (TyCon "Atom")))
+(DFunDef false "atomAsWritten" ((PCon "Atom" (PVar "l") (PVar "q"))) (EIf (EApp (EVar "namesUnwritten") (EApp (EVar "authNorm") (EVar "q"))) (EApp (EApp (EVar "Atom") (EVar "l")) (EApp (EVar "AConst") (EApp (EVar "authDomainTop") (EVar "q")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "Atom") (EVar "l")) (EVar "q")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "namesUnwritten" (TyFun (TyCon "Authority") (TyCon "Bool")))
+(DFunDef false "namesUnwritten" ((PCon "AVar" (PVar "cell"))) (EApp (EVar "isNone") (EApp (EVar "authvarName") (EVar "cell"))))
+(DFunDef false "namesUnwritten" ((PCon "AJoin" (PVar "ms"))) (EApp (EApp (EVar "anyList") (EVar "namesUnwritten")) (EVar "ms")))
+(DFunDef false "namesUnwritten" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "namesUnwritten") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
+(DFunDef false "namesUnwritten" ((PCon "AConst" PWild)) (EVar "False"))
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
 (DTypeSig true "renderAtomsListed" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
@@ -729,7 +756,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authJoinOnto" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authJoinOnto" false) (mem "authSub" false) (mem "authConst" false) (mem "authDomainTop" false) (mem "authvarDefaultName" false) (mem "authvarName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "has" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -777,6 +804,15 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "renderAtomWith" ((PVar "name") (PVar "a")) (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "a"))) (arm (PCon "AJoin" (PList)) () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EApp (EVar "AJoin") (EListLit))))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "m"))))) (EVar "ms")))) (arm (PVar "q") () (EBinOp "++" (EApp (EVar "atomLabel") (EVar "a")) (EApp (EApp (EVar "renderAuthorityWith") (EVar "name")) (EVar "q"))))))
 (DTypeSig true "renderAtoms" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "renderAtoms" ((PVar "atoms")) (EApp (EApp (EVar "renderAtomsWith") (EVar "authvarDefaultName")) (EVar "atoms")))
+(DTypeSig true "atomsAsWritten" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))
+(DFunDef false "atomsAsWritten" ((PVar "atoms")) (EApp (EApp (EMethodRef "map") (EVar "atomAsWritten")) (EVar "atoms")))
+(DTypeSig false "atomAsWritten" (TyFun (TyCon "Atom") (TyCon "Atom")))
+(DFunDef false "atomAsWritten" ((PCon "Atom" (PVar "l") (PVar "q"))) (EIf (EApp (EVar "namesUnwritten") (EApp (EVar "authNorm") (EVar "q"))) (EApp (EApp (EVar "Atom") (EVar "l")) (EApp (EVar "AConst") (EApp (EVar "authDomainTop") (EVar "q")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "Atom") (EVar "l")) (EVar "q")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "namesUnwritten" (TyFun (TyCon "Authority") (TyCon "Bool")))
+(DFunDef false "namesUnwritten" ((PCon "AVar" (PVar "cell"))) (EApp (EVar "isNone") (EApp (EVar "authvarName") (EVar "cell"))))
+(DFunDef false "namesUnwritten" ((PCon "AJoin" (PVar "ms"))) (EApp (EApp (EVar "anyList") (EVar "namesUnwritten")) (EVar "ms")))
+(DFunDef false "namesUnwritten" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EVar "namesUnwritten") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
+(DFunDef false "namesUnwritten" ((PCon "AConst" PWild)) (EVar "False"))
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
 (DTypeSig true "renderAtomsListed" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
