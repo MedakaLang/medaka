@@ -106,6 +106,9 @@ extern const long long MDK_ABI_SYMBOL;
  * here because the linker copies a constant's value into each module that reads it,
  * which makes that module depend on the one holding the constant. */
 const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
+/* Here for the same reason: the barrier's test, inlined into generated code, reads it,
+ * and the linker copies the definition of a variable as it does a constant's. */
+int mdk_gc_generational = 0;
 
 /* Argument vectors are borrowed: PAPs copy their elements, never the vector. */
 MDK_HOT mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
@@ -606,8 +609,10 @@ static void GC_CALLBACK mdk_generational_event(GC_EventType event);
  *   MEDAKA_GC_GEN_STATS=1      counters on stderr at exit.
  * MDK_GC_STRESS=N then forces the collection an allocation would start, a
  * partial one unless a full one is due.  The mode needs the vendored libgc
- * (mdk_gen_set_many) and stays off, whatever the environment, without it. */
-int mdk_gc_generational = 0;
+ * (mdk_gen_set_many) and stays off, whatever the environment, without it.
+ *
+ * `mdk_gc_generational`, the mode's switch, is defined among the functions
+ * inlined into generated code, at the top of this file. */
 static int mdk_gen_verify;
 
 /* What MEDAKA_GC_GEN_STATS=1 prints at exit: barrier calls past the inline test,
