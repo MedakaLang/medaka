@@ -2162,10 +2162,16 @@ program is loaded, before `main`. So the manifest `medaka manifest` prints and
 joined with what the row performs: a program whose row is `<Stdout>` and whose
 dependency declares `z` has the manifest `FFI = "c/z"`, `Stdout = true`, and a
 policy admits it only with an `FFI` grant that holds `"c/z"`. Both verbs name
-the manifest line that asked for the library. A program under a profile of
-another backend is linked with none. `medaka run` links nothing, so `run
---policy` judges the row alone, and the profile a built binary carries is made
-from the row alone: a linked library adds no line to it.
+the manifest line that asked for the library, and a policy's refusal names the
+libraries whose own element it does not admit. The element names the library
+and not where the linker finds it: a search directory of the root manifest is
+the project's own choice. Both verbs judge the project's profile; under a
+profile of another backend the program is linked with none, and a note names
+what `build --target native` of the same file would link, which the verdict
+does not cover. `medaka run` links nothing, so `run --policy` judges the row
+alone. The profile a built binary carries is made from the row alone, and the
+kernel takes it after the program is loaded: code a linked library runs at
+load is held by nothing.
 
 **The invocation summary.** The host forces the entry, calls it, and may invoke
 any function value the entry hands back; a function value the host supplies is

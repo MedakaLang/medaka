@@ -55,7 +55,7 @@ import driver.build_cmd.{
   linkedLibraries,
 }
 import types.serve_policy.{ServedLibraries(..)}
-import driver.link_libraries.{ForeignLib}
+import driver.link_libraries.{ForeignLib(..)}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
@@ -2456,8 +2456,8 @@ buildUsage _ =
       "                    links; a field that cannot be derived is stamped empty\n",
       "  --no-confine      build a binary that does not hold itself with the kernel. By\n",
       "                    default a native binary gives the kernel, before `main` runs,\n",
-      "                    what `medaka manifest` prints for it, and the kernel holds the\n",
-      "                    program, the programs it starts and its foreign code to that\n",
+      "                    what its `main` is checked to perform, and the kernel holds the\n",
+      "                    program, the programs it starts and the foreign code it calls to that\n",
       "                    (Linux 6.2 or later; elsewhere the binary runs without it).\n",
       "                    MEDAKA_CONFINE=off does the same for one run of a binary, and\n",
       "                    MEDAKA_CONFINE=require makes it refuse to run where the kernel\n",
@@ -3216,10 +3216,25 @@ analyzeTarget verb target fn =
 
 -- The C libraries the program at [target] is linked with: those of a native
 -- build of it, and none under a profile of another backend, which links none.
+-- The verbs that call this judge the project's profile and take no `--target`,
+-- so under such a profile a note names what `build --target native` of the
+-- same file would link, which the manifest does not show.
 linkedOf : String -> String -> <IO> Result String (List ForeignLib)
-linkedOf stdlibDir target = match map profileBackend !selectedProfile
-  Some BackendWasmgc | Some BackendEval => Ok []
-  Some BackendLlvm | None => linkedLibraries stdlibDir target
+linkedOf stdlibDir target = do
+  linked <- linkedLibraries stdlibDir target
+  match !selectedProfile
+    Some profile if profileBackend profile /= BackendLlvm =>
+      let _ = match linked
+        [] => ()
+        _ =>
+          ePutStrLn
+            (displayText
+              "note: judged for this project's profile `\{profileName profile}`, which links no C library; a native build of it (`medaka build --target native`) is linked with \{joinWith ", " (map nativeOnly linked)}, and this verdict does not cover that binary")
+      Ok []
+    _ => Ok linked
+
+nativeOnly : ForeignLib -> String
+nativeOnly lib = "`\{lib.flName}` (\{lib.flManifest}:\{intToString lib.flLine})"
 
 -- The drive's inputs for the entry `fn`.  `main` is the binding `run` and a
 -- built binary execute, so its manifest is asked for as they judge it: a `main`
@@ -3370,7 +3385,7 @@ runManifestArgs (ManifestArgs (Some target) fn) =
         (None, Ok toml) =>
           putStr toml
           each
-            (remark => ePutStrLn "note: \{remark}")
+            (remark => ePutStrLn (displayText "note: \{remark}"))
             (linkedRemarks analysis.eaLinked)
           remarkManifest target toml
         (None, Err refusal) => dieMsg refusal

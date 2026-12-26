@@ -825,16 +825,22 @@ policyVerdict policy analysis fnName =
           let header =
             "rejected. \{fnName} requires <\{joinWith ", " (map frozenAtomText fnEffects)}>. Not permitted by policy {\{joinWith ", " (grantLabels (labelDomain domains fnEffects) policy)}}\{declaredText policy refused}\n"
           let via = "   reached via: " ++ joinWith " → " (map snd chain) ++ "\n"
+          -- A library is named when its own element is what the policy
+          -- does not admit, whatever else of `FFI` is refused.
+          let unadmitted a lib =
+            not (admits { a | authority = FrozenConst (libraryElement lib) })
           let linked =
-            if anyList
-              (a => a.label == "FFI" && isHostOrigin a.origin)
-              refused then
-              stringConcat
-                (map
-                  (remark => "   \{remark}\n")
-                  (linkedRemarks analysis.eaLinked))
-            else
-              ""
+            stringConcat
+              (map
+                (remark => "   \{remark}\n")
+                (flatMap
+                  (a =>
+                    if a.label == "FFI" && isHostOrigin a.origin then
+                      linkedRemarks
+                        (filterList (unadmitted a) analysis.eaLinked)
+                    else
+                      [])
+                  refused))
           PolicyReject (header ++ via ++ linked ++ stringConcat lines)
 
     (_, Err message) => PolicyReject ("rejected. " ++ message ++ "\n")
@@ -965,7 +971,7 @@ hostManifest analysis name =
           Ok
             (withLinked
               (dtopIn outputs.doEffectDomains (EffLabel "FFI" OriginBuiltin))
-              (map (lib => lib.flName) analysis.eaLinked)
+              analysis.eaLinked
               manifest)
         _ => Err "missing checked manifest for '\{name}'"
     [] => Err "no '\{name}' entry requested"
@@ -976,10 +982,13 @@ hostManifest analysis name =
 -- that runs in the program, at load before `main`, whether or not a row of
 -- the program names it: the manifest states it and a policy grants it like
 -- any other `FFI` element.
-withLinked : Param -> List String -> CapabilityManifest -> CapabilityManifest
+withLinked : Param ->
+  List ForeignLib ->
+  CapabilityManifest ->
+  CapabilityManifest
 withLinked _ [] manifest = manifest
 withLinked top linked manifest =
-  let elements = map (name => PPrefix (Some "c/\{name}")) linked
+  let elements = map libraryElement linked
   let hostFfi a = a.label == "FFI" && isHostOrigin a.origin
   let atoms =
     if anyList hostFfi manifest.atoms then
@@ -1008,8 +1017,14 @@ linkedRemarks : List ForeignLib -> List String
 linkedRemarks linked =
   map
     (lib =>
-      "`FFI \"c/\{lib.flName}\"` is the C library `\{lib.flName}`, which \{lib.flManifest}:\{intToString lib.flLine} has the program linked with; a linked library can run code when the program starts, before `main`")
+      let found =
+        if lib.flDir == "" then "" else ", looked for in `\{lib.flDir}` first"
+      "`FFI\{drender (libraryElement lib)}` is the C library `\{lib.flName}`\{found}, which \{lib.flManifest}:\{intToString lib.flLine} has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything")
     linked
+
+-- The `FFI` element that stands for the linked library [lib].
+libraryElement : ForeignLib -> Param
+libraryElement lib = PPrefix (Some "c/\{lib.flName}")
 
 isHostOrigin : TyConOrigin -> Bool
 isHostOrigin OriginBuiltin = True

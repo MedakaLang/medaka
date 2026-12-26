@@ -5239,7 +5239,8 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * (compiler/driver/confine_profile.mdk), and mdk_program_confine hands it
  * to the kernel before any thread but the collector's is made and before
  * `main` runs.  So the kernel holds a built program, the programs it starts
- * and its foreign code to what `medaka manifest` prints for it.
+ * and the foreign code it calls to that row.  Code a linked library runs when
+ * the program is loaded comes before all of this and is held by nothing.
  *
  * Such a program defines the two symbols below
  * (compiler/backend/llvm_emit.mdk, emitProgramProfile): the profile's text,
