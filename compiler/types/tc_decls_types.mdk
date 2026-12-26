@@ -161,6 +161,7 @@ import types.effect_rows.{
   pureRow,
 }
 import frontend.ast.{
+  Require(..),
   ConPayload(..),
   Constraint(..),
   DataVis(..),
@@ -465,10 +466,73 @@ checkEffectParamsDecl mctx (DNewtype { newtypeFieldTy = t }) =
 checkEffectParamsDecl mctx (DInterface { methods = ms }) =
   fold
     (_ m => match m
-      IfaceMethod _ t _ _ => checkEffectParamsTy mctx t)
+      IfaceMethod _ t _ _ =>
+        checkEffectParamsTy mctx t
+        each
+          (refuseUnplacedParams mctx)
+          (flatMap (c => c.constraintArgs) (sigConstraintsOf t)))
     ()
     ms
+checkEffectParamsDecl mctx (DImpl { tys = tys, reqs = reqs }) =
+  each (refuseUnplacedParams mctx) tys
+  each
+    (r => match r
+      Require { requireArgs = args } => each (refuseUnplacedParams mctx) args)
+    reqs
 checkEffectParamsDecl _mctx _ = ()
+
+-- An impl's head, a `requires` and a method's own context are read with
+-- their aliases expanded, and a parameter of an alias the expansion could not
+-- place (`aliasExpansion`) is refused here, where the alias is written,
+-- wherever in the type it was left: a head is matched by its shape and a
+-- context is discharged at a use, so neither elaborates the name where it
+-- stands.  The rest of a method's type does, and refuses it there.
+refuseUnplacedParams : ModuleCtx -> Ty -> Unit
+refuseUnplacedParams mctx ty =
+  each
+    ((n, loc) =>
+      pushTypeErrorOncePerSite
+        mctx
+        TAuthorityKind
+        (orElseLoc loc (firstTyLoc ty))
+        (nameNotAuthorityMsg n))
+    (unplacedIn None ty)
+
+-- Each such parameter [ty] names, with the nearest span around it: an atom
+-- keeps the alias declaration's span, so one in a row is placed at the type
+-- the row is on.
+unplacedIn : Option Loc -> Ty -> List (String, Option Loc)
+unplacedIn at (TyVar n) = unplacedName at n
+unplacedIn _ (TyCon {}) = []
+unplacedIn at (TyApp a b) =
+  let here = orElseLoc (firstTyLoc a) at
+  unplacedIn here a ++ unplacedIn here b
+unplacedIn at (TyFun a b) = unplacedIn at a ++ unplacedIn at b
+unplacedIn at (TyTuple ts) = flatMap (unplacedIn at) ts
+unplacedIn at (TyEffect atoms _ t) =
+  flatMap (unplacedAtom (orElseLoc (firstTyLoc t) at)) atoms ++ unplacedIn at t
+unplacedIn at (TyRow atoms _ l) = flatMap (unplacedAtom (orElseLoc l at)) atoms
+unplacedIn at (TyAuth terms l) = flatMap (unplacedTerm (orElseLoc l at)) terms
+unplacedIn at (TyQual t terms l) =
+  flatMap (unplacedTerm (orElseLoc l at)) terms ++ unplacedIn at t
+unplacedIn at (TyNamed _ t _) = unplacedIn at t
+unplacedIn at (TyConstrained cs t) =
+  flatMap
+      (c => match c
+        Constraint { constraintArgs = args } => flatMap (unplacedIn at) args)
+      cs
+    ++ unplacedIn at t
+
+unplacedAtom : Option Loc -> EffAtomTy -> List (String, Option Loc)
+unplacedAtom at atom = unplacedTerm at atom.eatParam
+
+unplacedTerm : Option Loc -> EffParamTy -> List (String, Option Loc)
+unplacedTerm at (EPName n) = unplacedName at n
+unplacedTerm at (EPProduct axes) = flatMap (snd >> unplacedTerm at) axes
+unplacedTerm _ (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
+
+unplacedName : Option Loc -> String -> List (String, Option Loc)
+unplacedName at n = if isSome (unplacedParamProblem n) then [(n, at)] else []
 
 -- A declaration's `Authority L` parameter, or a constructor's existential
 -- `(q : Authority L)` binder, has L's domain, so each use of it in the

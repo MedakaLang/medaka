@@ -166,6 +166,7 @@ recoveredVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Va
 recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
 refuseBinderRow : ModuleCtx -> Ty -> Unit
 refuseStrayRow : ModuleCtx -> Option Loc -> List EffAtomTy -> List String -> Unit
+refuseUnplacedParams : ModuleCtx -> Ty -> Unit
 registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, String) -> Unit
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
 renameAuthorityNames : List (String, String) -> Ty -> Ty
@@ -211,6 +212,10 @@ underContext : Ty -> Ty
 underRowsE : ModuleCtx -> List EffAtomTy -> List String -> SigVars -> List (String, Mono) -> Ty -> (SigVars, List (String, Mono), Ty)
 unkindedVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> List Ty -> Ty -> Ty -> Mono
 unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
+unplacedAtom : Option Loc -> EffAtomTy -> List (String, Option Loc)
+unplacedIn : Option Loc -> Ty -> List (String, Option Loc)
+unplacedName : Option Loc -> String -> List (String, Option Loc)
+unplacedTerm : Option Loc -> EffParamTy -> List (String, Option Loc)
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 varKindError : KindJudge -> Option Kind -> String -> Kind -> List Ty -> Option KindError
 writesIo : EffAtomTy -> Bool

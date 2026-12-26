@@ -46,3 +46,24 @@ type Held (p : Authority FileRead*) = Box p
 interface Named a where
   same : a -> (p : String @FileRead) -> Reads *
   index : a -> Held "cfg/a"
+
+-- An impl's head and a `requires` are read with the alias expanded too, and
+-- refuse the same.
+interface W a where
+  w : a -> Int
+
+interface K a where
+  k : a -> Int
+
+impl W (Unit -> Under "cfg/*" String) where
+  w _ = 1
+
+impl K (List a) requires W (List (Reads *)) where
+  k _ = 1
+
+impl K (Reads *) where
+  k _ = 1
+
+-- So is the context a method leads with.
+interface Z a where
+  z : W (Unit -> Under "cfg/a" String) => a -> Int

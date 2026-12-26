@@ -1203,7 +1203,8 @@ impl's head and a `requires` are read with the alias already expanded, and
 there three uses that a function's signature admits are refused: a qualifier
 alias given anything but literals (a named argument, `*`, a set or axes), a
 join of names as an argument, and any argument of a pattern parameter
-(`Authority L*`). None is accepted with another meaning: a parameter the
+(`Authority L*`). None is accepted with another meaning, in an impl's head, a
+`requires` and a method's own context as in its type: a parameter the
 expansion cannot place is refused, and is never read as an argument the
 signature names or as an authority its caller chooses.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label

@@ -1,5 +1,5 @@
 # META
-source_lines=2504
+source_lines=2515
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1117,6 +1117,17 @@ unplacedParam alias p = "\{p}\{unplacedInfix}\{alias}"
 
 unplacedInfix : String
 unplacedInfix = " of the alias "
+
+-- Authority terms as a diagnostic shows them: such a name is the
+-- parameter's own, as the alias writes it.
+export
+shownAuthorityTerms : List EffParamTy -> List EffParamTy
+shownAuthorityTerms terms =
+  map
+    (term => match term
+      EPName n => EPName (optionOr n (map fst (splitOnce unplacedInfix n)))
+      other => other)
+    terms
 
 -- What is wrong with [n] when it is such a name.
 export
@@ -2797,6 +2808,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "unplacedInfix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString ""))))
 (DTypeSig false "unplacedInfix" (TyCon "String"))
 (DFunDef false "unplacedInfix" () (ELit (LString " of the alias ")))
+(DTypeSig true "shownAuthorityTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "shownAuthorityTerms" ((PVar "terms")) (EApp (EApp (EVar "map") (ELam ((PVar "term")) (EMatch (EVar "term") (arm (PCon "EPName" (PVar "n")) () (EApp (EVar "EPName") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n")))))) (arm (PVar "other") () (EVar "other"))))) (EVar "terms")))
 (DTypeSig true "unplacedParamProblem" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "p") (PVar "alias"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n"))))
 (DTypeSig false "unplacedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -3526,6 +3539,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "unplacedParam" ((PVar "alias") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "unplacedInfix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString ""))))
 (DTypeSig false "unplacedInfix" (TyCon "String"))
 (DFunDef false "unplacedInfix" () (ELit (LString " of the alias ")))
+(DTypeSig true "shownAuthorityTerms" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))
+(DFunDef false "shownAuthorityTerms" ((PVar "terms")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "term")) (EMatch (EVar "term") (arm (PCon "EPName" (PVar "n")) () (EApp (EVar "EPName") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n")))))) (arm (PVar "other") () (EVar "other"))))) (EVar "terms")))
 (DTypeSig true "unplacedParamProblem" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "unplacedParamProblem" ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "p") (PVar "alias"))) (EApp (EApp (EVar "unplacedParamMsg") (EVar "p")) (EVar "alias")))) (EApp (EApp (EVar "splitOnce") (EVar "unplacedInfix")) (EVar "n"))))
 (DTypeSig false "unplacedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

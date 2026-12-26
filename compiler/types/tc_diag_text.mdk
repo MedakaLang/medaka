@@ -1114,6 +1114,17 @@ unplacedParam alias p = "\{p}\{unplacedInfix}\{alias}"
 unplacedInfix : String
 unplacedInfix = " of the alias "
 
+-- Authority terms as a diagnostic shows them: such a name is the
+-- parameter's own, as the alias writes it.
+export
+shownAuthorityTerms : List EffParamTy -> List EffParamTy
+shownAuthorityTerms terms =
+  map
+    (term => match term
+      EPName n => EPName (optionOr n (map fst (splitOnce unplacedInfix n)))
+      other => other)
+    terms
+
 -- What is wrong with [n] when it is such a name.
 export
 unplacedParamProblem : String -> Option String

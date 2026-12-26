@@ -96,6 +96,7 @@ import types.tc_diag_text.{
   implGoalFixesHeadMsg,
   implHeadIndexMsg,
   implHeadQualifierMsg,
+  shownAuthorityTerms,
   implKindMismatchMsg,
   implTupleHeadKindMsg,
   methodBodyLaunderMsg,
@@ -664,7 +665,7 @@ checkImplHeadQualifiers mctx (TyQual inner terms loc) =
     mctx
     TAuthorityKind
     loc
-    (implHeadQualifierMsg (ppTy (TyQual inner terms loc)))
+    (implHeadQualifierMsg (ppTy (TyQual inner (shownAuthorityTerms terms) loc)))
   checkImplHeadQualifiers mctx inner
 checkImplHeadQualifiers mctx (TyApp a b) =
   checkImplHeadQualifiers mctx a
