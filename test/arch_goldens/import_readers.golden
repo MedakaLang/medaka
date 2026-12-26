@@ -26,7 +26,7 @@ tools.lint_shared DUse	1
 tools.lint_shared UseMember	3
 tools.lint_walk DUse	4
 tools.lint_walk UseMember	5
-tools.lsp DUse	2
+tools.lsp DUse	1
 tools.printer DUse	1
 tools.printer UseMember	3
 tools.prop_helpers DUse	1

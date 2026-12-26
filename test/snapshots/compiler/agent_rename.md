@@ -1,5 +1,5 @@
 # META
-source_lines=1450
+source_lines=1431
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_rename.mdk — renaming a symbol of one snapshot, or saying why
@@ -58,8 +58,8 @@ import tools.agent_symbols.{
   reachedWith,
   refField,
   readersOnce,
+  withTwin,
   references,
-  siteOrder,
   snapshotRoot,
   sourceText,
   unaccounted,
@@ -312,25 +312,6 @@ targetText : Target -> String
 targetText (OfSymbol s) =
   "the \{kindName s.syKind} `\{s.syName}` of `\{s.syModule}`"
 targetText (OfLocal _ name) = "the local `\{name}`"
-
--- `data R = { … }` writes the type's name and its constructor's with one word, so the
--- two are renamed together.
-withTwin : Snapshot -> Target -> List Target
-withTwin _ (OfLocal key name) = [OfLocal key name]
-withTwin snap (OfSymbol s)
-  | isTypeOrConstructor s =
-    let site = map siteOrder (siteOf snap s)
-    let isTwin t =
-      t.syOrdinal /= s.syOrdinal
-        && t.syName == s.syName
-        && t.syModule == s.syModule
-        && isTypeOrConstructor t
-        && map siteOrder (siteOf snap t) == site
-    OfSymbol s :: map OfSymbol (filter isTwin (allSymbols snap))
-  | otherwise = [OfSymbol s]
-
-isTypeOrConstructor : Symbol -> Bool
-isTypeOrConstructor s = s.syKind == KindType || s.syKind == KindConstructor
 
 siteOf : Snapshot -> Symbol -> Option Site
 siteOf snap s = definitionSite snap (OfSymbol s)
@@ -1463,7 +1444,7 @@ offsetsFrom ident chars target last = go
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false) (mem "trim" false) (mem "words" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isDigit" false) (mem "isIdentChar" false) (mem "isUpper" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Implementation" true) (mem "References" true) (mem "Site" true) (mem "Snapshot" false) (mem "Source" true) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "allSymbols" false) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "codeTokens" false) (mem "implSites" false) (mem "implementations" false) (mem "isBuiltinName" false) (mem "kindName" false) (mem "followsDot" false) (mem "leftOver" false) (mem "ordered" false) (mem "manifests" false) (mem "packedIndexOf" false) (mem "projectSources" false) (mem "reachedWith" false) (mem "refField" false) (mem "readersOnce" false) (mem "references" false) (mem "siteOrder" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "unaccounted" false) (mem "unknownInExamples" false) (mem "withTexts" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Implementation" true) (mem "References" true) (mem "Site" true) (mem "Snapshot" false) (mem "Source" true) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "allSymbols" false) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "codeTokens" false) (mem "implSites" false) (mem "implementations" false) (mem "isBuiltinName" false) (mem "kindName" false) (mem "followsDot" false) (mem "leftOver" false) (mem "ordered" false) (mem "manifests" false) (mem "packedIndexOf" false) (mem "projectSources" false) (mem "reachedWith" false) (mem "refField" false) (mem "readersOnce" false) (mem "withTwin" false) (mem "references" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "unaccounted" false) (mem "unknownInExamples" false) (mem "withTexts" false))))
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true) (mem "renamedAmong" false) (mem "settle" false) (mem "undecidedAll" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "TokenRow" true) (mem "allLooseUses" false) (mem "looseUsesNamed" false) (mem "packedTexts" false) (mem "tokenRowsIn" false))))
@@ -1503,11 +1484,6 @@ offsetsFrom ident chars target last = go
 (DTypeSig false "targetText" (TyFun (TyCon "Target") (TyCon "String")))
 (DFunDef false "targetText" ((PCon "OfSymbol" (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the ")) (EApp (EVar "$core.display") (EApp (EVar "kindName") (EFieldAccess (EVar "s") "syKind")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syName"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syModule"))) (ELit (LString "`"))))
 (DFunDef false "targetText" ((PCon "OfLocal" PWild (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the local `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))))
-(DTypeSig false "withTwin" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "Target")))))
-(DFunDef false "withTwin" (PWild (PCon "OfLocal" (PVar "key") (PVar "name"))) (EListLit (EApp (EApp (EVar "OfLocal") (EVar "key")) (EVar "name"))))
-(DFunDef false "withTwin" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EIf (EApp (EVar "isTypeOrConstructor") (EVar "s")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "map") (EVar "siteOrder")) (EApp (EApp (EVar "siteOf") (EVar "snap")) (EVar "s")))) (DoLet false true (PVar "isTwin") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "t") "syOrdinal") (EFieldAccess (EVar "s") "syOrdinal")) (EBinOp "==" (EFieldAccess (EVar "t") "syName") (EFieldAccess (EVar "s") "syName"))) (EBinOp "==" (EFieldAccess (EVar "t") "syModule") (EFieldAccess (EVar "s") "syModule"))) (EApp (EVar "isTypeOrConstructor") (EVar "t"))) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "siteOrder")) (EApp (EApp (EVar "siteOf") (EVar "snap")) (EVar "t"))) (EVar "site"))))) (DoExpr (EBinOp "::" (EApp (EVar "OfSymbol") (EVar "s")) (EApp (EApp (EVar "map") (EVar "OfSymbol")) (EApp (EApp (EVar "filter") (EVar "isTwin")) (EApp (EVar "allSymbols") (EVar "snap"))))))) (EIf (EVar "otherwise") (EListLit (EApp (EVar "OfSymbol") (EVar "s"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "isTypeOrConstructor" (TyFun (TyCon "Symbol") (TyCon "Bool")))
-(DFunDef false "isTypeOrConstructor" ((PVar "s")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindType")) (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindConstructor"))))
 (DTypeSig false "siteOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "Option") (TyCon "Site")))))
 (DFunDef false "siteOf" ((PVar "snap") (PVar "s")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))
 (DTypeSig false "symbolsAmong" (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyApp (TyCon "List") (TyCon "Symbol"))))
@@ -1669,7 +1645,7 @@ offsetsFrom ident chars target last = go
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false) (mem "trim" false) (mem "words" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isDigit" false) (mem "isIdentChar" false) (mem "isUpper" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Implementation" true) (mem "References" true) (mem "Site" true) (mem "Snapshot" false) (mem "Source" true) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "allSymbols" false) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "codeTokens" false) (mem "implSites" false) (mem "implementations" false) (mem "isBuiltinName" false) (mem "kindName" false) (mem "followsDot" false) (mem "leftOver" false) (mem "ordered" false) (mem "manifests" false) (mem "packedIndexOf" false) (mem "projectSources" false) (mem "reachedWith" false) (mem "refField" false) (mem "readersOnce" false) (mem "references" false) (mem "siteOrder" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "unaccounted" false) (mem "unknownInExamples" false) (mem "withTexts" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Implementation" true) (mem "References" true) (mem "Site" true) (mem "Snapshot" false) (mem "Source" true) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "allSymbols" false) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "codeTokens" false) (mem "implSites" false) (mem "implementations" false) (mem "isBuiltinName" false) (mem "kindName" false) (mem "followsDot" false) (mem "leftOver" false) (mem "ordered" false) (mem "manifests" false) (mem "packedIndexOf" false) (mem "projectSources" false) (mem "reachedWith" false) (mem "refField" false) (mem "readersOnce" false) (mem "withTwin" false) (mem "references" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "unaccounted" false) (mem "unknownInExamples" false) (mem "withTexts" false))))
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true) (mem "renamedAmong" false) (mem "settle" false) (mem "undecidedAll" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "TokenRow" true) (mem "allLooseUses" false) (mem "looseUsesNamed" false) (mem "packedTexts" false) (mem "tokenRowsIn" false))))
@@ -1709,11 +1685,6 @@ offsetsFrom ident chars target last = go
 (DTypeSig false "targetText" (TyFun (TyCon "Target") (TyCon "String")))
 (DFunDef false "targetText" ((PCon "OfSymbol" (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the ")) (EApp (EVar "$core.display") (EApp (EVar "kindName") (EFieldAccess (EVar "s") "syKind")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syName"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syModule"))) (ELit (LString "`"))))
 (DFunDef false "targetText" ((PCon "OfLocal" PWild (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "the local `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))))
-(DTypeSig false "withTwin" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "Target")))))
-(DFunDef false "withTwin" (PWild (PCon "OfLocal" (PVar "key") (PVar "name"))) (EListLit (EApp (EApp (EVar "OfLocal") (EVar "key")) (EVar "name"))))
-(DFunDef false "withTwin" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EIf (EApp (EVar "isTypeOrConstructor") (EVar "s")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EMethodRef "map") (EVar "siteOrder")) (EApp (EApp (EVar "siteOf") (EVar "snap")) (EVar "s")))) (DoLet false true (PVar "isTwin") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "t") "syOrdinal") (EFieldAccess (EVar "s") "syOrdinal")) (EBinOp "==" (EFieldAccess (EVar "t") "syName") (EFieldAccess (EVar "s") "syName"))) (EBinOp "==" (EFieldAccess (EVar "t") "syModule") (EFieldAccess (EVar "s") "syModule"))) (EApp (EVar "isTypeOrConstructor") (EVar "t"))) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "siteOrder")) (EApp (EApp (EVar "siteOf") (EVar "snap")) (EVar "t"))) (EVar "site"))))) (DoExpr (EBinOp "::" (EApp (EVar "OfSymbol") (EVar "s")) (EApp (EApp (EMethodRef "map") (EVar "OfSymbol")) (EApp (EApp (EMethodRef "filter") (EVar "isTwin")) (EApp (EVar "allSymbols") (EVar "snap"))))))) (EIf (EVar "otherwise") (EListLit (EApp (EVar "OfSymbol") (EVar "s"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "isTypeOrConstructor" (TyFun (TyCon "Symbol") (TyCon "Bool")))
-(DFunDef false "isTypeOrConstructor" ((PVar "s")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindType")) (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindConstructor"))))
 (DTypeSig false "siteOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "Option") (TyCon "Site")))))
 (DFunDef false "siteOf" ((PVar "snap") (PVar "s")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))
 (DTypeSig false "symbolsAmong" (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyApp (TyCon "List") (TyCon "Symbol"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=228
+source_lines=263
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/source_tokens.mdk — the names and operators a source writes, by the
@@ -14,7 +14,7 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   new as hmNew
 }
-import list.{reverse, unique, zip}
+import list.{drop, reverse, unique, zip}
 import string.{contains, lines as textLines}
 
 -- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows and
@@ -78,6 +78,41 @@ identifiersAmong src tokens offsets =
     nextIs _ [] = False
     innermost (b :: _) = b
     innermost [] = False
+
+{- | The labels directly inside the braces of a record, puns among them, each with the
+   name that says which record: the constructor before the brace, the last segment of a qualified one, or
+   the value that `{ value | ... }` updates.  A label in any other brace is not there. -}
+export
+recordHeads : String -> List (Loc, Loc)
+recordHeads src =
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  go [] None TEof [] tokens offsets
+  where
+    starts = lineStarts (stringToChars src)
+    -- [open] holds the brackets still open, innermost first, a brace with its head;
+    -- [before] is the place of a constructor just before, and [last] the token before.
+    go open before last found (t :: ts) ((start, end) :: os) =
+      let loc = nameLoc starts start end
+      match t
+        TLBrace => go (braceHead before ts os :: open) None t found ts os
+        TDotLBrace | TLParen | TLBracket | TLBracketTight | TLArray | TInterpOpen _ =>
+          go (None :: open) None t found ts os
+        TRBrace | TRParen | TRBracket | TRArray | TInterpEnd _ =>
+          go (drop 1 open) None t found ts os
+        TUpper _ => go open (Some loc) t found ts os
+        TIdent _ => match open
+          (Some head) :: _ if startsLabel last =>
+            go open None t ((loc, head) :: found) ts os
+          _ => go open None t found ts os
+        _ => go open None t found ts os
+    go _ _ _ found _ _ = reverse found
+    braceHead _ ((TIdent _) :: TPipe :: _) ((start, end) :: _) =
+      Some (nameLoc starts start end)
+    braceHead before _ _ = before
+
+startsLabel : Token -> Bool
+startsLabel (TLBrace | TComma | TPipe) = True
+startsLabel _ = False
 
 isImport : Token -> Bool
 isImport TImport = True
@@ -235,13 +270,18 @@ nameLoc starts start end =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "unique" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false "textLines"))))
 (DData Public "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkLoc" (TyCon "Loc")) (field "tkQualifier" (TyCon "Bool")) (field "tkAfterDot" (TyCon "Bool")) (field "tkLabel" (TyCon "Bool")) (field "tkAfterEqual" (TyCon "Bool")) (field "tkBeforeEqual" (TyCon "Bool")) (field "tkBraced" (TyCon "Bool")) (field "tkInBrace" (TyCon "Bool")) (field "tkPath" (TyCon "Bool"))))) ())
 (DTypeSig true "identifierTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "identifierTokens" ((PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets")))))
 (DTypeSig true "identifiersAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Tok"))))))
 (DFunDef false "identifiersAmong" ((PVar "src") (PVar "tokens") (PVar "offsets")) (ELetGroup ((lgb "go" (clause ((PVar "starts") (PVar "open") (PVar "before") (PVar "path") (PVar "names") (PCons (PVar "t") (PVar "ts")) (PCons (PTuple (PVar "start") (PVar "end")) (PVar "os"))) (EBlock (DoLet false false (PVar "inPath") (EBinOp "||" (EApp (EVar "isImport") (EVar "t")) (EBinOp "&&" (EVar "path") (EApp (EApp (EVar "isPathToken") (EVar "before")) (EVar "t"))))) (DoLet false false (PVar "tok") (ELam ((PVar "text") (PVar "upper")) (ERecordCreate "Tok" ((fa "tkText" (EVar "text")) (fa "tkLoc" (EApp (EApp (EApp (EVar "nameLoc") (EVar "starts")) (EVar "start")) (EVar "end"))) (fa "tkQualifier" (EBinOp "&&" (EVar "upper") (EApp (EApp (EVar "nextIs") (EVar "isDot")) (EVar "ts")))) (fa "tkAfterDot" (EApp (EVar "isDot") (EVar "before"))) (fa "tkLabel" (EApp (EApp (EVar "nextIs") (EVar "isColon")) (EVar "ts"))) (fa "tkAfterEqual" (EApp (EVar "isEqual") (EVar "before"))) (fa "tkBeforeEqual" (EApp (EApp (EVar "nextIs") (EVar "isEqual")) (EVar "ts"))) (fa "tkBraced" (EApp (EVar "innermost") (EVar "open"))) (fa "tkInBrace" (EApp (EApp (EVar "any") (EVar "identity")) (EVar "open"))) (fa "tkPath" (EVar "inPath")))))) (DoExpr (EMatch (EVar "t") (arm (PCon "TIdent" (PVar "x")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EVar "open")) (EVar "t")) (EVar "inPath")) (EBinOp "::" (EApp (EApp (EVar "tok") (EVar "x")) (EVar "False")) (EVar "names"))) (EVar "ts")) (EVar "os"))) (arm (PCon "TUpper" (PVar "x")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EVar "open")) (EVar "t")) (EVar "inPath")) (EBinOp "::" (EApp (EApp (EVar "tok") (EVar "x")) (EVar "True")) (EVar "names"))) (EVar "ts")) (EVar "os"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EApp (EApp (EVar "bracketed") (EVar "open")) (EVar "t"))) (EVar "t")) (EVar "inPath")) (EVar "names")) (EVar "ts")) (EVar "os"))))))) (clause (PWild PWild PWild PWild (PVar "names") PWild PWild) (EApp (EVar "reverse") (EVar "names")))) (lgb "nextIs" (clause ((PVar "p") (PCons (PVar "t") PWild)) (EApp (EVar "p") (EVar "t"))) (clause (PWild (PList)) (EVar "False"))) (lgb "innermost" (clause ((PCons (PVar "b") PWild)) (EVar "b")) (clause ((PList)) (EVar "False")))) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EListLit)) (EVar "TEof")) (EVar "False")) (EListLit)) (EVar "tokens")) (EVar "offsets"))))))
+(DTypeSig true "recordHeads" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))
+(DFunDef false "recordHeads" ((PVar "src")) (ELetGroup ((lgb "starts" (clause () (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src"))))) (lgb "go" (clause ((PVar "open") (PVar "before") (PVar "last") (PVar "found") (PCons (PVar "t") (PVar "ts")) (PCons (PTuple (PVar "start") (PVar "end")) (PVar "os"))) (EBlock (DoLet false false (PVar "loc") (EApp (EApp (EApp (EVar "nameLoc") (EVar "starts")) (EVar "start")) (EVar "end"))) (DoExpr (EMatch (EVar "t") (arm (PCon "TLBrace") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EApp (EApp (EApp (EVar "braceHead") (EVar "before")) (EVar "ts")) (EVar "os")) (EVar "open"))) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (POr (PCon "TDotLBrace") (PCon "TLParen") (PCon "TLBracket") (PCon "TLBracketTight") (PCon "TLArray") (PCon "TInterpOpen" PWild)) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EVar "None") (EVar "open"))) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (POr (PCon "TRBrace") (PCon "TRParen") (PCon "TRBracket") (PCon "TRArray") (PCon "TInterpEnd" PWild)) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "open"))) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (PCon "TUpper" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EApp (EVar "Some") (EVar "loc"))) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (PCon "TIdent" PWild) () (EMatch (EVar "open") (arm (PCons (PCon "Some" (PVar "head")) PWild) ((GBool (EApp (EVar "startsLabel") (EVar "last")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EVar "None")) (EVar "t")) (EBinOp "::" (ETuple (EVar "loc") (EVar "head")) (EVar "found"))) (EVar "ts")) (EVar "os"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))))))) (clause (PWild PWild PWild (PVar "found") PWild PWild) (EApp (EVar "reverse") (EVar "found")))) (lgb "braceHead" (clause (PWild (PCons (PCon "TIdent" PWild) (PCons (PCon "TPipe") PWild)) (PCons (PTuple (PVar "start") (PVar "end")) PWild)) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "nameLoc") (EVar "starts")) (EVar "start")) (EVar "end")))) (clause ((PVar "before") PWild PWild) (EVar "before")))) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EListLit)) (EVar "None")) (EVar "TEof")) (EListLit)) (EVar "tokens")) (EVar "offsets"))))))
+(DTypeSig false "startsLabel" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "startsLabel" ((POr (PCon "TLBrace") (PCon "TComma") (PCon "TPipe"))) (EVar "True"))
+(DFunDef false "startsLabel" (PWild) (EVar "False"))
 (DTypeSig false "isImport" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isImport" ((PCon "TImport")) (EVar "True"))
 (DFunDef false "isImport" (PWild) (EVar "False"))
@@ -312,13 +352,18 @@ nameLoc starts start end =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "unique" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false "textLines"))))
 (DData Public "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkLoc" (TyCon "Loc")) (field "tkQualifier" (TyCon "Bool")) (field "tkAfterDot" (TyCon "Bool")) (field "tkLabel" (TyCon "Bool")) (field "tkAfterEqual" (TyCon "Bool")) (field "tkBeforeEqual" (TyCon "Bool")) (field "tkBraced" (TyCon "Bool")) (field "tkInBrace" (TyCon "Bool")) (field "tkPath" (TyCon "Bool"))))) ())
 (DTypeSig true "identifierTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "identifierTokens" ((PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets")))))
 (DTypeSig true "identifiersAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Tok"))))))
 (DFunDef false "identifiersAmong" ((PVar "src") (PVar "tokens") (PVar "offsets")) (ELetGroup ((lgb "go" (clause ((PVar "starts") (PVar "open") (PVar "before") (PVar "path") (PVar "names") (PCons (PVar "t") (PVar "ts")) (PCons (PTuple (PVar "start") (PVar "end")) (PVar "os"))) (EBlock (DoLet false false (PVar "inPath") (EBinOp "||" (EApp (EVar "isImport") (EVar "t")) (EBinOp "&&" (EVar "path") (EApp (EApp (EVar "isPathToken") (EVar "before")) (EVar "t"))))) (DoLet false false (PVar "tok") (ELam ((PVar "text") (PVar "upper")) (ERecordCreate "Tok" ((fa "tkText" (EVar "text")) (fa "tkLoc" (EApp (EApp (EApp (EVar "nameLoc") (EVar "starts")) (EVar "start")) (EVar "end"))) (fa "tkQualifier" (EBinOp "&&" (EVar "upper") (EApp (EApp (EVar "nextIs") (EVar "isDot")) (EVar "ts")))) (fa "tkAfterDot" (EApp (EVar "isDot") (EVar "before"))) (fa "tkLabel" (EApp (EApp (EVar "nextIs") (EVar "isColon")) (EVar "ts"))) (fa "tkAfterEqual" (EApp (EVar "isEqual") (EVar "before"))) (fa "tkBeforeEqual" (EApp (EApp (EVar "nextIs") (EVar "isEqual")) (EVar "ts"))) (fa "tkBraced" (EApp (EVar "innermost") (EVar "open"))) (fa "tkInBrace" (EApp (EApp (EDictApp "any") (EVar "identity")) (EVar "open"))) (fa "tkPath" (EVar "inPath")))))) (DoExpr (EMatch (EVar "t") (arm (PCon "TIdent" (PVar "x")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EVar "open")) (EVar "t")) (EVar "inPath")) (EBinOp "::" (EApp (EApp (EVar "tok") (EVar "x")) (EVar "False")) (EVar "names"))) (EVar "ts")) (EVar "os"))) (arm (PCon "TUpper" (PVar "x")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EVar "open")) (EVar "t")) (EVar "inPath")) (EBinOp "::" (EApp (EApp (EVar "tok") (EVar "x")) (EVar "True")) (EVar "names"))) (EVar "ts")) (EVar "os"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EApp (EApp (EVar "bracketed") (EVar "open")) (EVar "t"))) (EVar "t")) (EVar "inPath")) (EVar "names")) (EVar "ts")) (EVar "os"))))))) (clause (PWild PWild PWild PWild (PVar "names") PWild PWild) (EApp (EVar "reverse") (EVar "names")))) (lgb "nextIs" (clause ((PVar "p") (PCons (PVar "t") PWild)) (EApp (EVar "p") (EVar "t"))) (clause (PWild (PList)) (EVar "False"))) (lgb "innermost" (clause ((PCons (PVar "b") PWild)) (EVar "b")) (clause ((PList)) (EVar "False")))) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "starts")) (EListLit)) (EVar "TEof")) (EVar "False")) (EListLit)) (EVar "tokens")) (EVar "offsets"))))))
+(DTypeSig true "recordHeads" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))
+(DFunDef false "recordHeads" ((PVar "src")) (ELetGroup ((lgb "starts" (clause () (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src"))))) (lgb "go" (clause ((PVar "open") (PVar "before") (PVar "last") (PVar "found") (PCons (PVar "t") (PVar "ts")) (PCons (PTuple (PVar "start") (PVar "end")) (PVar "os"))) (EBlock (DoLet false false (PVar "loc") (EApp (EApp (EApp (EVar "nameLoc") (EVar "starts")) (EVar "start")) (EVar "end"))) (DoExpr (EMatch (EVar "t") (arm (PCon "TLBrace") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EApp (EApp (EApp (EVar "braceHead") (EVar "before")) (EVar "ts")) (EVar "os")) (EVar "open"))) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (POr (PCon "TDotLBrace") (PCon "TLParen") (PCon "TLBracket") (PCon "TLBracketTight") (PCon "TLArray") (PCon "TInterpOpen" PWild)) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EVar "None") (EVar "open"))) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (POr (PCon "TRBrace") (PCon "TRParen") (PCon "TRBracket") (PCon "TRArray") (PCon "TInterpEnd" PWild)) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "open"))) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (PCon "TUpper" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EApp (EVar "Some") (EVar "loc"))) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))) (arm (PCon "TIdent" PWild) () (EMatch (EVar "open") (arm (PCons (PCon "Some" (PVar "head")) PWild) ((GBool (EApp (EVar "startsLabel") (EVar "last")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EVar "None")) (EVar "t")) (EBinOp "::" (ETuple (EVar "loc") (EVar "head")) (EVar "found"))) (EVar "ts")) (EVar "os"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "open")) (EVar "None")) (EVar "t")) (EVar "found")) (EVar "ts")) (EVar "os"))))))) (clause (PWild PWild PWild (PVar "found") PWild PWild) (EApp (EVar "reverse") (EVar "found")))) (lgb "braceHead" (clause (PWild (PCons (PCon "TIdent" PWild) (PCons (PCon "TPipe") PWild)) (PCons (PTuple (PVar "start") (PVar "end")) PWild)) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "nameLoc") (EVar "starts")) (EVar "start")) (EVar "end")))) (clause ((PVar "before") PWild PWild) (EVar "before")))) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "go") (EListLit)) (EVar "None")) (EVar "TEof")) (EListLit)) (EVar "tokens")) (EVar "offsets"))))))
+(DTypeSig false "startsLabel" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "startsLabel" ((POr (PCon "TLBrace") (PCon "TComma") (PCon "TPipe"))) (EVar "True"))
+(DFunDef false "startsLabel" (PWild) (EVar "False"))
 (DTypeSig false "isImport" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isImport" ((PCon "TImport")) (EVar "True"))
 (DFunDef false "isImport" (PWild) (EVar "False"))

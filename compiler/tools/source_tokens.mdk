@@ -10,7 +10,7 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   new as hmNew
 }
-import list.{reverse, unique, zip}
+import list.{drop, reverse, unique, zip}
 import string.{contains, lines as textLines}
 
 -- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows and
@@ -74,6 +74,41 @@ identifiersAmong src tokens offsets =
     nextIs _ [] = False
     innermost (b :: _) = b
     innermost [] = False
+
+{- | The labels directly inside the braces of a record, puns among them, each with the
+   name that says which record: the constructor before the brace, the last segment of a qualified one, or
+   the value that `{ value | ... }` updates.  A label in any other brace is not there. -}
+export
+recordHeads : String -> List (Loc, Loc)
+recordHeads src =
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  go [] None TEof [] tokens offsets
+  where
+    starts = lineStarts (stringToChars src)
+    -- [open] holds the brackets still open, innermost first, a brace with its head;
+    -- [before] is the place of a constructor just before, and [last] the token before.
+    go open before last found (t :: ts) ((start, end) :: os) =
+      let loc = nameLoc starts start end
+      match t
+        TLBrace => go (braceHead before ts os :: open) None t found ts os
+        TDotLBrace | TLParen | TLBracket | TLBracketTight | TLArray | TInterpOpen _ =>
+          go (None :: open) None t found ts os
+        TRBrace | TRParen | TRBracket | TRArray | TInterpEnd _ =>
+          go (drop 1 open) None t found ts os
+        TUpper _ => go open (Some loc) t found ts os
+        TIdent _ => match open
+          (Some head) :: _ if startsLabel last =>
+            go open None t ((loc, head) :: found) ts os
+          _ => go open None t found ts os
+        _ => go open None t found ts os
+    go _ _ _ found _ _ = reverse found
+    braceHead _ ((TIdent _) :: TPipe :: _) ((start, end) :: _) =
+      Some (nameLoc starts start end)
+    braceHead before _ _ = before
+
+startsLabel : Token -> Bool
+startsLabel (TLBrace | TComma | TPipe) = True
+startsLabel _ = False
 
 isImport : Token -> Bool
 isImport TImport = True
