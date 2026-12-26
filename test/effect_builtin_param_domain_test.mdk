@@ -1826,4 +1826,6 @@ test "the bound an alias gives a method is held" = expectCheckReject (fixture
   "alias_authority_method_reject.mdk:21:17: `under` reaches \"elsewhere/x\" where only d is admitted",
   "alias_authority_method_reject.mdk:22:12: `named` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"",
   "alias_authority_method_reject.mdk:26:12: performs <FileRead \"cfg/*\", FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
+  "alias_authority_method_reject.mdk:34:37: `p` is used as an authority, but nothing binds it as one",
+  "alias_authority_method_reject.mdk:31:42: `p` is used as an authority, but nothing binds it as one",
 ]

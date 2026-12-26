@@ -39,6 +39,7 @@ fileValueShape	Expr	6/43
 firstSpanBelow	Expr	1/43
 grantExprInner	Expr	6/43
 grantSpine	Expr	2/43
+graphAliasLabels	Decl	1/14
 graphAliasRow	Decl	1/14
 hasEffectParam	Decl	1/14
 ifaceMethodRowOf	Decl	2/14

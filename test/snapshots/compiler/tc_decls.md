@@ -2539,7 +2539,7 @@ graphAliasLabels (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParam
 graphAliasLabels _ = []
 
 authorityParamLabel : (String, Option KindAnn) -> List (String, EffLabel)
-authorityParamLabel (p, Some (KindAuthority l o _ _)) = [(p, EffLabel l o)]
+authorityParamLabel (p, Some (KindAuthority l o False _)) = [(p, EffLabel l o)]
 authorityParamLabel _ = []
 
 -- An instance's head and context, and an interface's method types with the contexts
@@ -3491,7 +3491,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "graphAliasLabels" ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "kinds")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EVar "flatMap") (EVar "authorityParamLabel")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "kinds"))))))
 (DFunDef false "graphAliasLabels" (PWild) (EListLit))
 (DTypeSig false "authorityParamLabel" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))
-(DFunDef false "authorityParamLabel" ((PTuple (PVar "p") (PCon "Some" (PCon "KindAuthority" (PVar "l") (PVar "o") PWild PWild)))) (EListLit (ETuple (EVar "p") (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o")))))
+(DFunDef false "authorityParamLabel" ((PTuple (PVar "p") (PCon "Some" (PCon "KindAuthority" (PVar "l") (PVar "o") (PCon "False") PWild)))) (EListLit (ETuple (EVar "p") (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o")))))
 (DFunDef false "authorityParamLabel" (PWild) (EListLit))
 (DTypeSig false "aliasNormalDecl" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "aliasNormalDecl" ((PVar "aliases") (PCon "DAttrib" (PVar "a") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "a")) (EApp (EApp (EVar "aliasNormalDecl") (EVar "aliases")) (EVar "d"))))
@@ -3994,7 +3994,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "graphAliasLabels" ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "kinds")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EListLit (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EApp (EDictApp "flatMap") (EVar "authorityParamLabel")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "kinds"))))))
 (DFunDef false "graphAliasLabels" (PWild) (EListLit))
 (DTypeSig false "authorityParamLabel" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))
-(DFunDef false "authorityParamLabel" ((PTuple (PVar "p") (PCon "Some" (PCon "KindAuthority" (PVar "l") (PVar "o") PWild PWild)))) (EListLit (ETuple (EVar "p") (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o")))))
+(DFunDef false "authorityParamLabel" ((PTuple (PVar "p") (PCon "Some" (PCon "KindAuthority" (PVar "l") (PVar "o") (PCon "False") PWild)))) (EListLit (ETuple (EVar "p") (EApp (EApp (EVar "EffLabel") (EVar "l")) (EVar "o")))))
 (DFunDef false "authorityParamLabel" (PWild) (EListLit))
 (DTypeSig false "aliasNormalDecl" (TyFun (TyCon "GraphAliases") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "aliasNormalDecl" ((PVar "aliases") (PCon "DAttrib" (PVar "a") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "a")) (EApp (EApp (EVar "aliasNormalDecl") (EVar "aliases")) (EVar "d"))))

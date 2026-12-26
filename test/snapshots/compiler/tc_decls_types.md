@@ -1,5 +1,5 @@
 # META
-source_lines=3735
+source_lines=3755
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -2863,7 +2863,7 @@ aliasParamLabels mctx key params =
     None => []
 
 authorityKindLabel : (String, Kind) -> List (String, EffLabel)
-authorityKindLabel (p, KAuth l _) = [(p, l)]
+authorityKindLabel (p, KAuth l False) = [(p, l)]
 authorityKindLabel _ = []
 
 -- The explicit-table form is the carrier seam for post-typecheck consumers.  The
@@ -2969,14 +2969,22 @@ substTyVars sub (TyQual t ns l) = TyQual (substTyVars sub t) ns l
 -- atoms join the row's and its tails replace the parameter's name, as
 -- `fromAstTypeApp` binds it.  Tails go first, so a tail name inside an argument
 -- that `substTyVars` then inserts is the caller's, never read as a parameter.
+--
 -- An `Authority` parameter occurs as a name in an atom (`<FileRead p>`), a
--- join (`Handle ("a/*" | p)`) or a qualifier (`String @p`), where the written
--- argument's terms stand in its place (`authorityTermsAt`), in the same pass
--- and for the same reason.  The type that results is elaborated like any
--- written one, so a parameter's name left in it would be bound by nothing.
--- An atom and a join say which label their terms are read in.  A qualifier
--- does not, and an unlabelled literal there is text, so a literal that lands
--- in one is written at its parameter's label ([labels], by parameter name).
+-- join (`Handle ("a/*" | p)`) or a qualifier (`String @p`).  `fromAstTypeApp`
+-- binds it to a cell of its label's domain, and what is substituted here must
+-- mean what that cell means, so only the parameters in [labels] are, each
+-- with its label, and a parameter whose place cannot say the same keeps its
+-- name, which the type's elaboration then refuses:
+--   * an argument is a name of the signature's or written terms; any other
+--     form is the kind error `authArgOf` reports, and is left to it;
+--   * an atom and a join say which label their terms are read in.  A
+--     qualifier does not: its literals are read in the domain of the cell it
+--     names, so with the parameter gone each is written at the parameter's
+--     label, the right-hand side's own included, and a qualifier that would
+--     hold a name, a set, axes or `*` keeps the parameter.
+-- A pattern parameter (`Authority L*`) is not in [labels]: its argument is
+-- held to patterns where the cell is bound, which nothing here checks.
 export
 substAliasArgs : List (String, EffLabel) -> List (String, Ty) -> Ty -> Ty
 substAliasArgs labels sub rhs =
@@ -2986,65 +2994,77 @@ substRowTailsAt : List (String, EffLabel) ->
   List (String, Ty) ->
   Ty ->
   (Ty, Bool)
-substRowTailsAt _ sub (TyEffect atoms tails t) =
+substRowTailsAt labels sub (TyEffect atoms tails t) =
   let (extra, tails2) = spliceRowTails sub tails
-  (TyEffect (flatMap (atomsAt sub) atoms ++ extra) tails2 t, False)
-substRowTailsAt _ sub (TyRow atoms tails l) =
+  (TyEffect (flatMap (atomsAt labels sub) atoms ++ extra) tails2 t, False)
+substRowTailsAt labels sub (TyRow atoms tails l) =
   let (extra, tails2) = spliceRowTails sub tails
-  (TyRow (flatMap (atomsAt sub) atoms ++ extra) tails2 l, False)
+  (TyRow (flatMap (atomsAt labels sub) atoms ++ extra) tails2 l, False)
 substRowTailsAt labels sub (TyQual t terms l) =
-  (TyQual t (flatMap (qualifierTermsAt labels sub) terms) l, False)
-substRowTailsAt _ sub (TyAuth terms l) =
-  (TyAuth (flatMap (authorityTermsAt sub) terms) l, False)
+  (TyQual t (qualifierTermsAt labels sub terms) l, False)
+substRowTailsAt labels sub (TyAuth terms l) =
+  (TyAuth (flatMap (authorityTermsAt labels sub) terms) l, False)
 substRowTailsAt _ _ t = (t, False)
 
--- The terms a qualifier's term stands for.  A parameter whose label is not
--- known, or whose argument has a term that is neither a name nor a literal,
--- keeps its name: nothing says how the argument is read there.
-qualifierTermsAt : List (String, EffLabel) ->
+-- An atom at each term its parameter stands for: one atom, or one for each
+-- term of a joined argument, which a row reads as their join.
+atomsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  EffAtomTy ->
+  List EffAtomTy
+atomsAt labels sub atom =
+  map
+    (term => { atom | eatParam = term })
+    (authorityTermsAt labels sub atom.eatParam)
+
+-- The terms an authority term stands for once the alias's arguments are in
+-- place: those of the argument a parameter of [labels] was given, else itself.
+authorityTermsAt : List (String, EffLabel) ->
   List (String, Ty) ->
   EffParamTy ->
   List EffParamTy
-qualifierTermsAt labels sub (term@(EPName n)) =
-  let terms = authorityTermsAt sub term
-  match lookupAssoc n labels
-    Some (EffLabel l o) if allList isNameOrLiteral terms =>
-      map (labelledAt l o) terms
-    _ => if allList isName terms then terms else [term]
-qualifierTermsAt _ _ term = [term]
+authorityTermsAt labels sub (EPName n) = match (
+  lookupAssoc n labels,
+  lookupAssoc n sub,
+)
+  (Some _, Some (TyAuth terms _)) => terms
+  (Some _, Some (TyVar v)) => [EPName v]
+  _ => [EPName n]
+authorityTermsAt _ _ term = [term]
+
+-- A qualifier's terms with its parameters' arguments in place, when every
+-- term is then a literal: each at the label of the parameter it came from,
+-- and the qualifier's own at the label of the first parameter it names.
+qualifierTermsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  List EffParamTy ->
+  List EffParamTy
+qualifierTermsAt labels sub terms =
+  let placed = flatMap (labelledTermsAt labels sub) terms
+  match filterMap (parameterLabel labels) terms
+    (EffLabel l o) :: _ if allList isLiteralTerm placed =>
+      map (labelledAt l o) placed
+    _ => terms
+
+labelledTermsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  EffParamTy ->
+  List EffParamTy
+labelledTermsAt labels sub term = match parameterLabel labels term
+  Some (EffLabel l o) => map (labelledAt l o) (authorityTermsAt labels sub term)
+  None => [term]
+
+parameterLabel : List (String, EffLabel) -> EffParamTy -> Option EffLabel
+parameterLabel labels (EPName n) = lookupAssoc n labels
+parameterLabel _ _ = None
 
 labelledAt : String -> TyConOrigin -> EffParamTy -> EffParamTy
 labelledAt l o (EPLit s) = EPIn l o s
 labelledAt _ _ term = term
 
-isName : EffParamTy -> Bool
-isName (EPName _) = True
-isName _ = False
-
-isNameOrLiteral : EffParamTy -> Bool
-isNameOrLiteral (EPLit _) = True
-isNameOrLiteral term = isName term
-
--- An atom at each term its parameter stands for: one atom, or one for each
--- term of a joined argument, which a row reads as their join.
-atomsAt : List (String, Ty) -> EffAtomTy -> List EffAtomTy
-atomsAt sub atom =
-  map (term => { atom | eatParam = term }) (authorityTermsAt sub atom.eatParam)
-
--- The terms an authority term stands for once the alias's arguments are in
--- place: those of the argument a parameter's name was given, else itself.  An
--- argument is written as a term or a join of terms (`TyAuth`), as a name of
--- the signature's (`TyVar`), or as a join of names, which parses as a row.
--- Anything else is ill-kinded, diagnosed where the signature elaborates, and
--- keeps the parameter's name.
-authorityTermsAt : List (String, Ty) -> EffParamTy -> List EffParamTy
-authorityTermsAt sub (EPName n) = match lookupAssoc n sub
-  Some (TyAuth terms _) => terms
-  Some (TyVar v) => [EPName v]
-  Some (TyRow atoms tails _) =>
-    map (atom => EPName atom.eatLabel) atoms ++ map EPName tails
-  _ => [EPName n]
-authorityTermsAt _ term = [term]
+isLiteralTerm : EffParamTy -> Bool
+isLiteralTerm (EPLit _ | EPIn _ _ _) = True
+isLiteralTerm _ = False
 
 -- A row argument is written bare (`T <Net>`), in the degenerate wrapped
 -- spelling (`T (<Net> Unit)`), or as a signature's own row name (`T e2`).
@@ -4252,7 +4272,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "aliasParamLabels" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))))
 (DFunDef false "aliasParamLabels" ((PVar "mctx") (PVar "key") (PVar "params")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EVar "key")) (arm (PCon "Some" (PVar "kinds")) () (EApp (EApp (EVar "flatMap") (EVar "authorityKindLabel")) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "kinds")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "authorityKindLabel" (TyFun (TyTuple (TyCon "String") (TyCon "Kind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))
-(DFunDef false "authorityKindLabel" ((PTuple (PVar "p") (PCon "KAuth" (PVar "l") PWild))) (EListLit (ETuple (EVar "p") (EVar "l"))))
+(DFunDef false "authorityKindLabel" ((PTuple (PVar "p") (PCon "KAuth" (PVar "l") (PCon "False")))) (EListLit (ETuple (EVar "p") (EVar "l"))))
 (DFunDef false "authorityKindLabel" (PWild) (EListLit))
 (DTypeSig true "expandAliasHeadTyWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "expandAliasHeadTyWith" () (EApp (EVar "expandAliasHeadTyAt") (ELam (PWild PWild) (EListLit))))
@@ -4281,28 +4301,29 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "substAliasArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty")))))
 (DFunDef false "substAliasArgs" ((PVar "labels") (PVar "sub") (PVar "rhs")) (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "substRowTailsAt") (EVar "labels")) (EVar "sub"))) (EVar "rhs")))))
 (DTypeSig false "substRowTailsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
-(DFunDef false "substRowTailsAt" (PWild (PVar "sub") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "atomsAt") (EVar "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "t")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" (PWild (PVar "sub") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "atomsAt") (EVar "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "l")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "qualifierTermsAt") (EVar "labels")) (EVar "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
-(DFunDef false "substRowTailsAt" (PWild (PVar "sub") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EVar "TyAuth") (EApp (EApp (EVar "flatMap") (EApp (EVar "authorityTermsAt") (EVar "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EVar "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "t")) (EVar "False")))))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EVar "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "l")) (EVar "False")))))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EApp (EVar "qualifierTermsAt") (EVar "labels")) (EVar "sub")) (EVar "terms"))) (EVar "l")) (EVar "False")))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EVar "TyAuth") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EVar "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
 (DFunDef false "substRowTailsAt" (PWild PWild (PVar "t")) (ETuple (EVar "t") (EVar "False")))
-(DTypeSig false "qualifierTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "qualifierTermsAt" ((PVar "labels") (PVar "sub") (PAs "term" (PCon "EPName" (PVar "n")))) (EBlock (DoLet false false (PVar "terms") (EApp (EApp (EVar "authorityTermsAt") (EVar "sub")) (EVar "term"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")) (arm (PCon "Some" (PCon "EffLabel" (PVar "l") (PVar "o"))) ((GBool (EApp (EApp (EVar "allList") (EVar "isNameOrLiteral")) (EVar "terms")))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EVar "terms"))) (arm PWild () (EIf (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "terms")) (EVar "terms") (EListLit (EVar "term"))))))))
-(DFunDef false "qualifierTermsAt" (PWild PWild (PVar "term")) (EListLit (EVar "term")))
+(DTypeSig false "atomsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))))
+(DFunDef false "atomsAt" ((PVar "labels") (PVar "sub") (PVar "atom")) (EApp (EApp (EVar "map") (ELam ((PVar "term")) (ERecordUpdate (EVar "atom") ((fa "eatParam" (EVar "term")))))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EVar "sub")) (EFieldAccess (EVar "atom") "eatParam"))))
+(DTypeSig false "authorityTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
+(DFunDef false "authorityTermsAt" ((PVar "labels") (PVar "sub") (PCon "EPName" (PVar "n"))) (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "sub"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyAuth" (PVar "terms") PWild))) () (EVar "terms")) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyVar" (PVar "v")))) () (EListLit (EApp (EVar "EPName") (EVar "v")))) (arm PWild () (EListLit (EApp (EVar "EPName") (EVar "n"))))))
+(DFunDef false "authorityTermsAt" (PWild PWild (PVar "term")) (EListLit (EVar "term")))
+(DTypeSig false "qualifierTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
+(DFunDef false "qualifierTermsAt" ((PVar "labels") (PVar "sub") (PVar "terms")) (EBlock (DoLet false false (PVar "placed") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "labelledTermsAt") (EVar "labels")) (EVar "sub"))) (EVar "terms"))) (DoExpr (EMatch (EApp (EApp (EVar "filterMap") (EApp (EVar "parameterLabel") (EVar "labels"))) (EVar "terms")) (arm (PCons (PCon "EffLabel" (PVar "l") (PVar "o")) PWild) ((GBool (EApp (EApp (EVar "allList") (EVar "isLiteralTerm")) (EVar "placed")))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EVar "placed"))) (arm PWild () (EVar "terms"))))))
+(DTypeSig false "labelledTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
+(DFunDef false "labelledTermsAt" ((PVar "labels") (PVar "sub") (PVar "term")) (EMatch (EApp (EApp (EVar "parameterLabel") (EVar "labels")) (EVar "term")) (arm (PCon "Some" (PCon "EffLabel" (PVar "l") (PVar "o"))) () (EApp (EApp (EVar "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EVar "sub")) (EVar "term")))) (arm (PCon "None") () (EListLit (EVar "term")))))
+(DTypeSig false "parameterLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "Option") (TyCon "EffLabel")))))
+(DFunDef false "parameterLabel" ((PVar "labels") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")))
+(DFunDef false "parameterLabel" (PWild PWild) (EVar "None"))
 (DTypeSig false "labelledAt" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))))
 (DFunDef false "labelledAt" ((PVar "l") (PVar "o") (PCon "EPLit" (PVar "s"))) (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "o")) (EVar "s")))
 (DFunDef false "labelledAt" (PWild PWild (PVar "term")) (EVar "term"))
-(DTypeSig false "isName" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isName" ((PCon "EPName" PWild)) (EVar "True"))
-(DFunDef false "isName" (PWild) (EVar "False"))
-(DTypeSig false "isNameOrLiteral" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isNameOrLiteral" ((PCon "EPLit" PWild)) (EVar "True"))
-(DFunDef false "isNameOrLiteral" ((PVar "term")) (EApp (EVar "isName") (EVar "term")))
-(DTypeSig false "atomsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))
-(DFunDef false "atomsAt" ((PVar "sub") (PVar "atom")) (EApp (EApp (EVar "map") (ELam ((PVar "term")) (ERecordUpdate (EVar "atom") ((fa "eatParam" (EVar "term")))))) (EApp (EApp (EVar "authorityTermsAt") (EVar "sub")) (EFieldAccess (EVar "atom") "eatParam"))))
-(DTypeSig false "authorityTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "authorityTermsAt" ((PVar "sub") (PCon "EPName" (PVar "n"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "sub")) (arm (PCon "Some" (PCon "TyAuth" (PVar "terms") PWild)) () (EVar "terms")) (arm (PCon "Some" (PCon "TyVar" (PVar "v"))) () (EListLit (EApp (EVar "EPName") (EVar "v")))) (arm (PCon "Some" (PCon "TyRow" (PVar "atoms") (PVar "tails") PWild)) () (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "atom")) (EApp (EVar "EPName") (EFieldAccess (EVar "atom") "eatLabel")))) (EVar "atoms")) (EApp (EApp (EVar "map") (EVar "EPName")) (EVar "tails")))) (arm PWild () (EListLit (EApp (EVar "EPName") (EVar "n"))))))
-(DFunDef false "authorityTermsAt" (PWild (PVar "term")) (EListLit (EVar "term")))
+(DTypeSig false "isLiteralTerm" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isLiteralTerm" ((POr (PCon "EPLit" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
+(DFunDef false "isLiteralTerm" (PWild) (EVar "False"))
 (DTypeSig false "spliceRowTails" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "spliceRowTails" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "spliceRowTails" ((PVar "sub") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "names")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "sub")) (arm (PCon "Some" (PCon "TyRow" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyEffect" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyVar" (PVar "v"))) () (ETuple (EVar "atoms") (EBinOp "::" (EVar "v") (EVar "names")))) (arm PWild () (ETuple (EVar "atoms") (EBinOp "::" (EVar "n") (EVar "names"))))))))
@@ -4949,7 +4970,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "aliasParamLabels" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))))
 (DFunDef false "aliasParamLabels" ((PVar "mctx") (PVar "key") (PVar "params")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EVar "key")) (arm (PCon "Some" (PVar "kinds")) () (EApp (EApp (EDictApp "flatMap") (EVar "authorityKindLabel")) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "kinds")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "authorityKindLabel" (TyFun (TyTuple (TyCon "String") (TyCon "Kind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))
-(DFunDef false "authorityKindLabel" ((PTuple (PVar "p") (PCon "KAuth" (PVar "l") PWild))) (EListLit (ETuple (EVar "p") (EVar "l"))))
+(DFunDef false "authorityKindLabel" ((PTuple (PVar "p") (PCon "KAuth" (PVar "l") (PCon "False")))) (EListLit (ETuple (EVar "p") (EVar "l"))))
 (DFunDef false "authorityKindLabel" (PWild) (EListLit))
 (DTypeSig true "expandAliasHeadTyWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "expandAliasHeadTyWith" () (EApp (EVar "expandAliasHeadTyAt") (ELam (PWild PWild) (EListLit))))
@@ -4978,28 +4999,29 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "substAliasArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty")))))
 (DFunDef false "substAliasArgs" ((PVar "labels") (PVar "sub") (PVar "rhs")) (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "substRowTailsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "rhs")))))
 (DTypeSig false "substRowTailsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
-(DFunDef false "substRowTailsAt" (PWild (PVar "sub") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "atomsAt") (EMethodRef "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "t")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" (PWild (PVar "sub") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "atomsAt") (EMethodRef "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "l")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "qualifierTermsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
-(DFunDef false "substRowTailsAt" (PWild (PVar "sub") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EVar "TyAuth") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "authorityTermsAt") (EMethodRef "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "t")) (EVar "False")))))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "l")) (EVar "False")))))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EApp (EVar "qualifierTermsAt") (EVar "labels")) (EMethodRef "sub")) (EVar "terms"))) (EVar "l")) (EVar "False")))
+(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EVar "TyAuth") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
 (DFunDef false "substRowTailsAt" (PWild PWild (PVar "t")) (ETuple (EVar "t") (EVar "False")))
-(DTypeSig false "qualifierTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "qualifierTermsAt" ((PVar "labels") (PVar "sub") (PAs "term" (PCon "EPName" (PVar "n")))) (EBlock (DoLet false false (PVar "terms") (EApp (EApp (EVar "authorityTermsAt") (EMethodRef "sub")) (EVar "term"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")) (arm (PCon "Some" (PCon "EffLabel" (PVar "l") (PVar "o"))) ((GBool (EApp (EApp (EVar "allList") (EVar "isNameOrLiteral")) (EVar "terms")))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EVar "terms"))) (arm PWild () (EIf (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "terms")) (EVar "terms") (EListLit (EVar "term"))))))))
-(DFunDef false "qualifierTermsAt" (PWild PWild (PVar "term")) (EListLit (EVar "term")))
+(DTypeSig false "atomsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))))
+(DFunDef false "atomsAt" ((PVar "labels") (PVar "sub") (PVar "atom")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "term")) (ERecordUpdate (EVar "atom") ((fa "eatParam" (EVar "term")))))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EMethodRef "sub")) (EFieldAccess (EVar "atom") "eatParam"))))
+(DTypeSig false "authorityTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
+(DFunDef false "authorityTermsAt" ((PVar "labels") (PVar "sub") (PCon "EPName" (PVar "n"))) (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EMethodRef "sub"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyAuth" (PVar "terms") PWild))) () (EVar "terms")) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyVar" (PVar "v")))) () (EListLit (EApp (EVar "EPName") (EVar "v")))) (arm PWild () (EListLit (EApp (EVar "EPName") (EVar "n"))))))
+(DFunDef false "authorityTermsAt" (PWild PWild (PVar "term")) (EListLit (EVar "term")))
+(DTypeSig false "qualifierTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
+(DFunDef false "qualifierTermsAt" ((PVar "labels") (PVar "sub") (PVar "terms")) (EBlock (DoLet false false (PVar "placed") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "labelledTermsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "terms"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "parameterLabel") (EVar "labels"))) (EVar "terms")) (arm (PCons (PCon "EffLabel" (PVar "l") (PVar "o")) PWild) ((GBool (EApp (EApp (EVar "allList") (EVar "isLiteralTerm")) (EVar "placed")))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EVar "placed"))) (arm PWild () (EVar "terms"))))))
+(DTypeSig false "labelledTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
+(DFunDef false "labelledTermsAt" ((PVar "labels") (PVar "sub") (PVar "term")) (EMatch (EApp (EApp (EVar "parameterLabel") (EVar "labels")) (EVar "term")) (arm (PCon "Some" (PCon "EffLabel" (PVar "l") (PVar "o"))) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EMethodRef "sub")) (EVar "term")))) (arm (PCon "None") () (EListLit (EVar "term")))))
+(DTypeSig false "parameterLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "Option") (TyCon "EffLabel")))))
+(DFunDef false "parameterLabel" ((PVar "labels") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")))
+(DFunDef false "parameterLabel" (PWild PWild) (EVar "None"))
 (DTypeSig false "labelledAt" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))))
 (DFunDef false "labelledAt" ((PVar "l") (PVar "o") (PCon "EPLit" (PVar "s"))) (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "o")) (EVar "s")))
 (DFunDef false "labelledAt" (PWild PWild (PVar "term")) (EVar "term"))
-(DTypeSig false "isName" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isName" ((PCon "EPName" PWild)) (EVar "True"))
-(DFunDef false "isName" (PWild) (EVar "False"))
-(DTypeSig false "isNameOrLiteral" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isNameOrLiteral" ((PCon "EPLit" PWild)) (EVar "True"))
-(DFunDef false "isNameOrLiteral" ((PVar "term")) (EApp (EVar "isName") (EVar "term")))
-(DTypeSig false "atomsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))
-(DFunDef false "atomsAt" ((PVar "sub") (PVar "atom")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "term")) (ERecordUpdate (EVar "atom") ((fa "eatParam" (EVar "term")))))) (EApp (EApp (EVar "authorityTermsAt") (EMethodRef "sub")) (EFieldAccess (EVar "atom") "eatParam"))))
-(DTypeSig false "authorityTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "authorityTermsAt" ((PVar "sub") (PCon "EPName" (PVar "n"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EMethodRef "sub")) (arm (PCon "Some" (PCon "TyAuth" (PVar "terms") PWild)) () (EVar "terms")) (arm (PCon "Some" (PCon "TyVar" (PVar "v"))) () (EListLit (EApp (EVar "EPName") (EVar "v")))) (arm (PCon "Some" (PCon "TyRow" (PVar "atoms") (PVar "tails") PWild)) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "atom")) (EApp (EVar "EPName") (EFieldAccess (EVar "atom") "eatLabel")))) (EVar "atoms")) (EApp (EApp (EMethodRef "map") (EVar "EPName")) (EVar "tails")))) (arm PWild () (EListLit (EApp (EVar "EPName") (EVar "n"))))))
-(DFunDef false "authorityTermsAt" (PWild (PVar "term")) (EListLit (EVar "term")))
+(DTypeSig false "isLiteralTerm" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
+(DFunDef false "isLiteralTerm" ((POr (PCon "EPLit" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
+(DFunDef false "isLiteralTerm" (PWild) (EVar "False"))
 (DTypeSig false "spliceRowTails" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "spliceRowTails" (PWild (PList)) (ETuple (EListLit) (EListLit)))
 (DFunDef false "spliceRowTails" ((PVar "sub") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "names")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EMethodRef "sub")) (arm (PCon "Some" (PCon "TyRow" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyEffect" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyVar" (PVar "v"))) () (ETuple (EVar "atoms") (EBinOp "::" (EVar "v") (EVar "names")))) (arm PWild () (ETuple (EVar "atoms") (EBinOp "::" (EVar "n") (EVar "names"))))))))

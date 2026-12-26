@@ -2859,7 +2859,7 @@ aliasParamLabels mctx key params =
     None => []
 
 authorityKindLabel : (String, Kind) -> List (String, EffLabel)
-authorityKindLabel (p, KAuth l _) = [(p, l)]
+authorityKindLabel (p, KAuth l False) = [(p, l)]
 authorityKindLabel _ = []
 
 -- The explicit-table form is the carrier seam for post-typecheck consumers.  The
@@ -2965,14 +2965,22 @@ substTyVars sub (TyQual t ns l) = TyQual (substTyVars sub t) ns l
 -- atoms join the row's and its tails replace the parameter's name, as
 -- `fromAstTypeApp` binds it.  Tails go first, so a tail name inside an argument
 -- that `substTyVars` then inserts is the caller's, never read as a parameter.
+--
 -- An `Authority` parameter occurs as a name in an atom (`<FileRead p>`), a
--- join (`Handle ("a/*" | p)`) or a qualifier (`String @p`), where the written
--- argument's terms stand in its place (`authorityTermsAt`), in the same pass
--- and for the same reason.  The type that results is elaborated like any
--- written one, so a parameter's name left in it would be bound by nothing.
--- An atom and a join say which label their terms are read in.  A qualifier
--- does not, and an unlabelled literal there is text, so a literal that lands
--- in one is written at its parameter's label ([labels], by parameter name).
+-- join (`Handle ("a/*" | p)`) or a qualifier (`String @p`).  `fromAstTypeApp`
+-- binds it to a cell of its label's domain, and what is substituted here must
+-- mean what that cell means, so only the parameters in [labels] are, each
+-- with its label, and a parameter whose place cannot say the same keeps its
+-- name, which the type's elaboration then refuses:
+--   * an argument is a name of the signature's or written terms; any other
+--     form is the kind error `authArgOf` reports, and is left to it;
+--   * an atom and a join say which label their terms are read in.  A
+--     qualifier does not: its literals are read in the domain of the cell it
+--     names, so with the parameter gone each is written at the parameter's
+--     label, the right-hand side's own included, and a qualifier that would
+--     hold a name, a set, axes or `*` keeps the parameter.
+-- A pattern parameter (`Authority L*`) is not in [labels]: its argument is
+-- held to patterns where the cell is bound, which nothing here checks.
 export
 substAliasArgs : List (String, EffLabel) -> List (String, Ty) -> Ty -> Ty
 substAliasArgs labels sub rhs =
@@ -2982,65 +2990,77 @@ substRowTailsAt : List (String, EffLabel) ->
   List (String, Ty) ->
   Ty ->
   (Ty, Bool)
-substRowTailsAt _ sub (TyEffect atoms tails t) =
+substRowTailsAt labels sub (TyEffect atoms tails t) =
   let (extra, tails2) = spliceRowTails sub tails
-  (TyEffect (flatMap (atomsAt sub) atoms ++ extra) tails2 t, False)
-substRowTailsAt _ sub (TyRow atoms tails l) =
+  (TyEffect (flatMap (atomsAt labels sub) atoms ++ extra) tails2 t, False)
+substRowTailsAt labels sub (TyRow atoms tails l) =
   let (extra, tails2) = spliceRowTails sub tails
-  (TyRow (flatMap (atomsAt sub) atoms ++ extra) tails2 l, False)
+  (TyRow (flatMap (atomsAt labels sub) atoms ++ extra) tails2 l, False)
 substRowTailsAt labels sub (TyQual t terms l) =
-  (TyQual t (flatMap (qualifierTermsAt labels sub) terms) l, False)
-substRowTailsAt _ sub (TyAuth terms l) =
-  (TyAuth (flatMap (authorityTermsAt sub) terms) l, False)
+  (TyQual t (qualifierTermsAt labels sub terms) l, False)
+substRowTailsAt labels sub (TyAuth terms l) =
+  (TyAuth (flatMap (authorityTermsAt labels sub) terms) l, False)
 substRowTailsAt _ _ t = (t, False)
 
--- The terms a qualifier's term stands for.  A parameter whose label is not
--- known, or whose argument has a term that is neither a name nor a literal,
--- keeps its name: nothing says how the argument is read there.
-qualifierTermsAt : List (String, EffLabel) ->
+-- An atom at each term its parameter stands for: one atom, or one for each
+-- term of a joined argument, which a row reads as their join.
+atomsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  EffAtomTy ->
+  List EffAtomTy
+atomsAt labels sub atom =
+  map
+    (term => { atom | eatParam = term })
+    (authorityTermsAt labels sub atom.eatParam)
+
+-- The terms an authority term stands for once the alias's arguments are in
+-- place: those of the argument a parameter of [labels] was given, else itself.
+authorityTermsAt : List (String, EffLabel) ->
   List (String, Ty) ->
   EffParamTy ->
   List EffParamTy
-qualifierTermsAt labels sub (term@(EPName n)) =
-  let terms = authorityTermsAt sub term
-  match lookupAssoc n labels
-    Some (EffLabel l o) if allList isNameOrLiteral terms =>
-      map (labelledAt l o) terms
-    _ => if allList isName terms then terms else [term]
-qualifierTermsAt _ _ term = [term]
+authorityTermsAt labels sub (EPName n) = match (
+  lookupAssoc n labels,
+  lookupAssoc n sub,
+)
+  (Some _, Some (TyAuth terms _)) => terms
+  (Some _, Some (TyVar v)) => [EPName v]
+  _ => [EPName n]
+authorityTermsAt _ _ term = [term]
+
+-- A qualifier's terms with its parameters' arguments in place, when every
+-- term is then a literal: each at the label of the parameter it came from,
+-- and the qualifier's own at the label of the first parameter it names.
+qualifierTermsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  List EffParamTy ->
+  List EffParamTy
+qualifierTermsAt labels sub terms =
+  let placed = flatMap (labelledTermsAt labels sub) terms
+  match filterMap (parameterLabel labels) terms
+    (EffLabel l o) :: _ if allList isLiteralTerm placed =>
+      map (labelledAt l o) placed
+    _ => terms
+
+labelledTermsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  EffParamTy ->
+  List EffParamTy
+labelledTermsAt labels sub term = match parameterLabel labels term
+  Some (EffLabel l o) => map (labelledAt l o) (authorityTermsAt labels sub term)
+  None => [term]
+
+parameterLabel : List (String, EffLabel) -> EffParamTy -> Option EffLabel
+parameterLabel labels (EPName n) = lookupAssoc n labels
+parameterLabel _ _ = None
 
 labelledAt : String -> TyConOrigin -> EffParamTy -> EffParamTy
 labelledAt l o (EPLit s) = EPIn l o s
 labelledAt _ _ term = term
 
-isName : EffParamTy -> Bool
-isName (EPName _) = True
-isName _ = False
-
-isNameOrLiteral : EffParamTy -> Bool
-isNameOrLiteral (EPLit _) = True
-isNameOrLiteral term = isName term
-
--- An atom at each term its parameter stands for: one atom, or one for each
--- term of a joined argument, which a row reads as their join.
-atomsAt : List (String, Ty) -> EffAtomTy -> List EffAtomTy
-atomsAt sub atom =
-  map (term => { atom | eatParam = term }) (authorityTermsAt sub atom.eatParam)
-
--- The terms an authority term stands for once the alias's arguments are in
--- place: those of the argument a parameter's name was given, else itself.  An
--- argument is written as a term or a join of terms (`TyAuth`), as a name of
--- the signature's (`TyVar`), or as a join of names, which parses as a row.
--- Anything else is ill-kinded, diagnosed where the signature elaborates, and
--- keeps the parameter's name.
-authorityTermsAt : List (String, Ty) -> EffParamTy -> List EffParamTy
-authorityTermsAt sub (EPName n) = match lookupAssoc n sub
-  Some (TyAuth terms _) => terms
-  Some (TyVar v) => [EPName v]
-  Some (TyRow atoms tails _) =>
-    map (atom => EPName atom.eatLabel) atoms ++ map EPName tails
-  _ => [EPName n]
-authorityTermsAt _ term = [term]
+isLiteralTerm : EffParamTy -> Bool
+isLiteralTerm (EPLit _ | EPIn _ _ _) = True
+isLiteralTerm _ = False
 
 -- A row argument is written bare (`T <Net>`), in the degenerate wrapped
 -- spelling (`T (<Net> Unit)`), or as a signature's own row name (`T e2`).

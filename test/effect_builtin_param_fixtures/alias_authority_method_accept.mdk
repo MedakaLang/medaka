@@ -6,6 +6,7 @@ type Rd (p : Authority FileRead) a = <FileRead p> a
 type Reads (p : Authority FileRead) = String @p
 type Two (p : Authority FileRead) (q : Authority Exec) = (String @p, String @q)
 type Hd (p : Authority FileRead) = Box ("cfg/*" | p)
+type Either (p : Authority FileRead) = String @("cfg/*" | p)
 
 data Box (p : Authority FileRead) = Box String
 
@@ -16,7 +17,7 @@ interface Conf a where
   named : a -> Reads "cfg/*"
   joined : a -> Reads ("cfg/*" | "etc/*")
   two : a -> Two "cfg/*" "git"
-  through : a -> (d : String @FileRead) -> Reads d
+  either : a -> Either "etc/*"
   boxed : a -> Hd "etc/*"
 
 data C = C
@@ -33,7 +34,7 @@ impl Conf C where
   named _ = "cfg/a"
   joined _ = "etc/a"
   two _ = ("cfg/a", "git")
-  through _ d = d
+  either _ = "etc/a"
   boxed _ = Box "x"
 
 use : C -> <FileRead "cfg/*"> String

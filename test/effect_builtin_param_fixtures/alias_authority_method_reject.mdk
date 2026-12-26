@@ -25,4 +25,13 @@ impl Conf C where
 wide : C -> <FileRead "cfg/*"> String
 wide c = rd (joined c)
 
+-- What a method's type cannot say in the alias's place is refused, as it is
+-- in a function where the function refuses it: a name of another label, and
+-- an exact argument of a pattern parameter.
+type Under (p : Authority FileRead*) a = <FileRead p> a
+
+interface Odd a where
+  other : a -> (e : String @Exec) -> Reads e
+  exact : a -> Under "cfg/a" String
+
 main = println 1

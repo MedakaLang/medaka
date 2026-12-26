@@ -2535,7 +2535,7 @@ graphAliasLabels (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParam
 graphAliasLabels _ = []
 
 authorityParamLabel : (String, Option KindAnn) -> List (String, EffLabel)
-authorityParamLabel (p, Some (KindAuthority l o _ _)) = [(p, EffLabel l o)]
+authorityParamLabel (p, Some (KindAuthority l o False _)) = [(p, EffLabel l o)]
 authorityParamLabel _ = []
 
 -- An instance's head and context, and an interface's method types with the contexts
