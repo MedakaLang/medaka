@@ -42,10 +42,22 @@ displaySource line =
 
 escaped : (Int -> Bool) -> String -> String
 escaped hidden text =
-  let hides c = hidden (charCode c) && c /= '\n' && c /= '\t'
-  let shown c = if hides c then "\\u{\{hexPairs (charCode c)}}" else charToStr c
-  let cs = chars text
-  if any hides cs then stringConcat (map shown cs) else text
+  let hides n = hidden n && n /= charCode '\n' && n /= charCode '\t'
+  let shown c =
+    if hides (charCode c) then "\\u{\{hexPairs (charCode c)}}" else charToStr c
+  if anyCode hides text then stringConcat (map shown (chars text)) else text
+
+-- Whether [p] holds of a codepoint of [text], which is read in place: most text has
+-- nothing to escape.
+anyCode : (Int -> Bool) -> String -> Bool
+anyCode p text = go 0
+  where
+    n = stringByteLength text
+    go off
+      | off >= n = False
+      | otherwise =
+        let packed = stringCodepointAtByte text off
+        p (packed / 8) || go (off + packed % 8)
 
 -- [n] in hexadecimal, an even number of digits.
 hexPairs : Int -> String
