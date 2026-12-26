@@ -1230,9 +1230,9 @@ isBareCtorPat (PCon _ _ []) = True
 isBareCtorPat (PLit (LBool _)) = True
 isBareCtorPat _ = False
 
--- A bare `|` is only read at the top of a match arm and inside parentheses, so
--- an or-pattern anywhere else (a list element, a cons tail, a record field, a
--- do-bind or guard-bind pattern) is parenthesized.
+-- An or-pattern in a cons tail or a do-bind or guard-bind pattern needs its
+-- parentheses.  In a list or a record field it may stand bare, and is printed in
+-- parentheses all the same, so that `|` never competes with `,`.
 printPatNoBareOr : Pat -> Doc
 printPatNoBareOr (POr ps) = Cat (text "(") (Cat (printPat (POr ps)) (text ")"))
 printPatNoBareOr (PLoc _ p) = printPatNoBareOr p
@@ -2346,12 +2346,12 @@ matchGuardsDoc [] = Nil
 matchGuardsDoc guards =
   Cat (text " if ") (sepBy (text ", ") (map guardDoc guards))
 
--- The parser reads a guard's expression at the `||` level, so a looser operator
--- keeps its parentheses.
+-- The parser reads a guard's expression at the pipe level, so an assignment, a
+-- lambda or an annotation keeps its parentheses.
 guardDoc : Guard -> Doc
-guardDoc (GBool g) = printExpr precOr g
+guardDoc (GBool g) = printExpr precPipe g
 guardDoc (GBind gp g) =
-  Cat (printPatNoBareOr gp) (Cat (text " <- ") (printExpr precOr g))
+  Cat (printPatNoBareOr gp) (Cat (text " <- ") (printExpr precPipe g))
 
 -- A condition (`if c then`) is followed by more text on its last line,
 -- so a form that carries its own trailing text (`match` arms, `if … then`,
@@ -4183,8 +4183,8 @@ effAxesDoc axes =
 (DFunDef false "matchGuardsDoc" ((PList)) (EVar "Nil"))
 (DFunDef false "matchGuardsDoc" ((PVar "guards")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " if ")))) (EApp (EApp (EVar "sepBy") (EApp (EVar "text") (ELit (LString ", ")))) (EApp (EApp (EVar "map") (EVar "guardDoc")) (EVar "guards")))))
 (DTypeSig false "guardDoc" (TyFun (TyCon "Guard") (TyCon "Doc")))
-(DFunDef false "guardDoc" ((PCon "GBool" (PVar "g"))) (EApp (EApp (EVar "printExpr") (EVar "precOr")) (EVar "g")))
-(DFunDef false "guardDoc" ((PCon "GBind" (PVar "gp") (PVar "g"))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPatNoBareOr") (EVar "gp"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " <- ")))) (EApp (EApp (EVar "printExpr") (EVar "precOr")) (EVar "g")))))
+(DFunDef false "guardDoc" ((PCon "GBool" (PVar "g"))) (EApp (EApp (EVar "printExpr") (EVar "precPipe")) (EVar "g")))
+(DFunDef false "guardDoc" ((PCon "GBind" (PVar "gp") (PVar "g"))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPatNoBareOr") (EVar "gp"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " <- ")))) (EApp (EApp (EVar "printExpr") (EVar "precPipe")) (EVar "g")))))
 (DTypeSig false "condExprDoc" (TyFun (TyCon "Expr") (TyCon "Doc")))
 (DFunDef false "condExprDoc" ((PVar "c")) (EMatch (EApp (EVar "stripLocE") (EVar "c")) (arm (PCon "EMatch" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "EIf" PWild PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "ELet" PWild PWild PWild PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "ELetGroup" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "EAnnot" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "EDo" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "ELam" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm PWild () (EApp (EApp (EVar "closedBefore") (EVar "c")) (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "c"))))))
 (DTypeSig false "guardArmPiece" (TyFun (TyCon "GuardArm") (TyCon "Piece")))
@@ -5264,8 +5264,8 @@ effAxesDoc axes =
 (DFunDef false "matchGuardsDoc" ((PList)) (EVar "Nil"))
 (DFunDef false "matchGuardsDoc" ((PVar "guards")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " if ")))) (EApp (EApp (EVar "sepBy") (EApp (EVar "text") (ELit (LString ", ")))) (EApp (EApp (EMethodRef "map") (EVar "guardDoc")) (EVar "guards")))))
 (DTypeSig false "guardDoc" (TyFun (TyCon "Guard") (TyCon "Doc")))
-(DFunDef false "guardDoc" ((PCon "GBool" (PVar "g"))) (EApp (EApp (EVar "printExpr") (EVar "precOr")) (EVar "g")))
-(DFunDef false "guardDoc" ((PCon "GBind" (PVar "gp") (PVar "g"))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPatNoBareOr") (EVar "gp"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " <- ")))) (EApp (EApp (EVar "printExpr") (EVar "precOr")) (EVar "g")))))
+(DFunDef false "guardDoc" ((PCon "GBool" (PVar "g"))) (EApp (EApp (EVar "printExpr") (EVar "precPipe")) (EVar "g")))
+(DFunDef false "guardDoc" ((PCon "GBind" (PVar "gp") (PVar "g"))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPatNoBareOr") (EVar "gp"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " <- ")))) (EApp (EApp (EVar "printExpr") (EVar "precPipe")) (EVar "g")))))
 (DTypeSig false "condExprDoc" (TyFun (TyCon "Expr") (TyCon "Doc")))
 (DFunDef false "condExprDoc" ((PVar "c")) (EMatch (EApp (EVar "stripLocE") (EVar "c")) (arm (PCon "EMatch" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "EIf" PWild PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "ELet" PWild PWild PWild PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "ELetGroup" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "EAnnot" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "EDo" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm (PCon "ELam" PWild PWild) () (EApp (EVar "parenDoc") (EVar "c"))) (arm PWild () (EApp (EApp (EVar "closedBefore") (EVar "c")) (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "c"))))))
 (DTypeSig false "guardArmPiece" (TyFun (TyCon "GuardArm") (TyCon "Piece")))

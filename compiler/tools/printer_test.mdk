@@ -817,14 +817,17 @@ test "text after an expression that breaks into a block stays outside the block"
     ],
   ]
 
-test "an operator looser than `||` keeps its parentheses in a guard" = expectEach
+test "a guard holds any binary operator but an assignment without parentheses" = expectEach
   [
-    unchanged "a pipe" ["f x", "  | (x |> even) = 1", "  | otherwise = 0"],
+    unchanged "a pipe" ["f x", "  | x |> even = 1", "  | otherwise = 0"],
     unchanged "a pipe in a guard bind" [
-      "f x", "  | (Some y) <- (x |> g) = y", "  | otherwise = 0"
+      "f x", "  | (Some y) <- x |> g, y |> h = y", "  | otherwise = 0"
     ],
-    unchanged "a composition in a match arm" [
-      "f x = match x", "  y if (g >> h) => 1", "  _ => 0"
+    unchanged "a pipe in a match arm" [
+      "f x = match x", "  y if y |> g => 1", "  _ => 0"
+    ],
+    unchanged "a lambda keeps its parentheses" [
+      "f x = match x", "  y if (z => z) y => 1", "  _ => 0"
     ],
     unchanged "a disjunction needs none" [
       "f x", "  | x || y = 1", "  | otherwise = 0"

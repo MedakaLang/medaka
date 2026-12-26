@@ -1,5 +1,5 @@
 # META
-source_lines=1463
+source_lines=1470
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -216,10 +216,6 @@ ruleNameTestEqualInTrue = "rule-test-equal-in-true"
 export
 ruleNameShellInterpolation : String
 ruleNameShellInterpolation = "rule-shell-interpolation"
-
-export
-ruleNameHashedRawBlock : String
-ruleNameHashedRawBlock = "rule-hashed-raw-block"
 
 export
 ruleNamePreludeShadow : String
@@ -640,6 +636,17 @@ tyVarsOf (TyApp a b | TyFun a b) = tyVarsOf a ++ tyVarsOf b
 tyVarsOf (TyTuple ts) = flatMap tyVarsOf ts
 tyVarsOf (TyConstrained cs t) = flatMap constrTyVars cs ++ tyVarsOf t
 tyVarsOf (TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _) = tyVarsOf t
+
+-- Whether a type names the type constructor [n].
+export
+tyMentionsCon : String -> Ty -> Bool
+tyMentionsCon n (TyCon { tyConName, ... }) = tyConName == n
+tyMentionsCon _ (TyVar _ | TyRow _ _ _ | TyAuth _ _) = False
+tyMentionsCon n (TyApp a b | TyFun a b) = tyMentionsCon n a || tyMentionsCon n b
+tyMentionsCon n (TyTuple ts) = any (tyMentionsCon n) ts
+tyMentionsCon n (TyConstrained _ t) = tyMentionsCon n t
+tyMentionsCon n (TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _) =
+  tyMentionsCon n t
 
 constrTyVars : Constraint -> List String
 constrTyVars c = flatMap tyVarsOf c.constraintArgs
@@ -1573,8 +1580,6 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameTestEqualInTrue" () (ELit (LString "rule-test-equal-in-true")))
 (DTypeSig true "ruleNameShellInterpolation" (TyCon "String"))
 (DFunDef false "ruleNameShellInterpolation" () (ELit (LString "rule-shell-interpolation")))
-(DTypeSig true "ruleNameHashedRawBlock" (TyCon "String"))
-(DFunDef false "ruleNameHashedRawBlock" () (ELit (LString "rule-hashed-raw-block")))
 (DTypeSig true "ruleNamePreludeShadow" (TyCon "String"))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
 (DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1701,6 +1706,13 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tyVarsOf" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EVar "tyVarsOf")) (EVar "ts")))
 (DFunDef false "tyVarsOf" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "constrTyVars")) (EVar "cs")) (EApp (EVar "tyVarsOf") (EVar "t"))))
 (DFunDef false "tyVarsOf" ((POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) (EApp (EVar "tyVarsOf") (EVar "t")))
+(DTypeSig true "tyMentionsCon" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DFunDef false "tyMentionsCon" ((PVar "n") (PRec "TyCon" ((rf "tyConName" None)) true)) (EBinOp "==" (EVar "tyConName") (EVar "n")))
+(DFunDef false "tyMentionsCon" (PWild (POr (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EVar "False"))
+(DFunDef false "tyMentionsCon" ((PVar "n") (POr (PCon "TyApp" (PVar "a") (PVar "b")) (PCon "TyFun" (PVar "a") (PVar "b")))) (EBinOp "||" (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "a")) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "b"))))
+(DFunDef false "tyMentionsCon" ((PVar "n") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "any") (EApp (EVar "tyMentionsCon") (EVar "n"))) (EVar "ts")))
+(DFunDef false "tyMentionsCon" ((PVar "n") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "t")))
+(DFunDef false "tyMentionsCon" ((PVar "n") (POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "t")))
 (DTypeSig false "constrTyVars" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "constrTyVars" ((PVar "c")) (EApp (EApp (EVar "flatMap") (EVar "tyVarsOf")) (EFieldAccess (EVar "c") "constraintArgs")))
 (DTypeSig true "topDefNameL" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
@@ -2044,8 +2056,6 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameTestEqualInTrue" () (ELit (LString "rule-test-equal-in-true")))
 (DTypeSig true "ruleNameShellInterpolation" (TyCon "String"))
 (DFunDef false "ruleNameShellInterpolation" () (ELit (LString "rule-shell-interpolation")))
-(DTypeSig true "ruleNameHashedRawBlock" (TyCon "String"))
-(DFunDef false "ruleNameHashedRawBlock" () (ELit (LString "rule-hashed-raw-block")))
 (DTypeSig true "ruleNamePreludeShadow" (TyCon "String"))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
 (DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2172,6 +2182,13 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tyVarsOf" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EVar "tyVarsOf")) (EVar "ts")))
 (DFunDef false "tyVarsOf" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "constrTyVars")) (EVar "cs")) (EApp (EVar "tyVarsOf") (EVar "t"))))
 (DFunDef false "tyVarsOf" ((POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) (EApp (EVar "tyVarsOf") (EVar "t")))
+(DTypeSig true "tyMentionsCon" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DFunDef false "tyMentionsCon" ((PVar "n") (PRec "TyCon" ((rf "tyConName" None)) true)) (EBinOp "==" (EVar "tyConName") (EVar "n")))
+(DFunDef false "tyMentionsCon" (PWild (POr (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EVar "False"))
+(DFunDef false "tyMentionsCon" ((PVar "n") (POr (PCon "TyApp" (PVar "a") (PVar "b")) (PCon "TyFun" (PVar "a") (PVar "b")))) (EBinOp "||" (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "a")) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "b"))))
+(DFunDef false "tyMentionsCon" ((PVar "n") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "any") (EApp (EVar "tyMentionsCon") (EVar "n"))) (EVar "ts")))
+(DFunDef false "tyMentionsCon" ((PVar "n") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "t")))
+(DFunDef false "tyMentionsCon" ((PVar "n") (POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild) (PCon "TyQual" (PVar "t") PWild PWild))) (EApp (EApp (EVar "tyMentionsCon") (EVar "n")) (EVar "t")))
 (DTypeSig false "constrTyVars" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "constrTyVars" ((PVar "c")) (EApp (EApp (EDictApp "flatMap") (EVar "tyVarsOf")) (EFieldAccess (EVar "c") "constraintArgs")))
 (DTypeSig true "topDefNameL" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))

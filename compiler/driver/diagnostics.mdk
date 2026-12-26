@@ -89,6 +89,7 @@ import frontend.resolve.{
   exportedTypeNames,
 }
 import frontend.ast.{SiblingPair(..), bareDecl}
+import frontend.import_qualifier.{moduleQualifier}
 import frontend.visibility.{
   useModId,
   ModuleExports,
@@ -344,8 +345,13 @@ sourceMentioning : String ->
 sourceMentioning root names spelled mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
-    Ok src => if contains mid names || spelled src then [(mid, src)] else []
+    Ok src => if namesModule names mid || spelled src then [(mid, src)] else []
     Err _ => []
+
+-- Whether one of [names] is the module [mid]'s id or the qualifier its import binds.
+namesModule : List String -> String -> Bool
+namesModule names mid =
+  contains mid names || contains (moduleQualifier mid) names
 
 -- Whether `src` can hold a declaration of `n`.  The substring search answers
 -- for most modules without reading them twice; a name that is not written as
@@ -358,9 +364,10 @@ isWord : String -> Bool
 isWord n = all isIdentChar (stringToChars n)
 
 -- (module id, which of `names` it exports) for each module source given, with
--- modules that export none of them, or fail to parse, left out.  A module whose
--- id is one of `names` is kept with what it exports of them, none included: an
--- unbound `list` in `list.get` is answered with the module (`hintFromExports`).
+-- modules that export none of them, or fail to parse, left out.  A module that
+-- one of `names` names (`namesModule`) is kept with what it exports of them, none
+-- included: an unbound `list` in `list.get`, or `List` in `List.get`, is answered
+-- with the module (`hintFromExports`).
 export
 exportsAmong : List String ->
   List (String, String) ->
@@ -386,7 +393,7 @@ exportsNamed : List String ->
 exportsNamed _ _ None = []
 exportsNamed names mid (Some exported) =
   match filterList (n => contains n names) exported
-    [] => if contains mid names then [(mid, [])] else []
+    [] => if namesModule names mid then [(mid, [])] else []
     found => [(mid, found)]
 
 -- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any

@@ -1,5 +1,5 @@
 # META
-source_lines=553
+source_lines=551
 stages=DESUGAR,MARK
 # SOURCE
 -- S-expression values with one canonical rendering and a fail-closed reader.
@@ -10,8 +10,6 @@ stages=DESUGAR,MARK
 
 import list.{reverse}
 
--- The two constructors coincide with `Result` by shape only; this is a value tree.
--- lint-disable-next-line rule-clone-type
 public export data SExp = SAtom String | SList (List SExp) deriving (Eq, Debug)
 
 public export data SexpError = SexpError {

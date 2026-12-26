@@ -637,6 +637,17 @@ tyVarsOf (TyTuple ts) = flatMap tyVarsOf ts
 tyVarsOf (TyConstrained cs t) = flatMap constrTyVars cs ++ tyVarsOf t
 tyVarsOf (TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _) = tyVarsOf t
 
+-- Whether a type names the type constructor [n].
+export
+tyMentionsCon : String -> Ty -> Bool
+tyMentionsCon n (TyCon { tyConName, ... }) = tyConName == n
+tyMentionsCon _ (TyVar _ | TyRow _ _ _ | TyAuth _ _) = False
+tyMentionsCon n (TyApp a b | TyFun a b) = tyMentionsCon n a || tyMentionsCon n b
+tyMentionsCon n (TyTuple ts) = any (tyMentionsCon n) ts
+tyMentionsCon n (TyConstrained _ t) = tyMentionsCon n t
+tyMentionsCon n (TyEffect _ _ t | TyNamed _ t _ | TyQual t _ _) =
+  tyMentionsCon n t
+
 constrTyVars : Constraint -> List String
 constrTyVars c = flatMap tyVarsOf c.constraintArgs
 

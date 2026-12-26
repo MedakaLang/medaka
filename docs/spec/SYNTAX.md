@@ -525,6 +525,10 @@ filterMap f (x :: xs)
 filterMap f [] = []
 ```
 
+A qualifier's expression may use any binary operator but `:=` without parentheses,
+`|>`, `>>` and `<<` included; a lambda needs them. The qualifiers of one guard stay on
+one line.
+
 `where` block (local defs). `where` may sit at the *end of the body line* or on
 its own indented line below the body (Haskell-style); both parse:
 
@@ -584,6 +588,19 @@ quarter n = do
   Some (q + bias)
   where
     bias = 0
+```
+
+A function bound in a `where` takes everything a top-level clause does, a `where` of
+its own included:
+
+```medaka
+clamp limit xs = map keep xs
+  where
+    keep x
+      | x > top = top
+      | otherwise = x
+      where
+        top = limit * 2
 ```
 
 A `where` block's bindings may refer to each other in any order, recursively
@@ -707,6 +724,7 @@ p3 = (+)  -- bare operator as function
 p4 = (-)
 ```
 
+Every binary operator but `:=` can be sectioned.
 `(- 1)` is unary negation, not a right section; use a lambda for
 subtraction from a fixed right operand.
 
@@ -838,7 +856,8 @@ Irrefutable binders (a tuple of irrefutable patterns, a single-constructor data,
 
 Alternatives are joined by `|` inside a pattern, and the pattern matches when any
 one of them matches. An or-pattern is allowed wherever a binding pattern is: a match
-arm, nested inside another pattern (`Some (Red | Green)`), as an as-pattern
+arm, nested inside another pattern (`Some (Red | Green)`, `[Red | Green, x]`,
+`Car { paint = Red | Green }`), as an as-pattern
 (`whole@(Red | Blue)`), in a `let`, as a lambda parameter, as a `do` bind, as a guard
 bind (`pat <- e`), and as a function-clause parameter. A function-clause parameter
 must be parenthesized, as in `side (L n | R n) = n`. A bare `|` after the clause
