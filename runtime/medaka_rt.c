@@ -11153,9 +11153,16 @@ static long long mdk_file_error_message(int kind, long long message) {
   return mdk_err((long long)tuple);
 }
 
+/* An error with no kind of its own carries the errno's name before its text, as
+ * mdk_err_errno writes it, so that the reader can still tell which it is. */
 static long long mdk_file_error(int code) {
-  return mdk_file_error_message(mdk_file_error_kind(code),
-                                mdk_str_cstr(strerror(code)));
+  int kind = mdk_file_error_kind(code);
+  long long text = mdk_str_cstr(strerror(code));
+  if (kind == 7) {
+    long long head = mdk_string_append(mdk_str_cstr(mdk_errno_name(code)), mdk_str_cstr(": "));
+    text = mdk_string_append(head, text);
+  }
+  return mdk_file_error_message(kind, text);
 }
 
 static mdk_file_stream *mdk_file_stream_acquire(long long tagged_token) {
