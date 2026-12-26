@@ -1,5 +1,5 @@
 # META
-source_lines=294
+source_lines=336
 stages=DESUGAR,MARK
 # SOURCE
 {- | Composable decoders from JSON values to application types.
@@ -8,19 +8,27 @@ stages=DESUGAR,MARK
    path segments. `optionalField` accepts an absent key; `nullable` accepts a
    JSON null. Either still rejects a value of the wrong type.
 
-   A decoder for a record can combine its fields with `deferMap` and
-   `deferAp`:
+   A decoder for a record is a `defer` block that reads its fields in turn:
 
    ```medaka
    data User = User { name : String, age : Int } deriving (Eq, Debug)
-   user = deferAp
-     (deferMap (name age => User { name = name, age = age }) (field "name" string))
-     (field "age" int)
+
+   user : Decoder User
+   user = defer
+     name <- field "name" string
+     age <- field "age" int
+     deferPure User { name = name, age = age }
    ```
+
+   `decode (list user) doc` is then `Ok` with the users or `Err` with a
+   `DecodeError`. The error has `Display`, so a script can end on it:
+   `resultOrPanic "users" (decode (list user) doc)` panics with the path and
+   the reason, `users: $[2]["age"]: expected integer, found string`.
 
    Each field lookup scans an object's members from the start. Array elements
    and composed decoders run from left to right and stop at the first error. -}
 
+import core.{Display}
 import json.{Json(..), get, render}
 import array.{setInPlace}
 import string.{join}
@@ -62,6 +70,10 @@ renderProblem (MissingIndex i) =
   "index " ++ intToString i ++ " is out of bounds"
 renderProblem (CustomFailure message) = message
 renderProblem NoAlternatives = "no alternatives"
+
+-- | The location and reason of a failed decode, as `errorMessage` renders them.
+export impl Display DecodeError where
+  display e = errorMessage e
 
 -- | A decoder indexed by the effects performed when it runs.
 public export data DecoderE (e : Effect) a =
@@ -232,17 +244,48 @@ list : DecoderE e a -> DecoderE e (List a)
 list decoder = DecoderE (j => decodeList decoder j)
 
 decodeList : DecoderE e a -> Json -> <e> Result DecodeError (List a)
-decodeList decoder (JArray items) = start ()
+decodeList decoder (JArray items) = decodeEach (arrayLength items) (i =>
+  prependPath (Index i) (decode decoder items[i]))
+decodeList _ j = expected "array" j
+
+-- | Decodes each member of a JSON object, in stored order, as its key and its
+-- decoded value.
+--
+-- > decode (members int) (JObject [|("a", JInt 1), ("b", JInt 2)|])
+-- Ok [("a", 1), ("b", 2)]
+export
+members : DecoderE e a -> DecoderE e (List (String, a))
+members decoder = DecoderE (j => decodeMembers decoder j)
+
+decodeMembers : DecoderE e a ->
+  Json ->
+  <e> Result DecodeError (List (String, a))
+decodeMembers decoder (JObject pairs) =
+  decodeEach (arrayLength pairs) (i => decodeMember decoder pairs[i])
+decodeMembers _ j = expected "object" j
+
+decodeMember : DecoderE e a ->
+  (String, Json) ->
+  <e> Result DecodeError (String, a)
+decodeMember decoder (key, item) =
+  map (a => (key, a)) (prependPath (Field key) (decode decoder item))
+
+-- `at 0` to `at (n - 1)`, run in that order, as a list, or the first error.
+-- The work is split by halves, so a long array is decoded at a bounded depth.
+decodeEach : Int ->
+  (Int -> <e> Result DecodeError a) ->
+  <e> Result DecodeError (List a)
+decodeEach n at = start ()
   where
     start _ =
-      if arrayLength items == 0 then
+      if n == 0 then
         Ok []
       else
-        onDecoded (prependPath (Index 0) (decode decoder items[0])) (first =>
-          let output = arrayMake (arrayLength items) first
-          finish output (fill output 1 (arrayLength items)))
+        onDecoded (at 0) (first =>
+          let output = arrayMake n first
+          finish output (fill output 1 n))
     finish _ (Err e) = Err e
-    finish output (Ok _) = Ok (build output 0 (arrayLength items) [])
+    finish output (Ok _) = Ok (build output 0 n [])
     fill output lo hi =
       if hi - lo <= 64 then
         fillChunk output lo hi
@@ -254,7 +297,7 @@ decodeList decoder (JArray items) = start ()
     fillChunk output i hi =
       if i >= hi then
         Ok ()
-      else match prependPath (Index i) (decode decoder items[i])
+      else match at i
         Err e => Err e
         Ok item =>
           setInPlace i item output
@@ -268,7 +311,6 @@ decodeList decoder (JArray items) = start ()
         build output lo mid right
     buildChunk output i lo tail =
       if i < lo then tail else buildChunk output (i - 1) lo (output[i] :: tail)
-decodeList _ j = expected "array" j
 
 -- | Tries each decoder until one succeeds. If all fail, returns the first error.
 export
@@ -298,6 +340,7 @@ failWith : String -> DecoderE e a
 failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("core") ((mem "Display" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "render" false))))
 (DUse false (UseGroup ("array") ((mem "setInPlace" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -321,6 +364,7 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DFunDef false "renderProblem" ((PCon "MissingIndex" (PVar "i"))) (EBinOp "++" (EBinOp "++" (ELit (LString "index ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString " is out of bounds"))))
 (DFunDef false "renderProblem" ((PCon "CustomFailure" (PVar "message"))) (EVar "message"))
 (DFunDef false "renderProblem" ((PCon "NoAlternatives")) (ELit (LString "no alternatives")))
+(DImpl true "Display" ((TyCon "DecodeError")) () ((im "display" ((PVar "e")) (EApp (EVar "errorMessage") (EVar "e")))))
 (DData Public "DecoderE" ("e" "a") ((variant "DecoderE" (ConPos (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a"))))))) ())
 (DTypeAlias true "Decoder" ("a") (TyApp (TyApp (TyCon "DecoderE") (TyRow () None)) (TyVar "a")))
 (DTypeSig true "decode" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a"))))))
@@ -399,8 +443,17 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DTypeSig true "list" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "list" ((PVar "decoder")) (EApp (EVar "DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "decodeList") (EVar "decoder")) (EVar "j")))))
 (DTypeSig false "decodeList" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "decodeList" ((PVar "decoder") (PCon "JArray" (PVar "items"))) (ELetGroup ((lgb "start" (clause (PWild) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "items")) (ELit (LInt 0))) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EVar "onDecoded") (EApp (EApp (EVar "prependPath") (EApp (EVar "Index") (ELit (LInt 0)))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "items")) (ELit (LInt 0)))))) (ELam ((PVar "first")) (EBlock (DoLet false false (PVar "output") (EApp (EApp (EVar "arrayMake") (EApp (EVar "arrayLength") (EVar "items"))) (EVar "first"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "output")) (EApp (EApp (EApp (EVar "fill") (EVar "output")) (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "items"))))))))))) (lgb "finish" (clause (PWild (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e"))) (clause ((PVar "output") (PCon "Ok" PWild)) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "items"))) (EListLit))))) (lgb "fill" (clause ((PVar "output") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EVar "lo")) (EVar "hi")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "lo")) (EVar "mid")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "mid")) (EVar "hi"))))))))) (lgb "fillChunk" (clause ((PVar "output") (PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EApp (EVar "prependPath") (EApp (EVar "Index") (EVar "i"))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "items")) (EVar "i")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "item")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "i")) (EVar "item")) (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi"))))))))) (lgb "build" (clause ((PVar "output") (PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "lo")) (EVar "tail")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PVar "right") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "mid")) (EVar "hi")) (EVar "tail"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "lo")) (EVar "mid")) (EVar "right"))))))) (lgb "buildChunk" (clause ((PVar "output") (PVar "i") (PVar "lo") (PVar "tail")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "tail") (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "output")) (EVar "i")) (EVar "tail"))))))) (EApp (EVar "start") (ELit LUnit))))
+(DFunDef false "decodeList" ((PVar "decoder") (PCon "JArray" (PVar "items"))) (EApp (EApp (EVar "decodeEach") (EApp (EVar "arrayLength") (EVar "items"))) (ELam ((PVar "i")) (EApp (EApp (EVar "prependPath") (EApp (EVar "Index") (EVar "i"))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "items")) (EVar "i")))))))
 (DFunDef false "decodeList" (PWild (PVar "j")) (EApp (EApp (EVar "expected") (ELit (LString "array"))) (EVar "j")))
+(DTypeSig true "members" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
+(DFunDef false "members" ((PVar "decoder")) (EApp (EVar "DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "decodeMembers") (EVar "decoder")) (EVar "j")))))
+(DTypeSig false "decodeMembers" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
+(DFunDef false "decodeMembers" ((PVar "decoder") (PCon "JObject" (PVar "pairs"))) (EApp (EApp (EVar "decodeEach") (EApp (EVar "arrayLength") (EVar "pairs"))) (ELam ((PVar "i")) (EApp (EApp (EVar "decodeMember") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "pairs")) (EVar "i"))))))
+(DFunDef false "decodeMembers" (PWild (PVar "j")) (EApp (EApp (EVar "expected") (ELit (LString "object"))) (EVar "j")))
+(DTypeSig false "decodeMember" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyTuple (TyCon "String") (TyCon "Json")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyTuple (TyCon "String") (TyVar "a")))))))
+(DFunDef false "decodeMember" ((PVar "decoder") (PTuple (PVar "key") (PVar "item"))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EVar "key") (EVar "a")))) (EApp (EApp (EVar "prependPath") (EApp (EVar "Field") (EVar "key"))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EVar "item")))))
+(DTypeSig false "decodeEach" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a")))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "decodeEach" ((PVar "n") (PVar "at")) (ELetGroup ((lgb "start" (clause (PWild) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EVar "onDecoded") (EApp (EVar "at") (ELit (LInt 0)))) (ELam ((PVar "first")) (EBlock (DoLet false false (PVar "output") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "first"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "output")) (EApp (EApp (EApp (EVar "fill") (EVar "output")) (ELit (LInt 1))) (EVar "n")))))))))) (lgb "finish" (clause (PWild (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e"))) (clause ((PVar "output") (PCon "Ok" PWild)) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (ELit (LInt 0))) (EVar "n")) (EListLit))))) (lgb "fill" (clause ((PVar "output") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EVar "lo")) (EVar "hi")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "lo")) (EVar "mid")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "mid")) (EVar "hi"))))))))) (lgb "fillChunk" (clause ((PVar "output") (PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "at") (EVar "i")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "item")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "i")) (EVar "item")) (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi"))))))))) (lgb "build" (clause ((PVar "output") (PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "lo")) (EVar "tail")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PVar "right") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "mid")) (EVar "hi")) (EVar "tail"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "lo")) (EVar "mid")) (EVar "right"))))))) (lgb "buildChunk" (clause ((PVar "output") (PVar "i") (PVar "lo") (PVar "tail")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "tail") (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "output")) (EVar "i")) (EVar "tail"))))))) (EApp (EVar "start") (ELit LUnit))))
 (DTypeSig true "oneOf" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "oneOf" ((PVar "choices")) (EApp (EVar "DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "decodeChoices") (EVar "choices")) (EVar "j")))))
 (DTypeSig false "decodeChoices" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a"))) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a"))))))
@@ -412,6 +465,7 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DFunDef false "failWith" ((PVar "message")) (EApp (EVar "DecoderE") (ELam (PWild) (EApp (EVar "Err") (EApp (EApp (EVar "DecodeError") (EListLit)) (EApp (EVar "CustomFailure") (EVar "message")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("core") ((mem "Display" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "render" false))))
 (DUse false (UseGroup ("array") ((mem "setInPlace" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -435,6 +489,7 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DFunDef false "renderProblem" ((PCon "MissingIndex" (PVar "i"))) (EBinOp "++" (EBinOp "++" (ELit (LString "index ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString " is out of bounds"))))
 (DFunDef false "renderProblem" ((PCon "CustomFailure" (PVar "message"))) (EVar "message"))
 (DFunDef false "renderProblem" ((PCon "NoAlternatives")) (ELit (LString "no alternatives")))
+(DImpl true "Display" ((TyCon "DecodeError")) () ((im "display" ((PVar "e")) (EApp (EVar "errorMessage") (EVar "e")))))
 (DData Public "DecoderE" ("e" "a") ((variant "DecoderE" (ConPos (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a"))))))) ())
 (DTypeAlias true "Decoder" ("a") (TyApp (TyApp (TyCon "DecoderE") (TyRow () None)) (TyVar "a")))
 (DTypeSig true "decode" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a"))))))
@@ -513,8 +568,17 @@ failWith message = DecoderE (_ => Err (DecodeError [] (CustomFailure message)))
 (DTypeSig true "list" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "list" ((PVar "decoder")) (EApp (EVar "DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "decodeList") (EVar "decoder")) (EVar "j")))))
 (DTypeSig false "decodeList" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "decodeList" ((PVar "decoder") (PCon "JArray" (PVar "items"))) (ELetGroup ((lgb "start" (clause (PWild) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "items")) (ELit (LInt 0))) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EVar "onDecoded") (EApp (EApp (EVar "prependPath") (EApp (EVar "Index") (ELit (LInt 0)))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "items")) (ELit (LInt 0)))))) (ELam ((PVar "first")) (EBlock (DoLet false false (PVar "output") (EApp (EApp (EVar "arrayMake") (EApp (EVar "arrayLength") (EVar "items"))) (EVar "first"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "output")) (EApp (EApp (EApp (EVar "fill") (EVar "output")) (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "items"))))))))))) (lgb "finish" (clause (PWild (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e"))) (clause ((PVar "output") (PCon "Ok" PWild)) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "items"))) (EListLit))))) (lgb "fill" (clause ((PVar "output") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EVar "lo")) (EVar "hi")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "lo")) (EVar "mid")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "mid")) (EVar "hi"))))))))) (lgb "fillChunk" (clause ((PVar "output") (PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EApp (EVar "prependPath") (EApp (EVar "Index") (EVar "i"))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "items")) (EVar "i")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "item")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "i")) (EVar "item")) (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi"))))))))) (lgb "build" (clause ((PVar "output") (PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "lo")) (EVar "tail")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PVar "right") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "mid")) (EVar "hi")) (EVar "tail"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "lo")) (EVar "mid")) (EVar "right"))))))) (lgb "buildChunk" (clause ((PVar "output") (PVar "i") (PVar "lo") (PVar "tail")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "tail") (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "output")) (EVar "i")) (EVar "tail"))))))) (EApp (EVar "start") (ELit LUnit))))
+(DFunDef false "decodeList" ((PVar "decoder") (PCon "JArray" (PVar "items"))) (EApp (EApp (EVar "decodeEach") (EApp (EVar "arrayLength") (EVar "items"))) (ELam ((PVar "i")) (EApp (EApp (EVar "prependPath") (EApp (EVar "Index") (EVar "i"))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "items")) (EVar "i")))))))
 (DFunDef false "decodeList" (PWild (PVar "j")) (EApp (EApp (EVar "expected") (ELit (LString "array"))) (EVar "j")))
+(DTypeSig true "members" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
+(DFunDef false "members" ((PVar "decoder")) (EApp (EVar "DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "decodeMembers") (EVar "decoder")) (EVar "j")))))
+(DTypeSig false "decodeMembers" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
+(DFunDef false "decodeMembers" ((PVar "decoder") (PCon "JObject" (PVar "pairs"))) (EApp (EApp (EVar "decodeEach") (EApp (EVar "arrayLength") (EVar "pairs"))) (ELam ((PVar "i")) (EApp (EApp (EVar "decodeMember") (EVar "decoder")) (EApp (EApp (EVar "$core.index") (EVar "pairs")) (EVar "i"))))))
+(DFunDef false "decodeMembers" (PWild (PVar "j")) (EApp (EApp (EVar "expected") (ELit (LString "object"))) (EVar "j")))
+(DTypeSig false "decodeMember" (TyFun (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a")) (TyFun (TyTuple (TyCon "String") (TyCon "Json")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyTuple (TyCon "String") (TyVar "a")))))))
+(DFunDef false "decodeMember" ((PVar "decoder") (PTuple (PVar "key") (PVar "item"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EVar "key") (EVar "a")))) (EApp (EApp (EVar "prependPath") (EApp (EVar "Field") (EVar "key"))) (EApp (EApp (EVar "decode") (EVar "decoder")) (EVar "item")))))
+(DTypeSig false "decodeEach" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a")))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "decodeEach" ((PVar "n") (PVar "at")) (ELetGroup ((lgb "start" (clause (PWild) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Ok") (EListLit)) (EApp (EApp (EVar "onDecoded") (EApp (EVar "at") (ELit (LInt 0)))) (ELam ((PVar "first")) (EBlock (DoLet false false (PVar "output") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "first"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "output")) (EApp (EApp (EApp (EVar "fill") (EVar "output")) (ELit (LInt 1))) (EVar "n")))))))))) (lgb "finish" (clause (PWild (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e"))) (clause ((PVar "output") (PCon "Ok" PWild)) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (ELit (LInt 0))) (EVar "n")) (EListLit))))) (lgb "fill" (clause ((PVar "output") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EVar "lo")) (EVar "hi")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "lo")) (EVar "mid")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "fill") (EVar "output")) (EVar "mid")) (EVar "hi"))))))))) (lgb "fillChunk" (clause ((PVar "output") (PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EApp (EVar "Ok") (ELit LUnit)) (EMatch (EApp (EVar "at") (EVar "i")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "item")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "i")) (EVar "item")) (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "fillChunk") (EVar "output")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi"))))))))) (lgb "build" (clause ((PVar "output") (PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 64))) (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "lo")) (EVar "tail")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoLet false false (PVar "right") (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "mid")) (EVar "hi")) (EVar "tail"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "build") (EVar "output")) (EVar "lo")) (EVar "mid")) (EVar "right"))))))) (lgb "buildChunk" (clause ((PVar "output") (PVar "i") (PVar "lo") (PVar "tail")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "tail") (EApp (EApp (EApp (EApp (EVar "buildChunk") (EVar "output")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "output")) (EVar "i")) (EVar "tail"))))))) (EApp (EVar "start") (ELit LUnit))))
 (DTypeSig true "oneOf" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "oneOf" ((PVar "choices")) (EApp (EVar "DecoderE") (ELam ((PVar "j")) (EApp (EApp (EVar "decodeChoices") (EVar "choices")) (EVar "j")))))
 (DTypeSig false "decodeChoices" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "DecoderE") (TyVar "e")) (TyVar "a"))) (TyFun (TyCon "Json") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "DecodeError")) (TyVar "a"))))))

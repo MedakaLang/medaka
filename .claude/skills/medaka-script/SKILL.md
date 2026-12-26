@@ -105,8 +105,8 @@ number may be in it or end it. Two things to know:
 - Do not put the three quotes of a block inside the hashes: `r#"""x"""#` is the text
   `""x""`, not `x`.
 - A text that itself holds `"#` takes two hashes, `r##"..."##`: an edit of Medaka
-  source, or of a page that quotes it. With one hash the literal ends early, and the
-  error is a parse error some lines on, at whatever the rest of the text reads as.
+  source, or of a page that quotes it. With one hash the literal ends early; the
+  error `L-RAW-ENDS-EARLY` points at that end and names the line of the `"#` left over.
 
 `r"..."` is the short form for one line with no quote in it, a regular expression for
 one. In a plain string `\{` starts an interpolation, so a literal `\{` there is `\\{`.
@@ -144,7 +144,7 @@ when the command needs no options. `exit 2` ends the run with that code, and
 ## Finding a function
 
 - [`docs/stdlib/index.md`](../../../docs/stdlib/index.md): every exported name, by
-  module. `fs` (walk, glob, read, write, rename), `regex`, `json`, `toml`, `csv`,
+  module. `fs` (walk, glob, read, write, rename), `regex`, `json` (and `json.decoder`, which reads a document into records), `toml`, `csv`,
   `map`, `set`, `string`, `path`, `process`, `args`, `diff`, `time`.
 - [`docs/guide/11-writing-scripts.md`](../../../docs/guide/11-writing-scripts.md):
   worked scripts (edit a file, count a repository, run a command with a time limit,

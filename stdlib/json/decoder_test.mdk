@@ -167,3 +167,31 @@ test "array decoding evaluates left to right and stops at the first failure" =
     expectEqual (Err (DecodeError [Index 32769] (CustomFailure "stop"))) actual,
     expectEqual 32770 !seen,
   ]
+
+test "a decode error displays as its message" =
+  expectEqual
+    "$[\"age\"]: expected integer, found string"
+    (display (DecodeError [Field "age"] (Expected "integer" "string")))
+
+test "members decodes an object's pairs in stored order, with the key in an error's path" = expectAll
+  [
+    expectEqual
+      (Ok [("b", 2), ("a", 1)])
+      (D.decode (D.members D.int) (jObject [("b", JInt 2), ("a", JInt 1)])),
+    expectEqual (Ok []) (D.decode (D.members D.int) (jObject [])),
+    expectEqual
+      (Err (DecodeError [Field "a"] (Expected "integer" "string")))
+      (D.decode
+        (D.members D.int)
+        (jObject [("b", JInt 2), ("a", JString "x")])),
+    expectEqual
+      (Err (DecodeError [] (Expected "object" "array")))
+      (D.decode (D.members D.int) (jArray [])),
+  ]
+
+test "a large object decodes without exhausting the evaluator stack" =
+  let input = JObject (arrayMakeWith 50000 (i => (intToString i, JInt i)))
+  expectOkThen
+    (pairs =>
+      expectEqual (50000, Some ("49999", 49999)) (length pairs, last pairs))
+    (mapErr D.errorMessage (D.decode (D.members D.int) input))
