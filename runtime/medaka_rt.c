@@ -9153,10 +9153,11 @@ void mdk_sleep_ms(long long ms_t) {
   mdk_stdout_sync();
   long long ms = ms_t >> 1;
   if (ms <= 0) return;
-  struct timespec req;
-  req.tv_sec = ms / 1000;
-  req.tv_nsec = (ms % 1000) * 1000000L;
-  nanosleep(&req, NULL);
+  struct timespec left;
+  left.tv_sec = ms / 1000;
+  left.tv_nsec = (ms % 1000) * 1000000L;
+  /* A signal that is watched for cuts the call short and leaves the rest. */
+  while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
 }
 
 /* ── Handle tables ───────────────────────────────────────────────────────────
@@ -10049,6 +10050,34 @@ void mdk_signal_unwatch(long long fd_tagged) {
   mdk_signal_give_back(MDK_WATCH_ASKED(atomic_exchange(&mdk_signal_watches[slot].word, 0)));
 }
 
+/* One wait of an ioPoll call: its descriptor, or -1 for none, the events it asks
+ * for, and its place in what poll(2) is given. */
+struct mdk_poll_entry { int fd; short events; int at; };
+
+/* Fills `out` with one pollfd for each descriptor of the entries, asking for
+ * what any of them asks for, and answers how many there are.  poll(2) refuses a
+ * list longer than the limit on open files, and several tasks can wait on one
+ * socket, so a program within its limit would be refused without this. */
+static nfds_t mdk_poll_merge(struct mdk_poll_entry *entries, long long n, struct pollfd *out) {
+  size_t slots = 16;
+  while (slots < (size_t)n * 2) slots *= 2;
+  int *place = (int *)mdk_alloc(slots * sizeof *place); /* zeroed: 0 is a free slot */
+  int count = 0;
+  for (long long i = 0; i < n; i++) {
+    int fd = entries[i].fd;
+    if (fd < 0) continue;
+    size_t slot = ((size_t)(unsigned)fd * 2654435761u) & (slots - 1);
+    while (place[slot] && out[place[slot] - 1].fd != fd) slot = (slot + 1) & (slots - 1);
+    if (!place[slot]) {
+      out[count] = (struct pollfd){.fd = fd};
+      place[slot] = ++count;
+    }
+    entries[i].at = place[slot] - 1;
+    out[entries[i].at].events |= entries[i].events;
+  }
+  return (nfds_t)count;
+}
+
 /* ioPoll : Array Int -> Array Int -> Int -> Result String (Array Int)
  * fds and interests are parallel arrays (interest bit 1 = readable, bit 2 =
  * writable); timeout is milliseconds (-1 = wait forever).  Returns one
@@ -10067,8 +10096,12 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
   const long long *ints = (const long long *)ints_arr;
   long long n = fds[0];
   if (ints[0] != n) return mdk_err_token("EINVAL", mdk_str_cstr("ioPoll: fds and interests differ in length"));
-  int timeout = (int)(timeout_tagged >> 1);
+  /* A wait past what poll(2) can be told ends early, and the caller asks again. */
+  long long limit = timeout_tagged >> 1;
+  int timeout = limit < 0 ? -1 : limit > INT_MAX ? INT_MAX : (int)limit;
   struct pollfd *pfds = (struct pollfd *)mdk_alloc(sizeof(struct pollfd) * (n ? n : 1));
+  struct mdk_poll_entry *entries =
+    (struct mdk_poll_entry *)mdk_alloc(sizeof(struct mdk_poll_entry) * (n ? n : 1));
   mdk_socket **held = (mdk_socket **)mdk_alloc(sizeof(mdk_socket *) * (n ? n : 1));
   long long *cell = (long long *)mdk_alloc(8 * (n + 1));
   cell[0] = n;
@@ -10080,18 +10113,18 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
     int gone = fd > INT_MAX && !held[i];
     if (gone) timeout = 0;
     cell[i + 1] = gone ? 3 : 0;
-    pfds[i].fd = held[i] ? held[i]->fd : fd < 0 || gone ? -1 : (int)fd;
-    pfds[i].events = held[i] && held[i]->looking_up ? POLLIN
+    entries[i].fd = held[i] ? held[i]->fd : fd < 0 || gone ? -1 : (int)fd;
+    entries[i].events = held[i] && held[i]->looking_up ? POLLIN
       : (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
-    pfds[i].revents = 0;
   }
   pthread_mutex_unlock(&mdk_sockets.lock);
-  int rc = poll(pfds, (nfds_t)n, timeout);
+  nfds_t distinct = mdk_poll_merge(entries, n, pfds);
+  int rc = poll(pfds, distinct, timeout);
   int err = rc < 0 && errno != EINTR ? errno : 0;
   for (long long i = 0; i < n; i++) {
     long long ready = cell[i + 1];
-    if (rc > 0) {
-      short re = pfds[i].revents;
+    if (rc > 0 && entries[i].fd >= 0) {
+      short re = pfds[entries[i].at].revents & (entries[i].events | POLLERR | POLLHUP | POLLNVAL);
       if (re & (POLLIN | POLLPRI)) ready |= 1;
       if (re & POLLOUT) ready |= 2;
       if (re & (POLLERR | POLLHUP | POLLNVAL)) ready |= 3;

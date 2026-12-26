@@ -58,8 +58,8 @@ stages=DESUGAR,MARK
 
 import array.{fromList}
 import deque as D
-import list.{partition, replicate, reverse}
-import time.duration.{Duration, millis, toMillis}
+import list.{partition, replicate, reverse, splitAt}
+import time.duration.{Duration, hours, millis, toMillis}
 import time.instant.{Instant}
 
 -- Reading "now" and sleeping for a number of milliseconds, both performed in
@@ -520,7 +520,10 @@ dispatch back _ (Spawn child k) =
 -- Move every parked task whose wait is satisfied back to the queue, oldest
 -- first.  When `block` is set nothing is runnable: sleep through the earliest
 -- deadline or wait in the poller, and report a deadlock if neither can wake
--- anything.  When it is clear, only a zero-timeout poll is made.
+-- anything.  When it is clear, or a deadline or a flag wakes a task, only a
+-- zero-timeout poll is made.  The descriptors are asked about in every case: a
+-- program whose timers or flags are ready each round would otherwise never
+-- hear from one.
 --
 -- "Now" is read, and the poller called, only through a wait that is parked
 -- right now: a park table holding nothing but task flags — or nothing at all —
@@ -533,27 +536,40 @@ wakeParked : Ref (List (Async e Unit)) ->
 wakeParked back parked block =
   let soonest = earliestDeadline !parked
   let now = readNow soonest
-  let (ready, waiting) = partition (p => isReady now p) !parked
-  match ready
-    _ :: _ =>
+  let idle = block && not (any (p => isReady now p) !parked)
+  match fdWaitsOf !parked
+    None =>
+      let (ready, waiting) = partition (p => isReady now p) !parked
       parked := waiting
       requeue back ready
-    [] => match fdWaitsOf waiting
-      None => if not block then () else sleepThrough now soonest
-      Some (Poller poll, fdWaits) =>
-        match (poll
-          (fromList (map pollFd fdWaits))
-          (fromList (map pollInterest fdWaits))
-          (pollTimeout block now soonest))
-          Err e => panic ("async: poll failed: " ++ e)
-          Ok readiness =>
-            let satisfied = satisfiedWaits fdWaits (toList readiness)
-            let (woke, still) =
-              partition
-                (p => any (w => waitSatisfied satisfied w) (fst p))
-                waiting
-            parked := still
-            requeue back woke
+      if idle then sleepThrough now soonest
+    Some (Poller poll, fdWaits) =>
+      match (poll
+        (fromList (map pollFd fdWaits))
+        (fromList (map pollInterest fdWaits))
+        (pollTimeout idle now soonest))
+        Err e => panic ("async: poll failed: " ++ e)
+        Ok readiness =>
+          let (woke, still) = splitWoken now [] [] !parked (toList readiness)
+          parked := still
+          requeue back woke
+
+-- The parked tasks to wake after a poll and those to leave, each in the order of
+-- the table.  `readiness` holds a word for each descriptor wait of the table, in
+-- order, so every task takes as many words as it has such waits.
+splitWoken : Option Instant ->
+  List (List (Wait e), Unit -> <e> Async e Unit) ->
+  List (List (Wait e), Unit -> <e> Async e Unit) ->
+  List (List (Wait e), Unit -> <e> Async e Unit) ->
+  List Int ->
+  (List (List (Wait e), Unit -> <e> Async e Unit), List (List (Wait e), Unit -> <e> Async e Unit))
+splitWoken _ woke still [] _ = (reverse woke, reverse still)
+splitWoken now woke still (p :: rest) readiness =
+  let (own, others) = splitAt (count isFdWait (fst p)) readiness
+  if isReady now p || any (/= 0) own then
+    splitWoken now (p :: woke) still rest others
+  else
+    splitWoken now woke (p :: still) rest others
 
 -- The clock a parked deadline carries is the scheduler's only source of "now".
 readNow : Option (Instant, Timer e) -> <e> Option Instant
@@ -576,8 +592,11 @@ pollTimeout False _ _ = 0
 pollTimeout True (Some now) (Some (t, _)) = millisUntil now t
 pollTimeout True _ _ = -1
 
+-- A wait is cut to a day, and the scheduler looks at the clock again: a deadline
+-- can be further off than a count of milliseconds can say.
 millisUntil : Instant -> Instant -> Int
-millisUntil now t = max 0 (toMillis (Instant.durationBetween now t) + 1)
+millisUntil now t =
+  max 0 (toMillis (min (hours 24) (Instant.durationBetween now t)) + 1)
 
 -- `parked` holds newest first; requeue oldest first so waking is FIFO.
 requeue : Ref (List (Async e Unit)) ->
@@ -659,25 +678,6 @@ pollInterest (WaitRead _ _) = 1
 pollInterest (WaitWrite _ _) = 2
 pollInterest _ = 0
 
--- The waits whose parallel readiness word is non-zero.
-satisfiedWaits : List (Wait e) -> List Int -> List (Wait e)
-satisfiedWaits (w :: ws) (r :: rs) =
-  if r == 0 then satisfiedWaits ws rs else w :: satisfiedWaits ws rs
-satisfiedWaits _ _ = []
-
-waitSatisfied : List (Wait e) -> Wait e -> Bool
-waitSatisfied sat (WaitRead fd _) = any (w => isReadOf fd w) sat
-waitSatisfied sat (WaitWrite fd _) = any (w => isWriteOf fd w) sat
-waitSatisfied _ _ = False
-
-isReadOf : Int -> Wait e -> Bool
-isReadOf fd (WaitRead x _) = x == fd
-isReadOf _ _ = False
-
-isWriteOf : Int -> Wait e -> Bool
-isWriteOf fd (WaitWrite x _) = x == fd
-isWriteOf _ _ = False
-
 {- Doctests.
 
    > run (deferPure 5)
@@ -722,8 +722,8 @@ isWriteOf _ _ = False
 # DESUGAR
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseAlias ("deque") "D"))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false))))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false) (mem "splitAt" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "hours" false) (mem "millis" false) (mem "toMillis" false))))
 (DUse false (UseGroup ("time" "instant") ((mem "Instant" false))))
 (DUse false (UseAlias ("time" "instant") "Instant"))
 (DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Instant"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
@@ -837,7 +837,10 @@ isWriteOf _ _ = False
 (DFunDef false "dispatch" (PWild (PVar "parked") (PCon "Await" (PVar "ws") (PVar "k"))) (EApp (EApp (EVar "$setRef") (EVar "parked")) (EBinOp "::" (ETuple (EVar "ws") (EVar "k")) (EUnOp "!" (EVar "parked")))))
 (DFunDef false "dispatch" ((PVar "back") PWild (PCon "Spawn" (PVar "child") (PVar "k"))) (EBlock (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EVar "child"))) (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EApp (EVar "Suspend") (EVar "k"))))))
 (DTypeSig false "wakeParked" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))) (TyFun (TyCon "Bool") (TyEffect () (Some "e") (TyCon "Unit"))))))
-(DFunDef false "wakeParked" ((PVar "back") (PVar "parked") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "earliestDeadline") (EUnOp "!" (EVar "parked")))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PTuple (PVar "ready") (PVar "waiting")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))) (DoExpr (EMatch (EVar "ready") (arm (PCons PWild PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "ready"))))) (arm (PList) () (EMatch (EApp (EVar "fdWaitsOf") (EVar "waiting")) (arm (PCon "None") () (EIf (EApp (EVar "not") (EVar "block")) (ELit LUnit) (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")))) (arm (PCon "Some" (PTuple (PCon "Poller" (PVar "poll")) (PVar "fdWaits"))) () (EMatch (EApp (EApp (EApp (EVar "poll") (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "pollFd")) (EVar "fdWaits")))) (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "pollInterest")) (EVar "fdWaits")))) (EApp (EApp (EApp (EVar "pollTimeout") (EVar "block")) (EVar "now")) (EVar "soonest"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "async: poll failed: ")) (EVar "e")))) (arm (PCon "Ok" (PVar "readiness")) () (EBlock (DoLet false false (PVar "satisfied") (EApp (EApp (EVar "satisfiedWaits") (EVar "fdWaits")) (EApp (EVar "toList") (EVar "readiness")))) (DoLet false false (PTuple (PVar "woke") (PVar "still")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "any") (ELam ((PVar "w")) (EApp (EApp (EVar "waitSatisfied") (EVar "satisfied")) (EVar "w")))) (EApp (EVar "fst") (EVar "p"))))) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "still"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "woke")))))))))))))
+(DFunDef false "wakeParked" ((PVar "back") (PVar "parked") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "earliestDeadline") (EUnOp "!" (EVar "parked")))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PVar "idle") (EBinOp "&&" (EVar "block") (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))))) (DoExpr (EMatch (EApp (EVar "fdWaitsOf") (EUnOp "!" (EVar "parked"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "ready") (PVar "waiting")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "ready"))) (DoExpr (EIf (EVar "idle") (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")) (ELit LUnit))))) (arm (PCon "Some" (PTuple (PCon "Poller" (PVar "poll")) (PVar "fdWaits"))) () (EMatch (EApp (EApp (EApp (EVar "poll") (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "pollFd")) (EVar "fdWaits")))) (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "pollInterest")) (EVar "fdWaits")))) (EApp (EApp (EApp (EVar "pollTimeout") (EVar "idle")) (EVar "now")) (EVar "soonest"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "async: poll failed: ")) (EVar "e")))) (arm (PCon "Ok" (PVar "readiness")) () (EBlock (DoLet false false (PTuple (PVar "woke") (PVar "still")) (EApp (EApp (EApp (EApp (EApp (EVar "splitWoken") (EVar "now")) (EListLit)) (EListLit)) (EUnOp "!" (EVar "parked"))) (EApp (EVar "toList") (EVar "readiness")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "still"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "woke")))))))))))
+(DTypeSig false "splitWoken" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))))))))
+(DFunDef false "splitWoken" (PWild (PVar "woke") (PVar "still") (PList) PWild) (ETuple (EApp (EVar "reverse") (EVar "woke")) (EApp (EVar "reverse") (EVar "still"))))
+(DFunDef false "splitWoken" ((PVar "now") (PVar "woke") (PVar "still") (PCons (PVar "p") (PVar "rest")) (PVar "readiness")) (EBlock (DoLet false false (PTuple (PVar "own") (PVar "others")) (EApp (EApp (EVar "splitAt") (EApp (EApp (EVar "count") (EVar "isFdWait")) (EApp (EVar "fst") (EVar "p")))) (EVar "readiness"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "own"))) (EApp (EApp (EApp (EApp (EApp (EVar "splitWoken") (EVar "now")) (EBinOp "::" (EVar "p") (EVar "woke"))) (EVar "still")) (EVar "rest")) (EVar "others")) (EApp (EApp (EApp (EApp (EApp (EVar "splitWoken") (EVar "now")) (EVar "woke")) (EBinOp "::" (EVar "p") (EVar "still"))) (EVar "rest")) (EVar "others"))))))
 (DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Instant")))))
 (DFunDef false "readNow" ((PCon "None")) (EVar "None"))
 (DFunDef false "readNow" ((PCon "Some" (PTuple PWild (PCon "Timer" (PVar "now") PWild)))) (EApp (EVar "Some") (EApp (EVar "now") (ELit LUnit))))
@@ -849,7 +852,7 @@ isWriteOf _ _ = False
 (DFunDef false "pollTimeout" ((PCon "True") (PCon "Some" (PVar "now")) (PCon "Some" (PTuple (PVar "t") PWild))) (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t")))
 (DFunDef false "pollTimeout" ((PCon "True") PWild PWild) (EUnOp "-" (ELit (LInt 1))))
 (DTypeSig false "millisUntil" (TyFun (TyCon "Instant") (TyFun (TyCon "Instant") (TyCon "Int"))))
-(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "toMillis") (EApp (EApp (EVar "Instant.durationBetween") (EVar "now")) (EVar "t"))) (ELit (LInt 1)))))
+(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "toMillis") (EApp (EApp (EVar "min") (EApp (EVar "hours") (ELit (LInt 24)))) (EApp (EApp (EVar "Instant.durationBetween") (EVar "now")) (EVar "t")))) (ELit (LInt 1)))))
 (DTypeSig false "requeue" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
 (DFunDef false "requeue" ((PVar "back") (PVar "ready")) (EApp (EApp (EVar "requeueOldestFirst") (EVar "back")) (EApp (EVar "reverse") (EVar "ready"))))
 (DTypeSig false "requeueOldestFirst" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
@@ -894,24 +897,11 @@ isWriteOf _ _ = False
 (DFunDef false "pollInterest" ((PCon "WaitRead" PWild PWild)) (ELit (LInt 1)))
 (DFunDef false "pollInterest" ((PCon "WaitWrite" PWild PWild)) (ELit (LInt 2)))
 (DFunDef false "pollInterest" (PWild) (ELit (LInt 0)))
-(DTypeSig false "satisfiedWaits" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))))))
-(DFunDef false "satisfiedWaits" ((PCons (PVar "w") (PVar "ws")) (PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EVar "r") (ELit (LInt 0))) (EApp (EApp (EVar "satisfiedWaits") (EVar "ws")) (EVar "rs")) (EBinOp "::" (EVar "w") (EApp (EApp (EVar "satisfiedWaits") (EVar "ws")) (EVar "rs")))))
-(DFunDef false "satisfiedWaits" (PWild PWild) (EListLit))
-(DTypeSig false "waitSatisfied" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "waitSatisfied" ((PVar "sat") (PCon "WaitRead" (PVar "fd") PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "w")) (EApp (EApp (EVar "isReadOf") (EVar "fd")) (EVar "w")))) (EVar "sat")))
-(DFunDef false "waitSatisfied" ((PVar "sat") (PCon "WaitWrite" (PVar "fd") PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "w")) (EApp (EApp (EVar "isWriteOf") (EVar "fd")) (EVar "w")))) (EVar "sat")))
-(DFunDef false "waitSatisfied" (PWild PWild) (EVar "False"))
-(DTypeSig false "isReadOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "isReadOf" ((PVar "fd") (PCon "WaitRead" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fd")))
-(DFunDef false "isReadOf" (PWild PWild) (EVar "False"))
-(DTypeSig false "isWriteOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "isWriteOf" ((PVar "fd") (PCon "WaitWrite" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fd")))
-(DFunDef false "isWriteOf" (PWild PWild) (EVar "False"))
 # MARK
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseAlias ("deque") "D"))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false))))
-(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false) (mem "splitAt" false))))
+(DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "hours" false) (mem "millis" false) (mem "toMillis" false))))
 (DUse false (UseGroup ("time" "instant") ((mem "Instant" false))))
 (DUse false (UseAlias ("time" "instant") "Instant"))
 (DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Instant"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
@@ -1025,7 +1015,10 @@ isWriteOf _ _ = False
 (DFunDef false "dispatch" (PWild (PVar "parked") (PCon "Await" (PVar "ws") (PVar "k"))) (EApp (EApp (EVar "$setRef") (EVar "parked")) (EBinOp "::" (ETuple (EVar "ws") (EVar "k")) (EUnOp "!" (EVar "parked")))))
 (DFunDef false "dispatch" ((PVar "back") PWild (PCon "Spawn" (PVar "child") (PVar "k"))) (EBlock (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EVar "child"))) (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EApp (EVar "Suspend") (EVar "k"))))))
 (DTypeSig false "wakeParked" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))) (TyFun (TyCon "Bool") (TyEffect () (Some "e") (TyCon "Unit"))))))
-(DFunDef false "wakeParked" ((PVar "back") (PVar "parked") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "earliestDeadline") (EUnOp "!" (EVar "parked")))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PTuple (PVar "ready") (PVar "waiting")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))) (DoExpr (EMatch (EVar "ready") (arm (PCons PWild PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "ready"))))) (arm (PList) () (EMatch (EApp (EVar "fdWaitsOf") (EVar "waiting")) (arm (PCon "None") () (EIf (EApp (EVar "not") (EVar "block")) (ELit LUnit) (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")))) (arm (PCon "Some" (PTuple (PCon "Poller" (PVar "poll")) (PVar "fdWaits"))) () (EMatch (EApp (EApp (EApp (EVar "poll") (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "pollFd")) (EVar "fdWaits")))) (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "pollInterest")) (EVar "fdWaits")))) (EApp (EApp (EApp (EVar "pollTimeout") (EVar "block")) (EVar "now")) (EVar "soonest"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "async: poll failed: ")) (EVar "e")))) (arm (PCon "Ok" (PVar "readiness")) () (EBlock (DoLet false false (PVar "satisfied") (EApp (EApp (EVar "satisfiedWaits") (EVar "fdWaits")) (EApp (EMethodRef "toList") (EVar "readiness")))) (DoLet false false (PTuple (PVar "woke") (PVar "still")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EDictApp "any") (ELam ((PVar "w")) (EApp (EApp (EVar "waitSatisfied") (EVar "satisfied")) (EVar "w")))) (EApp (EVar "fst") (EVar "p"))))) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "still"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "woke")))))))))))))
+(DFunDef false "wakeParked" ((PVar "back") (PVar "parked") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "earliestDeadline") (EUnOp "!" (EVar "parked")))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PVar "idle") (EBinOp "&&" (EVar "block") (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))))) (DoExpr (EMatch (EApp (EVar "fdWaitsOf") (EUnOp "!" (EVar "parked"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "ready") (PVar "waiting")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "ready"))) (DoExpr (EIf (EVar "idle") (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")) (ELit LUnit))))) (arm (PCon "Some" (PTuple (PCon "Poller" (PVar "poll")) (PVar "fdWaits"))) () (EMatch (EApp (EApp (EApp (EVar "poll") (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "pollFd")) (EVar "fdWaits")))) (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "pollInterest")) (EVar "fdWaits")))) (EApp (EApp (EApp (EVar "pollTimeout") (EVar "idle")) (EVar "now")) (EVar "soonest"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "async: poll failed: ")) (EVar "e")))) (arm (PCon "Ok" (PVar "readiness")) () (EBlock (DoLet false false (PTuple (PVar "woke") (PVar "still")) (EApp (EApp (EApp (EApp (EApp (EVar "splitWoken") (EVar "now")) (EListLit)) (EListLit)) (EUnOp "!" (EVar "parked"))) (EApp (EMethodRef "toList") (EVar "readiness")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "still"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "woke")))))))))))
+(DTypeSig false "splitWoken" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))))))))
+(DFunDef false "splitWoken" (PWild (PVar "woke") (PVar "still") (PList) PWild) (ETuple (EApp (EVar "reverse") (EVar "woke")) (EApp (EVar "reverse") (EVar "still"))))
+(DFunDef false "splitWoken" ((PVar "now") (PVar "woke") (PVar "still") (PCons (PVar "p") (PVar "rest")) (PVar "readiness")) (EBlock (DoLet false false (PTuple (PVar "own") (PVar "others")) (EApp (EApp (EVar "splitAt") (EApp (EApp (EDictApp "count") (EVar "isFdWait")) (EApp (EVar "fst") (EVar "p")))) (EVar "readiness"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "own"))) (EApp (EApp (EApp (EApp (EApp (EVar "splitWoken") (EVar "now")) (EBinOp "::" (EVar "p") (EVar "woke"))) (EVar "still")) (EVar "rest")) (EVar "others")) (EApp (EApp (EApp (EApp (EApp (EVar "splitWoken") (EVar "now")) (EVar "woke")) (EBinOp "::" (EVar "p") (EVar "still"))) (EVar "rest")) (EVar "others"))))))
 (DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Instant")))))
 (DFunDef false "readNow" ((PCon "None")) (EVar "None"))
 (DFunDef false "readNow" ((PCon "Some" (PTuple PWild (PCon "Timer" (PVar "now") PWild)))) (EApp (EVar "Some") (EApp (EVar "now") (ELit LUnit))))
@@ -1037,7 +1030,7 @@ isWriteOf _ _ = False
 (DFunDef false "pollTimeout" ((PCon "True") (PCon "Some" (PVar "now")) (PCon "Some" (PTuple (PVar "t") PWild))) (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t")))
 (DFunDef false "pollTimeout" ((PCon "True") PWild PWild) (EUnOp "-" (ELit (LInt 1))))
 (DTypeSig false "millisUntil" (TyFun (TyCon "Instant") (TyFun (TyCon "Instant") (TyCon "Int"))))
-(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "toMillis") (EApp (EApp (EVar "Instant.durationBetween") (EVar "now")) (EVar "t"))) (ELit (LInt 1)))))
+(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "toMillis") (EApp (EApp (EMethodRef "min") (EApp (EVar "hours") (ELit (LInt 24)))) (EApp (EApp (EVar "Instant.durationBetween") (EVar "now")) (EVar "t")))) (ELit (LInt 1)))))
 (DTypeSig false "requeue" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
 (DFunDef false "requeue" ((PVar "back") (PVar "ready")) (EApp (EApp (EVar "requeueOldestFirst") (EVar "back")) (EApp (EVar "reverse") (EVar "ready"))))
 (DTypeSig false "requeueOldestFirst" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
@@ -1082,16 +1075,3 @@ isWriteOf _ _ = False
 (DFunDef false "pollInterest" ((PCon "WaitRead" PWild PWild)) (ELit (LInt 1)))
 (DFunDef false "pollInterest" ((PCon "WaitWrite" PWild PWild)) (ELit (LInt 2)))
 (DFunDef false "pollInterest" (PWild) (ELit (LInt 0)))
-(DTypeSig false "satisfiedWaits" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))))))
-(DFunDef false "satisfiedWaits" ((PCons (PVar "w") (PVar "ws")) (PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EVar "r") (ELit (LInt 0))) (EApp (EApp (EVar "satisfiedWaits") (EVar "ws")) (EVar "rs")) (EBinOp "::" (EVar "w") (EApp (EApp (EVar "satisfiedWaits") (EVar "ws")) (EVar "rs")))))
-(DFunDef false "satisfiedWaits" (PWild PWild) (EListLit))
-(DTypeSig false "waitSatisfied" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "waitSatisfied" ((PVar "sat") (PCon "WaitRead" (PVar "fd") PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "w")) (EApp (EApp (EVar "isReadOf") (EVar "fd")) (EVar "w")))) (EVar "sat")))
-(DFunDef false "waitSatisfied" ((PVar "sat") (PCon "WaitWrite" (PVar "fd") PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "w")) (EApp (EApp (EVar "isWriteOf") (EVar "fd")) (EVar "w")))) (EVar "sat")))
-(DFunDef false "waitSatisfied" (PWild PWild) (EVar "False"))
-(DTypeSig false "isReadOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "isReadOf" ((PVar "fd") (PCon "WaitRead" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fd")))
-(DFunDef false "isReadOf" (PWild PWild) (EVar "False"))
-(DTypeSig false "isWriteOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "isWriteOf" ((PVar "fd") (PCon "WaitWrite" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fd")))
-(DFunDef false "isWriteOf" (PWild PWild) (EVar "False"))
