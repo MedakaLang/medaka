@@ -383,12 +383,16 @@ bounds in force, as it holds a file operation, by the real file that would run:
   order, and judged by the canonical form of the first executable regular file
   found.
 - An element that is a path is read as a file element is. An exact name is the
-  file `PATH` gives for it, and a pattern `s*` without a `/` is the pattern
-  `d/s*` for each directory `d` of `PATH`. The elements of a declared bound are
-  taken once, when it is entered, so a program that appears earlier in `PATH`
-  afterwards is not the one the bound names. An exact element that is a link
-  admits what the link names; a link in a pattern's directory that leads
-  outside it is refused.
+  file `PATH` gives for it, and a pattern `s*` without a `/` is, for each
+  directory `d` of `PATH`, the files of `d` itself whose names begin with `s`:
+  a name holds no `/`, so a file under a directory of `d` is not one of them,
+  whatever that directory is called. A program written as a path is judged
+  by its real file too, so such a pattern admits one whose real file is among
+  those. The elements of a declared bound are taken once, when it is entered,
+  so a program that appears earlier in `PATH` afterwards is not the one the
+  bound names. An exact element that is a link admits what the link names;
+  under a pattern a link is judged by the file it leads to, which must itself
+  be one the pattern admits.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again.
 - A program written with a trailing `/` is judged as the path it is and then
