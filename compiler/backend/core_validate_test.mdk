@@ -2644,13 +2644,15 @@ test "physical demand valid neighbors emit nonempty text and an empty census" =
             "playground", "playground-analyze"
           ])
 
+-- A renderer's result holds the text it prints: a `String`, or the record a
+-- unit's text comes in (`llvm_emit.UnitEmitted`).
 publicRendererNames : List Decl -> List String
 publicRendererNames [] = []
 publicRendererNames ((DTypeSig True name ty _) :: rest) =
   let (args, result) = signatureParts ty
   if any (typeMentions "EmitPlan") args
     && any (typeMentions "CProgram") args
-    && typeMentions "String" result then
+    && any (con => typeMentions con result) ["String", "UnitEmitted"] then
     name :: publicRendererNames rest
   else
     publicRendererNames rest
