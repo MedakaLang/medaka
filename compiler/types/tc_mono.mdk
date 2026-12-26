@@ -257,6 +257,27 @@ authIdsIn t acc = match normalize t
   TAuth q => authTermIds q acc
   _ => acc
 
+-- The authorities of a type that are one variable and nothing beside it, at
+-- any depth.
+export
+loneAuthIds : Mono -> Map Int Unit -> Map Int Unit
+loneAuthIds t acc = match normalize t
+  TFun a row b => loneAuthIds b (loneAuthIds a (loneRowIds row acc))
+  TApp a b => loneAuthIds b (loneAuthIds a acc)
+  TEff row => loneRowIds row acc
+  TQual inner q => loneAuthIds inner (loneTermId q acc)
+  TAuth q => loneTermId q acc
+  _ => acc
+
+loneRowIds : EffRow -> Map Int Unit -> Map Int Unit
+loneRowIds row acc =
+  fold (m atom => loneTermId (atomAuth atom) m) acc (fst (rowFlat row))
+
+loneTermId : Authority -> Map Int Unit -> Map Int Unit
+loneTermId q acc = match authNorm q
+  AVar cell => IdMap.insert (authvarId cell) () acc
+  _ => acc
+
 rowAuthIds : EffRow -> Map Int Unit -> Map Int Unit
 rowAuthIds row acc =
   fold (m atom => authTermIds (atomAuth atom) m) acc (fst (rowFlat row))

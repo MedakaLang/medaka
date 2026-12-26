@@ -106,6 +106,9 @@ litType : Lit -> Mono
 liveTailId : Ref Effvar -> Int
 locEq : Loc -> Loc -> Bool
 locSpanKey : Loc -> List Int
+loneAuthIds : Mono -> Map Int Unit -> Map Int Unit
+loneRowIds : EffRow -> Map Int Unit -> Map Int Unit
+loneTermId : Authority -> Map Int Unit -> Map Int Unit
 lookupBy : (a -> a -> Bool) -> a -> List (a, b) -> Option b
 matchCol0Type : Mono -> Option TabKey
 matchEqAuth : Authority -> Authority -> Bool
