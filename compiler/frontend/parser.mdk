@@ -681,9 +681,6 @@ binOpName _ = panic "binOpName: not a binary operator"
 pipeLevel : Int
 pipeLevel = 1
 
-orLevel : Int
-orLevel = 3
-
 consLevel : Int
 consLevel = 6
 
@@ -692,9 +689,6 @@ mulLevel = 9
 
 parsePipe : Parser Expr
 parsePipe = ParserE (binLevel pipeLevel)
-
-parseOr : Parser Expr
-parseOr = ParserE (binLevel orLevel)
 
 -- One level of the ladder, over the raw `ParserE` representation rather than
 -- `defer`-notation: an operand that no operator of this level follows passes
@@ -1413,7 +1407,23 @@ recordUpdateBar : Token -> Parser Unit
 recordUpdateBar TEqual =
   failP
     "a record is built with its constructor, as in `Name { field = value }`; `{ r | field = value }` updates the record `r`"
+recordUpdateBar (TComma | TRBrace) = failP recordNeedsCtorMsg
 recordUpdateBar _ = expectTok TPipe
+
+-- `{ x, y }` without a constructor, the record pattern and the punned record
+-- of other languages.
+recordNeedsCtorMsg : String
+recordNeedsCtorMsg =
+  "a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression"
+
+-- A parameter list or a pattern stopped by [t], where [expected] was due.
+noPatternHere : String -> Token -> Parser a
+noPatternHere _ TLBrace = failP recordParamMsg
+noPatternHere expected _ = failP expected
+
+recordParamMsg : String
+recordParamMsg =
+  "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`"
 
 -- One assignment of a record update, `written = value`.  `field` and `inner`
 -- are the part of the written path still to expand, `field.inner`.
@@ -1610,6 +1620,10 @@ parenFor : Token -> Parser Expr
 parenFor TRParen = emit (ELit LUnit)
 parenFor TMinus = parseOrElse bareMinusSection parseParenExpr
 parenFor TMinusTight = parseOrElse bareMinusSection parseParenExpr
+parenFor TDot =
+  fatalP
+    (GenericParse
+      "a field has no section of its own; write a lambda, such as `r => r.name`")
 parenFor t = parenSectionOr t
 
 parenSectionOr : Token -> Parser Expr
@@ -1718,6 +1732,7 @@ sectionOpStr : Token -> Option String
 sectionOpStr TPlus = Some "+"
 sectionOpStr TStar = Some "*"
 sectionOpStr TSlash = Some "/"
+sectionOpStr TMod = Some "%"
 sectionOpStr TEqEq = Some "=="
 sectionOpStr TNeq = Some "/="
 sectionOpStr TLt = Some "<"
@@ -1755,6 +1770,10 @@ listRest first TComma = defer
   t <- peekP
   listAfterComma first t
 listRest first TRBracket = finishSingletonList first
+listRest _ TPipe =
+  fatalP
+    (GenericParse
+      "Medaka has no list comprehensions; write `map (x => …) xs`, `filter` for a condition, and `flatMap` for a second generator")
 listRest _ _ = failP "expected `,`, `..`, `..=` or `]` in the list"
 
 -- shared by `listRest`/`listAfterComma`'s closing-`]` clause (#602): both a
@@ -1773,8 +1792,15 @@ listAfterComma first TRBracket = finishSingletonList first
 listAfterComma first _ = defer
   rest <- sepBy1 parseBracketElem (expectTok TComma)
   optTrailingComma
+  t <- peekP
+  deferWhen (t == TDotDot || t == TDotDotEq) (fatalP steppedRangeMsg)
   expectTok TRBracket
   deferPure (EListLit (first :: rest))
+
+steppedRangeMsg : ParseDiagnosticKind
+steppedRangeMsg =
+  GenericParse
+    "a range counts up by one and takes no step; map over one instead, as in `map (i => lo + i * step) [0..n]`"
 
 rangeAfter : Expr -> Bool -> Parser Expr
 rangeAfter lo incl = defer
@@ -2080,7 +2106,9 @@ parseArm matchPos = ParserE (ctx pos => match runPWith ctx parseArmPat pos
           (contextLineStarts ctx)
           matchPos
           pos
-    let kind = optionOr ExpectedMatchArm hint
+    let kind = match peekTok (contextTokens ctx) pos
+      TLBrace => GenericParse recordNeedsCtorMsg
+      _ => optionOr ExpectedMatchArm hint
     PFatal (FailProblem kind) pos)
 
 parseArmRest : Int -> Pat -> Parser Arm
@@ -2104,7 +2132,17 @@ arrowMissingKind ctx pos = match (
   runPWith ctx peek2P pos,
 )
   (POk TIndent _, POk TPipe _) => MatchGuardLines
+  (POk TIndent _, POk TIf _) => GenericParse guardLineMsg
+  (POk TIndent _, POk TFatArrow _) => GenericParse arrowLineMsg
   _ => ExpectedMatchArrow
+
+guardLineMsg : String
+guardLineMsg =
+  "the guard of a match arm starts on its pattern's line, as in `Some n if n > 0 => …`; move the `if` up, and wrap a long condition inside parentheses"
+
+arrowLineMsg : String
+arrowLineMsg =
+  "the `=>` of a match arm goes on the line where its pattern or guard ends; move it up, and start the body on the next line"
 
 matchBody : Parser Expr
 matchBody = ParserE
@@ -2304,7 +2342,7 @@ recordPatField = defer
 recordPatFieldRest : String -> Loc -> Token -> Parser RecPatField
 recordPatFieldRest name nameLoc TEqual = defer
   advance
-  p <- parsePat
+  p <- parsePatAlts
   deferPure (RecPatField name nameLoc noBinderId (Some p))
 recordPatFieldRest name nameLoc _ =
   deferPure (RecPatField name nameLoc noBinderId None)
@@ -2374,7 +2412,7 @@ reservedKeywordMsg name = ReservedKeyword name
 reservedOrPatFail : Token -> Parser Pat
 reservedOrPatFail t = match reservedIdentKeyword t
   Some name => fatalP (reservedKeywordMsg name)
-  None => failP "expected a pattern"
+  None => noPatternHere "expected a pattern" t
 
 -- Shares the invocation depth/`maxNestDepth` with `parseAtom` above — a
 -- pattern's own recursive re-entry (`parsePatParen`/`parsePatList` calling back
@@ -2571,7 +2609,7 @@ patParenFor _ = defer
   expectTok TRParen
   deferPure (tuplePatOrSingle ps)
 
--- `p | q | ...` inside parentheses.
+-- `p | q | ...` inside parentheses, a list pattern or a record pattern's field.
 parsePatAlts : Parser Pat
 parsePatAlts = ParserE (ctx pos =>
   placedAt
@@ -2599,7 +2637,7 @@ parsePatList = defer
 patListFor : Token -> Parser Pat
 patListFor TRBracket = emit (PList [])
 patListFor _ = defer
-  ps <- sepBy1 parsePat (expectTok TComma)
+  ps <- sepBy1 parsePatAlts (expectTok TComma)
   optTrailingComma
   expectTok TRBracket
   deferPure (PList ps)
@@ -3427,7 +3465,12 @@ parseDecl = defer
     TNewtype => parseNewtype False
     TLet => parseLetGroupDecl False
     TAt => parseAttrib
+    TLParen => fatalP (GenericParse unnamedDefinitionMsg)
     _ => parseFunOrSig False
+
+unnamedDefinitionMsg : String
+unnamedDefinitionMsg =
+  "a top-level definition starts with its name: Medaka has no user-defined operators, and a top-level binding takes no pattern"
 
 -- `default` prefixes an interface (marks its default methods).  `default impl`
 -- has been removed — afterDefaultFor surfaces a located hint for it.
@@ -3519,7 +3562,7 @@ parseFunOrSig pub = defer
     TIf => failP clauseGuardIf
     TRec => fatalP (reservedKeywordMsg "rec")
     TLet => fatalP (reservedKeywordMsg "let")
-    _ => failP "expected `:` or `=` after the definition head"
+    _ => noPatternHere "expected `:` or `=` after the definition head" t
 
 -- An `if` where a clause's `=` was due: the guard of a `match` arm, written on
 -- a clause.
@@ -4146,6 +4189,8 @@ parseInterface : Bool -> Bool -> Parser Decl
 parseInterface pub isDefault = defer
   kw <- getPos
   expectTok TInterface
+  t <- peekP
+  deferWhen (t == TLParen) (fatalP ifaceConstraintsFirstMsg)
   named <- locatedUpperNameP
   let name = fst named
   let nameLoc = snd named
@@ -4226,6 +4271,7 @@ ifaceBodyFor kw t
   | endsDecl t = defer
     skipNewlines
     deferPure []
+  | t == TFatArrow = fatalP ifaceConstraintsFirstMsg
   | otherwise = fatalProblemAtP missingWhereIfaceMsg kw
 
 ifaceWhereBody : Token -> Parser (List IfaceMethod)
@@ -4371,7 +4417,19 @@ implHead pub kw (TUpper u) = defer
   d <- implRest pub kw n
   deferPure (setDeclNameLoc (locOfSpan ctx s q) d)
 implHead _ _ (TIdent _) = failP namedImplRemovedMsg
+implHead _ _ TLParen = fatalP implConstraintsFirstMsg
 implHead _ _ _ = failP "expected an interface name after `impl`"
+
+-- Constraints written before the head, as a signature writes them.
+implConstraintsFirstMsg : ParseDiagnosticKind
+implConstraintsFirstMsg =
+  GenericParse
+    "an `impl` names its interface first and states its constraints after `requires`, as in `impl Eq (Box a) requires Eq a where`"
+
+ifaceConstraintsFirstMsg : ParseDiagnosticKind
+ifaceConstraintsFirstMsg =
+  GenericParse
+    "an `interface` is named first and states its superinterfaces after `requires`, as in `interface Ord a requires Eq a where`"
 
 implRest : Bool -> Int -> String -> Parser Decl
 implRest pub kw iface = defer
@@ -4421,6 +4479,7 @@ implBodyFor kw t
   | endsDecl t = defer
     skipNewlines
     deferPure []
+  | t == TFatArrow = fatalP implConstraintsFirstMsg
   | otherwise = fatalProblemAtP missingWhereImplMsg kw
 
 implWhereBody : Token -> Parser (List ImplMethod)
@@ -4486,7 +4545,8 @@ implMethodRest name pats TIndent = defer
 implMethodRest name pats TPipe = defer
   arm <- parseGuardArm
   deferPure (ImplMethod name pats (EGuards [arm]))
-implMethodRest _ _ _ = failP "expected `=` or `|` after the method head"
+implMethodRest _ _ t =
+  noPatternHere "expected `=` or `|` after the method head" t
 
 -- a Haskell-style `where` scoping over ALL guard arms (it sits at the guards'
 -- indentation, inside their INDENT block): `guards WHERE INDENT bindings DEDENT
@@ -4514,7 +4574,12 @@ ownLineWhereFor body _ = deferPure body
 parseGuardArms : Parser (List GuardArm)
 parseGuardArms = defer
   skipNewlines
-  guardArmsLoop
+  t <- peekP
+  if t == TEqual then failP equalsLineMsg else guardArmsLoop
+
+equalsLineMsg : String
+equalsLineMsg =
+  "the `=` of a definition goes on the line where its parameters end; move it up, and start the body on the next line"
 
 guardArmsLoop : Parser (List GuardArm)
 guardArmsLoop = ParserE (ctx pos =>
@@ -4587,13 +4652,29 @@ eqGuardShapeP : Parser Bool
 eqGuardShapeP =
   ParserE (ctx pos => POk (eqGuardShapeFrom (contextTokens ctx) pos 0) pos)
 
--- A guard qualifier parses at the expr_or level (mirrors the reference
--- guard_qual): NOT full `parseExpr`, so a trailing `=>` in a match-arm guard
--- isn't swallowed as a lambda, and `<-`/`,` stay as the bind/separator tokens.
+-- A guard qualifier parses at the pipe level, the loosest binary operator: not
+-- full `parseExpr`, so a trailing `=>` in a match-arm guard is not swallowed as a
+-- lambda, and `<-`/`,` stay as the bind/separator tokens.
 parseGuard : Parser Guard
-parseGuard = ParserE (ctx pos =>
+parseGuard = defer
+  t <- peekP
+  if endsLine t then fatalP guardQualLineMsg else guardQual
+
+-- A guard is read to its `=` or `=>`, so a line that ends inside one ended after
+-- its opening word or after a comma.
+guardQualLineMsg : ParseDiagnosticKind
+guardQualLineMsg =
+  GenericParse
+    "the qualifiers of a guard stay on one line; join the next line to this one, or move part of the condition into a function"
+
+endsLine : Token -> Bool
+endsLine (TNewline | TIndent | TDedent) = True
+endsLine _ = False
+
+guardQual : Parser Guard
+guardQual = ParserE (ctx pos =>
   exprThenPat
-    parseOr
+    parsePipe
     isLArrowTok
     exprToPat
     parsePat
@@ -4605,7 +4686,7 @@ parseGuard = ParserE (ctx pos =>
 guardBind : Pat -> Parser Guard
 guardBind p = defer
   expectTok TLArrow
-  rhs <- parseOr
+  rhs <- parsePipe
   deferPure (GBind p rhs)
 
 -- ── data / record declarations ──────────────────────────────────────────
@@ -5114,25 +5195,26 @@ whereBindRest : String -> List Pat -> Token -> Parser (String, List Pat, Expr)
 whereBindRest name [] TColon = defer
   advance
   ty <- parseTy
-  expectTok TEqual
+  localTypeEquals
   body <- parseRhsExpr
   deferPure (name, [], EAnnot body ty)
 whereBindRest name pats TEqual = defer
   advance
-  body <- parseRhsExpr
+  body <- parseBody
   deferPure (name, pats, body)
 whereBindRest name pats TIndent = defer
   advance
   arms <- parseGuardArms
+  body <- guardArmsWhereOpt arms
   expectTok TDedent
-  deferPure (name, pats, EGuards arms)
+  deferPure (name, pats, body)
 whereBindRest name pats TPipe = defer
   arm <- parseGuardArm
   deferPure (name, pats, EGuards [arm])
 whereBindRest _ _ TIf = failP clauseGuardIf
 whereBindRest _ _ TRec = fatalP (reservedKeywordMsg "rec")
 whereBindRest _ _ TLet = fatalP (reservedKeywordMsg "let")
-whereBindRest _ _ _ = failP "expected a body for the `where` binding"
+whereBindRest _ _ t = noPatternHere "expected a body for the `where` binding" t
 
 -- group CONSECUTIVE same-name bindings into one LetBind (mirrors the reference
 -- coalesce_clauses), so `go … = …` over several lines becomes one entry,
@@ -5387,13 +5469,35 @@ letIdentBody : String -> Loc -> List Pat -> Token -> Parser DoStmt
 letIdentBody name nameLoc [] TColon = defer
   advance
   ty <- parseTy
-  expectTok TEqual
+  localTypeEquals
   e1 <- parseRhsExpr
   letIdentRest name nameLoc [] (EAnnot e1 ty)
-letIdentBody name nameLoc pats _ = defer
+letIdentBody _ _ _ TPipe = failP letGuardMsg
+letIdentBody _ _ _ TLBrace = failP recordParamMsg
+letIdentBody name nameLoc pats t = defer
+  u <- peek2P
+  deferWhen (t == TIndent && u == TPipe) (failP letGuardMsg)
+  deferWhen (t == TIndent && u == TEqual) (failP equalsLineMsg)
   expectTok TEqual
   e1 <- parseRhsExpr
   letIdentRest name nameLoc pats e1
+
+-- The `=` after a local binding's type.
+localTypeEquals : Parser Unit
+localTypeEquals = defer
+  t <- peekP
+  if t == TNewline || t == TDedent then
+    failP localSignatureMsg
+  else
+    expectTok TEqual
+
+localSignatureMsg : String
+localSignatureMsg =
+  "a local binding has no signature line of its own; write its type and value together, as in `double : Int -> Int = x => x * 2`, or define the function at the top level"
+
+letGuardMsg : String
+letGuardMsg =
+  "a `let` binding takes no `|` guards; write `if … then … else …` after its `=`, or define the function in a `where`, whose clauses do"
 
 letIdentRest : String -> Loc -> List Pat -> Expr -> Parser DoStmt
 letIdentRest name nameLoc [] e1 = defer

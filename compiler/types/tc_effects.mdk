@@ -65,6 +65,7 @@ import types.tc_diag_text.{
   collapsesEffvarsMsg,
   effectEscapeMsg,
   effectInclusionMsg,
+  storedFunctionHelp,
   signatureRowHelp,
   effectUndeterminedMsg,
   effVarLaunderMsg,
@@ -602,16 +603,19 @@ reportRowFailure mctx group failure =
   else if isNonEmptyL escaping && isEmptyL upperCells then
     reportRowLeak mctx group failure.esfContext.osFn escaping upper
   else
-    pushTypeError
-      mctx
-      TEffectLaunder
-      (effectInclusionMsg
-        failure.esfContext.osFn
-        escaping
-        (ppEachShared (Ref names) (Ref 0) [
-          TEff failure.esfLower,
-          TEff failure.esfUpper,
-        ]))
+    let fn = failure.esfContext.osFn
+    let storesFunction =
+      isEmptyL escaping && isEmptyL upper && isEmptyL upperCells
+    pushTypeErrorHelp mctx TEffectLaunder (effectInclusionMsg
+      fn
+      escaping
+      (ppEachShared (Ref names) (Ref 0) [
+        TEff failure.esfLower,
+        TEff failure.esfUpper,
+      ])) (if storesFunction then
+      storedFunctionHelp fn
+    else
+      "")
   ()
 
 -- The names the signature of [fn] gives its row variables, each for the cell

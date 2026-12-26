@@ -1,5 +1,5 @@
 # META
-source_lines=221
+source_lines=236
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-accumulator-append: `acc ++ e` grown across iterations of a loop (a self-call argument, `r := !r ++ e`, a fold lambda). Cons then `reverse`, collect then join once, or use a builder.
@@ -56,7 +56,7 @@ rule =
       summary =
         "`acc ++ e` grown across a loop: each step copies the whole accumulator. Cons then `reverse`, collect then join once, or use a builder",
       doc =
-        "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end",
+        "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`, unless the fold starts from `empty` and nothing shows the accumulator to be a list or a string. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end",
       category = Perf,
       scope = Universal,
       ratchet = Gated,
@@ -179,19 +179,34 @@ refFinding fallback (loc, op) = report (orElseLoc loc fallback) (refMessage op)
 
 -- ── fold lambdas ─────────────────────────────────────────────────────────────
 
--- A fold call is reported where its lambda is the last argument given: a call
--- supplies the lambda once, so the later partial prefixes of the same call are
--- not reported again.
+-- A fold call is reported where its start is given, the argument after the lambda.
+-- A start of `empty` says only that the accumulator is some `Monoid`, and `++` of
+-- a sum or a maximum copies nothing, so there the appended piece has to show that it
+-- is a list or a string.
 foldFindings : Ctx -> Expr -> List Finding
 foldFindings ctx e
   | ctx.ctxInTest = []
   | otherwise = match e
-    EApp _ a => match unwrapLoc a
-      ELam _ _ => match foldVerdict e
-        FoldAppends => [report (orElseLoc (firstLoc e) ctx.ctxSpan) foldMessage]
+    EApp call start => match unwrapLoc call
+      folded@(EApp _ a) => match unwrapLoc a
+        ELam _ body if not (isEmptyMethod start)
+          || showsCopy body => match foldVerdict folded
+          FoldAppends =>
+            [report (orElseLoc (firstLoc folded) ctx.ctxSpan) foldMessage]
+          _ => []
         _ => []
       _ => []
     _ => []
+
+isEmptyMethod : Expr -> Bool
+isEmptyMethod e = match unwrapLoc e
+  EVar "empty" => True
+  _ => False
+
+showsCopy : Expr -> Bool
+showsCopy body = match kindOf body
+  OpUnknown => False
+  OpList | OpString => True
 
 -- ── findings ─────────────────────────────────────────────────────────────────
 
@@ -236,7 +251,7 @@ foldMessage =
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "FileScopes" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "appArgsOf" false) (mem "firstLoc" false) (mem "ruleNameAccumulatorAppend" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameAccumulatorAppend")) (fa "summary" (ELit (LString "`acc ++ e` grown across a loop: each step copies the whole accumulator. Cons then `reverse`, collect then join once, or use a builder"))) (fa "doc" (ELit (LString "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end"))) (fa "category" (EVar "Perf")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleAccumulatorAppend")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameAccumulatorAppend")) (fa "summary" (ELit (LString "`acc ++ e` grown across a loop: each step copies the whole accumulator. Cons then `reverse`, collect then join once, or use a builder"))) (fa "doc" (ELit (LString "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`, unless the fold starts from `empty` and nothing shows the accumulator to be a list or a string. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end"))) (fa "category" (EVar "Perf")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleAccumulatorAppend")) (EVar "None")))
 (DTypeSig false "ruleAccumulatorAppend" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleAccumulatorAppend" (PWild PWild (PVar "facts") PWild PWild) (EIf (EApp (EApp (EVar "contains") (ELit (LString "++"))) (EFieldAccess (EVar "facts") "ffSrc")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "factScopes") (EVar "facts"))) (DoExpr (EListLit (EApp (EVar "OnDecl") (EApp (EVar "declFindings") (EVar "scopes"))) (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KLetGroup"))) (EApp (EVar "localFindings") (EVar "scopes"))) (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KApp"))) (EVar "foldFindings"))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "declFindings" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding"))))))
@@ -277,7 +292,11 @@ foldMessage =
 (DTypeSig false "refFinding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Operand")) (TyCon "Finding"))))
 (DFunDef false "refFinding" ((PVar "fallback") (PTuple (PVar "loc") (PVar "op"))) (EApp (EApp (EVar "report") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EVar "fallback"))) (EApp (EVar "refMessage") (EVar "op"))))
 (DTypeSig false "foldFindings" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))
-(DFunDef false "foldFindings" ((PVar "ctx") (PVar "e")) (EIf (EFieldAccess (EVar "ctx") "ctxInTest") (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EApp" PWild (PVar "a")) () (EMatch (EApp (EVar "unwrapLoc") (EVar "a")) (arm (PCon "ELam" PWild PWild) () (EMatch (EApp (EVar "foldVerdict") (EVar "e")) (arm (PCon "FoldAppends") () (EListLit (EApp (EApp (EVar "report") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstLoc") (EVar "e"))) (EFieldAccess (EVar "ctx") "ctxSpan"))) (EVar "foldMessage")))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "foldFindings" ((PVar "ctx") (PVar "e")) (EIf (EFieldAccess (EVar "ctx") "ctxInTest") (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EApp" (PVar "call") (PVar "start")) () (EMatch (EApp (EVar "unwrapLoc") (EVar "call")) (arm (PAs "folded" (PCon "EApp" PWild (PVar "a"))) () (EMatch (EApp (EVar "unwrapLoc") (EVar "a")) (arm (PCon "ELam" PWild (PVar "body")) ((GBool (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isEmptyMethod") (EVar "start"))) (EApp (EVar "showsCopy") (EVar "body"))))) (EMatch (EApp (EVar "foldVerdict") (EVar "folded")) (arm (PCon "FoldAppends") () (EListLit (EApp (EApp (EVar "report") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstLoc") (EVar "folded"))) (EFieldAccess (EVar "ctx") "ctxSpan"))) (EVar "foldMessage")))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isEmptyMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isEmptyMethod" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PLit (LString "empty"))) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "showsCopy" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "showsCopy" ((PVar "body")) (EMatch (EApp (EVar "kindOf") (EVar "body")) (arm (PCon "OpUnknown") () (EVar "False")) (arm (POr (PCon "OpList") (PCon "OpString")) () (EVar "True"))))
 (DTypeSig false "report" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))
 (DFunDef false "report" ((PVar "loc") (PVar "message")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameAccumulatorAppend")) (fa "message" (EVar "message")) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "fixes" (TyFun (TyCon "Operand") (TyCon "String")))
@@ -303,7 +322,7 @@ foldMessage =
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "FileScopes" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "appArgsOf" false) (mem "firstLoc" false) (mem "ruleNameAccumulatorAppend" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameAccumulatorAppend")) (fa "summary" (ELit (LString "`acc ++ e` grown across a loop: each step copies the whole accumulator. Cons then `reverse`, collect then join once, or use a builder"))) (fa "doc" (ELit (LString "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end"))) (fa "category" (EVar "Perf")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleAccumulatorAppend")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameAccumulatorAppend")) (fa "summary" (ELit (LString "`acc ++ e` grown across a loop: each step copies the whole accumulator. Cons then `reverse`, collect then join once, or use a builder"))) (fa "doc" (ELit (LString "Appending to the end of an accumulator copies the accumulator, so a loop that does it once per step does work quadratic in the length of the result. The rule reports three shapes: a self-call that passes `acc ++ e` for one of its own parameters, `r := !r ++ e` on a `Ref` inside a self-recursive function, and a fold lambda `acc x => acc ++ ...`, unless the fold starts from `empty` and nothing shows the accumulator to be a list or a string. The same holds for a `List`, a `String` and a `Bytes`. `e ++ acc` is not reported: for a `List` it costs only the length of `e`, while a `String`, `Bytes` or `Array` copies both operands. A partial application and a call to a different function (mutual recursion) are not self-calls.\n\nCons the new element and `reverse` once at the end, collect the pieces and join them once (`concat`, `joinWith`), or use a builder. A loop whose bound is small and fixed can carry a `-- lint-disable-next-line rule-accumulator-append` with the bound as its reason.\n\nBefore:\n  go acc (x :: xs) = go (acc ++ [f x]) xs\nAfter:\n  go acc (x :: xs) = go (f x :: acc) xs  -- and `reverse acc` at the end"))) (fa "category" (EVar "Perf")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleAccumulatorAppend")) (EVar "None")))
 (DTypeSig false "ruleAccumulatorAppend" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleAccumulatorAppend" (PWild PWild (PVar "facts") PWild PWild) (EIf (EApp (EApp (EVar "contains") (ELit (LString "++"))) (EFieldAccess (EVar "facts") "ffSrc")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "factScopes") (EVar "facts"))) (DoExpr (EListLit (EApp (EVar "OnDecl") (EApp (EVar "declFindings") (EVar "scopes"))) (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KLetGroup"))) (EApp (EVar "localFindings") (EVar "scopes"))) (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KApp"))) (EVar "foldFindings"))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "declFindings" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding"))))))
@@ -344,7 +363,11 @@ foldMessage =
 (DTypeSig false "refFinding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Operand")) (TyCon "Finding"))))
 (DFunDef false "refFinding" ((PVar "fallback") (PTuple (PVar "loc") (PVar "op"))) (EApp (EApp (EVar "report") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EVar "fallback"))) (EApp (EVar "refMessage") (EVar "op"))))
 (DTypeSig false "foldFindings" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))
-(DFunDef false "foldFindings" ((PVar "ctx") (PVar "e")) (EIf (EFieldAccess (EVar "ctx") "ctxInTest") (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EApp" PWild (PVar "a")) () (EMatch (EApp (EVar "unwrapLoc") (EVar "a")) (arm (PCon "ELam" PWild PWild) () (EMatch (EApp (EVar "foldVerdict") (EVar "e")) (arm (PCon "FoldAppends") () (EListLit (EApp (EApp (EVar "report") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstLoc") (EVar "e"))) (EFieldAccess (EVar "ctx") "ctxSpan"))) (EVar "foldMessage")))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "foldFindings" ((PVar "ctx") (PVar "e")) (EIf (EFieldAccess (EVar "ctx") "ctxInTest") (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "EApp" (PVar "call") (PVar "start")) () (EMatch (EApp (EVar "unwrapLoc") (EVar "call")) (arm (PAs "folded" (PCon "EApp" PWild (PVar "a"))) () (EMatch (EApp (EVar "unwrapLoc") (EVar "a")) (arm (PCon "ELam" PWild (PVar "body")) ((GBool (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isEmptyMethod") (EVar "start"))) (EApp (EVar "showsCopy") (EVar "body"))))) (EMatch (EApp (EVar "foldVerdict") (EVar "folded")) (arm (PCon "FoldAppends") () (EListLit (EApp (EApp (EVar "report") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstLoc") (EVar "folded"))) (EFieldAccess (EVar "ctx") "ctxSpan"))) (EVar "foldMessage")))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit)))) (arm PWild () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isEmptyMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isEmptyMethod" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PLit (LString "empty"))) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "showsCopy" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "showsCopy" ((PVar "body")) (EMatch (EApp (EVar "kindOf") (EVar "body")) (arm (PCon "OpUnknown") () (EVar "False")) (arm (POr (PCon "OpList") (PCon "OpString")) () (EVar "True"))))
 (DTypeSig false "report" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))
 (DFunDef false "report" ((PVar "loc") (PVar "message")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameAccumulatorAppend")) (fa "message" (EVar "message")) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 (DTypeSig false "fixes" (TyFun (TyCon "Operand") (TyCon "String")))

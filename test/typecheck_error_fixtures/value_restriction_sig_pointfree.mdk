@@ -3,9 +3,9 @@
 -- a closure over it.  A signature `weird : a -> a` does not make the RHS a value —
 -- generalizing it shares that one cell across every instantiation, so a String
 -- read back through the Int instantiation segfaulted the native binary.  Under
--- DICT-SEMANTICS §4.1 G2 the decision is syntactic: `weird` stays monomorphic,
--- and its two uses at Int and String are a type error.  (Write
--- `weird x = mk () x` to make it a value.)
+-- DICT-SEMANTICS §4.1 G2 the decision is syntactic: the signature is refused, and
+-- the uses are read at the type it declares, so they add no errors of their own.
+-- (Write `weird x = mk () x` to make it a value.)
 mk : Unit -> (a -> a)
 mk u =
   let r = Ref None

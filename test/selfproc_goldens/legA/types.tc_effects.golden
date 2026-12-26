@@ -26,8 +26,6 @@ declaredArgEffNames : ModuleCtx -> Ty -> List String
 declaredEffectTail : Ty -> List String
 declaredEffects : GraphCtx -> Ty -> List Atom
 declaredEffectsOpen : ModuleCtx -> Ty -> Bool
-declaredRowName : (String, Mono) -> Option (Int, String)
-declaredRowNames : Option GroupCtx -> String -> TypeNames
 deferEscapes : GroupCtx -> String -> List Atom -> Unit
 deferredOf : GroupCtx -> String -> List Atom
 displayIsPrelude : TcEnv -> Bool

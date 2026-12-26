@@ -1,5 +1,5 @@
 # META
-source_lines=335
+source_lines=333
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_calls.mdk — the shared reader of a discarded call: given a
@@ -83,14 +83,12 @@ public export data Verdict = Discard Ty | Abstain AbstainReason
 
 -- `Ty` has no `Eq`, so `deriving` is unavailable: two results are equal when
 -- they print the same.
--- lint-disable-next-line rule-hand-rolled-derivable
 impl Eq Verdict where
   eq (Discard a) (Discard b) = ppTy a == ppTy b
   eq (Abstain a) (Abstain b) = a == b
   eq _ _ = False
 
 -- `Ty` has no `Debug` either; the rendering is the printed type.
--- lint-disable-next-line rule-hand-rolled-derivable
 impl Debug Verdict where
   debug (Discard t) = "Discard (\{ppTy t})"
   debug (Abstain r) = "Abstain \{debug r}"

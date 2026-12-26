@@ -45,7 +45,7 @@ import ir.core_ir.{CProgram}
 import frontend.parser.{parse, parseWithPositions}
 import tools.lint.{lintProgram, allRules, emptyStdlibIndex}
 import frontend.desugar.{desugar, desugarPrelude}
-import frontend.resolve.{userModuleId, openWalk, resolveFile}
+import frontend.resolve.{userModuleId, openWalk, resolveFile, resolvedErrors}
 import frontend.marker.{markWithPrelude}
 import types.typecheck.{
   defaultDriveInputs,
@@ -61,10 +61,10 @@ import ir.core_ir_lower.{
 import ir.dce.{dceFilter}
 import types.tc_types.{DriveOutputs}
 import types.private_mangle.{mangleUnits, mangleUnitsEv}
-import types.program_facts.{factsOfElabSources, factsWithEvidence}
+import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import backend.emit_plan.{buildEmitPlan}
 
-import backend.llvm_emit.{emitProgram, makeEmitInput}
+import backend.llvm_emit.{EmitInput, emitProgram, makeEmitInput}
 -- `backend.wasm_emit` is the SECOND backend, and it exports its own `emitProgram` —
 -- that name collides with the LLVM
 -- names above. Aliased on import, exactly as tools/snapshot.mdk does for the same
@@ -351,51 +351,12 @@ runStaged on targetPath rsrc csrc tsrc =
     (allocSnap () - aMg0)
     declsOp
     (opSnap () - oMg0)
-  -- tLw*/aLw* — NOT tL*: the `lint` stage below independently uses tL0/tL1/aL0.
-  -- Both stages landed in the same merge; today the shadowing is harmless only
-  -- because these are consumed before lint rebinds them, which is exactly the kind
-  -- of accident a reorder turns into a silently wrong timing. Keep them distinct.
-  let tLw0 = now ()
-  let aLw0 = allocSnap ()
-  let oLw0 = opSnap ()
-  let cprog =
-    lowerProgramEmitWith
-      (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
-      live
-  let tLw1 = now ()
-  emitPhaseAO
-    on
-    "lower"
-    (tLw1 - tLw0)
-    (allocSnap () - aLw0)
-    declsOp
-    (opSnap () - oLw0)
-  let tE0 = now ()
-  let aE0 = allocSnap ()
-  let oE0 = opSnap ()
-  result
-    (refuseLlvmSymbolDefects targetPath)
-    (_ => ())
-    (emitProgram
-      input
-      (buildEmitPlan LlvmBackend (runtimeDomain (externDecls rDecls)) cprog)
-      cprog)
-  let tE1 = now ()
-  emitPhaseAO
-    on
-    "emit"
-    (tE1 - tE0)
-    (allocSnap () - aE0)
-    declsOp
-    (opSnap () - oE0)
-  -- WASM EMIT — issue #359's second half (the llvm `emit` stage above grades only
-  -- llvm_emit; this stage grades the separate ~10k-line wasm_emit backend, which
-  -- has its own complexity class from llvm's — see #381/#401). DCE-exercised
-  -- exactly as `lower`/`emit` are, needs no wasm toolchain (renders text WAT
-  -- only, never assembled/run), and is opt-in via MEDAKA_PERF_WASM (see
-  -- `wasmStage` below) because it is ~10x slower than llvm_emit on identical
-  -- input. Full backend-divergence spec: `docs/spec/WASM-SEMANTICS.md` §6.
-  wasmStage on (perfWasmEnabled ()) outputs rDecls live cprog declsOp
+  -- A program resolve rejected has no backend stage, as in a build: its elaboration
+  -- publishes no instance rows (`buildDispositions`), so its emission would be refused.
+  if isEmpty (resolvedErrors resolved) then
+    let facts =
+      withSymbolOrigins origins (factsWithEvidence evTable externFacts)
+    backendStages on targetPath declsOp rDecls outputs facts input live
   -- fmt: the whole comment-preserving format pass (collectComments +
   -- parseWithPositions + formatParsed).  Profiled because it was NOT before, and
   -- an unprofiled pass is where a quadratic hides: the comment side-channel's
@@ -461,6 +422,56 @@ runStaged on targetPath rsrc csrc tsrc =
     declsOp
     (opSnap () - oL0)
   emitTotalA on (tL1 - tTotal) (allocSnap () - aTotal)
+
+-- Lowering and emission of a program the front end accepted.
+backendStages : Bool ->
+  String ->
+  String ->
+  List Decl ->
+  DriveOutputs ->
+  ProgramFacts ->
+  EmitInput ->
+  List Decl ->
+  <IO> Unit
+backendStages on targetPath declsOp rDecls outputs facts input live =
+  let tLw0 = now ()
+  let aLw0 = allocSnap ()
+  let oLw0 = opSnap ()
+  let cprog = lowerProgramEmitWith facts live
+  let tLw1 = now ()
+  emitPhaseAO
+    on
+    "lower"
+    (tLw1 - tLw0)
+    (allocSnap () - aLw0)
+    declsOp
+    (opSnap () - oLw0)
+  let tE0 = now ()
+  let aE0 = allocSnap ()
+  let oE0 = opSnap ()
+  result
+    (refuseLlvmSymbolDefects targetPath)
+    (_ => ())
+    (emitProgram
+      input
+      (buildEmitPlan LlvmBackend (runtimeDomain (externDecls rDecls)) cprog)
+      cprog)
+  let tE1 = now ()
+  emitPhaseAO
+    on
+    "emit"
+    (tE1 - tE0)
+    (allocSnap () - aE0)
+    declsOp
+    (opSnap () - oE0)
+  -- WASM EMIT — issue #359's second half (the llvm `emit` stage above grades only
+  -- llvm_emit; this stage grades the separate ~10k-line wasm_emit backend, which
+  -- has its own complexity class from llvm's — see #381/#401). DCE-exercised
+  -- exactly as `lower`/`emit` are, needs no wasm toolchain (renders text WAT
+  -- only, never assembled/run), and is opt-in via MEDAKA_PERF_WASM (see
+  -- `wasmStage` below) because it is ~10x slower than llvm_emit on identical
+  -- input. Full backend-divergence spec: `docs/spec/WASM-SEMANTICS.md` §6.
+  wasmStage on (perfWasmEnabled ()) outputs rDecls live cprog declsOp
 
 -- The `wasm-emit` stage, OPT-IN on MEDAKA_PERF_WASM (2nd arg). Off => `()`, and the
 -- WAT is never rendered.

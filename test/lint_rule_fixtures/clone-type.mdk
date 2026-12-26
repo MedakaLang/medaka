@@ -74,3 +74,9 @@ pick t0 = do
   t <- mkTwo t0
   match t
     First v => pure v
+
+-- NEGATIVE: a recursive type; `Result` holds no value of its own type.
+data Tree2 = Leaf2 Int | Branch2 (List Tree2)
+
+-- NEGATIVE: the same through a record payload, in `Option`'s shape.
+data Chain2 = End2 | Link2 { next : Array (Int, Chain2) }

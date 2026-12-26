@@ -283,7 +283,11 @@ Set.size (S.fromList [1])
 """
   let expected = "\{banner}> > 1 : Int\n> > 2 : Int\n> > 3 : Int\n> > "
   expectEqual
-    (Ok (0, expected, "<repl>: unbound variable `Set`\n"))
+    (Ok (
+      0,
+      expected,
+      "<repl>: unbound variable `Set`\n  help: add `import set`, which binds the qualifier `Set`\n",
+    ))
     (prompt source)
 
 test "a function prints its general type and a value of a polymorphic type renders" =

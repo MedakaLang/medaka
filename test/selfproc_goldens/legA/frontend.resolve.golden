@@ -299,9 +299,12 @@ propParamBinder : PropParam -> (String, BinderId)
 pubErr : ModuleExports -> String -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
 publicTwin : List (String, List String) -> String -> Option (String, String)
+qualifiedParts : String -> Option (String, String)
+readsTypeAsModule : Env -> Scope -> String -> String -> Bool
 realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> ImportAdds
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
+recPatFieldName : RecPatField -> String
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 recordCtorsOf : Map String ModuleExports -> String -> List String
 reexportLeaks : ModuleExports -> ModuleExports -> (UsePath, Loc) -> List ResError

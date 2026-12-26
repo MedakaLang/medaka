@@ -405,8 +405,11 @@ playground is the site: static Cloudflare Pages, compiler in WasmGC. Deploy:
 - ⚠️ **[DG-REMOVED]** `function`, `let mut`, backtick infix, `record`, let-else, named impls,
   `default impl` and `@Name` are hard parse errors. let-else gives a generic "unexpected
   `else`". Full table: `docs/spec/SYNTAX.md` § "Removed — do not use".
-- 🛠️ **[SC-SCRIPT]** A throwaway script (an edit of files, a census, a report from JSON or
-  `git`) is Medaka, not a Python or shell heredoc: load **`medaka-script`**. An edit is one call:
+- 🚨 **[SC-SCRIPT]** A throwaway script (an edit of files, a census, a report from JSON or
+  `git`) is written in Medaka: load **`medaka-script`**. Throwaway Python (`python3 -c`, a Python
+  heredoc, a scratch `.py`) is refused by a hook, and a shell heredoc is not the way round it.
+  Python is only for what Medaka cannot do, and the script then says so on a line
+  `# python-because: <what Medaka cannot do here>`; the reasons are read. An edit is one call:
   ```sh
   ./medaka run - <<'EOF'
   import fs.{editFile}

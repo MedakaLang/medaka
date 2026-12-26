@@ -50,8 +50,8 @@ checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
 checkExternAliases : ModuleCtx -> List Decl -> Unit
 checkExternAliasesDecl : ModuleCtx -> Decl -> Unit
 checkExternAtom : ModuleCtx -> EffAtomTy -> Unit
-checkHeadKinds : ModuleCtx -> String -> Option Loc -> List String -> List (Option KindAnn) -> List Ty -> Unit
-checkHeadKindsGo : ModuleCtx -> String -> Option Loc -> List String -> List Ty -> List String -> List (Option KindAnn) -> Unit
+checkHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List Ty -> Unit
+checkHeadKindsGo : ModuleCtx -> String -> List String -> List Ty -> List String -> List (Option KindAnn) -> Unit
 checkIfaceHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List IfaceMethod -> Unit
 checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
 checkOneEffectParam : ModuleCtx -> EffLabel -> Param -> EffParamTy -> Unit
