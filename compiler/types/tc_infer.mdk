@@ -178,7 +178,7 @@ import types.tc_decls.{
   headAnnotTy,
 }
 import types.tc_solve.{
-  determineByUniqueInstance,
+  determineKeeping,
   goalsMark,
   improveAnnotatedGoals,
   isLocalAbsName,
@@ -3240,8 +3240,11 @@ inferHeadAnnot env e ty =
 -- first, and a literal among them is a plain `String` by then.
 --
 -- Nothing of [expected] is bound by the commit: its variables are the
--- context's.  With no instance or with two, nothing is committed and the
--- entries are read as they always were.
+-- context's.  One of them that has no type yet can still take any, so an
+-- instance that needs it at some type is a candidate too
+-- (`determineKeeping`): the commit is made only where no later reading can
+-- bring a second instance.  With no candidate or with two, nothing is
+-- committed and the entries are read as they always were.
 inferPinnedAt : TcEnv -> Expr -> Ty -> Mono -> Mono
 inferPinnedAt env e ty expected =
   let mctx = env.teDyn.dcModule
@@ -3254,7 +3257,7 @@ inferPinnedAt env e ty expected =
       match resultAfterArrows 1 ft
         Some res =>
           unifyIn env.teDyn res annot
-          determineByUniqueInstance
+          determineKeeping
             mctx
             (omFromNames (map intToString (monoUnboundIds annot)) omEmpty)
             (wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0)
