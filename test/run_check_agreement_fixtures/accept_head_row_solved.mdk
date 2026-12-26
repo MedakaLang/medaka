@@ -1,0 +1,150 @@
+-- EFFECTS-SEMANTICS §6.9: an unsolved row of a goal is solved from the instance the goal
+-- takes, or from the given that states it.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+quiet : Unit -> <> Int
+quiet () = 7
+
+run1 : (Unit -> <e> Int) -> <e> Int
+run1 f = f ()
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+both : (a -> <e> Int) -> (a -> <e> Int) -> a -> <e> Int
+both f g x = f x + g x
+
+data B a = B a
+
+data Job (e : Effect) = Job (Unit -> <e> Int)
+
+work : Job e -> <e> Int
+work (Job f) = f ()
+
+interface Rank k b where
+  rank : List k -> b
+
+impl Rank Int (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+impl Rank String (Unit -> <> Int) where
+  rank _ = quiet
+
+interface Pair k b c where
+  pair : List k -> (b, c)
+
+impl Pair k (Unit -> <e> Int) (Unit -> <e> Int) where
+  pair _ = (_ => 1, _ => 2)
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k (j, Unit -> <e> Int) (j, Unit -> <e> Int) where
+  conv _ x = x
+
+interface Same k a b where
+  same : List k -> a -> b
+
+impl Same k a a where
+  same _ x = x
+
+via : Same k a b => List k -> a -> b
+via ks x = same ks x
+
+interface Slot a k b where
+  slot : a -> k -> b
+
+impl Slot (B a) Int a where
+  slot (B x) _ = x
+
+interface Uses k a where
+  uses : List k -> a -> Int
+
+impl Uses k (Unit -> <Stdout> Int) where
+  uses _ _ = 1
+
+interface Jobs k b where
+  jobs : List k -> b
+
+impl Jobs Int (Job <Stdout>) where
+  jobs _ = Job loud
+
+impl Jobs String (Job <>) where
+  jobs _ = Job quiet
+
+-- The row an instance head writes out.
+written : Unit -> <Stdout> Int
+written () = run1 (rank [1])
+
+empty : Unit -> <> Int
+empty () = run1 (rank [""])
+
+-- A row variable the head writes twice.
+split : Unit -> <Stdout> Int
+split () =
+  let (_, h) = conv [1] (True, loud)
+  h ()
+
+splitQuiet : Unit -> <> Int
+splitQuiet () =
+  let (_, h) = conv [1] (True, quiet)
+  h ()
+
+-- A type variable the head repeats, in a recursive group.
+ev n = if n == 0 then slot (B loud) 1 () else od (n - 1)
+
+od n = ev n
+
+evQ n = if n == 0 then slot (B quiet) 1 () else odQ (n - 1)
+
+odQ n = evQ n
+
+grouped : Unit -> <> Int
+grouped () = odQ 1
+
+-- A row only the partner's type mentions.
+step n ks h = if n == 0 then app (via ks h) else next (n - 1)
+
+next n = step n [1] quiet
+
+nextOpen n = stepOpen n [] quiet
+
+stepOpen n ks h = if n == 0 then app (via ks h) else nextOpen (n - 1)
+
+-- An index of a data type.
+job : Unit -> <Stdout> Int
+job () = work (jobs [1])
+
+jobQuiet : Unit -> <> Int
+jobQuiet () = work (jobs [""])
+
+-- A row in an argument position: the head's row bounds the values passed.
+sinks = both (uses [1]) run1
+
+-- Two rows of one goal with nothing else to say what they are: the least one.
+least : Unit -> <> Int
+least () =
+  let (f, g) = pair [1]
+  f () + g ()
+
+-- A given.
+given : Rank k (Unit -> <Stdout> Int) => List k -> <Stdout> Int
+given ks = run1 (rank ks)
+
+main =
+  println (written ())
+  println (empty ())
+  println (split ())
+  println (splitQuiet ())
+  println (od 1)
+  println (grouped ())
+  println (next 1)
+  println (nextOpen 1)
+  println (job ())
+  println (jobQuiet ())
+  println (sinks quiet)
+  println (least ())
+  println (given [1])

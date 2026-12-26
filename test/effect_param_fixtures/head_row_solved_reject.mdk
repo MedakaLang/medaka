@@ -1,0 +1,125 @@
+-- EFFECTS-SEMANTICS §6.9, the twins of `test/run_check_agreement_fixtures/accept_head_row_solved.mdk`: a row solved from an
+-- instance is the row of the value, so none of these reaches a `<>` slot.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+quiet : Unit -> <> Int
+quiet () = 7
+
+run1 : (Unit -> <e> Int) -> <e> Int
+run1 f = f ()
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+both : (a -> <e> Int) -> (a -> <e> Int) -> a -> <e> Int
+both f g x = f x + g x
+
+data B a = B a
+
+data Job (e : Effect) = Job (Unit -> <e> Int)
+
+work : Job e -> <e> Int
+work (Job f) = f ()
+
+interface Rank k b where
+  rank : List k -> b
+
+impl Rank Int (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+impl Rank String (Unit -> <> Int) where
+  rank _ = quiet
+
+interface Pair k b c where
+  pair : List k -> (b, c)
+
+impl Pair k (Unit -> <e> Int) (Unit -> <e> Int) where
+  pair _ = (_ => 1, _ => 2)
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k (j, Unit -> <e> Int) (j, Unit -> <e> Int) where
+  conv _ x = x
+
+interface Same k a b where
+  same : List k -> a -> b
+
+impl Same k a a where
+  same _ x = x
+
+via : Same k a b => List k -> a -> b
+via ks x = same ks x
+
+interface Slot a k b where
+  slot : a -> k -> b
+
+impl Slot (B a) Int a where
+  slot (B x) _ = x
+
+interface Uses k a where
+  uses : List k -> a -> Int
+
+impl Uses k (Unit -> <Stdout> Int) where
+  uses _ _ = 1
+
+interface Jobs k b where
+  jobs : List k -> b
+
+impl Jobs Int (Job <Stdout>) where
+  jobs _ = Job loud
+
+impl Jobs String (Job <>) where
+  jobs _ = Job quiet
+
+written : Unit -> <> Int
+written () = run1 (rank [1])
+
+split : Unit -> <> Int
+split () =
+  let (_, h) = conv [1] (True, loud)
+  h ()
+
+ev n = if n == 0 then slot (B loud) 1 () else od (n - 1)
+
+od n = ev n
+
+grouped : Unit -> <> Int
+grouped () = od 1
+
+step n ks h = if n == 0 then app (via ks h) else next (n - 1)
+
+next n = step n [1] loud
+
+stepOpen n ks h = if n == 0 then app (via ks h) else nextOpen (n - 1)
+
+nextOpen n = stepOpen n [] loud
+
+job : Unit -> <> Int
+job () = work (jobs [1])
+
+sinks = both (uses [1]) run1
+
+sunk : Unit -> <> Int
+sunk () = sinks quiet
+
+given : Rank k (Unit -> <Stdout> Int) => List k -> <> Int
+given ks = run1 (rank ks)
+
+-- One row for two goals whose instances write two.
+twoRows : Unit -> <Stdout> Int
+twoRows () =
+  let f = rank [1]
+  let g = if 1 == 1 then f else rank [""]
+  g ()
+
+twoRowsSwapped : Unit -> <Stdout> Int
+twoRowsSwapped () =
+  let f = rank [""]
+  let g = if 1 == 1 then f else rank [1]
+  g ()
+
+main = println 1

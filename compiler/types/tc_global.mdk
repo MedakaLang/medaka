@@ -75,10 +75,7 @@ import types.tc_mono.{
   monoUnboundIds,
   peelQual,
   sigTvarIds,
-  stripTyWrap,
   tyAppSpine,
-  tyStep,
-  tyStructEq,
   tyvarId,
   tyVarNames,
 }
@@ -125,6 +122,7 @@ import types.tc_state.{
 import types.tc_env.{
   aliasRow,
   moduleReaches,
+  sameIfaceDecl,
   appliedKinds,
   tabNameLookup,
   anyKRow,
@@ -176,6 +174,7 @@ import types.tc_unify.{
   freshTvMap,
   instantiateMethodTracked,
   poisonVars,
+  resolvePendingJoins,
   rowInto,
   settlePatLitsDeclared,
   unifyInto,
@@ -215,6 +214,7 @@ import types.tc_solve_entail.{
   goalRows,
   reqWalkEnter,
   reqWalkStart,
+  headHoldsAt,
   superParamsOf,
 }
 import types.tc_solve.{
@@ -224,10 +224,12 @@ import types.tc_solve.{
   improveByUniqueImpl,
   settleDeterminedReads,
   declaredHeadInstance,
+  rigidArgs,
   DeclaredHeadInstance(..),
   solvedOnWalk,
   uOblArgs,
 }
+import types.tc_goal_rows.{scopeRows, settleGoalRows}
 import types.tc_solve_check.{
   callOblsWindow,
   callPredOf,
@@ -1268,7 +1270,7 @@ checkSuperImpls mctx userDecls ce ie cur =
 -- head variables rigid, or every binder that reduces `C ts` drops it.  A goal of the
 -- selected instance's context is reduced through the instances as W3-inst's are; a
 -- leaf that is no given is reported at the impl.  A super goal no given answers and
--- no impl row covers (`superRowExists`) is a missing super impl, reported at the impl
+-- no impl row covers (`superRowHolds`) is a missing super impl, reported at the impl
 -- whether its head is concrete or parametric.  Direct supers suffice because every
 -- impl is checked, the super's own impl included.
 --
@@ -1312,7 +1314,6 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
         scLoc = loc,
         scDerived = derived,
       }
-      let subst = zip (ceRowTyparams r) tys
       let argsOf =
         sup =>
           mapAll
@@ -1322,8 +1323,7 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
         (_ sup => match argsOf sup
           Some supArgs =>
             let supRef = superIfaceRef sup
-            let covered = _ => superRowExists (ieRowsAll ie) subst sup
-            checkSuperInstanceContext mctx check supRef supArgs covered
+            checkSuperInstanceContext mctx check ie supRef supArgs
           None => ())
         ()
         (ceRowSupers r)
@@ -1366,17 +1366,18 @@ data SuperCheck = SuperCheck {
 -- goal is solved once per walk (`solvedOnWalk`).
 checkSuperInstanceContext : ModuleCtx ->
   SuperCheck ->
+  ImplEnv ->
   IfaceRef ->
   List Mono ->
-  (Unit -> Bool) ->
   Unit
-checkSuperInstanceContext mctx sc sup supArgs covered
+checkSuperInstanceContext mctx sc ie sup supArgs
   | anyList (givenAnswers sup supArgs) sc.scGivens = ()
   | otherwise =
     match declaredHeadInstance (siteFor mctx) sc.scHeadIds sup supArgs
-      DeclaredRowsDiffer => reportMissingSuperImpl mctx sc sup supArgs
+      DeclaredHeadDiffers => reportMissingSuperImpl mctx sc sup supArgs
       DeclaredNoMatch =>
-        if not (covered ()) then reportMissingSuperImpl mctx sc sup supArgs
+        if not (superRowHolds (siteFor mctx) ie sc sup supArgs) then
+          reportMissingSuperImpl mctx sc sup supArgs
       DeclaredContext ctx =>
         let walk = reqWalkStart ()
         let leaves = flatMap (g => superContextLeaves walk (fst g) (snd g)) ctx
@@ -1398,17 +1399,27 @@ checkSuperInstanceContext mctx sc sup supArgs covered
             args
             (_ =>
               match declaredHeadInstance (siteFor mctx) sc.scHeadIds iface args
-                DeclaredRowsDiffer | DeclaredNoMatch => [(iface, args)]
+                DeclaredHeadDiffers | DeclaredNoMatch => [(iface, args)]
                 DeclaredContext ctx =>
                   flatMap (g => superContextLeaves next (fst g) (snd g)) ctx)
 
--- Whether some impl row of the super covers the super goal at the impl's head
--- (`superHeadCovers`).  Rows are graph-wide, so a super impl declared downstream
--- counts.
-superRowExists : List ImplRow -> List (String, Ty) -> Super -> Bool
-superRowExists rows subst (Super { superHead = n, superParams = ps, superOrigin = so }) =
-  let tys = substParams ps subst
-  listLen tys /= listLen ps || superImplExists rows (ifaceTabKey so n) n tys
+-- Whether an instance in [ie]'s scope holds at the super goal [args] though selection
+-- finds none for it: several cover it and none is the most specific, which is the use's
+-- to report.
+superRowHolds : SiteCtx ->
+  ImplEnv ->
+  SuperCheck ->
+  IfaceRef ->
+  List Mono ->
+  Bool
+superRowHolds sx ie sc sup args =
+  let held = rigidArgs sx sc.scHeadIds args
+  let holds =
+    (ImplRow _ _ iface tys _ _ _) =>
+      iface.irName == sup.irName
+        && sameIfaceDecl iface sup
+        && headHoldsAt sx.sxModule tys held
+  anyList holds (ieRowsAll ie)
 
 -- The printed-name table a super-context finding renders its goals with.
 superNamed : SuperCheck -> Ref TypeNames
@@ -1574,54 +1585,6 @@ phantomMethodMsg ifaceName typarams (mname, mty, _) =
         "method `\{mname}` of interface `\{ifaceName}` does not mention the interface \{noun} \{join ", " (map (t => "'" ++ backticked t ++ "'") typarams)}, so it cannot be dispatched",
       ),
     ]
-
--- map each super-param NAME through [subst] to its Ty, dropping any unmapped (so a
--- short result vs [params] signals an incomplete substitution → caller skips).
-substParams : List String -> List (String, Ty) -> List Ty
-substParams [] _ = []
-substParams (p :: rest) subst = match lookupAssoc p subst
-  Some t => t :: substParams rest subst
-  None => substParams rest subst
-
--- does an `impl superName <head>` covering [goal] exist among [rows]?  [rows] are
--- `IE`'s rows in the reader's scope; [superKey] is the super's identity and
--- [superName] its bare spelling.
---
--- It compares the identity leg, never the buckets.  `ieInsertRow` indexes every row
--- under `oblIfaceKeys`, which mints two keys: the identity key and a bare-spelling
--- compatibility leg that #1438 still rides on.  Looking [superKey] up in
--- `ieConcrete`/`ieHeadless` would therefore answer with both same-spelled interfaces'
--- rows.  Reading `ieRows` and testing each row's own `IfaceRef` cannot reach the bare
--- bucket.
-superImplExists : List ImplRow -> TabKey -> String -> List Ty -> Bool
-superImplExists rows superKey superName goal =
-  anyList (implRowMatchesSuper superKey superName goal) rows
-
--- Name first, then identity: `ifaceTabKey` allocates (it goes through `mkIdent`), and
--- this runs once per row per (impl x super) in a GC-bound stage.  Bare-name equality
--- is a necessary condition for key equality (`tabKeyOf` puts the same name into both
--- the `TkIdent` and the `TkBare` arm), so gating on it is sound; the identity compare
--- decides.
-implRowMatchesSuper : TabKey -> String -> List Ty -> ImplRow -> Bool
-implRowMatchesSuper superKey superName goal (ImplRow _ _ ir tys _ _ _) =
-  ir.irName == superName
-    && listLen tys == listLen goal
-    && ifaceTabKey ir.irOrigin ir.irName == superKey
-    && superHeadCovers tys goal
-
--- Whether the impl head [pats] covers the super goal [goal], which is the checked
--- impl's own head with its variables rigid: one substitution for the whole vector
--- (`matchOneSided`, as the min⊑ selector's `tySubsumesV` and the use site's
--- `matchTyMonos` match), so a variable [pats] repeats must bind equal types, and a
--- variable of [goal] matches only a variable of [pats].  `impl D (Pair a a)` does not
--- cover `D (Pair a b)` or `D (Pair Int Bool)`.  Effect rows are transparent on both
--- sides here; the instance selected must hold at the goal's (`declaredHeadInstance`).  Type constructors compare by identity (`tyStep`), as at the use site.
-superHeadCovers : List Ty -> List Ty -> Bool
-superHeadCovers pats goal =
-  isSome (matchOneSided superHeadStep (==) tyStructEq (zip pats goal) [])
-
-superHeadStep : Ty -> Ty -> MStep String Ty Ty
-superHeadStep pat t = tyStep pat (stripTyWrap t)
 
 -- ── D3 / WS-2 part-2: GLOBAL (cross-module) coherence ──────────────────────
 -- Per-module coherence accepts two DIFFERENT modules that
@@ -2156,11 +2119,11 @@ inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
 --   * cascade suppression: `gatesBodyCascade`, default bodies only.
 --   * where the forcing row is checked and the effect contract closes, and the
 --     launder message: `checkMethodBodyAgainst`.
---   * effect-variable rigidity: one call, `checkMethodEffVarRigidity`.  An impl body
---     runs it after the type-variable half, with the launder query's verdict and its
---     index-only variables; a default body runs it before, with False and [], and
---     skips it when the body erred.  The two halves' diagnostics print in the order
---     they are pushed.
+--   * the rows: the goals' open rows are solved (`settleGoalRows`) once the body's
+--     goals have their types, and the effect contract closes after that.
+--   * effect-variable rigidity: one call, `checkMethodEffVarRigidity`, once the
+--     contract is closed.  An impl body passes the launder query's verdict; a default
+--     body passes False, and skips the check when the body erred.
 --   * the numeric channel: an impl body intersects the head and declared-dictionary
 --     roots and checks its head's numeric prerequisites; a default body's surviving
 --     roots are its declared type's.
@@ -2235,7 +2198,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     pwPins = Ref [],
   }
   let bodyEnv = { env | teDyn = { env.teDyn | dcPins = Some pins } }
-  let (bodyErred, check) = erredDuring env.teDyn.dcModule (_ =>
+  let (typesErred, closeEffects) = erredDuring env.teDyn.dcModule (_ =>
     checkMethodBodyAgainst
       bodyEnv
       iface
@@ -2249,29 +2212,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
       pats
       body)
   let headMonos = methodBodyHeadMonos kind
-  -- The launder query's verdict silences the atom half of an impl body's
-  -- effect-variable check (same defect, one report).  A default body passes False,
-  -- so a default body that launders can be reported by both.
-  let launderFlagged = match kind
-    ImplBody _ => check.mbcLaunderFlagged
-    DefaultBody => False
-  let effVarRigidity =
-    _ =>
-      checkMethodEffVarRigidity
-        env.teDyn.dcModule
-        subject
-        headMonos
-        gscope
-        mty
-        inst.mbiSigVars.svRows
-        launderFlagged
-        check.mbcEagerIndexed
-        (orElseLoc loc check.mbcPerformedAt)
-  -- Cascade gate S1 (ERROR-QUALITY.md §6): a default body that detected an error
-  -- skips its effect-variable check.
-  match kind
-    DefaultBody => if bodyErred then () else effVarRigidity ()
-    ImplBody _ => ()
   -- #814 (S0): W3 method-scheme fidelity (DICT-SEMANTICS §3).  The method's
   -- non-head quantified variables — type AND effect — belong to the CALLER
   -- (every use site re-instantiates them freshly), so the body must be checked
@@ -2341,9 +2281,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         headBefore
         pins
         (orElseLoc (firstExprLoc body) loc)
-    DefaultBody => ()
-  match kind
-    ImplBody _ => effVarRigidity ()
     DefaultBody => ()
   -- The rigidity read above can normalize/alias union-find roots. Snapshot
   -- channels only afterward so this set and every obligation use the same
@@ -2415,6 +2352,36 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
   determineGoals env.teDyn.dcModule bodyRigidIds [] bodyObls
+  -- The body's effects are read with the type of every goal settled, since a goal's
+  -- open row is the one its instance's head gives (EFFECTS-SEMANTICS §6.9).
+  settleGoalRows
+    env.teDyn.dcModule
+    (scopeRows env.teDyn.dcModule bodyRigidIds None (_ => IdMap.empty))
+    bodyObls
+  improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
+  determineGoals env.teDyn.dcModule bodyRigidIds [] bodyObls
+  enterLevel env.teDyn.dcModule ()
+  let (effectsErred, check) = erredDuring env.teDyn.dcModule closeEffects
+  let effVarRigidity =
+    launderFlagged =>
+      checkMethodEffVarRigidity
+        env.teDyn.dcModule
+        subject
+        headMonos
+        gscope
+        mty
+        inst.mbiSigVars.svRows
+        launderFlagged
+        check.mbcEagerIndexed
+        (orElseLoc loc check.mbcPerformedAt)
+  -- The launder query's verdict silences the atom half of an impl body's
+  -- effect-variable check (same defect, one report).  A default body passes False,
+  -- so a default body that launders can be reported by both.  Cascade gate S1
+  -- (ERROR-QUALITY.md §6): a default body that detected an error skips the check.
+  match kind
+    ImplBody _ => effVarRigidity check.mbcLaunderFlagged
+    DefaultBody => if not (typesErred || effectsErred) then effVarRigidity False
+  exitLevel env.teDyn.dcModule ()
   match kind
     ImplBody site =>
       checkImplHeadPrerequisites
@@ -2693,6 +2660,7 @@ checkMethodBodyAgainst : TcEnv ->
   Option Loc ->
   List Pat ->
   Expr ->
+  Unit ->
   MethodBodyCheck
 checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats body =
   let oblSnapshot = wSnapshot env.teDyn.dcModule.mcCells.implObls
@@ -2712,13 +2680,15 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       body)
   let actual = fst inferred
   let judging = dynJudging env.teDyn
-  let check =
+  let closeEffects =
     if inferErred && gatesBodyCascade kind then
-      MethodBodyCheck {
-        mbcLaunderFlagged = False,
-        mbcEagerIndexed = [],
-        mbcPerformedAt = None,
-      }
+      _ =>
+        finishEffectContract env.teDyn contract
+        MethodBodyCheck {
+          mbcLaunderFlagged = False,
+          mbcEagerIndexed = [],
+          mbcPerformedAt = None,
+        }
     else
       match kind
         ImplBody _ =>
@@ -2762,37 +2732,43 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
                   (effrowNorm (snd inferred))
               ImplBody _ => ()
             unifyInto unifyDyn True inst.mbiExpected actual))
-      match kind
-        DefaultBody => ()
-        ImplBody _ => finishEffectContract env.teDyn contract
-      let escaping =
+      if unifyErred && gatesBodyCascade kind then
+        wRestore env.teDyn.dcModule.mcCells.implObls oblSnapshot
+      let escapingNow _ =
         launderEscapeFromLog
           env.teDyn.dcModule.mcGraph
           declArrows
           actualArrows
           (wWindow env.teDyn.dcModule.mcCells.absorptions launderMark)
-      -- `.irName`: a DIAGNOSTIC wants the spelling, not the identity (the
-      -- rule — `irName` is kept alongside `irOrigin` for exactly this).
-      match escaping
-        [] => ()
-        _ =>
-          pushTypeErrorOnceAt
-            env.teDyn.dcModule
-            TEffectLaunder
-            loc
-            (methodBodyLaunderMsg kind iface.irName mname escaping)
-      if unifyErred && gatesBodyCascade kind then
-        wRestore env.teDyn.dcModule.mcCells.implObls oblSnapshot
-      MethodBodyCheck {
-        mbcLaunderFlagged = isNonEmptyL escaping,
-        mbcEagerIndexed = eager,
-        mbcPerformedAt = performedAt,
-      }
-  match kind
-    DefaultBody => finishEffectContract env.teDyn contract
-    ImplBody _ => ()
+      _ =>
+        -- a default body's escapes are read while its rows are open, an impl body's
+        -- once they are solved
+        let escaping = match kind
+          DefaultBody =>
+            let early = escapingNow ()
+            finishEffectContract env.teDyn contract
+            early
+          ImplBody _ =>
+            finishEffectContract env.teDyn contract
+            escapingNow ()
+        -- `.irName`: a DIAGNOSTIC wants the spelling, not the identity (the
+        -- rule — `irName` is kept alongside `irOrigin` for exactly this).
+        match escaping
+          [] => ()
+          _ =>
+            pushTypeErrorOnceAt
+              env.teDyn.dcModule
+              TEffectLaunder
+              loc
+              (methodBodyLaunderMsg kind iface.irName mname escaping)
+        MethodBodyCheck {
+          mbcLaunderFlagged = isNonEmptyL escaping,
+          mbcEagerIndexed = eager,
+          mbcPerformedAt = performedAt,
+        }
+  resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
   settlePatLitsDeclared env.teDyn [inst.mbiExpected]
-  check
+  closeEffects
 
 -- A default body answers for whichever instance inherits it, so a sibling or superclass
 -- call inside it is discharged by the receiver's evidence (directly, or projected onto a
@@ -3232,7 +3208,7 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
       (implGoalFixesHeadMsg subject pred fixed)
   else if isEmptyL
     (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
-    reportUndeterminedNoImpl mctx iface args loc
+    reportUndeterminedNoImpl mctx [] iface args loc
 
 methodLevelConstraintMonos : List String ->
   Ty ->

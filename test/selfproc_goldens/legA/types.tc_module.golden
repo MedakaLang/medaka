@@ -29,6 +29,7 @@ contextIn : Map String (List VecObl) -> String -> List VecObl
 ctorSpelling : GraphCtx -> String -> List String -> String -> String
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declOwnedBy : String -> String -> TyConOrigin -> Bool
+deferredIn : ModuleCtx -> List UObligation -> Map String Unit
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 extendPropParams : TcEnv -> List PropParam -> TcEnv
@@ -114,8 +115,8 @@ seedContext : ModuleCtx -> ModuleSeed -> Map String (List VecObl) -> String -> L
 seedRows : ModuleCtx -> String -> Map String (List VecObl) -> List (String, PubScheme)
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
-settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
-settleLiveGoals : ModuleCtx -> Unit -> Unit
+settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> (Unit -> Unit) -> Unit
+settleLiveGoals : ModuleCtx -> List (String, Scheme) -> Unit
 settleRoot : TcEnv -> Map String Unit -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit
 signedTopNames : List Decl -> Map String Unit -> Map String Unit

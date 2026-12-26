@@ -889,6 +889,7 @@ graphLineageRun lineage =
   -- The binder names survive; the quantified ids do not: they are type-variable
   -- ids, and the fresh run restarts the counter that minted them.
   localAbs.lasQuantified := omEmpty
+  localAbs.lasQuantifiedRows := Map.empty
   -- A saved module brings its own grant occurrences. The sourceless variables
   -- also start afresh: inference registers them under ids the restarted counter mints
   -- again.  Nor do the method-body binders, keyed by the ordinals of a scope store
@@ -1148,6 +1149,7 @@ freshLocalAbsState _ = LocalAbsState {
   lasNext = Ref ("", "", omEmpty),
   lasMinted = Ref [],
   lasQuantified = Ref omEmpty,
+  lasQuantifiedRows = Ref Map.empty,
 }
 
 freshGrantState : Unit -> GrantState

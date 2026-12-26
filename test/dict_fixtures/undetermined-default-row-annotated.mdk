@@ -1,0 +1,26 @@
+-- The twin of `undetermined-default-row-ambiguous.mdk` with its key written: `quiet` is
+-- returned, at the row of the cell.
+quiet : Unit -> <> Int
+quiet () = 7
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv Int a a where
+  conv _ x = x
+
+impl Conv String a (Unit -> <Stdout> Int) where
+  conv _ _ = loud
+
+go () =
+  let r = Ref loud
+  r := conv ([] : List Int) quiet
+  let h = !r
+  h ()
+
+main = println (go ())

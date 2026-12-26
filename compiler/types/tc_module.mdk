@@ -95,8 +95,9 @@ import types.tc_scope.{
   resolveMemberRows, schemeOblEntriesFor
 }
 import types.tc_mono.{
-  containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
-  monoUnboundIds, schemeMono, tconBuiltin, testExpectation, unquantifiedAuthIds
+  containsI, dedupI, findTvarInMonos, groupArgUnboundIds, hasOpenRow,
+  monoScheme, monoUnboundIds, schemeMono, tconBuiltin, testExpectation,
+  unquantifiedAuthIds, unquantifiedRowIds
 }
 import support.util.{
   allList,
@@ -150,6 +151,7 @@ import types.tc_state.{
   seedCheckRunOver, wMark, wWindow
 }
 import frontend.exhaust.{OracleAcc}
+import types.tc_goal_rows.{groupArgRows, moduleRows, scopeRows, settleGoalRows}
 import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkWrittenContext, gateRefutesSigned,
   declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, liveNumVarGo,
@@ -1037,6 +1039,9 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- puts on a variable no binding owned (the element of a top-level `Ref []`
   -- it writes and reads) is left to the root.  So the root is decided here,
   -- once, when every binding and every such body is read.
+  enterPass "settleLiveGoals"
+  settleFieldReads mctx True
+  settleLiveGoals mctx (seed ++ topSchemes)
   settleRoot tailEnv exported topSchemes groupedOut
   closeModuleRows mctx seed topSchemes
   settleModuleFileBounds mctx
@@ -1125,9 +1130,7 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- reach codegen through `build`'s own elaboration.  `setNumlitFloatsGo` is not called
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
-  enterPass "settleLiveGoals"
-  settleFieldReads mctx True
-  settleLiveGoals mctx ()
+  enterPass "settleWrittenGoals"
   let heldWritten =
     settleWrittenGoals
       mctx
@@ -1229,9 +1232,10 @@ inferClosedBody outer owner params body bodyTy =
   settleDeterminedReads env.teDyn outerIds outerIds bodyGoals
   settleFieldReads mctx True
   settleIndexDiscards mctx False
-  finishEffectContract env.teDyn savedRoots
+  resolvePendingJoins env.teDyn mctx.mcCells.currentLevel.value
   exitLevel mctx ()
-  settleClosedBody mctx bodyTy oblMark callMark dictMark
+  settleClosedBody mctx bodyTy oblMark callMark dictMark (_ =>
+    finishEffectContract env.teDyn savedRoots)
   closeScope mctx ()
 
 -- The variables of the goals [obls] that belong to a binder outside a closed body, whose
@@ -1246,10 +1250,18 @@ closedBodyRigidIds mctx level obls =
 -- to its enclosing binder and is held rigid, judged where it lives.  The body runs
 -- the method-body settle sequence with an empty surviving set, then the verdict,
 -- so a goal the body leaves open is judged here as a top-level binding's is.
--- [bodyTy] is the closed type the body was unified with.
+-- [bodyTy] is the closed type the body was unified with.  [closeEffects] closes the
+-- body's effect scope, once its goals' types and the rows their instances fix are
+-- settled.
 export
-settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
-settleClosedBody mctx bodyTy oblMark callMark dictMark =
+settleClosedBody : ModuleCtx ->
+  Mono ->
+  Int ->
+  Int ->
+  Int ->
+  (Unit -> Unit) ->
+  Unit
+settleClosedBody mctx bodyTy oblMark callMark dictMark closeEffects =
   let level = mctx.mcCells.currentLevel.value + 1
   let addedObls = wWindow mctx.mcCells.implObls oblMark
   let bodyObls = addedObls ++ callUOblsWindow mctx callMark
@@ -1270,6 +1282,12 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
   }
   improveByUniqueImpl (dynFor mctx) rigidIds bodyObls
   determineGoals mctx rigidIds [] bodyObls
+  settleGoalRows mctx (scopeRows mctx rigidIds None (_ => Map.empty)) bodyObls
+  improveByUniqueImpl (dynFor mctx) rigidIds bodyObls
+  determineGoals mctx rigidIds [] bodyObls
+  enterLevel mctx ()
+  closeEffects ()
+  exitLevel mctx ()
   rejectUndeterminedVectors
     mctx
     rigidIds
@@ -1292,9 +1310,10 @@ extendPropParams env ((PropParam x at _ ty) :: rest) =
 -- goals on a variable a non-generalized member left open.  Such a variable in an
 -- argument position belongs to no group, so no group's boundary determined a goal on
 -- it; with every group closed the module does.  A variable a scheme quantifies is its
--- callers' and is held rigid.
-settleLiveGoals : ModuleCtx -> Unit -> Unit
-settleLiveGoals mctx _ =
+-- callers' and is held rigid.  The rows [schemes] leave unquantified follow the types,
+-- before the root solves them.
+settleLiveGoals : ModuleCtx -> List (String, Scheme) -> Unit
+settleLiveGoals mctx schemes =
   let liveIds =
     idSetOf
       (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMemberMonosRef.value)
@@ -1305,16 +1324,25 @@ settleLiveGoals mctx _ =
       filterList
         (o => anyList (i => IdMap.has i liveIds) (openIds o))
         (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
-    let quantified =
-      omFromNames
-        (map
-          intToString
-          (filterList
-            (i => IdMap.has i mctx.mcCells.deferrableVarIds.value)
-            (flatMap openIds goals)))
-        omEmpty
+    let quantified = deferredIn mctx goals
     improveByUniqueImpl (dynFor mctx) quantified goals
     determineGoals mctx quantified [] goals
+  let posed = mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value
+  let goals = filterList (anyList hasOpenRow << uOblArgs mctx.mcGraph) posed
+  if isNonEmptyL goals then
+    let rowIds = IdMap.unions (map (snd >> unquantifiedRowIds) schemes)
+    settleGoalRows mctx (moduleRows rowIds (deferredIn mctx goals)) goals
+
+-- The variables of [goals] a scheme of the module quantifies.
+deferredIn : ModuleCtx -> List UObligation -> OrdMap Unit
+deferredIn mctx goals =
+  omFromNames
+    (map
+      intToString
+      (filterList
+        (i => IdMap.has i mctx.mcCells.deferrableVarIds.value)
+        (flatMap (flatMap monoUnboundIds << uOblArgs mctx.mcGraph) goals)))
+    omEmpty
 
 -- Records, at the module's end, the variables its non-generalized members still
 -- leave open, for the graph-end drain (`GraphRun.liveRoots`).
@@ -1939,32 +1967,12 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   settleIndexDiscards env.teDyn.dcModule False
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
-  let residuals =
-    finishEffectSummaryScopeKeeping
-      env.teDyn.dcModule
-      (Some groupCtx)
-      { quantifiableAuthorities env2 grouped scopedMembers |
-        rlRigidAfter = Some savedRigidAuths,
-      }
-      (fold
-        (acc member => memberEffectRoots member acc)
-        Map.empty
-        scopedMembers)
-      (fold
-        (acc member =>
-          borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)
-        Map.empty
-        scopedMembers)
-  env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
-  env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
   settlePatLitsDeclared
     env.teDyn
     (flatMap ((_, _, tvs) => map snd tvs) sigTvMaps)
   checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
-  flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
-  checkSigsEscaped env2 grouped scopedMembers
   -- PLAN.md #11 (locked §0.2): GROUP-LEVEL + per-binding Num defaulting.  Ground
   -- every ambiguous Num-only var to Int before this group generalizes.  A live var
   -- carried by a declared signature stays caller-determined across both passes;
@@ -2020,6 +2028,37 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn protectedSigIds groupObls
   determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
+  -- The rows and authorities take their least solution last, with the type of every goal
+  -- settled: a goal's open row is the one its instance's head gives (EFFECTS-SEMANTICS §6.9).
+  settleGoalRows
+    env.teDyn.dcModule
+    (scopeRows env.teDyn.dcModule protectedSigIds None (_ =>
+      groupArgRows (map snd placeholders)))
+    groupObls
+  improveByUniqueImpl env.teDyn protectedSigIds groupObls
+  determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
+  enterLevel env.teDyn.dcModule ()
+  let residuals =
+    finishEffectSummaryScopeKeeping
+      env.teDyn.dcModule
+      (Some groupCtx)
+      { quantifiableAuthorities env2 grouped scopedMembers |
+        rlRigidAfter = Some savedRigidAuths,
+      }
+      (fold
+        (acc member => memberEffectRoots member acc)
+        Map.empty
+        scopedMembers)
+      (fold
+        (acc member =>
+          borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)
+        Map.empty
+        scopedMembers)
+  env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
+  env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
+  flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
+  exitLevel env.teDyn.dcModule ()
+  checkSigsEscaped env2 grouped scopedMembers
   -- Signed members' contexts are what callers supply, so a body that needs more would
   -- run with a dictionary nobody passed.
   let writtenContext = WrittenContext {
