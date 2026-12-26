@@ -36,12 +36,14 @@ externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 findOverlayDecl : String -> String -> Bool -> Int -> Map String (List OverlayHit) -> Option Decl
 forcedEnv : ScopedMember -> TcEnv -> TcEnv
+functionScheme : Scheme -> Bool
 globalStanding : ModuleCtx -> String -> Ident -> GlobalStanding
 goalMarks : ModuleCtx -> GoalMarks
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 groupUnownedIds : Bool -> List Mono -> Map String Unit -> Map String Unit
 growMethodRows : ModuleCtx -> List Decl -> List MethodSchemeRow -> List Decl -> MethodRowUniverse
+holdsCellOf : String -> Map Int Unit -> (String, Scheme) -> Bool
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> TyConOrigin -> String -> List String
 ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> List Super -> List String
@@ -102,7 +104,7 @@ registerCachedRows : TcEnv -> ServedData -> TcEnv
 registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv
 reportAmbiguousImports : ModuleCtx -> List Decl -> Unit
 reportRefFaults : ModuleCtx -> List RefFault -> Unit
-reportUnsolvedExport : ModuleCtx -> Map String (List (List Pat, Expr)) -> Map Int Unit -> (String, Map Int Unit) -> Map Int Unit
+reportUnsolvedExport : ModuleCtx -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Map Int Unit -> (String, Map Int Unit) -> Map Int Unit
 rootCellsOf : Map String Unit -> List (String, Scheme) -> List (String, Map Int Unit)
 rootUnsettledMsg : String
 runFinalChecks : ModuleCtx -> String -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
