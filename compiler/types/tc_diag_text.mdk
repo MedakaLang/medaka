@@ -63,6 +63,7 @@ import types.repr.{
   ppEach,
   ppEffArgFmt,
   ppEffInsideTy,
+  ppEffAtomTy,
   ppEffvarName,
   ppGo,
   ppMono,
@@ -1107,6 +1108,29 @@ export
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowKindMismatchMsg labels tail =
   "the row <\{ppEffInsideTy labels tail}> is written at a type-argument position that is not row-kinded; write an ordinary type here"
+
+-- A result that leads with a row and has a second row under it.  One arrow
+-- carries one row, so the second is read by nothing.
+export
+rowUnderRowMsg : List EffAtomTy ->
+  List String ->
+  List EffAtomTy ->
+  List String ->
+  String
+rowUnderRowMsg outer outerTail under underTail =
+  let written = map ppEffAtomTy outer
+  let more = filter (atom => not (contains (ppEffAtomTy atom) written)) under
+  let tails =
+    outerTail ++ filter (name => not (contains name outerTail)) underTail
+  "the row <\{ppEffInsideTy under underTail}> is written under the row <\{ppEffInsideTy outer outerTail}>, and a result carries one row; write the atoms in one row, <\{ppEffInsideTy (outer ++ more) tails}>"
+
+-- A row in a place no arrow reads one from: a type argument, a component, a
+-- domain, a field.
+export
+strayRowMsg : List EffAtomTy -> List String -> String
+strayRowMsg labels tail =
+  let row = "<\{ppEffInsideTy labels tail}>"
+  "the row \{row} is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> \{row} B`"
 
 -- A type alias applied to the wrong number of arguments — over-applied,
 -- under-applied, or (got=0) used unapplied.  v1 requires a parameterized alias

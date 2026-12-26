@@ -1,0 +1,10 @@
+-- A row handed to an alias as its argument stands on no arrow: `Id a` is `a`,
+-- so the text reads as `Int -> <FFI "c"> Int`, and the scheme has the argument
+-- as a type and no row.  The foreign call would run under a pure type.
+type Id a = a
+
+extern cIncr : Int -> Id (<FFI "c"> Int)
+  bind c "incr"
+
+main : <Stdout> Unit
+main = println (cIncr 1)
