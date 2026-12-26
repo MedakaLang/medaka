@@ -25,7 +25,7 @@ import driver.interface_files.{
   stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedCheckedNotice,
   seedSessionFacts, seedCheckedLibraries, libraryIdentitiesOf, stdlibPartParser,
   servedFromHeads, servedHeads, PartLoad(..), newPartLoad, wholeAfter,
-  savedSyntaxFile
+  loadAfter, partialPaths, savedSyntaxFile
 }
 import frontend.decl_heads.{declHeads, hasHeadBody}
 import types.typecheck.{driveInputsFor}
@@ -106,12 +106,18 @@ partStdlib part dir =
       let parser =
         stdlibPartParser
           part
+          (path _ =>
+            if S.endsWith "kept.mdk" path then Some keptHeads else None)
           entry
           state
           ePutStrLn
           (shippedInputsFor "test-compiler" dir "" "")
       Some (path src => toOption (parser path src), lib, entry, state)
     _ => None
+
+-- What the keeper of `partStdlib`'s parser holds of a module named `kept`.
+keptHeads : List Decl
+keptHeads = parseLocated "import lib.{twice}\n"
 
 libSrc : String
 libSrc = "import list.{map}\n\ntwice : Int -> Int\ntwice n = n + n\n"
@@ -125,7 +131,7 @@ test "a part parser gives the part of every stdlib module but the entry, and say
     Some (parser, lib, entry, state) =>
       let libDecls = parser lib libSrc
       let entryDecls = parser entry entrySrc
-      let partialThen = !state.plPartial
+      let partialThen = partialPaths state
       let edited = parser lib (libSrc ++ "\n")
       -- The load after: a module given whole is given again for the text it
       -- was given for, and [never] reads every other.
@@ -156,6 +162,48 @@ test "a part parser gives the part of every stdlib module but the entry, and say
           expectEqual (Some (treeText [])) (map treeText (again lib libSrc)),
         ])
 
+test "a load of heads takes those a keeper holds of a module with no saved syntax, and a later load keeps them or reads the module whole" = withScratchDir
+  (dir => match partStdlib HeadsPart dir
+    None => fail "the scratch stdlib was not written"
+    Some (parser, lib, entry, state) =>
+      let kept = "\{dir}/kept.mdk"
+      let other = "\{dir}/other.mdk"
+      let keptSrc = "import lib.{twice}\n\neight = twice 4\n"
+      let given = parser kept keptSrc
+      let unkept = parser other keptSrc
+      let _ = parser lib libSrc
+      let _ = parser entry entrySrc
+      let partialThen = partialPaths state
+      let whole = path src => Ok (parseLocated src)
+      let kind keep path src =
+        map treeText (toOption (loadAfter state keep whole path src))
+      let keepKept = kind (== kept) kept keptSrc
+      let stillPartial = partialPaths state
+      let dropLib = kind (== kept) lib libSrc
+      let afterDrop = partialPaths state
+      let dropKept = kind (_ => False) kept keptSrc
+      expectAll [
+        labelFail
+          "the keeper's heads"
+          (expectEqual (Some (treeText keptHeads)) (map treeText given)),
+        labelFail
+          "a module the keeper holds nothing of"
+          (expectEqual
+            (Some (treeText (parseLocated keptSrc)))
+            (map treeText unkept)),
+        labelFail "given in part" (expectEqual [kept, lib] partialThen),
+        labelFail "kept" (expectEqual (Some (treeText keptHeads)) keepKept),
+        labelFail "still in part" (expectEqual [kept, lib] stillPartial),
+        labelFail
+          "a module not kept is read whole"
+          (expectEqual (Some (treeText (parseLocated libSrc))) dropLib),
+        labelFail "and is in part no longer" (expectEqual [kept] afterDrop),
+        labelFail
+          "the kept module, whole"
+          (expectEqual (Some (treeText (parseLocated keptSrc))) dropKept),
+        labelFail "nothing in part" (expectEqual [] (partialPaths state)),
+      ])
+
 test "a part parser asked for imports gives a module's import declarations alone" = withScratchDir
   (dir => match partStdlib ImportsPart dir
     None => fail "the scratch stdlib was not written"
@@ -163,7 +211,7 @@ test "a part parser asked for imports gives a module's import declarations alone
       expectEqual
         (Some (treeText (take 1 (parseLocated libSrc))))
         (map treeText (parser lib libSrc)),
-      expectEqual [lib] !state.plPartial,
+      expectEqual [lib] (partialPaths state),
     ])
 
 -- Of the saved syntax beside the stdlib module at [path], what is wrong with
