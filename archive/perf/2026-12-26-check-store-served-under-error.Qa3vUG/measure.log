@@ -1,0 +1,59 @@
+== baseline (6ff7dfd4d)
+store empty                                    rc=0   65.74 G checked=442 parsed=442 errors=0
+warm                                           rc=0    8.79 G checked=1 parsed=1 errors=0
+type error in a private body of frontend/parser rc=1   26.89 G checked=166 parsed=166 errors=2
+the same again                                 rc=1   27.21 G checked=166 parsed=166 errors=2
+mismatch only in frontend/parser               rc=1   26.89 G checked=166 parsed=166 errors=1
+restored                                       rc=0    8.79 G checked=1 parsed=1 errors=0
+type error in a private body of frontend/ast   rc=1   57.02 G checked=374 parsed=374 errors=2
+the same again                                 rc=1   57.43 G checked=374 parsed=374 errors=2
+mismatch only in frontend/ast                  rc=1   57.02 G checked=374 parsed=374 errors=1
+restored                                       rc=0    8.79 G checked=1 parsed=1 errors=0
+type error in a private body of types/repr     rc=1   44.36 G checked=272 parsed=272 errors=2
+the same again                                 rc=1   44.63 G checked=272 parsed=272 errors=2
+mismatch only in types/repr                    rc=1   44.36 G checked=272 parsed=272 errors=1
+restored                                       rc=0    8.79 G checked=1 parsed=1 errors=0
+type error in a private body of tools/fmt      rc=1   10.52 G checked=9 parsed=9 errors=2
+the same again                                 rc=1   10.98 G checked=9 parsed=9 errors=2
+mismatch only in tools/fmt                     rc=1   10.51 G checked=9 parsed=9 errors=1
+restored                                       rc=0    8.79 G checked=1 parsed=1 errors=0
+
+== candidate
+store empty                                    rc=0   65.75 G checked=442 parsed=442 errors=0
+warm                                           rc=0    8.80 G checked=1 parsed=1 errors=0
+type error in a private body of frontend/parser rc=1   13.74 G checked=2 parsed=166 errors=2
+the same again                                 rc=1   14.06 G checked=2 parsed=166 errors=2
+mismatch only in frontend/parser               rc=1   13.74 G checked=2 parsed=166 errors=1
+restored                                       rc=0    8.80 G checked=1 parsed=1 errors=0
+type error in a private body of frontend/ast   rc=1   19.70 G checked=2 parsed=374 errors=2
+the same again                                 rc=1   20.00 G checked=2 parsed=374 errors=2
+mismatch only in frontend/ast                  rc=1   19.70 G checked=2 parsed=374 errors=1
+restored                                       rc=0    8.80 G checked=1 parsed=1 errors=0
+type error in a private body of types/repr     rc=1   17.72 G checked=2 parsed=272 errors=2
+the same again                                 rc=1   18.02 G checked=2 parsed=272 errors=2
+mismatch only in types/repr                    rc=1   17.72 G checked=2 parsed=272 errors=1
+restored                                       rc=0    8.80 G checked=1 parsed=1 errors=0
+type error in a private body of tools/fmt      rc=1    9.69 G checked=2 parsed=9 errors=2
+the same again                                 rc=1   10.16 G checked=2 parsed=9 errors=2
+mismatch only in tools/fmt                     rc=1    9.69 G checked=2 parsed=9 errors=1
+restored                                       rc=0    8.80 G checked=1 parsed=1 errors=0
+
+== dead end: served on the key alone (first version)
+store empty                                    rc=0   65.75 G checked=442 parsed=442 errors=0
+warm                                           rc=0    8.80 G checked=1 parsed=1 errors=0
+type error in a private body of frontend/parser rc=1   13.74 G checked=2 parsed=166 errors=2
+the same again                                 rc=1   14.06 G checked=2 parsed=166 errors=2
+mismatch only in frontend/parser               rc=1   13.73 G checked=2 parsed=166 errors=1
+restored                                       rc=0    8.80 G checked=1 parsed=1 errors=0
+type error in a private body of frontend/ast   rc=1   19.58 G checked=2 parsed=374 errors=2
+the same again                                 rc=1   20.06 G checked=2 parsed=374 errors=2
+mismatch only in frontend/ast                  rc=1   19.67 G checked=2 parsed=374 errors=1
+restored                                       rc=0    8.80 G checked=1 parsed=1 errors=0
+type error in a private body of types/repr     rc=1   17.72 G checked=2 parsed=272 errors=2
+the same again                                 rc=1   18.01 G checked=2 parsed=272 errors=2
+mismatch only in types/repr                    rc=1   17.71 G checked=2 parsed=272 errors=1
+restored                                       rc=0    8.79 G checked=1 parsed=1 errors=0
+type error in a private body of tools/fmt      rc=1    9.69 G checked=2 parsed=9 errors=2
+the same again                                 rc=1   10.16 G checked=2 parsed=9 errors=2
+mismatch only in tools/fmt                     rc=1    9.69 G checked=2 parsed=9 errors=1
+restored                                       rc=0    8.80 G checked=1 parsed=1 errors=0

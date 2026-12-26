@@ -1291,14 +1291,16 @@ public export data ServedFront = ServedFront {
 -- (`types/module_interface.mdk`).  A session (the LSP, the playground) analyzes the
 -- graph again and serves from them; a process that checks a graph once would only
 -- pay a drain and a frozen interface per module for interfaces nothing reads.
--- `StoreSteps seeded content`: a `check` with a store
+-- `StoreSteps seeded content expected`: a `check` with a store
 -- (`driver/module_store.seedCheckStore`): it serves the modules [seeded] names by
 -- the identity given there, checks and records the rest, each under the digest
--- [content] gives of what importers read of it.
+-- [content] gives of what importers read of it.  [expected] gives the identity
+-- the store's files were recorded against for a module that has none of its own
+-- (`types.tc_types.StepKeys`).
 public export data ChainSteps =
   | RecordSteps
   | RecordFiles (OrdMap String)
-  | StoreSteps (OrdMap String) (OrdMap String)
+  | StoreSteps (OrdMap String) (OrdMap String) (OrdMap String)
   | NoSteps
 
 -- `fiInputs` is what every drive of the run is given: the verb's profile and the
@@ -2517,7 +2519,7 @@ typecheckPassReport steps inputs carried chainKey mods resolved buckets =
   let seeded = match steps
     RecordSteps => Some omEmpty
     RecordFiles files => Some files
-    StoreSteps _ _ => None
+    StoreSteps _ _ _ => None
     NoSteps => None
   let keyedApart =
     anyList
@@ -2605,8 +2607,8 @@ stepKeysFor : ChainSteps ->
 stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
 stepKeysFor (RecordFiles files) _ mods =
   RecordingWithFiles (map moduleStepKey mods) files
-stepKeysFor (StoreSteps seeded content) _ mods =
-  RecordingForFiles (map moduleStepKey mods) seeded content
+stepKeysFor (StoreSteps seeded content expected) _ mods =
+  RecordingForFiles (map moduleStepKey mods) seeded content expected
 stepKeysFor NoSteps owned mods = ReadOnly (fileStepKeys owned mods)
 
 fileStepKeys : OrdMap Unit ->
@@ -2742,7 +2744,7 @@ data RawPasses = RawPasses {
 -- per-module diagnostics: a session's (`RecordSteps`) with a keyed prelude.
 foldServeKey : ChainSteps -> Option (Int, Int) -> String -> Option String
 foldServeKey NoSteps _ _ = None
-foldServeKey (StoreSteps _ _) _ _ = None
+foldServeKey (StoreSteps _ _ _) _ _ = None
 foldServeKey _ (Some (rk, ck)) chainKey = Some (chainFullKey rk ck chainKey)
 foldServeKey _ _ _ = None
 

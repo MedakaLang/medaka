@@ -1217,6 +1217,7 @@ emptySeed : SeedState
 emptySeed = SeedState {
   sdSeeded = omEmpty,
   sdAgreeing = omEmpty,
+  sdExpected = omEmpty,
   sdCarried = omEmpty,
   sdHigh = 0,
   sdVerdicts = [],
@@ -1280,6 +1281,7 @@ seedStoredFactFiles base inputs owned libraries saved loaded desugared =
   FactSeed {
     fsSeeded = done.sdSeeded,
     fsAgreeing = done.sdAgreeing,
+    fsExpected = done.sdExpected,
     fsContent = content,
     fsCarried = done.sdCarried,
     fsKeyed = keyed,
@@ -1287,12 +1289,14 @@ seedStoredFactFiles base inputs owned libraries saved loaded desugared =
   }
 
 -- What `seedStoredFactFiles` found: the identity of every seeded module, the
--- libraries' among them, each module's digest of what importers read, the
+-- libraries' among them, the identity expected of each module with no file
+-- (`SeedState.sdExpected`), each module's digest of what importers read, the
 -- diagnostics each seeded file carries, each candidate with its key, and every
 -- module before the entry with its imports, imports first.
 public export data FactSeed = FactSeed {
   fsSeeded : OrdMap String,
   fsAgreeing : OrdMap String,
+  fsExpected : OrdMap String,
   fsContent : OrdMap String,
   fsCarried : OrdMap (List TcDiag),
   fsKeyed : List (LoadedModule, FileKey),
@@ -1448,9 +1452,16 @@ isStdlibModule stdlibDir owned (mid, path, _) =
 
 -- The seed so far: the identity each seeded module was given, the largest
 -- high-water of the files read, and each module's verdict, newest first.
+-- [sdExpected] holds, for a module no file was seeded for, the identity the
+-- first seeded module importing it was recorded against.  It is a candidate
+-- only: the key that importer's files were found under does not hold all an
+-- importer reads of the module (a body with a signature can fix the type of a
+-- binding that has none), so the check of the module says whether it is that
+-- one still (`serve_policy.knownIdentity`).
 data SeedState = SeedState {
   sdSeeded : OrdMap String,
   sdAgreeing : OrdMap String,
+  sdExpected : OrdMap String,
   sdCarried : OrdMap (List TcDiag),
   sdHigh : Int,
   sdVerdicts : List (String, FileVerdict),
@@ -1539,11 +1550,27 @@ seedDecoded source join st m key beside text (Observed own imports) =
                   st.sdAgreeing
               else
                 st.sdAgreeing,
+            sdExpected = match source
+              StoreFacts _ _ => expectedWith st m.lmImports imports
+              _ => st.sdExpected,
             sdCarried = omInsert m.lmId carried st.sdCarried,
             sdHigh = max st.sdHigh high,
           }
           m
           FileLoaded
+
+-- [st]'s expected identities with what files recorded against [imports] say of
+-- the modules [mods] that no file was seeded for.  The first files to name a
+-- module say what is expected of it.
+expectedWith : SeedState -> List String -> OrdMap String -> OrdMap String
+expectedWith st mods imports =
+  fold
+    (acc i => match omLookup i imports
+      Some ident if not (omHasKey i st.sdSeeded || omHasKey i acc) =>
+        omInsert i ident acc
+      _ => acc)
+    st.sdExpected
+    mods
 
 -- The identity of each stdlib module of [loaded] when it is served from the
 -- file beside its source (`libraryIdentitiesOf`).
