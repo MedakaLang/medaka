@@ -1,5 +1,5 @@
 # META
-source_lines=682
+source_lines=687
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_scope.mdk — the per-file scope model of the lint rules: every
@@ -177,6 +177,11 @@ lineWithin lo hi (Loc _ l _ _ _) = lo <= l && l <= hi
 export
 isLocalBinder : Binder -> Bool
 isLocalBinder binder = localKind binder.binderKind
+
+-- The local binders of the file.
+export
+localBinders : FileScopes -> List Binder
+localBinders fs = filter isLocalBinder fs.fsBinders
 
 localKind : BinderKind -> Bool
 localKind BImport = False
@@ -718,6 +723,8 @@ walkAssign w scope loc x e =
 (DFunDef false "lineWithin" ((PVar "lo") (PVar "hi") (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EBinOp "&&" (EBinOp "<=" (EVar "lo") (EVar "l")) (EBinOp "<=" (EVar "l") (EVar "hi"))))
 (DTypeSig true "isLocalBinder" (TyFun (TyCon "Binder") (TyCon "Bool")))
 (DFunDef false "isLocalBinder" ((PVar "binder")) (EApp (EVar "localKind") (EFieldAccess (EVar "binder") "binderKind")))
+(DTypeSig true "localBinders" (TyFun (TyCon "FileScopes") (TyApp (TyCon "List") (TyCon "Binder"))))
+(DFunDef false "localBinders" ((PVar "fs")) (EApp (EApp (EVar "filter") (EVar "isLocalBinder")) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "localKind" (TyFun (TyCon "BinderKind") (TyCon "Bool")))
 (DFunDef false "localKind" ((PCon "BImport")) (EVar "False"))
 (DFunDef false "localKind" ((PCon "BTopLevel")) (EVar "False"))
@@ -982,6 +989,8 @@ walkAssign w scope loc x e =
 (DFunDef false "lineWithin" ((PVar "lo") (PVar "hi") (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EBinOp "&&" (EBinOp "<=" (EVar "lo") (EVar "l")) (EBinOp "<=" (EVar "l") (EVar "hi"))))
 (DTypeSig true "isLocalBinder" (TyFun (TyCon "Binder") (TyCon "Bool")))
 (DFunDef false "isLocalBinder" ((PVar "binder")) (EApp (EVar "localKind") (EFieldAccess (EVar "binder") "binderKind")))
+(DTypeSig true "localBinders" (TyFun (TyCon "FileScopes") (TyApp (TyCon "List") (TyCon "Binder"))))
+(DFunDef false "localBinders" ((PVar "fs")) (EApp (EApp (EMethodRef "filter") (EVar "isLocalBinder")) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "localKind" (TyFun (TyCon "BinderKind") (TyCon "Bool")))
 (DFunDef false "localKind" ((PCon "BImport")) (EVar "False"))
 (DFunDef false "localKind" ((PCon "BTopLevel")) (EVar "False"))

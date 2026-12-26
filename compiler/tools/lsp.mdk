@@ -1,8 +1,7 @@
 import support.diag_codes.{DiagCode(..), codeText}
 import tools.request_id.{requestIdIn}
 import tools.syntax_queries.{
-  strictDocumentSymbols, symbolsFromRecovered, wholeLineRange, innerDecl,
-  jPosition, jRange
+  strictDocumentSymbols, symbolsFromRecovered, innerDecl, jPosition, jRange
 }
 import tools.snapshot_syntax.{
   PreparedSyntax, parseSnapshotSyntax, prepareSnapshotSyntaxWithCheckedDecls,
@@ -10,7 +9,7 @@ import tools.snapshot_syntax.{
 }
 import tools.syntax_cache.{
   SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
-  insertSyntax, invalidateSyntax, syntaxCacheEntryLimit
+  insertSyntax, invalidateSyntax
 }
 import frontend.syntax_source.{
   syntaxStructural, syntaxIndex, syntaxTokens, syntaxTokenSpans, SourceSpan(..)
@@ -53,7 +52,6 @@ import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- (lsp_main.mdk reads them once at startup) so `analyze` can run the full
 -- resolve+typecheck pipeline per document.
 
-import array.{get as arrayGet, sliceClamped}
 import json.{
   Json(..),
   jObject,
@@ -105,7 +103,6 @@ import driver.package_graph.{
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
-import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
 import support.manifest.{manifestThere}
 import tools.lsp_actions.{KeptLint, codeActionKinds, documentActions, kindAsked}
@@ -128,22 +125,24 @@ import frontend.parser.{
   Positions,
   DeclPos,
   declPosLine,
-  declPosEndLine,
   declPosNameLoc,
-  declPosChildLocs,
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.resolve.{fileDriveName, resolveFile, TrustClass(..)}
+import frontend.resolve.{
+  fileDriveName, internalExterns, resolveFile, TrustClass(..)
+}
 import support.char.{isIdentChar}
 import support.display_text.{displayText}
 import support.util.{utf8Len, startsWith, allList, preludeModuleId}
-import string.{stripCR, stripPrefix, indexOf}
+import string.{splitOnce, stripCR, stripPrefix, indexOf}
 import int as Int
+import array.{get as arrayAt}
 import regex.{Regex, compileOrPanic, find}
 import frontend.desugar.{desugarStamped}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
-import types.repr.{Scheme(..)}
+import types.repr.{Mono(..), Scheme(..)}
+import types.tc_mono.{headMonoNode}
 import types.type_spelling.{TypeScope}
 import types.publish.{
   PubScheme(..),
@@ -163,18 +162,29 @@ import tools.lint_scope.{
   Binder(..), BinderKind(..), FileScopes, bindersNamed, binderOf, buildScopes,
   isLocalBinder
 }
-import tools.name_places.{NamePlace(..), placeAt, placedIdentifiers}
+import tools.name_places.{NamePlace(..), isUpperName}
+import tools.doctest_code.{placedCode}
+import tools.doc.{docsAbove}
 import tools.source_tokens.{Tok(..)}
-import tools.refindex.{
-  ProjectSource, RefIndex, buildRefIndexOver, projectSources, binderAt, usesOf,
-  defsOf
+import tools.agent_symbols.{
+  Session, Site(..), SymbolKind(..), flushStores, newSession
 }
-import list.{sortBy, take, maximumBy, partition, findMap, reverse}
+import tools.lsp_names.{
+  Asked, ProjectDocument(..), askedAt, askedPath, askedText, definitionSites,
+  RecordType(..), describedAt, importedAs, highlightSites, moduleMembers,
+  recordFields, referenceSites, undecidedReads, withReads
+}
+import tools.receivers.{receivedValue, withReceivers}
+import tools.source_repair.{namesText, repairedText}
+import types.type_spelling.{anyScope}
+import tools.completion_site.{
+  CompletionSite(..), Wanted(..), completionSiteAt, localsInScope, receiverText
+}
+import list.{
+  head, take, unique, zip, uniqueOn, maximumBy, partition, findMap, reverse
+}
 import frontend.ast.{
-  fieldName,
-  ifaceMethodName,
-  implMethodName,
-  letBindName,
+  TyConOrigin(..),
   locLine,
   Decl(..),
   ExternDecl(..),
@@ -200,22 +210,9 @@ export data EditorCache = {
   ecSyntax : SyntaxCache,
   ecFiles : Option (Ref (OrdMap FactReceipt)),
   ecLint : Option KeptLint,
-  ecIndex : Option KeptIndex,
+  ecSymbols : Session,
+  ecRepaired : Ref (OrdMap (String, String)),
 }
-
--- The reference index of the project at [kxRoot], with the files it was built over.
--- It answers while a fresh reading of the project gives the same files with the same
--- texts.  [kxParses] holds parses of those texts, keyed by the text, for the build
--- after an edit; `keptParseLimit` bounds the source they are of.
-data KeptIndex = KeptIndex {
-  kxRoot : String,
-  kxSources : List ProjectSource,
-  kxIndex : RefIndex,
-  kxParses : OrdMap (List Decl, Positions),
-}
-
-keptParseLimit : Int
-keptParseLimit = 1048576
 
 -- What the last publish of a buffer kept, with the buffer source it analyzed.
 -- A single-document publish keeps the env its drive gave.  A project publish
@@ -235,7 +232,8 @@ docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
   ecSyntax = emptySyntaxCache defaultSyntaxCacheLimits,
   ecFiles = files,
   ecLint = None,
-  ecIndex = None,
+  ecSymbols = newSession (),
+  ecRepaired = Ref omEmpty,
 }
 
 export
@@ -272,10 +270,6 @@ docsKeep uri k (Docs xs ledger kept versions generations next cache) =
     Some v => (uri, v) :: rest
     None => rest
   Docs xs ledger kept2 versions generations next cache
-
-docsKeepIndex : Option KeptIndex -> Docs -> Docs
-docsKeepIndex index (Docs xs ledger kept versions generations next cache) =
-  Docs xs ledger kept versions generations next { cache | ecIndex = index }
 
 docsKept : String -> Docs -> Option Kept
 docsKept uri (Docs _ _ kept _ _ _ _) = docsLookup uri kept
@@ -430,62 +424,6 @@ formattingEdits src = match tokenizeWithOffsetPairs src
         ]
 -- unparseable → no edits (client keeps buffer)
 
--- ── identifier-at-cursor + occurrence scan (pure string ops) ────────────────
-
--- Expand left/right from `pos` over identifier chars; returns (start, stopExcl).
-identStart : Array Char -> Int -> Int
-identStart arr i
-  | i <= 0 = 0
-  | isIdentChar (arrayGetUnsafe (i - 1) arr) = identStart arr (i - 1)
-  | otherwise = i
-
-identStop : Array Char -> Int -> Int -> Int
-identStop arr len i0 = go i0
-  where
-    go i
-      | i + 1 >= len = i + 1
-      | isIdentChar (arrayGetUnsafe (i + 1) arr) = go (i + 1)
-      | otherwise = i + 1
-
--- The identifier under (line, col), or None if the cursor isn't on one.
-identifierAt : SourceIndex -> Array Char -> Int -> Int -> Option String
-identifierAt index arr line col =
-  let len = arrayLength arr
-  do
-    pos <- sourcePositionToOffset index (line + 1) col
-    if pos >= len || not (isIdentChar (arrayGetUnsafe pos arr)) then
-      None
-    else
-      let s = identStart arr pos
-      let e = identStop arr len pos
-      Some (stringFromChars (sliceClamped s e arr))
-
--- ── textDocument/documentHighlight ───────────────────────────────────────────
--- The ranges of the names of [src] that can mean what the name under [cursor] does: they
--- are written alike, qualifier included, stand for the same kind of name, and no local
--- binder parts them.  A word of a comment or a string is no name.
-highlightRanges : String ->
-  Option (List Decl, Positions) ->
-  (Int, Int) ->
-  Option (List Json)
-highlightRanges src parsed cursor = do
-  let names = writtenNames (placedIdentifiers src)
-  let scopes = scopesOf parsed
-  here <- nameCovering names cursor
-  let binderOfName n = map (b => b.binderId) (flatMap (localBinderAt n) scopes)
-  let binderHere = binderOfName here
-  let alike n =
-    n.wnText == here.wnText
-      && n.wnQualified == here.wnQualified
-      && n.wnSort == here.wnSort
-      && binderOfName n == binderHere
-  let index = indexSource src
-  Some
-    (names
-      |> filter alike
-      |> filterMap (n => locToLspRange index n.wnLoc)
-      |> map (range => jObject [("range", range)]))
-
 -- ── textDocument/documentSymbol ─────────────────────────────────────────────
 -- parseWithPositions → zip decls with their DeclPos (1-based line..end_line) →
 -- one DocumentSymbol per decl: { name, kind, range, selectionRange, children }.
@@ -506,125 +444,6 @@ highlightRanges src parsed cursor = do
 export
 documentSymbols : String -> List Json
 documentSymbols src = strictDocumentSymbols src
-
--- ── textDocument/definition ─────────────────────────────────────────────────
--- identifier-at-cursor → first decl that DEFINES that name → THAT NAME's own
--- span as a Location { uri, range }.  #331 increment 5 (Part B): a query name
--- can be a decl's OWN name (the type/function/interface/… name itself) or one
--- of its CHILDREN (variant ctor / record field / interface|impl method /
--- let-bind) — these want DIFFERENT spans (`declPosNameLoc` vs the matching
--- entry of `declPosChildLocs`), so go-to-definition on a child now lands on
--- the child, not the parent decl.  Own-name is checked FIRST: a
--- single-constructor `data Wrapper = Wrapper Int` (ctor name == type name, a
--- common idiom) still resolves to the TYPE name, matching prior behavior.
--- Mirror decl_defines / find_definition_loc.
-
--- Does `d` define `name` as its OWN name (as opposed to a CHILD's — see
--- `declChildNames`)? `DImpl` has no own name (only methods, all children), so
--- it is always False here.
-declOwnNameMatches : Decl -> String -> Bool
-declOwnNameMatches d name = match innerDecl d
-  DTypeSig _ n _ _ => n == name
-  DExtern (ExternDecl { edName = n, ... }) => n == name
-  DFunDef _ n _ _ _ _ => n == name
-  DLetGroup _ binds => anyName (map letBindName binds) name
-  DData { dataName = n } => n == name
-  DInterface { name = n, ... } => n == name
-  DImpl { ... } => False
-  DTypeAlias { tyAliasName = n } => n == name
-  DNewtype { newtypeName = n } => n == name
-  DUse _ _ _ => False
-  DProp _ n _ _ _ => n == name
-  DTest _ n _ _ => n == name
-  DEffect _ n _ _ _ _ => n == name
-  DAttrib _ _ => False
-
--- `d`'s CHILD names, in the SAME order `declPosChildLocs`/`symbolPartsOfDecl`
--- emit them. ⚠️ THE ORDERING INVARIANT: index `k` here must be index `k` in
--- `declPosChildLocs` — a mismatch attaches a `Loc` to the WRONG child, a
--- silent wrong answer (same invariant `declChildSpansOf`, parser.mdk, names).
--- `[]` for decl kinds with no children.
-declChildNames : Decl -> List String
-declChildNames d = match innerDecl d
-  DData { dataCtors = vs } => dataChildNames vs
-  DNewtype { newtypeCtor = c } => [c]
-  DInterface { methods = ms, ... } => map ifaceMethodName ms
-  DImpl { methods = ms, ... } => map implMethodName ms
-  DLetGroup _ binds => map letBindName binds
-  _ => []
-
--- Mirrors `variantKids`'s traversal exactly: a nameOmitted record variant
--- (`data X = { … }`) expands to one entry per field; any other variant
--- contributes its single ctor name.
-dataChildNames : List Variant -> List String
-dataChildNames [] = []
-dataChildNames ((Variant _ (ConNamed fs True)) :: vs) =
-  map fieldName fs ++ dataChildNames vs
-dataChildNames ((Variant vn _) :: vs) = vn :: dataChildNames vs
-
-anyName : List String -> String -> Bool
-anyName [] _ = False
-anyName (x :: xs) name = x == name || anyName xs name
-
--- 0-based index of the first occurrence of `name` in `xs`, or `None`.
-indexOfName : String -> List String -> Option Int
-indexOfName name xs = indexOfNameGo name xs 0
-
-indexOfNameGo : String -> List String -> Int -> Option Int
-indexOfNameGo _ [] _ = None
-indexOfNameGo name (x :: xs) i =
-  if x == name then Some i else indexOfNameGo name xs (i + 1)
-
--- The `Option Loc` at 0-based index `i` of `ls`, or `None` if out of range.
-locAtIndex : Int -> List (Option Loc) -> Option Loc
-locAtIndex _ [] = None
-locAtIndex 0 (l :: _) = l
-locAtIndex i (_ :: ls) = locAtIndex (i - 1) ls
-
--- The DeclPos of the first decl defining `name`, or None.
-definitionRangeParsed : String ->
-  String ->
-  Option (List Decl, Positions) ->
-  Option Json
-definitionRangeParsed _ _ None = None
-definitionRangeParsed src name (Some (decls, positions)) =
-  defZip
-    (indexSource src)
-    (stringLength src)
-    decls
-    (positionsDecls positions)
-    name
-
--- #331: the go-to-definition RANGE for `name` in the decl (`d`, `p`) that
--- defines it — own-name span first, else the matching child's span
--- (increment 5, Part B) — falling back to the old (line, 0)..(end_line, 0)
--- whole-decl range only when the parser's name-finder didn't resolve a span
--- for that particular name.  A span that does not fit the text gives no
--- location: a `Location`'s range is required.
-defZip : SourceIndex ->
-  Int ->
-  List Decl ->
-  List DeclPos ->
-  String ->
-  Option Json
-defZip index len xs0 xs1 name = go xs0 xs1
-  where
-    go (d :: ds) (p :: ps) = match defZipDeclMatch index len d p name
-      Some j => Some j
-      None => go ds ps
-    go _ _ = None
-
-defZipDeclMatch : SourceIndex -> Int -> Decl -> DeclPos -> String -> Option Json
-defZipDeclMatch index len d p name
-  | declOwnNameMatches d name = defZipLocOr index len (declPosNameLoc p) p
-  | otherwise = do
-    k <- indexOfName name (declChildNames d)
-    defZipLocOr index len (locAtIndex k (declPosChildLocs p)) p
-
-defZipLocOr : SourceIndex -> Int -> Option Loc -> DeclPos -> Option Json
-defZipLocOr index _ (Some l) _ = locToLspRange index l
-defZipLocOr index len None p =
-  Some (wholeLineRange index len (declPosLine p - 1) (declPosEndLine p))
 
 -- ── typecheck-env build (hover / completion / inlayHint) ────────────────────
 -- The handlers run `checkProgram prog`
@@ -732,19 +551,9 @@ lookupSchemeL name ((n, s) :: rest)
   | otherwise = lookupSchemeL name rest
 
 -- ── textDocument/hover ──────────────────────────────────────────────────────
--- handle_hover: identifier-at-cursor → checkProgram
--- env → lookup → a Hover whose contents is a Markdown MarkupContent rendering
---   ```medaka
---   <name> : <type>
---   ```
--- (exactly the OCaml format string).  Null when off an identifier or not in env.
--- Extension over the OCaml oracle: when the name isn't a top-level/global binding,
--- fall back to the locals the drive captured (let-bound names, lambda/clause
--- params, match binders), so local variables also show their inferred type on
--- hover.
--- Produce the hover Json for the cursor position.  Resolve the identifier FIRST
--- (cheap), then build the env (potentially loading the project graph), so an
--- off-identifier hover never pays for a typecheck/load.
+-- A Markdown text: the name with its type, a top-level binding's or a local's, in a
+-- `medaka` block, and then the documentation of its declaration.  A name with no scheme,
+-- such as a type or a field, shows the source that declares it.
 hoverFor : String ->
   String ->
   String ->
@@ -756,21 +565,51 @@ hoverFor : String ->
 hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
   let asked = do
     cursor <- sourceCursor src params
-    writtenNameAt (placedIdentifiers src) cursor
+    writtenNameAt (placedCode src) cursor
   match asked
     None => (JNull, docs)
-    Some name => match hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
-      None => (JNull, docs)
-      Some env =>
-        let prepared = docsPrepare uri docs
-        let shown =
-          match hoverSchemeAt (scopesOf (docsParsed uri src prepared)) env name
-            None => JNull
-            Some hit =>
-              jHover
-                name.wnText
-                (displayText (ppHoverScheme env.heTypeScope hit))
-        (shown, prepared)
+    Some name =>
+      let prepared = docsPrepare uri docs
+      let scopes = scopesOf (docsParsed uri src prepared)
+      let env = hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+      let typedAs spelled = do
+        known <- env
+        hit <- hoverSchemeAt scopes known spelled
+        Some (hit, displayText (ppHoverScheme known.heTypeScope hit))
+      match typedAs name
+        Some (LocalHit _, shown) =>
+          (jHover "\{name.wnText} : \{shown}" "", prepared)
+        typed =>
+          let about =
+            map fst (askedOf runtimeSrc coreSrc stdlibDir params prepared)
+          let declared = andThen about (describedAt docsAbove)
+          -- `name` of `import m.{name as f}` is in scope as `f` alone
+          let aliased = do
+            alias <- andThen about importedAs
+            typedAs { name | wnText = alias }
+          -- a value of a program that parses and has no type here is one the check could
+          -- not settle, which its declaration does not say
+          let unsettled =
+            name.wnSort == SortValue && isSome (toOption (bufferDecls src))
+          let shown = match (orElse typed aliased, declared)
+            (Some (_, shown), _) =>
+              jHover "\{name.wnText} : \{shown}" (option "" snd declared)
+            (None, _) if unsettled => JNull
+            (None, Some (text, doc)) => jHover text doc
+            (None, None) => JNull
+          (shown, prepared)
+
+-- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
+jHover : String -> String -> Json
+jHover code doc =
+  let block = "```medaka\n\{displayText code}\n```"
+  let value = if doc == "" then block else "\{block}\n\n\{doc}"
+  jObject [
+    (
+      "contents",
+      jObject [("kind", JString "markdown"), ("value", JString value)],
+    ),
+  ]
 
 -- Stateless type-at-point for the `medaka mcp` medaka_explain tool (#251) — and
 -- the shared query substrate #255 reuses.  It is `hoverFor` with two differences:
@@ -832,7 +671,7 @@ typeAtPointsWithIndex : SourceIndex ->
   List Int ->
   <IO> List (Option String)
 typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols =
-  let tokens = placedIdentifiers src
+  let tokens = placedCode src
   let names =
     map
       (col =>
@@ -962,10 +801,6 @@ keptGraph uri src docs current = match docsKept uri docs
 -- The tag records which tier answered (F2, the #2054 family).
 data HoverHit = EnvHit PubScheme | LocalHit PubScheme | SeedHit PubScheme
 
--- The locals without their binder spans.
-localSchemes : List (String, PubScheme, Option Loc) -> List (String, PubScheme)
-localSchemes = map ((n, s, _) => (n, s))
-
 -- An identifier under a cursor: its text and place, and as the source writes it,
 -- with the qualifier in front when it has one.
 -- [wnHead] marks the first name of a line, outside braces: where a clause of a
@@ -999,8 +834,8 @@ nameSort tok place =
     _ if upper => SortConstructor
     _ => SortValue
 
--- The name that covers the (0-based) line and column, or None on a string's
--- text, a comment, an operator or a blank.
+-- The name that covers the (0-based) line and column or ends there, or None on a
+-- string's text, a comment, an operator or a blank.  No two names touch.
 writtenNameAt : List (Tok, NamePlace) -> (Int, Int) -> Option WrittenName
 writtenNameAt tokens = nameCovering (writtenNames tokens)
 
@@ -1008,7 +843,7 @@ nameCovering : List WrittenName -> (Int, Int) -> Option WrittenName
 nameCovering names (line, col) =
   findMap
     (name => match name.wnLoc
-      Loc _ l c _ ec if l == line + 1 && c <= col && col < ec => Some name
+      Loc _ l c _ ec if l == line + 1 && c <= col && col <= ec => Some name
       _ => None)
     names
 
@@ -1033,9 +868,6 @@ writtenNames tokens = go None 0 [] tokens
       let next = if tok.tkQualifier then Some tok.tkText else None
       go next line (name :: names) rest
 
-isUpperName : String -> Bool
-isUpperName name = option False charIsUpper (stringToChars name |> arrayGet 0)
-
 -- The lexical scopes of a buffer that parses.
 scopesOf : Option (List Decl, Positions) -> Option FileScopes
 scopesOf = map ((decls, _) => buildScopes decls)
@@ -1043,10 +875,11 @@ scopesOf = map ((decls, _) => buildScopes decls)
 -- The scheme of the binding a name refers to where it stands.  A name a local
 -- binder of the buffer binds has that binder's scheme, or none when the drive
 -- captured none for it: another binding of the same spelling is not its type.
--- Any other name is a global, looked up as it is written.  A type has no scheme.
+-- Any other name is a global, looked up as it is written.  A type, a variable of one and
+-- a label have no scheme.
 hoverSchemeAt : Option FileScopes -> HoverEnv -> WrittenName -> Option HoverHit
 hoverSchemeAt scopes env name = match name.wnQualified
-  _ if name.wnSort == SortField => None
+  _ if name.wnSort == SortField || name.wnSort == SortType => None
   _ if isUpperName name.wnText =>
     if name.wnSort == SortConstructor then
       (env.heNames ()).snCtors
@@ -1110,16 +943,6 @@ ppHoverScheme scope (LocalHit p) = ppPubScheme (pubSchemeIn scope p)
 ppHoverScheme scope (SeedHit p) = ppPubScheme (pubSchemeIn scope p)
 
 -- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
-jHover : String -> String -> Json
-jHover name ty =
-  let value = stringConcat ["```medaka\n", name, " : ", ty, "\n```"]
-  jObject [
-    (
-      "contents",
-      jObject [("kind", JString "markdown"), ("value", JString value)],
-    ),
-  ]
-
 handleHover : String -> String -> String -> Json -> Json -> Docs -> <IO> Docs
 handleHover runtimeSrc coreSrc stdlibDir idJson params docs =
   let (result, updated) = match requestUri params
@@ -1128,7 +951,13 @@ handleHover runtimeSrc coreSrc stdlibDir idJson params docs =
       None => (JNull, docs)
       Some src =>
         selectProfileOf (placementOf stdlibDir uri)
-        hoverFor runtimeSrc coreSrc stdlibDir uri src params docs
+        let text = repairedSource src
+        if text == src then
+          hoverFor runtimeSrc coreSrc stdlibDir uri src params docs
+        else
+          let answer = readAs uri text docs (held docs2 =>
+            fst (hoverFor runtimeSrc coreSrc stdlibDir uri held params docs2))
+          (answer, docs)
   writeMessage (responseMsg idJson result)
   updated
 
@@ -1138,33 +967,6 @@ handleHover runtimeSrc coreSrc stdlibDir idJson params docs =
 -- { label, kind, detail }.  Names are
 -- emitted in env order, deduplicated, prefix-filtered — mirroring
 -- filter_completions.
-prefixBefore : SourceIndex -> String -> Int -> Int -> String
-prefixBefore index src line col =
-  let arr = stringToChars src
-  let len = arrayLength arr
-  match sourcePositionToOffset index (line + 1) 0
-    None => ""
-    Some lineStart =>
-      let stop = lineStart + col - 1
-      if stop < lineStart then
-        ""
-      else if stop >= len then
-        ""
-      else if not (isIdentChar (arrayGetUnsafe stop arr)) then
-        ""
-      else
-        let start = prefixStart arr lineStart stop
-        stringSlice start (stop + 1) src
-
--- Walk left from `stop` over identifier chars, not past the line start.
-prefixStart : Array Char -> Int -> Int -> Int
-prefixStart arr lineStart i0 = go i0
-  where
-    go i
-      | i <= lineStart = lineStart
-      | isIdentChar (arrayGetUnsafe (i - 1) arr) = go (i - 1)
-      | otherwise = i
-
 -- One name completion can offer: its spelling, the protocol's number for its kind, and
 -- the scheme of a value or a constructor.
 data Offer = Offer String Int (Option PubScheme)
@@ -1174,6 +976,15 @@ kindFunction = 3
 
 kindConstructor : Int
 kindConstructor = 4
+
+kindModule : Int
+kindModule = 9
+
+kindField : Int
+kindField = 5
+
+kindVariable : Int
+kindVariable = 6
 
 kindType : Int
 kindType = 7
@@ -1209,12 +1020,11 @@ jCompletionItem label kind detail =
 offersAt : NamePlace -> ScopeNames -> List (String, PubScheme) -> List Offer
 offersAt place names values = match place
   PlaceValue => valueOffers ++ schemeOffers kindConstructor names.snCtors
-  PlaceImport => valueOffers
   PlaceType =>
     plainOffers kindType names.snTypes
       ++ plainOffers kindInterface names.snIfaces
       ++ plainOffers kindLabel names.snLabels
-  PlaceTypeHead | PlaceConstructor | PlaceField => []
+  PlaceTypeHead | PlaceConstructor | PlaceField | PlaceImport => []
   where
     valueOffers = schemeOffers kindFunction values
 
@@ -1224,6 +1034,9 @@ schemeOffers kind = map ((n, scheme) => Offer n kind (Some scheme))
 plainOffers : Int -> List String -> List Offer
 plainOffers kind = map (n => Offer n kind None)
 
+-- What is offered where the cursor is: the names of the kind that stands there and that
+-- the place sees.  The declarations of the buffer that do not parse are left out of
+-- what is read, so an unfinished one costs no other its names.
 completionFor : String ->
   String ->
   String ->
@@ -1233,85 +1046,122 @@ completionFor : String ->
   Docs ->
   <IO> Json
 completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
-  let index = indexSource src
-  match sourceCursorIndexed index params
-    Some (line, col) =>
-      let prefix = prefixBefore index src line col
-      let qualifier = qualifierAt index src line col
-      let envOf = completionEnvFor runtimeSrc coreSrc stdlibDir uri
-      -- A name stands at the cursor in this text: the prefix, or one put there.
-      let named = if prefix == "" then withNameAt index src line col else src
-      let found = match qualifier
-        Some _ if prefix == "" =>
-          -- The buffer never held this text, so it is no source to fall back on.
-          let held = !projectCache
-          let env = envOf named (docsPut uri named docs)
-          projectCache := held
-          env
-        _ => envOf src docs
-      match found
-        None => JNull
-        Some (env, values) =>
-          let place = namePlaceAt named line (col - stringLength prefix)
-          let offered = offersAt place (env.heNames ()) values
-          jArray
-            (filterCompletions
-              env.heTypeScope
-              prefix
-              (option offered (q => qualifiedOffers q offered) qualifier))
-    _ => JNull
+  match lspPositionToOffset (indexSource src) (fieldOr "position" params)
+    None => JNull
+    Some offset =>
+      let site = completionSiteAt src offset
+      let (scope, offers) =
+        offersFor runtimeSrc coreSrc stdlibDir uri src site docs
+      jArray (filterCompletions scope site.stPrefix offers)
 
--- The place of the name that starts at the 0-based [line] and codepoint column [col].
-namePlaceAt : String -> Int -> Int -> NamePlace
-namePlaceAt src line col =
-  match sourcePositionToOffset (indexSource src) (line + 1) col
-    None => PlaceValue
-    Some at =>
-      let (tokens, offsets) = tokenizeWithOffsetPairs src
-      placeAt at tokens offsets
+-- The offers at [site] of the buffer [src], with the scope their types are shown in.
+offersFor : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  CompletionSite ->
+  Docs ->
+  <IO> (TypeScope, List Offer)
+offersFor runtimeSrc coreSrc stdlibDir uri src site docs =
+  let (document, _) = projectDocument stdlibDir uri src docs
+  let session = (editorCache docs).ecSymbols
+  let whole = if isOk (bufferDecls src) then src else repairedSource site.stText
+  let envOf _ = readAs uri whole docs (text held =>
+    completionEnvFor runtimeSrc coreSrc stdlibDir uri text held)
+  let fieldsOf record =
+    plainOffers kindField (recordFields session document record)
+  match site.stWanted
+    Unknown => (anyScope, [])
+    MemberOf spelling =>
+      let offer (name, kind) = Offer name (memberKind kind) None
+      -- the import may be one that nothing else makes, so it has to be read whole
+      let (asked, _) =
+        projectDocument stdlibDir uri site.stText (docsPut uri site.stText docs)
+      (anyScope, map offer (moduleMembers session asked spelling))
+    LabelOf constructor => (anyScope, fieldsOf (Written constructor))
+    FieldOf receiver =>
+      let record = andThen (receiverText site receiver) (text =>
+        boundRecords runtimeSrc coreSrc stdlibDir uri docs (repairedSource
+            text) [
+            receivedValue 0,
+          ]
+          |> head
+          |> option None snd)
+      (anyScope, option [] fieldsOf record)
+    NameIn place qualifier => match envOf ()
+      None => (anyScope, [])
+      Some (env, values) =>
+        let locals =
+          if place == PlaceValue && isNone qualifier then
+            localOffers env (localsInScope site)
+          else
+            []
+        let known = offersAt place (env.heNames ()) values
+        let offered = locals ++ qualifiersOf known ++ known
+        (
+          env.heTypeScope,
+          option offered (q => qualifiedOffers q offered) qualifier,
+        )
 
--- The module qualifier written in front of the name that ends at the cursor, `H` at
--- `H.` and at `H.gr`.
-qualifierAt : SourceIndex -> String -> Int -> Int -> Option String
-qualifierAt index src line col = do
-  stop <- sourcePositionToOffset index (line + 1) col
-  let arr = stringToChars src
-  let dot = identStart arr stop - 1
-  if dot > 0 && arrayGetUnsafe dot arr == '.' then
-    let start = identStart arr dot
-    if start < dot && charIsUpper (arrayGetUnsafe start arr) then
-      Some (stringSlice start dot src)
-    else
-      None
+-- The qualifiers some of [offers] are written under.
+qualifiersOf : List Offer -> List Offer
+qualifiersOf offers =
+  offers
+    |> filterMap ((Offer name _ _) => map fst (splitOnce "." name))
+    |> unique
+    |> plainOffers kindModule
+
+-- The locals [binders], each with the type the check gave it.
+localOffers : HoverEnv -> List Binder -> List Offer
+localOffers env =
+  map (b => Offer b.binderName kindVariable (binderScheme b env.heLocals))
+
+memberKind : SymbolKind -> Int
+memberKind KindType = kindType
+memberKind KindInterface = kindInterface
+memberKind KindEffect = kindLabel
+memberKind _ = kindFunction
+
+-- The type of the value [tok] names, without its arguments, when it may be a record's.
+recordTypeOf : Option FileScopes -> HoverEnv -> Tok -> Option RecordType
+recordTypeOf scopes env tok = do
+  name <- head (writtenNames [(tok, PlaceValue)])
+  hit <- hoverSchemeAt scopes env name
+  recordOf hit
+
+recordOf : HoverHit -> Option RecordType
+recordOf (EnvHit p | LocalHit p | SeedHit p) =
+  let (Forall _ _ _ _ _ t) = p.psScheme
+  match headMonoNode t
+    TCon name (OriginModule declarer) => Some (DeclaredIn declarer name)
+    TCon name _ => Some (Written name)
+    _ => None
+
+scopesOfSource : String -> Option FileScopes
+scopesOfSource text = scopesOf (parseWithPositionsOpt text)
+
+-- [ask] of the text [text] for the document [uri], which holds another when the text
+-- was made for the question.  Such a text is no source to fall back on later.
+readAs : String -> String -> Docs -> (String -> Docs -> <IO> a) -> <IO> a
+readAs uri text docs ask =
+  if docsGet uri docs == Some text then
+    ask text docs
   else
-    None
-
--- [src] with a name written at the cursor.  A qualifier with no name after it does not
--- parse, and an import binds the qualifier its module's name gives it only where the
--- file writes a name under it.  The name is capitalised: `H.X` can stand in an
--- expression, a pattern and a type.
-withNameAt : SourceIndex -> String -> Int -> Int -> String
-withNameAt index src line col =
-  match sourcePositionToOffset index (line + 1) col
-    None => src
-    Some at => stringConcat [
-      stringSlice 0 at src,
-      "X",
-      stringSlice at (stringLength src) src,
-    ]
+    let held = !projectCache
+    let answer = ask text (docsPut uri text docs)
+    projectCache := held
+    answer
 
 -- The offers under qualifier [q], as they are written after `q.`.
 qualifiedOffers : String -> List Offer -> List Offer
 qualifiedOffers q = filterMap ((Offer name kind scheme) =>
   map (n => Offer n kind scheme) (stripPrefix "\{q}." name))
 
--- Completion suggests names from the env directly, so for a project buffer the
--- env must be the FULL visible set: the entry's own schemes + its locals + its
--- import-scoped seed (core + runtime + imported names).  A single-file buffer
--- keeps `docEnv`'s schemes alone — adding the seed/locals there would change the
--- single-file completion golden.  Of core's names only the exported ones are
--- offered; a private one's spelling is still offered where the buffer or an
--- import binds it.
+-- The env of the buffer and the values it sees: its own, and those of the prelude, the
+-- runtime and its imports.  Of core's names only the exported ones are offered; a
+-- private one's spelling is still offered where the buffer or an import binds it.  A
+-- primitive the buffer may not name is not offered.
 completionEnvFor : String ->
   String ->
   String ->
@@ -1326,18 +1176,21 @@ completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs = match (bufferDecls
     map
       (env => (
         env,
-        env.heSchemes
-          ++ localSchemes env.heLocals
-          ++ offered env.heImported env.heSeed,
+        env.heSchemes ++ offered env.heImported (env.hePrelude ++ env.heSeed),
       ))
       (projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs)
   Ok decls =>
     let env = docEnvFor runtimeSrc coreSrc stdlibDir uri src decls docs
-    Some (env, env.heSchemes ++ offered omEmpty env.hePrelude)
+    Some (env, env.heSchemes ++ offered omEmpty (env.hePrelude ++ env.heSeed))
   where
-    private = corePrivateNames (desugaredPrelude coreSrc)
+    trust = placedTrust stdlibDir (placementOf stdlibDir uri)
+    primitives = if trust.etTrusted then [] else internalExterns
+    private =
+      omFromNames primitives (corePrivateNames (desugaredPrelude coreSrc))
+    -- a name that starts with `$` is the compiler's, and no program can write it
     offered imported = filter ((name, _) =>
-      omHasKey name imported || not (omHasKey name private))
+      not (startsWith "$" name)
+        && (omHasKey name imported || not (omHasKey name private)))
 
 handleCompletion : String ->
   String ->
@@ -1498,7 +1351,8 @@ handleInlayHint runtimeSrc coreSrc stdlibDir idJson params docs =
       None => JNull
       Some src =>
         selectProfileOf (placementOf stdlibDir uri)
-        jArray (inlayHints runtimeSrc coreSrc stdlibDir uri src docs)
+        readAs uri (repairedSource src) docs (text held =>
+          jArray (inlayHints runtimeSrc coreSrc stdlibDir uri text held))
   writeMessage (responseMsg idJson result)
 
 -- ── request-position helpers ────────────────────────────────────────────────
@@ -1633,8 +1487,7 @@ parseContentLength line = do
    fix it deterministically.
 
    Legend (index = the "tokenType" int on the wire — keep in lockstep with
-   `semanticLegend` / `semanticTokensOptions`):
-     0 keyword  1 type  2 function  3 variable  4 string  5 number  6 operator
+   `semanticLegend` / `semanticTokensOptions`).
 
    Positions: token spans are codepoint offsets; synthetic layout tokens have
    empty spans and are filtered. SourceIndex converts offsets to zero-based
@@ -1653,6 +1506,7 @@ parseContentLength line = do
 --     from plain types (blue); `interface`/`enum` fall back to the warm `type` hue.
 --   0 keyword  1 class(type)  2 macro(constructor)  3 function  4 property(field)
 --   5 string   6 number  7 selfParameter(typeclass/interface)
+--   8 namespace(a module's qualifier)
 semanticLegend : List String
 semanticLegend = [
   "keyword",
@@ -1663,6 +1517,7 @@ semanticLegend = [
   "string",
   "number",
   "selfParameter",
+  "namespace",
 ]
 
 semanticTokensOptions : Json
@@ -1704,6 +1559,9 @@ data SMode =
   | MDataPayload
   | MIfaceOne
   | MIfaceMany
+  -- an import: outside its braces, and in them
+  | MImport
+  | MMembers
 
 -- depth (indent nesting; 0 = top level), lineStart (next token begins a logical
 -- line), mode.
@@ -1747,6 +1605,7 @@ isKeywordTok _ = False
 upperRole : SMode -> Int
 upperRole MExpr = 2
 upperRole MDataVariant = 2
+upperRole MImport = 8
 upperRole _ = 1
 
 -- The legend index for a token (None = leave default fg), given depth/lineStart/mode.
@@ -1780,7 +1639,10 @@ nextMode TInterface _ = MIfaceOne
 nextMode TImpl _ = MIfaceOne
 nextMode TRequires _ = MIfaceMany
 nextMode TDeriving _ = MIfaceMany
-nextMode TExtern _ = MType
+nextMode (TExtern | TEffect) _ = MType
+nextMode TImport _ = MImport
+nextMode (TLBrace | TDotLBrace) MImport = MMembers
+nextMode _ (mode@(MImport | MMembers)) = mode
 nextMode TType _ = MType
 nextMode TOf _ = MType
 nextMode TWhere _ = MExpr
@@ -1809,6 +1671,13 @@ classify TNewline (SemCtx depth _ mode) =
 classify tok (SemCtx depth ls mode) =
   (roleOf tok depth ls mode, SemCtx depth False (nextMode tok mode))
 
+-- `classify` of a token the tokens [rest] follow.  A qualifier is of no kind that its
+-- place calls for: that is the name after its `.`.
+classifyBefore : Token -> List Token -> SemCtx -> (Option Int, SemCtx)
+classifyBefore (TUpper _) (TDot :: _) (SemCtx depth _ mode) =
+  (Some 8, SemCtx depth False mode)
+classifyBefore tok _ ctx = classify tok ctx
+
 {- Build the absolute SemTok list, threading the context.  Filters tokens with no
    role, empty/synthetic spans (start == end), and any token straddling a line
    boundary (LSP forbids multi-line tokens; a triple-quoted or raw triple string
@@ -1820,7 +1689,7 @@ semToksOf : SourceIndex ->
   Result String (List SemTok)
 semToksOf _ [] _ _ = Ok []
 semToksOf _ _ [] _ = Err "semantic token spans ended before the token stream"
-semToksOf arr (t :: ts) ((s, e) :: ps) ctx = match classify t ctx
+semToksOf arr (t :: ts) ((s, e) :: ps) ctx = match classifyBefore t ts ctx
   (roleOpt, ctx2) => match roleOpt
     None => semToksOf arr ts ps ctx2
     Some ty =>
@@ -2464,13 +2333,6 @@ openDocumentAt opens path =
   let key = ledgerKey path
   (key, docsLookup key opens)
 
--- The URI of the open document of the file at [path] that [opens] lists first,
--- else the `file:` URI of [path] itself.
-openUriOrPath : List (String, String) -> String -> <FileRead> String
-openUriOrPath opens path = match snd (openDocumentAt opens path)
-  Some uri => uri
-  None => uriOfPath path
-
 -- The open buffer of the file at [path], by the open document [opens] names it
 -- by.  A path under [stdlibDir] is read from disk without a lookup when no
 -- open document's file is under it.
@@ -2587,7 +2449,7 @@ closeReaders uri (Docs xs ledger _ _ _ _ _) = match docsLookup uri xs
 diskText : String -> <IO> Option String
 diskText uri = do
   path <- pathOfUri uri
-  sourceForPath (_ => None) path
+  toOption (readFile path)
 
 -- The text the open readers of the file of [uri] read among the open
 -- documents [xs]: the newest open buffer of that file, else its text on disk.
@@ -2667,7 +2529,7 @@ shownText docs texts uri ds = match docsGet uri docs
       path <- pathOfUri uri
       match omLookup path texts
         Some text => Some text
-        None => sourceForPath (_ => None) path
+        None => toOption (readFile path)
 
 -- A syntax diagnostic on an open buffer that does not parse carries the
 -- snapshot its code actions answer from.
@@ -2827,371 +2689,229 @@ handleDocumentSymbol idJson params docs =
   writeMessage (responseMsg idJson result)
   updated
 
-cursorIdentifier : String -> Json -> Option (Int, Int, String)
-cursorIdentifier src params = do
-  let index = indexSource src
-  (line, col) <- sourceCursorIndexed index params
-  name <- identifierAt index (stringToChars src) line col
-  Some (line, col, name)
-
--- The index of the project [rootFile] is in, read through the open documents
--- [opens] names (`openNames`).
-projectRefIndexPrepared : String ->
+-- The document [params] names, for an answer about the name under its cursor: the
+-- project it is in with the texts the editor has open.  A document that names no file
+-- is in a project of its own, over the library.
+askedOf : String ->
   String ->
   String ->
-  DerivedProject ->
-  String ->
-  List (String, String) ->
+  Json ->
   Docs ->
-  <IO> (RefIndex, Docs, Option PreparedSyntax)
-projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile opens docs =
-  let projectDir = projectDirOf derived
-  let (entryFile, readIn) = lspEntryReadIn stdlibDir (OnDisk rootFile derived)
-  let rootUri = openUriOrPath opens rootFile
-  let (initial, rootPrepared) = docsPrepareResult rootUri docs
-  let current = Ref initial
-  let (Docs _ _ _ _ _ _ cache) = docs
-  let budget =
-    Ref
-      (max
-        0
-        (max 1 (syntaxCacheEntryLimit cache.ecSyntax)
-          - (match docsResident rootUri docs
-            None => 1
-            Some _ => 0)))
-  let root = Ref rootPrepared
-  let sources = projectSources (readIn opens docs) projectDir
-  let earlier = match cache.ecIndex
-    Some kept if kept.kxRoot == projectDir => kept.kxParses
-    _ => omEmpty
-  let parses = Ref omEmpty
-  let room = Ref keptParseLimit
-  -- A text no open buffer has the parse of: parsed once while its parse is kept.
-  let parseKept src =
-    let found = match omLookup src earlier
-      Some parsed => Some parsed
-      None => parseWithPositionsOpt src
-    match found
-      Some parsed if stringLength src <= !room =>
-        room := !room - stringLength src
-        parses := omInsert src parsed !parses
-      _ => ()
-    found
-  let parse =
-    path0 src =>
-      let path = bufferPath rootFile entryFile path0
-      let uri = openUriOrPath opens path
-      match docsGet uri !current
-        Some text if text == src =>
-          let before =
-            if path == rootFile then !root else docsResident uri !current
-          let prepared = match before
-            None if !budget > 0 =>
-              budget := !budget - 1
-              let (updated, fresh) = docsPrepareResult uri !current
-              current := updated
-              fresh
-            _ => before
-          match prepared
-            Some value => match snapshotSyntaxSource value
-              Some _ =>
-                stageBump "lsp.project.parsed_hit"
-                structuralParsed value
-              None => parseKept src
-            None => parseKept src
-        _ => parseKept src
-  match cache.ecIndex
-    Some kept if kept.kxRoot == projectDir && kept.kxSources == sources =>
-      stageBump "lsp.project.index_hit"
-      (kept.kxIndex, initial, rootPrepared)
-    _ =>
-      let idx = buildRefIndexOver parse projectDir sources runtimeSrc coreSrc
-      let built = KeptIndex {
-        kxRoot = projectDir,
-        kxSources = sources,
-        kxIndex = idx,
-        kxParses = !parses,
-      }
-      (idx, docsKeepIndex (Some built) !current, !root)
+  <IO> Option (Asked, List (String, String))
+askedOf runtimeSrc coreSrc stdlibDir params docs = do
+  uri <- requestUri params
+  src <- docsGet uri docs
+  (line, col) <- lspCursor params
+  let (document, names) = projectDocument stdlibDir uri src docs
+  asked <- askedAt (editorCache docs).ecSymbols document line col
+  Some (withReadType runtimeSrc coreSrc stdlibDir uri docs asked, names)
 
--- textDocument/definition → Location[] (singleton) or null.
+-- [asked] with the types of the records that the field it is about is read from in the
+-- document, where the name may be several fields and the type is known.
+withReadType : String ->
+  String ->
+  String ->
+  String ->
+  Docs ->
+  Asked ->
+  <IO> Asked
+withReadType runtimeSrc coreSrc stdlibDir uri docs asked = match (
+  undecidedReads asked,
+  docsRepaired uri docs,
+)
+  (reads@(_ :: _), Some text) =>
+    let env = readAs uri text docs (held docs2 =>
+      hoverEnvFor runtimeSrc coreSrc stdlibDir uri held docs2)
+    let scopes = scopesOfSource text
+    let typed (loc, value) = do
+      name <- value
+      known <- env
+      map (record => (loc, record)) (recordTypeOf scopes known name)
+    let expressions = filter ((_, value) => isNone value) reads |> map fst
+    let received = match expressions
+      [] => []
+      places =>
+        let (bound, names) = withReceivers text places
+        let records =
+          boundRecords
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            uri
+            docs
+            bound
+            (map snd names)
+        filterMap
+          (((loc, _), (_, record)) => map (r => (loc, r)) record)
+          (zip names records)
+    withReads (filterMap typed reads ++ received) asked
+  _ => asked
+
+-- The record type of the value each of [names] is bound to in [text], a text of the
+-- document [uri] that `withReceivers` made.
+boundRecords : String ->
+  String ->
+  String ->
+  String ->
+  Docs ->
+  String ->
+  List String ->
+  <IO> List (String, Option RecordType)
+boundRecords runtimeSrc coreSrc stdlibDir uri docs text names = readAs
+  uri
+  text
+  docs
+  (held docs2 =>
+    let env = hoverEnvFor runtimeSrc coreSrc stdlibDir uri held docs2
+    let scopes = scopesOfSource text
+    let record name = do
+      known <- env
+      binder <- head (flatMap (seen => bindersNamed seen name) (toList scopes))
+      scheme <- binderScheme binder known.heLocals
+      recordOf (LocalHit scheme)
+    map (name => (name, record name)) names)
+
+-- The document [uri] with the text [src] in its project, and the uri of each file
+-- that is open.
+projectDocument : String ->
+  String ->
+  String ->
+  Docs ->
+  <IO> (ProjectDocument, List (String, String))
+projectDocument stdlibDir uri src docs =
+  let (root, file) = match placementOf stdlibDir uri
+    OnDisk path derived => (projectDirOf derived, ledgerKey path)
+    NoFile _ => (unplacedRoot, unplacedFile)
+  let names = ownFirst uri (openTable (openDocs docs))
+  let buffers =
+    filterMap
+      ((key, name) =>
+        map
+          (text => (if name == uri then file else key, text))
+          (docsRepaired name docs))
+      -- a file open under two names is read as [uri] names it
+      (uniqueOn fst names)
+  let document = ProjectDocument {
+    prStdlib = stdlibDir,
+    prRoot = root,
+    prFile = file,
+    prText = src,
+    prBuffers = buffers,
+  }
+  (document, (file, uri) :: names)
+
+-- The project a document that names no file is in, and its file there.
+unplacedRoot : String
+unplacedRoot = "untitled:"
+
+unplacedFile : String
+unplacedFile = "\{unplacedRoot}/buffer.mdk"
+
+-- The zero-based line and UTF-16 column of a request.
+lspCursor : Json -> Option (Int, Int)
+lspCursor params =
+  let position = fieldOr "position" params
+  do
+    line <- asInt (fieldOr "line" position)
+    col <- asInt (fieldOr "character" position)
+    Some (line, col)
+
+-- The text of the document open under [uri] to look names up in, without what does not
+-- parse of it.
+docsRepaired : String -> Docs -> Option String
+docsRepaired uri docs =
+  let cache = editorCache docs
+  map
+    (src => match omLookup uri !cache.ecRepaired
+      Some (held, repaired) if held == src => repaired
+      _ =>
+        let repaired = match bufferDecls src
+          Ok _ => src
+          Err _ => namesText src
+        cache.ecRepaired := omInsert uri (src, repaired) !cache.ecRepaired
+        repaired)
+    (docsGet uri docs)
+
+repairedSource : String -> String
+repairedSource src = match bufferDecls src
+  Ok _ => src
+  Err _ => repairedText src
+
+openDocs : Docs -> List (String, String)
+openDocs (Docs xs _ _ _ _ _ _) = xs
+
+editorCache : Docs -> EditorCache
+editorCache (Docs _ _ _ _ _ _ cache) = cache
+
+-- The Location of each of [sites], measured against the text the index was built from.
+sitesJson : List (String, String) -> Asked -> List Site -> <IO> List Json
+sitesJson names asked sites =
+  let texts = Ref omEmpty
+  let fileOf path = match omLookup path !texts
+    Some known => known
+    None =>
+      let made = (nameOfPath names path, map indexSource (askedText asked path))
+      texts := omInsert path made !texts
+      made
+  filterMap
+    ((Site path loc) =>
+      let (uri, index) = fileOf path
+      map
+        (range => jObject [("uri", JString uri), ("range", range)])
+        (andThen index (i => locToLspRange i loc)))
+    sites
+
+-- textDocument/definition → Location[] or null.
 handleDefinition : String ->
   String ->
   String ->
   Json ->
   Json ->
   Docs ->
-  <IO> Docs
+  <IO> Unit
 handleDefinition runtimeSrc coreSrc stdlibDir idJson params docs =
-  let (result, updated) = match requestUri params
-    None => (JNull, docs)
-    Some uri => match docsGet uri docs
-      None => (JNull, docs)
-      Some src =>
-        projectDefinitionPrepared
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          uri
-          src
-          params
-          docs
-  writeMessage (responseMsg idJson result)
-  updated
-
-projectDefinitionPrepared : String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  Json ->
-  Docs ->
-  <IO> (Json, Docs)
-projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
-  match cursorIdentifier src params
-    None => (JNull, docs)
-    Some (line, col, _) => match placementOf stdlibDir uri
-      -- A document in no project has no index: only its own binders answer.
-      NoFile _ => (
-        definitionResultParsed uri src params (parseWithPositionsOpt src),
-        docs,
-      )
-      placement@(OnDisk rootFile derived) =>
-        let opens = openNamesOf uri docs
-        let (idx, updated, root) =
-          projectRefIndexPrepared
-            runtimeSrc
-            coreSrc
-            stdlibDir
-            derived
-            rootFile
-            opens
-            docs
-        let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
-        let result = match binderAt idx entryFile (line + 1) col
-          None => definitionResultParsed uri src params (match root
-            None => parseWithPositionsOpt src
-            Some prepared => parsedOr src prepared)
-          Some key =>
-            jArray
-              (locationsJson
-                (readIn opens updated)
-                opens
-                (sortBy compareUseLoc (defsOf idx key)))
-        (result, updated)
-
--- The definition of the cursor's name in this source alone; a name another file defines
--- has none.
-definitionResultParsed : String ->
-  String ->
-  Json ->
-  Option (List Decl, Positions) ->
-  Json
-definitionResultParsed uri src params parsed = match loneNameAt src params
-  Some name => match definitionRangeParsed src name parsed
+  let result = match askedOf runtimeSrc coreSrc stdlibDir params docs
     None => JNull
-    Some range => jArray [jObject [("uri", JString uri), ("range", range)]]
-  None => JNull
+    Some (asked, names) => match sitesJson names asked (definitionSites asked)
+      [] => JNull
+      rows => jArray rows
+  writeMessage (responseMsg idJson result)
 
--- The name under the cursor, when it is one a declaration of the source can be found by
--- its spelling for: not a qualified name, nor a field.
-loneNameAt : String -> Json -> Option String
-loneNameAt src params = do
-  cursor <- sourceCursor src params
-  name <- writtenNameAt (placedIdentifiers src) cursor
-  if isSome name.wnQualified || name.wnSort == SortField then
-    None
-  else
-    Some name.wnText
-
--- textDocument/references → Location[] (cross-file, #254 Stage 1): build (or
--- load-and-build) the whole-project reference index
--- rooted at this buffer's project, resolve the click to a `BinderKey` via
--- `binderAt`, then emit every recorded use — plus the def site when
--- `includeDeclaration` (default true, F6) — as `{uri, range}` pairs across
--- files. A position off any identifier, or one that resolves to nothing
--- indexed (unparseable sibling, external/prelude symbol with zero project
--- uses, …), returns `[]` — NEVER a crash, NEVER a wrong hit (F2 best-effort).
--- `identifierAt` gates the (potentially whole-project) index build the same
--- way `hoverFor`/`typeAtPoint` gate their env build: resolve the cheap,
--- pure check first, only pay for the project load on an actual identifier.
+-- textDocument/references → Location[], over the whole project the document is in; the
+-- library's own files are not searched.
 handleReferences : String ->
   String ->
   String ->
   Json ->
   Json ->
   Docs ->
-  <IO> Docs
+  <IO> Unit
 handleReferences runtimeSrc coreSrc stdlibDir idJson params docs =
-  let (result, updated) = match requestUri params
-    None => (JNull, docs)
-    Some uri => match docsGet uri docs
-      None => (JNull, docs)
-      Some src =>
-        referencesResultPrepared
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          uri
-          src
-          params
-          docs
-  writeMessage (responseMsg idJson result)
-  updated
+  let result = match askedOf runtimeSrc coreSrc stdlibDir params docs
+    None => []
+    Some (asked, names) =>
+      sitesJson names asked (referenceSites (includeDeclarationOf params) asked)
+  writeMessage (responseMsg idJson (jArray result))
 
--- TRUE WHOLE-PROJECT scope, not
--- one entry's import closure (#254 Stage 1.1: the entry-rooted
--- `buildRefIndex` only walks the clicked file's OWN imports downward, so a
--- query on a leaf module's DEFINITION missed every use in a file that
--- IMPORTS it — a reverse-dependent is never on that closure. `findProjectRoot`
--- + `tools.refindex.buildRefIndexProject` fixes this: enumerate every `.mdk`
--- under the project root and index all of them, so a click anywhere in the
--- project finds uses anywhere else in the project). `binderAt`/`usesOf`/
--- `defsOf` resolve through import origin + re-export chains + lexical scope
--- (never spelling), so shadowing, `import m as A`, selective/`as`-renamed
--- imports, and same-name-in-two-modules are each resolved correctly by
--- construction (docs/design/REFERENCES-RENAME-DESIGN.md §5). `uri` is the
--- Docs-table key for the CLICKED buffer (so unsaved edits there win, exactly
--- like `projectEntryEnv`); every OTHER project file is read through the same
--- `docs`-then-disk override the loader already uses elsewhere, so an unsaved
--- sibling buffer's edits are seen too. Each result entry's own `uri` is the one
--- the publisher names that file by (`nameOfPath`), independent of the query's
--- own `uri` shape. F1 (locked):
--- intra-project only — `buildRefIndexProject` enumerates under the project
--- root alone, never the separate stdlib root, so it never descends into
--- stdlib/prelude bodies.
-referencesResultPrepared : String ->
-  String ->
-  String ->
+-- textDocument/documentHighlight → DocumentHighlight[], or null off a name.
+handleHighlight : String ->
   String ->
   String ->
   Json ->
+  Json ->
   Docs ->
-  <IO> (Json, Docs)
-referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
-  match cursorIdentifier src params
-    None => (jArray [], docs)
-    Some (line, col, _) => match placementOf stdlibDir uri
-      -- A document in no project has no index to search.
-      NoFile _ => (jArray [], docs)
-      placement@(OnDisk rootFile derived) =>
-        let opens = openNamesOf uri docs
-        let (idx, updated, _) =
-          projectRefIndexPrepared
-            runtimeSrc
-            coreSrc
-            stdlibDir
-            derived
-            rootFile
-            opens
-            docs
-        let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
-        let result = match binderAt idx entryFile (line + 1) col
-          None => jArray []
-          Some key =>
-            jArray
-              (referenceLocations
-                (readIn opens updated)
-                opens
-                idx
-                key
-                (includeDeclarationOf params))
-        (result, updated)
-
--- Every recorded use of `key`, plus its def site(s) when `includeDecl`. `defsOf`
--- is `[]` for an external/prelude key (F1: intra-project scope), which correctly
--- drops the declaration line.
---
--- `defsOf` is plural (#964): a MULTI-CLAUSE top-level function is N separate
--- `DFunDef` decls sharing ONE BinderKey, so it has N clause-head def sites and
--- find-references must report EVERY one. Reporting just one head silently omitted
--- the others — an incomplete result here, and a source-corrupting one for a
--- rename built on the same set.
---
--- NO DEDUP IS DONE HERE, and that is a claim about the INDEX, not an oversight:
---   * def-vs-use — a def site is never also a use (`recordDef` never pushes into
---     `refs`), so the two lists cannot overlap;
---   * def-vs-def — `refindex.mdk`'s `pushDef` refuses a (uri, span) it already
---     holds, so `defsOf` cannot itself repeat one.
--- The second half is load-bearing and was NOT free: `defsOfDecl` records a record
--- field once PER VARIANT at the enclosing `data` decl's single name `Loc`, so
--- without that check `data T = A { x : Int } | B { x : Int }` would put the same
--- range in this list twice — and two edits over an identical range in one
--- `WorkspaceEdit` is rejected by strict LSP clients and double-applied by lenient
--- ones. If either invariant above is ever weakened, dedup MUST appear here.
---
--- DETERMINISM: sorted by (path, start line, start char) BEFORE rendering —
--- neither `usesOf`'s underlying `Ref`-list nor the whole-project build order
--- (`buildRefIndexProject`, refindex.mdk) is guaranteed stable across
--- runs/machines (the build order itself now sorts too, but this output-level
--- sort is the robust fix: it makes the RESULT order-stable no matter how the
--- index was built). #912 bounced the merge queue on exactly this — one
--- runner's golden didn't match another's. The def site is sorted IN with the
--- uses, not pinned to the front — nothing in the spec/F6 requires it first.
-referenceLocations : (String -> <FileRead> Option String) ->
-  List (String, String) ->
-  RefIndex ->
-  String ->
-  Bool ->
-  <IO> List Json
-referenceLocations read opens idx key includeDecl =
-  let uses = usesOf idx key
-  let all = if includeDecl then defsOf idx key ++ uses else uses
-  locationsJson read opens (sortBy compareUseLoc all)
-
--- (path, then start line, then start char) — see `referenceLocations`.
-compareUseLoc : (String, Loc) -> (String, Loc) -> Ordering
-compareUseLoc (p1, Loc _ sl1 sc1 _ _) (p2, Loc _ sl2 sc2 _ _) =
-  match compare p1 p2
-    Lt => Lt
-    Gt => Gt
-    Eq => match compare sl1 sl2
-      Lt => Lt
-      Gt => Gt
-      Eq => compare sc1 sc2
-
--- The text of [path]: what [read] holds for it, else the file on disk.
-sourceForPath : (String -> <FileRead> Option String) ->
-  String ->
-  <IO> Option String
-sourceForPath read path = match read path
-  Some src => Some src
-  None => match readFile path
-    Ok src => Some src
-    Err _ => None
-
--- Each location's range is measured against the text the index was built from,
--- so [read] must answer a path the load names with the open buffer, not with
--- the file on disk.
-locationsJson : (String -> <FileRead> Option String) ->
-  List (String, String) ->
-  List (String, Loc) ->
-  <IO> List Json
-locationsJson _ _ [] = []
-locationsJson read opens ((path, loc) :: rest) =
-  let index = map indexSource (sourceForPath read path)
-  locationsForPath read opens path index ((path, loc) :: rest)
-
-locationsForPath : (String -> <FileRead> Option String) ->
-  List (String, String) ->
-  String ->
-  Option SourceIndex ->
-  List (String, Loc) ->
-  <IO> List Json
-locationsForPath read opens path index rows = go (nameOfPath opens path) rows
-  where
-    go _ [] = []
-    go uri ((next, loc) :: rest) =
-      if next /= path then
-        locationsJson read opens ((next, loc) :: rest)
-      else
-        let tail = go uri rest
-        match index
-          None => tail
-          Some idx => match locToLspRange idx loc
-            None => tail
-            Some range =>
-              jObject [("uri", JString uri), ("range", range)] :: tail
+  <IO> Unit
+handleHighlight runtimeSrc coreSrc stdlibDir idJson params docs =
+  let result = match askedOf runtimeSrc coreSrc stdlibDir params docs
+    None => JNull
+    Some (asked, _) =>
+      let index = map indexSource (askedText asked (askedPath asked))
+      let ranges =
+        filterMap
+          ((Site _ loc) => andThen index (i => locToLspRange i loc))
+          (highlightSites asked)
+      jArray (map (range => jObject [("range", range)]) ranges)
+  writeMessage (responseMsg idJson result)
 
 -- `params.context.includeDeclaration` (LSP `ReferenceContext`). Missing
 -- `context`/field, or a non-bool value, defaults to `True` (F6, locked).
@@ -3201,22 +2921,6 @@ includeDeclarationOf params = match get "context" params
   Some ctx => match get "includeDeclaration" ctx
     Some (JBool b) => b
     _ => True
-
--- textDocument/documentHighlight → DocumentHighlight[].
-handleHighlight : Json -> Json -> Docs -> <IO> Unit
-handleHighlight idJson params docs =
-  let result = match requestUri params
-    None => JNull
-    Some uri => match docsGet uri docs
-      None => JNull
-      Some src => highlightResult src (docsParsed uri src docs) params
-  writeMessage (responseMsg idJson result)
-
-highlightResult : String -> Option (List Decl, Positions) -> Json -> Json
-highlightResult src parsed params =
-  sourceCursor src params
-    |> flatMap (highlightRanges src parsed)
-    |> option JNull jArray
 
 -- textDocument/semanticTokens/full → { data: [int] } (delta-encoded).
 handleSemanticTokens : Json -> Json -> Docs -> <IO> Unit
@@ -3280,9 +2984,11 @@ dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs = match (
   methodOf msg,
 )
   (Some id, _) =>
-    Step
-      (handleRequest runtimeSrc coreSrc stdlibDir serverVersion id msg docs)
-      True
+    let next =
+      handleRequest runtimeSrc coreSrc stdlibDir serverVersion id msg docs
+    -- the answer is sent, so what it indexed can be written for the next server
+    flushStores (editorCache next).ecSymbols
+    Step next True
   (None, Some "exit") =>
     logLine "exit (clean shutdown)"
     Step docs False
@@ -3338,12 +3044,13 @@ handleRequest runtimeSrc coreSrc stdlibDir serverVersion idJson msg docs =
       handleDocumentSymbol idJson params docs
     Some "textDocument/definition" =>
       handleDefinition runtimeSrc coreSrc stdlibDir idJson params docs
+      docs
     Some "textDocument/documentHighlight" =>
-      let prepared = preparedFor params docs
-      handleHighlight idJson params prepared
-      prepared
+      handleHighlight runtimeSrc coreSrc stdlibDir idJson params docs
+      docs
     Some "textDocument/references" =>
       handleReferences runtimeSrc coreSrc stdlibDir idJson params docs
+      docs
     Some "textDocument/hover" =>
       handleHover runtimeSrc coreSrc stdlibDir idJson params docs
     Some "textDocument/completion" =>
@@ -3377,38 +3084,70 @@ preparedFor params docs = match requestUri params
 
 -- ── the framed read/dispatch loop ───────────────────────────────────────────
 
--- Read one full message (headers + body), parse it, dispatch.  Returns the
--- next Step, or a terminal Step on EOF.
-serveOnce : String -> String -> String -> String -> Docs -> <IO> Step
-serveOnce runtimeSrc coreSrc stdlibDir serverVersion docs = match readHeaders 0
-  None => Step docs False
-  Some len => match readExactly len
-    None => Step docs False
-    Some body =>
-      logLine (stringConcat ["recv ", body])
-      match parse body
-        Err why =>
-          logLine "  parse-error: \{why}"
-          writeMessage (errorMsg (requestIdIn body) (-32700) why)
-          Step docs True
-        Ok msg =>
-          let step =
-            dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs
-          logLine "  handled"
-          step
--- input stream closed
+-- The body of the next message with what it parses to, or None at the end of the input
+-- and at a message it cuts short.
+readMessage : Unit -> <IO> Option (String, Result String Json)
+readMessage _ = do
+  length <- readHeaders 0
+  body <- readExactly length
+  let _ = logLine (stringConcat ["recv ", body])
+  Some (body, parse body)
 
--- short read / EOF mid-body
+-- Whether more input has come: what a buffer of the C library holds is not seen.
+inputWaiting : Unit -> <IO> Bool
+inputWaiting _ = match ioPoll [|0|] [|1|] 0
+  Ok ready => arrayAt 0 ready /= Some 0
+  Err _ => False
 
--- malformed JSON body — answered, keep going
+-- The document a message gives a whole new text.
+changedDocument : Result String Json -> Option String
+changedDocument (Err _) = None
+changedDocument (Ok msg) =
+  if methodOf msg /= Some "textDocument/didChange" then
+    None
+  else do
+    params <- get "params" msg
+    _ <- lastChangeText (fieldOr "contentChanges" params)
+    requestUri params
 
--- The session loop: serve messages until `exit` or EOF.
+-- Handle one message: a body that is no JSON is answered, and the session goes on.
+handled : String ->
+  String ->
+  String ->
+  String ->
+  Docs ->
+  (String, Result String Json) ->
+  <IO> Step
+handled _ _ _ _ docs (body, Err why) =
+  logLine "  parse-error: \{why}"
+  writeMessage (errorMsg (requestIdIn body) (-32700) why)
+  Step docs True
+handled runtimeSrc coreSrc stdlibDir serverVersion docs (_, Ok msg) =
+  let step = dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs
+  logLine "  handled"
+  step
+
+-- The session loop: serve messages until `exit` or the end of the input.  A text that
+-- the next message of the client already replaces is not analysed: under fast typing the
+-- answers would come later with each key.
 serve : String -> String -> String -> String -> Docs -> <IO> Unit
-serve runtimeSrc coreSrc stdlibDir serverVersion docs0 = go docs0
+serve runtimeSrc coreSrc stdlibDir serverVersion docs0 = go docs0 None
   where
-    go docs = match serveOnce runtimeSrc coreSrc stdlibDir serverVersion docs
-      Step _ False => unit
-      Step docs2 True => go docs2
+    go docs held =
+      let message = if isSome held then held else readMessage ()
+      match message
+        None => ()
+        Some read => serveOne docs read
+    serveOne docs message =
+      let changed = changedDocument (snd message)
+      let next =
+        if isSome changed && inputWaiting () then readMessage () else None
+      if isSome changed && andThen next (changedDocument << snd) == changed then
+        logLine "  superseded"
+        go docs next
+      else match handled runtimeSrc coreSrc stdlibDir serverVersion docs message
+        Step _ False => ()
+        Step after True => go after next
 
 -- Public entry point for the driver.  `serverVersion` is reported in the
 -- `initialize` response's serverInfo; see `initializeResultFor`.

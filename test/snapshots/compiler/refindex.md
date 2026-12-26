@@ -3363,7 +3363,7 @@ buildRefIndexProjectDisk projectRoot runtimeSrc coreSrc =
 -- function but interface-declaration-then-impl-heads for a method (the def pass
 -- runs over a module before the body walk does, and modules are indexed
 -- dependency-first).  It is deterministic, but a caller that needs positional
--- order must sort — `referenceLocations` (lsp.mdk) already sorts by
+-- order must sort — `ordered` (compiler/tools/agent_symbols.mdk) sorts by
 -- (path, line, col) before emitting, which is why the tool output is stable.
 --
 -- There is deliberately NO single-site `defOf` companion.  It had zero callers,

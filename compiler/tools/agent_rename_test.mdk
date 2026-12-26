@@ -1188,7 +1188,8 @@ test "an error of before is no reason against a rename" =
       ])
 
 -- `Pin` has a field of `Point`'s name and `Ref` one of `Boxed`'s, so every `px` and
--- `value` here is read from one of two, by its type.
+-- `value` here is read from one of two: by the constructor it is written in the braces
+-- of, and else by its type.
 pinsSource : String
 pinsSource =
   """
@@ -1253,7 +1254,7 @@ test "a field that shares its name is renamed where its record is the one read" 
           "which is said, with the uses that keep the name",
           expectTextContainsAll
             [
-              "Renamed the field `px`", "5 other uses of a field `px`",
+              "Renamed the field `px`", "4 other uses of a field `px`",
               "Files written:"
             ]
             (render (field "content" done)),
@@ -1283,7 +1284,7 @@ test "a field that shares its name is renamed where its record is the one read" 
             ]
             (textOf dir "lib.mdk"),
         ),
-        ("how many keep the name", expectEqual (JInt 5) (field "keptUses" doc)),
+        ("how many keep the name", expectEqual (JInt 4) (field "keptUses" doc)),
         (
           "a field of the name that reads a `Ref`",
           expectTextContainsAll
@@ -1312,16 +1313,12 @@ test "the uses of a field decided for a search are not decided again for its ren
           let plan = planRename unasked (library ()) snap target "x"
           [
             (
-              "the search decides them",
+              "the search decides those of no constructor",
               expectEqual
                 (Some [
                   "pins.mdk: across a b = a.^px + b.px",
-                  "pins.mdk: lifted pin = Point { ^px = pin.px, py = 0 }",
-                  "pins.mdk: left (Point { ^px, py }) = px - py",
                   "pins.mdk: shifted p pin = { p | ^px = pin.px }",
                   "pins.mdk: lefts points pins = map (p => p.^px) points ++ map (q => q.px) pins",
-                  "pins.mdk:   Point { ^px = 0, py } =>",
-                  "pins.mdk:   Point { ^px, py = _ } =>",
                 ])
                 (map (map (shown snap)) read),
             ),

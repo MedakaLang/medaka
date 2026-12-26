@@ -1,5 +1,5 @@
 # META
-source_lines=342
+source_lines=345
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/token_account.mdk — which identifiers of a file the index accounts for.
@@ -217,12 +217,15 @@ claimMember index path claims d =
       _ => ())
     own
 
--- A label beside a variable of its name shares the variable's token unless an `=` is
--- between them.
+-- A label beside a variable of its name shares the variable's token when that is directly
+-- in the braces and no `=` is between them: `{ x }`, not `{ x = x }` or `{ x = (x) }`.
 settleLabel : Claims -> LooseUse -> LooseUse
 settleLabel claims u = match andThen u.luAt (tokenIndex claims)
-  Some i if not (arrayGetUnsafe i claims.clToks).tkAfterEqual => u
+  Some i if isPun (arrayGetUnsafe i claims.clToks) => u
   _ => { u | luAt = None }
+
+isPun : Tok -> Bool
+isPun tok = tok.tkBraced && not tok.tkAfterEqual
 
 -- The lines of each declaration, in source order.
 spansOf : RefIndex -> String -> Array (Int, Int)
@@ -385,7 +388,9 @@ applyMoves accounts index =
 (DTypeSig false "claimMember" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyFun (TyCon "Claims") (TyFun (TyCon "Declared") (TyCon "Unit"))))))
 (DFunDef false "claimMember" ((PVar "index") (PVar "path") (PVar "claims") (PVar "d")) (EBlock (DoLet false true (PVar "unclaimed") (ELam ((PVar "i")) (EApp (EVar "isEmpty") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "claims") "clKeys"))))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "memberTokens") (EApp (EApp (EApp (EVar "tokensWithin") (EVar "claims")) (EFieldAccess (EVar "d") "dcFirst")) (EFieldAccess (EVar "d") "dcLast"))) (EFieldAccess (EVar "d") "dcNs")) (EFieldAccess (EVar "d") "dcName")) (EFieldAccess (EVar "d") "dcFirst")) (EFieldAccess (EVar "d") "dcLast")) (EFieldAccess (EVar "d") "dcLoc"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "t")) (EMatch (EApp (EApp (EVar "tokenIndex") (EVar "claims")) (EFieldAccess (EVar "t") "tkLoc")) (arm (PCon "Some" (PVar "i")) ((GBool (EApp (EVar "unclaimed") (EVar "i")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "claim") (EVar "claims")) (EVar "i")) (EFieldAccess (EVar "d") "dcKey"))) (DoExpr (EApp (EApp (EApp (EVar "pushTo") (EFieldAccess (EVar "index") "occ")) (EVar "path")) (ETuple (EFieldAccess (EVar "t") "tkLoc") (EFieldAccess (EVar "d") "dcKey")))))) (arm PWild () (ELit LUnit))))) (EVar "own")))))
 (DTypeSig false "settleLabel" (TyFun (TyCon "Claims") (TyFun (TyCon "LooseUse") (TyCon "LooseUse"))))
-(DFunDef false "settleLabel" ((PVar "claims") (PVar "u")) (EMatch (EApp (EApp (EVar "andThen") (EFieldAccess (EVar "u") "luAt")) (EApp (EVar "tokenIndex") (EVar "claims"))) (arm (PCon "Some" (PVar "i")) ((GBool (EApp (EVar "not") (EFieldAccess (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "claims") "clToks")) "tkAfterEqual")))) (EVar "u")) (arm PWild () (ERecordUpdate (EVar "u") ((fa "luAt" (EVar "None")))))))
+(DFunDef false "settleLabel" ((PVar "claims") (PVar "u")) (EMatch (EApp (EApp (EVar "andThen") (EFieldAccess (EVar "u") "luAt")) (EApp (EVar "tokenIndex") (EVar "claims"))) (arm (PCon "Some" (PVar "i")) ((GBool (EApp (EVar "isPun") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "claims") "clToks"))))) (EVar "u")) (arm PWild () (ERecordUpdate (EVar "u") ((fa "luAt" (EVar "None")))))))
+(DTypeSig false "isPun" (TyFun (TyCon "Tok") (TyCon "Bool")))
+(DFunDef false "isPun" ((PVar "tok")) (EBinOp "&&" (EFieldAccess (EVar "tok") "tkBraced") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkAfterEqual"))))
 (DTypeSig false "spansOf" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "spansOf" ((PVar "index") (PVar "path")) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EApp (EVar "reverse") (EUnOp "!" (EVar "r"))))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "index") "spans"))))))
 (DTypeSig false "spanOf" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -444,7 +449,9 @@ applyMoves accounts index =
 (DTypeSig false "claimMember" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyFun (TyCon "Claims") (TyFun (TyCon "Declared") (TyCon "Unit"))))))
 (DFunDef false "claimMember" ((PVar "index") (PVar "path") (PVar "claims") (PVar "d")) (EBlock (DoLet false true (PVar "unclaimed") (ELam ((PVar "i")) (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "claims") "clKeys"))))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "memberTokens") (EApp (EApp (EApp (EVar "tokensWithin") (EVar "claims")) (EFieldAccess (EVar "d") "dcFirst")) (EFieldAccess (EVar "d") "dcLast"))) (EFieldAccess (EVar "d") "dcNs")) (EFieldAccess (EVar "d") "dcName")) (EFieldAccess (EVar "d") "dcFirst")) (EFieldAccess (EVar "d") "dcLast")) (EFieldAccess (EVar "d") "dcLoc"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "t")) (EMatch (EApp (EApp (EVar "tokenIndex") (EVar "claims")) (EFieldAccess (EVar "t") "tkLoc")) (arm (PCon "Some" (PVar "i")) ((GBool (EApp (EVar "unclaimed") (EVar "i")))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "claim") (EVar "claims")) (EVar "i")) (EFieldAccess (EVar "d") "dcKey"))) (DoExpr (EApp (EApp (EApp (EVar "pushTo") (EFieldAccess (EMethodRef "index") "occ")) (EVar "path")) (ETuple (EFieldAccess (EVar "t") "tkLoc") (EFieldAccess (EVar "d") "dcKey")))))) (arm PWild () (ELit LUnit))))) (EVar "own")))))
 (DTypeSig false "settleLabel" (TyFun (TyCon "Claims") (TyFun (TyCon "LooseUse") (TyCon "LooseUse"))))
-(DFunDef false "settleLabel" ((PVar "claims") (PVar "u")) (EMatch (EApp (EApp (EMethodRef "andThen") (EFieldAccess (EVar "u") "luAt")) (EApp (EVar "tokenIndex") (EVar "claims"))) (arm (PCon "Some" (PVar "i")) ((GBool (EApp (EVar "not") (EFieldAccess (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "claims") "clToks")) "tkAfterEqual")))) (EVar "u")) (arm PWild () (ERecordUpdate (EVar "u") ((fa "luAt" (EVar "None")))))))
+(DFunDef false "settleLabel" ((PVar "claims") (PVar "u")) (EMatch (EApp (EApp (EMethodRef "andThen") (EFieldAccess (EVar "u") "luAt")) (EApp (EVar "tokenIndex") (EVar "claims"))) (arm (PCon "Some" (PVar "i")) ((GBool (EApp (EVar "isPun") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "claims") "clToks"))))) (EVar "u")) (arm PWild () (ERecordUpdate (EVar "u") ((fa "luAt" (EVar "None")))))))
+(DTypeSig false "isPun" (TyFun (TyCon "Tok") (TyCon "Bool")))
+(DFunDef false "isPun" ((PVar "tok")) (EBinOp "&&" (EFieldAccess (EVar "tok") "tkBraced") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkAfterEqual"))))
 (DTypeSig false "spansOf" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "spansOf" ((PVar "index") (PVar "path")) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EApp (EVar "reverse") (EUnOp "!" (EVar "r"))))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EMethodRef "index") "spans"))))))
 (DTypeSig false "spanOf" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))

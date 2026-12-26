@@ -213,12 +213,15 @@ claimMember index path claims d =
       _ => ())
     own
 
--- A label beside a variable of its name shares the variable's token unless an `=` is
--- between them.
+-- A label beside a variable of its name shares the variable's token when that is directly
+-- in the braces and no `=` is between them: `{ x }`, not `{ x = x }` or `{ x = (x) }`.
 settleLabel : Claims -> LooseUse -> LooseUse
 settleLabel claims u = match andThen u.luAt (tokenIndex claims)
-  Some i if not (arrayGetUnsafe i claims.clToks).tkAfterEqual => u
+  Some i if isPun (arrayGetUnsafe i claims.clToks) => u
   _ => { u | luAt = None }
+
+isPun : Tok -> Bool
+isPun tok = tok.tkBraced && not tok.tkAfterEqual
 
 -- The lines of each declaration, in source order.
 spansOf : RefIndex -> String -> Array (Int, Int)

@@ -1,0 +1,324 @@
+-- Tests of what an editor is told of the name under its cursor (`tools/lsp_names.mdk`).
+--
+-- The sources say the answers: a name written `«key:name»` is a place of what `key` is,
+-- and `«=key:name»` the place that declares it.  `«~key:name»`
+-- is an instance's method, a later clause or a later alternative of a pattern: no use,
+-- and no declaration of the name either.  A word of no key is no name.  A punned field
+-- is of two keys, `+` between them, and is declared where the field is.  So the places of a key are read off the text by the language's scope
+-- rules, and each question asked at each of them has one right answer.
+
+import fs.{makeDirAll, withTempDir, writeFile}
+import list as L
+import list.{elemIndex, sort, unique}
+import string.{join, split, splitOnce, stripPrefix}
+import string as S
+import frontend.ast.{Loc(..)}
+import support.path.{canonicalOrSelf}
+import test.{Expectation, expectEach, expectEqual, fail}
+import tools.agent_symbols.{Site(..), newSession}
+import tools.lsp_names.{
+  Asked, ProjectDocument(..), RecordType(..), askedAt, definitionSites,
+  describedAt, highlightSites, moduleMembers, recordFields, referenceSites
+}
+import tools.doc.{docsAbove}
+import tools.source_repair.{namesText}
+
+-- A place: what it is a name of, which of these it declares and which
+-- it says more of, the file, the line from 1
+-- and the columns in characters, and the column an editor counts in UTF-16 for its start.
+data Mark = {
+  maKeys : List String,
+  maDeclared : List String,
+  maDefined : List String,
+  maFile : String,
+  maLine : Int,
+  maFrom : Int,
+  maTo : Int,
+  maColumn : Int,
+}
+
+width : String -> Int
+width s = fold (n c => n + (if charCode c > 65535 then 2 else 1)) 0 (S.chars s)
+
+-- The text of a marked source, and its marks.
+unmarked : String -> String -> (String, List Mark)
+unmarked file src = match split "«" src
+  first :: rest =>
+    let start = advanced (1, 0, 0) first
+    let (texts, _, marks) = fold step ([first], start, []) rest
+    (S.concat (L.reverse texts), L.reverse marks)
+  [] => ("", [])
+  where
+    step (texts, at, marks) part =
+      let (inner, after) = optionOr ("", part) (splitOnce "»" part)
+      let (key, name) = optionOr ("", inner) (splitOnce ":" inner)
+      let (line, col, wide) = at
+      let keys = split "+" key
+      let made = Mark {
+        maKeys = map bareKey keys,
+        maDeclared = filterMap (stripPrefix "=") keys,
+        maDefined = filterMap (stripPrefix "~") keys,
+        maFile = file,
+        maLine = line,
+        maFrom = col,
+        maTo = col + stringLength name,
+        maColumn = wide,
+      }
+      (after :: name :: texts, advanced at (name ++ after), made :: marks)
+    advanced (line, col, wide) text = match L.reverse (split "\n" text)
+      [only] => (line, col + stringLength only, wide + width only)
+      end :: before => (line + length before, stringLength end, width end)
+      [] => (line, col, wide)
+
+-- What is asked of a project at a place, and which of the marks of its keys are the
+-- answer.
+data Question = {
+  quName : String,
+  quAsk : Asked -> List Site,
+  quWant : Mark -> Mark -> String -> Bool,
+}
+
+declares : String -> Mark -> Bool
+declares key m = isSome (elemIndex key m.maDeclared)
+
+questions : List Question
+questions = [
+  Question {
+    quName = "definition",
+    quAsk = definitionSites,
+    quWant = at m key => declares key m && L.head at.maKeys == Some key,
+  },
+  Question {
+    quName = "references",
+    quAsk = referenceSites True,
+    quWant = _ _ _ => True,
+  },
+  Question {
+    quName = "uses",
+    quAsk = referenceSites False,
+    quWant =
+      _ m key => not (declares key m || isSome (elemIndex key m.maDefined)),
+  },
+  Question {
+    quName = "highlight",
+    quAsk = highlightSites,
+    quWant = at m _ => at.maFile == m.maFile,
+  },
+]
+
+shownMark : Mark -> String
+shownMark m = "\{m.maFile}:\{m.maLine}:\{m.maFrom}-\{m.maTo}"
+
+shownSite : String -> Site -> String
+shownSite root (Site path (Loc _ line from _ to)) =
+  "\{optionOr path (stripPrefix "\{root}/" path)}:\{line}:\{from}-\{to}"
+
+inProject : List (String, String) ->
+  (String -> <IO> List (String, Expectation)) ->
+  <IO> Expectation
+inProject files run =
+  resultOrElse
+    (_ => fail "no directory for the project")
+    (withTempDir "medaka-lsp-names-" (dir =>
+      let root = canonicalOrSelf dir
+      let made = makeDirAll root
+      each
+        ((file, text) => match writeFile "\{root}/\{file}" text
+          _ => ())
+        (("medaka.toml", "[project]\nname = \"marked\"\n") :: files)
+      match made
+        Ok _ => expectEach (run root)
+        Err _ => fail "the project is not written"))
+
+documentOf : String ->
+  List (String, String) ->
+  String ->
+  <FileRead "stdlib"> ProjectDocument
+documentOf root files file =
+  let text = optionOr "" (L.lookup file files)
+  ProjectDocument {
+    prStdlib = canonicalOrSelf "stdlib",
+    prRoot = root,
+    prFile = "\{root}/\{file}",
+    prText = text,
+    prBuffers = [("\{root}/\{file}", namesText text)],
+  }
+
+-- Every question at every mark of the project, the cursor at the name's start and at
+-- its end.  [texts] are what the editor holds of the files.
+answersOf : String ->
+  List (String, String) ->
+  List Mark ->
+  <IO> List (String, Expectation)
+answersOf root texts marks =
+  let session = newSession ()
+  flatMap
+    (at =>
+      let asked col =
+        askedAt session (documentOf root texts at.maFile) (at.maLine - 1) col
+      flatMap
+        (q =>
+          let want =
+            marks
+              |> filter (m =>
+                any
+                  (key =>
+                    key /= ""
+                      && isSome (elemIndex key m.maKeys)
+                      && q.quWant at m key)
+                  at.maKeys)
+              |> map shownMark
+              |> sort
+          map
+            (col => (
+              "\{q.quName} of `\{join "+" at.maKeys}` at \{shownMark at}, column \{col}",
+              expectEqual
+                (unique want)
+                (option
+                  []
+                  (a => sort (map (shownSite root) (q.quAsk a)))
+                  (asked col)),
+            ))
+            [at.maColumn, at.maColumn + at.maTo - at.maFrom])
+        questions)
+    marks
+
+everyAnswer : List (String, String) -> <IO> Expectation
+everyAnswer sources =
+  let read = map ((file, src) => (file, unmarked file src)) sources
+  let texts = map ((file, (text, _)) => (file, text)) read
+  let marks = flatMap ((_, (_, ms)) => ms) read
+  inProject texts (root => answersOf root texts marks)
+
+libSource : String
+libSource =
+  r##"-- | A box.
+public export data «=t.Box:Box» «=v.a:a» = «=c.Box:Box» { «=f.inner:inner» : «v.a:a», «=f.tag:tag» : Int }
+
+public export data «=t.Pin:Pin» = «=c.Pin:Pin» { «=f.pin:tag» : Int }
+
+public export data «=t.Shape:Shape» = «=c.Dot:Dot» | «=c.Line:Line» Int | «=c.Bar:Bar» Int
+
+-- | Doubles.
+--
+-- > «twice:twice» («twice:twice» 2)
+-- 8
+export
+«=twice:twice» «=n:n» = «n:n» + «n:n»
+
+export effect «=e.Log:Log»
+
+export interface «=i.Named:Named» «=v.b:b» where
+  «=m.named:named» : «v.b:b» -> String
+
+export impl «i.Named:Named» «t.Pin:Pin» where
+  «~m.named:named» «=p:p» = "«:pin»"
+
+export
+size «=s:s» = match «s:s»
+  «c.Line:Line» «=len:len» | «c.Bar:Bar» «~len:len» => «len:len»
+  _ => 0
+"##
+
+hubSource : String
+hubSource = "export import lib.{«twice:twice»}\n"
+
+mainSource : String
+mainSource =
+  r##"import hub.{«twice:twice» as «twice:double»}
+import lib.{«t.Box:Box»(..), «t.Pin:Pin»(..), «e.Log:Log», «m.named:named»}
+import lib as «=q.L:L»
+
+«=main:main» =
+  let «=pin:pin» = «c.Pin:Pin» { «f.pin:tag» = 1 }
+  let «=box:box» = «c.Box:Box» { «f.inner:inner» = 2, «f.tag:tag» = 3 }
+  let «=tag:tag» = 4
+  let «=pin3:other» = «c.Pin:Pin» { «f.pin:tag» = («tag:tag») }
+  let «=box2:box» = { «box:box» | «f.inner:inner» = «box:box».«f.inner:inner» + 1 }
+  let «c.Box:Box» { «f.inner+=inner:inner», «f.tag:tag» = «=t:t» } = «box2:box»
+  println "é𝕏 \{«twice:double» «inner:inner»} \{«q.L:L».«twice:twice» «t:t»}"
+	|> («=u:_u» => println («m.named:named» «pin3:other»))
+
+«=helper:helper» : («=v.c:c» -> <«e.Log:Log» | «=v.e:e»> «v.c:c») -> <«e.Log:Log» | «v.e:e»> Unit
+«~helper:helper» _ = ()
+
+«=outer:outer» «=x:x» = «go:go» «x:x»
+  where
+    «=go:go» 0 = 0
+    «~go:go» «=x2:x» = «go:go» («x2:x» - 1)
+
+«=pick:pick» «=y:y» =
+     «y:y»
+
+«=chain:chain» = do
+  «=z:z» <- Some 1
+  «z:z» |> Some
+"##
+
+test "each name of a project has its own places, at its start and at its end" = everyAnswer
+  [("lib.mdk", libSource), ("hub.mdk", hubSource), ("main.mdk", mainSource)]
+
+bareKey : String -> String
+bareKey key = optionOr key (orElse (stripPrefix "=" key) (stripPrefix "~" key))
+
+test "a name is described by its own declaration and the documentation above it" =
+  inProject
+    [
+      ("lib.mdk", "-- | One.\nexport\nf x = x\n\n-- | Two.\nexport\ng x = x\n"),
+      ("main.mdk", ""),
+    ]
+    (root =>
+      let session = newSession ()
+      let saying line col text =
+        let document =
+          documentOf
+            root
+            [("main.mdk", "import lib.{f, g}\n\n\{text}")]
+            "main.mdk"
+        andThen (askedAt session document line col) (describedAt docsAbove)
+      [
+        (
+          "the first",
+          expectEqual (Some "One.") (map snd (saying 2 4 "a = f 1\n")),
+        ),
+        (
+          "the second",
+          expectEqual (Some "Two.") (map snd (saying 2 4 "a = g 1\n")),
+        ),
+        ("a local of the name", expectEqual None (saying 2 6 "a f = f\n")),
+      ])
+
+test "a module's members and a record's fields are those of the module the name says" =
+  inProject
+    [
+      (
+        "lib.mdk",
+        "public export data P = P { theirs : Int }\n\nexport\nf x = x\n\nhidden = 1\n",
+      ),
+    ]
+    (root =>
+      let session = newSession ()
+      let text = "import lib as L\n\ndata P = P { mine : Int }\n"
+      let document = documentOf root [("main.mdk", text)] "main.mdk"
+      [
+        (
+          "members",
+          expectEqual
+            ["P", "f"]
+            (sort (map fst (moduleMembers session document "lib"))),
+        ),
+        (
+          "the file's own",
+          expectEqual ["mine"] (recordFields session document (Written "P")),
+        ),
+        (
+          "under the alias",
+          expectEqual ["theirs"] (recordFields session document (Written "L.P")),
+        ),
+        (
+          "the module's own",
+          expectEqual
+            ["theirs"]
+            (recordFields session document (DeclaredIn "lib" "P")),
+        ),
+      ])

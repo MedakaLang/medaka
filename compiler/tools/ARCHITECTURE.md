@@ -36,7 +36,12 @@ set of entries (#4141).
 | `lint_baseline.mdk` | The per-file, per-rule finding-count baseline | `--baseline` reader |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
-| `lsp.mdk` | The language server: hover, completion, references, rename | LSP server |
+| `lsp.mdk` | The language server: hover, completion, references, code actions | LSP server |
+| `lsp_names.mdk` | What a name under an editor's cursor is and where its places are, asked of a snapshot | name under the cursor |
+| `file_names.mdk` | The names a file binds that the reference index holds no binder of: an import's qualifier, a declaration's type variables | qualifier, type variable |
+| `completion_site.mdk` | What stands at a completion request's cursor, read off the text around it | completion site |
+| `receivers.mdk` | A source with the expressions that fields are read from bound to names, so that the checker gives their types | field receiver |
+| `source_repair.mdk` | A source in the middle of an edit, with what does not parse left out in place | source repair |
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
 | `agent_explain.mdk` | What may be said of the interface dispatches at a source position, from the typechecker's record | `explainAt` |
 | `mcp_dispatch.mdk` | The dispatch half of the MCP tool `medaka_explain`: the traced check, and its answer as JSON and as text | `explainReply` |
