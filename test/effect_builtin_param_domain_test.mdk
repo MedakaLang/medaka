@@ -1842,3 +1842,26 @@ test "a mismatch inside an argument built for a bounded parameter names the para
     "argument_part_mismatch_reject.mdk:10:21: type mismatch: String vs Bool; this is in an argument where `takeList` takes `List (String @FileRead \"cfg/*\")`",
     "argument_part_mismatch_reject.mdk:11:25: type mismatch: String vs Bool; this is in an argument where `takePair` takes `(Int, List (String @FileRead \"cfg/*\"))`",
   ]
+
+test "functions over labels of two domains join with each label whole, and the program runs" = expectAll
+  [
+    expectCheckAccept (fixture "domain_mixed_link_accept.mdk"),
+    expectManifest
+      "domain_mixed_link_accept.mdk"
+      "main"
+      "[package.capabilities]\nHop = true\nStdout = true\nStore = true\nVar = true\nWeb = true",
+    expectVerbExitStartsWith
+      "run"
+      [fixture "domain_mixed_link_accept.mdk"]
+      0
+      "ran",
+  ]
+
+test "a row that bounds one of two joined domains is overstepped in either branch order" = expectCheckReject
+  (fixture "domain_mixed_link_reject.mdk")
+  [
+    "domain_mixed_link_reject.mdk:18:34: performs <Store> where only <Store \"x\", Var> is allowed",
+    "domain_mixed_link_reject.mdk:21:34: performs <Store> where only <Store \"x\", Var> is allowed",
+    "domain_mixed_link_reject.mdk:24:32: performs <Var> where only <Store, Var {\"x\"}> is allowed",
+    "domain_mixed_link_reject.mdk:27:32: performs <Var> where only <Store, Var {\"x\"}> is allowed",
+  ]

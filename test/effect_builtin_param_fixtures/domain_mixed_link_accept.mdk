@@ -1,0 +1,46 @@
+-- One authority has one domain.  Two functions that name their argument at
+-- labels of two domains are one type only with each label left whole where
+-- its own binder is not the one kept: nothing joins a Prefix's variable to a
+-- Set's or to a Product's.
+effect Store Prefix
+effect Var Set
+effect Web Product (Host : Prefix, Method : Set)
+effect Hop Product (Method : Set, Host : Prefix)
+
+st : (p : String) -> <Store p> Unit
+st _ = ()
+
+vr : (n : String) -> <Var n> Unit
+vr _ = ()
+
+web : (h : String) -> <Web h> Unit
+web _ = ()
+
+hop : (h : String) -> <Hop h> Unit
+hop _ = ()
+
+same : a -> a -> a
+same x _ = x
+
+prefixAndSet : Unit -> <Store, Var> Unit
+prefixAndSet _ = same st vr "x"
+
+byBranch : Bool -> String -> <Store, Var> Unit
+byBranch b = if b then st else vr
+
+prefixAndProduct : Unit -> <Store, Web> Unit
+prefixAndProduct _ = same st web "a.com"
+
+twoSchemas : Unit -> <Web, Hop> Unit
+twoSchemas _ = same web hop "a.com"
+
+bySchema : Bool -> String -> <Web, Hop> Unit
+bySchema b = if b then web else hop
+
+main =
+  prefixAndSet ()
+  byBranch False "x"
+  prefixAndProduct ()
+  twoSchemas ()
+  bySchema True "a.com"
+  println "ran"

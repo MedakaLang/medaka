@@ -5,6 +5,8 @@ import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
+  fail,
+  pass,
   expectAll,
   expectEqual,
   expectNotEqual,
@@ -25,9 +27,10 @@ import frontend.ast.{Loc(..)}
 import types.effect_authority.{
   Authority(..), Authvar(..), plainBinder, authBeyond, authSub, authJoin,
   renderAuthority, authSplit, authExtend, authAppend, authIsTop,
-  authPatternClose, authIsPattern, authNorm, authOrder, linkAuthvar
+  authPatternClose, authIsPattern, authNorm, authOrder, linkAuthvar,
+  authDomainTop
 }
-import types.effect_domain.{Param(..)}
+import types.effect_domain.{Param(..), domainKey}
 import support.util.{contains, lookupAssoc, anyList, listLen}
 import tools.fmt.{formatSource}
 import string as S
@@ -4209,6 +4212,69 @@ test "what a bound leaves uncovered is decided operand by operand" =
       expectEqual
         (map renderAuthority [prefix "a/*"])
         (beyond (prefix "a/*") (prefix "a/x")),
+    ]
+
+expectOpen : Ref Authvar -> Expectation
+expectOpen cell = match !cell
+  AUnbound _ _ _ _ _ => pass
+  ALink _ _ _ _ => fail "the variable is solved"
+
+-- One authority has one domain: a Set's variable or element says nothing at a
+-- Prefix label, nor a Product's tuple at another schema.
+test "a variable solved from a term of another domain is its own domain's top" =
+  let web = PProduct [("Host", PPrefix None), ("Method", PSet None)]
+  let hop = PProduct [("Method", PSet None), ("Host", PPrefix None)]
+  let prefix = Ref (AUnbound 1 0 (PPrefix None) False None)
+  let set = Ref (AUnbound 2 0 (PSet None) False None)
+  let fromElement = Ref (AUnbound 3 0 (PPrefix None) False None)
+  let fromPattern = Ref (AUnbound 4 0 (PSet None) False None)
+  let tuple = Ref (AUnbound 5 0 web False None)
+  let otherSet = Ref (AUnbound 6 0 (PSet None) False None)
+  let sameSet = Ref (AUnbound 7 0 (PSet None) False None)
+  linkAuthvar prefix (AVar set)
+  linkAuthvar fromElement (AConst (PSet (Some ["x"])))
+  linkAuthvar fromPattern (AConst (PPrefix (Some "a/*")))
+  linkAuthvar tuple (AConst hop)
+  linkAuthvar sameSet (AJoin [AVar otherSet, AConst (PSet (Some ["x"]))])
+  let emptyAxis = Ref (AUnbound 8 0 web False None)
+  linkAuthvar
+    emptyAxis
+    (AProduct [
+      ("Host", AConst (PPrefix (Some "a.com"))),
+      ("Method", AJoin []),
+    ])
+  expectAll
+    [
+      labelFail
+        "a Set's variable"
+        (expectTrue (authIsTop (authNorm (AVar prefix)))),
+      labelFail
+        "a Set's element"
+        (expectTrue (authIsTop (authNorm (AVar fromElement)))),
+      labelFail
+        "a pattern"
+        (expectTrue (authIsTop (authNorm (AVar fromPattern)))),
+      labelFail
+        "another schema"
+        (expectTrue (authIsTop (authNorm (AVar tuple)))),
+      expectEqual
+        (domainKey (PPrefix None))
+        (domainKey (authDomainTop (authNorm (AVar prefix)))),
+      expectEqual
+        (domainKey (PSet None))
+        (domainKey (authDomainTop (authNorm (AVar fromPattern)))),
+      expectEqual
+        (domainKey web)
+        (domainKey (authDomainTop (authNorm (AVar tuple)))),
+      -- its own domain's terms are kept
+      labelFail
+        "its own domain"
+        (expectFalse (authIsTop (authNorm (AVar sameSet)))),
+      labelFail "the variable it reads is left open" (expectOpen set),
+      -- an axis that holds nothing has no domain to differ in
+      labelFail
+        "a tuple with an empty axis"
+        (expectFalse (authIsTop (authNorm (AVar emptyAxis)))),
     ]
 
 -- A term that kept a variable of another order would change its order once

@@ -8,8 +8,9 @@ import types.effect_authority.{
   renderAuthorityWith, Authority(..), Authvar(..), authvarId, authvarLevel,
   authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
   linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
-  authOrder, authTop, authvarDomain, pathReadingUnmet, authPathBeyond,
-  authUnknownTextVars, authUnheldTexts, authvarBinder, AuthBinder(..)
+  authOrder, authTop, authvarDomain, domainsApart, pathReadingUnmet,
+  authPathBeyond, authUnknownTextVars, authUnheldTexts, authvarBinder,
+  AuthBinder(..)
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -1572,14 +1573,18 @@ defaultedNext _ (AConst _ | AJoin []) = False
 -- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
 -- when any is, since its solution is then the least pattern above the lower bounds
 -- (`linkAuthvar`).
--- Variables of different orders are never one authority (EFFECTS-SEMANTICS
--- §4.1), so a class that holds two orders has no solution in which each
--- variable stands for the others.  Every member takes its own domain's top,
--- which each lower bound lies within; an upper bound that is narrower then
--- fails where it is checked.
+-- Variables of different orders or domains are never one authority
+-- (EFFECTS-SEMANTICS §4.1), so a class that holds two has no solution in which
+-- each variable stands for the others.  Every member takes its own domain's
+-- top, which each lower bound lies within; an upper bound that is narrower
+-- then fails where it is checked.
 mixedOrders : Ref Authvar -> List (Ref Authvar) -> Bool
 mixedOrders rep others =
-  anyList (cell => authOrder (AVar cell) /= authOrder (AVar rep)) others
+  anyList
+    (cell =>
+      authOrder (AVar cell) /= authOrder (AVar rep)
+        || domainsApart (authvarDomain rep) (authvarDomain cell))
+    others
 
 topEach : List (Ref Authvar) -> Unit
 topEach cells =
