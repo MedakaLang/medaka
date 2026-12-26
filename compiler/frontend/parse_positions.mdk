@@ -399,6 +399,9 @@ declPosOf toks lines offs lineStarts (d, s, e) =
     (declChildSpansOf toks offs lineStarts (d, s, e))
 variantStartsIn : Array Token -> Array Int -> Int -> Int -> List Int
 variantStartsIn toks lines i e = variantStartsGo toks lines i e 0 False
+-- Threaded: the scan state is what the two mutually recursive scanners step, so
+-- no `where` can close over it and a record would be rebuilt at each token.
+-- lint-disable-next-line rule-param-clump
 variantStartsGo : Array Token ->
   Array Int ->
   Int ->
@@ -481,15 +484,14 @@ firstContentAt toks i0 e = go i0
       | isNoiseTok (arrayGetUnsafe i toks) = go (i + 1)
       | otherwise = i
 rhsStartIdx : Array Token -> Int -> Int -> Int -> Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-rhsStartIdx toks i e depth
-  | i >= e = e
-  | isOpenDelim (arrayGetUnsafe i toks) = rhsStartIdx toks (i + 1) e (depth + 1)
-  | isCloseDelim (arrayGetUnsafe i toks) =
-    rhsStartIdx toks (i + 1) e (depth - 1)
-  | depth == 0 && isEqualTok (arrayGetUnsafe i toks) = i + 1
-  | otherwise = rhsStartIdx toks (i + 1) e depth
+rhsStartIdx toks i0 e depth0 = go i0 depth0
+  where
+    go i depth
+      | i >= e = e
+      | isOpenDelim (arrayGetUnsafe i toks) = go (i + 1) (depth + 1)
+      | isCloseDelim (arrayGetUnsafe i toks) = go (i + 1) (depth - 1)
+      | depth == 0 && isEqualTok (arrayGetUnsafe i toks) = i + 1
+      | otherwise = go (i + 1) depth
 chainOperandLines : Array Token -> Array Int -> String -> Int -> Int -> List Int
 chainOperandLines toks lines op rs e =
   let h = firstContentAt toks rs e

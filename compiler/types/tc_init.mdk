@@ -1796,30 +1796,30 @@ kahn : InitGraph ->
   M.Map Int Int ->
   List String ->
   List String
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-kahn g members dependents indegree ready out = match M.minView ready
-  None => out
-  Some (_, s, rest) =>
-    let ms = optionOr [] (M.get s members)
-    let out2 =
-      fold
-        (acc n => if isInitialised g n then n.inodeName :: acc else acc)
-        out
-        ms
-    let (indegree2, ready2) =
-      fold
-        (st d => match st
-          (deg, rdy) =>
-            let left = optionOr 0 (M.get d deg) - 1
-            let deg2 = M.insert d left deg
-            if left == 0 then
-              (
-                deg2,
-                M.insert (turnOf g (optionOr [] (M.get d members))) d rdy,
-              )
-            else
-              (deg2, rdy))
-        (indegree, rest)
-        (optionOr [] (M.get s dependents))
-    kahn g members dependents indegree2 ready2 out2
+kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
+  where
+    go indegree ready out = match M.minView ready
+      None => out
+      Some (_, s, rest) =>
+        let ms = optionOr [] (M.get s members)
+        let out2 =
+          fold
+            (acc n => if isInitialised g n then n.inodeName :: acc else acc)
+            out
+            ms
+        let (indegree2, ready2) =
+          fold
+            (st d => match st
+              (deg, rdy) =>
+                let left = optionOr 0 (M.get d deg) - 1
+                let deg2 = M.insert d left deg
+                if left == 0 then
+                  (
+                    deg2,
+                    M.insert (turnOf g (optionOr [] (M.get d members))) d rdy,
+                  )
+                else
+                  (deg2, rdy))
+            (indegree, rest)
+            (optionOr [] (M.get s dependents))
+        go indegree2 ready2 out2

@@ -1029,7 +1029,8 @@ takeRun : String ->
   Int ->
   List String ->
   <IO> (List String, List String)
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
+-- Threaded: a `go` would take more than `liftArityCap` parameters and captures,
+-- so it would stay a closure that each step calls indirectly.
 -- lint-disable-next-line rule-threaded-invariant
 takeRun _ _ _ _ _ _ [] = ([], [])
 takeRun root outDir forceIsolate cli sel n (f :: rest) =

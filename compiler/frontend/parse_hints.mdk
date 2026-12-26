@@ -73,14 +73,14 @@ rawLiteralAt src toks offs pos =
     _ => None
 
 matchHeaderStart : HintInput -> Int -> Int -> Int -> (Int, Int)
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-matchHeaderStart input start i left
-  | left <= 0 || i <= 0 = (i, left)
-  | i - 1 >= arrayLength input.hintOffsets = (i, 0)
-  | fst (arrayGetUnsafe (i - 1) input.hintOffsets) < start = (i, left)
-  | isLayoutTok (peekTok input.hintTokens (i - 1)) = (i, left - 1)
-  | otherwise = matchHeaderStart input start (i - 1) (left - 1)
+matchHeaderStart input start i0 left0 = go i0 left0
+  where
+    go i left
+      | left <= 0 || i <= 0 = (i, left)
+      | i - 1 >= arrayLength input.hintOffsets = (i, 0)
+      | fst (arrayGetUnsafe (i - 1) input.hintOffsets) < start = (i, left)
+      | isLayoutTok (peekTok input.hintTokens (i - 1)) = (i, left - 1)
+      | otherwise = go (i - 1) (left - 1)
 
 matchHeaderAnchor : HintInput -> Int -> Int -> Int -> Option Int
 matchHeaderAnchor input header matchPos matchCol =

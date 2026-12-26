@@ -522,32 +522,32 @@ cursorSkipText cur =
     cursorSlice cur (byteBlockGetUnsafe p cur.scBytes) p e
 
 skipNodeAt : ByteBlock -> Int -> Int -> Int -> Bool -> Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-skipNodeAt b n p depth inQ
-  | p >= n = n
-  | inQ =
-    let c = byteBlockGetUnsafe p b
-    if isBackslashByte c then
-      skipNodeAt b n (p + 2) depth True
-    else if isQuoteByte c then
-      if depth == 0 then p + 1 else skipNodeAt b n (p + 1) depth False
-    else
-      skipNodeAt b n (p + 1) depth True
-  | otherwise =
-    let c = byteBlockGetUnsafe p b
-    if isOpenByte c then
-      skipNodeAt b n (p + 1) (depth + 1) False
-    else if isCloseByte c then
-      if depth == 0 then
-        p
-      else if depth == 1 then
-        p + 1
-      else
-        skipNodeAt b n (p + 1) (depth - 1) False
-    else if isQuoteByte c then
-      skipNodeAt b n (p + 1) depth True
-    else if depth == 0 && isWsByte c then
-      p
-    else
-      skipNodeAt b n (p + 1) depth False
+skipNodeAt b n p0 depth0 inQ0 = go p0 depth0 inQ0
+  where
+    go p depth inQ
+      | p >= n = n
+      | inQ =
+        let c = byteBlockGetUnsafe p b
+        if isBackslashByte c then
+          go (p + 2) depth True
+        else if isQuoteByte c then
+          if depth == 0 then p + 1 else go (p + 1) depth False
+        else
+          go (p + 1) depth True
+      | otherwise =
+        let c = byteBlockGetUnsafe p b
+        if isOpenByte c then
+          go (p + 1) (depth + 1) False
+        else if isCloseByte c then
+          if depth == 0 then
+            p
+          else if depth == 1 then
+            p + 1
+          else
+            go (p + 1) (depth - 1) False
+        else if isQuoteByte c then
+          go (p + 1) depth True
+        else if depth == 0 && isWsByte c then
+          p
+        else
+          go (p + 1) depth False
