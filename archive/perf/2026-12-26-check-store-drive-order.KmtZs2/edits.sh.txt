@@ -1,0 +1,26 @@
+#!/bin/sh
+# edits.sh ARM: `check` of a copy of the compiler's driver over a store of its own,
+# through a sequence of edits. ARM names a worktree under the scratch root with a built ./medaka.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+A=$1; P=$S/imp/proj.$A; F=$P/compiler/driver/medaka_cli.mdk
+one() {
+  perf stat -x, -e instructions:u,task-clock -o /dev/shm/ed.$$ env MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$S/imp/store.$A MEDAKA_STAGE_COUNTS=1 $S/$A/medaka check $F > $S/imp/ed.$A.out 2>&1
+  rc=$?
+  printf '%s\t%-44s rc=%s %s checked=%s parsed=%s\n' "$A" "$1" "$rc" "$(awk -F, '/instructions/{printf "%.3f G ", $1/1e9} /task-clock/{printf "%.2f cpu-s", $1/1e3}' /dev/shm/ed.$$)" "$(grep 'typecheck.module' $S/imp/ed.$A.out | awk '{print $NF}' | head -1)" "$(grep -c 'parse' $S/imp/ed.$A.out)"
+  grep '^\[stage\]' $S/imp/ed.$A.out | sort | uniq -c | sort -rn | head -40 > $S/imp/ed.$A.stages
+}
+rm -rf $S/imp/store.$A $P
+mkdir -p $P
+cp -r $S/$A/compiler $P/compiler
+one "store empty"
+one "warm"
+printf '\neditsProbeA : Int -> Int\neditsProbeA n = n + 1\n' >> $P/compiler/frontend/parser.mdk
+one "private binding added in parser"
+printf '\nexport\neditsProbeB : Int -> Int\neditsProbeB n = n + 1\n' >> $P/compiler/types/chain_key.mdk
+one "export added in types.chain_key"
+one "then warm"
+printf '\nexport\neditsProbeC : Int -> Int\neditsProbeC n = n + 1\n' >> $P/compiler/frontend/decl_heads.mdk
+one "export added in frontend.decl_heads"
+printf '\nexport\neditsProbeD : Int -> Int\neditsProbeD n = n + 1\n' >> $P/compiler/support/util.mdk
+one "export added in support.util"
+one "then warm"

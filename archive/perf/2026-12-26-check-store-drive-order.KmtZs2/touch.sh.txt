@@ -1,0 +1,13 @@
+#!/bin/sh
+# touch.sh ARM: after a cold check into an empty store, append a comment to one module at a time
+# and report how many modules the next check typechecks (2 = the module and the entry).
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+A=$1; shift; P=$S/imp/tproj.$A; F=$P/compiler/driver/medaka_cli.mdk
+run() {
+  perf stat -x, -e instructions:u -o /dev/shm/tc.$$ env MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$S/imp/tstore.$A MEDAKA_STAGE_COUNTS=1 $S/$A/medaka check $F > $S/imp/tc.$A.out 2>&1
+  printf '%-34s rc=%s %7s G checked=%s\n' "$1" "$?" "$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' /dev/shm/tc.$$)" "$(awk '$2=="typecheck.module"{print $3}' $S/imp/tc.$A.out)"
+}
+rm -rf $S/imp/tstore.$A $P; mkdir -p $P; cp -r $S/$A/compiler $P/compiler
+run "store empty"; run "warm"
+for m in "$@"; do printf '\n-- a comment\n' >> $P/compiler/$m.mdk; run "comment in $m"; done
+for m in "$@"; do printf '\n-- a second comment\n' >> $P/compiler/$m.mdk; run "second comment in $m"; done

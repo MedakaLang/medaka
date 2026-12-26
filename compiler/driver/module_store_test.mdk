@@ -615,6 +615,49 @@ test "a check over a store checks an edited module again, and its importers when
         "  | Square\n  | Circle\n"),
   ]
 
+-- A program whose `link` is neither the first module a check of it reads nor its
+-- entry: `base` is below it and `over` between it and `main`.
+stageLadder : String -> <IO> Result String Unit
+stageLadder root = do
+  _ <- makeDir root
+  _ <- writeFile "\{root}/base.mdk" "export\nseed : Int\nseed = 1\n"
+  _ <- writeFile "\{root}/link.mdk" (ladderLinkSrc "n + seed")
+  _ <- writeFile
+    "\{root}/over.mdk"
+    "import link.{step}\n\nexport\ntwice : Int -> Int\ntwice n = step (step n)\n"
+  writeFile
+    "\{root}/main.mdk"
+    "import over.{twice}\n\nmain = println (twice 1)\n"
+
+-- `link` of `stageLadder`, [step] the body of its one function.
+ladderLinkSrc : String -> String
+ladderLinkSrc step =
+  "import base.{seed}\n\nexport\nstep : Int -> Int\nstep n = \{step}\n"
+
+test "a module checked alone, where an earlier check read a module before it, leaves its importers served" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let pair _ = do
+      over <- checkOver store root
+      plain <- checkOver "" root
+      Ok (over, plain)
+    let runs = do
+      _ <- stageLadder root
+      first <- pair ()
+      _ <- writeFile "\{root}/link.mdk" (ladderLinkSrc "n + seed + 1")
+      second <- pair ()
+      third <- pair ()
+      Ok [first, second, third]
+    match runs
+      Err e => fail e
+      Ok checks =>
+        expectAll
+          (map
+            (((modules, writes), (over, plain)) =>
+              expectChecked modules writes over plain)
+            (zip [(4, 3), (2, 1), (1, 0)] checks)))
+
 -- The compiler each version of a module in the check store [store] is keyed
 -- by, as its facts file's header spells it.
 storedCompilers : String -> <IO> List String

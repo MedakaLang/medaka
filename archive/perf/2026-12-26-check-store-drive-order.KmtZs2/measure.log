@@ -1,0 +1,67 @@
+== before (203434efe)
+store empty                        rc=0   65.75 G checked=442
+warm                               rc=0    8.79 G checked=1
+comment in frontend/parser         rc=0   27.59 G checked=166
+comment in frontend/lexer          rc=0   28.02 G checked=172
+comment in frontend/ast            rc=0   60.35 G checked=374
+comment in support/ordmap          rc=0   59.61 G checked=368
+comment in types/repr              rc=0   45.68 G checked=272
+comment in types/tc_scope          rc=0   27.85 G checked=154
+comment in driver/loader           rc=0   25.89 G checked=149
+comment in ir/core_ir_lower        rc=0   20.44 G checked=53
+comment in frontend/resolve        rc=0   32.21 G checked=171
+comment in tools/fmt               rc=0   10.57 G checked=9
+second comment in frontend/parser  rc=0   27.59 G checked=166
+second comment in frontend/lexer   rc=0   28.02 G checked=172
+second comment in frontend/ast     rc=0   19.72 G checked=2
+second comment in support/ordmap   rc=0   19.41 G checked=2
+second comment in types/repr       rc=0   17.80 G checked=2
+second comment in types/tc_scope   rc=0   13.47 G checked=2
+second comment in driver/loader    rc=0   25.89 G checked=149
+second comment in ir/core_ir_lower rc=0   12.67 G checked=2
+second comment in frontend/resolve rc=0   14.48 G checked=2
+second comment in tools/fmt        rc=0   10.57 G checked=9
+
+== after
+store empty                        rc=0   65.75 G checked=442
+warm                               rc=0    8.79 G checked=1
+comment in frontend/parser         rc=0   13.81 G checked=2
+comment in frontend/lexer          rc=0   13.19 G checked=2
+comment in frontend/ast            rc=0   19.81 G checked=2
+comment in support/ordmap          rc=0   19.50 G checked=2
+comment in types/repr              rc=0   17.79 G checked=2
+comment in types/tc_scope          rc=0   13.46 G checked=2
+comment in driver/loader           rc=0   13.24 G checked=2
+comment in ir/core_ir_lower        rc=0   12.67 G checked=2
+comment in frontend/resolve        rc=0   14.57 G checked=2
+comment in tools/fmt               rc=0    9.69 G checked=2
+second comment in frontend/parser  rc=0   13.81 G checked=2
+second comment in frontend/lexer   rc=0   13.19 G checked=2
+second comment in frontend/ast     rc=0   19.80 G checked=2
+second comment in support/ordmap   rc=0   19.50 G checked=2
+second comment in types/repr       rc=0   17.79 G checked=2
+second comment in types/tc_scope   rc=0   13.46 G checked=2
+second comment in driver/loader    rc=0   13.24 G checked=2
+second comment in ir/core_ir_lower rc=0   12.68 G checked=2
+second comment in frontend/resolve rc=0   14.57 G checked=2
+second comment in tools/fmt        rc=0    9.69 G checked=2
+
+== edit sequence, before
+ic	store empty                                  rc=0 65.749 G 22.78 cpu-s checked=442 parsed=9
+ic	warm                                         rc=0 8.790 G 2.60 cpu-s checked=1 parsed=9
+ic	private binding added in parser              rc=0 27.587 G 8.91 cpu-s checked=166 parsed=9
+ic	export added in types.chain_key              rc=0 24.353 G 8.42 cpu-s checked=142 parsed=9
+ic	then warm                                    rc=0 8.792 G 3.10 cpu-s checked=1 parsed=9
+ic	export added in frontend.decl_heads          rc=0 23.621 G 8.63 cpu-s checked=139 parsed=9
+ic	export added in support.util                 rc=0 60.699 G 22.60 cpu-s checked=390 parsed=9
+ic	then warm                                    rc=0 8.795 G 2.99 cpu-s checked=1 parsed=9
+
+== edit sequence, after
+ic	store empty                                  rc=0 65.760 G 21.35 cpu-s checked=442 parsed=9
+ic	warm                                         rc=0 8.791 G 2.42 cpu-s checked=1 parsed=9
+ic	private binding added in parser              rc=0 13.794 G 4.28 cpu-s checked=2 parsed=9
+ic	export added in types.chain_key              rc=0 24.354 G 7.35 cpu-s checked=142 parsed=9
+ic	then warm                                    rc=0 8.792 G 2.54 cpu-s checked=1 parsed=9
+ic	export added in frontend.decl_heads          rc=0 23.624 G 8.13 cpu-s checked=139 parsed=9
+ic	export added in support.util                 rc=0 60.723 G 22.79 cpu-s checked=390 parsed=9
+ic	then warm                                    rc=0 8.796 G 2.62 cpu-s checked=1 parsed=9
