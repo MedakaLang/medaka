@@ -1041,6 +1041,7 @@ ownedSolve scope rigid outward held internal widen =
     asFixed = cell => M.has (authvarId cell) rigid,
     asHeld = held,
     asDefaultable = cell => owned cell && internal cell,
+    asOwed = _ => False,
     asWiden = widen,
   }
 
@@ -1306,11 +1307,14 @@ data LowerBound = LowerBound {
 -- What one solve of a set of obligations may do: solve the [asOwned] variables, give
 -- the unbounded [asDefaultable] ones the empty authority, and rely on the [asFixed]
 -- ones, which no solve changes.  [asHeld] are the variables a later solve decides.
+-- [asOwed] are the variables the caller refuses when the solve leaves them unbound:
+-- only a bound that determines something solves their class (`solveClass`).
 data AuthSolve = AuthSolve {
   asOwned : Ref Authvar -> Bool,
   asFixed : Ref Authvar -> Bool,
   asHeld : Map Int (List Int),
   asDefaultable : Ref Authvar -> Bool,
+  asOwed : Ref Authvar -> Bool,
   asWiden : Int -> Authority -> Authority,
 }
 
@@ -1329,6 +1333,7 @@ solveAuthorities solve wanteds =
           (authVars b.lbLower)
     let underHeld = boundedIds (filter mentionsHeld bounds)
     solveLowerBounds
+      False
       solve
       wanteds
       (filter
@@ -1345,10 +1350,8 @@ solveUnjoined solve wanteds =
   let pending = not (M.isEmpty joined)
   let unjoined cell = not (M.has (authvarId cell) joined)
   solveLowerBounds
-    { solve |
-      asOwned = cell => solve.asOwned cell && unjoined cell,
-      asDefaultable = cell => not pending && solve.asDefaultable cell,
-    }
+    pending
+    { solve | asOwned = cell => solve.asOwned cell && unjoined cell }
     wanteds
     (filter (b => unjoined b.lbCell) bounds)
   pending
@@ -1357,8 +1360,16 @@ boundedIds : List LowerBound -> Map Int Unit
 boundedIds bounds =
   fold (acc b => M.insert (authvarId b.lbCell) () acc) M.empty bounds
 
-solveLowerBounds : AuthSolve -> List (AuthWanted c) -> List LowerBound -> Unit
-solveLowerBounds solve wanteds bounds =
+-- [pending]: a later solve still gives bounds, so no variable takes the empty
+-- authority in this one.  Which variables may take it at all is the same in
+-- both (`solveClass` reads it).
+solveLowerBounds : Bool ->
+  AuthSolve ->
+  List (AuthWanted c) ->
+  List LowerBound ->
+  Unit
+solveLowerBounds pending solve wanteds bounds =
+  let defaultNow = cell => not pending && solve.asDefaultable cell
   let lowers =
     fold
       (acc b =>
@@ -1367,7 +1378,7 @@ solveLowerBounds solve wanteds bounds =
       M.empty
       bounds
   match M.keys lowers
-    [] => bottomUnbounded solve.asDefaultable wanteds
+    [] => bottomUnbounded defaultNow wanteds
     ids =>
       let names = map intToString ids
       let idOfName =
@@ -1384,10 +1395,17 @@ solveLowerBounds solve wanteds bounds =
           M.empty
           ids
       fold
-        (_ members => solveClass lowers idOfName solve.asWiden members)
+        (_ members =>
+          solveClass
+            lowers
+            idOfName
+            solve.asOwed
+            solve.asDefaultable
+            solve.asWiden
+            members)
         ()
         (tarjanSCCs names edges)
-      bottomUnbounded solve.asDefaultable wanteds
+      bottomUnbounded defaultNow wanteds
 
 -- An owned variable no obligation bounds below (it only ever appears on the
 -- lower side, or every lower bound it had was itself unbounded) is still
@@ -1437,14 +1455,23 @@ dependencies owned nodes ls =
         (authVars q))
     ls
 
+-- A class that holds an [owed] variable stands as that variable, and is not
+-- solved by lower bounds that are all variables the solve is about to
+-- default: their solution is the empty authority, and taking it would
+-- default the class through them.  It stays unbound, as a class with no lower
+-- bound does, and the caller refuses it.
 solveClass : Map Int (Ref Authvar, List Authority) ->
   Map String Int ->
+  (Ref Authvar -> Bool) ->
+  (Ref Authvar -> Bool) ->
   (Int -> Authority -> Authority) ->
   List String ->
   Unit
-solveClass nodes idOfName widen members =
+solveClass nodes idOfName owed defaultable widen members =
   let ids = map (idOfVertex idOfName) members
-  match map (id => fst (nodeOf id nodes)) ids
+  let cells = map (id => fst (nodeOf id nodes)) ids
+  let held = filter owed cells
+  match held ++ filter (cell => not (owed cell)) cells
     [] => ()
     rep :: rest =>
       if mixedOrders rep rest then
@@ -1456,9 +1483,17 @@ solveClass nodes idOfName widen members =
           filter
             (q => not (isVar (authvarId rep) q))
             (joinMembers (authJoinAll all))
-        match kept
-          [] => ()
-          _ => linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+        let undetermined =
+          isNonEmptyL held && allList (defaultedNext defaultable) kept
+        if isNonEmptyL kept && not undetermined then
+          linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+
+-- Whether [q] is a variable `bottomUnbounded` gives the empty authority once
+-- the classes are solved, in this solve or the one a pending solve leaves it
+-- to.
+defaultedNext : (Ref Authvar -> Bool) -> Authority -> Bool
+defaultedNext defaultable (AVar cell) = isUnboundAuth cell && defaultable cell
+defaultedNext _ _ = False
 
 -- Variables bounded by each other are one variable: the others link to [rep].  Each
 -- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
@@ -1767,6 +1802,7 @@ closeRootAuthorities solver rigid exported widen site =
       asHeld = M.empty,
       asDefaultable =
         cell => owned cell && not (M.has (authvarId cell) exported),
+      asOwed = cell => M.has (authvarId cell) exported,
       asWiden = widen,
     }
     wanteds

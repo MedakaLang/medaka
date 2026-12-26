@@ -1411,6 +1411,143 @@ test "an undetermined authority names the module's value that holds it" = expect
     ),
   ]
 
+test "an exported cell written only what nothing determines is undetermined" = expectEach
+  [
+    (
+      "a write of a value no authority reaches",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        export cell = Ref []
+
+        export
+        touch : Unit -> Unit
+        touch _ = cell := un (Dir [])
+
+        main = println 1
+        """) [
+        "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "the same write in an impl body",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        interface Touch a where
+          touch : a -> Unit
+
+        export cell = Ref []
+
+        impl Touch Int where
+          touch _ = cell := un (Dir [])
+
+        main = println 1
+        """) [
+        "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "a write out of a private cell nothing was written to",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        export cell = Ref []
+
+        middle = Ref []
+
+        export
+        link : Unit -> Unit
+        link _ =
+          middle := un (Dir [])
+          cell := !middle
+
+        main = println 1
+        """) [
+        "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+      ],
+    ),
+    (
+      "one bounded write beside it determines the cell",
+      checks
+        (only
+          """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        one : String @FileRead "cfg/*"
+        one = "cfg/a"
+
+        export cell = Ref []
+
+        export
+        fill : Unit -> Unit
+        fill _ =
+          cell := un (Dir [])
+          cell := [one]
+
+        main = println 1
+        """)
+        [],
+    ),
+    (
+      "an exported reader of a private cell written only such values",
+      checks (only
+        """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        pending = Ref []
+
+        export
+        clear : Unit -> Unit
+        clear _ = pending := un (Dir [])
+
+        export queued u = !pending
+
+        main = println 1
+        """) [
+        "error: main.mdk:12:19: exported binding `queued` has an authority in its type that nothing in this module determines; the authority is that of the module's value `pending`, so give `pending` a type signature that names it",
+      ],
+    ),
+    (
+      "an unsigned function's own result is not a cell: it is the empty authority",
+      checks
+        (only
+          """
+        data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+        un : Dir p -> List (String @p)
+        un (Dir xs) = xs
+
+        rf : (p : String) -> <FileRead p, Stdout> Unit
+        rf p = println p
+
+        export none u = un (Dir [])
+
+        main : <FileRead "cfg/*", Stdout> Unit
+        main = each rf (none ())
+        """)
+        [],
+    ),
+  ]
+
 test "a label left after a type says what a label is followed by" = expectEach [
   (
     "a signature's type",

@@ -1240,7 +1240,12 @@ EXPORTED binding whose type holds such an authority is refused
 (`T-EXPORT-UNSOLVED-AUTHORITY`): the value restriction keeps it from being
 generalized, an importer cannot supply the authority later, and any solution
 the module chose alone would be a guess. A signature, or a use in the module,
-determines it. An upper bound that is a join (`q₁ ⊔ κ`, the bound a joined qualifier
+determines it. A use determines it only by what it holds: a write whose own
+authority nothing bounds below (`cell := []` read out of an empty `Dir`, a
+private cell nothing was ever written to) is `⊥` by the rule above, and an
+exported binding bounded below by such writes alone is as undetermined as one
+with no write, so it is refused where it is declared and not solved to `⊥`
+for an importer to be refused against. An upper bound that is a join (`q₁ ⊔ κ`, the bound a joined qualifier
 writes) with one flexible member, every other one written or universal, bounds that
 member below by the operands of the lower side the others do not cover: a value in
 `"b.com/x"` at `String @(p | q)`, `p` written `"a.com/*"`, gives `"b.com/x" ⊑ q`. With
