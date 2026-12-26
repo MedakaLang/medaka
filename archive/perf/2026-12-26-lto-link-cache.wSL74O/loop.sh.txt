@@ -1,0 +1,5 @@
+#!/bin/sh
+# loop.sh MEDAKA OUTDIR FIXTURE...: build each fixture
+m="$1"; out="$2"; shift 2
+mkdir -p "$out"
+for f in "$@"; do "$m" build --allow-internal "$f" -o "$out/$(basename "$f" .mdk)" > /dev/null 2>&1 || echo "failed: $f"; done

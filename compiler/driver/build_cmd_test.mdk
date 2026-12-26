@@ -10,7 +10,8 @@ import driver.build_cmd.{
   BuildProfile(..), ScratchManifestError(..), ScratchProbe(..), cleanupTempDir,
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
   missingLibMsg, scratchManifestText, scratchProbeManifest, detectGC,
-  detectGCPrefix, outputPathFault, keptBySystem, lldBeside, makeScratchIn
+  detectGCPrefix, outputPathFault, keptBySystem, lldBeside, makeScratchIn,
+  ltoCacheFlags
 }
 import driver.cc_version.{installedDir}
 import string.{contains}
@@ -408,3 +409,19 @@ test "a build is refused an output it cannot write or that would replace a sourc
           ]
           verdicts,
       ]
+
+test "an lld ThinLTO link keeps what it compiled under the object cache" =
+  expectEqual
+    [
+      "-Wl,--thinlto-cache-dir=/home/u/.cache/medaka/thinlto",
+      "-Wl,--thinlto-cache-policy=prune_after=48h:cache_size_bytes=1g",
+    ]
+    (ltoCacheFlags (Some ["-fuse-ld=lld"]) "/home/u/.cache/medaka")
+
+test "a link with no lld, no LTO, no object cache or a comma in the cache path keeps nothing" = expectAll
+  [
+    expectEqual [] (ltoCacheFlags (Some []) "/home/u/.cache/medaka"),
+    expectEqual [] (ltoCacheFlags None "/home/u/.cache/medaka"),
+    expectEqual [] (ltoCacheFlags (Some ["-fuse-ld=lld"]) ""),
+    expectEqual [] (ltoCacheFlags (Some ["-fuse-ld=lld"]) "/home/a,b/medaka"),
+  ]

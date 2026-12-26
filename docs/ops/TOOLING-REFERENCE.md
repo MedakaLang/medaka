@@ -102,6 +102,15 @@ object produced by `--emit-rt-obj` follows the same switch, so `MEDAKA_RT_OBJ`
 must be paired with the matching link mode: set `MEDAKA_NO_LTO` for both the
 build that emits the object and the build that links it, or for neither.
 
+That link keeps what it compiled in `thinlto/` under the same cache directory
+(lld's `--thinlto-cache-dir`), so a program that is built a second time, by any
+checkout, is linked from the kept objects and not compiled again: the binary is
+the same bytes, and the build takes about half the CPU. lld keys an entry on
+the module's bitcode, the symbols the link keeps of it and its own revision,
+and prunes the directory itself (entries unused for 48 hours, and the oldest
+past 1 GB). `MEDAKA_NO_OBJ_CACHE=1` turns it off with the runtime object cache.
+It applies to an lld link only, so not on macOS.
+
 A binary `medaka build` makes carries the manifest of its `main` and, on Linux,
 gives it to the kernel before `main` runs
 ([What the kernel holds](../advanced/effects-9-kernel-backstop.md#what-the-kernel-holds)).
