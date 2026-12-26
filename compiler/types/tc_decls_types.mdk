@@ -1066,7 +1066,8 @@ anyRowDeclaredType _ _ = False
 
 firstIfaceMethodLoc : List IfaceMethod -> Option Loc
 firstIfaceMethodLoc [] = None
-firstIfaceMethodLoc ((IfaceMethod _ mty _ _) :: _) = firstTyLoc mty
+firstIfaceMethodLoc ((IfaceMethod _ mty _ nameLoc) :: _) =
+  orElseLoc (firstTyLoc mty) nameLoc
 
 -- (d) `requires` chain, same module only: the sub's resolved kinds for the
 -- parameters it applies the super to (its [own] kinds, by parameter) must
@@ -2453,7 +2454,7 @@ qualifiedConstraintKinds : ModuleCtx ->
 qualifiedConstraintKinds mctx loc scope0 xs0 = go scope0 xs0
   where
     go scope [] = scope
-    go scope ((Constraint { constraintHead, constraintOrigin, constraintArgs }) :: rest) =
+    go scope ((Constraint { constraintHead, constraintOrigin, constraintArgs, constraintLoc }) :: rest) =
       let envs = mctx.mcGraph.declEnvsRef.value
       let cur = declEnvsOrdOf mctx.mcCells.currentModuleRef.value envs
       let key = regKeyOfTab (ifaceTabKey constraintOrigin constraintHead)
@@ -2462,7 +2463,7 @@ qualifiedConstraintKinds mctx loc scope0 xs0 = go scope0 xs0
         Some row =>
           qualifiedArgumentKinds
             mctx
-            loc
+            (orElseLoc constraintLoc loc)
             scope
             (ceRowParamKinds row)
             constraintArgs
@@ -3146,6 +3147,19 @@ ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
         (writtenKindArityMsg n (listLen params) nArgs []))
   _ => None
 
+-- Whether [d] is no impl that gives its interface the wrong number of arguments.  Such
+-- a head pairs no type with a parameter, so `reportIfaceArity`'s error is the only one
+-- its methods and its placement have.
+export
+implHeadStands : KindScope -> Decl -> Bool
+implHeadStands sc (DAttrib _ d) = implHeadStands sc d
+implHeadStands sc (DImpl { iface, tys, implOrigin = o, ... }) =
+  ifaceTakes sc o iface (listLen tys)
+implHeadStands _ _ = True
+
+ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
+ifaceTakes sc o n nArgs = isNone (ifaceArityError sc o n None nArgs)
+
 -- Reports an interface named in a head or a `requires` clause with the wrong
 -- number of arguments, and says whether it did.
 export
@@ -3431,9 +3445,14 @@ checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
 checkImplOrphans mctx mid env cur =
   let increments = mctx.mcGraph.config.value.tcIncrements
   let increment other = omHasKey mid increments && omHasKey other increments
+  let sc = kindScopeOf mctx
   each
     (orphanRowCheck mctx increment (implOwnerOf mctx.mcGraph mid))
-    (ieRowsOwnedBy cur env)
+    (filterList
+      (row =>
+        let (iface, tys, _) = ieRowTriple row
+        ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
+      (ieRowsOwnedBy cur env))
 
 -- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
 -- flat-entry fact, and the prelude is the stdlib's.  Any other id is a loaded

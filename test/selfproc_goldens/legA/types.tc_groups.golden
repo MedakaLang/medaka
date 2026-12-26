@@ -14,12 +14,11 @@ checkLetRecDecls : ModuleCtx -> List Decl -> Unit
 checkRecBindNonFunction : ModuleCtx -> String -> Expr -> Unit
 checkRecursiveValue : DynCtx -> BindingSummary -> Unit
 checkSigEscaped : TcEnv -> Map String (List (List Pat, Expr)) -> ScopedMember -> Unit
-checkSigTooGeneral : ModuleCtx -> String -> Ty -> List (String, Mono) -> Unit
 checkSigsEscaped : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> Unit
 checkSigsFixedBy : ModuleCtx -> List (Int, String) -> List (String, Ty, List (String, Mono)) -> Unit
 checkSigsFixedByExpansive : TcEnv -> List (ScopedMember, Option Obstacle) -> List (String, Ty, List (String, Mono)) -> Unit
 checkSigsOverExpansive : TcEnv -> List (ScopedMember, Option Obstacle) -> Unit
-checkSigsTooGeneral : ModuleCtx -> List (String, Ty, List (String, Mono)) -> Unit
+checkSigsTooGeneral : ModuleCtx -> List (String, Ty, List (String, Mono)) -> List String
 clauseIsNonFunction : FunClause -> Bool
 clauseIsValue : TcEnv -> FunClause -> Bool
 clauseRefs : (List Pat, Expr) -> List String
@@ -35,6 +34,7 @@ constraintArgVarName : Ty -> Option String
 constraintTyVars : Constraint -> (IfaceRef, List String)
 constraintVarArgMonos : ModuleCtx -> List (List Ty) -> SigVars -> List (String, Mono) -> List (List Mono)
 constraintVarIfaceMonos : List (IfaceRef, List String) -> List (String, Mono) -> List (IfaceRef, List Mono)
+contractRow : ScopedMember -> List (String, Scheme)
 contractSchemeOf : ScopedMember -> Option Scheme
 declRefNames : Decl -> List String
 declaredCtorIn : ModuleCtx -> String -> String -> Bool
@@ -138,6 +138,7 @@ openGoals : ModuleCtx -> Map Int Unit -> Map Int Unit -> List UObligation -> Lis
 openPrerequisites : ModuleCtx -> Map String Unit -> List UObligation -> List UObligation
 overExpansiveMsg : ScopedMember -> Obstacle -> Ty -> Option String
 partnerGoals : ModuleCtx -> Map Int Unit -> Map Int Unit -> List UObligation -> List (List Int)
+publishContracts : List String -> List ScopedMember -> List (String, Scheme) -> List (String, Scheme)
 quantifiableAuthorities : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> ScopeRoles
 quantifyGoalVars : ModuleCtx -> GoalMarks -> List Scheme -> List Scheme
 quantifyingPartners : List (List Int) -> List Scheme -> List Scheme
@@ -166,7 +167,9 @@ sigConstraints : Ty -> List (IfaceRef, List String)
 sigTvMapUnboundIds : (String, Ty, List (String, Mono)) -> List Int
 sigVarFixedBy : List (Int, String) -> List (String, Mono) -> Option (String, String)
 signatureRecovers : ModuleCtx -> ScopedMember -> Bool
+signatureTooGeneral : ModuleCtx -> String -> Ty -> List (String, Mono) -> Bool
 slotConstraintsOf : Ty -> List Constraint
+standingSignatures : List (String, Ty, List (String, Mono)) -> List (String, Ty, List (String, Mono))
 takesEvidence : Expr -> Bool
 tyVarArgNames : List Ty -> List String
 uOblGoalArgs : GraphCtx -> UObligation -> List Mono
