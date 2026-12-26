@@ -201,27 +201,28 @@ caseStrace () = using "a.db" "strace open" (db =>
 -- # trailing
 
 -- The effect checker refuses a literal path with a `.` or `..` component (it
--- cannot bound it by prefix), so these rows build each path as a named root
--- and a suffix, which the checker admits and the binding must still judge.
+-- cannot bound it by prefix), so these rows build each path from two texts
+-- under the bare labels, which the checker admits and the binding must still
+-- judge. A row that names `root` would refuse the append: `rest` may climb.
 
 -- `open` of the path `root ++ rest`, which the binding must refuse.
-refuseUnder : (root : String @FileWrite*) ->
+refuseUnder : String ->
   String ->
   String ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 refuseUnder root rest label = refusal label (open (root ++ rest))
 
-refuseReadOnlyUnder : (root : String @FileRead*) ->
+refuseReadOnlyUnder : String ->
   String ->
   String ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead root, Stdout> Unit
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, Stdout> Unit
 refuseReadOnlyUnder root rest label =
   refusal label (openReadOnly (root ++ rest))
 
-refuseWithDbUnder : (root : String @FileWrite*) ->
+refuseWithDbUnder : String ->
   String ->
   String ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 refuseWithDbUnder root rest label =
   refusal label (withDb (root ++ rest) (_ => Ok ()))
 
@@ -247,16 +248,16 @@ caseTrailing () =
   refuseWithDbUnder "x.db" "/" "trailing withDb x.db/"
 
 -- `using` of the path `root ++ rest`.
-usingUnder : (root : String @FileWrite*) ->
+usingUnder : String ->
   String ->
   String ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 usingUnder root rest label = using (root ++ rest) label (_ => ())
 
-usingReadOnlyUnder : (root : String @FileWrite*) ->
+usingReadOnlyUnder : String ->
   String ->
   String ->
-  <FFI "c/sqlite3", FFI "c/libc", FileRead root, FileWrite root, Stdout> Unit
+  <FFI "c/sqlite3", FFI "c/libc", FileRead, FileWrite, Stdout> Unit
 usingReadOnlyUnder root rest label =
   usingReadOnly (root ++ rest) label (_ => ())
 
