@@ -1201,8 +1201,10 @@ withBodiesOf run (mid :: rest) state = match (
 -- line, in the order given.  Without a [store] the files are `<dir>/u<n>.ll`.
 -- [requirement] is the entry's manifest requirement, [profile] the profile the
 -- program holds itself to, when it holds itself, [srcName] its source path,
--- [files] the path the trap sites of each module carry and [parsed] each
--- module as the loader parsed it.
+-- [files] the path the trap sites of each module carry, [parsed] each
+-- module as the loader parsed it and [subjects] the modules a test sibling
+-- reads whole, which a sibling under an id of its own (a `medaka test` scratch
+-- entry) would not otherwise show.
 export
 emitUnits : String ->
   Option UnitStore ->
@@ -1214,9 +1216,10 @@ emitUnits : String ->
   String ->
   List (String, String) ->
   List (String, List Decl) ->
+  List String ->
   List (String, List Decl) ->
   <IO, FFI "c"> Unit
-emitUnits dir store requirement profile config domain facts srcName files parsed units =
+emitUnits dir store requirement profile config domain facts srcName files parsed subjects units =
   let entry = match reverse units
     (mid, _) :: _ => mid
     [] => ""
@@ -1253,7 +1256,10 @@ emitUnits dir store requirement profile config domain facts srcName files parsed
         runTypeNames = typeNames,
         runFileList = files,
         runParsed = parsed,
-        runAmong = omFromNames (map fst units) omEmpty,
+        runAmong =
+          omFromNames
+            (map fst units ++ map (subject => "\{subject}_test") subjects)
+            omEmpty,
         runBrought = broughtNames units,
         runBroughtParsed = broughtNames parsed,
       }

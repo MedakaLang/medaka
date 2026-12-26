@@ -412,7 +412,7 @@ differs and the importer is checked again.
 
 | Variable | Meaning |
 |---|---|
-| `MEDAKA_BUILD_UNITS=1` | `make medaka` and `medaka build` lower one unit a module. A build that is also offered `MEDAKA_PRELUDE_OBJ` ignores it. `make medaka` takes it as set outside CI, and as `0` in CI; `medaka build` takes it as unset. |
+| `MEDAKA_BUILD_UNITS=1` | `make medaka` and `medaka build` lower one unit a module. A build that is also offered `MEDAKA_PRELUDE_OBJ` ignores it. `make medaka` takes it as set outside CI, and as `0` in CI; `medaka build` takes it as unset. The probes `medaka test` builds take it as `medaka build` does. With a unit store, `medaka build` keeps each unit's object in the store's `objects` directory (`driver/unit_objects.mdk`; `MEDAKA_NO_OBJ_CACHE` turns that off), and compiles `MEDAKA_CODEGEN_JOBS` of the missing ones at a time, four unless set. |
 | `MEDAKA_UNIT_STORE=<absolute dir>` | Where units are stored. `make medaka` defaults to `$MEDAKA_SCRATCH/medaka-unit-store`. |
 | `MEDAKA_UNIT_JOBS=<n>` | How many processes lower units. `make medaka` defaults to 2: four are 16 s faster when every unit is lowered and peak at 10 GB together. |
 | `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
