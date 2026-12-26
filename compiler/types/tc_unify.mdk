@@ -111,7 +111,7 @@ import types.tc_diag_text.{
   renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
   sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
 }
-import types.effect_domain.{PathRefusal(..)}
+import types.effect_domain.{PathRefusal(..), orderKey}
 import types.effect_authority.{
   AuthBinder(..),
   Authority(..),
@@ -178,6 +178,7 @@ import types.repr.{
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
+  authTermNames,
   binderDomainSurface,
   identOriginFold,
   EffParamTy(..),
@@ -1607,6 +1608,20 @@ authorityFailureMsg mctx name label origin lower upper written =
     Some callee => residualFailureMsg callee lo hi
     None => boundFailureMsg mctx name label lower lo hi upper written
 
+-- What keeps a value within the pattern-ranging binder it was read through.
+-- A path's may be a directory spelled with no `/` at its end, so only a text
+-- that begins with one extends it; a program's pattern may be a name's or a
+-- directory's, and no text extends both.
+patternExtendAdvice : Authority -> String
+patternExtendAdvice upper =
+  let order = orderKey (authDomainTop upper)
+  if order == "path" then
+    "build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`, since the argument may be a directory spelled with no `/` at its end"
+  else if order == "program" then
+    "use the named argument as it is, since a text appended to it may leave a program's name or a directory"
+  else
+    "build the value by appending to the named argument, `root ++ suffix`"
+
 -- A bound over binders the caller chooses says what a body may do with
 -- them.  A `*` is offered only where it would help: the body extends a
 -- binder on the right, reaching the whole domain, and the binder's domain has
@@ -1628,7 +1643,7 @@ boundFailureMsg mctx name label lower lo hi upper written =
     && binderIn mctx.mcCells.displayHiddenBindersRef upper then
     "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted: the `display` call written here is this module's own, not the prelude's, so the string is not known to derive from \{hi}; build it with `++` from the named argument"
   else if authHasVars upper && allList authvarIsPattern (authVars upper) then
-    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; build the value by appending to the named argument, `root ++ suffix`, or widen the declared row to the label bare"
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; \{patternExtendAdvice upper}, or widen the declared row to the label bare"
   else if authHasVars upper then
     ordinaryBoundFailureMsg mctx name label lower lo hi upper
   else if solvedUpper mctx written then match authorityPathRefusal lower upper
@@ -1636,6 +1651,7 @@ boundFailureMsg mctx name label lower lo hi upper written =
       let remedy = match why
         ClimbsOut => "write the path without the `..`"
         FinalDots _ => "end the path with a `/`"
+        NoSeparator => "begin what is appended to the directory with a `/`"
       "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
     None =>
       "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
@@ -1650,7 +1666,11 @@ boundFailureMsg mctx name label lower lo hi upper written =
       let why = match authorityPathRefusal lower upper
         Some refusal => "; \{pathRefusalText refusal}"
         None => ""
-      "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
+      if indexFixedUpper mctx written
+        && not (signatureWritesIndex mctx name) then
+        "\{refusalSubject name} reaches \{lo} where the value's type has the index \{hi}; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from\{why}"
+      else
+        "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
 
 -- An ordinary binder: an extension of it is the whole domain.  The `*` is
 -- offered, spelled with the program's own label, only when the body
@@ -1743,6 +1763,32 @@ solvedUpper mctx (Some (AVar cell)) = match !cell
     not (IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value)
   AUnbound _ _ _ _ _ => False
 solvedUpper _mctx _ = False
+
+-- The upper term was recorded as a variable and an index equality has since
+-- given it a determined term: the bound is the index of the type the value is
+-- used at, written there or inferred for another value of that type.
+indexFixedUpper : ModuleCtx -> Option Authority -> Bool
+indexFixedUpper mctx (Some (AVar cell)) = match !cell
+  ALink _ _ _ _ =>
+    IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value
+  AUnbound _ _ _ _ _ => False
+indexFixedUpper _mctx _ = False
+
+-- Whether the signature of [fn] writes a constant in an `Authority` index
+-- slot: an index that failed under it is then read as the bound [fn] declared.
+signatureWritesIndex : ModuleCtx -> String -> Bool
+signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
+  Some ty => isNonEmptyL (authSlotNamesIn mctx writtenIndexSlots ty)
+  None => False
+
+writtenIndexSlots : List Kind -> List Ty -> List Unit
+writtenIndexSlots ((KAuth _ _) :: ks) ((TyAuth ps _) :: as2) =
+  if listLen (authTermNames ps) < listLen ps then
+    () :: writtenIndexSlots ks as2
+  else
+    writtenIndexSlots ks as2
+writtenIndexSlots (_ :: ks) (_ :: as2) = writtenIndexSlots ks as2
+writtenIndexSlots _ _ = []
 
 -- ── the per-parameter VARIANCE gate (#1098, #1121) ─────────────
 -- The arrow-row unifier's closed~closed arm demands equality, and a seam that

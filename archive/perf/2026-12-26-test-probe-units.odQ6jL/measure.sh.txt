@@ -1,0 +1,24 @@
+#!/bin/sh
+# measure_tu.sh FILE...: `medaka test` of each FILE of the tree under three arms,
+# instructions (user, children included), CPU seconds and wall seconds.
+#   whole      one program, as `medaka test` builds a probe by default
+#   units-1    one unit a module, stores empty
+#   units-2    the same again, stores as the first run left them
+T=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/tu
+E=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/edge
+run() { # label, env..., file last
+  label=$1; shift
+  perf stat -x, -e instructions:u,task-clock -o "$E/stat.txt" env MEDAKA_NO_CHECK_STORE=1 "$@" > "$E/run.out" 2>&1
+  rc=$?
+  ins=$(awk -F, '/instructions/ {printf "%.1f", $1/1e9}' "$E/stat.txt")
+  cpu=$(awk -F, '/task-clock/ {printf "%.1f", $1/1e3}' "$E/stat.txt")
+  wall=$(awk '/seconds time elapsed/ {print $1}' "$E/stat.txt")
+  echo "$label rc=$rc ${ins} G ${cpu} CPU-s $(grep -o 'unit-obj.*' "$E/run.out" | cut -f3 | tr '\n' ';') $(tail -1 "$E/run.out" | sed 's#.*/##' | cut -c1-50)"
+}
+for f in "$@"; do
+  U="$E/mu.units"; M="$E/mu.mods"
+  rm -rf "$E/mu.units" "$E/mu.mods"; mkdir -p "$U" "$M"
+  run "whole   $f" MEDAKA_PERF=1 "$T/medaka" test "$T/$f"
+  run "units-1 $f" MEDAKA_PERF=1 MEDAKA_BUILD_UNITS=1 MEDAKA_UNIT_STORE="$U" MEDAKA_MODULE_STORE="$M" MEDAKA_STORE_CUTOFF=1 "$T/medaka" test "$T/$f"
+  run "units-2 $f" MEDAKA_PERF=1 MEDAKA_BUILD_UNITS=1 MEDAKA_UNIT_STORE="$U" MEDAKA_MODULE_STORE="$M" MEDAKA_STORE_CUTOFF=1 "$T/medaka" test "$T/$f"
+done

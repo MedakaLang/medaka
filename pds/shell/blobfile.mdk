@@ -123,7 +123,7 @@ mimeSuffix = ".mime"
 -- exported ones takes this area, not the data directory, as its `dir`.
 export
 blobDir : DataDir d -> String @d
-blobDir (DataDir root) = "\{root}blobs"
+blobDir (DataDir root) = "\{root}/blobs"
 
 cidKey : Cid -> String
 cidKey cid = encode (cidToBytes cid)
@@ -186,7 +186,7 @@ blobFileWrite : DataDir d ->
   List (Cid, String, Bytes) ->
   <FileRead d, FileWrite d> Result String Unit
 blobFileWrite (DataDir root) rows = do
-  let dir = "\{root}blobs"
+  let dir = "\{root}/blobs"
   () <- ensureDirIn root dir
   () <- ensureDirIn dir "\{dir}/\{stagingName}"
   writeRows dir rows
@@ -269,7 +269,7 @@ export
 blobFileRead : DataDir d ->
   <FileRead d> Result String (List (Cid, String, Bytes))
 blobFileRead (DataDir root) =
-  let dir = "\{root}blobs"
+  let dir = "\{root}/blobs"
   if not (fileExists dir) then
     Ok []
   else match listDir dir
@@ -351,7 +351,7 @@ removeStagingResidue dir (leaf :: rest) = match isDir "\{dir}/\{leaf}"
 export
 blobFileSweepStaging : DataDir d -> <FileRead d, FileWrite d> Result String Unit
 blobFileSweepStaging (DataDir root) =
-  let staging = "\{root}blobs/\{stagingName}"
+  let staging = "\{root}/blobs/\{stagingName}"
   if not (fileExists staging) then
     Ok ()
   else match listDir staging
@@ -377,7 +377,7 @@ blobFileSweepStaging (DataDir root) =
 export
 blobFileCount : DataDir d -> <FileRead d> Result String Int
 blobFileCount (DataDir root) =
-  let dir = "\{root}blobs"
+  let dir = "\{root}/blobs"
   if not (fileExists dir) then
     Ok 0
   else match listDir dir

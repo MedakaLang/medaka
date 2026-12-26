@@ -1,0 +1,17 @@
+#!/bin/sh
+# run_bench.sh: instructions for one lookup and one insert, by mode and size; each mode's own loop subtracted.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+B="$S/id/bench/bench"; K="$S/mk/hq/keys.txt"
+ins() { GC_MARKERS=1 systemd-run --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 timeout 300 perf stat -x, -e instructions:u -o "$S/id/bench/p.txt" "$@" > "$S/id/bench/p.out" 2>&1; awk -F, '/instructions/ {print $1}' "$S/id/bench/p.txt"; }
+for spec in "8 400000 100000" "32 200000 50000" "100 60000 15000" "300 20000 5000" "1000 6000 1500" "3000 2000 500"; do
+  set -- $spec; n=$1; r=$2; b=$3
+  ls=$(ins "$B" loop "$n" "$r" "$K" 1); ls0=$(ins "$B" loop "$n" 0 "$K" 1)
+  li=$(ins "$B" iloop "$n" "$r" "$K" 1); li0=$(ins "$B" iloop "$n" 0 "$K" 1)
+  for mode in map imap hashmap; do
+    base=$(ins "$B" "$mode" "$n" 0 "$K" 1)
+    look=$(ins "$B" "$mode" "$n" "$r" "$K" 1)
+    bld=$(ins "$B" "$mode" "$n" 0 "$K" "$b")
+    if [ "$mode" = imap ]; then loop=$((li - li0)); else loop=$((ls - ls0)); fi
+    awk -v m="$mode" -v n="$n" -v r="$r" -v b="$b" -v base="$base" -v look="$look" -v bld="$bld" -v loop="$loop" 'BEGIN {printf "%-8s n=%-5d lookup %6.1f (loop %4.1f)   insert %7.1f\n", m, n, (look-base-loop)/(r*2*n), loop/(r*2*n), (bld-base)/((b-1)*n)}'
+  done
+done

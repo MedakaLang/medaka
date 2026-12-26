@@ -57,3 +57,54 @@ impl Eq Color where
   eq Green Green = True
   eq Blue Blue = True
   eq _ _ = False
+
+data Pair a = Pair a Int | Neither
+
+-- expect-next-line rule-hand-rolled-derivable
+impl Eq (Pair a) requires Eq a where
+  eq (Pair a m) (Pair b n) = a == b && m == n
+  eq Neither Neither = True
+  eq _ _ = False
+
+-- expect-next-line rule-hand-rolled-derivable
+impl Debug Color where
+  debug Red = "Red"
+  debug Green = "Green"
+  debug Blue = "Blue"
+
+data Wrap = Wrap Int
+
+-- expect-next-line rule-hand-rolled-derivable
+impl Ord Wrap where
+  compare (Wrap a) (Wrap b) = compare a b
+
+-- NEGATIVE: an order that is not the declaration's.
+impl Ord Color where
+  compare a b = compare (rank a) (rank b)
+
+rank : Color -> Int
+rank Blue = 0
+rank Red = 1
+rank Green = 2
+
+-- NEGATIVE: an equality that ignores a field.
+data Tagged = Tagged String Int
+
+impl Eq Tagged where
+  eq (Tagged _ m) (Tagged _ n) = m == n
+
+-- NEGATIVE: the fields are compared crosswise.
+data Span = Span Int Int
+
+impl Eq Span where
+  eq (Span a b) (Span c d) = a == d && b == c
+
+-- NEGATIVE: a reversed order.
+data Down = Down Int
+
+impl Ord Down where
+  compare (Down a) (Down b) = compare b a
+
+-- NEGATIVE: a `debug` with a text of its own.
+impl Debug Span where
+  debug (Span a b) = "\{debug a}..\{debug b}"

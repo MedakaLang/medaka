@@ -1,5 +1,5 @@
 # META
-source_lines=1711
+source_lines=1712
 stages=DESUGAR,MARK
 # SOURCE
 -- The engine-neutral property planning layer.
@@ -788,7 +788,8 @@ customPlansCtors : PlanEnv ->
   OrdMap Unit ->
   List CustomPlan ->
   (OrdMap Unit, List CustomPlan)
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
+-- Threaded: a `go` would take more than `liftArityCap` parameters and captures,
+-- so it would stay a closure that each step calls indirectly.
 -- lint-disable-next-line rule-threaded-invariant
 customPlansCtors _ _ _ [] _ seen found = (seen, found)
 customPlansCtors _ _ _ _ [] seen found = (seen, found)

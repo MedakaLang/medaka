@@ -153,7 +153,11 @@ many paths, `root ++ "blocks/" ++ cid`, and a `Handle`-style index cannot follow
 that: `root` may be an exact element, and an exact element admits nothing below
 itself, so the extension is the whole domain. A `*` on the kind makes the index
 range over patterns only, so an extension of the root on the right stays within
-it ([chapter 4](effects-4-authority.md#pattern-ranging-binders)):
+it ([chapter 4](effects-4-authority.md#pattern-ranging-binders)). `Store`
+compares text. Under `FileRead` or `FileWrite` a child is written
+`root ++ "/blocks/" ++ cid`, and a root spelled with no `/` at its end states
+its bound, `DataDir ("data" : String @FileWrite "data/*")`, since the literal
+`"data"` alone is closed to `"data*"`:
 
 ```medaka
 effect Store Prefix

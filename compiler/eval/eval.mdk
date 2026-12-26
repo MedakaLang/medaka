@@ -2680,12 +2680,12 @@ positionsByName : String ->
   String ->
   List ((String, String, String), List Int) ->
   List Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-positionsByName _ _ [] = [0]
-positionsByName iface mname (((_, i, m), p) :: rest)
-  | iface == i && mname == m = p
-  | otherwise = positionsByName iface mname rest
+positionsByName iface mname table = go table
+  where
+    go [] = [0]
+    go (((_, i, m), p) :: rest)
+      | iface == i && mname == m = p
+      | otherwise = go rest
 
 -- A no-param impl/default body is a VThunk, evaluated at each occurrence as a
 -- function of its dictionary.

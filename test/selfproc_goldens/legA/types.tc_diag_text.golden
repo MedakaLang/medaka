@@ -71,6 +71,8 @@ declareRemedy : String -> String -> String
 defaultEffectLaunderMsg : String -> List Atom -> String
 defaultSubject : String -> String -> String
 deferRequiresMonadMsg : String
+deferredSpelling : String -> String
+deferredTwinAdvice : String -> String -> String
 derivableIface : String -> Bool
 discardedValueFix : Option Loc -> Option (Loc, String)
 discardedValueMsg : String -> String
@@ -222,6 +224,7 @@ rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
 sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpellingHint : String -> Mono -> Mono -> Option String
+sequencingIfaceOf : String -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
 sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
@@ -237,6 +240,7 @@ signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
 starSpelling : String -> Option String -> String
 startKey : Loc -> Int
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
+storedFunctionHelp : String -> String
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String
 tcDiagGoalKey : (String, TcDiag) -> String

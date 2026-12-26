@@ -1,9 +1,12 @@
 -- lint rule rule-hand-rolled-derivable: hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6).
 
-import frontend.ast.{Ns(..), TabKey(..), Loc(..), Ty(..), Expr(..), Decl(..)}
+import frontend.ast.{
+  Decl(..), Expr(..), ImplMethod(..), Lit(..), Loc(..), Ns(..), Pat(..),
+  TabKey(..), Ty(..), stripLocE, stripLocP
+}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{contains}
+import support.util.{contains, listLen, reverseL, zipL}
 import frontend.exhaust.{Oracle, oGetCtors}
 import tools.lint_core.{
   Category(..),
@@ -35,7 +38,7 @@ rule =
       summary =
         "hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6)",
       doc =
-        "A hand-written `Eq`, `Ord` or `Debug` impl that does exactly what `deriving` would generate is code that can drift from the type. Derive it instead.\n\nBefore:\n  impl Eq Color\n    Red == Red = True\n    ...\nAfter:\n  data Color = Red | Green deriving (Eq)",
+        "A hand-written `Eq`, `Ord` or `Debug` impl that does exactly what `deriving` would generate is code that can drift from the type. Derive it instead. An impl that does anything else, such as an order of its own, is not reported.\n\nBefore:\n  impl Eq Color where\n    eq Red Red = True\n    eq Green Green = True\n    eq _ _ = False\nAfter:\n  data Color = Red | Green deriving (Eq)",
       category = Style,
       scope = Universal,
       ratchet = Gated,
@@ -54,8 +57,7 @@ derivableIfaces = ["Eq", "Ord", "Debug"]
 
 -- Skip stdlib-owned files entirely: every hand-written `impl Eq/Ord/Debug` in
 -- the stdlib is legitimate (a primitive with no `data` decl to derive from, the
--- `Ordering` Eq-ctor/Eq-class clash, a non-structural container instance whose
--- `deriving` would be semantically WRONG, or a bootstrap-prelude type).  For
+-- `Ordering` Eq-ctor/Eq-class clash, a non-structural container instance, or a bootstrap-prelude type).  For
 -- USER code we additionally require the type to have a `data`/`record`
 -- declaration whose constructors are visible in the linted file (`oGetCtors`
 -- returns `Some`) — a primitive has none, so `impl Eq for Int` is never flagged.
@@ -77,9 +79,76 @@ derivableDeclL orc (d, loc) = derivableDecl orc loc d
 derivableDecl : Oracle -> Option Loc -> Decl -> List Finding
 derivableDecl orc loc x0 = go x0
   where
-    go (DImpl { iface, tys, ... }) = derivableHit orc loc iface tys
+    go (DImpl { iface, tys, methods, ... })
+      | all (writesDerivedClause iface) methods = derivableHit orc loc iface tys
     go (DAttrib _ d) = go d
     go _ = []
+
+-- Whether a clause is one `deriving` writes, up to spelling.  An impl with any
+-- other clause may differ from the derived one on purpose: an order that is not
+-- the declaration's, an equality that ignores a field, a `debug` that is
+-- `display`.
+writesDerivedClause : String -> ImplMethod -> Bool
+writesDerivedClause "Eq" (ImplMethod name [p, q] body) =
+  elem name ["eq", "=="]
+    && derivedEqClause (stripLocP p) (stripLocP q) (stripLocE body)
+writesDerivedClause "Ord" (ImplMethod "compare" [p, q] body) = match (
+  ctorVars (stripLocP p),
+  ctorVars (stripLocP q),
+)
+  (Some (c, [a]), Some (d, [b])) => c == d && comparesVars "compare" a b body
+  _ => False
+writesDerivedClause "Debug" (ImplMethod "debug" [p] body) = match (
+  ctorVars (stripLocP p),
+  stripLocE body,
+)
+  (Some (c, []), ELit (LString s)) => s == c
+  _ => False
+writesDerivedClause _ _ = False
+
+derivedEqClause : Pat -> Pat -> Expr -> Bool
+derivedEqClause PWild PWild body = isBoolCtor "False" body
+derivedEqClause p q body = match (ctorVars p, ctorVars q)
+  (Some (c, []), Some (d, [])) if c == d => isBoolCtor "True" body
+  (Some (c, xs), Some (d, ys)) if c == d && listLen xs == listLen ys =>
+    comparesFields (reverseL (zipL xs ys)) body
+  _ => False
+
+isBoolCtor : String -> Expr -> Bool
+isBoolCtor name (EVar n) = n == name
+isBoolCtor _ _ = False
+
+-- `x1 == y1 && … && xn == yn` over [pairs], the last field first.
+comparesFields : List (String, String) -> Expr -> Bool
+comparesFields [(x, y)] e = comparesVars "eq" x y e
+comparesFields ((x, y) :: rest) e = match stripLocE e
+  EBinOp "&&" before last _ =>
+    comparesVars "eq" x y last && comparesFields rest before
+  _ => False
+comparesFields [] _ = False
+
+comparesVars : String -> String -> String -> Expr -> Bool
+comparesVars method x y e = match stripLocE e
+  EBinOp "==" a b _ => method == "eq" && isVar x a && isVar y b
+  EApp f b => match stripLocE f
+    EApp g a => isVar method g && isVar x a && isVar y b
+    _ => False
+  _ => False
+
+isVar : String -> Expr -> Bool
+isVar x e = match stripLocE e
+  EVar n => n == x
+  _ => False
+
+-- A constructor pattern whose arguments are all plain variables.
+ctorVars : Pat -> Option (String, List String)
+ctorVars (PCon c _ args) =
+  map (xs => (c, xs)) (traverse (varName << stripLocP) args)
+ctorVars _ = None
+
+varName : Pat -> Option String
+varName (PVar x _ _) = Some x
+varName _ = None
 
 derivableHit : Oracle -> Option Loc -> String -> List Ty -> List Finding
 derivableHit orc loc iface tys

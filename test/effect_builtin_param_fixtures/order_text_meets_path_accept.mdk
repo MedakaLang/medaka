@@ -79,7 +79,7 @@ orElse p = if p == "" then "a/y" else p
 
 -- A suffix that begins with a dot and is no `.` component of its own.
 hidden : String @FileRead "a/*"
-hidden = dir ++ ".bak"
+hidden = dir ++ "/.bak"
 
 -- A `.` between two parts the checker cannot see is no `..`: a name and its
 -- extension, at a path label, a program label and in text.
@@ -90,7 +90,7 @@ named2 : String -> String -> <FileRead "a/*", Stdout> Unit
 named2 name ext = rf ("a/" ++ name ++ "." ++ ext)
 
 named3 : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
-named3 d ext = rf "\{d}.\{ext}"
+named3 d ext = rf "\{d}/\{ext}.\{ext}"
 
 keyed : String -> Int -> <Store "k/*", Stdout> Unit
 keyed name n = put "k/\{name}.\{n}"

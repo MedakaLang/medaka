@@ -2377,3 +2377,151 @@ test "a reserved name declared twice is one error at each declaration" = expectE
       ],
     ),
   ]
+
+test "a kind error on a head whose field carries no position is at the declaration's name" = expectEach
+  [
+    (
+      "a data head",
+      checks (only
+        "data Wrap (m : Effect -> Type -> Type) (e : Effect) a = Wrap (m e a)\nmain = println 1\n") [
+        "error: main.mdk:1:5: type parameter `m` of `Wrap` is declared with kind `Effect -> Type -> Type`, but an arrow kind containing `Effect` is allowed on interface heads only; declare it `Effect` or an Effect-free kind",
+        "error: main.mdk:1:5: type parameter `e` of `Wrap` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+    (
+      "a newtype head",
+      checks (only
+        "newtype N m (e : Effect) a = N (m e a)\nmain = println 1\n") [
+        "error: main.mdk:1:8: type parameter `e` of `N` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+    (
+      "an alias head",
+      checks (only "\ntype A m (e : Effect) a = m e a\nmain = println 1\n") [
+        "error: main.mdk:2:5: type parameter `e` of `A` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+    (
+      "a field that carries a position keeps it",
+      checks (only "data W (e : Effect) a = W (Int -> e)\nmain = println 1\n") [
+        "error: main.mdk:1:27: type parameter `e` of `W` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+  ]
+
+test "a refusal against an index no signature of the binding writes says the index is the type's" = expectEach
+  [
+    (
+      "two literals of an unsigned value",
+      checks (only
+        """
+        data QS (p : Authority FileRead) = QS (String @p)
+        main =
+          let r = Ref (QS "cfg/a")
+          let z = QS "etc/a"
+          r := z
+        """) [
+        "error: main.mdk:3:18: `main` reaches \"cfg/a\" where the value's type has the index \"etc/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
+      ],
+    ),
+    (
+      "the result of an unsigned function",
+      checks (only
+        """
+        data H (p : Authority FileRead) = H (String @p)
+        newJob x = Ref (H "cfg/a")
+        v : Unit -> Unit
+        v _ =
+          let j = newJob 1
+          j := H "cfg/z"
+        main = v ()
+        """) [
+        "error: main.mdk:6:9: `v` reaches \"cfg/z\" where the value's type has the index \"cfg/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
+      ],
+    ),
+    (
+      "an index the binding's own signature writes is its declared bound",
+      checks (only
+        """
+        data H (p : Authority FileRead) = H (String @p)
+        cfg : Unit -> H "config/*"
+        cfg _ = H "/etc/passwd"
+        main = println 1
+        """) [
+        "error: main.mdk:3:10: `cfg` reaches \"/etc/passwd\" where its declared bound admits only \"config/*\"; stay within the bound, or widen it",
+      ],
+    ),
+    (
+      "a qualifier the binding writes is its declared bound",
+      checks (only
+        """
+        k : String @FileRead "cfg/a"
+        k = "cfg/z"
+        main = println k
+        """) [
+        "error: main.mdk:2:4: `k` reaches \"cfg/z\" where its declared bound admits only \"cfg/a\"; stay within the bound, or widen it",
+      ],
+    ),
+  ]
+
+test "a row refusal names each row as the signature wrote it" = expectEach [
+  (
+    "the row run is the second the signature names",
+    checks (only
+      """
+        data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+        interface GR (m : Effect -> Type -> Type) where
+          gr : m e a -> <e> a
+
+        impl GR Lz where
+          gr (Lz t) = t ()
+
+        k : GR m => m e a -> m e2 a -> <e> a
+        k _ y = gr y
+
+        main = println 1
+        """) [
+      "error: main.mdk:10:8: `k` runs the caller-chosen row <e2> where only <e> is allowed; declare it on the arrow that runs it, `-> <e2> ...`",
+    ],
+  ),
+  (
+    "names of the signature's own choosing",
+    checks (only
+      """
+        data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+        run : Lz r a -> <r> a
+        run (Lz t) = t ()
+
+        k : Lz r a -> Lz s a -> <r> a
+        k _ y = run y
+
+        main = println 1
+        """) [
+      "error: main.mdk:7:8: `k` runs the caller-chosen row <s> where only <r> is allowed; declare it on the arrow that runs it, `-> <s> ...`",
+    ],
+  ),
+]
+
+test "a qualifier no import binds names the module that would bind it" = expectEach
+  [
+    (
+      "in an expression and in a type",
+      helps
+        [
+          (
+            "main.mdk",
+            "f s = String.trim s\ng : Set.Set Int -> Int\ng _ = 1\nmain = println (f \"a\")\n",
+          ),
+        ]
+        [
+          "add `import string`, which binds the qualifier `String`",
+          "add `import set`, which binds the qualifier `Set`",
+        ],
+    ),
+    (
+      "a qualifier of no module",
+      helps [("main.mdk", "main = println (Zqxv.trim \"a\")\n")] [],
+    ),
+  ]

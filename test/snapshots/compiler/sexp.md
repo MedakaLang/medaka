@@ -1,5 +1,5 @@
 # META
-source_lines=468
+source_lines=466
 stages=DESUGAR,MARK
 # SOURCE
 -- Structural S-expression dump of the AST. Tags are the
@@ -78,8 +78,6 @@ exprSexp e = render (exprTree e)
 
 -- What a dump is before it is text.  The text of a node holds that of every
 -- node below it, so joining it level by level copies a leaf once per level.
--- A dump has no failure side: both cases are text.
--- lint-disable-next-line rule-clone-type
 data Tree = Word String | Group (List Tree)
 
 render : Tree -> String

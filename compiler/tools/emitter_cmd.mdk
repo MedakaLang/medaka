@@ -17,7 +17,7 @@ import types.extern_source.{externSourceHeadRows}
 import frontend.ast.{externDecls}
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
-import frontend.ast.{Decl(..)}
+import frontend.ast.{Decl(..), SiblingPair(..)}
 import types.tc_types.{DriveOutputs}
 import ir.core_ir.{CProgram(..), CBind(..)}
 import ir.core_pass.{PassConfig}
@@ -42,6 +42,7 @@ import backend.llvm_emit.{
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
+import driver.diagnostics.{siblingStandInsEnv, siblingTargetEnv}
 import entries.entry_support.{
   driveEmitLocatedFirst,
   failWith,
@@ -69,7 +70,7 @@ import tools.emit_units.{
   unitStoreOfEnv,
 }
 import support.stage_count.{stageCountInit, stageDump}
-import types.program_facts.{ProgramFacts}
+import types.program_facts.{ProgramFacts(..)}
 import driver.confine_profile.{confineEmitEnv, programProfile}
 
 -- The emitter is the process `medaka build` typechecks in, so it counts its own
@@ -101,13 +102,18 @@ emitFirst : (String, String) ->
   <IO, FFI "c"> Bool
 emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
+  -- A record holds no stand-in: which modules a scratch entry reads whole is
+  -- known once the program is loaded for its drive.
   let plan =
-    partPlanOf
-      (passConfigOfEnv ())
-      (Some texts)
-      (srcNameFromArgs (args ()))
-      (siteFilesOf mods)
-      mods
+    if standsIn () then
+      None
+    else
+      partPlanOf
+        (passConfigOfEnv ())
+        (Some texts)
+        (srcNameFromArgs (args ()))
+        (siteFilesOf mods)
+        mods
   match plan
     None => False
     Some found if nothingChanged found =>
@@ -115,6 +121,13 @@ emitFirst texts mods part =
       True
     Some found => attemptPart dir found (wider =>
       part (partEntryText wider) (partTail dir wider))
+
+-- Whether this emission is of a `medaka test` scratch program, one of whose
+-- modules stands for a test file under another id.
+standsIn : Unit -> <IO> Bool
+standsIn () =
+  isSome (getEnv siblingTargetEnv)
+    || optionOr "" (getEnv siblingStandInsEnv) /= ""
 
 -- The emit tail of the part of [plan]: its changed units, lowered against the
 -- record.
@@ -208,6 +221,7 @@ emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
         (srcNameFromArgs (args ()))
         (siteFilesOf mods)
         (map ((mid, _, decls) => (mid, decls)) mods)
+        (map ((pair : SiblingPair) => pair.spSubject) facts.pfSibling)
         (("core", coreD) :: stampSiteFiles mods modules1)
     _ => emitWhole mods requirement profile facts runtimeDecls coreD modules1
 

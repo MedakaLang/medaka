@@ -1,13 +1,13 @@
--- A pattern-ranging data directory: a body may extend its root on the right
+-- A pattern-ranging data directory: a body may extend its root by a `/` path
 -- and stay within the directory's authority, and the call site grants the
 -- directory's pattern, so a name that climbs out of it is refused at runtime.
 data DataDir (d : Authority FileWrite*) = DataDir (String @d)
 
 writeUnder : DataDir d -> String -> String -> <FileWrite d> Result String Unit
-writeUnder (DataDir root) name contents = writeFile (root ++ name) contents
+writeUnder (DataDir root) name contents = writeFile (root ++ "/" ++ name) contents
 
 dataDir : DataDir "data/*"
-dataDir = DataDir "data/"
+dataDir = DataDir ("data" : String @FileWrite "data/*")
 
 said : Result String a -> String
 said (Ok _) = "Ok"

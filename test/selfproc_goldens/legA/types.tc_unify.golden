@@ -81,6 +81,7 @@ importDeclNames : String -> Decl -> Bool
 importedCalleeHelp : DynCtx -> Option String
 importsByName : String -> List Decl -> Bool
 indexAtomsCovered : ModuleCtx -> List Atom -> List Atom -> List Atom
+indexFixedUpper : ModuleCtx -> Option Authority -> Bool
 indexOpenClosed : ModuleCtx -> List Atom -> Ref Effvar -> List Atom -> Unit
 indexOrders : Authority -> Authority -> Option (String, String)
 indexOutsidePatterns : ModuleCtx -> Authority -> List Authority
@@ -145,6 +146,7 @@ ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> S
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
 pathReading : (Authority, Authority) -> List (Authority, Authority)
+patternExtendAdvice : Authority -> String
 performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 poisonVars : ModuleCtx -> List Int -> Unit
@@ -199,6 +201,7 @@ settleReadyReads : ModuleCtx -> List Int
 settleShapedJoins : DynCtx -> List PendingJoin -> Unit
 sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)
 sharedAtomRests : ModuleCtx -> List Atom -> List Atom -> List (Option Atom)
+signatureWritesIndex : ModuleCtx -> String -> Bool
 slotLabelsNaming : String -> List Kind -> List Ty -> List String
 slotOrderRefusal : Mono -> Authority -> Authority -> Option (Param, Param)
 slotVariance : ModuleCtx -> Mono -> SlotVariance
@@ -257,5 +260,6 @@ wantSlotAuthority : ModuleCtx -> Mono -> Authority -> Authority -> Unit
 widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
 withWrittenDomain : List (String, Option EffAtomTy) -> (String, Ref Authvar) -> (String, Ref Authvar)
 withoutVar : Ref Authvar -> Authority -> List Authority
+writtenIndexSlots : List Kind -> List Ty -> List Unit
 xmodVecObl : CSlot -> List Mono -> VecObl
 zipSlotVecs : List CSlot -> List (List Mono) -> List (CSlot, List Mono)

@@ -129,6 +129,22 @@ effectInclusionMsg name escaping [required, allowed] =
 effectInclusionMsg name _ rows =
   "cannot prove effect row inclusion in `\{name}`: \{joinWith ", " rows}"
 
+-- The help when [name], a method of the prelude's sequencing interfaces by its
+-- spelling, stores its argument in a type whose arrows are pure: an `impl` cannot
+-- change the signature `effectInclusionMsg` asks to change.  Empty for any other.
+export
+storedFunctionHelp : String -> String
+storedFunctionHelp name = match sequencingIfaceOf name
+  None => ""
+  Some iface =>
+    "a type that stores a function to run later takes the function's row as a parameter, as in `data Later (e : Effect) a = Later (Unit -> <e> a)`, and implements `Deferred\{iface}` instead of `\{iface}`"
+
+sequencingIfaceOf : String -> Option String
+sequencingIfaceOf "map" = Some "Mappable"
+sequencingIfaceOf "ap" = Some "Applicative"
+sequencingIfaceOf "andThen" = Some "Thenable"
+sequencingIfaceOf _ = None
+
 -- A bare tail renders without brackets; the prose reads better with them.
 rowText : String -> String
 rowText s = if stringSlice 0 1 s == "<" then s else "<\{s}>"
@@ -830,6 +846,8 @@ pathRefusalText ClimbsOut =
   "a `..` after a named directory is not resolved, because the directory can be a symlink"
 pathRefusalText (FinalDots dots) =
   "the path's last component `\{dots}` names a directory, not a file whose name begins with `\{dots}`"
+pathRefusalText NoSeparator =
+  "a path with no `/` after the directory's name may be a sibling of the directory, and a `/` is read only where the append writes it"
 
 sharesLabelSpelling : Atom -> Atom -> Bool
 sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
@@ -2017,6 +2035,20 @@ export
 otherIfaceNote : String -> List Mono -> String -> String
 otherIfaceNote other args method =
   "`\{ppPredArgsShared args}` implements `\{other}`, a different interface that also declares `\{method}`"
+
+-- The type [n] has no impl of [iface], one of the prelude's sequencing interfaces,
+-- but one of its deferred counterpart, whose operations have names of their own.
+export
+deferredTwinAdvice : String -> String -> String
+deferredTwinAdvice iface n =
+  "`\{n}` implements `Deferred\{iface}`, not `\{iface}`: \{deferredSpelling iface}"
+
+deferredSpelling : String -> String
+deferredSpelling "Thenable" =
+  "write a `defer` block for `do`, and `deferThen` for `andThen`"
+deferredSpelling "Applicative" =
+  "write `deferPure` for `pure`, and `deferAp` for `ap`"
+deferredSpelling _ = "write `deferMap` for `map`"
 
 -- The help for a goal whose impl is in the stdlib module [home], which the module
 -- being checked does not import.

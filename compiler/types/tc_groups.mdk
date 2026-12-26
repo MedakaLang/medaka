@@ -1957,7 +1957,9 @@ constraintVarArgMonos mctx argLists sigVars tvMap =
 --     if G2 says so — write `maximum xs = fold step None xs`, not
 --     `maximum = fold step None`.
 -- A non-function expansive binding (`r = Ref []`) is value-restricted and stays
--- monomorphic whether or not it is signed.  The letrec flag argument is retained
+-- monomorphic whether or not it is signed, except that one `checkSigsOverExpansive`
+-- rejects is generalized to the type it declares, so its uses are not reported for
+-- the same mistake.  The letrec flag argument is retained
 -- for the caller signature; it does not influence the decision.
 export
 sccSchemes : TcEnv ->
@@ -1967,7 +1969,7 @@ sccSchemes : TcEnv ->
   Int ->
   List (ScopedMember, Option Obstacle) ->
   List (String, Scheme)
-sccSchemes env _sigs _isLetrec residuals index0 members =
+sccSchemes env _sigs _isLetrec residuals index0 verdicts =
   each
     ((member, obstacle) =>
       if isSome obstacle then
@@ -1975,6 +1977,17 @@ sccSchemes env _sigs _isLetrec residuals index0 members =
     members
   go index0 members
   where
+    members =
+      map
+        ((member, obstacle) => (
+          member,
+          if any (rejected member) obstacle then None else obstacle,
+        ))
+        verdicts
+    rejected member obstacle =
+      any
+        (ty => isSome (overExpansiveMsg member obstacle ty))
+        (declaredTypeOf env.teDyn.dcModule member.smName)
     go _ [] = []
     go index ((member, obstacle) :: rest) =
       let m = member.smName

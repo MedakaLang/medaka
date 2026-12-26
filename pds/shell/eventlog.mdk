@@ -77,7 +77,7 @@ import shell.datadir.{DataDir(..), ensureDirIn, replaceDurablyIn}
 -- | The log directory beneath a data directory.
 export
 eventLogDir : DataDir d -> String @d
-eventLogDir (DataDir root) = "\{root}events"
+eventLogDir (DataDir root) = "\{root}/events"
 
 -- Entries are promoted out of this directory, and the two pointer files sit
 -- beside it, so a listing of the log directory is not simply its entries.
@@ -91,16 +91,16 @@ lastName : String
 lastName = ".last"
 
 entriesDir : DataDir d -> String @d
-entriesDir (DataDir root) = "\{root}events/entries"
+entriesDir (DataDir root) = "\{root}/events/entries"
 
 stagedPath : DataDir d -> String @d
-stagedPath (DataDir root) = "\{root}events/\{stagedName}"
+stagedPath (DataDir root) = "\{root}/events/\{stagedName}"
 
 lastPath : DataDir d -> String @d
-lastPath (DataDir root) = "\{root}events/\{lastName}"
+lastPath (DataDir root) = "\{root}/events/\{lastName}"
 
 stagingDir : DataDir d -> String @d
-stagingDir (DataDir root) = "\{root}events/\{stagingName}"
+stagingDir (DataDir root) = "\{root}/events/\{stagingName}"
 
 -- The log directory and one directory beneath it, each created if it is
 -- missing, with the dentry that created it barriered into its parent: the
@@ -122,8 +122,8 @@ promoteText : DataDir d ->
   <FileRead d, FileWrite d> Result String Unit
 promoteText (datadir@(DataDir root)) name text = do
   () <- ensureLogDir datadir (stagingDir datadir)
-  let staged = "\{root}events/\{stagingName}/\{name}"
-  replaceDurablyIn (eventLogDir datadir) staged "\{root}events/\{name}" text
+  let staged = "\{root}/events/\{stagingName}/\{name}"
+  replaceDurablyIn (eventLogDir datadir) staged "\{root}/events/\{name}" text
 
 {- | The sequence number of the last PROMOTED entry, or `None` when this
    repository has emitted no event yet.
@@ -196,11 +196,11 @@ writeEntry (datadir@(DataDir root)) entry = do
   () <- ensureLogDir datadir (entriesDir datadir)
   () <- ensureLogDir datadir (stagingDir datadir)
   let name = eventLogEntryName entry.seq entry.timeSeconds
-  let staged = "\{root}events/\{stagingName}/\{name}"
+  let staged = "\{root}/events/\{stagingName}/\{name}"
   replaceDurablyIn
     (entriesDir datadir)
     staged
-    "\{root}events/entries/\{name}"
+    "\{root}/events/entries/\{name}"
     (eventLogEncodeEntry entry)
 
 {- | Promote the pending entry, if there is one, and sweep the window.
@@ -317,7 +317,7 @@ removeStagingResidue dir (name :: rest) = match isDir "\{dir}/\{name}"
 export
 eventLogSweepStaging : DataDir d -> <FileRead d, FileWrite d> Result String Unit
 eventLogSweepStaging (DataDir root) =
-  let staging = "\{root}events/\{stagingName}"
+  let staging = "\{root}/events/\{stagingName}"
   if not (fileExists staging) then
     Ok ()
   else match listDir staging
@@ -395,7 +395,7 @@ dropRows : DataDir d ->
   <FileWrite d> Result String Int
 dropRows _ [] dropped = Ok dropped
 dropRows (datadir@(DataDir root)) ((_, _, name) :: rest) dropped =
-  let path = "\{root}events/entries/\{name}"
+  let path = "\{root}/events/entries/\{name}"
   match removeFile path
     Err message =>
       Err "eventlog: \{path}: undeletable expired entry: \{message}"
@@ -420,14 +420,14 @@ readRows : DataDir d ->
   <FileRead d> Result String (List EventLogEntry)
 readRows _ [] acc = Ok (reverse acc)
 readRows (datadir@(DataDir root)) ((seq, timeSeconds, name) :: rest) acc =
-  match readFile "\{root}events/entries/\{name}"
+  match readFile "\{root}/events/entries/\{name}"
     -- Where an entry whose NAME this log could have written, but which is not
     -- an entry file at all — a directory spelling a seq-time pair — is
     -- refused. `listEntryRows` graded the name and deliberately did not stat
     -- it; this is the open that finds out.
     Err message =>
       Err
-        "eventlog: \{root}events/entries/\{name}: unreadable entry: \{message}"
+        "eventlog: \{root}/events/entries/\{name}: unreadable entry: \{message}"
     Ok text => match eventLogDecodeEntry text
       Err message => Err message
       Ok entry =>
