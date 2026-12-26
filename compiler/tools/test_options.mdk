@@ -177,19 +177,22 @@ parseTestCasesFlag a = match parseTestIntFlag "--cases" a
 -- asked" failure the whole --native/--engines split exists to remove: a user
 -- who typed --native and got only `--engines`'s answer, with no diagnostic,
 -- has no way to know --native was ignored. So both together is a hard error
--- naming both flags, not a silent pick.  With neither given, the default is
+-- naming both flags, not a silent pick, and so is `--engines` given twice,
+-- of which the first would otherwise be the run.  With neither given, the default is
 -- `[EngNative]`: the engine `medaka build` ships, so a test observes the
 -- tail-call and TRMC space laws (docs/spec/EMITTER-SEMANTICS.md §6) and the
 -- host externs the interpreter does not bind.
 export
 parseTestEngines : Args -> Result String (List Engine)
-parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
-  (Some _, True) =>
+parseTestEngines a = match (flagValues "--engines" a, flag "--native" a)
+  (_ :: _ :: _, _) =>
+    Err
+      "`--engines` is given more than once; give one list, as in `--engines eval,vm`"
+  ([_], True) =>
     Err
       "--native and --engines are mutually exclusive; --native is shorthand for --engines native"
-  (Some spec, False) => parseEngineList spec
-  (None, True) => Ok [EngNative]
-  (None, False) => Ok [EngNative]
+  ([spec], False) => parseEngineList spec
+  ([], _) => Ok [EngNative]
 
 -- `--policy <file>` holds the run to a policy, as `medaka run --policy` does.
 -- Only the VM starts a program under one: a native or wasm probe is a built

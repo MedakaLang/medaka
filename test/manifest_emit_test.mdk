@@ -890,6 +890,85 @@ test "check-policy reads the project's target, and --target reads another" = tar
       ),
     ])
 
+-- A project for `wasmgc/edge` whose `main` reads the environment, which that
+-- target does not grant and the native one does.
+withheldProject : (String -> <Exec, IO> Expectation) -> <Exec, IO> Expectation
+withheldProject =
+  withEntryFile
+    [
+      (
+        "medaka.toml",
+        "[project]\nname = \"wp\"\n\n[target]\nprofile = \"wasmgc/edge\"\n",
+      ),
+      (
+        "main.mdk",
+        "helper : Unit -> <Env> Option String\nhelper _ = getEnv \"HOME\"\n\nmain : <Env, Stdout> Unit\nmain = println (helper ())\n",
+      ),
+    ]
+    "main.mdk"
+
+withheld : String
+withheld =
+  "`main` performs <Env> via `main → helper`, and the target `wasmgc/edge` does not grant Env"
+
+-- `check` refuses such a program, so it has no row to print or to grant: both
+-- verbs give `check`'s refusal.  A function that is not the entry is no
+-- program the profile judges.
+test "manifest and check-policy refuse a main the target refuses" = withheldProject
+  (path => expectEach [
+    ("check", says ["check", path] 1 "" withheld),
+    ("manifest", says ["manifest", path] 1 "" withheld),
+    (
+      "check-policy",
+      says
+        ["check-policy", path, "--fn", "main", "--allow", "Env,Stdout"]
+        1
+        ""
+        withheld,
+    ),
+    (
+      "check-policy names the check that refuses",
+      says
+        ["check-policy", path, "--fn", "main", "--allow", "Env,Stdout"]
+        1
+        ""
+        "rejected. compiler analysis failed before policy evaluation",
+    ),
+    (
+      "manifest of another function",
+      says
+        ["manifest", path, "--fn", "helper"]
+        0
+        "[package.capabilities]\nEnv = true\n"
+        "",
+    ),
+    (
+      "manifest under the native target",
+      says
+        ["manifest", path, "--target", "native"]
+        0
+        "[package.capabilities]\nEnv = true\nStdout = true\n"
+        "",
+    ),
+    (
+      "check-policy under the native target",
+      says
+        [
+          "check-policy",
+          path,
+          "--fn",
+          "main",
+          "--allow",
+          "Env,Stdout",
+          "--target",
+          "native",
+        ]
+        0
+        "accepted. main requires only <Env, Stdout>\n   no sample run: 'main' is not a String -> String entry\n"
+        "",
+    ),
+  ])
+
 -- A file whose `main`, `test` block, property and doctest example each read a
 -- different file, and whose second example does not parse.
 testedProgram : String
