@@ -1,5 +1,5 @@
 # META
-source_lines=295
+source_lines=297
 stages=DESUGAR,MARK
 # SOURCE
 {- | A persistent FIFO and double-ended queue.
@@ -289,7 +289,9 @@ export impl Display (Deque a) requires Display a where
    > toList (append (fromList [1, 2]) (fromList [3]))
    [1, 2, 3] -}
 export impl Semigroup (Deque a) where
-  append a b = fromList (revOnto (revOnto (elems a) []) (elems b))
+  append a b
+    | size b <= size a = foldList (acc x => pushBack x acc) a (elems b)
+    | otherwise = foldList (acc x => pushFront x acc) b (revOnto (elems a) [])
 
 {- | The empty deque is the identity for `append`.
 
@@ -366,7 +368,7 @@ export impl Monoid (Deque a) where
 (DImpl true "Eq" ((TyApp (TyCon "Deque") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PAs "a" (PCon "Deque" PWild (PVar "fa") PWild (PVar "ba"))) (PAs "b" (PCon "Deque" PWild (PVar "fb") PWild (PVar "bb")))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "size") (EVar "a")) (EApp (EVar "size") (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "sameSeq") (EVar "fa")) (EVar "ba")) (EVar "fb")) (EVar "bb"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Deque") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "elems") (EVar "d"))))) (ELit (LString ""))))))
 (DImpl true "Display" ((TyApp (TyCon "Deque") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EApp (EVar "elems") (EVar "d"))))) (ELit (LString ""))))))
-(DImpl true "Semigroup" ((TyApp (TyCon "Deque") (TyVar "a"))) () ((im "append" ((PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EVar "revOnto") (EApp (EApp (EVar "revOnto") (EApp (EVar "elems") (EVar "a"))) (EListLit))) (EApp (EVar "elems") (EVar "b")))))))
+(DImpl true "Semigroup" ((TyApp (TyCon "Deque") (TyVar "a"))) () ((im "append" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EApp (EVar "size") (EVar "b")) (EApp (EVar "size") (EVar "a"))) (EApp (EApp (EApp (EVar "foldList") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushBack") (EVar "x")) (EVar "acc")))) (EVar "a")) (EApp (EVar "elems") (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "foldList") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushFront") (EVar "x")) (EVar "acc")))) (EVar "b")) (EApp (EApp (EVar "revOnto") (EApp (EVar "elems") (EVar "a"))) (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DImpl true "Monoid" ((TyApp (TyCon "Deque") (TyVar "a"))) () ((im "empty" () (EApp (EApp (EApp (EApp (EVar "Deque") (ELit (LInt 0))) (EListLit)) (ELit (LInt 0))) (EListLit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -437,5 +439,5 @@ export impl Monoid (Deque a) where
 (DImpl true "Eq" ((TyApp (TyCon "Deque") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PAs "a" (PCon "Deque" PWild (PVar "fa") PWild (PVar "ba"))) (PAs "b" (PCon "Deque" PWild (PVar "fb") PWild (PVar "bb")))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "size") (EVar "a")) (EApp (EVar "size") (EVar "b"))) (EApp (EApp (EApp (EApp (EDictApp "sameSeq") (EVar "fa")) (EVar "ba")) (EVar "fb")) (EVar "bb"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Deque") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EVar "elems") (EVar "d"))))) (ELit (LString ""))))))
 (DImpl true "Display" ((TyApp (TyCon "Deque") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EApp (EVar "elems") (EVar "d"))))) (ELit (LString ""))))))
-(DImpl true "Semigroup" ((TyApp (TyCon "Deque") (TyVar "a"))) () ((im "append" ((PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EVar "revOnto") (EApp (EApp (EVar "revOnto") (EApp (EVar "elems") (EVar "a"))) (EListLit))) (EApp (EVar "elems") (EVar "b")))))))
+(DImpl true "Semigroup" ((TyApp (TyCon "Deque") (TyVar "a"))) () ((im "append" ((PVar "a") (PVar "b")) (EIf (EBinOp "<=" (EApp (EVar "size") (EVar "b")) (EApp (EVar "size") (EVar "a"))) (EApp (EApp (EApp (EVar "foldList") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushBack") (EVar "x")) (EVar "acc")))) (EVar "a")) (EApp (EVar "elems") (EVar "b"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "foldList") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushFront") (EVar "x")) (EVar "acc")))) (EVar "b")) (EApp (EApp (EVar "revOnto") (EApp (EVar "elems") (EVar "a"))) (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DImpl true "Monoid" ((TyApp (TyCon "Deque") (TyVar "a"))) () ((im "empty" () (EApp (EApp (EApp (EApp (EVar "Deque") (ELit (LInt 0))) (EListLit)) (ELit (LInt 0))) (EListLit)))))
