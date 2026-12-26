@@ -45,5 +45,33 @@ anyTool d = ex (d ++ "k")
 belowTool : (d : String @Exec*) -> <Exec d, Stdout> Unit
 belowTool d = ex (d ++ "/k")
 
+-- A parent directory is no name, so a text appended to it is in no one
+-- pattern; a relative program keeps its `./` and is no name looked up in
+-- `PATH`.
+up : String @FileRead "../*"
+up = "../"
+
+upward : String @FileRead "..*"
+upward = up ++ "secret"
+
+bin : String @Exec "bin/*"
+bin = "bin/"
+
+asName : String @Exec "bin*"
+asName = bin ++ "k"
+
+local : String @Exec "./tool"
+local = "./tool"
+
+localName : String @Exec "tool*"
+localName = local ++ "k"
+
+-- A branch that shows the directory itself beside a path under it: their join
+-- is the directory's pattern, which no longer says how the value is spelled.
+branched : Bool -> String -> <FileRead "a/*", Stdout> Unit
+branched c name =
+  let root = if c then "a" else "a/" ++ name
+  rf (root ++ "b/secret")
+
 main : <Stdout> Unit
 main = println "order append bound reject"

@@ -1597,9 +1597,9 @@ patternExtendAdvice : Authority -> String
 patternExtendAdvice upper =
   let order = orderKey (authDomainTop upper)
   if order == "path" then
-    "extend the named argument by a text that begins with `/`, `root ++ \"/name\"`, since the argument may be a directory spelled with no `/` at its end"
+    "build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`, since the argument may be a directory spelled with no `/` at its end"
   else if order == "program" then
-    "pass the named argument as it is, since a text appended to it may leave a program's name or a directory"
+    "use the named argument as it is, since a text appended to it may leave a program's name or a directory"
   else
     "build the value by appending to the named argument, `root ++ suffix`"
 
@@ -1632,7 +1632,7 @@ boundFailureMsg mctx name label lower lo hi upper written =
       let remedy = match why
         ClimbsOut => "write the path without the `..`"
         FinalDots _ => "end the path with a `/`"
-        NoSeparator => "begin the appended text with a `/`"
+        NoSeparator => "begin what is appended to the directory with a `/`"
       "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
     None =>
       "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"

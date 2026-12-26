@@ -839,7 +839,8 @@ own.** A qualifier that compares text states the value's text: `k : String
 normal form, which many spellings have: a value within `"a/*"` may be `"a"`,
 `"a/"`, `"./a"` or a path below any of them (§2.3). So for `v : String @q`
 that the checker reads through its type and sees no text of (a parameter, a
-top-level value, a field, an application result), `α(v ++ x)` is
+top-level value, a field, a name a pattern or a `let` binds to one of these),
+`α(v ++ x)` is
 
 - `q` extended by `x` as the table says, when `x` begins with a literal `/`:
   every spelling of a path, followed by `/…`, is a path below it. `dir ++
@@ -847,20 +848,41 @@ top-level value, a field, an application result), `α(v ++ x)` is
   "/y"` is `"a/x/y"` for `file : String @FileRead "a/x"`;
 - otherwise the extension of what every spelling of `q` begins. An exact
   element `e` begins `e*`, a pattern `d/*` begins `d*` (the directory's name,
-  with no `/`), a pattern with a stem `d/s*` begins itself, and `/*` begins
-  itself. `dir ++ "b"` is therefore within `"a*"`, which also admits the
-  sibling `ab`, and not within `"a/*"`. A variable begins nothing a term
-  names, so a value read through a pattern-ranging `κ` and extended by a text
-  with no `/` first is the domain's top.
+  with no `/`), and a pattern with a stem `d/s*` begins itself, as do `/*` and
+  `./*`: a text appended to any path under a root or under the working
+  directory is still under it. `dir ++ "b"` is therefore within `"a*"`, which
+  also admits the sibling `ab`, and not within `"a/*"`. A directory whose last
+  component is `..` has no name to begin: `".." ++ x` is a name beside it and
+  `"../" ++ x` a path under it, and no one pattern holds both, so `..` and
+  `../*` begin the domain's top. A variable begins nothing a term names, so a
+  value read through a pattern-ranging `κ` and extended by a text with no `/`
+  first is the domain's top too.
 
 At a program label a name is its own spelling, so `git ++ "k"` is `"gitk"`
-for `git : String @Exec "git"`; a path is read as above; and a pattern-ranging
-variable, which may stand for a name's pattern or a directory's, is the
-domain's top under every extension. The `/` is read where the append is
-written: through a name a `let` binds in the same body, and not through a
-branch, so `dir ++ (if c then "/a" else "/b")` is written `dir ++ "/" ++ (if c
-then "a" else "b")`. A literal the checker sees keeps its spelling, and
-`"a" ++ name` is `"a*"` as before.
+for `git : String @Exec "git"`. A path is read as above and keeps the `./`
+that tells a relative program from a name looked up in `PATH`: `bin/*` begins
+`./bin*`. A pattern-ranging variable, which may stand for a name's pattern or
+a directory's, is the domain's top under every extension.
+
+The `/` is read where the append is written: in a literal there, or through a
+name a `let` binds earlier in the same body. It is not read through a branch,
+a `let` or a block written as the operand, or a top-level constant, so `dir ++
+(if c then "/a" else "/b")` is written `dir ++ "/" ++ (if c then "a" else
+"b")`. The result of an application is not read through its type here: `mk ()
+++ "/b"` is the domain's top, and `let d = mk ()` followed by `d ++ "/b"`
+extends the bound.
+
+A literal the checker sees keeps its spelling, and `"a" ++ name` is `"a*"` as
+before. The join of branches loses it where a pattern covers a branch's exact
+element without covering what that element begins, as `"a/*"` covers `"a"`
+in `if c then "a" else "a/" ++ name`: that join is read as a value with no
+spelling, so a text appended to it follows the two rules above. An exact
+element whose extensions the pattern holds, `"cfg/default"` under `"cfg/*"`,
+loses nothing.
+
+A value read through a qualifier that compares text may still end in `/.`, a
+spelling the pattern does not record, and `k ++ "./x"` for such a `k` is not
+seen to close a `..` (below).
 
 **An append is judged on the whole text its value shows.** The checker reads
 the literal text of a value from left to right through the forms it reads a

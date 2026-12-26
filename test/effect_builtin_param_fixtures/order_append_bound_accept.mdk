@@ -62,6 +62,29 @@ git = "git"
 gitk : String @Exec "gitk"
 gitk = git ++ "k"
 
+-- The working directory's pattern holds every text appended to a path in it,
+-- and a relative program's pattern keeps its `./`.
+here : (d : String @FileRead "./*") -> String -> <FileRead "./*", Stdout> Unit
+here d name = rf (d ++ name)
+
+bin : String @Exec "bin/*"
+bin = "bin/"
+
+beside : String @Exec "./bin*"
+beside = bin ++ "k"
+
+-- A branch that shows the directory beside a path under it extends below, and
+-- one whose exact path lies under the pattern keeps the pattern.
+branched : Bool -> String -> <FileRead "a/*", Stdout> Unit
+branched c name =
+  let root = if c then "a" else "a/" ++ name
+  rf (root ++ "/b")
+
+defaulted : Bool -> String -> <FileRead "cfg/*", Stdout> Unit
+defaulted c name =
+  let stem = if c then "cfg/default" else "cfg/" ++ name
+  rf (stem ++ ".toml")
+
 -- A qualifier that compares text states the value's own text.
 keyed : (k : String @"k/*") -> String -> <Store "k/*"> Unit
 keyed k name = put (k ++ name)

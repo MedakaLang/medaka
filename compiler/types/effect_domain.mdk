@@ -142,36 +142,50 @@ appendParam suffix p = match canonParam p
 -- What a value read through the bound [p] begins, whichever spelling of the
 -- bound it is.  A path bound holds normal forms, and a spelling decides what
 -- an appended text extends: `"a"` is within `"a/*"`, and `"a/x/"` is the
--- exact `"a/x"`.  Every admitted spelling begins with the bound's normal form
--- as text, so an exact path is the pattern it begins and a directory's
--- pattern `d/*` is `d*`.  A pattern with a stem holds no directory of its
--- own, and a program name has one spelling: both are kept, as is an element
--- of an order that compares text.  A popping element is within nothing
--- narrower than the domain.
+-- exact `"a/x"`.  Every admitted spelling of a named path begins with its
+-- normal form as text, so an exact path is the pattern it begins and a
+-- directory's pattern `d/*` is `d*`.  A pattern with a stem holds no directory
+-- of its own, and a program name has one spelling: both are kept, as is an
+-- element of an order that compares text.  A popping element is within
+-- nothing narrower than the domain.  A relative program keeps its `./`, which
+-- is what tells it from a name looked up in `PATH`.
 export
 unspelledParam : Param -> Param
 unspelledParam p = match canonParam p
-  PPath (Some s) => canonParam (PPath (unspelledPath (pathKey s) s))
+  PPath (Some s) => canonParam (PPath (unspelledPath "" (pathKey s) s))
   PProgram (Some s) =>
     if isProgramName s then
       PProgram (Some s)
     else
-      canonParam (PProgram (unspelledPath (pathKey s) s))
+      canonParam (PProgram (unspelledPath "./" (pathKey s) s))
   PProduct ((name, v) :: rest) => productNorm ((name, unspelledParam v) :: rest)
   q@(PUnit | PPrefix _ | PPath None | PProgram None | PSet _ | PProduct []) => q
 
-unspelledPath : PathKey -> String -> Option String
-unspelledPath KAll s = Some s
-unspelledPath (KExact root xs) _ = Some (rootedText root xs ++ "*")
--- The root's own pattern: `/` followed by a text is still under it.
-unspelledPath (KPattern Absolute [] "") s = Some s
-unspelledPath (KPattern root dir "") _ = Some (rootedText root dir ++ "*")
-unspelledPath (KPattern _ _ _) s = Some s
-unspelledPath (KPopped _) _ = None
+-- [here] is written before a path relative to the working directory.
+unspelledPath : String -> PathKey -> String -> Option String
+unspelledPath _ KAll s = Some s
+unspelledPath here (KExact root xs) _ = beginning here root xs
+-- The pattern of a root or of the working directory: a text appended to any
+-- spelling of either is still under it.
+unspelledPath _ (KPattern _ [] "") s = Some s
+unspelledPath here (KPattern root dir "") _ = beginning here root dir
+unspelledPath _ (KPattern _ _ _) s = Some s
+unspelledPath _ (KPopped _) _ = None
 
-rootedText : Root -> List String -> String
-rootedText Absolute xs = "/" ++ joinWith "/" xs
-rootedText (Working | Search) xs = joinWith "/" xs
+-- The pattern of every path that begins with the name of the directory [xs].
+-- A last component `..` is no name: a text appended to it begins another name
+-- there or a path under the parent, and no one pattern holds both.
+beginning : String -> Root -> List String -> Option String
+beginning here root xs = match splitLast xs
+  None => Some (rootedText here root [] ++ "*")
+  Some (_, "..") => None
+  Some _ => Some (rootedText here root xs ++ "*")
+
+rootedText : String -> Root -> List String -> String
+rootedText _ Absolute xs = "/" ++ joinWith "/" xs
+rootedText _ Working [] = "./"
+rootedText here Working xs = here ++ joinWith "/" xs
+rootedText _ Search xs = joinWith "/" xs
 
 -- Whether a value within a pattern of [top]'s domain is still within it once
 -- [suffix] is appended, whatever the pattern is: the test `appendParam` makes
@@ -934,7 +948,8 @@ pathRefusal lo hi = match (pathText lo, pathText hi)
   _ if dsub lo hi => None
   (Some (KPopped _, _), Some _) => Some ClimbsOut
   (Some _, Some (KPopped _, _)) => Some ClimbsOut
-  _ if orderKey lo == orderKey hi
+  _ if directoryPattern hi
+    && not (isSubTop lo)
     && dsub lo (unspelledParam hi)
     && dsub (unspelledParam hi) lo => Some NoSeparator
   (Some (KExact _ _, a), Some (KPattern _ _ _, b)) =>
@@ -946,6 +961,12 @@ pathRefusal lo hi = match (pathText lo, pathText hi)
     else
       None
   _ => None
+
+-- A pattern of everything under one named directory, `d/*`.
+directoryPattern : Param -> Bool
+directoryPattern p = match pathText p
+  Some (KPattern _ (_ :: _) "", _) => True
+  _ => False
 
 -- A path element's normalized form and its text; a program looked up in `PATH`
 -- is not a path.  A text element has the form it is read with where a path is

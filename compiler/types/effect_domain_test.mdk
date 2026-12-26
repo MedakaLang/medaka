@@ -557,7 +557,16 @@ test "a value read through a bound begins what every spelling of it begins" = ex
     expectEqual " \"a/v*\"" (unspelled (PPath (Some "a/v*"))),
     expectEqual " \"/*\"" (unspelled (PPath (Some "/*"))),
     expectEqual (drender (PPath None)) (unspelled (PPath (Some "a/../x"))),
-    expectEqual " \"bin*\"" (unspelled (PProgram (Some "bin/*"))),
+    expectEqual " \"./bin*\"" (unspelled (PProgram (Some "bin/*"))),
+    expectEqual " \"./tool*\"" (unspelled (PProgram (Some "./tool"))),
+    expectEqual " \"/usr/bin*\"" (unspelled (PProgram (Some "/usr/bin/*"))),
+    expectEqual " \"./*\"" (unspelled (PPath (Some "./*"))),
+    expectEqual " \"./*\"" (unspelled (PPath (Some "."))),
+    expectEqual " \"./*\"" (unspelled (PProgram (Some "./*"))),
+    expectEqual (drender (PPath None)) (unspelled (PPath (Some "../*"))),
+    expectEqual (drender (PPath None)) (unspelled (PPath (Some ".."))),
+    expectEqual (drender (PPath None)) (unspelled (PPath (Some "../../*"))),
+    expectEqual " \"../a*\"" (unspelled (PPath (Some "../a/*"))),
     expectEqual " \"git\"" (unspelled (PProgram (Some "git"))),
     expectEqual " \"git*\"" (unspelled (PProgram (Some "git*"))),
     expectEqual " \"a/*\"" (unspelled (PPrefix (Some "a/*"))),
@@ -574,7 +583,12 @@ test "a text appended to a bound's directory with no separator has a reason" = e
       (pathRefusal (PPath (Some "/srv/data*")) (PPath (Some "/srv/data/*"))),
     expectEqual
       (Some NoSeparator)
+      (pathRefusal (PProgram (Some "./bin*")) (PProgram (Some "bin/*"))),
+    expectEqual
+      None
       (pathRefusal (PProgram (Some "bin*")) (PProgram (Some "bin/*"))),
+    expectEqual None (pathRefusal (PPath (Some "a/x*")) (PPath (Some "a/x"))),
+    expectEqual None (pathRefusal (PPath None) (PPath (Some "../*"))),
     expectEqual None (pathRefusal (PPath (Some "a/b*")) (PPath (Some "a/*"))),
     expectEqual None (pathRefusal (PPath (Some "ab*")) (PPath (Some "a/*"))),
     expectEqual None (pathRefusal (PPath (Some "a*")) (PPath (Some "a/b/*"))),

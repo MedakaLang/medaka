@@ -240,6 +240,30 @@ authUnspelled : Authority -> Authority
 authUnspelled a =
   mapTerms unspelledParam (cell => authTop (authvarDomain cell)) a
 
+-- Whether the join [joined] of branches, one of them [part], covers an exact
+-- element of [part] with a pattern that does not hold what that element
+-- begins: the directory `"a"` under `"a/*"`.  The join no longer says which
+-- spelling the value has, so a text appended to it is read as to a value with
+-- none (`authUnspelled`).
+export
+authCoversSpelling : Authority -> Authority -> Bool
+authCoversSpelling part joined =
+  let held = filterList isPatternParam (constantsIn joined)
+  anyList
+    (c =>
+      not (isPatternParam c)
+        && anyList (j => dsub c j && not (dsub (extendParam c) j)) held)
+    (constantsIn part)
+
+-- The constants written in [a], beside whatever else it holds; a normal form's
+-- join holds no join.
+constantsIn : Authority -> List Param
+constantsIn a = match authNorm a
+  AConst p => [p]
+  AJoin ms => constantsOf ms
+  AVar _ => []
+  AProduct _ => []
+
 -- [a] with each pattern of it that does not keep [suffix] widened to its
 -- domain's top.  An exact element, and a variable that ranges over values,
 -- is left as it is.

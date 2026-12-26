@@ -714,7 +714,7 @@ a path within `"cfg/*"` may be the directory itself, spelled `cfg` with no `/`
 at its end. Appending `name` to that gives `cfgname`, a sibling of the
 directory. So under a path label a body extends a directory by a text that
 begins with `/`, `dir ++ "/" ++ name`, and `dir ++ name` is refused with that
-advice. The same holds for any value the compiler reads through its type and
+advice. The same holds for a value the compiler reads through its type and
 not its text, such as a parameter declared `(dir : String @FileRead "cfg/*")`:
 `dir ++ "/x"` is within `"cfg/*"`, and `dir ++ "x"` is within `"cfg*"`. Under
 `Exec` a pattern may be a program's name or a directory, so a value read

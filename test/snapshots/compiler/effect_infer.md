@@ -1,5 +1,5 @@
 # META
-source_lines=985
+source_lines=992
 stages=DESUGAR,MARK
 # SOURCE
 -- Scoped effect collection. A capture observes performed rows without solving
@@ -11,7 +11,7 @@ import types.effect_domain.{
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authWidenValue, authDomainTop,
   authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen,
-  authUnspelled
+  authUnspelled, authCoversSpelling
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -580,8 +580,10 @@ atEdge : Stops
 atEdge = stopsIn 0
 
 -- Where a value read through a bound of normal forms may stop: at an edge
--- (`"a/"`), on a `.` (`"a/."`) or in a name.  A value that stops on a `..`
--- pops, and is within no bound but its own spelling.
+-- (`"a/"`), on a `.` (`"a/."`) or in a name.  One that stops on a `..` either
+-- pops, and is within no bound but its own spelling, or is a parent directory
+-- (`".."` within `"../*"`), which a text extends only after a `/`
+-- (`unspelledParam`).
 boundStops : Stops
 boundStops = Stops {
   stEdge = True,
@@ -971,13 +973,18 @@ letInScope x ((n, e) :: rest) =
   if n == x then Some (e, rest) else letInScope x rest
 
 -- Every branch must be known for the join to say more than the top. The
--- join is a value's, so past the cap it is widened (`authWidenValue`).
+-- join is a value's, so past the cap it is widened (`authWidenValue`).  A
+-- join that covers a branch's exact element with a pattern has lost that
+-- element's spelling, and is read from then on as a value with none.
 joinBranches : List (Option Shown) -> Option Shown
 joinBranches [] = None
 joinBranches [q] = q
 joinBranches (q :: rest) = match (q, joinBranches rest)
   (Some (Shown a stopsA), Some (Shown b stopsB)) =>
-    Some (Shown (authWidenValue (authJoin a b)) (eitherStops stopsA stopsB))
+    let joined = authWidenValue (authJoin a b)
+    let stops = eitherStops stopsA stopsB
+    let covered = authCoversSpelling a joined || authCoversSpelling b joined
+    Some (Shown joined { stops | stBound = stops.stBound || covered })
   _ => None
 
 collectBinds : List LetBind ->
@@ -991,7 +998,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false) (mem "authCoversSpelling" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -1199,7 +1206,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "joinBranches" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Shown"))) (TyApp (TyCon "Option") (TyCon "Shown"))))
 (DFunDef false "joinBranches" ((PList)) (EVar "None"))
 (DFunDef false "joinBranches" ((PList (PVar "q"))) (EVar "q"))
-(DFunDef false "joinBranches" ((PCons (PVar "q") (PVar "rest"))) (EMatch (ETuple (EVar "q") (EApp (EVar "joinBranches") (EVar "rest"))) (arm (PTuple (PCon "Some" (PCon "Shown" (PVar "a") (PVar "stopsA"))) (PCon "Some" (PCon "Shown" (PVar "b") (PVar "stopsB")))) () (EApp (EVar "Some") (EApp (EApp (EVar "Shown") (EApp (EVar "authWidenValue") (EApp (EApp (EVar "authJoin") (EVar "a")) (EVar "b")))) (EApp (EApp (EVar "eitherStops") (EVar "stopsA")) (EVar "stopsB"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "joinBranches" ((PCons (PVar "q") (PVar "rest"))) (EMatch (ETuple (EVar "q") (EApp (EVar "joinBranches") (EVar "rest"))) (arm (PTuple (PCon "Some" (PCon "Shown" (PVar "a") (PVar "stopsA"))) (PCon "Some" (PCon "Shown" (PVar "b") (PVar "stopsB")))) () (EBlock (DoLet false false (PVar "joined") (EApp (EVar "authWidenValue") (EApp (EApp (EVar "authJoin") (EVar "a")) (EVar "b")))) (DoLet false false (PVar "stops") (EApp (EApp (EVar "eitherStops") (EVar "stopsA")) (EVar "stopsB"))) (DoLet false false (PVar "covered") (EBinOp "||" (EApp (EApp (EVar "authCoversSpelling") (EVar "a")) (EVar "joined")) (EApp (EApp (EVar "authCoversSpelling") (EVar "b")) (EVar "joined")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "Shown") (EVar "joined")) (ERecordUpdate (EVar "stops") ((fa "stBound" (EBinOp "||" (EFieldAccess (EVar "stops") "stBound") (EVar "covered")))))))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "collectBinds" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))))))
 (DFunDef false "collectBinds" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "collectBinds" ((PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "acc")) (EMatch (EVar "clauses") (arm (PList (PCon "FunClause" (PList) (PVar "rhs"))) () (EApp (EApp (EVar "collectBinds") (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "acc")))) (arm PWild () (EApp (EApp (EVar "collectBinds") (EVar "rest")) (EVar "acc")))))
@@ -1207,7 +1214,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" false) (mem "collectRows" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "productPrimaryLift" false) (mem "domainKey" false) (mem "orderKey" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authInOrder" false) (mem "authIsTop" false) (mem "authRetag" false) (mem "authHoldSuffix" false) (mem "authAppendSeen" false) (mem "authUnspelled" false) (mem "authCoversSpelling" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -1415,7 +1422,7 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "joinBranches" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Shown"))) (TyApp (TyCon "Option") (TyCon "Shown"))))
 (DFunDef false "joinBranches" ((PList)) (EVar "None"))
 (DFunDef false "joinBranches" ((PList (PVar "q"))) (EVar "q"))
-(DFunDef false "joinBranches" ((PCons (PVar "q") (PVar "rest"))) (EMatch (ETuple (EVar "q") (EApp (EVar "joinBranches") (EVar "rest"))) (arm (PTuple (PCon "Some" (PCon "Shown" (PVar "a") (PVar "stopsA"))) (PCon "Some" (PCon "Shown" (PVar "b") (PVar "stopsB")))) () (EApp (EVar "Some") (EApp (EApp (EVar "Shown") (EApp (EVar "authWidenValue") (EApp (EApp (EVar "authJoin") (EVar "a")) (EVar "b")))) (EApp (EApp (EVar "eitherStops") (EVar "stopsA")) (EVar "stopsB"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "joinBranches" ((PCons (PVar "q") (PVar "rest"))) (EMatch (ETuple (EVar "q") (EApp (EVar "joinBranches") (EVar "rest"))) (arm (PTuple (PCon "Some" (PCon "Shown" (PVar "a") (PVar "stopsA"))) (PCon "Some" (PCon "Shown" (PVar "b") (PVar "stopsB")))) () (EBlock (DoLet false false (PVar "joined") (EApp (EVar "authWidenValue") (EApp (EApp (EVar "authJoin") (EVar "a")) (EVar "b")))) (DoLet false false (PVar "stops") (EApp (EApp (EVar "eitherStops") (EVar "stopsA")) (EVar "stopsB"))) (DoLet false false (PVar "covered") (EBinOp "||" (EApp (EApp (EVar "authCoversSpelling") (EVar "a")) (EVar "joined")) (EApp (EApp (EVar "authCoversSpelling") (EVar "b")) (EVar "joined")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "Shown") (EVar "joined")) (ERecordUpdate (EVar "stops") ((fa "stBound" (EBinOp "||" (EFieldAccess (EVar "stops") "stBound") (EVar "covered")))))))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "collectBinds" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))))))
 (DFunDef false "collectBinds" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "collectBinds" ((PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "acc")) (EMatch (EVar "clauses") (arm (PList (PCon "FunClause" (PList) (PVar "rhs"))) () (EApp (EApp (EVar "collectBinds") (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EApp (EVar "ALet") (EVar "rhs"))) (EVar "acc")))) (arm PWild () (EApp (EApp (EVar "collectBinds") (EVar "rest")) (EVar "acc")))))

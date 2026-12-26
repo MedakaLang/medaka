@@ -7,7 +7,7 @@ import types.effect_domain.{
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authWidenValue, authDomainTop,
   authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen,
-  authUnspelled
+  authUnspelled, authCoversSpelling
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -576,8 +576,10 @@ atEdge : Stops
 atEdge = stopsIn 0
 
 -- Where a value read through a bound of normal forms may stop: at an edge
--- (`"a/"`), on a `.` (`"a/."`) or in a name.  A value that stops on a `..`
--- pops, and is within no bound but its own spelling.
+-- (`"a/"`), on a `.` (`"a/."`) or in a name.  One that stops on a `..` either
+-- pops, and is within no bound but its own spelling, or is a parent directory
+-- (`".."` within `"../*"`), which a text extends only after a `/`
+-- (`unspelledParam`).
 boundStops : Stops
 boundStops = Stops {
   stEdge = True,
@@ -967,13 +969,18 @@ letInScope x ((n, e) :: rest) =
   if n == x then Some (e, rest) else letInScope x rest
 
 -- Every branch must be known for the join to say more than the top. The
--- join is a value's, so past the cap it is widened (`authWidenValue`).
+-- join is a value's, so past the cap it is widened (`authWidenValue`).  A
+-- join that covers a branch's exact element with a pattern has lost that
+-- element's spelling, and is read from then on as a value with none.
 joinBranches : List (Option Shown) -> Option Shown
 joinBranches [] = None
 joinBranches [q] = q
 joinBranches (q :: rest) = match (q, joinBranches rest)
   (Some (Shown a stopsA), Some (Shown b stopsB)) =>
-    Some (Shown (authWidenValue (authJoin a b)) (eitherStops stopsA stopsB))
+    let joined = authWidenValue (authJoin a b)
+    let stops = eitherStops stopsA stopsB
+    let covered = authCoversSpelling a joined || authCoversSpelling b joined
+    Some (Shown joined { stops | stBound = stops.stBound || covered })
   _ => None
 
 collectBinds : List LetBind ->
