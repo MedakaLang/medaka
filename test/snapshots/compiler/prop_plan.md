@@ -1,5 +1,5 @@
 # META
-source_lines=1725
+source_lines=1735
 stages=DESUGAR,MARK
 # SOURCE
 -- The engine-neutral property planning layer.
@@ -419,6 +419,16 @@ ctorOfVariant (Variant c (ConNamed fs _)) = PlanCtor c c (map namedField fs)
 
 namedField : Field -> PlanField
 namedField (Field n t) = PlanField (Some n) t
+
+-- Whether [decls] hold an impl of an interface written `Arbitrary`, as a
+-- module's declarations read before resolve.  A program none of whose modules
+-- holds one has custom plans only of the impls its prelude declares.
+export
+declaresArbitrary : List Decl -> Bool
+declaresArbitrary [] = False
+declaresArbitrary ((DAttrib _ decl) :: rest) = declaresArbitrary (decl :: rest)
+declaresArbitrary ((DImpl { iface = "Arbitrary" }) :: _) = True
+declaresArbitrary (_ :: rest) = declaresArbitrary rest
 
 addArbitrary : Decl -> PlanEnv -> PlanEnv
 addArbitrary (DAttrib _ d) env = addArbitrary d env
@@ -1881,6 +1891,11 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "ctorOfVariant" ((PCon "Variant" (PVar "c") (PCon "ConNamed" (PVar "fs") PWild))) (EApp (EApp (EApp (EVar "PlanCtor") (EVar "c")) (EVar "c")) (EApp (EApp (EVar "map") (EVar "namedField")) (EVar "fs"))))
 (DTypeSig false "namedField" (TyFun (TyCon "Field") (TyCon "PlanField")))
 (DFunDef false "namedField" ((PCon "Field" (PVar "n") (PVar "t"))) (EApp (EApp (EVar "PlanField") (EApp (EVar "Some") (EVar "n"))) (EVar "t")))
+(DTypeSig true "declaresArbitrary" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
+(DFunDef false "declaresArbitrary" ((PList)) (EVar "False"))
+(DFunDef false "declaresArbitrary" ((PCons (PCon "DAttrib" PWild (PVar "decl")) (PVar "rest"))) (EApp (EVar "declaresArbitrary") (EBinOp "::" (EVar "decl") (EVar "rest"))))
+(DFunDef false "declaresArbitrary" ((PCons (PRec "DImpl" ((rf "iface" (PLit (LString "Arbitrary")))) false) PWild)) (EVar "True"))
+(DFunDef false "declaresArbitrary" ((PCons PWild (PVar "rest"))) (EApp (EVar "declaresArbitrary") (EVar "rest")))
 (DTypeSig false "addArbitrary" (TyFun (TyCon "Decl") (TyFun (TyCon "PlanEnv") (TyCon "PlanEnv"))))
 (DFunDef false "addArbitrary" ((PCon "DAttrib" PWild (PVar "d")) (PVar "env")) (EApp (EApp (EVar "addArbitrary") (EVar "d")) (EVar "env")))
 (DFunDef false "addArbitrary" ((PRec "DImpl" ((rf "iface" (PLit (LString "Arbitrary"))) (rf "implOrigin" (PCon "OriginModule" (PLit (LString "core")))) (rf "tys" (PList (PVar "carrier")))) false) (PVar "env")) (EApp (EApp (EVar "insertArb") (EApp (EApp (EVar "ArbPlan") (EVar "carrier")) (EApp (EVar "arbCarrierWord") (EVar "carrier")))) (EVar "env")))
@@ -2411,6 +2426,11 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "ctorOfVariant" ((PCon "Variant" (PVar "c") (PCon "ConNamed" (PVar "fs") PWild))) (EApp (EApp (EApp (EVar "PlanCtor") (EVar "c")) (EVar "c")) (EApp (EApp (EMethodRef "map") (EVar "namedField")) (EVar "fs"))))
 (DTypeSig false "namedField" (TyFun (TyCon "Field") (TyCon "PlanField")))
 (DFunDef false "namedField" ((PCon "Field" (PVar "n") (PVar "t"))) (EApp (EApp (EVar "PlanField") (EApp (EVar "Some") (EVar "n"))) (EVar "t")))
+(DTypeSig true "declaresArbitrary" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
+(DFunDef false "declaresArbitrary" ((PList)) (EVar "False"))
+(DFunDef false "declaresArbitrary" ((PCons (PCon "DAttrib" PWild (PVar "decl")) (PVar "rest"))) (EApp (EVar "declaresArbitrary") (EBinOp "::" (EVar "decl") (EVar "rest"))))
+(DFunDef false "declaresArbitrary" ((PCons (PRec "DImpl" ((rf "iface" (PLit (LString "Arbitrary")))) false) PWild)) (EVar "True"))
+(DFunDef false "declaresArbitrary" ((PCons PWild (PVar "rest"))) (EApp (EVar "declaresArbitrary") (EVar "rest")))
 (DTypeSig false "addArbitrary" (TyFun (TyCon "Decl") (TyFun (TyCon "PlanEnv") (TyCon "PlanEnv"))))
 (DFunDef false "addArbitrary" ((PCon "DAttrib" PWild (PVar "d")) (PVar "env")) (EApp (EApp (EVar "addArbitrary") (EVar "d")) (EVar "env")))
 (DFunDef false "addArbitrary" ((PRec "DImpl" ((rf "iface" (PLit (LString "Arbitrary"))) (rf "implOrigin" (PCon "OriginModule" (PLit (LString "core")))) (rf "tys" (PList (PVar "carrier")))) false) (PVar "env")) (EApp (EApp (EVar "insertArb") (EApp (EApp (EVar "ArbPlan") (EVar "carrier")) (EApp (EVar "arbCarrierWord") (EVar "carrier")))) (EVar "env")))

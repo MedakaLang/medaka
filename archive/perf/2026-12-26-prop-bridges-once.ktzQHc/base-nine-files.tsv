@@ -1,0 +1,9 @@
+compiler/types/tc_solve_givens_test.mdk	att	1	0	115.40	37.66	4.73	0.00	-	total 21/21 passed
+compiler/types/tc_solve_check_test.mdk	att	1	0	69.94	24.10	3.92	0.00	-	total 30/30 passed
+compiler/types/tc_mono_test.mdk	att	1	0	62.77	19.73	3.02	0.00	-	total 51/51 passed
+compiler/types/tc_infer_test.mdk	att	1	0	99.57	33.42	4.36	0.00	-	total 178/178 passed
+compiler/types/tc_groups_test.mdk	att	1	0	76.57	24.76	3.50	0.00	-	total 54/54 passed
+compiler/types/tc_global_test.mdk	att	1	0	98.95	32.83	3.88	0.00	-	total 34/34 passed
+compiler/types/tc_elab_test.mdk	att	1	0	133.08	45.00	5.30	0.00	-	total 68/68 passed
+compiler/types/tc_effects_test.mdk	att	1	0	72.11	25.95	3.87	0.00	-	total 19/19 passed
+compiler/types/tc_decls_types_test.mdk	att	1	0	127.39	44.76	5.55	0.00	-	total 63/63 passed
