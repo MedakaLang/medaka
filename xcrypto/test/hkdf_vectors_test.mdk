@@ -1,0 +1,163 @@
+{- | `lib.hkdf` against every case of the vendored Wycheproof
+   `hkdf_sha256_test.json`.
+
+   A `valid` case holds when `expand (extract salt ikm) info size` is exactly
+   the case's `okm`. An `invalid` case, here the `SizeTooLarge` ones with
+   `size` past `maxLength`, holds when `expand` refuses with `OutOfRange` for
+   that size. The counts are asserted beside the findings, so a suite that
+   loads empty or loses a group cannot pass. The last test is the
+   must-refuse fixture for `Prk`: `==`, `debug`, interpolation and `hash` of
+   one fail `medaka check`. It and the loader spawn `medaka` and read files,
+   so the file runs natively. -}
+import bytes.{Bytes, fromU8Array}
+import bytes as B
+import json.{Json, asInt, get}
+import lib.hkdf.{expand, extract, maxLength, prkFromBytes}
+import lib.refusal.{Refusal(..)}
+import test.{expectAll, expectEqual, expectNoFindings}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Group(..),
+  Verdict(..),
+  countsOf,
+  gradeRows,
+  hexField,
+  loadCases,
+}
+
+hkdfSuite : String
+hkdfSuite = "hkdf_sha256_test.json"
+
+sizeOf : Json -> Result String Int
+sizeOf j =
+  toResult "case has no integer \"size\"" (andThen (get "size" j) asInt)
+
+{- | The finding for `c`, given the `size` it asked for, what `expand`
+   returned and the case's `okm`. An invalid case holds only when `expand`
+   refused with `OutOfRange` for a `size` past `maxLength`. -}
+verdictFindings : Case -> Int -> Result Refusal Bytes -> Bytes -> List String
+verdictFindings c size got okm =
+  let at = "tcId \{intToString c.tcId}"
+  match c.verdict
+    Valid => match got
+      Ok out if out == okm => []
+      Ok _ => ["\{at}: output differs from okm"]
+      Err e => ["\{at}: a valid case was refused: \{e}"]
+    Invalid => match got
+      Ok _ => ["\{at}: an invalid case was accepted"]
+      Err e =>
+        let sizeRefusal =
+          elem "SizeTooLarge" c.flags
+            && size > maxLength
+            && e == OutOfRange "hkdf output length" 0 maxLength size
+        if sizeRefusal then
+          []
+        else
+          ["\{at}: an invalid case was refused for another reason: \{e}"]
+    Acceptable => ["\{at}: this suite has no acceptable cases"]
+
+-- | Runs one case through the library.
+gradeCase : (Group, Case) -> Result String (List String)
+gradeCase (_, c) = do
+  ikm <- hexField "ikm" c.fields
+  salt <- hexField "salt" c.fields
+  info <- hexField "info" c.fields
+  okm <- hexField "okm" c.fields
+  size <- sizeOf c.fields
+  Ok (verdictFindings c size (expand (extract salt ikm) info size) okm)
+
+{- | The invalid cases that carry the `SizeTooLarge` flag: the refusals this
+   module exists to hold. -}
+tooLarge : List (Group, Case) -> Int
+tooLarge rows =
+  count
+    (c => c.verdict == Invalid && elem "SizeTooLarge" c.flags)
+    (map snd rows)
+
+test "every case of hkdf_sha256_test.json: valid ones equal okm, invalid ones are refused" =
+  let rows = loadCases hkdfSuite
+  expectAll [
+    expectEqual
+      (Ok Counts { total = 86, valid = 83, acceptable = 0, invalid = 3 })
+      (map countsOf rows),
+    expectEqual (Ok 3) (map tooLarge rows),
+    expectNoFindings "hkdf vectors" (andThen rows (gradeRows gradeCase)),
+  ]
+
+-- | `n` bytes `0x0b`, a public PRK input for the boundary controls.
+repeatedByte : Int -> Bytes
+repeatedByte n = fromU8Array (arrayMake n 0x0b)
+
+-- | `expand` of a PRK made from 32 bytes, with `size` output bytes, reduced to its length.
+lengthOf : Int -> Result Refusal Int
+lengthOf size = do
+  prk <- prkFromBytes (repeatedByte 32)
+  out <- expand prk (repeatedByte 0) size
+  Ok (B.length out)
+
+-- | `prkFromBytes` of `n` bytes, reduced to whether it was accepted.
+accepts : Int -> Result Refusal Unit
+accepts n = map (_ => ()) (prkFromBytes (repeatedByte n))
+
+test "expand refuses a size outside 0 to 8160 and keeps both ends" = expectAll [
+  expectEqual 8160 maxLength,
+  expectEqual
+    (Err (OutOfRange "hkdf output length" 0 8160 8161))
+    (lengthOf 8161),
+  expectEqual
+    (Err (OutOfRange "hkdf output length" 0 8160 (-1)))
+    (lengthOf (-1)),
+  expectEqual (Ok 0) (lengthOf 0),
+  expectEqual (Ok 8160) (lengthOf 8160),
+]
+
+test "prkFromBytes refuses fewer than 32 bytes and accepts 32 and 100" = expectAll
+  [
+    expectEqual (Err (TooShort "hkdf prk" 32 31)) (accepts 31),
+    expectEqual (Ok ()) (accepts 32),
+    expectEqual (Ok ()) (accepts 100),
+  ]
+
+-- # A `Prk` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of a `Prk` that the type must refuse: `==`, `debug`, interpolation and `hash`.
+misuseSource : String
+misuseSource =
+  r"""import bytes.{Bytes}
+import lib.hkdf.{extract}
+
+same : Bytes -> Bool
+same b = extract b b == extract b b
+
+shown : Bytes -> String
+shown b = debug (extract b b)
+
+interpolated : Bytes -> String
+interpolated b = "\{extract b b}"
+
+hashed : Bytes -> Int
+hashed b = hash (extract b b)
+"""
+
+-- | The one use `lib.hkdf` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.hkdf.{expand, extract}
+import lib.refusal.{Refusal}
+
+derive : Bytes -> Result Refusal Bytes
+derive b = expand (extract b b) b 16
+"""
+
+test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "hkdf",
+    deps = ["refusal", "words"],
+    types = ["Prk"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

@@ -1,0 +1,7 @@
+[package]
+name = "tls"
+version = "0.1.0"
+
+[dependencies]
+xcrypto = "../xcrypto"
+x509 = "../x509"

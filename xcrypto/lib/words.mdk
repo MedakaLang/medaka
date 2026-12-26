@@ -1,0 +1,84 @@
+{- | Little-endian `U32` words to and from bytes, and the zero test of a
+   `U32` accumulator, for secret data.
+
+   `loadLE bytes offset` is the word whose four bytes start at `offset`, least
+   significant first. `storeLE words` is the words written one after another,
+   four bytes each, least significant first. The offset, the number of words
+   and the length of `bytes` are public; the bytes and the words are secret.
+
+   The stdlib's `U32.toBytesLE` and `U32.fromBytesLE` are not used, because
+   each branches on a secret-derived byte. `toBytesLE` builds its bytes
+   through `Bytes.fromArray`, which range-checks every byte, and
+   `fromBytesLE`'s `U16.fromTwo` and `U32.fromHalves` match on `Option` values
+   built from the bytes. `storeLE` masks every byte with `U32.bitAnd` and a
+   literal, so each element is in `0` to `255` by construction and
+   `fromArrayAssumeByteDomain` is exact for it. `loadLE` is `U32.fromU8`,
+   `U32.shiftLeft` by literals and `U32.bitOr`, with the index checked
+   against the public length only.
+
+   `isZero acc` is the bit that is 1 exactly when `acc` is 0, with no branch;
+   the verdict entries `tagCheck` and `zeroCheck` end in it. `equalBit expected
+   received` is 1 when the two byte strings are equal and 0 otherwise: it ors
+   the xor of each pair of bytes into an accumulator, ends in `isZero`, and
+   branches on the two public lengths only, so strings of unequal lengths give
+   0. The verdict entries `prkCheck`, `macCheck` and `ivCheck` end in it.
+
+   # Constant time
+
+   Nothing here branches on a byte or a word. `xcrypto/test/constant_time_test.mdk`
+   runs the audit over `xcrypto/test/ct/words_probe.mdk`, which loads tainted
+   bytes into words, adds to them and stores them back. -}
+import bytes.{Bytes}
+import bytes as B
+import u32 as U32
+
+-- The byte `k` (0 for least significant) of `w`, masked into 0 to 255.
+byteOf : U32 -> Int -> Int
+byteOf w k = U32.toInt (U32.bitAnd (U32.shiftRight w (8 * k)) 255)
+
+{- | The word at bytes `offset` to `offset + 3` of `bytes`, least significant
+   byte first; the index panics outside the length, as `bytes[i]` does. -}
+@noinline
+export
+loadLE : Bytes -> Int -> U32
+loadLE bytes offset =
+  let byte k = U32.fromU8 bytes[offset + k]
+  U32.bitOr
+    (U32.bitOr (byte 0) (U32.shiftLeft (byte 1) 8))
+    (U32.bitOr (U32.shiftLeft (byte 2) 16) (U32.shiftLeft (byte 3) 24))
+
+{- | The words as `4 * length words` bytes, each word least significant byte
+   first. -}
+@noinline
+export
+storeLE : List U32 -> Bytes
+storeLE words =
+  let stored = flatMap (w => map (byteOf w) [0, 1, 2, 3]) words
+  B.fromArrayAssumeByteDomain (arrayFromList stored)
+
+{- | The bit that is 1 exactly when `acc` is 0: `acc - 1` wraps to 2^32 - 1
+   for zero, and for 1 to 255 stays below 256, so bit 8 of it is 1 only for
+   zero. `acc` must be in 0 to 255, as an OR of bytes is. -}
+export
+isZero : U32 -> U32
+isZero acc = U32.bitAnd (U32.shiftRight (acc - 1) 8) 1
+
+{- | 1 when `expected` and `received` hold the same bytes, 0 otherwise, and 0
+   when their lengths differ. The lengths are public; the bytes may be
+   secret. -}
+@noinline
+export
+equalBit : Bytes -> Bytes -> Int
+equalBit expected received =
+  if B.length expected /= B.length received then
+    0
+  else
+    let differences =
+      fold
+        (acc i =>
+          U32.bitOr
+            acc
+            (U32.bitXor (U32.fromU8 expected[i]) (U32.fromU8 received[i])))
+        0
+        [0..=B.length expected - 1]
+    U32.toInt (isZero differences)

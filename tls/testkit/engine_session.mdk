@@ -1,0 +1,405 @@
+{- | What the tests of `lib.engine` share, with no file, process or socket
+   behind it, so a test over it also runs under the interpreter.
+
+   `startFrom` is the one place the values an engine starts from are read
+   out of the text and bytes a recording holds (the anchors, the time, the
+   host, the entropy), whether the recording is the loopback fixture
+   (`testkit.engine_fixture`), a session of `testkit.record_engine` or a
+   constructed one. `pinnedConfig`, `pinnedHello` and `startedOf` are the one
+   place the version floor, the AEAD and the groups of a test that recorded
+   TLS 1.3 alone are set, and `recorded12Config` and `startedRecorded12` the
+   one place the AEAD and the groups of a recorded session of TLS 1.2 are.
+
+   # The recorded entropy
+
+   A recording of 96 bytes of entropy (the random, the session id and the
+   X25519 key) has no P-256 candidates. `withRecordedTail` gives such bytes
+   the one fixed tail `recordedTail` (the SHA-256 of two fixed strings, 64
+   bytes), so `handshakeEntropy` takes them; a recording is never written
+   again. A session that lists X25519 alone never uses the P-256 key the tail
+   holds, so its bytes are the ones recorded. Bytes of any other length are
+   passed as they are.
+
+   `seenOf` turns an `Output` into a value a test compares, `recordsIn` cuts
+   a stream into its whole records with their offsets, and `closedInputs` is
+   one input of each kind, which a closed engine answers with its ending
+   alone.
+
+   The module imports `lib.client_hello`, `lib.engine`, `lib.handshake_rules`,
+   `lib.key_schedule`, `lib.record` and `lib.wire`, all of which the tests
+   that use it import themselves. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import list.{reverse}
+import time.{DateTime, parseIso}
+import test.{Expectation, fail}
+import x509.lib.certificate.{Certificate, certificateFromDer}
+import x509.lib.chain.{PathRefusal(..), pathCertificates}
+import x509.lib.names.{ServerIdentity, serverIdentity}
+import xcrypto.lib.aead.{Aead(..)}
+import xcrypto.lib.hkdf.{Prk}
+import xcrypto.lib.key_share.{Group(..)}
+import xcrypto.testkit.wycheproof.{asBytes}
+import lib.client_hello.{
+  HandshakeEntropy,
+  RetryAsk(..),
+  Version(..),
+  clientHelloMessage,
+  entropyLength,
+  handshakeEntropy,
+}
+import lib.codec_error.{CodecError}
+import lib.engine.{
+  Config(..),
+  Ending(..),
+  Engine,
+  Input(..),
+  Output(..),
+  configFor,
+  start,
+}
+import lib.handshake.{Frame, emptyJoiner, popFrame, pushFragment}
+import lib.handshake_rules.{Reason(..)}
+import lib.key_schedule.{nextTrafficSecret}
+import lib.record.{Record, nextRecord}
+import lib.wire.{readerOf, remaining}
+import testkit.build.{handshakeOf, none, uint32, vectorOf}
+
+-- # The session
+
+-- | What an engine is started with: the anchors, the clock, the identity it
+-- asks for and its entropy.
+public export data Start = Start {
+  roots : List Certificate,
+  clock : DateTime,
+  peerIdentity : ServerIdentity,
+  seed : HandshakeEntropy,
+}
+
+-- # The recorded entropy
+
+-- | The bytes of the P-256 candidates that a recorded entropy of 96 bytes
+-- does not hold.
+tailLength : Int
+tailLength = 64
+
+-- | The entropy of such a recording: what `handshakeEntropy` takes, less the
+-- tail.
+recordedLength : Int
+recordedLength = entropyLength - tailLength
+
+-- | The one tail every recording of `recordedLength` bytes gets: the SHA-256
+-- of each of `recordedTailLabels`, one after the other.
+export
+recordedTail : Bytes
+recordedTail = B.concat (map (l => sha256 (B.encodeUtf8 l)) recordedTailLabels)
+
+-- | The two fixed strings of the tail.
+export
+recordedTailLabels : List String
+recordedTailLabels = [
+  "medaka tls recorded entropy, P-256 candidate 1",
+  "medaka tls recorded entropy, P-256 candidate 2",
+]
+
+-- | `bytes` with `recordedTail` after them when they are a recording's
+-- entropy of `recordedLength` bytes; any other bytes as they are.
+export
+withRecordedTail : Bytes -> Bytes
+withRecordedTail bytes =
+  if B.length bytes == recordedLength then
+    B.concat [bytes, recordedTail]
+  else
+    bytes
+
+{- | The start read out of what a recording holds: the DER of each anchor, the
+   time as ISO 8601, the host and the entropy, given the tail when it is the 96
+   bytes of a recording that holds no P-256 candidates. -}
+export
+startFrom : List Bytes -> String -> String -> Bytes -> Result String Start
+startFrom ders clock host seed = do
+  roots <- mapErr
+    (why => "an anchor is not a certificate: \{debug why}")
+    (traverse certificateFromDer ders)
+  at <- toResult "the time is not ISO 8601" (parseIso clock)
+  name <- mapErr
+    (why => "the host is not an identity: \{debug why}")
+    (serverIdentity host)
+  entropy <- mapErr
+    (why => "the entropy is refused: \{debug why}")
+    (handshakeEntropy (withRecordedTail seed))
+  Ok Start { roots = roots, clock = at, peerIdentity = name, seed = entropy }
+
+-- | The engine of `start` under `config`, and its first outputs.
+export
+startedUnder : Config -> Start -> (Engine, List Output)
+startedUnder config s = start config s.seed s.clock s.peerIdentity
+
+-- # The pin
+
+{- | The floor of a test whose recording or oracle offered TLS 1.3 alone (an
+   `s_client -tls1_3`, a recorded session, RFC 8448) or whose title claims a
+   verdict only TLS 1.3 gives. A recorded server flight is sealed under keys
+   derived from the ClientHello it answered, so the hello a test starts an
+   engine with is the pinned one. Every other test keeps the default floor of
+   `configFor`. -}
+export
+pinnedFloor : Version
+pinnedFloor = Tls13
+
+{- | The AEAD list of a test whose recording or oracle offered
+   ChaCha20-Poly1305 alone, under either version, or whose title claims a
+   verdict only that offer gives. Every other test keeps the default of
+   `configFor`. -}
+export
+pinnedCiphers : List Aead
+pinnedCiphers = [ChaCha20Poly1305]
+
+{- | The groups of a test whose recording or oracle offered X25519 alone (a
+   recording of X25519 alone replays under them, and the fixtures of
+   `openssl s_client` offered X25519 alone) or whose title claims a verdict
+   only that offer gives. Every other test keeps the default of
+   `configFor`. -}
+export
+pinnedGroups : List Group
+pinnedGroups = [X25519]
+
+-- | The groups the default configuration lists, in its order.
+export
+defaultGroups : List Group
+defaultGroups = (configFor []).groups
+
+-- | The configuration of `anchors` under the pin: TLS 1.3 alone, no ALPN,
+-- ChaCha20-Poly1305 alone, X25519 alone.
+export
+pinnedConfig : List Certificate -> Config
+pinnedConfig anchors = { configFor anchors |
+  minimumVersion = pinnedFloor,
+  ciphers = pinnedCiphers,
+  groups = pinnedGroups,
+}
+
+{- | The framed ClientHello of the pin for `identity` and `entropy` with
+   `cookie`, as the engine of `pinnedConfig` sends it: the cookie is the one
+   a HelloRetryRequest sent, `None` for the first hello. -}
+export
+pinnedHello : ServerIdentity ->
+  HandshakeEntropy ->
+  Option Bytes ->
+  Result CodecError Bytes
+pinnedHello identity entropy cookie =
+  clientHelloMessage
+    pinnedFloor
+    pinnedCiphers
+    pinnedGroups
+    []
+    identity
+    entropy
+    (map (c => RetryAsk { askedGroup = None, askedCookie = Some c }) cookie)
+
+-- | The engine of `start` under the pin that trusts its anchors, and its
+-- first outputs.
+export
+startedOf : Start -> (Engine, List Output)
+startedOf s = startedUnder (pinnedConfig s.roots) s
+
+{- | The configuration of `anchors` a recorded session of TLS 1.2 started
+   from: the default floor, which offers both versions, ChaCha20-Poly1305
+   alone and X25519 alone. -}
+export
+recorded12Config : List Certificate -> Config
+recorded12Config anchors =
+  { configFor anchors | ciphers = pinnedCiphers, groups = pinnedGroups }
+
+-- | The engine of `start` under `recorded12Config` that trusts its anchors,
+-- and its first outputs: the one a recording of TLS 1.2 starts from.
+export
+startedRecorded12 : Start -> (Engine, List Output)
+startedRecorded12 s = startedUnder (recorded12Config s.roots) s
+
+{- | The configuration of `anchors` with the default floor and AEADs and
+   X25519 alone: the one every recording of the default floor and AEADs was
+   made with. -}
+export
+defaultAeadsConfig : List Certificate -> Config
+defaultAeadsConfig anchors = { configFor anchors | groups = pinnedGroups }
+
+-- | The engine of `start` under `defaultAeadsConfig` that trusts its anchors,
+-- and its first outputs.
+export
+startedDefaultAeads : Start -> (Engine, List Output)
+startedDefaultAeads s = startedUnder (defaultAeadsConfig s.roots) s
+
+{- | The configuration of `anchors` under the pin of the floor and the AEAD,
+   with the default groups: TLS 1.3 alone, ChaCha20-Poly1305 alone, and
+   X25519 shared with secp256r1 listed after it. A server of P-256 alone
+   answers it with a HelloRetryRequest; `openssl s_client -tls1_3 -groups
+   X25519:P-256` sends the same offer. -}
+export
+defaultGroupsConfig : List Certificate -> Config
+defaultGroupsConfig anchors = { pinnedConfig anchors | groups = defaultGroups }
+
+-- | The engine of `start` under `defaultGroupsConfig` that trusts its
+-- anchors, and its first outputs.
+export
+startedDefaultGroups : Start -> (Engine, List Output)
+startedDefaultGroups s = startedUnder (defaultGroupsConfig s.roots) s
+
+-- | `check` of what was read, or the failure to read it.
+export
+withLoaded : Result String a -> (a -> <e> Expectation) -> <e> Expectation
+withLoaded (Err why) _ = fail why
+withLoaded (Ok value) check = check value
+
+-- # What an output shows
+
+-- | What a handshake agreed, as an output shows it.
+public export data Agreed = Agreed {
+  settledVersion : Version,
+  suite : Int,
+  namedGroup : Int,
+  signature : Int,
+  certificates : List Certificate,
+  afterRetry : Bool,
+  certificateAsked : Bool,
+  alpnName : Option String,
+} deriving (Eq, Debug)
+
+-- | An output in a form a test can compare.
+public export data Seen =
+  | SeenTransmit Bytes
+  | SeenDeliver Bytes
+  | SeenEstablished Agreed
+  | SeenPeerClosed
+  | SeenUnsent Input
+  | SeenUnsupportedInput Input
+  | SeenClosed Ending
+  deriving (Eq, Debug)
+
+-- | The form of an output a test compares.
+export
+seenOf : Output -> Seen
+seenOf (Transmit b) = SeenTransmit b
+seenOf (Deliver b) = SeenDeliver b
+seenOf (Established n) = SeenEstablished Agreed {
+  settledVersion = n.protocolVersion,
+  suite = n.cipherSuite,
+  namedGroup = n.group,
+  signature = n.scheme,
+  certificates = pathCertificates n.path,
+  afterRetry = n.retried,
+  certificateAsked = n.certificateRequested,
+  alpnName = n.applicationProtocol,
+}
+seenOf PeerClosed = SeenPeerClosed
+seenOf (Unsent i) = SeenUnsent i
+seenOf (UnsupportedInput i) = SeenUnsupportedInput i
+seenOf (Closed e) = SeenClosed e
+
+-- | The ending a run closed with, if it closed.
+export
+endingOf : List Output -> Option Ending
+endingOf outputs = match filterMap endingIn outputs
+  e :: _ => Some e
+  [] => None
+
+-- | The ending an output is, if it is one.
+export
+endingIn : Output -> Option Ending
+endingIn (Closed e) = Some e
+endingIn _ = None
+
+-- | Whether the refusal is x509's for no issuer.
+export
+isNoIssuer : Reason -> Bool
+isNoIssuer (PathRefused (NoIssuer _)) = True
+isNoIssuer _ = False
+
+-- | One input of each kind.
+export
+closedInputs : List Input
+closedInputs = [
+  Received (B.encodeUtf8 "more"),
+  Send (B.encodeUtf8 "data"),
+  UpdateKeys,
+  Close,
+]
+
+-- | A NewSessionTicket that the codec reads.
+export
+ticketMessage : Bytes
+ticketMessage =
+  handshakeOf
+    4
+    (B.concat [
+      uint32 3600,
+      uint32 7,
+      vectorOf 1 (asBytes [1, 2]),
+      vectorOf 2 (asBytes [3, 4, 5]),
+      vectorOf 2 none,
+    ])
+
+{- | The frame of the one framed message `message`, as the joiner of
+   `lib.handshake` cuts it. A message with a header the codec refuses, or
+   that is cut short, is an `Err`. -}
+export
+frameOf : Bytes -> Result String Frame
+frameOf message = do
+  joiner <- mapErr
+    (why => "the message is refused: \{debug why}")
+    (pushFragment message emptyJoiner)
+  popped <- mapErr
+    (why => "the header is refused: \{debug why}")
+    (popFrame joiner)
+  match popped
+    Some (frame, _) => Ok frame
+    None => Err "the message is cut short"
+
+-- | The secret `n` generations after `secret` (RFC 8446 § 7.2).
+export
+generation : Int -> Prk -> Prk
+generation n secret =
+  if n <= 0 then secret else generation (n - 1) (nextTrafficSecret secret)
+
+-- # Records
+
+-- | One whole record of a stream and the offsets of its first byte and of
+-- the byte after its last.
+public export data Slice = Slice { record : Record, from : Int, to : Int }
+
+{- | Every whole record of `stream`, in order. A record the codec refuses, and
+   bytes after the last whole record, are an `Err` that names the offset. -}
+export
+recordsIn : Bytes -> Result String (List Slice)
+recordsIn stream = go (readerOf stream) []
+  where
+    total = B.length stream
+    go reader acc =
+      let at = total - remaining reader
+      match nextRecord reader
+        Err why => Err "a record is refused at offset \{at}: \{debug why}"
+        Ok None =>
+          if remaining reader == 0 then
+            Ok (reverse acc)
+          else
+            Err
+              "\{remaining reader} bytes at offset \{at} of \{total} are not a whole record"
+        Ok (Some (record, rest)) =>
+          go
+            rest
+            (Slice { record = record, from = at, to = total - remaining rest }
+              :: acc)
+
+{- | The records of `stream` as `recordsIn` cuts them. A stream with a record
+   the codec refuses, or a cut one, fails the test at the call. -}
+export
+slicesOf : Bytes -> List Slice
+slicesOf stream = match recordsIn stream
+  Ok slices => slices
+  Err why => panic why
+
+-- | The end offset of each record of `stream`, in order.
+export
+recordEnds : Bytes -> List Int
+recordEnds stream = map (s => s.to) (slicesOf stream)

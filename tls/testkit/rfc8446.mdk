@@ -1,0 +1,117 @@
+{- | RFC 8446 Appendix B, and the check that a code point the codec names is
+   one it states.
+
+   A code point is held when Appendix B has it as a whole token: the name,
+   `(`, the value in decimal or as `0x` and four hex digits in either case,
+   and `)`, with no letter, digit or underscore before the name. So
+   `padding(2` is not `padding(21)`, `x25519(0x001E)` is not `x25519(0x001D)`,
+   and `key_share(40)` is not `key_share(51)`. A cipher suite is held by its
+   table row, `| NAME | {0x13,0x01} |`.
+
+   Only Appendix B is searched: a name the body of the RFC mentions with
+   another value (a draft's, or an example's) would not hold a code point.
+   The kit imports no module of `tls/lib`. -}
+import bytes as B
+import hex.{encode, encodeUpper}
+import string.{
+  cutBetween, drop, indexOf, isAlphaNumAscii, lines, split, take, toChars, trim
+}
+import test.{Expectation(..)}
+import test_process.{underRoot}
+import testkit.build.{numberChecked}
+
+-- # The text
+
+-- | The vendored RFC 8446 text.
+export
+vendoredText : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+vendoredText () = readFile (underRoot "tls/test/vectors/rfc8446.txt")
+
+{- | The text of Appendix B, between its heading and the heading of Appendix
+   C, in the RFC text `text`. -}
+export
+appendixB : String -> Result String String
+appendixB text =
+  map
+    (parts => match parts
+      (_, between, _) => between)
+    (cutBetween
+      "\nAppendix B.  Protocol Data Structures and Constant Values"
+      "\nAppendix C.  Implementation Notes"
+      text)
+
+-- # Tokens
+
+-- | Whether the one-character string `s` is a letter, a digit or an underscore.
+isIdentifier : String -> Bool
+isIdentifier s = any (c => isAlphaNumAscii c || c == '_') (toList (toChars s))
+
+{- | Whether `token` occurs in `rest` with no identifier character before it;
+   `before` is the character just before `rest`, or `""`. -}
+holdsToken : String -> String -> String -> Bool
+holdsToken token before rest = match indexOf token rest
+  None => False
+  Some i =>
+    let prior = if i == 0 then before else take 1 (drop (i - 1) rest)
+    if isIdentifier prior then
+      holdsToken token (take 1 (drop i rest)) (drop (i + 1) rest)
+    else
+      True
+
+{- | The forms of `value` inside the parentheses of a token: decimal, and for
+   a value of two bytes `0x` and four hex digits in either case. -}
+valueForms : Int -> List String
+valueForms value =
+  intToString value
+    :: (match numberChecked 2 value
+      Err _ => []
+      Ok bytes => ["0x\{encode bytes}", "0x\{encodeUpper bytes}"])
+
+{- | The whole token `name(value)` the text `text` has, as it is spelled
+   there, the value in decimal or as `0x` and four hex digits in either case;
+   `None` when it has none. -}
+export
+findToken : String -> Int -> String -> Option String
+findToken name value text =
+  let tokens = map (form => "\{name}(\{form})") (valueForms value)
+  find (token => any (line => holdsToken token "" line) (lines text)) tokens
+
+-- # Cipher suites
+
+-- | The two bytes of `value` as the table cell `{0xHH,0xLL}`; `None` when
+-- `value` is not two bytes.
+suiteCell : Int -> Option String
+suiteCell value = match numberChecked 2 value
+  Err _ => None
+  Ok bytes =>
+    Some "{0x\{encodeUpper (B.take 1 bytes)},0x\{encodeUpper (B.drop 1 bytes)}}"
+
+-- | Whether `cells` has `first` then `second`, with a cell before and after.
+holdsPair : String -> String -> List String -> Bool
+holdsPair first second cells = go cells
+  where
+    go (_ :: rest@(a :: b :: _ :: _)) = a == first && b == second || go rest
+    go _ = False
+
+{- | The table row `| name | {0xHH,0xLL} |` the text `text` has for the cipher
+   suite `value`, as RFC 8446 B.4 lists them, trimmed; `None` when it has
+   none. -}
+export
+findSuiteRow : String -> Int -> String -> Option String
+findSuiteRow name value text = do
+  cell <- suiteCell value
+  row <- find
+    (line => holdsPair name cell (map trim (split "|" line)))
+    (lines text)
+  Some (trim row)
+
+{- | `check` over the Appendix B of the vendored RFC 8446; a file that cannot
+   be read, or has no Appendix B, is a failure. -}
+export
+withVendoredAppendixB : (String -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVendoredAppendixB check = match vendoredText ()
+  Err e => Fail "could not read the vendored RFC 8446: \{e}" "text" "an Err"
+  Ok text => match appendixB text
+    Err e => Fail "appendix B was not found: \{e}" "its text" "an Err"
+    Ok b => check b

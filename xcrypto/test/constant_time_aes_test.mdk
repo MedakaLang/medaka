@@ -1,0 +1,136 @@
+{- | The constant-time audit of `lib.aes`, the `AES` row.
+
+   The row audits `lib.aes` over `xcrypto/test/ct/aes_probe.mdk`, as
+   `lib.aes`, `lib.words` and `u32`, at `O0` and `O2`. The probe taints the
+   key, the block of `encryptBlock` and the messages of `ctr32`, so the round
+   keys, every state word and the keystream derive from taint. Both levels
+   must be clean, every taint line non-zero (the harness fails the audit
+   otherwise), the collector idle (`gc 0`), and the declassified outputs
+   equal to the library's in this process. `u64` is not audited: every
+   function of an audited module is a root of the division arm, and
+   `u64.decimal` divides by a non-literal radix; the `u64` operations
+   `lib.aes` calls are still judged as its callees.
+
+   Two mutants follow, each made in a scratch copy of `xcrypto/` and audited
+   under the real probe: SubWord in the key schedule by a 256-entry table
+   read at a key byte, red at `O0` and `O2`, and an `if` on the first input
+   word of the S-box, red at `O0` in `sbox`. A branch that `-O2` turns into a
+   select is not seen at `O2`, which is why the second is graded at `O0`
+   alone. The table's entries are the reference's computed S-box.
+
+   The audit does not prove instruction timing: it finds a secret that
+   reaches a branch, an address or a division, and not an instruction whose
+   latency depends on its operands.
+
+   Runs natively: the audit spawns the compiler, clang and valgrind, and the
+   interpreter binds no subprocess extern. -}
+import bytes as B
+import hex.{encode}
+import lib.aes.{AesKey, aesKeyFromBytes, ctr32, encryptBlock}
+import lib.refusal.{Refusal}
+import string.{join}
+import test.{Expectation, expectAll}
+import test_process.{underRoot}
+import testkit.aes_reference.{sbox}
+import testkit.ct_audit.{Level(..), Probe(..)}
+import testkit.ct_rows.{Auditor, mutantAudit, primitiveRow, redAudit}
+import testkit.derive_fixtures.{bytes}
+
+aesProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+aesProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/aes_probe.mdk",
+  audited = ["lib.aes", "lib.words", "u32"],
+}
+
+-- | The message lengths the probe runs `ctr32` over.
+messageLengths : List Int
+messageLengths = [0, 1, 16, 63, 64, 65, 130]
+
+outLine : String -> B.Bytes -> String
+outLine label out = "out \{label} \{encode out}"
+
+{- | The probe's `out` lines computed in this process, over the same public
+   inputs: what the declassified outputs of the tainted run must equal. -}
+aesOut : Result Refusal (List String)
+aesOut = do
+  key <- aesKeyFromBytes (bytes 1 16)
+  block <- encryptBlock key (bytes 2 16)
+  messages <- traverse (messageLine key) messageLengths
+  Ok (outLine "block" block :: messages)
+
+-- | The probe's `out` line for `ctr32` over the message of `n` bytes.
+messageLine : AesKey -> Int -> Result Refusal String
+messageLine key n =
+  map (outLine "ctr\{intToString n}") (ctr32 key (bytes 3 16) (bytes (n + 4) n))
+
+-- | The taint lines: two for the block and two for each non-empty message.
+taintLineCount : Int
+taintLineCount = 2 + 2 * count (> 0) messageLengths
+
+{- | The probe ran `aesKeyFromBytes` over a tainted key, `encryptBlock` over a
+   tainted block and `ctr32` over tainted messages of every length in
+   `messageLengths`. Both levels are clean, every taint line is non-zero, the
+   collector did not run, and the declassified outputs equal the library's. -}
+test "AES: the key schedule, encryptBlock and ctr32 over a tainted key and tainted data are clean at O0 and O2" =
+  primitiveRow "AES" (aesProbe ()) aesOut (Ok taintLineCount)
+
+-- # Mutants of the real module
+
+-- | `mutantAudit` of the real probe with `edits` made in `lib/aes.mdk`.
+aesMutant : List (String, String) ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+aesMutant edits grade =
+  mutantAudit
+    (aesProbe ())
+    ["lib/words.mdk", "lib/refusal.mdk"]
+    Ok
+    "lib/aes.mdk"
+    edits
+    grade
+
+-- | SubWord by a read of a 256-entry table at each byte of the word, which
+-- in the key schedule is a key byte, declared before `subWord`.
+tableSubWord : String
+tableSubWord =
+  """sboxTable : Array Int
+sboxTable = [|\{join ", " (map intToString (toList sbox))}|]
+
+subWordByTable : U64 -> U64
+subWordByTable x =
+  let one k =
+    let b = U64.toIntTruncating (U64.bitAnd (U64.shiftRight x (8 * k)) 255)
+    U64.shiftLeft (U64.truncate sboxTable[b]) (8 * k)
+  U64.bitOr (U64.bitOr (one 0) (one 1)) (U64.bitOr (one 2) (one 3))
+
+subWord : U64 -> U64
+"""
+
+test "AES mutant: SubWord by a 256-entry table read at a key byte is red at O0 and O2" =
+  aesMutant
+    [
+      ("subWord : U64 -> U64\n", tableSubWord),
+      (
+        "xr (subWord (rotWord w.k3)) constant",
+        "xr (subWordByTable (rotWord w.k3)) constant",
+      ),
+    ]
+    (audit => expectAll [
+      redAudit "the table mutant at O0" ["O0:", "lib.aes"] (audit O0),
+      redAudit "the table mutant at O2" ["O2:", "lib.aes"] (audit O2),
+    ])
+
+test "AES mutant: an if on the first input word of the S-box is red at O0 in sbox" =
+  aesMutant
+    [
+      (
+        "  let x0 = q.q7\n",
+        "  let x0 = if U64.toIntTruncating (nd q.q7 1) == 1 then q.q7 else xr q.q7 0\n",
+      ),
+    ]
+    (audit =>
+      redAudit
+        "the S-box branch mutant at O0"
+        ["O0:", "in audited lib.aes.sbox"]
+        (audit O0))

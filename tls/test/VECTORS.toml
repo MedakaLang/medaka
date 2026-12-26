@@ -1,0 +1,16 @@
+[source]
+repo = "https://www.rfc-editor.org/rfc/"
+commit = "RFC 8446, RFC 8448"
+licence = "IETF Trust Legal Provisions (BCP 78)"
+
+[[file]]
+path = "rfc8446.txt"
+upstream = "rfc8446.txt"
+sha256 = "47871bc8820a2c3b6ea89f061055577058862cf543686b82d10131239702b3bd"
+bytes = 337736
+
+[[file]]
+path = "rfc8448.txt"
+upstream = "rfc8448.txt"
+sha256 = "6564d1376d1ec744fc7a9993da15ebc1b9be361908b166091f47ef605c537fba"
+bytes = 159343

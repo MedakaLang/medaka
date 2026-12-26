@@ -1,0 +1,274 @@
+{- | GHASH (SP 800-38D § 6.4) in constant time, by multiplication with holes.
+
+   `hashKeyFromBytes h` is the hash key of exactly 16 bytes, an `Err` for any
+   other length. `ghash key aad ct` is the 16-byte GHASH of `aad`, zeros to a
+   multiple of 16, `ct`, zeros to a multiple of 16, then the 64-bit
+   big-endian bit lengths of `aad` and of `ct`, over the field GF(2^128) of
+   SP 800-38D § 6.3. The clauses of SP 800-38D cited here are cited from
+   memory: the document is not in the repository.
+
+   `HashKey` has no constructor outside this module, and neither it nor its
+   private parts has an `impl` or a `deriving`, so `==`, `debug`, string
+   interpolation and `hash` of one do not type check. The output is plain
+   `Bytes`: this module does not keep it from being compared, shown or hashed
+   by the caller.
+
+   # Multiplication with holes
+
+   This is BearSSL's ghash_ctmul64 construction. A 64-bit carry-less product
+   is made from integer products of operands whose bits sit four apart: of
+   each operand, `bmul64` keeps the bits at positions 0, 1, 2 and 3 modulo 4
+   in four words, multiplies them pairwise with `U64` `*`, and keeps from
+   each sum only the bits at its own position modulo 4, where no carry can
+   have reached (at most 16 bits are set in a word, so a column of a sum
+   never exceeds 15). A 128-bit product takes three such products by
+   Karatsuba, over the halves and their xor. The same products over the
+   bit-reversed words give the high half: reversing the bits of a carry-less
+   product of reversed operands shifted one bit down is the high half of the
+   product (`reverseBits`), so no product needs more than 64 bits. The reduction
+   modulo x^128 + x^7 + x^2 + x + 1 is shifts and xors. The bytes of the
+   input are read as 64-bit big-endian words through `lib.words.loadLE`, and
+   a swap of the bytes of a word.
+
+   # Constant time
+
+   The hash key and every word of the accumulator are secret in `ghash` when
+   the data is: `aad` and the ciphertext are public in TLS, but the hash key
+   derives from the cipher key. Every operation on a secret is `U64`
+   `bitXor`, `bitAnd`, `bitOr`, a shift by a literal amount or `*` of two
+   words; nothing indexes a container, and bytes are read at public offsets.
+   The only branches are on public values: the length of the hash key and the
+   number of blocks. `U64` `*` is a machine multiplication whose latency this
+   module assumes to be independent of its operands: the audit finds no
+   branch or address that depends on a secret, and does not prove that
+   assumption. Each secret-bearing entry carries `@noinline`, so an audit
+   finds its frame. `xcrypto/test/constant_time_gcm_test.mdk` runs the audit
+   over `xcrypto/test/ct/aes_gcm_probe.mdk`, and `xcrypto/test/aes_gcm_test.mdk`
+   holds a parse-level check that the module declares no table. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal, exactLength}
+import lib.words.{loadLE, storeLE}
+import u32 as U32
+import u64 as U64
+
+{- | The hash key: H and the parts of it that `ghash` multiplies by, in the
+   bit order and the reversed bit order of 64-bit words. -}
+export data HashKey = HashKey Parts
+
+-- H as two 64-bit words (`h1` the first eight bytes, `h0` the last eight),
+-- their xor, and the same three with the bits of each word reversed.
+data Parts = Parts {
+  h0 : U64,
+  h1 : U64,
+  h2 : U64,
+  h0r : U64,
+  h1r : U64,
+  h2r : U64,
+}
+
+-- The accumulator Y: `y1` the first eight bytes, `y0` the last eight.
+data Accum = Accum { y0 : U64, y1 : U64 }
+
+hashKeyLength : Int
+hashKeyLength = 16
+
+blockLength : Int
+blockLength = 16
+
+-- The bits of a word at positions 0, 1, 2 and 3 modulo 4.
+hole0 : U64
+hole0 = 0x1111111111111111
+
+hole1 : U64
+hole1 = 0x2222222222222222
+
+hole2 : U64
+hole2 = 0x4444444444444444
+
+hole3 : U64
+hole3 = 0x8888888888888888
+
+xr : U64 -> U64 -> U64
+xr a b = U64.bitXor a b
+
+nd : U64 -> U64 -> U64
+nd a b = U64.bitAnd a b
+
+-- A 64-bit carry-less product, low half, by four integer products per
+-- output hole.
+bmul64 : U64 -> U64 -> U64
+bmul64 x y =
+  let x0 = nd x hole0
+  let x1 = nd x hole1
+  let x2 = nd x hole2
+  let x3 = nd x hole3
+  let y0 = nd y hole0
+  let y1 = nd y hole1
+  let y2 = nd y hole2
+  let y3 = nd y hole3
+  let z0 = xr (xr (x0 * y0) (x1 * y3)) (xr (x2 * y2) (x3 * y1))
+  let z1 = xr (xr (x0 * y1) (x1 * y0)) (xr (x2 * y3) (x3 * y2))
+  let z2 = xr (xr (x0 * y2) (x1 * y1)) (xr (x2 * y0) (x3 * y3))
+  let z3 = xr (xr (x0 * y3) (x1 * y2)) (xr (x2 * y1) (x3 * y0))
+  U64.bitOr
+    (U64.bitOr (nd z0 hole0) (nd z1 hole1))
+    (U64.bitOr (nd z2 hole2) (nd z3 hole3))
+
+-- The halves of a word swapped.
+rotate32 : U64 -> U64
+rotate32 x = U64.bitOr (U64.shiftLeft x 32) (U64.shiftRight x 32)
+
+-- The bits of `x` under `mask` moved up `s`, and the others moved down `s`.
+exchange : U64 -> U64 -> Int -> U64
+exchange x mask s =
+  U64.bitOr (U64.shiftLeft (nd x mask) s) (nd (U64.shiftRight x s) mask)
+
+-- The bits of a word in the opposite order.
+reverseBits : U64 -> U64
+reverseBits x0 =
+  let x1 = exchange x0 0x5555555555555555 1
+  let x2 = exchange x1 0x3333333333333333 2
+  let x3 = exchange x2 0x0F0F0F0F0F0F0F0F 4
+  let x4 = exchange x3 0x00FF00FF00FF00FF 8
+  let x5 = exchange x4 0x0000FFFF0000FFFF 16
+  rotate32 x5
+
+-- The bytes of a word in the opposite order.
+reverseBytes : U64 -> U64
+reverseBytes x0 =
+  let x1 = exchange x0 0x00FF00FF00FF00FF 8
+  let x2 = exchange x1 0x0000FFFF0000FFFF 16
+  rotate32 x2
+
+-- The 64-bit big-endian word at bytes `offset` to `offset + 7`.
+wordBE : Bytes -> Int -> U64
+wordBE bytes offset =
+  let low = U64.fromU32 (loadLE bytes offset)
+  let high = U64.fromU32 (loadLE bytes (offset + 4))
+  reverseBytes (U64.bitOr low (U64.shiftLeft high 32))
+
+-- The parts of the hash key of the 16 bytes `h`.
+expand : Bytes -> HashKey
+expand h =
+  let h1 = wordBE h 0
+  let h0 = wordBE h 8
+  let h0r = reverseBits h0
+  let h1r = reverseBits h1
+  HashKey Parts {
+    h0 = h0,
+    h1 = h1,
+    h2 = xr h0 h1,
+    h0r = h0r,
+    h1r = h1r,
+    h2r = xr h0r h1r,
+  }
+
+-- The accumulator after the block of words `a` (first eight bytes) and `b`:
+-- (Y xor block) times H.
+step : Parts -> Accum -> U64 -> U64 -> Accum
+step h y a b =
+  let y1 = xr y.y1 a
+  let y0 = xr y.y0 b
+  let y0r = reverseBits y0
+  let y1r = reverseBits y1
+  let y2 = xr y0 y1
+  let y2r = xr y0r y1r
+  let z0 = bmul64 y0 h.h0
+  let z1 = bmul64 y1 h.h1
+  let z2a = bmul64 y2 h.h2
+  let z0ha = bmul64 y0r h.h0r
+  let z1ha = bmul64 y1r h.h1r
+  let z2ha = bmul64 y2r h.h2r
+  let z2 = xr z2a (xr z0 z1)
+  let z2hb = xr z2ha (xr z0ha z1ha)
+  let z0h = U64.shiftRight (reverseBits z0ha) 1
+  let z1h = U64.shiftRight (reverseBits z1ha) 1
+  let z2h = U64.shiftRight (reverseBits z2hb) 1
+  let v1a = xr z0h z2
+  let v2a = xr z1 z2h
+  let v3a = z1h
+  let v3 = U64.bitOr (U64.shiftLeft v3a 1) (U64.shiftRight v2a 63)
+  let v2b = U64.bitOr (U64.shiftLeft v2a 1) (U64.shiftRight v1a 63)
+  let v1b = U64.bitOr (U64.shiftLeft v1a 1) (U64.shiftRight z0 63)
+  let v0 = U64.shiftLeft z0 1
+  let v2c =
+    xr
+      v2b
+      (xr
+        (xr v0 (U64.shiftRight v0 1))
+        (xr (U64.shiftRight v0 2) (U64.shiftRight v0 7)))
+  let v1 =
+    xr
+      v1b
+      (xr
+        (xr (U64.shiftLeft v0 63) (U64.shiftLeft v0 62))
+        (U64.shiftLeft v0 57))
+  let v3b =
+    xr
+      v3
+      (xr
+        (xr v1 (U64.shiftRight v1 1))
+        (xr (U64.shiftRight v1 2) (U64.shiftRight v1 7)))
+  let v2 =
+    xr
+      v2c
+      (xr
+        (xr (U64.shiftLeft v1 63) (U64.shiftLeft v1 62))
+        (U64.shiftLeft v1 57))
+  Accum { y0 = v2, y1 = v3b }
+
+-- The accumulator after every block of `input`, whose length is a multiple
+-- of 16.
+absorb : Parts -> Bytes -> Accum
+absorb h input =
+  fold
+    (y j => step h y (wordBE input (16 * j)) (wordBE input (16 * j + 8)))
+    Accum { y0 = 0, y1 = 0 }
+    [0..=B.length input / blockLength - 1]
+
+-- The 16 bytes of an accumulator, the first eight from `y1`.
+accumBytes : Accum -> Bytes
+accumBytes y = storeLE (flatMap bigEndianWords [y.y1, y.y0])
+
+-- The two little-endian words that write `w` as eight big-endian bytes.
+bigEndianWords : U64 -> List U32
+bigEndianWords w =
+  let swapped = reverseBytes w
+  [U32.truncateU64 swapped, U32.truncateU64 (U64.shiftRight swapped 32)]
+
+-- Zeros up to the next multiple of 16; none when the length is already one.
+padding : Bytes -> Bytes
+padding bytes =
+  B.fromArrayAssumeByteDomain
+    (arrayMake ((blockLength - B.length bytes % blockLength) % blockLength) 0)
+
+-- The length in bits as 8 big-endian bytes; the length is public.
+bitLength : Bytes -> Bytes
+bitLength bytes =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 8 (k =>
+      bitAnd (shiftRight (8 * B.length bytes) (56 - 8 * k)) 255))
+
+{- | The hash key of exactly 16 bytes, an `Err` for any other length. -}
+@noinline
+export
+hashKeyFromBytes : Bytes -> Result Refusal HashKey
+hashKeyFromBytes h = map expand (exactLength "ghash key" hashKeyLength h)
+
+{- | GHASH of `aad` and `ct` under `key`: 16 bytes. -}
+@noinline
+export
+ghash : HashKey -> Bytes -> Bytes -> Bytes
+ghash (HashKey h) aad ct =
+  accumBytes
+    (absorb
+      h
+      (B.concat [
+        aad,
+        padding aad,
+        ct,
+        padding ct,
+        bitLength aad,
+        bitLength ct,
+      ]))
