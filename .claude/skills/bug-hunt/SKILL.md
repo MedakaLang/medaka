@@ -76,6 +76,15 @@ the authority abstraction and module boundaries. A 2026-11 probe found the leaks
 something other than a declared arrow carries a row or an authority: an instance head, an
 applied type variable, an effect index, a qualifier under a constructor. Start there.
 
+**What counts as an effect hole (Val, 2026-12-26).** The claim covers what a program asks
+its runtime for. A program's OWN call that performs an effect its row does not list, or
+reaches a file, program or host its bound does not admit, is an S0, and so is a tool that
+gives a verdict the checker would not. What a STARTED program or foreign code reaches is
+not a hole, and neither is the kernel profile being wider or narrower than a policy: do not
+hunt the Landlock rules or the system-call filter, and have a hunter list such observations
+apart instead of reporting them as S0 or S1. A correct program the kernel refuses is still
+an S1. Put this in every effects brief. Record: `docs/design/HOST-AUTHORITY-DESIGN.md` §13.
+
 ## Step 2 — fan out one isolated-worktree subagent per vein
 
 Spawn subagents with `subagent_type: general-purpose` and **`isolation: "worktree"`**

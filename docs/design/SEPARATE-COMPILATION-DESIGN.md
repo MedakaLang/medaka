@@ -64,6 +64,15 @@ keys the unit was last stored under (`<weak key>.keys`, at most eight). A unit i
 when one of those keys is the digest of its weak key and of the answers its reads get
 now (`heldKey`). §2.5 and §2.6 say why that is enough.
 
+A damaged file is as one that is not there. Rows, facts, what a unit tells, the names
+it read and a program's record are each written under their own digest, which every
+read checks (`readSealed`), and an object has its digest beside it. A unit's IR is
+checked against `<key>.sum` only before it is compiled, since a build whose objects
+are all there reads none: `medaka build` removes a unit found damaged then and runs
+the emitter once more, which lowers that unit again (`driver.unit_objects`). A store
+that takes no write costs the build its reuse and nothing else: the units go beside
+the manifest, as they do with no store.
+
 So an edit that changes nothing a unit hands on (a comment, a moved line, the body of
 a function too large to expose, a function the module keeps to itself) changes the
 edited unit's key and no other; an edit to an exposed body changes the key of the units

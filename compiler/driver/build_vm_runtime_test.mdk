@@ -108,6 +108,11 @@ test "runtime unit archive is reused until the unit's source or header changes" 
       _ <- writeFile header "broken archive"
       repaired <- build ()
       repairedOutput <- runArchive directory [repaired]
+      -- whole, and with the member asked for, but not what this name was kept as
+      _ <- runCommandOk "cp" [header, first]
+      _ <- writeFile (runtime ++ "/medaka_probe.h") "#define VALUE 42\n"
+      swapped <- build ()
+      swappedOutput <- runArchive directory [swapped]
       uncached <- runtimeUnitArchive
         "clang"
         runtime
@@ -123,6 +128,7 @@ test "runtime unit archive is reused until the unit's source or header changes" 
           expectEqual "43\n" headerOutput,
           expectEqual header repaired,
           expectEqual "43\n" repairedOutput,
+          expectEqual (first, "42\n") (swapped, swappedOutput),
           expectEqual (temporary ++ "/probe.a") uncached,
         ])
     match check

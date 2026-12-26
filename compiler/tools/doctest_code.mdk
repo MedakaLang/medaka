@@ -11,7 +11,8 @@ import string.{
   chars, contains, fromChars, join, lines, repeat, split, trimAscii
 }
 import tools.doctest.{Example, exampleInput, exampleLine, extractExamples}
-import tools.source_tokens.{Tok(..), identifierTokens}
+import tools.name_places.{NamePlace, placedIdentifiers}
+import tools.source_tokens.{Tok(..), identifierTokens, recordHeads}
 
 -- The function an example's expression is parsed as the body of.
 export
@@ -82,6 +83,20 @@ export
 codeTokens : String -> List Tok
 codeTokens src =
   withDoctests (doctestTokens (doctestSources src)) (identifierTokens src)
+
+{- | `placedIdentifiers` of [src] and of its doctests. -}
+export
+placedCode : String -> List (Tok, NamePlace)
+placedCode src =
+  placedIdentifiers src
+    ++ filter
+      ((t, _) => t.tkText /= doctestHost)
+      (flatMap placedIdentifiers (doctestSources src))
+
+{- | `recordHeads` of [src] and of its doctests. -}
+export
+codeRecordHeads : String -> List (Loc, Loc)
+codeRecordHeads src = flatMap recordHeads (src :: doctestSources src)
 
 {- | The identifier tokens [tokens] of a source with those of its doctests, [examples],
    among them. -}

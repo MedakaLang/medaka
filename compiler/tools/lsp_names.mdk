@@ -1,0 +1,419 @@
+-- compiler/tools/lsp_names.mdk — what the name under an editor's cursor is, and where it
+-- is declared and used, from the symbol index (`tools/agent_symbols.mdk`) over the
+-- project's files with the open documents' texts in place of theirs.
+--
+-- The index is the one `medaka mcp` answers from, so an editor and an agent are told the
+-- same of one name.  A document that does not parse is indexed without the declarations
+-- that do not (`tools/source_repair.mdk`): the others keep their answers during an edit.
+
+import frontend.ast.{Loc(..), locLine}
+import list.{
+  dropEnd, findMap, groupBy, head, reverse, uniqueOn, last, takeWhile, unique
+}
+import string.{contains, join, split, startsWith, stripPrefix, trim, trimLeft}
+import string as S
+import support.char.{isIdentChar}
+import tools.agent_symbols.{
+  Answer(..), Detail(..), detailsOf, References(..), Session, Site(..),
+  Snapshot, Source(..), Symbol(..), SymbolKind(..), Target(..), allSymbols,
+  definitionSite, codeTokens, fieldsBeside, isField, lineAt, moduleSource,
+  ordered, pathInSnapshot, projectSources, punnedFields, recordRead, references,
+  siteOrder, snapshotOver, sourceText, targetAt, tokenAt, typesNamed, withTwin
+}
+import tools.file_names.{FileName(..), fileNameAt}
+import tools.source_tokens.{Tok(..)}
+
+-- A document of a project and the texts an editor has open.  [prBuffers] and [prFile]
+-- name a file by its real path; [prText] is the document as it is, which may not parse,
+-- where [prBuffers] holds what of it does.
+public export data ProjectDocument = {
+  prStdlib : String,
+  prRoot : String,
+  prFile : String,
+  prText : String,
+  prBuffers : List (String, String),
+}
+
+-- What is under the cursor of [asDocument]: the identifier [asToken] of the file the
+-- snapshot names [asPath].  [asReads] are the uses of a field in that file that the
+-- index cannot decide, each with the type of the value it is read from, when known.
+export data Asked = {
+  asSnapshot : Snapshot,
+  asPath : String,
+  asText : String,
+  asToken : Tok,
+  asReads : List (Loc, RecordType),
+}
+
+{- | The identifier at a zero-based line and UTF-16 column of a document, its end
+   included. -}
+export
+askedAt : Session -> ProjectDocument -> Int -> Int -> <IO> Option Asked
+askedAt session document line col = do
+  token <- tokenAt document.prText (codeTokens document.prText) line col
+  let snapshot = snapshotOfDocument session document
+  path <- pathInSnapshot snapshot document.prFile
+  Some Asked {
+    asSnapshot = snapshot,
+    asPath = path,
+    asText = document.prText,
+    asToken = token,
+    asReads = [],
+  }
+
+{- | The uses, in the document, of the field under the cursor that the index has several
+   records for, each with what it is read from, whose type says which: the value of a
+   name, or no name but another expression. -}
+export
+undecidedReads : Asked -> List (Loc, Option Tok)
+undecidedReads asked =
+  let Asked { asSnapshot = snapshot, asPath = path, asToken = token, ... } =
+    asked
+  let fields tok = match targetAt snapshot path [] tok
+    OneOf _ targets => any isField targets
+    _ => False
+  let read tok =
+    if not (fields tok) then
+      None
+    else match recordRead snapshot path tok
+      Some value if not value.tkAfterDot => Some (tok.tkLoc, Some value)
+      _ if tok.tkAfterDot || tok.tkBraced => Some (tok.tkLoc, None)
+      _ => None
+  match targetAt snapshot path [] token
+    Names (OfSymbol _) | OneOf _ _ =>
+      codeTokens asked.asText
+        |> filter (t => t.tkText == token.tkText)
+        |> filterMap read
+    _ => []
+
+{- | [asked] with the types of the values `undecidedReads` gave. -}
+export
+withReads : List (Loc, RecordType) -> Asked -> Asked
+withReads reads asked = { asked | asReads = reads }
+
+snapshotOfDocument : Session -> ProjectDocument -> <IO> Snapshot
+snapshotOfDocument session document =
+  snapshotOver session document.prStdlib document.prRoot document.prBuffers
+
+-- A record's type: the type or constructor of this name as the document writes it, its
+-- qualifier included, or the type of this name that the module declares.
+public export data RecordType = Written String | DeclaredIn String String
+
+{- | The fields of the record type [name]. -}
+export
+recordFields : Session -> ProjectDocument -> RecordType -> <IO> List String
+recordFields session document name =
+  let snapshot = snapshotOfDocument session document
+  match pathInSnapshot snapshot document.prFile
+    None => []
+    Some path =>
+      fieldsNamedBy snapshot path name |> map (s => s.syName) |> unique
+
+fieldsNamedBy : Snapshot -> String -> RecordType -> List Symbol
+fieldsNamedBy snapshot path record =
+  let named = match record
+    Written name => typesAsWritten snapshot path name
+    DeclaredIn declarer name =>
+      let declared s = s.syKind == KindType && s.syModule == declarer
+      match filter declared (typesNamed snapshot path name)
+        -- a file of no project is a module of another name to the checker
+        [] => typesAsWritten snapshot path name
+        types => types
+  flatMap (fieldsBeside snapshot) named
+
+-- When types of one name are in reach, a bare name is the file's own.
+typesAsWritten : Snapshot -> String -> String -> List Symbol
+typesAsWritten snapshot path name =
+  let owners = typesNamed snapshot path name
+  let isOwn s = match s.sySite
+    Site at _ => at == path
+  match filter isOwn owners
+    [] => owners
+    own => if contains "." name then filter (not << isOwn) owners else own
+
+{- | What an import of the module [spelling] can list. -}
+export
+moduleMembers : Session ->
+  ProjectDocument ->
+  String ->
+  <IO> List (String, SymbolKind)
+moduleMembers session document spelling =
+  let snapshot = snapshotOfDocument session document
+  optionOr [] (do
+    path <- pathInSnapshot snapshot document.prFile
+    source <- moduleSource snapshot path spelling
+    Some
+      (allSymbols snapshot
+        |> filter (s =>
+          s.syModule == source.scModule
+            && s.syPublic
+            && s.syKind /= KindField
+            && s.syKind /= KindConstructor)
+        |> map (s => (s.syName, s.syKind))))
+
+data Meaning =
+  | Declares (List Target)
+  -- a name of this file alone
+  | OfFile FileName
+  | OfModule Source
+  | NoMeaning
+
+meaningOf : Asked -> Meaning
+meaningOf asked =
+  let Asked { asSnapshot = snapshot, asPath = path, asToken = token, ... } =
+    asked
+  match targetAt snapshot path [] token
+    Names target => Declares (withTwin snapshot target)
+    OneOf _ targets =>
+      Declares (ofRecord snapshot path (readAt asked token.tkLoc) targets)
+    _ => match fileNameAt asked.asText token
+      Some name => OfFile name
+      None => match importedModule asked
+        Some source => OfModule source
+        None => NoMeaning
+
+readAt : Asked -> Loc -> Option RecordType
+readAt asked loc =
+  findMap
+    ((at, record) => if at == loc then Some record else None)
+    asked.asReads
+
+-- Those of [targets] that are fields of the record type [record], or all when none is.
+ofRecord : Snapshot -> String -> Option RecordType -> List Target -> List Target
+ofRecord _ _ None targets = targets
+ofRecord snapshot path (Some record) targets =
+  match filter (isOfRecord snapshot path record) targets
+    [] => targets
+    own => own
+
+-- Whether [target] is a field of the type [record], or the type is none that is known.
+isOfRecord : Snapshot -> String -> RecordType -> Target -> Bool
+isOfRecord snapshot path record target =
+  let fields = map (s => s.syOrdinal) (fieldsNamedBy snapshot path record)
+  isEmpty fields
+    || (match target
+      OfSymbol s => any (== s.syOrdinal) fields
+      OfLocal _ _ => False)
+
+-- The module whose path the token is in.
+importedModule : Asked -> Option Source
+importedModule asked =
+  if asked.asToken.tkPath then
+    codeTokens asked.asText
+      |> filter (t =>
+        t.tkPath && locLine t.tkLoc == locLine asked.asToken.tkLoc)
+      |> moduleOfPath asked asked.asPath
+      |> map snd
+  else
+    None
+
+-- The module the path tokens [path] of an import of the file [file] name, with the last
+-- token of its path: `a.b` is the module, or the name `b` of the module `a`.
+moduleOfPath : Asked -> String -> List Tok -> Option (Tok, Source)
+moduleOfPath asked file path =
+  let spelled segments = do
+    end <- last segments
+    source <- moduleSource
+      asked.asSnapshot
+      file
+      (join "." (map (t => t.tkText) segments))
+    Some (end, source)
+  orElse (spelled path) (spelled (dropEnd 1 path))
+
+-- Where the project's imports name the module [source], at the end of its path.
+importsOf : Asked -> Source -> List Site
+importsOf asked source =
+  let name = optionOr source.scModule (last (split "." source.scModule))
+  flatMap
+    (file =>
+      if contains name file.scText then
+        codeTokens file.scText
+          |> filter (t => t.tkPath)
+          |> groupBy (a b => locLine a.tkLoc == locLine b.tkLoc)
+          |> filterMap (path => moduleOfPath asked file.scPath path)
+          |> filter ((_, named) => named.scPath == source.scPath)
+          |> map ((end, _) => Site file.scPath end.tkLoc)
+      else
+        [])
+    (projectSources asked.asSnapshot)
+
+{- | Where the name is declared: a function at its signature, or at its first clause
+   without one, a method in its interface, a module at its first line.  A pun is where
+   its variable is declared, so the answer there is the field it stands for. -}
+export
+definitionSites : Asked -> List Site
+definitionSites asked = match meaningOf asked
+  Declares targets =>
+    let sites = ordered (filterMap (definitionSite asked.asSnapshot) targets)
+    if map siteOrder sites
+      == [
+        siteOrder (Site asked.asPath asked.asToken.tkLoc),
+      ] then match punnedFields asked.asSnapshot asked.asPath asked.asToken
+      [] => sites
+      fields => filterMap (definitionSite asked.asSnapshot << OfSymbol) fields
+    else
+      sites
+  OfFile name => map (Site asked.asPath) name.fnBound
+  OfModule source => [Site source.scPath (Loc "" 1 0 1 0)]
+  NoMeaning => []
+
+{- | The source that declares the name under the cursor and the documentation above it,
+   which [docsAbove] reads (`tools/doc.mdk`).  A name that may be several symbols has
+   neither, and so has a local. -}
+export
+describedAt : (String -> List Int -> List String) ->
+  Asked ->
+  Option (String, String)
+describedAt docsAbove asked =
+  let targets = match meaningOf asked
+    Declares ts => ts
+    _ => []
+  let site = map siteOrder << definitionSite asked.asSnapshot
+  let symbol target = match target
+    OfSymbol s => Some s
+    OfLocal _ _ => None
+  match uniqueOn site targets
+    [only] => do
+      s <- symbol only
+      detail <- head (detailsOf docsAbove asked.asSnapshot [s])
+      let text = match s.syKind
+        KindField =>
+          lineAt asked.asSnapshot detail.dtSite
+            |> optionOr ""
+            |> S.drop (columnOf detail.dtSite)
+            |> fieldText
+        KindValue if not (isSigned s.syName detail.dtSignature) => ""
+        _ => dropModifiers detail.dtSignature
+      if text == "" && detail.dtDoc == "" then
+        None
+      else
+        Some (text, detail.dtDoc)
+    _ => None
+
+-- Whether the text that declares a value is its signature, and no clause.
+isSigned : String -> String -> Bool
+isSigned name text = match stripPrefix name (dropModifiers text)
+  Some rest => isSome (stripPrefix ":" (trim rest))
+  None => isSome (stripPrefix "extern" text)
+
+columnOf : Site -> Int
+columnOf (Site _ (Loc _ _ col _ _)) = col
+
+-- `x : Int` of a line that goes on with other fields.
+fieldText : String -> String
+fieldText line = trim (go 0 (S.chars line) [])
+  where
+    go _ [] taken = S.fromChars (reverse taken)
+    go depth (c :: rest) taken
+      | depth == 0 && (c == ',' || c == '}') = S.fromChars (reverse taken)
+      | c == '(' || c == '{' || c == '<' || c == '[' =
+        go (depth + 1) rest (c :: taken)
+      | c == ')' || c == '}' || c == '>' && not (isArrow taken) || c == ']' =
+        go (depth - 1) rest (c :: taken)
+      | otherwise = go depth rest (c :: taken)
+    isArrow ('-' :: _) = True
+    isArrow _ = False
+
+dropModifiers : String -> String
+dropModifiers text = match stripPrefix "public export" text
+  Some rest => trim rest
+  None => optionOr text (map trim (stripPrefix "export" text))
+
+{- | Every use of the name in the project, an import of it included, with its
+   declarations when [withDeclaration].  The uses of a field that may be another
+   record's are among them, and those of its field too at a pun. -}
+export
+referenceSites : Bool -> Asked -> List Site
+referenceSites withDeclaration asked = match meaningOf asked
+  Declares targets =>
+    let fields =
+      punnedFields asked.asSnapshot asked.asPath asked.asToken |> map OfSymbol
+    ordered (flatMap (sitesOf withDeclaration asked) (targets ++ fields))
+  OfFile name =>
+    let places =
+      if withDeclaration then
+        name.fnWritten
+      else
+        filter (loc => not (any (== loc) name.fnBound)) name.fnWritten
+    map (Site asked.asPath) places
+  OfModule source => importsOf asked source
+  NoMeaning => []
+
+{- | The uses and declarations of the name in its own file. -}
+export
+highlightSites : Asked -> List Site
+highlightSites asked =
+  filter ((Site path _) => path == asked.asPath) (referenceSites True asked)
+
+sitesOf : Bool -> Asked -> Target -> List Site
+sitesOf withDeclaration asked target =
+  let snapshot = asked.asSnapshot
+  let found = references snapshot withDeclaration target
+  let imports = found.rfImports
+  let isUse = match target
+    OfLocal _ _ if not withDeclaration =>
+      isClauseHead snapshot (definitionSite snapshot target) >> not
+    _ => _ => True
+  filter isUse found.rfSites
+    ++ imports
+    ++ filterMap (importAlias snapshot) imports
+    ++ filter (mayRead asked target) found.rfPossible
+
+-- Whether the place of a field's use may be of [target], by the type of the value there.
+mayRead : Asked -> Target -> Site -> Bool
+mayRead asked target (Site path loc) =
+  path /= asked.asPath
+    || option
+      True
+      (record => isOfRecord asked.asSnapshot path record target)
+      (readAt asked loc)
+
+-- Whether a place is the head of a later clause of the helper bound at the first: alone
+-- in front on its line, in the same column.  A parameter, and a name bound by `<-` or
+-- before `=>`, has no clauses: a line of its body may start with it in that column.
+isClauseHead : Snapshot -> Option Site -> Site -> Bool
+isClauseHead _ None _ = False
+isClauseHead snapshot (Some (Site _ bound)) (Site path loc) =
+  let col = columnOf (Site path loc)
+  let row site = optionOr "" (lineAt snapshot site)
+  let first = row (Site path bound)
+  let (Loc _ _ _ _ end) = bound
+  let after = trimLeft (S.drop end first)
+  col == columnOf (Site path bound)
+    && locLine loc > locLine bound
+    && trim (S.take col (row (Site path loc))) == ""
+    && elem (trim (S.take col first)) ["", "let", "where"]
+    && not (startsWith "<-" after || startsWith "=>" after)
+
+{- | The name an import gives the member under the cursor: `f` at `name` of
+   `import m.{name as f}`. -}
+export
+importedAs : Asked -> Option String
+importedAs asked = do
+  site <- importAlias asked.asSnapshot (Site asked.asPath asked.asToken.tkLoc)
+  let (Site _ (Loc _ _ start _ end)) = site
+  row <- lineAt asked.asSnapshot site
+  Some (S.take (end - start) (S.drop start row))
+
+-- The `f` of `import m.{name as f}`, for the place of `name`.
+importAlias : Snapshot -> Site -> Option Site
+importAlias snapshot (Site path (Loc _ line _ _ end)) = do
+  row <- lineAt snapshot (Site path (Loc "" line 0 line 0))
+  rest <- stripPrefix " as " (S.drop end row)
+  Some
+    (Site
+      path
+      (Loc "" line (end + 4) line (end + 4 + S.length (takeName rest))))
+
+takeName : String -> String
+takeName = S.fromChars << takeWhile isIdentChar << S.chars
+
+{- | The file the snapshot names the document by. -}
+export
+askedPath : Asked -> String
+askedPath asked = asked.asPath
+
+{- | The text the snapshot has of a file it names. -}
+export
+askedText : Asked -> String -> Option String
+askedText asked = sourceText asked.asSnapshot

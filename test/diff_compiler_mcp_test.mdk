@@ -3745,8 +3745,8 @@ changeCheckRun dir =
 test "tool against shell: checking a change" = withScratchDir changeCheckRun
 
 -- `grep -w name` gives the six lines of both records' field; the tool gives the
--- three places of the one asked for, and counts the other's two that a check told
--- from them.
+-- three places of the one asked for, and counts the other's use that a check told
+-- from them; its construction names its record, so no check is needed there.
 usesOfEqualNamesRun : String -> <Exec, IO, FileRead> Expectation
 usesOfEqualNamesRun dir =
   let staged = do
@@ -3779,7 +3779,7 @@ usesOfEqualNamesRun dir =
             expectFalse (contains "label t = t.name" text),
             expectFalse (contains "INCOMPLETE" text),
             expectTextContainsAll
-              ["another record's field of the same name or read a `Ref`: 2."]
+              ["another record's field of the same name or read a `Ref`: 1."]
               text,
           ],
         ),

@@ -8,10 +8,11 @@
 -- function of; the caller lists them, this module only frames and hashes.
 --
 -- An entry is two files under `<cache root>/run`: `<key>.bco`, the object's
--- bytes, and `<key>.run`, one header line and then the warnings. The header
--- holds the entry index, the SHA-256 of the object and the length of the
--- warnings, so a file cut short by a concurrent writer or a full disk reads as
--- no entry. Each file is staged and renamed into place, the object first.
+-- bytes, and `<key>.run`, one header line, a line with the entry index and the
+-- SHA-256 of the object, and then the warnings. The header line holds the
+-- SHA-256 of all that follows it, so a file cut short by a concurrent writer or
+-- a full disk, or changed where it lay, reads as no entry. Each file is staged
+-- and renamed into place, the object first.
 --
 -- Every failure here leaves the run to prepare its program as if there were no
 -- cache: an unset `HOME`, an unwritable directory, a damaged entry.
@@ -22,7 +23,7 @@ import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
 import list.{sortBy, take, unique}
 import path as Path
-import string.{endsWith, join, split}
+import string.{endsWith, join, split, splitOnce}
 import int as Int
 import support.content_digest.{sha256Hex}
 import support.path.{cacheRootOf, canonicalOrSelf, dirOf}
@@ -118,7 +119,7 @@ headerSuffix : String
 headerSuffix = ".run"
 
 formatTag : String
-formatTag = "medaka-run-1"
+formatTag = "medaka-run-2"
 
 digestOf : B.Bytes -> String
 digestOf object = Hex.encode (Sha256Fast.digest object)
@@ -144,21 +145,22 @@ okOrNone (Err _) = None
 -- None when the text is not a whole header file.
 parseHeader : String -> Option (Int, String, String)
 parseHeader text = do
-  cut <- stringIndexOf "\n" text
-  let warnings = stringSlice (cut + 1) (stringLength text) text
-  match split " " (stringSlice 0 cut text)
-    [tag, entryText, digest, lengthText] if tag == formatTag => do
+  (header, body) <- splitOnce "\n" text
+  (facts, warnings) <- splitOnce "\n" body
+  match split " " facts
+    [entryText, digest] if header == headerLine body => do
       entry <- Int.parse entryText
-      length <- Int.parse lengthText
-      if entry >= 0 && length == stringLength warnings then
-        Some (entry, digest, warnings)
-      else
-        None
+      if entry >= 0 then Some (entry, digest, warnings) else None
     _ => None
+
+-- The first line of a header file whose other lines are [body].
+headerLine : String -> String
+headerLine body = "\{formatTag} \{sha256Hex body}"
 
 renderHeader : CachedRun -> String
 renderHeader run =
-  "\{formatTag} \{intToString run.entry} \{digestOf run.object} \{intToString (stringLength run.warnings)}\n\{run.warnings}"
+  let body = "\{intToString run.entry} \{digestOf run.object}\n\{run.warnings}"
+  "\{headerLine body}\n\{body}"
 
 -- Keeps [run] in [dir] under [key], then trims the directory to `entryLimit`
 -- entries. A failure is dropped: the next run of the program prepares it again.

@@ -76,7 +76,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b4-inlayhint` | didOpen, inlayHint over the buffer | one `: <ty>` hint per UNSIGNATURED top-level binding, at the real end-of-name column |
    | `b4-hover-shadowed-local` | didOpen, hover on a local shadowing a prelude name | the LOCAL's type (#2092, an S0: the prelude's scheme was answered instead) |
    | `b4-hover-no-local-control` | didOpen, hover where no local is in scope | the PRELUDE's scheme — proving #2092's fix is position-scoped, not "locals always win" |
-   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, at a use and at its label, and a string's text answer nothing; a `where` helper answers its own generalized type at its uses and at every clause of its definition |
+   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field answers its type at a use and at its label, and a string's text nothing; a `where` helper answers its own generalized type at its uses and at every clause of its definition |
    | `hover-own-profile` | hover, inlay hints and completion in a project after a second project was analysed | the row of the document's own target, not of the last one analysed (#4253) |
    | `kept-sibling-other-buffer` | didOpen a project entry, hover, didOpen its sibling with new text, hover | the second hover reads the sibling's BUFFER, not the analysis the entry's publish kept |
    | `hover-contexts` | hover on imported and local names | the constraints each was generalized under, and an imported `count`'s own type rather than the prelude's |
@@ -87,11 +87,11 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `kept-stale-edit` | didOpen, didChange to a resolve-erroring text, hover | the NEW text's type, never the analysis the first publish kept |
    | `completion-qualified` | completion after a module qualifier, with and without a name begun | the names that module exports, and no other name in scope |
    | `completion-places` | completion after a qualifier and at a bare prefix, in an expression, a pattern, a type and a declared type's name | values and constructors where a value is written, types, interfaces and labels where a type is, nothing where a name is made |
-   | `hover-constructor` | hover on constructors where they are declared, applied, matched and qualified, and on types and a qualifier of the same spellings | the constructor's scheme; a type and a qualifier answer nothing |
+   | `hover-constructor` | hover on constructors where they are declared, applied, matched and qualified, and on types and a qualifier of the same spellings | the constructor's scheme; a type answers its declaration, and a qualifier nothing |
    | `hover-rejected-program` | hover in programs resolve rejects: an impl of an unknown interface, a constrained signature with no binding, a method declared twice, a pattern written as an expression | the server answers, with the type of the binding that is well formed |
    | `hover-ambiguous-import` | hover on a name two declarations supply, bare and through an alias, beside one the alias binds once | no type for the first two |
    | `highlight-one-binding` | documentHighlight on a type and a constructor of one name, a parameter and a top-level name of one spelling, and a comment's word | the places that can mean the same thing, and none for a comment |
-   | `definition-by-binding` | definition of a hub's own method that hides a value it re-exports, of a record label spelled like a value, and of a word in a string | the hub's method; nothing for the other two |
+   | `definition-by-binding` | definition of a hub's own method that hides a value it re-exports, of a record label spelled like a value, and of a word in a string | the hub's method; the field for the label; nothing for the word |
    | `semantic-tokens-open-backtick` | semanticTokens of a buffer with an unclosed backtick | tokens, not an error |
    | `sibling-view-sibling` | hover, completion, definition and references on a private name of the subject, in its test sibling | each verb sees `step` as `check` does: the type, the candidate, and the definition in the subject |
    | `sibling-view-other` | the same four requests in a module that is not the sibling | none of them sees the private `step`, as `check` rejects the import |
@@ -171,10 +171,13 @@ import json.{
   parse,
   render,
 }
-import list.{drop, head, mapWithIndex, unique, reverse, somes, sort, take}
+import list.{
+  drop, dropWhile, takeWhile, head, mapWithIndex, replicate, unique, reverse,
+  somes, sort, take
+}
 import path.{basename, dirname}
 import string.{
-  contains, countOccurrences, join, lines, repeat, replaceAll, split,
+  contains, countOccurrences, join, lines, repeat, replaceAll, split, splitOnce,
   startsWith, trim, unlines
 }
 import percent.{encodeString}
@@ -183,6 +186,7 @@ import test.{
   fail,
   pass,
   expectAll,
+  expectTrue,
   expectEach,
   expectEqual,
   expectTextContainsAll,
@@ -747,15 +751,15 @@ r = p
 
 ctorHovers : List (Int, Int, Int, String)
 ctorHovers = [
-  (2, 3, 5, ""),
+  (2, 3, 5, "data Pair a = Pair a a deriving (Eq)"),
   (3, 3, 14, "Pair : a -> a -> Pair a"),
-  (4, 5, 7, ""),
+  (4, 5, 7, "data Shape = Dot | Box { side : Int }"),
   (5, 6, 5, "Dot : Shape"),
   (6, 7, 6, "Box : Int -> Shape"),
   (7, 9, 4, "Pair : a -> a -> Pair a"),
   (8, 10, 6, "Dot : Shape"),
   (9, 10, 4, ""),
-  (10, 11, 4, ""),
+  (10, 11, 4, "data Pair a = Pair a a deriving (Eq)"),
 ]
 
 -- | One hover a row, `(id, line, character, answer)`, in the document [uri].
@@ -870,8 +874,8 @@ gradeByBinding s = somes [
     (locatesIn "hub.mdk" 2 s && not (locatesIn "values.mdk" 2 s))
     "`H.pick` is the hub's own method: \{debug (resultTo 2 s.objs)}",
   unless
-    (resultTo 3 s.objs == Some JNull)
-    "the label `foo` was given the value's definition",
+    (locationsOf 3 s == [("main.mdk", 2)])
+    "the label `foo` is the field's: \{debug (locationsOf 3 s)}",
   unless
     (resultTo 4 s.objs == Some JNull)
     "a word of a string was given a definition",
@@ -966,31 +970,35 @@ locationsAre s idn want =
     (got == want)
     "locations \{intToString idn} answered \{debug got}, expected \{debug want}"
 
--- | The definition is the signature and clause in `helper.mdk`; references
--- add the uses in the subject and in the sibling, as for a plain importer.
+-- | The definition is the signature in `helper.mdk`; references add its clause, and
+-- the import and the use in the subject and in the sibling, as for a plain importer.
 gradeImportedView : Seen -> List String
 gradeImportedView s = somes [
-  locationsAre s 2 [("helper.mdk", 0), ("helper.mdk", 1)],
+  locationsAre s 2 [("helper.mdk", 0)],
   locationsAre s 3 [
     ("helper.mdk", 0),
     ("helper.mdk", 1),
+    ("sub.mdk", 0),
     ("sub.mdk", 3),
+    ("sub_test.mdk", 0),
     ("sub_test.mdk", 2),
   ],
   locationsAre s 4 [
     ("helper.mdk", 0),
     ("helper.mdk", 1),
+    ("sub.mdk", 0),
     ("sub.mdk", 3),
+    ("sub_test.mdk", 0),
     ("sub_test.mdk", 2),
   ],
 ]
 
--- | The subject exports no `twice`: nothing resolves, and references reach only
--- the buffer's own use.
+-- | The subject exports no `twice`: nothing resolves, so there is no declaration to
+-- have references.
 gradeImportedNonSibling : Seen -> List String
 gradeImportedNonSibling s = somes [
   locationsAre s 2 [],
-  locationsAre s 3 [("other.mdk", 2)],
+  locationsAre s 3 [],
 ]
 
 -- # The sessions that reach an analysis a publish kept
@@ -1399,7 +1407,7 @@ probes = [
         hoverIs s 2 "count : Int",
         hoverIs s 3 "count : Foldable b => (a -> <e> Bool) -> b a -> <e> Int",
         hoverIs s 4 "get : Ord a => a -> Map a b -> Option b",
-        hoverIs s 5 "",
+        hoverIs s 5 "size : Int",
         hoverIs s 6 "size : R -> Int",
         hoverIs s 7 "",
         hoverIs s 8 "name : String",
@@ -1409,8 +1417,8 @@ probes = [
         hoverIs s 12 "both : Ord a => a -> b -> (a, b)",
         hoverIs s 13 "size : Int -> String",
         hoverIs s 14 "size : Int -> String",
-        hoverIs s 15 "",
-        hoverIs s 16 "",
+        hoverIs s 15 "size : Int",
+        hoverIs s 16 "size : Int",
         hoverIs s 17 "size : Int",
       ],
   },
@@ -2237,13 +2245,13 @@ preludeScheme s (idn, which) =
     Some
       "`count` \{which} hovers as \{debug v}, expected the prelude's Foldable-constrained scheme"
 
--- | The hover body of the reply to `id` with its code fence removed: the
--- `name : type` line alone.
+-- | The code of the hover reply to `id`: the `name : type` line, or the source that
+-- declares a name of no type, without the documentation below it.
 hoverAnswer : Int -> List Json -> String
 hoverAnswer idn objs =
-  join
-    "\n"
-    (filter (l => not (startsWith "```" l)) (lines (hoverValue idn objs)))
+  match dropWhile (not << startsWith "```") (lines (hoverValue idn objs))
+    _ :: rest => join "\n" (takeWhile (not << startsWith "```") rest)
+    [] => ""
 
 hoverIs : Seen -> Int -> String -> Option String
 hoverIs s idn want =
@@ -4924,7 +4932,11 @@ main = ("😀", value + "x")
             "references",
             expectEqual
               (Some
-                (jArray [coordLocation lib 0 7 12, coordLocation main 1 14 19]))
+                (jArray [
+                  coordLocation lib 0 7 12,
+                  coordLocation main 0 12 17,
+                  coordLocation main 1 14 19,
+                ]))
               (resultTo 2 objs),
           ),
           (
@@ -6004,7 +6016,6 @@ export value = 9
 -- `value` of lib.mdk, imported and used by main.mdk, asked for twice on one text and
 -- again after each edit: of the asking buffer, of the imported file in a second buffer,
 -- and of that buffer again.  Every place is of the text the client sent last.
--- References leave the name in an import list out; the highlights of one file have it.
 test "each request answers from the text sent last, of its own buffer and of an imported one" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", "[package]\nname = \"fresh\"\n"),
@@ -6048,6 +6059,7 @@ test "each request answers from the text sent last, of its own buffer and of an 
                 (Some
                   (jArray [
                     coordLocation lib libLine 7 12,
+                    coordLocation main importLine 12 17,
                     coordLocation main useLine 8 13,
                   ]))
                 (resultTo n objs),
@@ -6658,9 +6670,15 @@ test "references on an open link into a nested package are those of its real fil
       let link = "file://\{dir}/app/lnk.mdk"
       let (linkErrors, (linkBefore, linkAfter)) = referencesAcrossEdit link
       let (realErrors, (realBefore, realAfter)) = referencesAcrossEdit real
-      let before uri = Some (jArray [coordLocation uri 2 15 18])
+      let imported uri = coordLocation uri 0 15 18
+      let before uri = Some (jArray [imported uri, coordLocation uri 2 15 18])
       let after uri =
-        Some (jArray [coordLocation uri 2 16 19, coordLocation uri 2 23 26])
+        Some
+          (jArray [
+            imported uri,
+            coordLocation uri 2 16 19,
+            coordLocation uri 2 23 26,
+          ])
       expectEach [
         ("process", expectEqual [] (linkErrors ++ realErrors)),
         ("real file before the edit", expectEqual (before real) realBefore),
@@ -6702,6 +6720,8 @@ test "references name a file the client has open by the URI it opened it under" 
             expectEqual
               [
                 "file://\{dir}/lnk/a.mdk",
+                "file://\{dir}/lnk/a.mdk",
+                "file://\{realDir dir}/real/b.mdk",
                 "file://\{realDir dir}/real/b.mdk",
                 "file://\{dir}/lnk/util.mdk",
                 "file://\{dir}/lnk/util.mdk",
@@ -6725,6 +6745,8 @@ test "references name a file that is not open by the path the publisher names it
             expectEqual
               [
                 "file://\{dir}/lnk/a.mdk",
+                "file://\{dir}/lnk/a.mdk",
+                "file://\{realDir dir}/real/b.mdk",
                 "file://\{realDir dir}/real/b.mdk",
                 "file://\{realDir dir}/real/util.mdk",
                 "file://\{realDir dir}/real/util.mdk",
@@ -6748,6 +6770,8 @@ test "references keep the spelling of a raw client URI for the files it has open
           expectEqual
             [
               "file://\{dir}/sp ace/a.mdk",
+              "file://\{dir}/sp ace/a.mdk",
+              encodedUri "\{realDir dir}/sp ace/b.mdk",
               encodedUri "\{realDir dir}/sp ace/b.mdk",
               "file://\{dir}/sp ace/util.mdk",
               "file://\{dir}/sp ace/util.mdk",
@@ -6847,9 +6871,7 @@ test "hover reads an import's buffer open through a link, definition names the l
         ),
         (
           "definition",
-          expectEqual
-            [util, util]
-            (resultTo 3 objs |> elems |> map (strField "uri")),
+          expectEqual [util] (resultTo 3 objs |> elems |> map (strField "uri")),
         ),
       ])
 
@@ -6959,11 +6981,11 @@ test "a request on a file open under two URIs reads the buffer of the URI it nam
         ),
         (
           "definition on the real URI names the real buffer's lines",
-          expectEqual [1, 2] (locationLinesOn 4 real objs),
+          expectEqual [1] (locationLinesOn 4 real objs),
         ),
         (
           "definition on the link URI names the link buffer's lines",
-          expectEqual [3, 4] (locationLinesOn 5 link objs),
+          expectEqual [3] (locationLinesOn 5 link objs),
         ),
         (
           "hover on the real URI",
@@ -7116,7 +7138,8 @@ changeReachesReader spelling dir =
       ("the changed document", expectEqual (Some []) (finalOn objs util)),
     ]
 
--- The same session, then the buffer changed back.
+-- The same session, then the buffer changed back.  The request between has each change
+-- analysed: of two together only the last is.
 changeBackClearsReader : String -> <FileWrite, Exec, IO> Expectation
 changeBackClearsReader dir =
   let main = "file://\{realDir dir}/real/a.mdk"
@@ -7125,6 +7148,7 @@ changeBackClearsReader dir =
     didOpenMsg util goodUtil,
     didOpenMsg main utilMain,
     didChangeMsg util stringUtil,
+    rpc 9 "textDocument/documentSymbol" (docParams util),
     didChangeMsg util goodUtil,
   ]
     Err e => fail e
@@ -7866,3 +7890,260 @@ test "the Claude Code plugin's launcher starts the server, which publishes a fil
         expectEqual ["T-NO-IMPL"] (map (strField "code") (onUri objs uri)),
       ),
     ]
+
+-- [marked] without its `¦`, and the line and column the `¦` is at.
+cursorIn : String -> (String, Int, Int)
+cursorIn marked = match splitOnce "¦" marked
+  Some (before, after) =>
+    let rows = split "\n" before
+    (
+      before ++ after,
+      length rows - 1,
+      units (optionOr "" (head (reverse rows))),
+    )
+  None => (marked, 0, 0)
+
+-- The length of [text] in UTF-16 code units, which a position counts.
+units : String -> Int
+units text =
+  sum
+    (map
+      (c => if charCode c > 0xFFFF then 2 else 1)
+      (toList (stringToChars text)))
+
+-- What a cursor asks for: its name, the source with the cursor in it, the labels that
+-- are offered there and those that are not.
+data Offered = Offered String String (List String) (List String)
+
+recordsSrc : String
+recordsSrc =
+  """
+  data A = A { size : Int, name : String }
+  data B = B { size : Int, tag : String }
+
+  mk : Int -> B
+  mk n = B { size = n, tag = "t" }
+
+  """
+
+offeredRows : List Offered
+offeredRows = [
+  Offered
+    "a field of a call"
+    "\{recordsSrc}f = (mk 3).¦\n"
+    ["size", "tag"]
+    ["name", "mk", "println"],
+  Offered
+    "a field of a parameter, the line unfinished"
+    "\{recordsSrc}f : A -> Int\nf a = a.si¦ + (\n"
+    ["size"]
+    ["tag", "name"],
+  Offered
+    "a label of a constructor"
+    "\{recordsSrc}f = A { ¦ = 1 }\n"
+    ["size", "name"]
+    ["tag", "println"],
+  Offered
+    "a label of an update"
+    "\{recordsSrc}g : B -> B\ng b = { b | ¦ = 2 }\n"
+    ["size", "tag"]
+    ["name", "println"],
+  Offered
+    "a second label of the update of a call"
+    "\{recordsSrc}g = { mk 1 | size = 2, ¦ }\n"
+    ["size", "tag"]
+    ["name", "println"],
+  Offered
+    "a value in an update"
+    "\{recordsSrc}g = { mk 1 | size = ¦ }\n"
+    ["println", "mk"]
+    ["size"],
+  Offered
+    "an import's braces, of a module whose name is a keyword"
+    "import test.{¦}\n\nmain = 1\n"
+    ["expectEqual"]
+    ["println", "main"],
+  Offered
+    "a local where it is in scope, of no other function"
+    "f outer = 1\n\ng inner =\n  let near = inner\n  ¦\n"
+    ["near", "inner", "f", "g"]
+    ["outer"],
+  Offered
+    "a qualifier"
+    "import map as M\n\nf = ¦\n"
+    ["M", "println", "stringLength"]
+    ["Map"],
+  Offered
+    "no name of the compiler's own"
+    "f = ¦\n"
+    ["println"]
+    ["arrayGetUnsafe", "$dict"],
+  Offered
+    "inside a string"
+    "\{recordsSrc}f b = \"é𝕏 \\{(mk b).¦}\"\n"
+    ["size", "tag"]
+    ["name"],
+]
+
+offeredAt : Offered -> <Exec, IO> List String
+offeredAt (Offered name marked wanted unwanted) =
+  let (text, line, column) = cursorIn marked
+  let uri = "file:///offered.mdk"
+  let (errors, out) = drive [
+    didOpenMsg uri text,
+    rpc 2 "textDocument/completion" (posParams uri line column),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => ["\{name}: \{e}"]
+    Ok objs =>
+      let labels = map (strField "label") (itemsOf (resultTo 2 objs))
+      let has label = any (== label) labels
+      errors
+        ++ map
+          (l => "\{name}: `\{l}` is not offered")
+          (filter (not << has) wanted)
+        ++ map (l => "\{name}: `\{l}` is offered") (filter has unwanted)
+
+test "completion offers the names that can stand at the cursor and no others" =
+  expectEqual [] (flatMap offeredAt offeredRows)
+
+test "completion after an alias's constructor offers the fields of that module's type" = withScratchDir
+  (dir =>
+    let (text, line, column) =
+      cursorIn
+        "import lib as L\n\ndata P = P { mine : Int }\n\nf = L.P { ¦ = 1 }\n"
+    let uri = "file://\{dir}/main.mdk"
+    match layOut dir [
+      manifest,
+      ("lib.mdk", "public export data P = P { theirs : Int }\n"),
+      ("main.mdk", text),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let (errors, out) = drive [
+          didOpenMsg uri text,
+          rpc 2 "textDocument/completion" (posParams uri line column),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs =>
+            expectEqual
+              ([], ["theirs"])
+              (errors, map (strField "label") (itemsOf (resultTo 2 objs))))
+
+-- The text of a hover at the cursor of [marked], and where the name's definition is.
+saidAt : String -> <Exec, IO> (Option String, List Int)
+saidAt marked =
+  let (text, line, column) = cursorIn marked
+  let uri = "file:///said.mdk"
+  let (_, out) = drive [
+    didOpenMsg uri text,
+    rpc 2 "textDocument/hover" (posParams uri line column),
+    rpc 3 "textDocument/definition" (posParams uri line column),
+    bye,
+  ]
+  let objs = optionOr [] (toOption (decodeFrames out))
+  let hover = do
+    answer <- resultTo 2 objs
+    said <- dig ["contents", "value"] answer
+    asString said
+  let lines = resultTo 3 objs |> itemsOf |> filterMap startLineOf
+  (hover, lines)
+
+startLineOf : Json -> Option Int
+startLineOf j = match dig ["range", "start", "line"] j
+  Some (JInt line) => Some line
+  _ => None
+
+test "a hover tells the type at the name and the documentation of what it names" = expectEach
+  [
+    (
+      "a value and its documentation",
+      expectEqual
+        (Some "```medaka\nf : Int -> Int\n```\n\nDoubles.", [2])
+        (saidAt
+          "-- | Doubles.\nexport\nf : Int -> Int\nf x = x + x\n\ng = ¦f 2\n"),
+    ),
+    (
+      "a field, by the type of its record",
+      expectEqual
+        (Some "```medaka\nsize : Int\n```", [1])
+        (saidAt "\{recordsSrc}f = (mk 3).¦size\n"),
+    ),
+    (
+      "a type variable has no type, and is bound in its own signature",
+      expectEqual (None, [0]) (saidAt "f : e -> ¦e\nf x = x\n\ne = 1.5\n"),
+    ),
+    (
+      "a use of a signed function that does not parse",
+      expectEqual
+        (Some "```medaka\nf : Int -> Int\n```", [0])
+        (saidAt "f : Int -> Int\nf x = (1\n\ng = ¦f 2\n"),
+    ),
+    (
+      "a use of a function that does not parse",
+      expectEqual [0] (snd (saidAt "f x = (1\n\ng = ¦f 2\n")),
+    ),
+  ]
+
+test "of several changes to a document in one read, what is published last is of the last" =
+  let uri = "file:///rapid.mdk"
+  let (errors, out) =
+    drive
+      ([didOpenMsg uri cleanSrc]
+        ++ replicate 30 (didChangeMsg uri errSrc)
+        ++ [
+          didChangeMsg uri "last = 1\n",
+          rpc 2 "textDocument/documentSymbol" (docParams uri),
+          bye,
+        ])
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "diagnostics",
+        expectEqual (Some []) (head (reverse (codesOn objs uri))),
+      ),
+      ("not all were analysed", expectTrue (length (codesOn objs uri) < 32)),
+      (
+        "the request after them",
+        expectEqual ["last"] (map (strField "name") (itemsOf (resultTo 2 objs))),
+      ),
+    ]
+
+test "a field read is of the type its record has, of two types of one name" = withScratchDir
+  (dir =>
+    let (text, line, column) =
+      cursorIn
+        "import lib.*\nimport other as O\n\nf = (mk 1).¦x\n\ng = (O.mk 1).x\n"
+    let uri = "file://\{dir}/main.mdk"
+    let module' field =
+      """
+      public export data P = P { \{field}x : Int }
+
+      export
+      mk : Int -> P
+      mk n = P { \{if field == "" then "" else "y = n, "}x = n }
+      """
+    match layOut dir [
+      manifest,
+      ("lib.mdk", module' "y : Int, "),
+      ("other.mdk", module' ""),
+      ("main.mdk", text),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let (errors, out) = drive [
+          didOpenMsg uri text,
+          rpc 2 "textDocument/definition" (posParams uri line column),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs =>
+            expectEqual
+              ([], ["file://\{realDir dir}/lib.mdk"])
+              (errors, map (strField "uri") (itemsOf (resultTo 2 objs))))

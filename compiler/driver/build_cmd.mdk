@@ -40,7 +40,8 @@ import string.{
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
-  fileDigest, linkVmRuntime, runtimeDigest, runtimeUnitArchive, touchEach
+  cachedDigestPath, cachedWhole, linkVmRuntime, recordCached, runtimeDigest,
+  runtimeUnitArchive, touchEach
 }
 import driver.cc_version.{ccVersion, ccVersionText, installedDir}
 import driver.unit_objects.{UnitObjects(..), unitObjects}
@@ -1538,6 +1539,16 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
                         ljInput = inputAbs,
                         ljTmpDir = tmpDir,
                         ljProfile = options.boProfile,
+                        ljEmitAgain =
+                          _ =>
+                            match (runEmitterFor
+                              frontGate
+                              options
+                              diagPath
+                              emitProg
+                              emitArgs)
+                              Ok (0, _, _) => True
+                              _ => False,
                       }
                       projRoot
                       plan.lpLibs
@@ -2101,6 +2112,9 @@ data LinkJob = LinkJob {
   ljInput : String,
   ljTmpDir : String,
   ljProfile : BuildProfile,
+  -- runs the emitter once more, for the units a damaged store no longer holds;
+  -- whether it wrote them
+  ljEmitAgain : Unit -> <IO> Bool,
 }
 
 -- STEP 2: clang the IR + C runtime + Boehm GC into a native binary.
@@ -2394,7 +2408,7 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
 -- ⚠️ FAIL-OPEN, ALWAYS.  Every failure path here ends in either "" (the caller
 -- compiles medaka_rt.c inline exactly as before) or a fresh compile over the bad
 -- entry.  No cache problem — unset HOME, unwritable cache dir, an unreadable
--- runtime source, a failed mv, a truncated object (rtObjUsable) — may ever fail
+-- runtime source, a failed mv, a damaged object (cachedWhole) — may ever fail
 -- a build that would otherwise succeed.
 --
 -- Escape hatches: MEDAKA_NO_OBJ_CACHE (any non-empty value) disables it;
@@ -2443,7 +2457,7 @@ cachedRtObj cc rtC optFlag rtCflags =
       ""
     else
       let objPath = joinPath dir "rt-\{key}.o"
-      let hit = if fileExists objPath then rtObjUsable objPath else False
+      let hit = cachedWhole objPath
       if hit then
         -- Refresh the entry's mtime on every hit (best-effort; a failed touch
         -- costs nothing) so `sweepStaleObjCacheEntries` below ages out only
@@ -2451,44 +2465,10 @@ cachedRtObj cc rtC optFlag rtCflags =
         -- every build.
         bestEffort
           "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"
-          (touchEach [objPath, rtObjDigestPath objPath])
+          (touchEach [objPath, cachedDigestPath objPath])
         objPath
       else
         populateRtObj cc rtC optFlag rtCflags dir objPath
-
--- Sanity-check a cache HIT before trusting it (#2233 item 2).  The population
--- path is already write-then-rename, so a truncated object needs a crash or
--- power loss mid-writeback — but if that happens the object still EXISTS at the
--- expected path, and the next build fails with `undefined reference to 'main'`,
--- an error pointing nowhere near the cache and with no self-repair.
--- `populateRtObj` therefore writes the object's SHA-256 beside it, after the
--- object is in place, and a hit is an object whose bytes still hash to it.  A
--- missing, unreadable or different digest rejects the entry, and the caller
--- repopulates over it (mktemp + `mv -f`), so a corrupted entry self-repairs
--- rather than needing a manual clear.  The check reads the file in-process, so
--- it needs no tool on the box and is the same on every platform.
-rtObjUsable : String -> <IO> Bool
-rtObjUsable objPath = match (
-  fileDigest objPath,
-  readFile (rtObjDigestPath objPath),
-)
-  (Ok actual, Ok recorded) => actual == trimAscii recorded
-  -- fail-open-by-design: an entry that cannot be verified is recompiled.
-  _ => False
-
--- Where an object's recorded digest lives.
-rtObjDigestPath : String -> String
-rtObjDigestPath objPath = objPath ++ ".sha256"
-
--- Records a freshly placed object's digest; an object left without one is
--- recompiled by the next build, so a failure here costs only that compile.
-recordRtObjDigest : String -> <IO> Unit
-recordRtObjDigest objPath = match fileDigest objPath
-  Ok digest =>
-    bestEffort
-      "recording the cache entry's digest; without one the next build recompiles the entry"
-      (writeFile (rtObjDigestPath objPath) (digest ++ "\n"))
-  Err _ => ()
 
 -- Cache MISS: compile medaka_rt.c with EXACTLY the flags clangLinkGo would have
 -- applied to it inline (and exactly the flags emitRtObj uses — the same one
@@ -2529,7 +2509,7 @@ populateRtObj cc rtC optFlag rtCflags dir objPath =
                 -- as the shell build cache's cache_put -> cache_evict, and
                 -- best-effort like sweepStaleTempDirs: a population that just
                 -- succeeded must never be failed by a sweep of OTHER entries.
-                recordRtObjDigest objPath
+                recordCached objPath
                 sweepStaleObjCacheEntries dir
                 objPath
               _ =>
@@ -2559,8 +2539,8 @@ populateRtObj cc rtC optFlag rtCflags dir objPath =
 -- shares the directory.
 --
 -- The sweep is nonetheless restricted to this cache's own entry names
--- (`rt-*.o` with its `.sha256`, and the `vm-*.a`, `process-*.a` and
--- `stdio-*.a` archives of driver/build_vm_runtime.mdk), because
+-- (`rt-*.o`, the `vm-*.a`, `process-*.a` and `stdio-*.a` archives of
+-- driver/build_vm_runtime.mdk, and the `.sha256` of each), because
 -- MEDAKA_CACHE_DIR is a user-supplied path: a user may point it at a directory
 -- that holds things medaka did not create, and deleting those would be silent
 -- data loss no build has any business causing. A future entry class adds its own pattern here; that is a
@@ -2579,8 +2559,10 @@ sweepStaleObjCacheEntries : String -> <IO> Unit
 sweepStaleObjCacheEntries dir =
   let findArgs = [
     dir, "-maxdepth", "1", "-type", "f", "(", "-name", "rt-*.o", "-o", "-name",
-    "rt-*.o.sha256", "-o", "-name", "vm-*.a", "-o", "-name", "process-*.a",
-    "-o", "-name", "stdio-*.a", ")", "-mtime", "+30", "-delete"
+    "rt-*.o.sha256", "-o", "-name", "vm-*.a", "-o", "-name", "vm-*.a.sha256",
+    "-o", "-name", "process-*.a", "-o", "-name", "process-*.a.sha256", "-o",
+    "-name", "stdio-*.a", "-o", "-name", "stdio-*.a.sha256", ")", "-mtime",
+    "+30", "-delete"
   ]
   match runCommand "find" findArgs
     Ok _ => ()
@@ -2707,12 +2689,20 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- The units of a unit build, each as its object when the cache holds or
       -- can make one.  A link with LTO takes bitcode objects, made under the
       -- flag that asks for them.
-      let unitMade =
+      let objectsOf units =
         unitObjects
           cc
           (unitFlags ++ ltoCflags lto)
           (envOr "MEDAKA_NO_OBJ_CACHE" "" == "")
-          (unitInputsBeside llPath)
+          units
+      let firstMade = objectsOf (unitInputsBeside llPath)
+      -- A unit found damaged is out of the store, and an emission lowers it to
+      -- the same key: the entry's IR and every other unit stand.
+      let unitMade =
+        if firstMade.uoDamaged > 0 && job.ljEmitAgain () then
+          objectsOf (unitInputsBeside llPath)
+        else
+          firstMade
       let unitInputs = unitMade.uoInputs
       let tUnits = now ()
       if not (isEmpty unitInputs) then

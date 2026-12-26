@@ -87,6 +87,9 @@ else from that directory.
 - `MEDAKA_CACHE_DIR=<dir>` relocates it, for example to a per-job scratch
   directory in CI.
 - An explicit `MEDAKA_RT_OBJ=<obj>` takes precedence over the cache.
+- The object, and the archives of the runtime's other parts kept beside it, each
+  have their SHA-256 in a `.sha256` file. One that does not match it, or has
+  none, is compiled again.
 - Every cache failure is fail-open: the build falls back to the inline compile.
 
 By default a native build links the program and the runtime through one ThinLTO
@@ -185,7 +188,8 @@ again by the runs that reuse its bytecode.
 - The directory keeps at most 512 programs; past that the oldest half is
   removed. It is safe to delete at any time.
 - Every cache failure is fail-open: the run prepares its program as it would
-  with no cache.
+  with no cache. An entry whose bytecode, warnings or header changed on disk no
+  longer matches the digest it was written with, and is prepared again.
 
 ## The check store
 

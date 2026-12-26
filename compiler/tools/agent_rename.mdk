@@ -54,8 +54,8 @@ import tools.agent_symbols.{
   reachedWith,
   refField,
   readersOnce,
+  withTwin,
   references,
-  siteOrder,
   snapshotRoot,
   sourceText,
   unaccounted,
@@ -308,25 +308,6 @@ targetText : Target -> String
 targetText (OfSymbol s) =
   "the \{kindName s.syKind} `\{s.syName}` of `\{s.syModule}`"
 targetText (OfLocal _ name) = "the local `\{name}`"
-
--- `data R = { … }` writes the type's name and its constructor's with one word, so the
--- two are renamed together.
-withTwin : Snapshot -> Target -> List Target
-withTwin _ (OfLocal key name) = [OfLocal key name]
-withTwin snap (OfSymbol s)
-  | isTypeOrConstructor s =
-    let site = map siteOrder (siteOf snap s)
-    let isTwin t =
-      t.syOrdinal /= s.syOrdinal
-        && t.syName == s.syName
-        && t.syModule == s.syModule
-        && isTypeOrConstructor t
-        && map siteOrder (siteOf snap t) == site
-    OfSymbol s :: map OfSymbol (filter isTwin (allSymbols snap))
-  | otherwise = [OfSymbol s]
-
-isTypeOrConstructor : Symbol -> Bool
-isTypeOrConstructor s = s.syKind == KindType || s.syKind == KindConstructor
 
 siteOf : Snapshot -> Symbol -> Option Site
 siteOf snap s = definitionSite snap (OfSymbol s)

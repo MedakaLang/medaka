@@ -129,6 +129,19 @@ No further narrative beyond the four `gh issue list` commands — kept in full i
 No further narrative — the four-rung ladder (`S0`→`S1`→`S2`→`S3`) is a map, kept in full in
 AGENTS.md.
 
+## [W-EFFECT-CLAIM] Where the effect claim stops
+
+Val, 2026-12-26. Between 2026-12-18 and 2026-12-26 the effects work moved from the checker into
+the operating system: `runtime/medaka_rt.c` grew from 7,092 to 11,537 lines, the threat-model
+page from nothing to 786, and each independent review of a kernel-profile or runtime change
+found a fault. The cause is that the effects design assumes a host that hands a program its
+capabilities, and a native process is handed everything; holding what a started program does is
+an operating-system sandbox's claim, with no end. She chose to draw the claim at what a program
+asks its runtime for, keep the Linux kernel profile on as a backstop outside the claim with its
+scope frozen, and try held directories for the runtime's own file check. The decision, its
+evidence, the table of which finding is a hole, and what was passed over are in
+`docs/design/HOST-AUTHORITY-DESIGN.md` §13.
+
 ## [W-QUIETER] Three quieter-is-worse case studies
 
 Three instances in one session (2026-07-24/25), each caught by a reviewer noticing rather than
