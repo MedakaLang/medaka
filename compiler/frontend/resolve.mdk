@@ -5496,20 +5496,28 @@ resolveFile walk name prog =
 -- the modules before it.
 export
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraph = resolveGraphWithCheckedLibraries []
+resolveGraph = resolveGraphWithCheckedLibraries [] []
 
 -- A verified interface records a successful check of the module and its
 -- import closure. Resolve still builds its live scope and checks its imports.
+-- [libraries] are stdlib modules served from the files beside their sources,
+-- [stored] modules a check's store serves under the answer their check had to
+-- whether they may name an internal extern (`BodyChecks`).
 export
 resolveGraphWithCheckedLibraries : List String ->
+  List String ->
   ResolveWalk ->
   List (String, List Decl) ->
   ResolvedProgram
-resolveGraphWithCheckedLibraries libraries walk mods =
-  let checked = omFromNames libraries omEmpty
+resolveGraphWithCheckedLibraries libraries stored walk mods =
+  let checked =
+    omFromPairs
+      (map (mid => (mid, LibraryFile)) libraries
+        ++ map (mid => (mid, StoredCheck)) stored)
+      omEmpty
   assembleResolved walk (resolveGraphFrom checked walk omEmpty mods)
 
-resolveGraphFrom : OrdMap Unit ->
+resolveGraphFrom : OrdMap BodyChecks ->
   ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
@@ -5519,8 +5527,12 @@ resolveGraphFrom checked walk known0 mods = go known0 mods
     subjectOf = importerSubject walk.rwSibling mods
     go _ [] = []
     go known ((mid, prog) :: rest) =
-      let verified = omHasKey mid checked && isNonEmptyL rest
-      let m = resolveGraphModule verified walk (subjectOf mid) known mid prog
+      let bodies =
+        if isNonEmptyL rest then
+          optionOr ReadBodies (omLookup mid checked)
+        else
+          ReadBodies
+      let m = resolveModuleBodies bodies walk (subjectOf mid) known mid prog
       m :: go (knownAfter m known) rest
 
 -- One module of a graph: [known] holds the exports of the modules before it and
@@ -5544,13 +5556,37 @@ resolveGraphModule : Bool ->
   String ->
   List Decl ->
   ResolvedModule
-resolveGraphModule checked walk subject known mid written =
+resolveGraphModule checked =
+  resolveModuleBodies (if checked then LibraryFile else ReadBodies)
+
+-- What stands for the checks of a module's bodies: resolve reads them; or the
+-- file beside a stdlib module's source, which records a check of it as a
+-- module that may name an internal extern, so it stands only for a module that
+-- may; or a check's store, which names a module so only when it holds, under
+-- the module's key and this answer, that resolve read them and gave no error
+-- (`driver.module_store.bodiesPath`).  A test
+-- sibling's bodies are read in every case: they see its subject's private
+-- names, which no file of the sibling's records.
+data BodyChecks = ReadBodies | LibraryFile | StoredCheck
+
+resolveModuleBodies : BodyChecks ->
+  ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveModuleBodies bodies walk subject known mid written =
   let prog =
     punImportedRecords (importedRecordCtors known subject written) written
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
+  let filed = match bodies
+    ReadBodies => False
+    LibraryFile => trusted
+    StoredCheck => True
   let (exp, errs, scope) =
     resolveModuleUnder
-      (checked && trusted && isNone subject)
+      (filed && isNone subject)
       (internalGuardFor trusted (moduleClass walk.rwClasses mid))
       subject
       walk.rwPreludeKey

@@ -1,0 +1,23 @@
+cs	store empty                        rc=0 65.514 G 24.24 cpu-s checked=438 parsed=438
+ch	store empty                        rc=0 69.228 G 25.81 cpu-s checked=438 parsed=438
+cs	warm                               rc=0 19.052 G 6.25 cpu-s checked=1 parsed=438
+ch	warm                               rc=0 8.626 G 3.02 cpu-s checked=1 parsed=1
+cs	warm again                         rc=0 19.050 G 7.19 cpu-s checked=1 parsed=438
+ch	warm again                         rc=0 8.627 G 2.80 cpu-s checked=1 parsed=1
+cs	entry edited                       rc=0 19.049 G 6.89 cpu-s checked=1 parsed=438
+ch	entry edited                       rc=0 8.628 G 2.85 cpu-s checked=1 parsed=1
+cs	private binding added in parser    rc=0 19.854 G 7.19 cpu-s checked=2 parsed=438
+ch	private binding added in parser    rc=0 13.909 G 5.19 cpu-s checked=2 parsed=165
+cs	then warm                          rc=0 19.051 G 6.44 cpu-s checked=1 parsed=438
+ch	then warm                          rc=0 8.628 G 2.65 cpu-s checked=1 parsed=1
+cs	export added in support.util       rc=0 62.524 G 22.77 cpu-s checked=387 parsed=438
+ch	export added in support.util       rc=0 64.759 G 24.33 cpu-s checked=387 parsed=387
+cs	then warm                          rc=0 19.050 G 6.71 cpu-s checked=1 parsed=438
+ch	then warm                          rc=0 8.631 G 2.80 cpu-s checked=1 parsed=1
+--- the first six lines of a second run
+cs	store empty                        rc=0 65.521 G 23.39 cpu-s checked=438 parsed=438
+ch	store empty                        rc=0 69.240 G 25.50 cpu-s checked=438 parsed=438
+cs	warm                               rc=0 19.051 G 6.47 cpu-s checked=1 parsed=438
+ch	warm                               rc=0 8.627 G 2.82 cpu-s checked=1 parsed=1
+cs	warm again                         rc=0 19.054 G 5.99 cpu-s checked=1 parsed=438
+ch	warm again                         rc=0 8.626 G 2.87 cpu-s checked=1 parsed=1

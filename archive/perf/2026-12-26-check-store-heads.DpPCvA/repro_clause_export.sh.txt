@@ -1,0 +1,17 @@
+#!/bin/sh
+BIN=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/ch/medaka
+D=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/attack-heads2/r; rm -rf $D; mkdir -p $D/p $D/store; cd $D/p
+printf 'import m.{g}\n\nmain = println (g 3)\n' > main.mdk
+printf 'import base.*\n\nexport\ng : Int -> Int\ng n = intBitAnd n 1\n' > m.mdk
+chk() { MEDAKA_NO_CHECK_STORE= MEDAKA_CHECK_STORE=$D/store timeout 120 $BIN check main.mdk; echo "store rc=$?"; }
+ref() { MEDAKA_NO_CHECK_STORE=1 timeout 120 $BIN check main.mdk; echo "no-store rc=$?"; }
+# A: base exports its own intBitAnd, with `export` on the clause
+printf 'intBitAnd : Int -> Int -> Int\nexport intBitAnd a _ = a\n\nexport\nz = 1\n' > base.mdk
+chk; chk
+# B: base keeps it private; the project grants internal primitives
+printf 'intBitAnd : Int -> Int -> Int\nintBitAnd a _ = a\n\nexport\nz = 1\n' > base.mdk
+printf 'name = "p"\nallow-internal = true\n' > medaka.toml
+chk
+# grant removed: m must now be refused
+rm medaka.toml
+ref; chk; chk
