@@ -915,6 +915,9 @@ literal or a qualifier: with `d : String @"cfg/."`, `d ++ "./x"` and `d ++
 (if c then "./x" else "y")` close a `..`, `d ++ name` extends as the
 directory, and with `d : String @Exec ".."`, `d ++ name` is the whole domain.
 A value passed on with nothing appended keeps its qualifier as written.
+An exact element that a pattern takes in, a branch's or the label's reading of
+the qualifier, is that pattern's value from then on, and still stops where its
+text did: `(if c then d else "cfg/" ++ name) ++ "./x"` closes a `..`.
 
 A value read through a pattern of a qualifier that compares text may still
 end in `/.`, a spelling the pattern does not record, and `k ++ "./x"` for

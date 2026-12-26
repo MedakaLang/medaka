@@ -623,11 +623,15 @@ operandsOf : Authority -> List Authority
 operandsOf (AJoin ms) = ms
 operandsOf m = [m]
 
--- The text of each exact element among the constants of [a], as it is
--- spelled; a Product's is its primary axis's.
+-- The text of each exact element of [a], as it is spelled; a Product's is
+-- its primary axis's.
 export
 authExactTexts : Authority -> List String
-authExactTexts a = flatMap exactText (constantsIn a)
+authExactTexts a = match authNorm a
+  AConst p => exactText p
+  AJoin ms => flatMap authExactTexts ms
+  AProduct ((_, v) :: _) => authExactTexts v
+  AVar _ | AProduct [] => []
 
 exactText : Param -> List String
 exactText (p@(PPrefix (Some s))) = if isPatternParam p then [] else [s]

@@ -17,7 +17,7 @@ import frontend.ast.{
   preludeQualified
 }
 import support.util.{
-  listLen, reverseL, mapOption, filterList, splitOnChar, startsWith
+  listLen, reverseL, mapOption, filterList, anyList, splitOnChar, startsWith
 }
 import list.{take}
 import map.{Map}
@@ -365,7 +365,9 @@ notSeen written q =
   if orderKey (authDomainTop written) /= "" then
     Shown q boundStops
   else
-    Shown q { atEdge |
+    let stops =
+      fold eitherStops atEdge (absorbedStops (authExactTexts written) q)
+    Shown q { stops |
       stBound = not (authIsTop q) && authRetagCovers (authDomainTop q) written,
     }
 
@@ -417,6 +419,9 @@ data Part = PartText String | PartUnseen | PartForm (List Reading)
 -- An exact element is judged by its own text throughout: a text is added to
 -- it as written, a part not seen closes the `..` it stops on
 -- (`authExtendClosed`), and a form is read from where it stops (`exactStops`).
+-- One that a pattern takes in (a branch's, the label's reading of a text
+-- qualifier, an append's) is that pattern's value from then on, and where it
+-- stopped joins the stops (`absorbedStops`).
 --
 -- A value read through a bound of normal forms has no spelling to extend.  A
 -- text that begins with a `/` extends every spelling of it alike; any other
@@ -436,11 +441,13 @@ appendSpelled : Shown -> Part -> Shown
 appendSpelled (Shown q from) (PartText s) =
   let read = readText from s
   let held = heldTo read q
-  Shown (authAppendSeen s held) { read.rdStops |
+  let appended = authAppendSeen s held
+  let lost = absorbedStops (map (++ s) (authExactTexts held)) appended
+  Shown appended { fold eitherStops read.rdStops lost |
     stBound = authAppendCovers s held,
   }
 appendSpelled (Shown q from) PartUnseen =
-  Shown (heldTo (readUnseen from) (authExtendClosed q)) atEdge
+  Shown (authExtendClosed (heldTo (readUnseen from) q)) atEdge
 appendSpelled (Shown q from) (PartForm table) =
   let read = readThrough (fold eitherStops from (exactStops q)) table
   let afterDot = entryAt 1 table
@@ -455,7 +462,18 @@ appendSpelled (Shown q from) (PartForm table) =
 -- where the rest of a value may stop, and a value read through a text
 -- qualifier is one whose exact elements it does not describe (`notSeen`).
 exactStops : Authority -> List Stops
-exactStops q = map (s => (readText atEdge s).rdStops) (authExactTexts q)
+exactStops q = map textStops (authExactTexts q)
+
+textStops : String -> Stops
+textStops s = (readText atEdge s).rdStops
+
+-- Where each of the exact [texts] that [after] no longer holds stops.  A
+-- pattern that takes an exact element in holds its value from then on, so
+-- where that value stops is the pattern's to say.
+absorbedStops : List String -> Authority -> List Stops
+absorbedStops texts after =
+  let kept = authExactTexts after
+  map textStops (filterList (s => not (anyList (== s) kept)) texts)
 
 heldTo : Reading -> Authority -> Authority
 heldTo read q =
@@ -1045,7 +1063,8 @@ joinBranches [q] = q
 joinBranches (q :: rest) = match (q, joinBranches rest)
   (Some (Shown a stopsA), Some (Shown b stopsB)) =>
     let joined = authWidenValue (authJoin a b)
-    let stops = eitherStops stopsA stopsB
+    let lost = absorbedStops (authExactTexts a ++ authExactTexts b) joined
+    let stops = fold eitherStops (eitherStops stopsA stopsB) lost
     let covered = authCoversSpelling a joined || authCoversSpelling b joined
     Some (Shown joined { stops | stBound = stops.stBound || covered })
   _ => None

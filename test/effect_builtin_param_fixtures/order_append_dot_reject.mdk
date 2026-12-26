@@ -65,5 +65,27 @@ open c n = rf ("cfg/." ++ (if c then "local-" else "") ++ n)
 named : (d : String @Exec "..") -> String -> <Exec "..*", Stdout> Unit
 named d n = ex (d ++ n)
 
+-- An exact text a branch's pattern takes in still stops on its `.`.
+branch : (d : String @"cfg/.") ->
+  Bool ->
+  String ->
+  <FileRead "cfg/*", Stdout> Unit
+branch d c n = rf ((if c then d else "cfg/" ++ n) ++ "./secret")
+
+stem : (d : String @"cfg/.") ->
+  Bool ->
+  String ->
+  <FileRead "cfg/*", Stdout> Unit
+stem d c n =
+  let s = if c then d else "cfg/" ++ n
+  rf (s ++ "." ++ n)
+
+result : (d : String @"cfg/.") -> Bool -> String -> String @"cfg/*"
+result d c n = (if c then d else "cfg/" ++ n) ++ "./secret"
+
+-- So does one that the label's reading of the qualifier puts under a pattern.
+retagged : (d : String @("./a/." | "a/*")) -> <FileRead "a/*", Stdout> Unit
+retagged d = rf (d ++ "./secret")
+
 main : <Stdout> Unit
 main = println "x"

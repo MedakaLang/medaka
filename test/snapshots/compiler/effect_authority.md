@@ -1,5 +1,5 @@
 # META
-source_lines=860
+source_lines=884
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -14,9 +14,9 @@ stages=DESUGAR,MARK
 
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
-  unspelledParam, dantichain, dresidue, dsubAny, djoinN, setCardCap,
-  productNorm, renderAxisVal, lookupAxis, domainKey, orderKey, orderLabel,
-  retagParam, joinsInAnyGrouping, patternKeepsSuffix
+  extendClosedParam, unspelledParam, dantichain, dresidue, dsubAny, djoinN,
+  setCardCap, productNorm, renderAxisVal, lookupAxis, domainKey, orderKey,
+  orderLabel, retagParam, joinsInAnyGrouping, patternKeepsSuffix
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -226,6 +226,12 @@ authTop top = AConst (subTopOf top)
 export
 authExtend : Authority -> Authority
 authExtend a = mapConstants extendParam (_ => True) a
+
+-- `authExtend` where the suffix may be empty or begin with a `/`
+-- (`extendClosedParam`).
+export
+authExtendClosed : Authority -> Authority
+authExtendClosed a = mapConstants extendClosedParam (_ => True) a
 
 export
 authAppend : String -> Authority -> Authority
@@ -621,6 +627,24 @@ operandsOf : Authority -> List Authority
 operandsOf (AJoin ms) = ms
 operandsOf m = [m]
 
+-- The text of each exact element of [a], as it is spelled; a Product's is
+-- its primary axis's.
+export
+authExactTexts : Authority -> List String
+authExactTexts a = match authNorm a
+  AConst p => exactText p
+  AJoin ms => flatMap authExactTexts ms
+  AProduct ((_, v) :: _) => authExactTexts v
+  AVar _ | AProduct [] => []
+
+exactText : Param -> List String
+exactText (p@(PPrefix (Some s))) = if isPatternParam p then [] else [s]
+exactText (p@(PPath (Some s))) = if isPatternParam p then [] else [s]
+exactText (p@(PProgram (Some s))) = if isPatternParam p then [] else [s]
+exactText (PProduct ((_, v) :: _)) = exactText v
+exactText (PUnit | PSet _ | PPrefix None | PPath None | PProgram None | PProduct []) =
+  []
+
 isTextElement : Param -> Bool
 isTextElement (PPrefix (Some _)) = True
 isTextElement _ = False
@@ -864,7 +888,7 @@ paramElements (PSet (Some xs)) = xs
 paramElements p = [trimLeft (drender p)]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "extendClosedParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -918,6 +942,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authTop" ((PVar "top")) (EApp (EVar "AConst") (EApp (EVar "subTopOf") (EVar "top"))))
 (DTypeSig true "authExtend" (TyFun (TyCon "Authority") (TyCon "Authority")))
 (DFunDef false "authExtend" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
+(DTypeSig true "authExtendClosed" (TyFun (TyCon "Authority") (TyCon "Authority")))
+(DFunDef false "authExtendClosed" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendClosedParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
 (DTypeSig true "authAppend" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authAppend" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EApp (EVar "appendParam") (EVar "suffix"))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
 (DTypeSig true "authUnspelled" (TyFun (TyCon "Authority") (TyCon "Authority")))
@@ -1021,6 +1047,14 @@ paramElements p = [trimLeft (drender p)]
 (DTypeSig false "operandsOf" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority"))))
 (DFunDef false "operandsOf" ((PCon "AJoin" (PVar "ms"))) (EVar "ms"))
 (DFunDef false "operandsOf" ((PVar "m")) (EListLit (EVar "m")))
+(DTypeSig true "authExactTexts" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "authExactTexts" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "exactText") (EVar "p"))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EVar "flatMap") (EVar "authExactTexts")) (EVar "ms"))) (arm (PCon "AProduct" (PCons (PTuple PWild (PVar "v")) PWild)) () (EApp (EVar "authExactTexts") (EVar "v"))) (arm (POr (PCon "AVar" PWild) (PCon "AProduct" (PList))) () (EListLit))))
+(DTypeSig false "exactText" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "exactText" ((PAs "p" (PCon "PPrefix" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
+(DFunDef false "exactText" ((PAs "p" (PCon "PPath" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
+(DFunDef false "exactText" ((PAs "p" (PCon "PProgram" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
+(DFunDef false "exactText" ((PCon "PProduct" (PCons (PTuple PWild (PVar "v")) PWild))) (EApp (EVar "exactText") (EVar "v")))
+(DFunDef false "exactText" ((POr (PCon "PUnit") (PCon "PSet" PWild) (PCon "PPrefix" (PCon "None")) (PCon "PPath" (PCon "None")) (PCon "PProgram" (PCon "None")) (PCon "PProduct" (PList)))) (EListLit))
 (DTypeSig false "isTextElement" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "isTextElement" ((PCon "PPrefix" (PCon "Some" PWild))) (EVar "True"))
 (DFunDef false "isTextElement" (PWild) (EVar "False"))
@@ -1101,7 +1135,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "paramElements" ((PVar "p")) (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "extendClosedParam" false) (mem "unspelledParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "orderKey" false) (mem "orderLabel" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false) (mem "patternKeepsSuffix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -1155,6 +1189,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authTop" ((PVar "top")) (EApp (EVar "AConst") (EApp (EVar "subTopOf") (EVar "top"))))
 (DTypeSig true "authExtend" (TyFun (TyCon "Authority") (TyCon "Authority")))
 (DFunDef false "authExtend" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
+(DTypeSig true "authExtendClosed" (TyFun (TyCon "Authority") (TyCon "Authority")))
+(DFunDef false "authExtendClosed" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendClosedParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
 (DTypeSig true "authAppend" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authAppend" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EApp (EVar "appendParam") (EVar "suffix"))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
 (DTypeSig true "authUnspelled" (TyFun (TyCon "Authority") (TyCon "Authority")))
@@ -1258,6 +1294,14 @@ paramElements p = [trimLeft (drender p)]
 (DTypeSig false "operandsOf" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority"))))
 (DFunDef false "operandsOf" ((PCon "AJoin" (PVar "ms"))) (EVar "ms"))
 (DFunDef false "operandsOf" ((PVar "m")) (EListLit (EVar "m")))
+(DTypeSig true "authExactTexts" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "authExactTexts" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "exactText") (EVar "p"))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EApp (EDictApp "flatMap") (EVar "authExactTexts")) (EVar "ms"))) (arm (PCon "AProduct" (PCons (PTuple PWild (PVar "v")) PWild)) () (EApp (EVar "authExactTexts") (EVar "v"))) (arm (POr (PCon "AVar" PWild) (PCon "AProduct" (PList))) () (EListLit))))
+(DTypeSig false "exactText" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "exactText" ((PAs "p" (PCon "PPrefix" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
+(DFunDef false "exactText" ((PAs "p" (PCon "PPath" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
+(DFunDef false "exactText" ((PAs "p" (PCon "PProgram" (PCon "Some" (PVar "s"))))) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EListLit) (EListLit (EVar "s"))))
+(DFunDef false "exactText" ((PCon "PProduct" (PCons (PTuple PWild (PVar "v")) PWild))) (EApp (EVar "exactText") (EVar "v")))
+(DFunDef false "exactText" ((POr (PCon "PUnit") (PCon "PSet" PWild) (PCon "PPrefix" (PCon "None")) (PCon "PPath" (PCon "None")) (PCon "PProgram" (PCon "None")) (PCon "PProduct" (PList)))) (EListLit))
 (DTypeSig false "isTextElement" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "isTextElement" ((PCon "PPrefix" (PCon "Some" PWild))) (EVar "True"))
 (DFunDef false "isTextElement" (PWild) (EVar "False"))

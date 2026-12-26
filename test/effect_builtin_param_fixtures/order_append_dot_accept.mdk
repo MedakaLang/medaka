@@ -73,5 +73,9 @@ under : (d : String @(".." | "src/*")) ->
   <FileRead "../*", FileRead "src/*", Stdout> Unit
 under d = rf (d ++ "/x")
 
+-- Two dots written after a name are part of that name.
+twoDots : (d : String @"cfg/v") -> String -> <FileRead "cfg/v*", Stdout> Unit
+twoDots d n = rf (d ++ ".." ++ n)
+
 main : <Stdout> Unit
 main = println "x"
