@@ -22,7 +22,7 @@ import env
 import string.{
   contains, endsWith, join, replaceAll, split, startsWith, trimRight
 }
-import list.{head, reverse}
+import list.{head, reverse, zip}
 
 fixtures : Unit -> <IO> String
 fixtures () = underRoot "test/build_cmd_fixtures"
@@ -2850,3 +2850,110 @@ test "unit build: several lowering processes store what one stores" = withScratc
         ]
       (Err e, _) => fail e
       (_, Err e) => fail e)
+
+-- [text] damaged as [n] says: the last byte another, the second half gone, or
+-- nothing left.
+damagedText : Int -> String -> String
+damagedText n text = match n % 3
+  0 => stringSlice 0 (stringLength text - 1) text ++ "#"
+  1 => stringSlice 0 (stringLength text / 2) text
+  _ => ""
+
+-- Damage every file under [store] whose name ends in one of [endings].  How
+-- many there were.
+damageAll : String ->
+  List String ->
+  <Exec, FileRead, FileWrite> Result String Int
+damageAll store endings = do
+  (_, out, _) <- boundedVerb "find" [store, "-type", "f"]
+  let wanted =
+    filter
+      (path => path /= "" && any (e => endsWith e path) endings)
+      (split "\n" out)
+  -- an object is not text, and what is written in its place need not be
+  traverse
+    ((n, path) =>
+      writeFile path (damagedText n (resultOr "not text" (readFile path))))
+    (zip [0..=length wanted] wanted)
+  Ok (length wanted)
+
+-- What a store may hold damaged, and what goes with it: without a unit's
+-- object its IR is read, and without the program's record every unit is found
+-- by its key.
+damages : List (String, List String, List String)
+damages = [
+  ("the units' IR", [".ll"], ["*.o"]),
+  ("the objects", [".o"], []),
+  ("the rows", [".rows"], ["prog-*"]),
+  ("the facts", [".facts"], ["prog-*"]),
+  ("what the units tell", [".iface"], ["prog-*"]),
+  ("the names read", [".reads"], ["prog-*"]),
+  ("the lists of keys", [".keys"], ["prog-*"]),
+  ("the record", [".rec"], []),
+  ("everything", [""], []),
+]
+
+-- Build the program at [work] over its store without the files named as
+-- [dropped] and with those ending in one of [endings] damaged: how many were,
+-- and the binary.
+builtOverDamage : String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String)
+builtOverDamage work endings dropped = do
+  let store = "\{work}/store"
+  let bin = "\{work}/again.bin"
+  _ <- traverse
+    (name => boundedVerb "find" [store, "-name", name, "-delete"])
+    dropped
+  n <- damageAll store endings
+  _ <- unitBuild store "\{work}/main.mdk" bin
+  Ok (n, bin)
+
+test "unit build: a damaged file in the store is as one that is not there" = withScratchDir
+  (work => match (
+    writeTree work [
+      ("shapes.mdk", shapesSrc),
+      ("mid.mdk", midSrc),
+      ("inner.mdk", innerSrc),
+      ("outer.mdk", outerSrc),
+      ("main.mdk", parallelMain),
+    ],
+    bothBuilds work "\{work}/main.mdk",
+  )
+    (Ok (), Ok (whole, _)) =>
+      expectAll
+        (map
+          ((what, endings, dropped) => labelFail
+            what
+            (match builtOverDamage work endings dropped
+              Err e => fail e
+              Ok (n, bin) => expectAll [
+                expectAtLeast 1 n,
+                sameRun [] 0 [] whole bin,
+              ]))
+          damages)
+    (Err e, _) => fail e
+    (_, Err e) => fail e)
+
+-- A file where the directory should be takes no write, whoever runs this.
+test "unit build: a store that takes no write is as no store" = withScratchDir
+  (work => match (
+    writeTree work [
+      ("shapes.mdk", shapesSrc),
+      ("mid.mdk", midSrc),
+      ("inner.mdk", innerSrc),
+      ("outer.mdk", outerSrc),
+      ("main.mdk", parallelMain),
+      ("closed", "no directory\n"),
+    ],
+    bothBuilds work "\{work}/main.mdk",
+    buildWith
+      (unitSets "\{work}/closed")
+      "\{work}/main.mdk"
+      "\{work}/closed.bin",
+  )
+    (Ok (), Ok (whole, _), Ok ()) => sameRun [] 0 [] whole "\{work}/closed.bin"
+    (Err e, _, _) => fail e
+    (_, Err e, _) => fail e
+    (_, _, Err e) => fail e)

@@ -186,7 +186,7 @@ corruptAndRebuild w rdir victim src =
       (boundedVerb "clang" ["-c", nomainC, "-o", victim]),
     noMainCheck victim,
     gradeExit
-      "rebuild over corrupt cache entry (rtObjUsable, #2233)"
+      "rebuild over corrupt cache entry (cachedWhole, #2233)"
       (spawn (repairEnv rdir) (buildArgs src "\{w}/repair_out")),
     repaired victim,
   ]

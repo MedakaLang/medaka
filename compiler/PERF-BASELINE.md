@@ -165,7 +165,7 @@ under `## Table` above and "The first-ever build" under the targets section.
    project on the machine — so a per-project `.medaka/` would store N identical
    copies and litter user repositories for no benefit. Follows XDG convention.
 3. **A cache HIT is sanity-checked before it is trusted** (#2233 item 2,
-   `rtObjUsable` in `compiler/driver/build_cmd.mdk`). `medaka_rt.c` owns
+   `cachedWhole` in `compiler/driver/build_vm_runtime.mdk`). `medaka_rt.c` owns
    `int main`, so an object that does not define it is unusable whatever its
    size; a crash mid-writeback used to leave such an object in place and fail
    the NEXT build with `undefined reference to 'main'`, an error pointing
