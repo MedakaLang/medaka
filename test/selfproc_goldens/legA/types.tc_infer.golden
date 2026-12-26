@@ -126,6 +126,7 @@ inferMatch : TcEnv -> Option Mono -> Expr -> List Arm -> Mono
 inferMemberClauses : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> List Atom
 inferMemberRow : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> EffRow
 inferPart : TcEnv -> Expr -> Mono -> Mono
+inferPinnedAt : TcEnv -> Expr -> Ty -> Mono -> Mono
 inferProduced : TcEnv -> List Expr -> List (Option Loc, Mono)
 inferRecLet : TcEnv -> Option Mono -> String -> Option Loc -> BinderId -> Expr -> Expr -> Mono
 inferRecordCreate : TcEnv -> String -> TyConOrigin -> List FieldAssign -> Mono

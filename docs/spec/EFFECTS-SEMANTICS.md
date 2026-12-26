@@ -1003,6 +1003,17 @@ returns a plain `String`. Where the bound of a slot is still being inferred
 (`pairUp one ["etc/x"]` for `pairUp : a -> List a -> List a`), a literal adds
 its text to it, as a literal passed directly does.
 
+A container literal (`Map { 1 => "cfg/x" }`, `Set { … }`, a user type's
+`Name { … }`) builds a new value too. Its entries are stored at the type the
+container's `FromEntries` instance gives them, so where the type it is written
+against writes a bound and the container has one such instance, that instance
+is taken before the entries are read (`DICT-SEMANTICS.md` §3, "At a container
+literal"), and each entry meets its slot as a member of a list does: under
+`Map Int (String @"cfg/*")`, `Map { 1 => "cfg/x" }` is accepted and
+`Map { 1 => "etc/x" }` is refused at the entry. A container with two
+`FromEntries` instances commits to neither, and its entries are read first, as
+parts with a type of their own.
+
 The type a new value is written against is a signature's result, an
 annotation, a field's type, the parameter it is passed to, and the type of the
 `if`, `match`, `let` or block it ends. A value that exists already is judged by

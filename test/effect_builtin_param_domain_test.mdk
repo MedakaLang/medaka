@@ -1865,3 +1865,35 @@ test "a row that bounds one of two joined domains is overstepped in either branc
     "domain_mixed_link_reject.mdk:24:32: performs <Var> where only <Store, Var {\"x\"}> is allowed",
     "domain_mixed_link_reject.mdk:27:32: performs <Var> where only <Store, Var {\"x\"}> is allowed",
   ]
+
+test "a container literal's entries take the type its one instance gives, before they are read" = expectAll
+  [
+    expectCheckAccept (fixture "literal_entry_bound_accept.mdk"),
+    expectVerbExitStartsWithAndContains
+      "run"
+      [fixture "literal_entry_bound_accept.mdk"]
+      0
+      "Some \"cfg/x\"\n[\"cfg/x\", \"cfg/y\"]\nBag [\"cfg/one\", \"cfg/two\"]\nSome [\"cfg/x\"]\n"
+      ["(1, 1, [1, 0])", "([\"cfg/x\"], [], [\"cfg/y\"])"],
+  ]
+
+-- `check` says of [path] nothing about an instance: the errors that hold
+-- [needle] in its output.
+expectNoErrorHolding : String -> String -> <Exec, IO> Expectation
+expectNoErrorHolding needle path = match runMedaka ["check", path]
+  Err e => fail "\{path}: could not run `medaka check`: \{e}"
+  Ok (_, out) => expectEqual [] (filter (contains needle) (lines out))
+
+test "an entry of a container literal outside the declared bound is not reported as a missing instance" =
+  expectNoErrorHolding "no impl of" (fixture "literal_entry_bound_reject.mdk")
+
+test "an entry of a container literal outside the declared bound is refused at the entry" = expectCheckReject
+  (fixture "literal_entry_bound_reject.mdk")
+  [
+    "literal_entry_bound_reject.mdk:19:21: `plain` reaches the whole domain where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_entry_bound_reject.mdk:22:35: `outside` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_entry_bound_reject.mdk:25:14: `named` reaches \"b/*\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_entry_bound_reject.mdk:28:31: `nested` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_entry_bound_reject.mdk:31:27: `argument` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"; stay within the bound, or widen it",
+    "literal_entry_bound_reject.mdk:34:17: type mismatch: Int vs String",
+  ]
