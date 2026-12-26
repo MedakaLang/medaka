@@ -45,11 +45,29 @@ checks client server = do
   () <- N.close server
   Ok ()
 
+-- A line's end is LF or CRLF; a CR anywhere else is part of the line.
+linesOf : Connection * -> Connection * -> <Net, Stdout> Result IoError Unit
+linesOf client server = do
+  () <- N.sendString server "a\r\nb\n\r\nc\rd\ne\r"
+  () <- N.close server
+  printLines client
+
+printLines : Connection * -> <Net, Stdout> Result IoError Unit
+printLines conn = match N.recvLine conn
+  Ok (Some line) =>
+    println "line: \{debug line}"
+    printLines conn
+  Ok None => Ok ()
+  Err e => Err e
+
 main = match (do
   lis <- N.listen "127.0.0.1" 0
   port <- N.listenPort lis
   client <- N.connect "127.0.0.1" port
   server <- N.accept lis
-  checks client server)
+  () <- checks client server
+  second <- N.connect "127.0.0.1" port
+  peer <- N.accept lis
+  linesOf second peer)
   Ok () => println "done"
   Err e => println (toHostText e)

@@ -228,7 +228,7 @@ recvLine : Connection h -> <Net h> Result IoError (Option String)
 recvLine conn
 ```
 
-Receives one line, without its newline.
+Receives one line, without its line end, `\n` or `\r\n`.
 
 `None` when the peer has closed the connection and nothing was pending.
 A final line with no newline is still returned. Reads one byte per call,

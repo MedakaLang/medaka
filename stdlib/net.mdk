@@ -39,7 +39,7 @@ import bytes.{Bytes, fromArrayAssumeByteDomain}
 import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
 import net.ip_addr.{IpAddr}
-import vector.{Vector, new, pushInPlace, toArray}
+import vector.{Vector, last, new, pushInPlace, toArray, truncateInPlace}
 import string.{contains, fromUtf8}
 import time.duration.{Duration, micros, millis, nanos, toMillis}
 import u8 as U8
@@ -298,12 +298,13 @@ recvLineLoop conn buf = go ()
         else
           let b = U8.toInt chunk[0]
           if b == 10 then
+            if last buf == Some 13 then truncateInPlace (length buf - 1) buf
             Ok (Some (fromUtf8 (toArray buf)))
           else
             pushInPlace b buf
             go ()
 
-{- | Receives one line, without its newline.
+{- | Receives one line, without its line end, `\n` or `\r\n`.
 
    `None` when the peer has closed the connection and nothing was pending.
    A final line with no newline is still returned. Reads one byte per call,
