@@ -199,7 +199,7 @@ import types.tc_foreign.{
 }
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
-import list.{findMap, last, updateAt}
+import list.{findMap, last, take, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, typeScopeIn
@@ -1075,7 +1075,10 @@ checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
         mctx.mcCells.funConstraintDeclaredRef.value)
       gctx.crossRun.crossModuleFunConstraintDeclaredQualRef.value
   gctx.crossRun.crossModuleMethodPredicateSlotsRef :=
-    mctx.mcCells.methodPredicateSlotsRef.value
+    ownMethodSlotRows
+      prog
+      gctx.crossRun.crossModuleMethodPredicateSlotsRef.value
+      mctx.mcCells.methodPredicateSlotsRef.value
   gctx.crossRun.crossModuleMethodPredicateSlotsQualRef :=
     qualPrepend
       (emptyMethodModulePredicateSlots mid prog
@@ -3417,6 +3420,23 @@ attributeSchemeOblsGo mid progNames seen0 entries0 = go seen0 entries0
       | omHasKey (fst (fst e)) seen = go seen rest
       | otherwise =
         ((mid, fst (fst e)), snd e) :: go (omInsert (fst (fst e)) () seen) rest
+
+-- The method-slot table a module's check leaves the modules after it: [before],
+-- the table it began from, behind the rows [rows] holds in front of it for the
+-- interfaces [prog] declares.  A check also builds the rows of interfaces no module
+-- before it read (`growMethodRows`), whichever module that falls to in a drive.  The
+-- drive's row universe answers for those, so they are left out here: what a module
+-- records is then the same whatever was checked before it.
+ownMethodSlotRows : List Decl ->
+  List (String, List MethodPredicateSlot) ->
+  List (String, List MethodPredicateSlot) ->
+  List (String, List MethodPredicateSlot)
+ownMethodSlotRows prog before rows =
+  let own = namesToSet (ifaceMethodSlotKeys prog) omEmpty
+  filterList
+      (e => omHasKey (fst e) own)
+      (take (listLen rows - listLen before) rows)
+    ++ before
 
 -- The method analog of `attributeModuleEntries`: attribute each method whose INTERFACE is declared in [prog]
 -- (carrying a methodPredicateSlotsRef entry) to [mid].  Keyed by the interface's module —
