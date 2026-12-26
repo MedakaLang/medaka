@@ -141,6 +141,7 @@ inferUnop : DynCtx -> String -> Mono -> Mono
 inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferValueField : TcEnv -> Expr -> EvId -> Mono
 inferVar : TcEnv -> String -> Mono
+inferVarBindingId : TcEnv -> String -> Int -> EnvBinding -> Mono
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono

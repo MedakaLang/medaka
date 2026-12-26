@@ -1651,3 +1651,87 @@ test "an ill-typed test is a located error of its file on both engines" = inTree
       1
       ["untyped/bad_test.mdk:3:", "type mismatch"]
       ["E-PANIC", "compiler/eval", "passed"])
+
+storedFixtures : List (String, String)
+storedFixtures = [
+  ("stored/lib.mdk", """
+    export
+    twice : Int -> Int
+    twice n = n + n
+    """),
+  (
+    "stored/lib_test.mdk",
+    """
+      import lib.{twice}
+      import test.{expectEqual}
+
+      test "twice" = expectEqual 6 (twice 3)
+      """,
+  ),
+]
+
+-- `medaka test` of [target] with its phases timed and [sets] in its
+-- environment: the exit code and everything it printed.
+timedTest : List String -> String -> <Exec, IO> Result String (Int, String)
+timedTest sets target =
+  -- `make` and the gate runner turn the check store off for what they run.
+  let argv =
+    [
+        "-u", "MEDAKA_NO_CHECK_STORE", "-u", "MEDAKA_NO_INTERFACE",
+        "MEDAKA_PERF=1"
+      ]
+      ++ sets
+      ++ [medakaBin (), "test", target]
+  match boundedVerb "env" argv
+    Err e => Err "could not spawn medaka test on \{target}: \{e}"
+    Ok (code, out, err) => Ok (code, out ++ err)
+
+-- The row a run prints when it elaborates the target's graph itself.
+ownGateRow : String
+ownGateRow = "[perf] test-gate"
+
+test "a compiled run of a clean test file is judged by `medaka check` over the check store, and a refusal is still the test verb's own" = inTree
+  storedFixtures
+  (dir =>
+    let target = "\{dir}/stored/lib_test.mdk"
+    let store = ["MEDAKA_CHECK_STORE=\{dir}/store"]
+    let ran = do
+      first <- timedTest store target
+      again <- timedTest store target
+      without <- timedTest ["MEDAKA_NO_CHECK_STORE=1"] target
+      _ <- writeFile
+        "\{dir}/stored/lib.mdk"
+        "export\ntwice : Int -> Int\ntwice n = n + \"n\"\n"
+      broken <- timedTest store target
+      Ok (first, again, without, broken)
+    match ran
+      Err e => fail e
+      Ok ((firstCode, first), (againCode, again), (withoutCode, without), (brokenCode, broken)) => expectAll
+        [
+          expectEach [
+            ("the first run passes", expectTextContainsAll ["1 passed"] first),
+            ("and elaborates nothing itself", expectAbsent [ownGateRow] first),
+            ("the second run passes", expectTextContainsAll ["1 passed"] again),
+            ("and elaborates nothing itself", expectAbsent [ownGateRow] again),
+            (
+              "with no store the run elaborates the graph",
+              expectTextContainsAll [ownGateRow, "1 passed"] without,
+            ),
+            (
+              "a broken import is refused in the test verb's words, by its own gate",
+              expectTextContainsAll
+                [
+                  ownGateRow,
+                  "requires it to `medaka check` first",
+                  "type mismatch",
+                ]
+                broken,
+            ),
+          ],
+          if [firstCode, againCode, withoutCode] == [0, 0, 0]
+            && brokenCode /= 0 then
+            pass
+          else
+            fail
+              "exit codes \{debug [firstCode, againCode, withoutCode, brokenCode]}: the clean runs exit 0 and the broken one does not",
+        ])

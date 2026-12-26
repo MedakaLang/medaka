@@ -38,6 +38,7 @@ import driver.build_vm_runtime.{
   fileDigest, linkVmRuntime, runtimeDigest, runtimeUnitArchive, touchEach
 }
 import driver.cc_version.{ccVersion, ccVersionText, installedDir}
+import driver.unit_objects.{UnitObjects(..), unitObjects}
 import driver.interface_files.{
   PreludeInputs(..),
   preludeCompilerEnv,
@@ -2588,7 +2589,23 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         -- A linker reads archives left to right, and the VM's extern
         -- adapters call into the process runtime.
         Ok (vm ++ [process, stdio])
-      let unitInputs = unitInputsBeside llPath
+      -- The units of a unit build, each as its object when the cache holds or
+      -- can make one.  A link with LTO takes bitcode objects, made under the
+      -- flag that asks for them.
+      let unitMade =
+        unitObjects
+          cc
+          (unitFlags ++ ltoCflags lto)
+          (envOr "MEDAKA_NO_OBJ_CACHE" "" == "")
+          (unitInputsBeside llPath)
+      let unitInputs = unitMade.uoInputs
+      let tUnits = now ()
+      if not (isEmpty unitInputs) then
+        emitPhase
+          perfOn
+          "unit-obj"
+          (tUnits - tRtObj)
+          "\{intToString unitMade.uoCompiled} compiled, \{intToString unitMade.uoReused} reused"
       let objInputs runtimes =
         if preludeObj == "" then
           [llPath] ++ unitInputs ++ [rtInput] ++ runtimes
@@ -2625,7 +2642,7 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         process <- runtimeInputs
         linkWithGcFallback cc (argsWith process) gcLibs
       let tClang = now ()
-      emitPhase perfOn "clang" (tClang - tRtObj) inputAbs
+      emitPhase perfOn "clang" (tClang - tUnits) inputAbs
       match ccRes
         Err e => buildErr "error: linking \{inputAbs} failed\n\{e}"
         Ok _ => match unlinkedOutput cc outPath

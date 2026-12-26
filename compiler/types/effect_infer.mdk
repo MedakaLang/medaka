@@ -6,7 +6,8 @@ import types.effect_domain.{
 }
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authWidenValue, authDomainTop,
-  authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen
+  authInOrder, authIsTop, authRetag, authHoldSuffix, authAppendSeen,
+  authUnspelled, authCoversSpelling, authAppendCovers, authRetagCovers
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -14,7 +15,9 @@ import frontend.ast.{
   DoStmt(..), Ty(..), TyConOrigin(..), patBoundNames, sameTyConHead,
   preludeQualified
 }
-import support.util.{listLen, reverseL, mapOption, filterList, splitOnChar}
+import support.util.{
+  listLen, reverseL, mapOption, filterList, splitOnChar, startsWith
+}
 import list.{take}
 import map.{Map}
 import map as IdMap
@@ -175,7 +178,7 @@ alphaSyntax top env lets (EVarAt x _) = varAuthority top env lets x
 -- lint-disable-next-line rule-list-as-set
 alphaSyntax top env lets (EDictAt x _ _) = varAuthority top env lets x
 alphaSyntax top env lets (EFieldAccess r f _) =
-  mapOption notSeen (typeQualifier top env (fieldType env lets r f))
+  typeShown top env (fieldType env lets r f)
 alphaSyntax top env lets (ELet _ _ (PVar x _ _) e1 e2) =
   forgetNested env lets
   alphaSyntax top (untyped [x] env) ((x, ALet e1) :: lets) e2
@@ -351,9 +354,19 @@ data Shown = Shown Authority Stops
 shownText : Param -> String -> Shown
 shownText top s = Shown (literalAuthority top s) (readText atEdge s).rdStops
 
--- A value read through its type: none of its text is seen.
-notSeen : Authority -> Shown
-notSeen q = Shown q atEdge
+-- A value read through its type: none of its text is seen.  A qualifier that
+-- compares text states the value's own text, so a text appended next extends
+-- it as written, unless reading it in this label's order puts one of its
+-- elements under another's pattern (`authRetagCovers`).  A path's or a program's states a bound of normal forms,
+-- which the value may be any spelling of (`boundStops`).
+notSeen : Authority -> Authority -> Shown
+notSeen written q =
+  if orderKey (authDomainTop written) /= "" then
+    Shown q boundStops
+  else
+    Shown q { atEdge |
+      stBound = not (authIsTop q) && authRetagCovers (authDomainTop q) written,
+    }
 
 -- The authority of a whole value.  A `..` it stops on is a component, as one
 -- at the edge of a written suffix is (`climbsBack`).
@@ -398,13 +411,31 @@ data Part = PartText String | PartUnseen | PartForm (List Reading)
 -- becomes a pattern at a part not seen; one that a form takes further is
 -- held to all the form shows, since where in the form it stopped being exact
 -- is not known.
+--
+-- A value read through a bound of normal forms has no spelling to extend.  A
+-- text that begins with a `/` extends every spelling of it alike; any other
+-- part extends what all of them begin (`authUnspelled`).
 appendPart : Shown -> Part -> Shown
-appendPart (Shown q from) (PartText s) =
+appendPart (shown@(Shown q from)) part =
+  if not from.stBound then
+    appendSpelled shown part
+  else
+    let stops = { from | stBound = False }
+    match part
+      PartText "" => shown
+      PartText s if startsWith "/" s => appendSpelled (Shown q stops) part
+      _ => appendSpelled (Shown (authUnspelled q) stops) part
+
+appendSpelled : Shown -> Part -> Shown
+appendSpelled (Shown q from) (PartText s) =
   let read = readText from s
-  Shown (authAppendSeen s (heldTo read q)) read.rdStops
-appendPart (Shown q from) PartUnseen =
-  Shown (authExtend (heldTo (readUnseen from) q)) atEdge
-appendPart (Shown q from) (PartForm table) =
+  let held = heldTo read q
+  Shown (authAppendSeen s held) { read.rdStops |
+    stBound = authAppendCovers s held,
+  }
+appendSpelled (Shown q from) PartUnseen =
+  Shown (heldTo (readUnseen from) (authExtend q)) atEdge
+appendSpelled (Shown q from) (PartForm table) =
   let read = readThrough from table
   Shown (heldTo read (authExtend q)) read.rdStops
 
@@ -467,7 +498,16 @@ mergeParts [] = []
 -- component's edge, as it is for a written suffix (`climbsBack`), so a part
 -- not seen closes a `..` before it and leaves the next text at an edge; a
 -- lone `.` beside one is not half a `..`.
-data Stops = Stops { stEdge : Bool, stDot : Bool, stDots : Bool, stName : Bool }
+--
+-- `stBound` is set for a value no text of which is seen, read through a bound
+-- of normal forms: its spelling is any the bound admits.
+data Stops = Stops {
+  stEdge : Bool,
+  stDot : Bool,
+  stDots : Bool,
+  stName : Bool,
+  stBound : Bool,
+}
 
 stopsIn : Int -> Stops
 stopsIn k = Stops {
@@ -475,6 +515,7 @@ stopsIn k = Stops {
   stDot = k == 1,
   stDots = k == twoDots,
   stName = k == 3,
+  stBound = False,
 }
 
 eitherStops : Stops -> Stops -> Stops
@@ -483,6 +524,7 @@ eitherStops a b = Stops {
   stDot = a.stDot || b.stDot,
   stDots = a.stDots || b.stDots,
   stName = a.stName || b.stName,
+  stBound = a.stBound || b.stBound,
 }
 
 stopStates : Stops -> List Int
@@ -512,8 +554,13 @@ eitherReading a b = Reading {
 
 noReading : Reading
 noReading = Reading {
-  rdStops =
-    Stops { stEdge = False, stDot = False, stDots = False, stName = False },
+  rdStops = Stops {
+    stEdge = False,
+    stDot = False,
+    stDots = False,
+    stName = False,
+    stBound = False,
+  },
   rdClimbed = False,
   rdSlashed = False,
 }
@@ -535,6 +582,20 @@ readThrough from table =
 atEdge : Stops
 atEdge = stopsIn 0
 
+-- Where a value read through a bound of normal forms may stop: at an edge
+-- (`"a/"`), on a `.` (`"a/."`) or in a name.  One that stops on a `..` either
+-- pops, and is within no bound but its own spelling, or is a parent directory
+-- (`".."` within `"../*"`), which a text extends only after a `/`
+-- (`unspelledParam`).
+boundStops : Stops
+boundStops = Stops {
+  stEdge = True,
+  stDot = True,
+  stDots = False,
+  stName = True,
+  stBound = True,
+}
+
 -- A component that may hold what [from] says, after the text [c], which has
 -- no `/`, is added to it.
 stepStops : Stops -> String -> Stops
@@ -551,6 +612,7 @@ stepStops from c =
         || from.stDots
         || from.stDot && c /= "."
         || from.stEdge && not (c == "." || c == ".."),
+    stBound = False,
   }
 
 -- A literal text read from the states [from]: each `/` ends a component, and
@@ -888,19 +950,17 @@ scopedAuthority : Param ->
   List (String, AlphaBinder) ->
   String ->
   Option Shown
-scopedAuthority top env lets x =
-  mapOption notSeen (typeQualifier top env (scopeType env lets x))
+scopedAuthority top env lets x = typeShown top env (scopeType env lets x)
 
 typedAuthority : Param -> AlphaEnv -> String -> Option Shown
-typedAuthority top env x =
-  mapOption notSeen (typeQualifier top env (env.aeVarType x))
+typedAuthority top env x = typeShown top env (env.aeVarType x)
 
 -- The authority a checked type states, where it states one.
-typeQualifier : Param -> AlphaEnv -> Option Mono -> Option Authority
-typeQualifier top env known = do
+typeShown : Param -> AlphaEnv -> Option Mono -> Option Shown
+typeShown top env known = do
   ty <- known
   match normalize ty
-    TQual _ q if qualifierKept env ty => Some (qualifierIn top q)
+    TQual _ q if qualifierKept env ty => Some (notSeen q (qualifierIn top q))
     _ => None
 
 qualifierKept : AlphaEnv -> Mono -> Bool
@@ -916,13 +976,18 @@ letInScope x ((n, e) :: rest) =
   if n == x then Some (e, rest) else letInScope x rest
 
 -- Every branch must be known for the join to say more than the top. The
--- join is a value's, so past the cap it is widened (`authWidenValue`).
+-- join is a value's, so past the cap it is widened (`authWidenValue`).  A
+-- join that covers a branch's exact element with a pattern has lost that
+-- element's spelling, and is read from then on as a value with none.
 joinBranches : List (Option Shown) -> Option Shown
 joinBranches [] = None
 joinBranches [q] = q
 joinBranches (q :: rest) = match (q, joinBranches rest)
   (Some (Shown a stopsA), Some (Shown b stopsB)) =>
-    Some (Shown (authWidenValue (authJoin a b)) (eitherStops stopsA stopsB))
+    let joined = authWidenValue (authJoin a b)
+    let stops = eitherStops stopsA stopsB
+    let covered = authCoversSpelling a joined || authCoversSpelling b joined
+    Some (Shown joined { stops | stBound = stops.stBound || covered })
   _ => None
 
 collectBinds : List LetBind ->
