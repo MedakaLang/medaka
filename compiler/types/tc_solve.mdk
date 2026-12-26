@@ -229,6 +229,7 @@ import types.repr.{
   tupleSpine,
 }
 import map.{Map}
+import support.name_index.{niFromPairs}
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
@@ -2469,7 +2470,7 @@ export
 methodReturnProbeSpelling : ModuleCtx -> MethodSchemeRow -> Unit
 methodReturnProbeSpelling mctx row =
   mctx.mcCells.methodAliasEntriesRef :=
-    omInsert "make" (row.msrIface, row.msrTyparams, row.msrType, []) omEmpty
+    niFromPairs [("make", (row.msrIface, row.msrTyparams, row.msrType, []))]
 
 export
 methodReturnProbeRouteKey : Route -> String

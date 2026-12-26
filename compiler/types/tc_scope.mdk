@@ -96,6 +96,8 @@ import support.util.{
   preludeModuleId,
 }
 import types.registry.{HeadKey(..), Registry, SpellingPop, spInsert}
+import hash_map as HM
+import support.name_index.{niHasKey, niLookup}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
   OrdMap
@@ -646,7 +648,7 @@ methodScopeHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
   None => MsAbsent
   Some (prog, cur) => match mctx.mcCells.methodScopeMemoRef.value
     (Some (lastName, lastScope), _) if lastName == n => lastScope
-    (_, memo) => match omLookup n memo
+    (_, memo) => match HM.get n memo
       Some s =>
         mctx.mcCells.methodScopeMemoRef := (Some (n, s), memo)
         s
@@ -660,10 +662,8 @@ methodScopeHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
             n
             cur
             mctx.mcGraph.declEnvsRef.value
-        mctx.mcCells.methodScopeMemoRef := (
-          Some (n, s),
-          omInsert n s (snd mctx.mcCells.methodScopeMemoRef.value),
-        )
+        HM.insertInPlace n s memo
+        mctx.mcCells.methodScopeMemoRef := (Some (n, s), memo)
         s
 
 -- The declaration this module's scope decides for [n], as the payload every
@@ -675,7 +675,7 @@ methodScopeHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
 export
 methodEntryHere : ModuleCtx -> String -> Option MethodEntry
 methodEntryHere mctx n =
-  match omLookup n mctx.mcCells.methodAliasEntriesRef.value
+  match niLookup n mctx.mcCells.methodAliasEntriesRef.value
     Some e => Some e
     None => match methodScopeHere mctx n
       MsOne r => Some r.mrEntry
@@ -937,7 +937,7 @@ reportAmbiguousAliasUse mctx k = match aliasUseBinding mctx k
 -- spellings its imports bring.
 aliasUseBinding : ModuleCtx -> String -> AliasKeyBinding
 aliasUseBinding mctx k
-  | omHasKey k mctx.mcCells.aliasMethodOriginsRef.value =
+  | niHasKey k mctx.mcCells.aliasMethodOriginsRef.value =
     aliasKeyIn mctx.mcGraph mctx.mcCells.currentModuleRef.value k
   | otherwise = AliasKeyUnknown
 

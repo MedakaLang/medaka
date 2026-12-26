@@ -95,6 +95,7 @@ import frontend.visibility.{
   nsInterfaces,
   nsTypes,
 }
+import support.name_index.{niLookup}
 import support.ordmap.{
   omEmpty,
   omFromNames,
@@ -2007,7 +2008,7 @@ envAlphaLets env = env.teAlphaLets
 export
 originMethodName : ModuleCtx -> String -> String
 originMethodName mctx name =
-  optionOr name (omLookup name mctx.mcCells.aliasMethodOriginsRef.value)
+  optionOr name (niLookup name mctx.mcCells.aliasMethodOriginsRef.value)
 
 -- One `methodIfaceHere`, not two.  Leg 1 (this reader) and Leg 3
 -- (`ieImplExistsForHead`) both need "which declaration does this module admit for
