@@ -2314,6 +2314,7 @@ recordFieldOrders (DData { dataCtors = variants }) =
 recordFieldOrders (DAttrib _ d) = recordFieldOrders d
 recordFieldOrders _ = []
 
+export
 variantFieldOrder : Variant -> List (String, List String)
 variantFieldOrder (Variant n (ConNamed fs _)) = [(n, map fieldName fs)]
 variantFieldOrder _ = []

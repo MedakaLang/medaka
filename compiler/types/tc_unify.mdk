@@ -109,7 +109,8 @@ import types.tc_diag_text.{
   interpolateHelp, indexRowMismatchMsg, joinMismatchMsg,
   paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
   renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
-  sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
+  sharedLabelClause, shapeMismatchHint, functionValueHint, typeMismatchMsg,
+  starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -2043,7 +2044,9 @@ typeMismatchReportRest dyn a b = match activeDo dyn
             help
         None => match (
           argumentNote dyn a b,
-          orElseOpt (shapeMismatchHint a b) (importedCalleeHelp dyn),
+          orElseOpt
+            (shapeMismatchHint a b)
+            (orElseOpt (importedCalleeHelp dyn) (functionValueHint a b)),
         )
           (Some note, Some help) =>
             pushTypeErrorHelp

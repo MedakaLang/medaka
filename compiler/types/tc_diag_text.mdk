@@ -18,6 +18,7 @@
 
 import types.type_spelling.{TypeScope, qualifyTypes}
 import types.tc_mono.{
+  isUnshaped,
   cohPpPair,
   dedupI,
   findTvName,
@@ -94,6 +95,7 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   listLen,
+  lookupAssoc,
   orElseOpt,
   reverseL,
   setRefName,
@@ -715,7 +717,121 @@ builtinHeadIs name t = headTyconMono t == Some (headKeyOfCon OriginBuiltin name)
 -- other: a value and its `Option`, an array and a list.
 export
 shapeMismatchHint : Mono -> Mono -> Option String
-shapeMismatchHint a b = orElseOpt (optionOfOtherHint a b) (arrayListHint a b)
+shapeMismatchHint a b =
+  orElseOpt
+    (optionOfOtherHint a b)
+    (orElseOpt
+      (arrayListHint a b)
+      (orElseOpt (intFloatHint a b) (orElseOpt (charHint a b) (refHint a b))))
+
+-- One side is an `Int`, the other a `Float`: neither converts to the other by
+-- itself.
+intFloatHint : Mono -> Mono -> Option String
+intFloatHint a b
+  | builtinHeadIs "Int" a && builtinHeadIs "Float" b
+    || builtinHeadIs "Float" a && builtinHeadIs "Int" b =
+    Some
+      "an `Int` is not converted to a `Float` by itself; write `intToFloat n`, or `floatToInt x` to drop a fraction"
+  | otherwise = None
+
+charHint : Mono -> Mono -> Option String
+charHint a b
+  | builtinHeadIs "Char" a && builtinHeadIs "String" b
+    || builtinHeadIs "String" a && builtinHeadIs "Char" b =
+    Some
+      "`'a'` is a `Char` and `\"a\"` a `String`; `charToStr c` makes a string of a character"
+  | otherwise = None
+
+-- One side is a `Ref`, the other a value it does not hold a cell of.
+refHint : Mono -> Mono -> Option String
+refHint a b
+  | isRef a /= isRef b && not (isUnshaped a || isUnshaped b) =
+    Some
+      "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"
+  | otherwise = None
+  where
+    isRef t = headTyconMono t == Some (headKeyOfCon OriginBuiltin "Ref")
+
+-- One side is a function and the other a value: an argument was left out, or a
+-- signature and its definition count their parameters differently.
+export
+functionValueHint : Mono -> Mono -> Option String
+functionValueHint a b = match (normalize a, normalize b)
+  (TFun _ _ _, TFun _ _ _) => None
+  (TFun d _ _, other) => valueSide d other
+  (other, TFun d _ _) => valueSide d other
+  _ => None
+  where
+    valueSide d other
+      | isUnshaped other = None
+      | builtinHeadIs "Unit" d =
+        Some
+          "one side is a function that was not called; give it its argument, `()`"
+      | otherwise =
+        Some
+          "one side is a function: a call is missing an argument or has two in the other order, or a definition and its signature take different numbers of parameters"
+
+-- The help of a goal of the prelude's interface [iface] at [arg] that no impl
+-- answers, where the type alone says what was meant: arithmetic on a string, on
+-- a list or on what a statement returns, or a function where its result was
+-- wanted.
+export
+shapeOfGoalHint : String -> Mono -> Option String
+shapeOfGoalHint "Num" arg
+  | builtinHeadIs "String" arg =
+    Some
+      "`+` adds numbers; join strings with `++`, and put a number in one as `\"total: \\{n}\"`"
+  | builtinHeadIs "List" arg = Some "`+` adds numbers; join lists with `++`"
+  | builtinHeadIs "Unit" arg = Some argumentInParens
+shapeOfGoalHint "Semigroup" arg
+  | builtinHeadIs "Unit" arg = Some argumentInParens
+shapeOfGoalHint _ arg = match normalize arg
+  TFun _ _ _ =>
+    Some "this value is a function, so a call is probably missing an argument"
+  _ => None
+
+-- The help of `xs[i] := v` at a list.
+export
+listElementHint : Mono -> Option String
+listElementHint target
+  | builtinHeadIs "List" target =
+    Some
+      "a `List` has no element to set; `updateAt i x xs` of `list` makes the changed list, and `array.fromList` an `Array`"
+  | otherwise = None
+
+argumentInParens : String
+argumentInParens =
+  "a call takes its argument before an operator does; write `println (a ++ b)`"
+
+-- The help of a field read on a value of no record type, which is how other
+-- languages call a function on it.
+export
+noMethodsHelp : String -> String
+noMethodsHelp fname =
+  "a value has no methods; a function comes before its arguments, as in `\{fname} x`"
+
+-- The help of a constraint on a type variable that is spelled as a built-in
+-- type in lower case: `int` in a signature is any type.
+lowerTypeNote : List String -> String
+lowerTypeNote names = match findMap (n => lookupAssoc n lowerTypes) names
+  Some ty =>
+    "; a lowercase name in a type is a type variable, and the type is `\{ty}`"
+  None => ""
+
+lowerTypes : List (String, String)
+lowerTypes = [
+  ("int", "Int"),
+  ("integer", "Int"),
+  ("float", "Float"),
+  ("double", "Float"),
+  ("string", "String"),
+  ("str", "String"),
+  ("bool", "Bool"),
+  ("boolean", "Bool"),
+  ("char", "Char"),
+  ("unit", "Unit"),
+  ("void", "Unit"),
+]
 
 isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"
@@ -1230,6 +1346,14 @@ notAFunctionMsgFor (Some name) tyName =
 notAFunctionMsgFor None tyName =
   "this expression has type \{tyName} and is not a function; it cannot be applied to an argument"
 
+-- The help of a value applied to `and` or `or`, the words other languages have
+-- for the operators.
+export
+wordOperatorHint : String -> Option String
+wordOperatorHint "and" = Some "`and` is not an operator; write `a && b`"
+wordOperatorHint "or" = Some "`or` is not an operator; write `a || b`"
+wordOperatorHint _ = None
+
 -- F-dimension actionable-fix hint carried as the `help` of `notAFunctionMsg`
 -- (2026-07-04): names the offending value when the spine head is a plain
 -- variable, else falls back to a name-free phrasing.  No mechanical `fix` — the
@@ -1727,12 +1851,20 @@ uncoveredGoalMsg binder varMaps iface args =
       let member = match owners
         (m, _) :: _ => m
         [] => ""
-      "the body of `\{member}` requires `\{pred}`, which its signature does not declare; add `\{pred} =>`"
+      match lowerTypeNote rendered
+        "" =>
+          "the body of `\{member}` requires `\{pred}`, which its signature does not declare; add `\{pred} =>`"
+        note =>
+          "the body of `\{member}` requires `\{pred}`, which its signature does not declare\{note}"
     DeclaredByAnnotation _ =>
       let written = match varMaps
         (_, ty, _) :: _ => ppTy ty
         [] => ""
-      "this expression requires `\{pred}`, which its annotation `\{written}` does not declare; add `\{pred} =>`"
+      match lowerTypeNote rendered
+        "" =>
+          "this expression requires `\{pred}`, which its annotation `\{written}` does not declare; add `\{pred} =>`"
+        note =>
+          "this expression requires `\{pred}`, which its annotation `\{written}` does not declare\{note}"
     DeclaredByMethod subject mty => match (map normalize args, rendered)
       ([TVar _], [vname]) =>
         "\{subject} requires `\{iface}` on the method's quantified type variable `\{vname}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
@@ -1838,8 +1970,11 @@ sigTooGeneralMsg name ty =
 
 export
 groundedSigVarMsg : String -> String -> String -> String
-groundedSigVarMsg vname name actual =
-  "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the body requires `\{actual}`; write that type in the signature or make the body work for every `\{vname}`"
+groundedSigVarMsg vname name actual = match lowerTypeNote [vname]
+  "" =>
+    "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the body requires `\{actual}`; write that type in the signature or make the body work for every `\{vname}`"
+  note =>
+    "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the body requires `\{actual}`\{note}"
 
 export
 siblingSharedSigVarMsg : String -> String -> String -> String

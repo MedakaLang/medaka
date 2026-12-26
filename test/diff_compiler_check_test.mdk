@@ -221,7 +221,7 @@ resolveLeg = Leg {
   pairedWith = None,
   golden = SiblingExpected,
   grade = SortedEqual,
-  fixtures = 22,
+  fixtures = 26,
 }
 
 -- | The multi-module resolve fixtures: each directory's own `order` file
@@ -755,13 +755,13 @@ test "an unknown module located by check --json carries the available modules in
   cycleTreeRun
     "unknown_json"
     [("e.mdk", """
-import nosuch.mod as N
+import nosuch as N
 
 main = 1
 """)]
     ["check", "--json", "@e.mdk"]
     [
-      "\"message\":\"unknown module: nosuch.mod; available modules:",
+      "\"message\":\"unknown module: nosuch; available modules:",
       "\"help\":\"available modules:",
       "\"range\":{\"end\"",
     ]

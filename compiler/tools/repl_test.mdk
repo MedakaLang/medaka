@@ -283,7 +283,11 @@ Set.size (S.fromList [1])
 """
   let expected = "\{banner}> > 1 : Int\n> > 2 : Int\n> > 3 : Int\n> > "
   expectEqual
-    (Ok (0, expected, "<repl>: unbound variable `Set`\n"))
+    (Ok (
+      0,
+      expected,
+      "<repl>: unbound variable `Set`\n  help: add `import set`, which binds the qualifier `Set`\n",
+    ))
     (prompt source)
 
 test "a function prints its general type and a value of a polymorphic type renders" =
@@ -644,6 +648,8 @@ twiceUp 2.5
 
 test "a definition keeps the type it was given when it was entered" = withScratchDir
   (dir =>
+    let refused =
+      "<repl>: type mismatch: Int vs Float\n  help: an `Int` is not converted to a `Float` by itself; write `intToFloat n`, or `floatToInt x` to drop a fraction\n"
     match (writeFile
       "\{dir}/la.mdk"
       """dbl : Num a => a -> a
@@ -658,7 +664,7 @@ twiceUp = dbl >> (n => n + 1)
           (Ok (
             0,
             "\{banner}> > val double : Num a => a -> a\n> val up : Int -> Int\n> 5 : Int\n> > 5 : Int\n> > ",
-            "<repl>: type mismatch: Int vs Float\n<repl>: type mismatch: Int vs Float\n",
+            refused ++ refused,
           ))
           (replIn dir defaultedSession))
 

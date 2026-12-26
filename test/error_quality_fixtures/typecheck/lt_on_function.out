@@ -5,3 +5,4 @@ error: test/error_quality_fixtures/typecheck/lt_on_function.mdk:4:11: no impl of
   |
 4 | ltFn f g = f < g
   |            ^
+  help: this value is a function, so a call is probably missing an argument

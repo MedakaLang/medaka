@@ -36,6 +36,7 @@ import types.tc_mono.{
 }
 import types.tc_diag_text.{
   abstractFieldMsg,
+  noMethodsHelp,
   ambiguousFieldDeclsMsg,
   existentialFieldReadMsg,
   fieldFixFrom,
@@ -53,7 +54,8 @@ import types.tc_diag_text.{
 }
 import types.tc_env.{lookupRecordByName, recordCandInfo}
 import types.tc_diag.{
-  ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt
+  ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
+  pushTypeErrorHelpFixAt
 }
 import types.tc_unify.{
   freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
@@ -90,7 +92,7 @@ import support.util.{
   anyList,
   contains,
   dedupBy,
-  editDistance,
+  typoDistance,
   filterList,
   isEmptyL,
   isNonEmptyL,
@@ -808,14 +810,20 @@ resolveFieldByOwners mctx te fname =
     Some pair => Some pair
     None => match owners
       [] =>
-        pushTypeError
-          mctx
-          TUnknownField
-          (noOwnerFieldMsg mctx fname (normalize te))
+        pushUndeclaredField mctx fname (normalize te)
         None
       _ => match normalize te
         TVar _ => resolveFieldUnknownReceiver mctx fname owners
         _ => resolveFieldOwnersNarrowed mctx te fname owners
+
+-- `xs.map f` on a value that is no record is a method call of another language.
+pushUndeclaredField : ModuleCtx -> String -> Mono -> Unit
+pushUndeclaredField mctx fname te =
+  let msg = noOwnerFieldMsg mctx fname te
+  match te
+    TFun _ _ _ => pushTypeError mctx TUnknownField msg
+    TVar _ => pushTypeError mctx TUnknownField msg
+    _ => pushTypeErrorHelp mctx TUnknownField msg (noMethodsHelp fname)
 
 noOwnerFieldMsg : ModuleCtx -> String -> Mono -> String
 noOwnerFieldMsg mctx fname (te@(TFun _ _ _)) =
@@ -1254,8 +1262,8 @@ bestFieldCandidate fname lim xs0 acc0 = go xs0 acc0
     go [] acc = acc
     go (c :: cs) acc
       | c == fname = go cs acc
-      | editDistance fname c > lim = go cs acc
-      | otherwise = go cs (keepBetterField c (editDistance fname c) acc)
+      | typoDistance fname c > lim = go cs acc
+      | otherwise = go cs (keepBetterField c (typoDistance fname c) acc)
 
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBetterField c d None = Some (c, d)

@@ -355,6 +355,26 @@ editDistance a b =
   editLastInt
     (editLoop (arrCharList (stringToChars a) 0) bs 1 (editInitRow 0 bs))
 
+-- The distance a misspelling is judged by: two neighbouring letters written in
+-- the other order are one slip, which `editDistance` counts as two.
+export
+typoDistance : String -> String -> Int
+typoDistance a b =
+  if swapsNeighbours
+    (arrCharList (stringToChars a) 0)
+    (arrCharList (stringToChars b) 0) then
+    1
+  else
+    editDistance a b
+
+swapsNeighbours : List Char -> List Char -> Bool
+swapsNeighbours (x :: xs) (y :: ys)
+  | x == y = swapsNeighbours xs ys
+  | otherwise = match (xs, ys)
+    (x2 :: xs2, y2 :: ys2) => x == y2 && x2 == y && xs2 == ys2
+    _ => False
+swapsNeighbours _ _ = False
+
 -- stringToChars yields an Array Char; the DP below walks lists, so materialize
 arrCharList : Array Char -> Int -> List Char
 arrCharList cs i

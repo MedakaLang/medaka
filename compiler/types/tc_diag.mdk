@@ -63,6 +63,8 @@ import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   appliedArgs,
+  listElementHint,
+  shapeOfGoalHint,
   helpedKey,
   boundaryAmbiguityMsg,
   findTupleCand,
@@ -661,7 +663,19 @@ sameMethodElsewhere mctx iface args =
 noImplHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
 noImplHelp mctx iface args = match deferredTwin mctx iface args
   Some twin => Some (deferredTwinAdvice iface.irName twin)
-  None => implOrOtherIfaceHelp mctx iface args
+  None => match noImplShapeHelp mctx iface args
+    None => implOrOtherIfaceHelp mctx iface args
+    help => help
+
+-- The help that the shape of the goal alone gives: a prelude interface wanted at
+-- a function, arithmetic at a string or a list, or an element of a list set.
+noImplShapeHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
+noImplShapeHelp mctx iface [arg]
+  | ifaceIsStdlibOwned mctx.mcGraph iface = shapeOfGoalHint iface.irName arg
+noImplShapeHelp mctx iface [target, _, _]
+  | iface.irName == "IndexMut" && ifaceIsStdlibOwned mctx.mcGraph iface =
+    listElementHint target
+noImplShapeHelp _ _ _ = None
 
 -- The type of a goal of one of the prelude's sequencing interfaces that implements
 -- the interface's deferred counterpart instead: a type whose values are recorded

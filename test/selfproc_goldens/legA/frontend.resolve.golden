@@ -20,6 +20,7 @@ ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
+asValueDuplicate : List String -> ResError -> ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 assignedField : FieldAssign -> String
 authorityParams : List String -> List (Option KindAnn) -> List String
@@ -38,6 +39,7 @@ buildErrors : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> 
 buildFieldOwnerIndex : List (String, (String, String)) -> HashMap String (List (String, String))
 builtInEffects : List String
 builtinNames : BuiltinNames
+builtinTypeNames : List String
 charMask : Int -> String -> Int
 charMaskGo : Int -> Array Char -> Int -> Int -> Int
 checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
@@ -128,7 +130,9 @@ dupValGo : Option String -> Bool -> List Decl -> List ResError
 dupValueBindingErrors : List Decl -> List ResError
 duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
 duplicateErrors : String -> List Decl -> List Decl -> List ResError
+duplicateFields : Option Loc -> Variant -> List ResError
 duplicateReexport : ReexportClash -> ResError
+duplicateTypeParams : Option Loc -> List String -> List ResError
 dvbName : ResError -> String
 emptyAdds : ImportAdds
 emptyScope : Scope
@@ -204,6 +208,7 @@ internalAccessError : Env -> String -> Option Loc -> ResError
 internalExterns : List String
 internalGuardFor : Bool -> TrustClass -> InternalGuard
 internalRemedy : TrustClass -> String
+interpolationNote : String
 isBareVarPat : Pat -> Bool
 isHaskellAliasPair : String -> String -> Bool
 isImportSpelling : String -> Bool
@@ -255,6 +260,8 @@ namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
 nearestAmong : List String -> String -> Option String
 newtypeCtorRemedy : String
 noClasses : TrustClasses
+noExceptionsNote : String
+noNullNote : String
 notExported : ModuleExports -> String -> Option Loc -> ResError
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
@@ -300,6 +307,7 @@ pubErr : ModuleExports -> String -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
 publicTwin : List (String, List String) -> String -> Option (String, String)
 qualifiedParts : String -> Option (String, String)
+raiseNote : String
 readsTypeAsModule : Env -> Scope -> String -> String -> Bool
 realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> ImportAdds
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
@@ -497,7 +505,9 @@ usePathsOf : List Decl -> List UsePath
 useStubNames : UsePath -> List String
 userModuleId : String
 userValueNames : List Decl -> List String
+valueBindNames : List LetBind -> List String
 valueBinderNames : Decl -> List String
+valueDeclName : Decl -> List String
 variantFreeVars : (List String -> Ty -> List String) -> Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)
 variantName : Variant -> String
 whenL : Bool -> List a -> List a

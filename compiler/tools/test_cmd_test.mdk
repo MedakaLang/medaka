@@ -2242,7 +2242,7 @@ name = "app"
         ("app/u_test.mdk", testBodyImporting "nosuch.mod as N"),
       ]
       "app/u_test.mdk"
-      ["unknown module: nosuch.mod; available modules:"])
+      ["unknown module: nosuch.mod; this project has no file `nosuch/mod.mdk`"])
 
 test "a test-only target importing a module that does not parse is refused with the located parse error" =
   withScratchDir
@@ -2273,7 +2273,7 @@ name = "app"
         ("app/d_test.mdk", doctestImporting "nosuch.mod as N"),
       ]
       "app/d_test.mdk"
-      ["unknown module: nosuch.mod; available modules:"])
+      ["unknown module: nosuch.mod; this project has no file `nosuch/mod.mdk`"])
 
 test "a doctest target importing a nested package's file is refused with check's import fault" =
   withScratchDir

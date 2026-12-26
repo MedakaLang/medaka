@@ -1,2 +1,3 @@
 <repl>: unbound variable `badname`
 <repl>: no impl of Num for String
+  help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`

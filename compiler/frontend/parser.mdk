@@ -4,6 +4,7 @@ import frontend.parse_hints.{
   rawStringEndedEarly, letMutRemovedMsg, isLineEndTok, isBracketOpenTok,
   isBracketCloseTok
 }
+import frontend.parse_foreign.{foreignSyntax, recordNeedsCtorMsg}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark,
   ParseMode(..), newParseContext, newParseContextWith, newParseContextLines,
@@ -1410,12 +1411,6 @@ recordUpdateBar TEqual =
 recordUpdateBar (TComma | TRBrace) = failP recordNeedsCtorMsg
 recordUpdateBar _ = expectTok TPipe
 
--- `{ x, y }` without a constructor, the record pattern and the punned record
--- of other languages.
-recordNeedsCtorMsg : String
-recordNeedsCtorMsg =
-  "a record is written with its constructor, as in `Point { x, y }`, in a pattern as in an expression"
-
 -- A parameter list or a pattern stopped by [t], where [expected] was due.
 noPatternHere : String -> Token -> Parser a
 noPatternHere _ TLBrace = failP recordParamMsg
@@ -1547,7 +1542,8 @@ interpRestFor e (TInterpMid s) = defer
 interpRestFor e (TInterpEnd s) = defer
   advance
   deferPure [InterpExpr e, InterpStr s]
-interpRestFor _ _ = failP "expected interpolation mid/end"
+interpRestFor _ _ =
+  failP "expected `}` after the expression of this interpolation"
 
 -- Bracket block-expressions (LAYOUT-BRACKETS-DESIGN.md, Gate B).  The locked
 -- herald set is match/do/record/bare-INDENT block.  All of those
@@ -3562,7 +3558,11 @@ parseFunOrSig pub = defer
     TIf => failP clauseGuardIf
     TRec => fatalP (reservedKeywordMsg "rec")
     TLet => fatalP (reservedKeywordMsg "let")
-    _ => noPatternHere "expected `:` or `=` after the definition head" t
+    _ => noPatternHere noBodyMsg t
+
+noBodyMsg : String
+noBodyMsg =
+  "expected `:` or `=` after the definition head; a statement goes in an indented block, as under `main =`"
 
 -- An `if` where a clause's `=` was due: the guard of a `match` arm, written on
 -- a clause.
@@ -4420,6 +4420,14 @@ implHead _ _ (TIdent _) = failP namedImplRemovedMsg
 implHead _ _ TLParen = fatalP implConstraintsFirstMsg
 implHead _ _ _ = failP "expected an interface name after `impl`"
 
+-- `impl Shape for Circle where`, as Rust writes it: without this the `for` is a
+-- type variable, and the impl one with a type too many.
+implForMsg : ParseDiagnosticKind
+implForMsg =
+  ForeignForm
+    "the type of an `impl` follows its interface with no `for`, as in `impl Eq Point where`"
+    None
+
 -- Constraints written before the head, as a signature writes them.
 implConstraintsFirstMsg : ParseDiagnosticKind
 implConstraintsFirstMsg =
@@ -4433,6 +4441,12 @@ ifaceConstraintsFirstMsg =
 
 implRest : Bool -> Int -> String -> Parser Decl
 implRest pub kw iface = defer
+  next <- peekP
+  implRestFrom pub kw iface next
+
+implRestFrom : Bool -> Int -> String -> Token -> Parser Decl
+implRestFrom _ _ _ (TIdent "for") = fatalP implForMsg
+implRestFrom pub kw iface _ = defer
   tyargs <- many parseTyAtom
   reqs <- implRequires
   methods <- implBody kw
@@ -5605,7 +5619,9 @@ assignFromLhs : Int -> Expr -> Expr -> Parser DoStmt
 assignFromLhs startPos lhs rhs = match flattenFieldPath lhs
   Some (x, []) => deferPure (DoAssign x rhs)
   Some (x, fs) => fatalAtP (fieldAssignRemovedMsg x fs) startPos
-  None => failP "invalid assignment target in this block"
+  None =>
+    failP
+      "only a name stands left of `=` in a block; write `let x = ...`, or `let f x = ...` for a function"
 
 -- Block field assignment (`v.x = e`, `a.b.c = e`) is removed: bindings are
 -- immutable and it never typechecked.  A lowercase head is a record variable,
@@ -5990,8 +6006,11 @@ mkLocated src index toks offs ends kind pos =
           RawStringAfterDot
           lit)
     (None, None) =>
-      let said = leadingColonKind src toks offs srcLen kind pos
-      ParseError (locateTokenDiagnostic index toks offs ends srcLen said pos)
+      let (at, said) =
+        optionOr
+          (pos, leadingColonKind src toks offs srcLen kind pos)
+          (foreignSyntax toks offs pos kind)
+      ParseError (locateTokenDiagnostic index toks offs ends srcLen said at)
 
 -- A signature whose `:` begins the next line, as Haskell writes `::`, fails
 -- wherever the layout ends the name's line; the fix is the line break's

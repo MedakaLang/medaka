@@ -212,6 +212,7 @@ ifaceWhereBody : Token -> ParserE <> (List IfaceMethod)
 implBody : Int -> ParserE <> (List ImplMethod)
 implBodyFor : Int -> Token -> ParserE <> (List ImplMethod)
 implConstraintsFirstMsg : ParseDiagnosticKind
+implForMsg : ParseDiagnosticKind
 implHead : Bool -> Int -> Token -> ParserE <> Decl
 implMethod : ParserE <> ImplMethod
 implMethodRest : String -> List Pat -> Token -> ParserE <> ImplMethod
@@ -222,6 +223,7 @@ implRequireEntry : ParserE <> Require
 implRequires : ParserE <> (List Require)
 implRequiresFor : Token -> ParserE <> (List Require)
 implRest : Bool -> Int -> String -> ParserE <> Decl
+implRestFrom : Bool -> Int -> String -> Token -> ParserE <> Decl
 implWhereBody : Token -> ParserE <> (List ImplMethod)
 importIdent : ParserE <> String
 importIdentFor : Token -> ParserE <> String
@@ -340,6 +342,7 @@ negUnary : ParserE <> Expr
 negUnaryFor : Token -> ParserE <> Expr
 nestTooDeepMsg : String
 newtypeDerives : Token -> ParserE <> (List DeriveRef)
+noBodyMsg : String
 noExportedAlias : Bool -> UsePath -> ParserE <> Unit
 noMemberAlias : String -> ParserE <> Unit
 noMemberAliasFor : String -> Token -> ParserE <> Unit
@@ -533,7 +536,6 @@ rangeHiFor : Token -> ParserE <> Expr
 recPatFieldOf : String -> Expr -> Option RecPatField
 recordFieldExpr : ParserE <> PathAssign
 recordFieldValue : Loc -> String -> List String -> Token -> ParserE <> Expr
-recordNeedsCtorMsg : String
 recordParamMsg : String
 recordPat : String -> ParserE <> Pat
 recordPatField : ParserE <> RecPatField

@@ -23,6 +23,7 @@ argAtomsUncoveredFnMsg : String -> String -> List Atom -> String
 argAtomsUncoveredMsg : String -> String -> String -> List Atom -> String
 argOnlyEffVarMsg : String -> String -> String -> String
 argumentCount : Int -> String
+argumentInParens : String
 argumentNoun : Int -> String
 arrayListHint : Mono -> Mono -> Option String
 authorityAsTypeMsg : String -> String
@@ -50,6 +51,7 @@ boxedLitPatMsg : String -> String -> String
 builtinHeadIs : String -> Mono -> Bool
 calleeLabel : Option String -> String
 calleeSpelling : String -> String
+charHint : Mono -> Mono -> Option String
 closedJoinMismatchMsg : String -> String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String
@@ -108,6 +110,7 @@ fieldTypeDiffersMsg : String -> String -> String -> Mono -> String -> Mono -> St
 findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List (String, Mono))
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
+functionValueHint : Mono -> Mono -> Option String
 givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> String -> String
 headL : List String -> String
@@ -135,6 +138,7 @@ indexRowMismatchMsg : List Atom -> List Atom -> String
 instanceHeadDiffersMsg : String -> List Mono -> List Mono -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
+intFloatHint : Mono -> Mono -> Option String
 interpolateHelp : String
 isNumber : Mono -> Bool
 isOptionOf : Mono -> Mono -> Bool
@@ -149,10 +153,13 @@ labelOriginPhrase : Atom -> String
 lambdaCallMeantHelp : String -> List String -> String
 lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
+listElementHint : Mono -> Option String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
 locWithin : Loc -> Loc -> Bool
 localCyclicValueMsg : String -> List String -> String
+lowerTypeNote : List String -> String
+lowerTypes : List (String, String)
 mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
@@ -171,6 +178,7 @@ nestedBinderMsg : String -> String
 noImplAdvice : String -> Option String -> String -> Int -> List String -> String
 noImplFoundMsg : String -> List Mono -> String
 noImplImportAdvice : String -> String -> String -> String
+noMethodsHelp : String -> String
 noMinimumClause : Int -> String
 nonExhaustiveMatchWarning : String
 notAFunctionHint : Option String -> String
@@ -207,6 +215,7 @@ qualifierBinderTypeMsg : String -> String -> String
 qualifierLabelOrderMsg : String -> Param -> Param -> String
 qualifierShapeMsg : String -> String -> String
 quotedNames : List String -> String
+refHint : Mono -> Mono -> Option String
 refusalSubject : String -> String
 renderAtomsOrEmpty : List Atom -> String
 renderCallArg : Expr -> Option String
@@ -227,6 +236,7 @@ sameSpellingHint : String -> Mono -> Mono -> Option String
 sequencingIfaceOf : String -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
+shapeOfGoalHint : String -> Mono -> Option String
 sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
 sharedLabelClause : String -> List Atom -> String -> List Atom -> String
 sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
@@ -275,6 +285,7 @@ updateMultiCtorMsg : String -> String -> String -> List String -> List String ->
 varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
 whichImpl : String -> List (List Ty) -> String
 wideAnnotateHelp : String -> Bool -> String
+wordOperatorHint : String -> Option String
 writtenDiag : TcDiag -> TcDiag
 writtenKindArityFix : String -> Int -> Int -> List String -> String
 writtenKindArityMsg : String -> Int -> Int -> List String -> String

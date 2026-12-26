@@ -2297,3 +2297,82 @@ test "a qualifier no import binds names the module that would bind it" = expectE
       helps [("main.mdk", "main = println (Zqxv.trim \"a\")\n")] [],
     ),
   ]
+
+-- [wrong] is refused with the one diagnostic [first] and the help lines
+-- [hints], and [right], the program with the advice followed, is accepted.
+advice : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> (String, Expectation)
+advice wrong first hints right = (
+  wrong,
+  advises
+    [("main.mdk", wrong)]
+    ["error: main.mdk:\{first}"]
+    hints
+    [("main.mdk", right)],
+)
+
+test "a mistake carried from another language names what to write, and writing it is accepted" = expectEach
+  [
+    advice
+      "main = println (\"a\" + \"b\")\n"
+      "1:16: no impl of Num for String"
+      [
+        "`+` adds numbers; join strings with `++`, and put a number in one as `\"total: \\{n}\"`",
+      ]
+      "main = println (\"a\" ++ \"b\")\n",
+    advice
+      "half : Int -> Float\nhalf n = intToFloat n * n\nmain = println (half 3)\n"
+      "2:9: type mismatch: Float vs Int"
+      [
+        "an `Int` is not converted to a `Float` by itself; write `intToFloat n`, or `floatToInt x` to drop a fraction",
+      ]
+      "half : Int -> Float\nhalf n = intToFloat n * intToFloat n\nmain = println (half 3)\n",
+    advice
+      "f : String -> IO Unit\nf s = println s\nmain = f \"a\"\n"
+      "1:14: unknown type `IO`"
+      [
+        "`IO` is an effect, written in angle brackets before the result type, as in `String -> <IO> Unit`",
+      ]
+      "f : String -> <IO> Unit\nf s = println s\nmain = f \"a\"\n",
+    advice
+      "f : List<Int> -> Int\nf xs = sum xs\nmain = println (f [1])\n"
+      "1:9: unknown effect `Int`"
+      [
+        "`Int` is a type, and a type's arguments follow its name with a space, as in `List Int`",
+      ]
+      "f : List Int -> Int\nf xs = sum xs\nmain = println (f [1])\n",
+    advice
+      "data P = P { name : String }\np = P { name = \"a\" }\nmain = println (name p)\n"
+      "3:16: unbound variable `name`"
+      [
+        "`name` is a field of `P`, and a field is read from its record, as in `x.name`",
+      ]
+      "data P = P { name : String }\np = P { name = \"a\" }\nmain = println p.name\n",
+    advice
+      "main =\n  map println [1, 2]\n  println 3\n"
+      "2:2: this statement's value (`List Unit`) is discarded; only a `Unit` expression may stand alone as a statement"
+      [
+        "to run a function on each element for its effect, write `each f xs`, which has type Unit",
+      ]
+      "main =\n  each println [1, 2]\n  println 3\n",
+    advice
+      "main =\n  println \"n is \" + 3\n"
+      "2:2: no impl of Num for Unit"
+      [
+        "a call takes its argument before an operator does; write `println (a ++ b)`",
+      ]
+      "main =\n  println (\"n is \" ++ \"3\")\n",
+    advice
+      "main =\n  let x = 5\n    println x\n"
+      "3:12: `x` is not in scope in its own binding; a line indented deeper than the `let` continues it, and a recursive function is `let rec x = ...` with a lambda on the right"
+      []
+      "main =\n  let x = 5\n  println x\n",
+    advice
+      "main = println (lenght [1])\nlenght xs = length xs\nimport List\n"
+      "3:0: unknown module: List; did you mean `list`?"
+      []
+      "main = println (lenght [1])\nlenght xs = length xs\nimport list\n",
+  ]
