@@ -77,7 +77,7 @@ import driver.interface_files.{
 import driver.module_store.{
   ModuleStore, ParsedMiss, StorePending(..), moduleStoreOfEnv,
   storeModuleParser, storePreludeInputs, holdStorePrelude, seedStore,
-  persistStore
+  persistStore, withoutFilesUnder
 }
 import driver.front_gate.{
   JsonFront(..),
@@ -692,17 +692,7 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
   emitPreludeRef := Some srcs
   -- A store's prelude is held inside the drive, once its profile is selected.
   if isNone store then holdShippedPrelude shipped
-  -- Only a `medaka test` scratch entry stands for another file: the
-  -- `scratchEntryName` prefixes of native_test_decls, native_props and
-  -- native_doctest, and `mergedEntryPath`'s of native_probe.
-  let standsFor = do
-    real <- getEnv siblingTargetEnv
-    if anyList
-      (p => startsWith p (baseOf entry))
-      ["ts_", "prop_", "dt_", "np_"] then
-      Some real
-    else
-      None
+  let standsFor = stoodFor entry
   let loaded = map dropPathTriple mods
   let standIns = groupStandIns ()
   let ownership =
@@ -739,6 +729,20 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
           foreignFiles entry roots (dirOf coreP) mods,
   }
   runEmit ask mods runtimeD coreD modsD
+
+-- The file the entry [entry] stands for.  Only a `medaka test` scratch entry
+-- stands for another file: the `scratchEntryName` prefixes of
+-- native_test_decls, native_props and native_doctest, and `mergedEntryPath`'s
+-- of native_probe.
+stoodFor : String -> <IO> Option String
+stoodFor entry = do
+  real <- getEnv siblingTargetEnv
+  if anyList
+    (p => startsWith p (baseOf entry))
+    ["ts_", "prop_", "dt_", "np_"] then
+    Some real
+  else
+    None
 
 -- The stand-in rows of a group build (`tools/probe_group.mdk`), keyed by a
 -- copy's canonical path; none when the parent named no file (unset, or empty).  A file that is
@@ -873,6 +877,18 @@ selectTargetProfileOfEnv _ = match selectProfile (getEnv targetProfileEnv) None
     failWith ("error: " ++ m)
     None
 
+-- What the drive of [mods] owes the store, without the scratch modules of a
+-- `medaka test` program: those in the directory of its entry.
+unscratched : List (String, String, List Decl) ->
+  StorePending ->
+  <IO> StorePending
+unscratched mods pending =
+  if isNone (getEnv siblingTargetEnv)
+    && optionOr "" (getEnv siblingStandInsEnv) == "" then
+    pending
+  else
+    withoutFilesUnder (dirOf (entryPathOf mods) ++ "/") pending
+
 -- The module files carry the same compiler identity as the held prelude.
 -- A JSON build owns its diagnostics envelope and uses the source drive.
 -- With a store the drive serves what it can of every module and records the
@@ -885,13 +901,15 @@ emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
     Some (EmitStore store misses headed) =>
       holdStorePrelude inputs
       let pending =
-        seedStore
-          store
-          headed
-          inputs
+        unscratched
           d.fdMods
-          (resolvedModules d.fdResolved)
-          !misses
+          (seedStore
+            store
+            headed
+            inputs
+            d.fdMods
+            (resolvedModules d.fdResolved)
+            !misses)
       let keys =
         map
           (_ =>
@@ -1369,8 +1387,20 @@ stampModulePaths pairs modules1 = SourceSites.stampModulePaths pairs modules1
 
 -- The `site-root` base of the entry the emitter's argv names, over the stdlib
 -- directory of its `core.mdk`.  An argv too short to name both has no base.
+-- A scratch program of `medaka test` takes the base of a file it stands for
+-- (`stoodFor`, or the first row of `groupStandIns`): every module but its
+-- scratch ones is then named as a build of that file's project names it, and
+-- the unit either makes of such a module is the other's.
 siteBaseOfArgs : List String -> <IO> Option String
-siteBaseOfArgs (_ :: core :: entry :: _) = siteBaseOf (dirOf core) entry
+siteBaseOfArgs (_ :: core :: entry :: _) =
+  let real = match stoodFor entry
+    Some target => Some target
+    None =>
+      let rows = groupStandIns ()
+      match omKeys rows
+        copy :: _ => omLookup copy rows
+        [] => None
+  siteBaseOf (dirOf core) (optionOr entry real)
 siteBaseOfArgs _ = None
 
 -- The parser leaves a `Loc`'s file empty.  Each module's path goes into the

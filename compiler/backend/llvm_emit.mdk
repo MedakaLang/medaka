@@ -968,6 +968,8 @@ data Emit = Emit {
   internalDefines : Ref (OrdMap Prototype),
   -- a unit's defines and globals with external linkage, by symbol
   exported : Ref (OrdMap Prototype),
+  -- those of them written for a binding the unit hides (`UnitInput.unitHidden`)
+  keptSymbols : Ref (OrdMap Prototype),
   -- the symbols of other units the unit's text declares (`declareForeign`),
   -- last first
   declaredForeign : Ref (List String),
@@ -1245,6 +1247,8 @@ defineHeaderAs e head site sym proto =
         e.internalDefines := omInsert sym proto !e.internalDefines
       else if toldOrigin e.input origin then
         e.exported := omInsert sym proto !e.exported
+      else if unitMode e.input then
+        e.keptSymbols := omInsert sym proto !e.keptSymbols
   emit e "\{head} \{prototypeText sym proto} {"
 
 -- A function returning an i64 word, with no attributes.
@@ -7214,7 +7218,36 @@ declareForeign e = match e.input.unitInput
 
 -- What the unit just emitted tells the units after it.
 unitFactsOf : Emit -> EmitPlan -> List CBind -> List CImplEntry -> UnitFacts
-unitFactsOf e plan groups implEntries = UnitFacts {
+unitFactsOf e plan groups implEntries =
+  let bindings = bindingFactsOf e (toldBinding e.input) groups
+  { bindings |
+    ufSymbols = !e.exported,
+    ufImpls =
+      map
+        implHead
+        (filter
+          (ent =>
+            not
+              (omHasKey
+                (foreignImplKey (entryMethod ent) (entryKey ent))
+                e.foreignImpls))
+          implEntries),
+    ufInits = map (row => row.module) (initialisedModules plan.globalInit),
+  }
+
+-- What the unit just emitted holds of the bindings it hides: the facts a unit
+-- that may name them is lowered against, which is a test sibling of the
+-- unit's module and whatever takes a body from the sibling.  The define of a
+-- hidden binding has the linkage of any other.
+keptFactsOf : Emit -> List CBind -> UnitFacts
+keptFactsOf e groups =
+  let kept = name => unitMode e.input && not (toldBinding e.input name)
+  let bindings = bindingFactsOf e kept groups
+  { bindings | ufSymbols = !e.keptSymbols }
+
+-- The facts of the functions and values of [groups] whose names [told] holds.
+bindingFactsOf : Emit -> (String -> Bool) -> List CBind -> UnitFacts
+bindingFactsOf e told groups = { noUnitFacts |
   ufFunctions =
     fold
       (acc b =>
@@ -7231,8 +7264,7 @@ unitFactsOf e plan groups implEntries = UnitFacts {
           acc)
       omEmpty
       (filter
-        (b =>
-          not (internalBind e (bindName b)) && toldBinding e.input (bindName b))
+        (b => not (internalBind e (bindName b)) && told (bindName b))
         (fnBinds groups)),
   ufValues =
     fold
@@ -7243,19 +7275,7 @@ unitFactsOf e plan groups implEntries = UnitFacts {
           _ => LTInt
         omInsert name (ty, omLookup name e.globalTys) acc)
       omEmpty
-      (filter (b => toldBinding e.input (bindName b)) (valBinds groups)),
-  ufSymbols = !e.exported,
-  ufImpls =
-    map
-      implHead
-      (filter
-        (ent =>
-          not
-            (omHasKey
-              (foreignImplKey (entryMethod ent) (entryKey ent))
-              e.foreignImpls))
-        implEntries),
-  ufInits = map (row => row.module) (initialisedModules plan.globalInit),
+      (filter (b => told (bindName b)) (valBinds groups)),
 }
 
 -- whether a unit keeps the function [name] to itself (`unitLinkage`)
@@ -7296,28 +7316,40 @@ implHead (CImplEntry method a b (CImplDefault iface head key sym positions pats 
 unlocatedHead : CImplEntry -> CImplEntry
 unlocatedHead entry = mapEntryLocs (_ => noDeclLoc) (binderlessEntry entry)
 
--- One unit's text, what it tells the units after it, and the symbols of the
--- units before it that its text declares, in name order: the one way a unit
--- reads a symbol another unit told it of (`UnitFacts.ufSymbols`).  Last, the
--- constructors it read by their type (`Emit.rostersAsked`): every other
--- constructor fact is read by a constructor the program names.
+-- One unit as emitted.
+public export data UnitEmitted = UnitEmitted {
+  emText : String,
+  -- what it tells the units after it
+  emTold : UnitFacts,
+  -- the facts of the bindings it hides (`keptFactsOf`)
+  emKept : UnitFacts,
+  -- The symbols of the units before it that its text declares, in name order:
+  -- the one way a unit reads a symbol another unit told it of
+  -- (`UnitFacts.ufSymbols`).
+  emDeclared : List String,
+  -- The constructors it read by their type (`Emit.rostersAsked`): every other
+  -- constructor fact is read by a constructor the program names.
+  emRosters : List String,
+}
+
 export
 emitUnit : EmitInput ->
   EmitPlan ->
   CProgram ->
-  Result (List SymbolDefect) (String, UnitFacts, List String, List String)
+  Result (List SymbolDefect) UnitEmitted
 emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   let found = unprovidedExterns Strict input plan cp
   let cfg = programEmitConfig Strict input plan groups
   let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
   noteUnprovidedExterns e found
   map
-    (text => (
-      text,
-      unitFactsOf e plan groups implEntries,
-      reverseL !e.declaredForeign,
-      !e.rostersAsked,
-    ))
+    (text => UnitEmitted {
+      emText = text,
+      emTold = unitFactsOf e plan groups implEntries,
+      emKept = keptFactsOf e groups,
+      emDeclared = reverseL !e.declaredForeign,
+      emRosters = !e.rostersAsked,
+    })
     (runStrictEmission e input plan groups implEntries)
 
 -- [kind] (`global`, `constant`) with the linkage a package's definitions take.
@@ -13474,6 +13506,12 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
   if toldBinding e.input name then
     e.exported :=
       omInsert (LN.llvmName (LN.LUserGlobal name)) (DataProto "i64") !e.exported
+  else if unitMode e.input then
+    e.keptSymbols :=
+      omInsert
+        (LN.llvmName (LN.LUserGlobal name))
+        (DataProto "i64")
+        !e.keptSymbols
   let linkage = sharedLinkage e "global"
   let line =
     if external then
@@ -15245,6 +15283,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     hiddenDefines = Ref None,
     internalDefines = Ref omEmpty,
     exported = Ref omEmpty,
+    keptSymbols = Ref omEmpty,
     declaredForeign = Ref [],
     rostersAsked = Ref [],
     foreignImpls =

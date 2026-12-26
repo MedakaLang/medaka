@@ -35,8 +35,10 @@ import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
 import list.{findMap, zip}
 import string.{
-  words, contains, startsWith, endsWith, split, trimAscii, lines, replaceFirst
+  chars, contains, endsWith, lines, replaceFirst, split, splitOnce, startsWith,
+  trimAscii, words
 }
+import support.ordmap.{omKeys, omLookup}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
@@ -53,8 +55,10 @@ import driver.interface_files.{
 }
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
+  findProjectRoot,
   findProjectRootOrSelf,
   loadErrorMessage,
+  manifestSiteRoot,
   packageGraphOfTyped,
   readDeps,
   targetEntryRoots,
@@ -90,6 +94,7 @@ import driver.diagnostics.{
   emitDiagExitCode,
   siblingTargetEnv,
   siblingStandInsEnv,
+  standInRows,
   mkDiag,
   parseErrDiag,
   ppDiag,
@@ -1323,6 +1328,7 @@ runBuildNativeIn paths tmpDir options frontGate =
       boConfine = options.boConfine,
     }
     frontGate
+    None
 
 -- Probe the C compiler before the link, so a missing/misconfigured `cc`
 -- (respects CC — never hardcodes "clang") is diagnosed as such instead of
@@ -1372,8 +1378,110 @@ runBuildNativeRoots : BuildPaths ->
   String ->
   BuildOptions ->
   <IO> Result BuildReport BuildReport
-runBuildNativeRoots paths tmpDir options =
-  underNoProfile (_ => runBuildNativeRootsGo paths tmpDir options None)
+runBuildNativeRoots paths tmpDir options = underNoProfile
+  (_ => match builderProbe paths options
+    None => runBuildNativeRootsGo paths tmpDir options None None
+    Some probe =>
+      match runBuildNativeRootsGo paths tmpDir options None (Some probe)
+        Ok report => Ok report
+        Err _ =>
+          ePutStrLn
+            "medaka test: the builder did not build the probe of \{paths.bpInput}; this compiler's own emitter builds it"
+          runBuildNativeRootsGo paths tmpDir options None None)
+
+-- ── a probe the builder emits ───────────────────────────────
+
+-- A development tree's `medaka` is linked from units its builder emitted
+-- (`test/build_native_medaka.sh`), and a store holds them.  The probe of a
+-- test of a module of that tree is the same modules and a few more, so the
+-- builder emits it too, under the environment the build gave it: every unit
+-- the build made is found, with the object the last probe compiled of it, and
+-- only the test's own modules are lowered.  The verdict on the test's source
+-- is the one the test verb's own gate gave.  The probe's machine code is the
+-- builder's, as the tree's `medaka` is.
+data BuilderProbe = BuilderProbe {
+  bbEmitter : String,
+  -- the arguments of the `env` that runs it: what it unsets, then what it sets
+  bbEnv : List String,
+}
+
+-- The file the build leaves beside its builder: the environment it emitted the
+-- compiler's units under, a `NAME=value` a line.
+builderEnvFile : String
+builderEnvFile = "probe.env"
+
+-- `MEDAKA_TEST_BUILDER=0` has every probe built whole by this compiler's own
+-- emitter.
+builderProbeEnv : String
+builderProbeEnv = "MEDAKA_TEST_BUILDER"
+
+-- The builder a probe built under [options] is emitted by, when there is one:
+-- the build is a probe's, nothing in the environment chose an emitter or a way
+-- to split the program, the tree holds a builder and the environment of its
+-- last emission, and the test's project names its trap sites from the tree's
+-- root, as the build names the compiler's.  Under any other root a module's
+-- unit would be another than the build's, kept under a name only this path
+-- gives.
+builderProbe : BuildPaths -> BuildOptions -> <IO> Option BuilderProbe
+builderProbe paths options =
+  let root = paths.bpRoot
+  let dir = joinPath (joinPath root ".medaka") "builder"
+  let emitter = joinPath dir "medaka_emitter"
+  let chosen =
+    envOr "MEDAKA_EMITTER" "" /= ""
+      || envOr "MEDAKA_BUILD_UNITS" "" /= ""
+      || envOr builderProbeEnv "" == "0"
+      || envOr "MEDAKA_NO_OBJ_CACHE" "" /= ""
+      || preludeObjOf () /= ""
+      || options.boConfine
+      || options.boKeepIr
+  if chosen || not (fileExists emitter) then
+    None
+  else do
+    real <- probeTarget options
+    project <- findProjectRoot (entryDirOf (joinPath root "stdlib") real)
+    base <- match manifestSiteRoot project
+      Ok (Some rel) => Some (canonicalOrSelf (joinPath project rel))
+      _ => None
+    text <- toOption (readFile (joinPath dir builderEnvFile))
+    let set = filter isBuilderSetting (splitOnChar '\n' text)
+    if base == canonicalOrSelf root && not (isEmpty set) then
+      Some
+        BuilderProbe {
+          bbEmitter = emitter,
+          -- A probe lowers its own few modules: a second lowering process
+          -- costs more than it saves.
+          bbEnv =
+            ["-u", targetProfileEnv, "-u", preludeCompilerEnv, "MEDAKA_STRICT="]
+              ++ set
+              ++ ["MEDAKA_UNIT_JOBS=1"],
+        }
+    else
+      None
+
+-- A file the probe built under [options] stands for: the target of a test's
+-- own probe, or the first of a group's.
+probeTarget : BuildOptions -> <IO> Option String
+probeTarget options = match (options.boRealTarget, options.boStandIns)
+  (Some real, _) => Some real
+  (None, Some rowsFile) => do
+    text <- toOption (readFile rowsFile)
+    rows <- toOption (standInRows text)
+    match omKeys rows
+      copy :: _ => omLookup copy rows
+      [] => None
+  (None, None) => None
+
+-- Whether [line] sets a variable of the compiler's own: `env` runs anything
+-- else as a command.
+isBuilderSetting : String -> Bool
+isBuilderSetting line = match splitOnce "=" line
+  Some (name, _) =>
+    startsWith "MEDAKA_" name
+      && all
+        (c => c == '_' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')
+        (chars name)
+  None => False
 
 -- Run [build] with no target profile selected, then restore the selection.  The
 -- callers are `medaka test`'s compiled engines: the project profile gates the
@@ -1388,13 +1496,15 @@ underNoProfile build =
   res
 
 -- `runBuildNativeRoots` with the emitter child's front-end gate selectable
--- (`runBuild`'s `frontGate`); the exported entry never selects it.
+-- (`runBuild`'s `frontGate`); the exported entry never selects it.  With a
+-- [builder] it emits the program, as units.
 runBuildNativeRootsGo : BuildPaths ->
   String ->
   BuildOptions ->
   Option GateAsk ->
+  Option BuilderProbe ->
   <IO> Result BuildReport BuildReport
-runBuildNativeRootsGo paths tmpDir options frontGate =
+runBuildNativeRootsGo paths tmpDir options frontGate builder =
   let root = paths.bpRoot
   let inputAbs = paths.bpInput
   let outPath = paths.bpOut
@@ -1421,7 +1531,9 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
   let llPath = joinPath tmpDir "program.ll"
   let emitArgsBase =
     [runtimeP, preludeP, inputAbs] ++ inputRoots ++ [compilerDir, stdlibDir]
-  let emitter2 = envOr "MEDAKA_EMITTER" (defaultMedakaEmitter ())
+  let emitter2 = match builder
+    Some probe => probe.bbEmitter
+    None => envOr "MEDAKA_EMITTER" (defaultMedakaEmitter ())
   let useNative = emitter2 /= ""
   let emitProg0 = if useNative then emitter2 else paths.bpMedaka
   let emitArgs0 =
@@ -1441,17 +1553,23 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
     else
       (emitProg1, emitArgs1)
   let (emitProg3, emitArgs3) =
-    if useNative then
+    if useNative && isNone builder then
       withPreludeCompiler emitProg2 emitArgs2
     else
       (emitProg2, emitArgs2)
   -- A prebuilt prelude object and units are two ways to split the program, and
   -- the object wins: its link line names no unit.
-  let (emitProg, emitArgs) =
-    if envOr "MEDAKA_BUILD_UNITS" "" == "1" && preludeObjOf () == "" then
+  let (emitProg4, emitArgs4) =
+    if (isSome builder || envOr "MEDAKA_BUILD_UNITS" "" == "1")
+      && preludeObjOf () == "" then
       withUnitEmit (joinPath tmpDir "units") emitProg3 emitArgs3
     else
       (emitProg3, emitArgs3)
+  -- Innermost, so what the builder is given stands over what the steps above
+  -- set for this compiler's own emitter.
+  let (emitProg, emitArgs) = match builder
+    Some probe => ("env", probe.bbEnv ++ [emitProg4] ++ emitArgs4)
+    None => (emitProg4, emitArgs4)
   -- The build's packages and the libraries they declare are judged before the
   -- emitter runs, so a fault in them prints alone.
   let place = EntryPlace {

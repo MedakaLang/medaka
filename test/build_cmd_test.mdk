@@ -10,7 +10,8 @@
    produced binaries, and writes fixture-scratch files. -}
 
 import test_process.{
-  boundedVerbSeconds, medakaBin, underRoot, boundedVerb, withScratchDir
+  boundedVerb, boundedVerbSeconds, makeSymlink, medakaBin, underRoot,
+  withScratchDir
 }
 import compiler_cli_test_support.{
   boundedInTree, emitterBin, fixtureIn, fixtureStems, writeTree
@@ -417,6 +418,17 @@ storedUnits : String -> <FileRead> Result String Int
 storedUnits store = match listDir store
   Err e => Err "could not list the store \{store}: \{e}"
   Ok names => Ok (count (endsWith ".ll") names)
+
+-- The number of module units the store at [store] holds: a program's record
+-- keeps the entry's IR beside them, under a name that starts `prog-`.
+moduleUnits : String -> <FileRead> Result String Int
+moduleUnits store = match listDir store
+  Err e => Err "could not list the store \{store}: \{e}"
+  Ok names =>
+    Ok
+      (count
+        (name => endsWith ".ll" name && not (startsWith "prog-" name))
+        names)
 
 -- A unit build over [store].  A build that stored nothing did not go through
 -- units, and whatever it printed would say nothing about them.
@@ -1342,9 +1354,11 @@ test "unit build: a unit follows a signature it reads through an unsigned functi
 
 -- # A unit and its module's test sibling
 
--- A unit hands on nothing of a function its module keeps to itself, unless the
--- program holds the module's test sibling, which may call it.  `shown` is too
--- big to be exposed, so nothing a unit reads mentions `inner`.
+-- A unit hands on nothing of a function its module keeps to itself: what it
+-- keeps is written beside it, and the module's test sibling, which may call
+-- the function, is lowered against that.  The module has one unit whether or
+-- not a program holds its sibling.  `shown` is too big to be exposed, so
+-- nothing a unit reads mentions `inner`.
 keepSrc : String
 keepSrc =
   """
@@ -1381,7 +1395,7 @@ printed bin = match runWith [] bin
   Ok (code, out, err) => Err "\{bin} exited \{intToString code}: \{out}\{err}"
   Err e => Err "could not run \{bin}: \{e}"
 
-test "unit build: a test sibling is handed the functions its subject keeps to itself" = withScratchDir
+test "unit build: a test sibling calls what its subject keeps, out of the unit a program stored" = withScratchDir
   (work => match writeTree work [
     ("keep.mdk", keepSrc),
     ("main.mdk", keepMainSrc),
@@ -1392,11 +1406,11 @@ test "unit build: a test sibling is handed the functions its subject keeps to it
       let store = "\{work}/store"
       let built = do
         _ <- unitBuild store "\{work}/main.mdk" "\{work}/main.bin"
-        first <- storedUnits store
+        first <- moduleUnits store
         _ <- unitBuild store "\{work}/keep_test.mdk" "\{work}/sibling.bin"
-        second <- storedUnits store
+        second <- moduleUnits store
         _ <- unitBuild store "\{work}/main.mdk" "\{work}/again.bin"
-        third <- storedUnits store
+        third <- moduleUnits store
         program <- printed "\{work}/main.bin"
         sibling <- printed "\{work}/sibling.bin"
         again <- printed "\{work}/again.bin"
@@ -1408,8 +1422,8 @@ test "unit build: a test sibling is handed the functions its subject keeps to it
           labelFail "the sibling" (expectEqual "841\n" sibling),
           labelFail "the program again" (expectEqual "820\n" again),
           labelFail
-            "the sibling's build lowers its subject again, whole"
-            (expectEqual True (second > first)),
+            "the sibling's build lowers no module again"
+            (expectEqual first second),
           labelFail
             "the program's units are the ones stored first"
             (expectEqual second third),
@@ -1427,6 +1441,15 @@ test "the sibling reads what its subject keeps" = expectEqual 21 (inner 3)
 
 test "and what it exports" = expectEqual (\{sumTerms ()}) (shown 0)
 """
+
+-- The subject with another body under `inner` and nothing else moved, and a
+-- sibling that expects it.
+keepMovedSrc : String
+keepMovedSrc = replaceAll "inner n = n * 7" "inner n = n * 9" keepSrc
+
+keepTestedMovedSrc : String
+keepTestedMovedSrc =
+  replaceAll "expectEqual 21 (inner 3)" "expectEqual 27 (inner 3)" keepTestedSrc
 
 -- `medaka test` of [file] with its probes built from units over [store]:
 -- what it printed, when every test passed.
@@ -1460,7 +1483,7 @@ unitObjectLine said =
           _ => None)
         (split "\n" said)))
 
-test "unit build: a `medaka test` probe reads its subject whole, and its units' objects are kept" = withScratchDir
+test "unit build: a `medaka test` probe reads what its subject keeps, and its units' objects are kept" = withScratchDir
   (work => match writeTree work [
     ("keep.mdk", keepSrc),
     ("keep_test.mdk", keepTestedSrc),
@@ -1473,27 +1496,146 @@ test "unit build: a `medaka test` probe reads its subject whole, and its units' 
         first <- unitTested store "\{work}/keep_test.mdk"
         stored <- storedUnits store
         again <- unitTested store "\{work}/keep_test.mdk"
-        Ok (first, stored, again)
+        _ <- writeTree work [
+          ("keep.mdk", keepMovedSrc),
+          ("keep_test.mdk", keepTestedMovedSrc),
+        ]
+        moved <- unitTested store "\{work}/keep_test.mdk"
+        Ok (first, stored, again, moved)
       match ran
         Err e => fail e
-        Ok (first, stored, again) => expectAll
+        Ok (first, stored, again, moved) => expectAll
           [
             labelFail
               "the tests ran"
               (expectTextContainsAll ["2 passed"] first),
             labelFail "again" (expectTextContainsAll ["2 passed"] again),
             labelFail "from units" (expectAtLeast 2 stored),
-            -- The entry is a copy made for each run, so its unit is compiled
-            -- each time; every other unit's object is the one kept.
+            -- The probe's own modules are written for one run and no store
+            -- holds them: every stored unit's object is the one kept.
             labelFail
-              "the second probe compiles its entry alone"
-              (expectTextContainsAll ["1 compiled, "] (unitObjectLine again)),
+              "the second probe compiles no stored unit"
+              (expectTextContainsAll ["0 compiled, "] (unitObjectLine again)),
             labelFail
               "the first compiles every unit"
               (expectTextContainsAll
                 [" compiled, 0 reused"]
                 (unitObjectLine first)),
+            -- Nothing the subject tells another unit moved with `inner`.
+            labelFail
+              "a body the subject keeps is read as it now stands"
+              (expectTextContainsAll ["2 passed"] moved),
+            labelFail
+              "and its unit alone is compiled again"
+              (expectTextContainsAll ["1 compiled, "] (unitObjectLine moved)),
           ])
+
+-- # A probe the builder emits
+
+-- A root as a development build leaves one: the tree's sources, a builder
+-- under `.medaka/builder` and the environment its last emission ran under,
+-- here with a store of its own.  The project beside them names its trap sites
+-- from the root, as `compiler/medaka.toml` does.  [builder] is the program
+-- that stands as the builder.
+builderRoot : String -> String -> <Exec, IO> Result String Unit
+builderRoot builder root = do
+  _ <- mapErr display (makeDirAll "\{root}/proj")
+  _ <- mapErr display (makeDirAll "\{root}/store")
+  _ <- mapErr display (makeDirAll "\{root}/.medaka/builder")
+  _ <- makeSymlink (underRoot "stdlib") "\{root}/stdlib"
+  _ <- makeSymlink (underRoot "runtime") "\{root}/runtime"
+  _ <- makeSymlink (underRoot "compiler") "\{root}/compiler"
+  _ <- makeSymlink builder "\{root}/.medaka/builder/medaka_emitter"
+  writeTree root [
+    (
+      ".medaka/builder/probe.env",
+      "MEDAKA_UNIT_STORE=\{root}/store\nMEDAKA_MODULE_STORE=\nMEDAKA_EMITTER_MODE=1\n",
+    ),
+    ("proj/medaka.toml", "[project]\nname = \"probed\"\nsite-root = \"..\"\n"),
+    ("proj/keep.mdk", keepSrc),
+    ("proj/keep_test.mdk", keepTestedSrc),
+  ]
+
+-- `medaka test` of the sibling under the root at [root], with [sets] over an
+-- environment that chooses no emitter and no way to split a program.
+testedUnder : String -> List String -> <Exec, IO> Result String String
+testedUnder root sets =
+  let argv =
+    flatMap
+        (name => ["-u", name])
+        (unitKnobs
+          ++ [
+            "MEDAKA_EMITTER",
+            "MEDAKA_BUILD_UNITS",
+            "MEDAKA_TEST_BUILDER",
+            "MEDAKA_NO_OBJ_CACHE",
+            "MEDAKA_PRELUDE_OBJ",
+          ])
+      ++ ["MEDAKA_ROOT=\{root}", "MEDAKA_PERF=1"]
+      ++ sets
+      ++ [medakaBin (), "test", "\{root}/proj/keep_test.mdk"]
+  match boundedInTree 600 "env" argv
+    Err e => Err "could not spawn the test under \{root}: \{e}"
+    Ok (0, stdout, stderr) => Ok "\{stdout}\{stderr}"
+    Ok (code, stdout, stderr) =>
+      Err
+        "the test under \{root} exited \{intToString code}: \{stdout}\{stderr}"
+
+test "a tree with a builder has it emit a test's probe, as units over the build's store" = withScratchDir
+  (root =>
+    let ran = do
+      _ <- builderRoot (emitterBin ()) root
+      first <- testedUnder root []
+      stored <- moduleUnits "\{root}/store"
+      again <- testedUnder root []
+      _ <- writeTree root [
+        ("proj/keep.mdk", keepMovedSrc),
+        ("proj/keep_test.mdk", keepTestedMovedSrc),
+      ]
+      moved <- testedUnder root []
+      off <- testedUnder root ["MEDAKA_TEST_BUILDER=0"]
+      after <- moduleUnits "\{root}/store"
+      Ok ((first, again, moved, off), (stored, after))
+    match ran
+      Err e => fail e
+      Ok ((first, again, moved, off), (stored, after)) => expectAll [
+        labelFail "the tests ran" (expectTextContainsAll ["2 passed"] first),
+        labelFail "from units" (expectAtLeast 2 stored),
+        labelFail
+          "the first probe compiles every unit"
+          (expectTextContainsAll
+            [" compiled, 0 reused"]
+            (unitObjectLine first)),
+        labelFail "again" (expectTextContainsAll ["2 passed"] again),
+        labelFail
+          "the second compiles none"
+          (expectTextContainsAll ["0 compiled, "] (unitObjectLine again)),
+        labelFail
+          "a body the subject keeps is read as it now stands"
+          (expectTextContainsAll ["2 passed"] moved),
+        labelFail
+          "and its unit alone is compiled again"
+          (expectTextContainsAll ["1 compiled, "] (unitObjectLine moved)),
+        labelFail
+          "the switch has this compiler's emitter build the probe whole"
+          (expectAll [
+            expectTextContainsAll ["2 passed"] off,
+            expectEqual "no unit-obj line" (unitObjectLine off),
+            expectEqual (stored + 1) after,
+          ]),
+      ])
+
+test "a probe its builder does not build is built by this compiler's own emitter" = withScratchDir
+  (root => match builderRoot "/bin/false" root
+    Err e => fail e
+    Ok () => match testedUnder root []
+      Err e => fail e
+      Ok said => expectAll [
+        expectTextContainsAll
+          ["2 passed", "this compiler's own emitter builds it"]
+          said,
+        expectEqual "no unit-obj line" (unitObjectLine said),
+      ])
 
 -- An impl that omits a method is given the interface's default, and the unit
 -- that holds the impl lowers that default: it calls `fallback`, which `sized`

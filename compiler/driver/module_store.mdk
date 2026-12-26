@@ -398,6 +398,23 @@ seedStore store headed inputs loaded desugared parsed =
     spParsed = parsed,
   }
 
+-- [pending] without the modules and the parses of the files under the
+-- directory [under], a path that ends in `/`.  The scratch modules of a
+-- `medaka test` program are written for one run, each under a name no other
+-- run gives, so nothing of them is worth a file here.
+export
+withoutFilesUnder : String -> StorePending -> StorePending
+withoutFilesUnder under pending = { pending |
+  spModules =
+    filter
+      (((m : LoadedModule), _, _) => not (S.startsWith under m.lmPath))
+      pending.spModules,
+  spParsed =
+    filter
+      ((ParsedMiss path _ _) => not (S.startsWith under path))
+      pending.spParsed,
+}
+
 -- Write what the drive just run checked and recorded, and the parses it made.  A
 -- module still under the identity it was seeded with was not checked; one the
 -- drive left unrecorded has no interface in the cache.  The cache is emptied: this
