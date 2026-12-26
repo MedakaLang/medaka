@@ -477,6 +477,15 @@ static long borrowed_clone3(struct clone_args *args, ChildSetup *setup) {
 }
 #endif
 
+/* Whether this program was started with its standard stream `i`.  A closed one
+   has a stand-in that closes at exec (runtime/medaka_rt.c); 0 sets EBADF. */
+static int own_stream_open(int i) {
+  int flags = fcntl(i, F_GETFD);
+  if (flags >= 0 && !(flags & FD_CLOEXEC)) return 1;
+  errno = EBADF;
+  return 0;
+}
+
 static void *construct_native(void *arg) {
   NativeLaunch *p = arg;
   const MdkSpawnSpec *s = &p->spec;
@@ -506,7 +515,7 @@ static void *construct_native(void *arg) {
     if (s->mode[i] == 2) {
       /* The child gets a copy of this program's own stream; one this program
          does not have open is replaced by the null device. */
-      child[i] = fcntl(i, F_DUPFD_CLOEXEC, 3);
+      child[i] = own_stream_open(i) ? fcntl(i, F_DUPFD_CLOEXEC, 3) : -1;
       if (child[i] >= 0) continue;
       if (errno != EBADF) goto fail;
     }

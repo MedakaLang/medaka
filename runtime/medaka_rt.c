@@ -9366,6 +9366,22 @@ static int mdk_socket_release(mdk_socket *s, int err) {
   return closed ? EBADF : err;
 }
 
+/* A program can be started with a standard descriptor closed (`prog >&-`).  The
+ * next file it opened would get that number, and what the program prints would
+ * go into the file.  So each closed one is filled with the null device before
+ * anything else opens a file, in the direction the runtime never uses: a write
+ * to standard output or error, and a read of standard input, fail with EBADF as
+ * they do on a closed descriptor.  The descriptor closes when a program is
+ * executed, so a child finds the number closed too; runtime/medaka_process.c
+ * and runtime/medaka_stdio.c know a stand-in by that mark. */
+__attribute__((constructor)) static void mdk_standard_descriptors_init(void) {
+  for (int i = 0; i <= STDERR_FILENO; i++) {
+    if (fcntl(i, F_GETFD) >= 0 || errno != EBADF) continue;
+    int fd = open("/dev/null", (i == STDIN_FILENO ? O_WRONLY : O_RDONLY) | O_CLOEXEC);
+    if (fd >= 0 && fd != i) close(fd);
+  }
+}
+
 /* Belt-and-suspenders SIGPIPE guard (F7): ignore process-wide so a write to a
  * closed peer surfaces as EPIPE (a Result Err) instead of killing the process.
  * Per-socket SO_NOSIGPIPE / per-send MSG_NOSIGNAL below add the platform-specific
