@@ -618,7 +618,7 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
       checkAuthorityKindLabels
         mctx
         (ks ++ flatMap (b => map (x => Some (snd x)) b) bs)
-      checkHeadKinds mctx n ps ks fieldTys
+      checkHeadKinds mctx n nloc ps ks fieldTys
       checkPhantomAuthorityExport
         mctx
         vis
@@ -633,14 +633,14 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
         (map (t => (Some KType, t)) fieldTys)
     go (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeFieldTy = fty, newtypeCtorBinders = bs, newtypeOrigin = o, newtypeNameLoc = nloc }) =
       checkAuthorityKindLabels mctx (ks ++ map (b => Some (snd b)) bs)
-      checkHeadKinds mctx n ps ks [fty]
+      checkHeadKinds mctx n nloc ps ks [fty]
       reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
         (Some KType, fty),
       ]
     go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o, tyAliasNameLoc = nloc }) =
       checkAuthorityKindLabels mctx ks
       checkAliasPatternSlots mctx (zipParamKinds ps ks) rhs
-      checkHeadKinds mctx n ps ks [rhs]
+      checkHeadKinds mctx n nloc ps ks [rhs]
       reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
         (Some KType, rhs),
       ]
@@ -852,30 +852,40 @@ paramCarries mctx seen key i
       Some _ => True
 
 -- data / newtype / alias heads: [fieldTys] are every type the declaration's
--- body mentions.
+-- body mentions.  A report is placed at the first of them that carries a
+-- location, and at the declaration's name [nameLoc] when none does, as a
+-- field that applies one variable to others does not.
 checkHeadKinds : ModuleCtx ->
   String ->
+  Option Loc ->
   List String ->
   List (Option KindAnn) ->
   List Ty ->
   Unit
-checkHeadKinds mctx name params anns fieldTys =
+checkHeadKinds mctx name nameLoc params anns fieldTys =
   let rowNames =
     dedup (flatMap effTailNames fieldTys ++ flatMap (rowArgNames mctx) fieldTys)
-  checkHeadKindsGo mctx name rowNames fieldTys params (padAnns params anns)
+  checkHeadKindsGo
+    mctx
+    name
+    (orElseLoc (firstTyLocList fieldTys) nameLoc)
+    rowNames
+    fieldTys
+    params
+    (padAnns params anns)
 
 checkHeadKindsGo : ModuleCtx ->
   String ->
+  Option Loc ->
   List String ->
   List Ty ->
   List String ->
   List (Option KindAnn) ->
   Unit
-checkHeadKindsGo mctx name rowNames fieldTys xs0 xs1 = go xs0 xs1
+checkHeadKindsGo mctx name loc rowNames fieldTys xs0 xs1 = go xs0 xs1
   where
     go [] _ = ()
     go (p :: ps) (a :: anns) =
-      let loc = firstTyLocList fieldTys
       match a
         None =>
           if contains p rowNames then

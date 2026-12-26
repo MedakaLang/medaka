@@ -2275,3 +2275,34 @@ test "a reserved name declared twice is one error at each declaration" = expectE
       ],
     ),
   ]
+
+test "a kind error on a head whose field carries no position is at the declaration's name" = expectEach
+  [
+    (
+      "a data head",
+      checks (only
+        "data Wrap (m : Effect -> Type -> Type) (e : Effect) a = Wrap (m e a)\nmain = println 1\n") [
+        "error: main.mdk:1:5: type parameter `m` of `Wrap` is declared with kind `Effect -> Type -> Type`, but an arrow kind containing `Effect` is allowed on interface heads only; declare it `Effect` or an Effect-free kind",
+        "error: main.mdk:1:5: type parameter `e` of `Wrap` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+    (
+      "a newtype head",
+      checks (only
+        "newtype N m (e : Effect) a = N (m e a)\nmain = println 1\n") [
+        "error: main.mdk:1:8: type parameter `e` of `N` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+    (
+      "an alias head",
+      checks (only "\ntype A m (e : Effect) a = m e a\nmain = println 1\n") [
+        "error: main.mdk:2:5: type parameter `e` of `A` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+    (
+      "a field that carries a position keeps it",
+      checks (only "data W (e : Effect) a = W (Int -> e)\nmain = println 1\n") [
+        "error: main.mdk:1:27: type parameter `e` of `W` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+      ],
+    ),
+  ]
