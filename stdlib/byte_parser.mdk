@@ -299,22 +299,25 @@ choice (q :: rest) = orElse q (choice rest)
    far and the next `p`. -}
 export
 chainl1 : ByteParser a -> ByteParser (a -> a -> a) -> ByteParser a
--- The loop tail needs `orElse`, which `ByteParser` provides as a plain function
--- rather than through a shared interface, so there is nothing to abstract over.
 chainl1 p op = defer
   x <- p
   chainl1Rest p op x
 
 chainl1Rest : ByteParser a -> ByteParser (a -> a -> a) -> a -> ByteParser a
-chainl1Rest p op acc0 = go acc0
-  where
-    go acc =
-      orElse
-        (defer
-          f <- op
-          y <- p
-          go (f acc y))
-        (deferPure acc)
+chainl1Rest p op acc0 = ByteParserE (input pos0 end =>
+  let go acc pos = match runFrom op input pos end
+    BErr _ _ => BOk acc pos
+    BOk f pos2 => match runFrom p input pos2 end
+      BErr _ _ => BOk acc pos
+      BOk y pos3 => if pos3 == pos then BOk (f acc y) pos else go (f acc y) pos3
+  go acc0 pos0)
+
+-- > run (chainl1 (deferMap U8.toInt anyByte) (deferMap (_ => (-)) (byte 0))) (fromU8Array [|9, 0, 2, 0, 3, 0|])
+-- Ok 4
+--
+-- An operator and an operand that read nothing are combined once:
+-- > run (chainl1 (deferPure 1) (deferPure (+))) (fromU8Array [||])
+-- Ok 2
 
 {- | Exactly `n` bytes, as a `Bytes`.
 
