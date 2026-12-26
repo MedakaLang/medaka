@@ -461,7 +461,7 @@ inlang-tools-gate-cmd:
 ##
 ## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-command-tests:
-	./medaka test compiler/tools/gate_cmd_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk
+	./medaka test compiler/tools/gate_cmd_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk

@@ -3,9 +3,12 @@ applyAtom : List (String, EffAction) -> EffAtomTy -> (Option EffAtomTy, Bool)
 atomKey : EffAtomTy -> String
 codemodArgHelp : Codemod -> String
 codemodDescr : Codemod -> String
+codemodFlagEq : String -> Option (String, String)
+codemodHelpText : String
 codemodListing : String
 codemodListingLine : Codemod -> String
 codemodMk : Codemod -> List String -> Result String (Decl -> (Decl, Bool))
+codemodModesClash : Result String a
 codemodName : Codemod -> String
 codemodSource : (Decl -> (Decl, Bool)) -> String -> Result CodemodFault (Option String)
 codemodWarnDecls : Codemod -> List String -> List Decl -> List String
@@ -24,4 +27,5 @@ rewriteAtoms : List (String, EffAction) -> List EffAtomTy -> (List EffAtomTy, Bo
 rewriteBareRow : List (String, EffAction) -> List EffAtomTy -> List String -> Option Loc -> (Ty, Bool)
 rewriteRow : List (String, EffAction) -> List EffAtomTy -> List String -> Ty -> (Ty, Bool)
 sndB : (a, Bool) -> Bool
+splitCodemodArgv : List String -> CodeMode -> List String -> List String -> Result String (CodeMode, List String, List String)
 warnEffectLabels : List String -> List Decl -> List String

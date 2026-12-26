@@ -1,0 +1,79 @@
+-- Tests of `compiler/tools/test_manifest.mdk`: the functions written for a
+-- file's tests.
+import tools.test_manifest.{
+  TestsSource(..), TestEntry(..), entriesNamedIn, testsSource
+}
+import tools.target_parse.{parseTargetResult, targetExamples}
+import frontend.parser.{parseResult}
+import test.{expectAll, expectEqual, fail}
+import string.{lines}
+import list.{take}
+
+sample : String
+sample =
+  """
+import test.{Expectation, expectEqual}
+
+-- | One more.
+--
+-- > next 1
+-- 2
+--
+-- > next (
+next : Int -> Int
+next n = n + 1
+
+test "adds" = expectEqual 2 (next 1)
+
+prop "grows" (n : Int) (m : Int) = next n > n || m == m
+"""
+
+written : String -> Result String TestsSource
+written src = match parseTargetResult src
+  Ok decls => Ok (testsSource src decls (targetExamples src))
+  Err _ => Err "the sample does not parse"
+
+test "each test, property and example that parses is a function" =
+  match written sample
+    Err e => fail e
+    Ok tests =>
+      expectEqual
+        [
+          "the test \"adds\"",
+          "the property \"grows\"",
+          "the doctest example at line 5",
+        ]
+        (map (e => e.teWhat) tests.tsEntries)
+
+test "the written source parses, and holds the file's own text first" =
+  match written sample
+    Err e => fail e
+    Ok tests => expectAll [
+      expectEqual
+        (Ok ())
+        (map
+          (_ => ())
+          (mapErr (_ => "does not parse") (parseResult tests.tsSource))),
+      expectEqual
+        (lines sample)
+        (take (length (lines sample)) (lines tests.tsSource)),
+    ]
+
+test "a name the file already holds is not taken" =
+  match (written
+    (sample ++ "\n__manifest_test_0_ : Int\n__manifest_test_0_ = 1\n"))
+    Err e => fail e
+    Ok tests =>
+      expectEqual
+        ["__manifest_test_x0_", "__manifest_test_x1_", "__manifest_test_x2_"]
+        (map (e => e.teName) tests.tsEntries)
+
+test "a diagnostic's named functions are said to be their tests" =
+  match written sample
+    Err e => fail e
+    Ok tests =>
+      expectEqual
+        ["`__manifest_test_1_` is the property \"grows\""]
+        (entriesNamedIn
+          tests
+          "error: f.mdk:20:3: `__manifest_test_1_` is wrong")

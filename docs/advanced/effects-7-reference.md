@@ -52,6 +52,7 @@ where the system is known not to express something yet.
 |---|---|
 | `medaka check file.mdk` | the inferred scheme, row included, of every top-level binding |
 | `medaka manifest file.mdk [--fn name]` | the entry's verified capability row as TOML, and on standard error a `note:` for each grant that hands authority on |
+| `medaka manifest file.mdk --tests` | what the file's own `test` blocks, properties and doctest examples perform between them, as TOML; none is run |
 | `medaka check-policy file.mdk --fn name --allow L1,L2,…` | accept or reject against a list of labels, each granted whole |
 | `medaka check-policy file.mdk --fn name --policy policy.toml` | accept or reject against a policy file, which may grant values |
 | `--target <profile>` on either | reads the row under that [target profile](engines-and-targets.md), whose labels a written `IO` stands for, in place of the one `medaka.toml` names |

@@ -2308,6 +2308,32 @@ reads the file again, so a test that writes it changes nothing for the tests
 after it. Each build judges the sources it reads, internal primitives included,
 so neither does a test that rewrites a module.
 
+`medaka manifest --tests <file>` prints what the file's own tests perform
+between them, in a manifest's form, and runs none of them. Each `test` block,
+each property and each doctest example that parses is checked as a function
+written after the file's text, and the manifests of those functions are joined
+as the elements of one row are (§2.2), so the answer is the manifest of one
+function that performs them all. It is what the file's code does in a test
+run: the labels a probe adds on the verb's account (`Stdout`, `Stderr`,
+`Rand`) are not in it, and neither are the tests of a module the file imports.
+A property is read at the types its parameters write, and an authority that is
+a parameter's own is written as the whole label, as for any function. A test
+or an example that does not typecheck refuses the manifest, since leaving it
+out would name less than the tests perform once it is repaired. `medaka test
+--policy` judges each probe as it is about to run it, so a phase the policy
+admits has run by the time a later one is refused; the manifest is how the
+whole demand is read first. `test/manifest_emit_test.mdk` holds the two
+together: the manifest's capabilities are a policy every phase starts under,
+and one element less refuses the phase that needs it.
+
+A property's parameter is generated, and a draw honours no bound. So no
+engine makes a value whose type is written at one, on the parameter's own
+type (`(s : String @FileRead "cfg/*")`), under a container, or in a field of
+a constructor the draw would fill: the property fails as one whose parameter
+cannot be generated, and its body, which may treat the value as within the
+bound, is never run on a value outside it. A type with an `Arbitrary` instance
+is made by that instance, which is checked as any function is.
+
 Unresolved symbolic authority at a host boundary is conservatively top in its
 domain, or an explicit unresolved-manifest error. It must never be omitted or
 rendered as empty authority. A forcing effect cannot disappear merely because

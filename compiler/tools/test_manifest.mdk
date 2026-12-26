@@ -1,0 +1,137 @@
+-- compiler/tools/test_manifest.mdk — the tests of a file as functions, for
+-- `medaka manifest --tests`.
+--
+-- A `test` block, a property and a doctest example are not bindings: no name
+-- reaches one, so the analysis `manifest` reads has no entry to ask a row of.
+-- This module writes each as a function after the file's own source, as the
+-- native test probes do (`tools/native_test_decls.mdk`), and names them, so
+-- the verb asks for the manifest of each and joins the answers.
+--
+-- The functions are checked and never run.  An example that does not parse is
+-- left out: `medaka test` reports it as an error and runs nothing for it.
+
+import frontend.ast.{
+  Decl(..), Expr(..), Pat(..), PropParam(..), noBinderId, noDeclLoc
+}
+import frontend.parser.{parseResult}
+import tools.doctest.{Example(..), exampleInput, exampleLine, synthSrcNamed}
+import tools.printer.{declToString}
+import string.{contains}
+import support.util.{joinNl}
+
+-- A function written for one test: its name, and the test as a reader of the
+-- file knows it.
+public export data TestEntry = TestEntry { teName : String, teWhat : String }
+
+-- [tsSource] is the file's source with a function for each of [tsEntries]
+-- after it, and [tsLastLine] the last line of the file's own text.
+public export data TestsSource = TestsSource {
+  tsSource : String,
+  tsEntries : List TestEntry,
+  tsLastLine : Int,
+}
+
+-- The source [src] of a file that declares [decls] and holds the doctest
+-- examples [examples], with a function for each `test` block, each property
+-- and each example that parses.
+export
+testsSource : String -> List Decl -> List Example -> TestsSource
+testsSource src decls examples =
+  let prefix = freshPrefix src "__manifest_test_"
+  let written =
+    numbered
+      prefix
+      0
+      (flatMap declFunction decls ++ flatMap exampleFunction examples)
+  TestsSource {
+    tsSource = joinNl (src :: "" :: flatMap (w => [snd w, ""]) written),
+    tsEntries = map fst written,
+    tsLastLine = lineCount src,
+  }
+
+-- A name no declaration of [src] begins with: [prefix], lengthened until
+-- the source does not hold it.
+freshPrefix : String -> String -> String
+freshPrefix src prefix =
+  if contains prefix src then freshPrefix src "\{prefix}x" else prefix
+
+lineCount : String -> Int
+lineCount src =
+  fold (n c => if c == '\n' then n + 1 else n) 1 (stringToChars src)
+
+-- Each function under its own name: what it stands for, and its text for the
+-- name it is given.
+numbered : String ->
+  Int ->
+  List (String, String -> String) ->
+  List (TestEntry, String)
+numbered _ _ [] = []
+numbered prefix i ((what, text) :: rest) =
+  let name = "\{prefix}\{intToString i}_"
+  (TestEntry { teName = name, teWhat = what }, text name)
+    :: numbered prefix (i + 1) rest
+
+-- A `test` block is a function of one ignored argument.  A property is a
+-- lambda over its parameters at the types it writes, since a definition's own
+-- parameters carry no types.
+declFunction : Decl -> List (String, String -> String)
+declFunction (DTest _ name _ body) =
+  [("the test \"\{name}\"", fn => functionText fn [PWild] body)]
+declFunction (DProp _ name params _ body) =
+  [("the property \"\{name}\"", fn => propertyText fn params body)]
+declFunction _ = []
+
+propertyText : String -> List PropParam -> Expr -> String
+propertyText fn [] body = functionText fn [PWild] body
+propertyText fn params body =
+  declToString
+    (DFunDef
+      False
+      fn
+      []
+      (ELam (map typedParam params) body)
+      noDeclLoc
+      noBinderId)
+
+typedParam : PropParam -> Pat
+typedParam (PropParam x at binder ty) = PAnn (PVar x at binder) ty
+
+functionText : String -> List Pat -> Expr -> String
+functionText fn params body =
+  declToString (DFunDef False fn params body noDeclLoc noBinderId)
+
+-- An example is the body of a function of no argument, written as the native
+-- doctest probe writes one that prints nothing.
+exampleFunction : Example -> List (String, String -> String)
+exampleFunction ex =
+  let text fn =
+    synthSrcNamed "" fn (Example (exampleInput ex) None (exampleLine ex))
+  match parseResult (text "example")
+    Ok _ =>
+      [("the doctest example at line \{intToString (exampleLine ex)}", text)]
+    Err _ => []
+
+-- The entries of [source] that [text] names, each as a line that says which
+-- test the name stands for: what a diagnostic about a function written here
+-- needs beside it.
+export
+entriesNamedIn : TestsSource -> String -> List String
+entriesNamedIn source text =
+  flatMap
+    (e =>
+      if contains e.teName text then ["`\{e.teName}` is \{e.teWhat}"] else [])
+    source.tsEntries
+
+-- A refusal of the tests' functions, with what a reader needs to place it: the
+-- functions stand after the file's last line, and each one named is a test.
+export
+testsRefusal : TestsSource -> String -> String
+testsRefusal tests refusal = match entriesNamedIn tests refusal
+  [] => refusal
+  named =>
+    joinNl
+      ([
+          refusal,
+          "note: the tests are checked as functions written after line \{intToString tests.tsLastLine}, the file's last:",
+        ]
+        ++ map ("  " ++ _) named)
