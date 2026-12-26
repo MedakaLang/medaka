@@ -2418,6 +2418,7 @@ public export data ModuleCells = ModuleCells {
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
+  wholeLabelReads : Ref (List String, OrdMap WholeLabelRead),  -- each place a text authority still open was read as a whole path or program label, by where it is (`locKey`), and the places whose scope has not closed (`keepWholeLabelRead`)
   bindersWarned : Ref (OrdMap Unit),  -- where each binding with a refutable pattern already warned about is (`locKey`)
   indexDiscardsHeld : Ref (List (Mono, ModuleCtx, Expr)),  -- statements that assign to an index of a container whose type was unknown where they stand, each with its container's type (`settleIndexDiscards`)
   fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads and record updates whose receiver type was unknown where they stand while several record types declare the field, newest first (`settleFieldReads`)
@@ -2699,6 +2700,19 @@ public export data GroupCtx = GroupCtx {
   gcDeferredEscapes : Ref (List (String, List Atom)),
   gcBodyRows : Ref (List (String, (Ty, EffRow))),
   gcDeclared : List (String, List (String, Mono)),
+}
+
+-- One place a text authority still open was read as a whole path or program
+-- label: the binding, the order, where, and whether the binding has a written
+-- type, None until the scope the reading is in closes.  A place kept where
+-- two qualifiers were equated is a reading once [wrAwaited] has taken its
+-- domain's top (`readConfirmed`).
+public export data WholeLabelRead = WholeLabelRead {
+  wrFn : String,
+  wrOrder : String,
+  wrLoc : Option Loc,
+  wrDeclared : Option Bool,
+  wrAwaited : Option (Ref Authvar),
 }
 
 -- One finding of the escape walk: the member, where it is reported, the

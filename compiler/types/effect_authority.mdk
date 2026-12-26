@@ -173,6 +173,38 @@ foreignVar top v =
   let own = authvarDomain v
   hasOrder own && orderKey own /= orderKey top
 
+-- The open text variables of [a], where [top] is a path or a program domain:
+-- a variable of that domain reads each as its top (`authInOrder`), and what
+-- the text comes to stand for is then not kept.
+export
+authOpenTextVars : Param -> Authority -> List (Ref Authvar)
+authOpenTextVars top a =
+  if orderKey top == "" then
+    []
+  else
+    filterList (v => textOrder (authvarDomain v)) (authVars (authNorm a))
+
+textOrder : Param -> Bool
+textOrder top = hasOrder top && orderKey top == ""
+
+-- The text variables of [a] that were not known when a path or a program
+-- variable of [top]'s domain was solved from it: those still open, and those
+-- nothing bounded, which a solve gives the empty authority once every class
+-- is solved (`bottomUnbounded`, compiler/types/effect_solver.mdk).  Read
+-- through the links, since the canonical form of the second kind is empty.
+export
+authUnknownTextVars : Param -> Authority -> List (Ref Authvar)
+authUnknownTextVars top a = if orderKey top == "" then [] else unknownText a
+
+unknownText : Authority -> List (Ref Authvar)
+unknownText (AVar cell) = match !cell
+  AUnbound _ _ own _ _ => if textOrder own then [cell] else []
+  ALink _ own (AJoin []) _ => if textOrder own then [cell] else []
+  ALink _ _ target _ => unknownText target
+unknownText (AJoin ms) = flatMap unknownText ms
+unknownText (AProduct axes) = flatMap (ax => unknownText (snd ax)) axes
+unknownText (AConst _) = []
+
 -- The order [a] is compared in, when its domain has one: a variable's
 -- domain's, or its first constant's.
 export

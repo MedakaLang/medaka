@@ -299,6 +299,7 @@ The tables below stay as narrative.
 | `T-UNROUTED-DISPATCH` | live | unrouted dispatch (evidence hole) |
 | `T-UPDATE-MULTI-CTOR` | live | record update on a multi-constructor type |
 | `T-WRITTEN-KIND-MISMATCH` | live | a written type applied to the wrong number of arguments, or whose kind is not the one its position takes |
+| `W-AUTHORITY-WHOLE-LABEL` | live | a text authority not known where it is used reaches a path or program label, which reads it as the whole label, in a binding with no signature or in a test or property body |
 | `W-FFI-LIB-DIR-UNUSED` | live | `medaka build`: a dependency's `[foreign-libraries]` line gives a directory the root manifest does not replace; the directory is not searched, and the note names the root line that would search it (`compiler/driver/link_libraries.mdk`). A warning, so the exit status is unchanged |
 | `W-GUARD-INEXHAUSTIVE` | live | guards may not be exhaustive (exhaust) |
 | `W-INCOMPARABLE-IMPLS` | live | **`⊑`-incomparable impls** (warning) |
@@ -643,6 +644,7 @@ kebab-case; never renumber (append only).
 ### Warnings
 | Code | Source |
 |---|---|
+| `W-AUTHORITY-WHOLE-LABEL` | a text authority read as a whole path or program label (typecheck `matchWarnings`; `settleWholeLabelReads`) |
 | `W-NONEXHAUSTIVE` | non-exhaustive `match` (typecheck `matchWarnings`) |
 | `W-UNREACHABLE-ALT` | an alternative of an or-pattern arm already covered by an earlier unguarded arm or, in an unguarded arm, an earlier alternative of the same arm (typecheck `matchWarnings`; `checkMatchRedundant`). Reported only when the arm as a whole is reachable; top-level alternatives only |
 | `W-UNREACHABLE-ARM` | unreachable/redundant `match` arm — pattern already covered by an earlier unguarded arm (typecheck `matchWarnings`; `checkMatchRedundant`) |

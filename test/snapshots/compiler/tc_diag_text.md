@@ -1,5 +1,5 @@
 # META
-source_lines=2391
+source_lines=2424
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -320,6 +320,39 @@ argAtomsUncoveredMsg iface mname v esc =
 
 renderEffTailVars : List String -> String
 renderEffTailVars vs = joinWith ", " (map (v => "<\{v}>") vs)
+
+export
+-- The note for a text authority that reaches a label of the order [order]
+-- (`path`, `program`) while it is still open, in the binding [fn].
+authorityWholeLabelMsg : String -> String -> String
+authorityWholeLabelMsg fn order =
+  let within = if fn == "" then "" else "in `\{fn}`, "
+  "Warning: \{within}the authority of this value is a text one not known here, and a text says nothing where a \{order} is compared: the \{order} authority it gives is the whole label"
+
+-- The help of a refusal of a whole label of the order [order], for a reading
+-- of the kind above at [at] in the binding [fn].  The refusal may have
+-- another cause, and the help says so.
+export
+authorityWholeLabelCause : String -> String -> Option Loc -> String
+authorityWholeLabelCause fn order at =
+  let place = match at
+    Some (Loc _ line _ _ _) => " at line \{line}"
+    None => ""
+  let reads =
+    if fn == "" then
+      "a text authority not known where it is used is read"
+    else
+      "`\{fn}` reads a text authority not known where it is used"
+  "\{reads} as a whole \{order} label\{place}; if this row comes from there, \{authorityWholeLabelHelp order}"
+
+-- The ways a text bound is kept at a label of the order [order].  Which of
+-- them a place admits depends on where the authority's variable is declared,
+-- so each names its condition and none is promised.
+export
+authorityWholeLabelHelp : String -> String
+authorityWholeLabelHelp order =
+  let example = if order == "program" then "git" else "dir/*"
+  "a bound is kept by annotating the value (`(v : String @\"\{example}\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"
 
 export
 effectUndeterminedMsg : String -> String -> List String -> String
@@ -2484,6 +2517,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "argAtomsUncoveredMsg" ((PVar "iface") (PVar "mname") (PVar "v") (PVar "esc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect variable <")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "> in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` carries <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "esc")))) (ELit (LString "> at an argument position, but a method row carrying <"))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "> does not include it; declare <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "esc")))) (ELit (LString "> at every row where <"))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "> appears"))))
 (DTypeSig false "renderEffTailVars" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderEffTailVars" ((PVar "vs")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ">"))))) (EVar "vs"))))
+(DTypeSig true "authorityWholeLabelMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "authorityWholeLabelMsg" ((PVar "fn") (PVar "order")) (EBlock (DoLet false false (PVar "within") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "in `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "`, "))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: ")) (EApp (EVar "$core.display") (EVar "within"))) (ELit (LString "the authority of this value is a text one not known here, and a text says nothing where a "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " is compared: the "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " authority it gives is the whole label"))))))
+(DTypeSig true "authorityWholeLabelCause" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))
+(DFunDef false "authorityWholeLabelCause" ((PVar "fn") (PVar "order") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "reads") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text authority not known where it is used is read")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` reads a text authority not known where it is used"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "reads"))) (ELit (LString " as a whole "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " label"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityWholeLabelHelp") (EVar "order")))) (ELit (LString ""))))))
+(DTypeSig true "authorityWholeLabelHelp" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "authorityWholeLabelHelp" ((PVar "order")) (EBlock (DoLet false false (PVar "example") (EIf (EBinOp "==" (EVar "order") (ELit (LString "program"))) (ELit (LString "git")) (ELit (LString "dir/*")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "a bound is kept by annotating the value (`(v : String @\"")) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString "\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"))))))
 (DTypeSig true "effectUndeterminedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectUndeterminedMsg" ((PVar "iface") (PVar "mname") (PVar "vars")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "under-determined effect variable ")) (EApp (EVar "$core.display") (EApp (EVar "renderEffTailVars") (EVar "vars")))) (ELit (LString " in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: it appears only in the return type, pinned by no argument; use a concrete row such as `<Stdout>`, or thread it through a callback `a -> <e> b`"))))
 (DTypeSig true "kindName" (TyFun (TyCon "Kind") (TyCon "String")))
@@ -3187,6 +3226,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "argAtomsUncoveredMsg" ((PVar "iface") (PVar "mname") (PVar "v") (PVar "esc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect variable <")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "> in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` carries <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "esc")))) (ELit (LString "> at an argument position, but a method row carrying <"))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "> does not include it; declare <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "esc")))) (ELit (LString "> at every row where <"))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString "> appears"))))
 (DTypeSig false "renderEffTailVars" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderEffTailVars" ((PVar "vs")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ">"))))) (EVar "vs"))))
+(DTypeSig true "authorityWholeLabelMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "authorityWholeLabelMsg" ((PVar "fn") (PVar "order")) (EBlock (DoLet false false (PVar "within") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "in `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "`, "))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: ")) (EApp (EVar "$core.display") (EVar "within"))) (ELit (LString "the authority of this value is a text one not known here, and a text says nothing where a "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " is compared: the "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " authority it gives is the whole label"))))))
+(DTypeSig true "authorityWholeLabelCause" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))
+(DFunDef false "authorityWholeLabelCause" ((PVar "fn") (PVar "order") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "reads") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text authority not known where it is used is read")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` reads a text authority not known where it is used"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "reads"))) (ELit (LString " as a whole "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " label"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityWholeLabelHelp") (EVar "order")))) (ELit (LString ""))))))
+(DTypeSig true "authorityWholeLabelHelp" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "authorityWholeLabelHelp" ((PVar "order")) (EBlock (DoLet false false (PVar "example") (EIf (EBinOp "==" (EVar "order") (ELit (LString "program"))) (ELit (LString "git")) (ELit (LString "dir/*")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "a bound is kept by annotating the value (`(v : String @\"")) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString "\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"))))))
 (DTypeSig true "effectUndeterminedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectUndeterminedMsg" ((PVar "iface") (PVar "mname") (PVar "vars")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "under-determined effect variable ")) (EApp (EVar "$core.display") (EApp (EVar "renderEffTailVars") (EVar "vars")))) (ELit (LString " in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: it appears only in the return type, pinned by no argument; use a concrete row such as `<Stdout>`, or thread it through a callback `a -> <e> b`"))))
 (DTypeSig true "kindName" (TyFun (TyCon "Kind") (TyCon "String")))

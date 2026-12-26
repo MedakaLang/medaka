@@ -14,13 +14,33 @@ import compiler_cli_test_support.{
   expectCheckRejectLine,
   expectVerbExitStartsWith,
   expectVerbExitStartsWithAndContains,
+  runMedaka,
   fixtureIn,
 }
-import string.{stripSuffix, unlines}
-import test.{Expectation, expectAll, expectEach, fail, pass}
+import string.{contains, lines, stripSuffix, unlines}
+import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_builtin_param_fixtures" name
+
+-- `check` accepts [path] and says of no value that it was read as a whole
+-- label (`W-AUTHORITY-WHOLE-LABEL`).
+expectNoWholeLabelNote : String -> <Exec, IO> Expectation
+expectNoWholeLabelNote path = expectNoWholeLabelNoteAt "" path
+
+-- The same of the values whose line of `check`'s output holds [place].
+expectNoWholeLabelNoteAt : String -> String -> <Exec, IO> Expectation
+expectNoWholeLabelNoteAt place path = match runMedaka ["check", path]
+  Err e => fail "\{path}: could not run `medaka check`: \{e}"
+  Ok (code, out) => expectAll [
+    expectEqual 0 code,
+    expectEqual
+      []
+      (filter
+        (line =>
+          contains "is a text one not known here" line && contains place line)
+        (lines out)),
+  ]
 
 stripTrailingNewlines : String -> String
 stripTrailingNewlines s = match stripSuffix "\n" s
@@ -1074,6 +1094,74 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
         "qualifier_text_variable_into_path_reject.mdk:15:",
         "authority index mismatch: \"a/*\" vs the whole domain",
       ],
+    ),
+    (
+      "a text variable read as a whole path label is said where it happens",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "order_text_variable_whole_label.mdk"]
+        0
+        ""
+        [
+          "flush : Db p -> <FileWrite, Stdout> Unit",
+          "order_text_variable_whole_label.mdk:9:13: in `flush`, the authority of this value is a text one not known here",
+          "the path authority it gives is the whole label",
+          "help: a bound is kept by annotating the value (`(v : String @\"dir/*\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at",
+        ],
+    ),
+    (
+      "the same reading through an element type, of a text nothing determines, and in a test's body",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "order_text_variable_whole_label_routes.mdk"]
+        0
+        ""
+        [
+          "order_text_variable_whole_label_routes.mdk:12:22: in `flushAll`, the authority of this value is a text one not known here",
+          "order_text_variable_whole_label_routes.mdk:14:24: in `made`, the authority of this value is a text one not known here",
+          "order_text_variable_whole_label_routes.mdk:18:22: the authority of this value is a text one not known here",
+        ],
+    ),
+    (
+      "a path authority through the same element type is not noted",
+      expectNoWholeLabelNoteAt
+        "routes.mdk:13:"
+        (fixture "order_text_variable_whole_label_routes.mdk"),
+    ),
+    (
+      "a text variable read as a whole program label, and the bound its help writes",
+      expectVerbExitStartsWithAndContains
+        "check"
+        [fixture "order_text_variable_whole_program.mdk"]
+        0
+        ""
+        [
+          "launch : Cmd p -> <Exec, Stdout> Unit",
+          "order_text_variable_whole_program.mdk:9:14: in `launch`, the authority of this value is a text one not known here, and a text says nothing where a program is compared",
+          "help: a bound is kept by annotating the value (`(v : String @\"git\")`)",
+        ],
+    ),
+    (
+      "a refusal of the whole label names the binding and line of the reading",
+      expectCheckReject (fixture "order_text_variable_whole_label_reject.mdk") [
+        "order_text_variable_whole_label_reject.mdk:11:13: performs <FileWrite> where only <FileWrite \"a/*\", Stdout> is allowed",
+        "help: `flush` reads a text authority not known where it is used as a whole path label at line 9; if this row comes from there, a bound is kept by annotating the value (`(v : String @\"dir/*\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at",
+      ],
+    ),
+    (
+      "a signed binding refused for its own reading is told the line",
+      expectCheckRejectLine (fixture "order_text_variable_signed_reject.mdk") [
+        "help: `flush`'s signature declares <FileWrite \"a/*\", Stdout>",
+        "; `flush` reads a text authority not known where it is used as a whole path label at line 10; if this row comes from there, a bound is kept by annotating the value (`(v : String @\"dir/*\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at",
+      ],
+    ),
+    (
+      "a written whole label, a method's body, two other orders that meet, and a path into text are not noted",
+      expectNoWholeLabelNote (fixture "order_mixed_no_whole_label_note.mdk"),
+    ),
+    (
+      "a signed binding whose body moves text into a path index is not noted",
+      expectNoWholeLabelNote (fixture "qualifier_text_variable_into_path.mdk"),
     ),
     (
       "an annotation states a text-indexed value's bound at a path label",

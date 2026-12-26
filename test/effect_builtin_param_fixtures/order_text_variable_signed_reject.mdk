@@ -1,0 +1,11 @@
+-- A signed binding that reads a text authority as a whole path label is refused
+-- with the line of the reading: the warning is not printed beside an error.
+effect Store Prefix
+data Db (p : Authority Store) = Db (String @p)
+path : Db p -> String @p
+path (Db s) = s
+wr : (p : String) -> <FileWrite p, Stdout> Unit
+wr p = println p
+flush : Db p -> <FileWrite "a/*", Stdout> Unit
+flush d = wr (path d)
+main = println "x"
