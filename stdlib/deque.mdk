@@ -285,7 +285,9 @@ export impl Display (Deque a) requires Display a where
    > toList (append (fromList [1, 2]) (fromList [3]))
    [1, 2, 3] -}
 export impl Semigroup (Deque a) where
-  append a b = fromList (revOnto (revOnto (elems a) []) (elems b))
+  append a b
+    | size b <= size a = foldList (acc x => pushBack x acc) a (elems b)
+    | otherwise = foldList (acc x => pushFront x acc) b (revOnto (elems a) [])
 
 {- | The empty deque is the identity for `append`.
 

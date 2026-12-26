@@ -14,7 +14,7 @@ import bytes.{
 }
 import list.{intersperse, replicate}
 import int.{floorMod}
-import string.{fromUtf8, join, repeat, split, toChars}
+import string.{fromUtf8, indexOf, join, lastIndexOf, repeat, split, toChars}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 -- # The reference reading
@@ -240,3 +240,48 @@ test "split leaves bytes that are not UTF-8 as they are" =
 prop "joining the pieces with the separator gives the byte string back" (parts : List String) =
   let text = encodeUtf8 (join "\n" parts)
   B.concat (intersperse newline (B.split newline text)) == text
+
+-- # Searches whose candidates nearly match
+
+-- Whether each search of `text` for `needle` finds what the search of the same
+-- ASCII text as a `String` finds.
+searchesAgree : String -> String -> Bool
+searchesAgree needle text =
+  let n = encodeUtf8 needle
+  let t = encodeUtf8 text
+  B.indexOf n t == indexOf needle text
+    && B.lastIndexOf n t == lastIndexOf needle text
+    && map B.decodeUtf8Lossy (B.split n t) == split needle text
+
+-- A word of the letters `a` and `b`, one for each number.
+abWord : List Int -> String
+abWord ns = join "" (map (k => if floorMod k 5 == 0 then "b" else "a") ns)
+
+prop "a search over two letters agrees with the text search" (needle : List Int) (text : List Int) (k : Int) =
+  let word = repeat (1 + floorMod k 8) (abWord needle)
+  isEmpty needle
+    || searchesAgree word (abWord text ++ repeat 9 word ++ abWord text)
+
+test "a needle that almost matches everywhere is found or refused" = expectAll [
+  expectTrue (searchesAgree (repeat 40 "a" ++ "b") (repeat 400 "a")),
+  expectTrue (searchesAgree ("b" ++ repeat 40 "a") (repeat 400 "a")),
+  expectTrue
+    (searchesAgree (repeat 40 "a" ++ "b") "\{repeat 400 "a"}b\{repeat 90 "a"}"),
+  expectTrue
+    (searchesAgree ("b" ++ repeat 40 "a") "\{repeat 90 "a"}b\{repeat 400 "a"}"),
+  expectTrue (searchesAgree (repeat 9 "ab" ++ "c") (repeat 99 "ab" ++ "c")),
+  expectEqual
+    (Some 60)
+    (B.indexOfWithin
+      0
+      81
+      (encodeUtf8 (repeat 20 "a" ++ "b"))
+      (encodeUtf8 (repeat 80 "a" ++ "b"))),
+  expectEqual
+    None
+    (B.indexOfWithin
+      0
+      80
+      (encodeUtf8 (repeat 20 "a" ++ "b"))
+      (encodeUtf8 (repeat 80 "a" ++ "b"))),
+]

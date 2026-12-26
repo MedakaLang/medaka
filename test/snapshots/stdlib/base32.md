@@ -1,5 +1,5 @@
 # META
-source_lines=198
+source_lines=199
 stages=DESUGAR,MARK
 # SOURCE
 {- | Base32 encoding and decoding, per RFC 4648.
@@ -9,9 +9,10 @@ stages=DESUGAR,MARK
    padding, non-alphabet characters, non-zero residual bits, and
    non-canonical lengths are rejected rather than normalized.
 
-   Under the interpreter (`medaka run`, `medaka test`), `decode`
-   overflows the stack on inputs of more than a few kilobytes. Native builds
-   have no such limit. -}
+   Under the tree evaluator (`--engine eval`), `decode` fails with
+   `E-STACK-OVERFLOW` on a text longer than about 25,000 characters. The VM,
+   which `medaka run` uses by default, and compiled programs have no such
+   limit. -}
 
 -- encode/decode declare the same signatures as base64's
 -- encode/decode — a signature-only match between two distinct codecs; the

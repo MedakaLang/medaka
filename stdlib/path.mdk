@@ -14,8 +14,17 @@
 -- `compiler/` deliberately avoids depending on `stdlib/`'s heavier surface
 -- for its own bootstrap path.
 
-import list.{reverse, range}
-import string.{split, startsWith, endsWith, contains, lastIndexOf, toChars}
+import list.{reverse, range, last}
+import string.{
+  split,
+  startsWith,
+  endsWith,
+  contains,
+  lastIndexOf,
+  toChars,
+  dropWhile,
+  dropWhileEnd,
+}
 
 -- # Components
 
@@ -147,18 +156,20 @@ join a b =
   else if b == "" then
     a
   else
-    "\{stripTrailingSlash a}/\{stripLeadingSlash b}"
+    "\{stripTrailingSlashes a}/\{stripLeadingSlashes b}"
 
 -- > join "" "c.txt"
 -- "c.txt"
+-- > join "a//" "//c.txt"
+-- "a/c.txt"
+-- > join "//" "a"
+-- "/a"
 
-stripTrailingSlash : String -> String
-stripTrailingSlash s =
-  if endsWith "/" s then stringSlice 0 (stringLength s - 1) s else s
+stripTrailingSlashes : String -> String
+stripTrailingSlashes s = dropWhileEnd (== '/') s
 
-stripLeadingSlash : String -> String
-stripLeadingSlash s =
-  if startsWith "/" s then stringSlice 1 (stringLength s) s else s
+stripLeadingSlashes : String -> String
+stripLeadingSlashes s = dropWhile (== '/') s
 
 {- | The segments joined in order with `join`.
 
@@ -206,16 +217,16 @@ joinPiecesGo : List String -> List String -> List String
 joinPiecesGo acc [] = acc
 joinPiecesGo acc (s :: rest) = joinPiecesGo (joinPieces acc s) rest
 
--- `join` on the pieces: the seam drops one trailing `/` of the text so far
--- and one leading `/` of `b`, and an empty side joins nothing.
+-- `join` on the pieces: the seam drops every trailing `/` of the text so
+-- far and every leading `/` of `b`, and an empty side joins nothing.
 joinPieces : List String -> String -> List String
 joinPieces [] b = if b == "" then [] else [b]
 joinPieces (top :: older) b
   | b == "" = top :: older
   | otherwise =
-    let top2 = stripTrailingSlash top
+    let top2 = stripTrailingSlashes top
     let kept = if top2 == "" then older else top2 :: older
-    let b2 = stripLeadingSlash b
+    let b2 = stripLeadingSlashes b
     if b2 == "" then "/" :: kept else b2 :: "/" :: kept
 
 {- | The non-empty components of a path, split on `/`.
@@ -258,6 +269,9 @@ filterEmpty (s :: rest) =
    the `[`, or after its `!` or `^`, is listed rather than closing the
    class, and a `[` that no `]` closes is matched as written. There are no
    braces or escapes.
+
+   The cost is at most the product of the lengths of the pattern and the path,
+   however many wildcards the pattern holds.
 
    > matchGlob "*.mdk" "a.mdk"
    True
@@ -337,18 +351,41 @@ matchGlob pattern path =
 matchSegments : Bool -> List String -> List String -> Bool
 matchSegments _ [] [] = True
 matchSegments _ [] _ = False
-matchSegments dir ("**" :: ps) xs =
-  matchSegments dir ps xs || skipSegment dir ps xs
+matchSegments dir (ps@("**" :: _)) xs = matchFrom dir ps xs
 matchSegments _ (_ :: _) [] = False
 matchSegments dir (p :: ps) (x :: xs) =
-  matchChars (toList (toChars p)) (toList (toChars x))
-    && matchSegments dir ps xs
+  matchSegment p x && matchSegments dir ps xs
 
-skipSegment : Bool -> List String -> List String -> Bool
-skipSegment _ _ [] = False
-skipSegment dir ps (x :: xs) =
-  (not (startsWith "." x) || isEmpty xs && not dir)
-    && matchSegments dir ("**" :: ps) xs
+matchSegment : String -> String -> Bool
+matchSegment p x = matchChars (toList (toChars p)) (toList (toChars x))
+
+-- `starts` says, for each position in the path from before its first segment
+-- to after its last, whether the pattern's segments before `ps` match the path
+-- up to there. Every pattern segment reads the path once, so the cost is the
+-- product of the two lengths however many `**` the pattern holds.
+matchFrom : Bool -> List String -> List String -> Bool
+matchFrom dir pattern xs = go pattern (True :: map (_ => False) xs)
+  where
+    go [] starts = optionOr False (last starts)
+    go ("**" :: ps) starts = go ps (afterSkips dir xs starts False [])
+    go (p :: ps) starts =
+      any (reached => reached) starts
+        && go ps (False :: afterSegment p xs starts [])
+
+-- The positions a `**` can end at: each it starts at, and each one segment
+-- past such a position when that segment is one it may consume.
+afterSkips : Bool -> List String -> List Bool -> Bool -> List Bool -> List Bool
+afterSkips dir (x :: xs) (start :: starts) skipped acc =
+  let here = start || skipped
+  let consumed = here && (not (startsWith "." x) || isEmpty xs && not dir)
+  afterSkips dir xs starts consumed (here :: acc)
+afterSkips _ _ (start :: _) skipped acc = reverse ((start || skipped) :: acc)
+afterSkips _ _ [] _ acc = reverse acc
+
+afterSegment : String -> List String -> List Bool -> List Bool -> List Bool
+afterSegment p (x :: xs) (start :: starts) acc =
+  afterSegment p xs starts ((start && matchSegment p x) :: acc)
+afterSegment _ _ _ acc = reverse acc
 
 -- One piece of a segment's pattern: `*`, `?`, a character to match as
 -- written, or a class, negated or not, as its ranges.
@@ -371,6 +408,16 @@ globPieces ('[' :: ps) = match classAfter ps
   None => Exactly '[' :: globPieces ps
 globPieces (p :: ps) = Exactly p :: globPieces ps
 globPieces [] = []
+
+-- A `**` may not consume a dotfile, but a later wildcard may match it:
+-- > matchGlob "**/*/**/b" "x/.h/b"
+-- True
+-- > matchGlob "**/x/**/b" "x/.h/b"
+-- False
+--
+-- The cost stays small however many `**` can share the path out:
+-- > matchGlob (joinAll (map (_ => "**/a") (range 0 20)) ++ "/b") (joinAll (map (_ => "a") (range 0 60)))
+-- False
 
 -- The class whose `[` precedes `ps`, with what follows its `]`, or `None` when
 -- no `]` closes it.
