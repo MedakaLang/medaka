@@ -405,10 +405,21 @@ playground is the site: static Cloudflare Pages, compiler in WasmGC. Deploy:
 - ⚠️ **[DG-REMOVED]** `function`, `let mut`, backtick infix, `record`, let-else, named impls,
   `default impl` and `@Name` are hard parse errors. let-else gives a generic "unexpected
   `else`". Full table: `docs/spec/SYNTAX.md` § "Removed — do not use".
-- 🛠️ **[SC-SCRIPT]** A throwaway script (a census, an edit over files, a report from JSON or
-  `git`) is a `.mdk` file in the scratchpad, not a Python or shell heredoc: load
-  **`medaka-script`**. `./medaka run --policy scripts/agent/read.toml <abs>.mdk` holds it to
-  reading files and starting `git`; one that needs more runs under a copy with the lines added.
+- 🛠️ **[SC-SCRIPT]** A throwaway script (an edit of files, a census, a report from JSON or
+  `git`) is Medaka, not a Python or shell heredoc: load **`medaka-script`**. An edit is one call:
+  ```sh
+  ./medaka run - <<'EOF'
+  import fs.{editFile}
+  import string.{replaceEach}
+
+  main = resultOrPanic "edit" (editFile "docs/spec/SYNTAX.md" (replaceEach [(r#"old"#, r#"new"#)]))
+  EOF
+  ```
+  Each old text must be there once, else nothing is written and the error says where it nearly
+  is; where a heredoc is refused, the program is a file, `./medaka run <abs>.mdk`. One that
+  reads and reports is a `.mdk` file in the scratchpad:
+  `./medaka run --policy scripts/agent/read.toml <abs>.mdk` holds it to reading files and
+  starting `git`; one that needs more runs under a copy with the lines added.
 - 🛠️ **[WT-VEHICLE]** Before writing a test, load **`write-tests`** to pick the vehicle. The
   default is native: a doctest, `prop`, or `test` in a `*_test.mdk`. A shell gate needs a
   `shell-because:` header. 🛠️ **[WT-SKILL]** Then load **`gates`** for authoring ([WT-STEPS],
