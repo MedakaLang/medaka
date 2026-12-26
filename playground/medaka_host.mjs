@@ -1035,16 +1035,24 @@ export function createHost(profile, opts = {}) {
     host.deliverAll();
     if (host.sink.sync) host.sink.sync();
   };
-  // Append the source's next bytes to the buffer, dropping what was consumed; false
-  // once the source answers with none.
+  // Append the source's next bytes to the buffer; false once the source answers with
+  // none.  The buffer is a view of a longer store: when the store is full, what is left
+  // unread moves to one of twice the size, so a long input is copied a constant number
+  // of times rather than once a chunk.
   const stdinMore = () => {
     if (host.stdinEof) return false;
     const c = host.stdin();
     if (!c || c.length === 0) { host.stdinEof = true; return false; }
+    const { buffer, byteOffset, length } = host.stdinBuf;
+    if (byteOffset + length + c.length <= buffer.byteLength) {
+      host.stdinBuf = new Uint8Array(buffer, byteOffset, length + c.length);
+      host.stdinBuf.set(c, length);
+      return true;
+    }
     const rest = host.stdinBuf.subarray(host.stdinPos);
-    const nb = new Uint8Array(rest.length + c.length);
-    nb.set(rest); nb.set(c, rest.length);
-    host.stdinBuf = nb; host.stdinPos = 0;
+    const store = new Uint8Array(2 * (rest.length + c.length));
+    store.set(rest); store.set(c, rest.length);
+    host.stdinBuf = store.subarray(0, rest.length + c.length); host.stdinPos = 0;
     return true;
   };
   const takePath = () => { const s = dec(host.pathBuf); host.pathBuf = []; return s; };
@@ -1420,7 +1428,7 @@ export function createHost(profile, opts = {}) {
           host.stdinPos = host.stdinBuf.length;
           return host.resultBuf.length > 0 ? 1 : 0;
         }
-        from = scanned;
+        from = host.stdinPos + scanned;
       }
     },
     mdk_read_all: () => {
