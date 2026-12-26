@@ -145,7 +145,7 @@ runtime can't content-hash a boxed value (one i64 word can't tell a tagged Int
 from a String pointer → equal Strings would pointer-hash differently → hash_map
 String keys break). Each now calls a SPECIFIED deterministic per-type hasher
 (`hashInt`/`hashChar`/`hashFloat` = a SplitMix64-finalizer mix; `hashString` =
-FNV-1a over the UTF-8 bytes; `hashBool` = 0/1), masked to `[0, 2^30)`
+a fold over the UTF-8 bytes eight at a time, then that mix; `hashBool` = 0/1), masked to `[0, 2^30)`
 (non-negative — `hash_map` does `hash % cap`). Each is byte-identical in
 `lib/eval.ml` (oracle) and `runtime/medaka_rt.c` (`mdk_hash_*`), all unsigned
 64-bit so OCaml's 63-bit int can't diverge from C's uint64 — the RNG SplitMix64
@@ -218,7 +218,7 @@ literal/print/`intToString` path on this layout (`runtime/medaka_rt.c`,
 | `hashChar` | `Char -> Int` | LEAF | `hashInt` of the codepoint — `mdk_hash_char` |
 | `hashFloat` | `Float -> Int` | LEAF | bit-cast double → u64, mix, mask — `mdk_hash_float` |
 | `hashBool` | `Bool -> Int` | LEAF | `0`/`1` — `mdk_hash_bool` |
-| `hashString` | `String -> Int` | LEAF | FNV-1a over UTF-8 bytes, masked — `mdk_hash_string` (content-hash; specified) |
+| `hashString` | `String -> Int` | LEAF | the UTF-8 bytes eight at a time (`h = (rotl(h, 5) ^ word) * K`), mixed and masked — `mdk_hash_string` (content-hash; specified) |
 | `stringToChars` | `String -> Array Char` | LEAF | alloc array |
 | `stringFromChars` | `Array Char -> String` | LEAF | |
 | `charFromCode` | `Int -> Option Char` | LEAF | validate codepoint range |

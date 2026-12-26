@@ -1,0 +1,26 @@
+-- `hashString` reads a string's UTF-8 bytes eight at a time: whole words from
+-- the start, then the last eight bytes when some are left over, and a string
+-- under eight bytes as one zero-padded word.  The prefixes cover every byte
+-- length from 0 to 40, so each of those paths runs at every remainder; the
+-- rest are strings whose characters take one, two, three and four bytes, and
+-- strings of zero bytes, which differ only in their length.  The value pin
+-- holds what the definition beside `mdk_hash_string` in runtime/medaka_rt.c
+-- gives, computed apart from every engine.
+
+alphabet : String
+alphabet = "The quick brown fox jumps over the lazy dog, twice."
+
+main =
+  each (n => println (hashString (slice alphabet 0 n))) [0..=40]
+  each
+    (s => println (hashString s))
+    [
+      "héllo",
+      "日本語テキスト",
+      "naïve café",
+      "🙂",
+      "🙂🙂🙂",
+      "a\u{0}b",
+      "\u{0}",
+      "\u{0}\u{0}",
+    ]
