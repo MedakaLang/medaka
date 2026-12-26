@@ -150,6 +150,9 @@ test "check-policy refuses an undeclared axis" =
     "rejected. transform requires"
     ["unknown product axis `Verb`"]
 
+test "a cell of a Product label's whole domain holds a text-bounded string in either write order" =
+  expectCheckAccept (fixture "prod_top_cell_accept.mdk")
+
 test "a 16-member Set axis beside an axis binder is accepted" =
   expectCheckAccept (fixture "prod_binder_set16_accept.mdk")
 

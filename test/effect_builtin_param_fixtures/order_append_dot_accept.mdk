@@ -1,0 +1,86 @@
+-- A `.` that every continuation adds a name to begins a name, and the value
+-- is within the names that begin with it.  A text that stops on a lone `.`
+-- and may end there is within its directory's pattern.
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+-- Every branch is a name.
+named : Bool -> <FileRead "cfg/.*", Stdout> Unit
+named c = rf ("cfg/." ++ (if c then "env" else "npmrc"))
+
+-- A branch may go below the name it begins.
+below : Bool -> <FileRead "cfg/.*", Stdout> Unit
+below c = rf ("cfg/." ++ (if c then "git/config" else "npmrc"))
+
+-- A name written whole.
+whole : Unit -> <FileRead "cfg/.*", Stdout> Unit
+whole () = rf ("cfg/." ++ "env")
+
+-- A part not seen after a name that begins with the `.`.
+suffixed : String -> <FileRead "cfg/.*", Stdout> Unit
+suffixed n = rf ("cfg/.env" ++ n)
+
+-- The directory's pattern holds the directory, a path under it and a name
+-- that begins with a `.`.
+unseen : String -> <FileRead "cfg/*", Stdout> Unit
+unseen n = rf ("cfg/." ++ n)
+
+ended : Bool -> <FileRead "cfg/*", Stdout> Unit
+ended c = rf ("cfg/." ++ (if c then "" else "env"))
+
+-- The working directory's.
+here : String -> <FileRead "./*", Stdout> Unit
+here n = rf ("." ++ n)
+
+kept : String -> String @"cfg/*"
+kept n = "cfg/." ++ n
+
+-- A form that may be empty is read with the text after it, which adds the
+-- name, however the appends are grouped.
+optional : Bool -> <FileRead "cfg/.*", Stdout> Unit
+optional c = rf ("cfg/." ++ (if c then "local-" else "") ++ "env")
+
+grouped : Bool -> <FileRead "cfg/.*", Stdout> Unit
+grouped c = rf ("cfg/." ++ ((if c then "local-" else "") ++ "env"))
+
+twice : Bool -> Bool -> <FileRead "cfg/.*", Stdout> Unit
+twice c d = rf ("cfg/." ++ (if c then "a" else "") ++ (if d then "b" else "c"))
+
+-- A later component that stops on a `.` is a directory under the name.
+deeper : Bool -> <FileRead "cfg/.*", Stdout> Unit
+deeper c = rf ("cfg/." ++ (if c then "x/." else "y"))
+
+later : Bool -> String -> <FileRead "cfg/.*", Stdout> Unit
+later c n = rf ("cfg/." ++ (if c then "e/." ++ n else "g"))
+
+-- A value of an exact text qualifier that a name is added to.
+stem : String @"cfg/."
+stem = "cfg/."
+
+typed : Bool -> <FileRead "cfg/.*", Stdout> Unit
+typed c = rf (stem ++ (if c then "env" else "npmrc"))
+
+-- A value of a qualifier that joins an element that stops on `..` with a
+-- pattern is passed on as it is, and a `/`-led text extends each element.
+same : (d : String @(".." | "src/*")) -> String @(".." | "src/*")
+same d = d
+
+forwarded : (d : String @(".." | "src/*")) ->
+  <FileRead "..", FileRead "src/*", Stdout> Unit
+forwarded d = rf d
+
+under : (d : String @(".." | "src/*")) ->
+  <FileRead "../*", FileRead "src/*", Stdout> Unit
+under d = rf (d ++ "/x")
+
+-- Two dots written after a name are part of that name.
+twoDots : (d : String @"cfg/v") -> String -> <FileRead "cfg/v*", Stdout> Unit
+twoDots d n = rf (d ++ ".." ++ n)
+
+-- Two spellings of one directory are one element, kept as either.
+spelled : (d : String @(".." | "./.." | "src/*")) ->
+  <FileRead "..", FileRead "src/*", Stdout> Unit
+spelled d = rf d
+
+main : <Stdout> Unit
+main = println "x"

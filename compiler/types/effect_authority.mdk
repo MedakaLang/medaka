@@ -10,9 +10,9 @@
 
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
-  unspelledParam, dantichain, dresidue, dsubAny, djoinN, setCardCap,
-  productNorm, renderAxisVal, lookupAxis, domainKey, orderKey, orderLabel,
-  retagParam, joinsInAnyGrouping, patternKeepsSuffix
+  extendClosedParam, unspelledParam, dantichain, dresidue, dsubAny, djoinN,
+  setCardCap, productNorm, renderAxisVal, lookupAxis, domainKey, orderKey,
+  orderLabel, retagParam, joinsInAnyGrouping, patternKeepsSuffix
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -222,6 +222,12 @@ authTop top = AConst (subTopOf top)
 export
 authExtend : Authority -> Authority
 authExtend a = mapConstants extendParam (_ => True) a
+
+-- `authExtend` where the suffix may be empty or begin with a `/`
+-- (`extendClosedParam`).
+export
+authExtendClosed : Authority -> Authority
+authExtendClosed a = mapConstants extendClosedParam (_ => True) a
 
 export
 authAppend : String -> Authority -> Authority
@@ -616,6 +622,53 @@ authHolds lo hi =
 operandsOf : Authority -> List Authority
 operandsOf (AJoin ms) = ms
 operandsOf m = [m]
+
+-- The text of each exact element of [a], as it is spelled; a Product's is
+-- its primary axis's.
+export
+authExactTexts : Authority -> List String
+authExactTexts a = flatMap exactText (exactElements a)
+
+exactElements : Authority -> List Param
+exactElements a = match authNorm a
+  AConst p => match exactText p
+    [] => []
+    _ => [p]
+  AJoin ms => flatMap exactElements ms
+  AProduct ((_, v) :: _) => exactElements v
+  AVar _ | AProduct [] => []
+
+-- The text of each exact element of [before], each operand of it read through
+-- [each], that [after] no longer holds: no exact element of [after] is the same
+-- element with a text that ends as its does ([alike]).  Two spellings of one
+-- element may be kept as either.
+export
+authLostTexts : (String -> String -> Bool) ->
+  (Authority -> Authority) ->
+  Authority ->
+  Authority ->
+  List String
+authLostTexts alike each before after =
+  let kept = exactElements after
+  flatMap
+    (p => if anyList (heldAs alike p) kept then [] else exactText p)
+    (flatMap (m => exactElements (each m)) (operandsOf (authNorm before)))
+
+heldAs : (String -> String -> Bool) -> Param -> Param -> Bool
+heldAs alike p k =
+  dsub p k
+    && dsub k p
+    && (match (exactText p, exactText k)
+      ([s], [t]) => alike s t
+      _ => False)
+
+exactText : Param -> List String
+exactText (p@(PPrefix (Some s))) = if isPatternParam p then [] else [s]
+exactText (p@(PPath (Some s))) = if isPatternParam p then [] else [s]
+exactText (p@(PProgram (Some s))) = if isPatternParam p then [] else [s]
+exactText (PProduct ((_, v) :: _)) = exactText v
+exactText (PUnit | PSet _ | PPrefix None | PPath None | PProgram None | PProduct []) =
+  []
 
 isTextElement : Param -> Bool
 isTextElement (PPrefix (Some _)) = True
