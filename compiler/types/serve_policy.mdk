@@ -122,7 +122,7 @@ export data ServeState = ServeState {
   ssUnrecorded : OrdMap Unit,
   ssRows : Int,
   ssFrozen : Int,
-  ssServed : Int,
+  ssServed : List String,
 }
 
 -- The policy's start for a drive over [modules] whose chain key and source keys are
@@ -204,7 +204,7 @@ serveStateOf ops capture gctx modules (chain, keys) =
     ssUnrecorded = omEmpty,
     ssRows = 0,
     ssFrozen = 0,
-    ssServed = 0,
+    ssServed = [],
   }
 
 -- The chain key's first line, the prelude generation.  The entry is read only once the
@@ -479,7 +479,7 @@ servedTrees st prev mi = match mi.miTrees
 -- A served row extends the frozen prefix when every row before it is frozen.
 servedState : ServeState -> String -> String -> ServeState
 servedState st mid ident =
-  { rowFrozen st mid ident | ssServed = st.ssServed + 1 }
+  { rowFrozen st mid ident | ssServed = mid :: st.ssServed }
 
 -- [st] with [mid]'s interface identity recorded and its row frozen when every row
 -- before it is.

@@ -912,7 +912,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
     EntryAnalysis {
       eaElab = elaborated,
       eaStdlibDecls =
-        if outputs.doServedModules == 0 then
+        if isEmpty outputs.doServed then
           []
         else
           flatMap

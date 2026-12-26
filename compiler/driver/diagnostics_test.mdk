@@ -450,7 +450,7 @@ analyzeChain rsrc csrc dir parseCache =
           plParseCache = parseCache,
         })
   match keyed
-    Some ((_, outputs), _) => outputs.doServedModules
+    Some ((_, outputs), _) => length outputs.doServed
     None => -1
 
 test "a graph of 70 modules serves every module but the entry on the second analyze" =
@@ -689,7 +689,7 @@ analyzeEntry rsrc csrc dir entry =
         (b => map (d => "\{stem (fst b)} \{diagText d}") (snd b))
         buckets),
     match keyed
-      Some ((_, outputs), _) => outputs.doServedModules
+      Some ((_, outputs), _) => length outputs.doServed
       None => -1,
   )
 
