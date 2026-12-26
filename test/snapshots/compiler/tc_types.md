@@ -1,5 +1,5 @@
 # META
-source_lines=4122
+source_lines=4126
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -73,6 +73,7 @@ import types.effect_authority.{
 }
 import types.effect_domain.{
   Param(..),
+  PathRefusal(..),
 }
 import types.effect_infer.{
   AlphaBinder(..),
@@ -2710,10 +2711,13 @@ public export data GroupCtx = GroupCtx {
 -- label: the binding, the order, where, and whether the binding has a written
 -- type, None until the scope the reading is in closes.  A place kept where
 -- two qualifiers were equated is a reading once [wrAwaited] has taken its
--- domain's top (`readConfirmed`).
+-- domain's top (`readConfirmed`).  [wrWhy] is None for those; a text no
+-- pattern holds where a path is compared, passed where a pattern is taken,
+-- is kept the same way with the reason.
 public export data WholeLabelRead = WholeLabelRead {
   wrFn : String,
   wrOrder : String,
+  wrWhy : Option PathRefusal,
   wrLoc : Option Loc,
   wrDeclared : Option Bool,
   wrAwaited : Option (Ref Authvar),
@@ -4135,7 +4139,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummarySolver" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
@@ -4351,7 +4355,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "doUnitReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingEscape")))) (field "gcDeferredEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom")))))) (field "gcBodyRows" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Ty") (TyCon "EffRow")))))) (field "gcDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))))) ())
-(DData Public "WholeLabelRead" () ((variant "WholeLabelRead" (ConNamed (field "wrFn" (TyCon "String")) (field "wrOrder" (TyCon "String")) (field "wrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "wrDeclared" (TyApp (TyCon "Option") (TyCon "Bool"))) (field "wrAwaited" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))) ())
+(DData Public "WholeLabelRead" () ((variant "WholeLabelRead" (ConNamed (field "wrFn" (TyCon "String")) (field "wrOrder" (TyCon "String")) (field "wrWhy" (TyApp (TyCon "Option") (TyCon "PathRefusal"))) (field "wrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "wrDeclared" (TyApp (TyCon "Option") (TyCon "Bool"))) (field "wrAwaited" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))) ())
 (DData Public "PendingEscape" () ((variant "PendingEscape" (ConNamed (field "peMember" (TyCon "String")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peMessage" (TyCon "String")) (field "peExtras" (TyApp (TyCon "List") (TyCon "Atom")))))) ())
 (DData Public "PinWatch" () ((variant "PinWatch" (ConNamed (field "pwVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))))) (field "pwRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "pwPins" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))) ())
 (DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcArgument" (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyCon "Mono")))) (field "dcTupleCall" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))) (field "dcBlame" (TyApp (TyCon "Option") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "dcPins" (TyApp (TyCon "Option") (TyCon "PinWatch"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcForcing" (TyCon "Bool")) (field "dcModule" (TyCon "ModuleCtx"))))) ())
@@ -4465,7 +4469,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "PathRefusal" true))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummarySolver" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
@@ -4681,7 +4685,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "doUnitReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingEscape")))) (field "gcDeferredEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom")))))) (field "gcBodyRows" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Ty") (TyCon "EffRow")))))) (field "gcDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))))) ())
-(DData Public "WholeLabelRead" () ((variant "WholeLabelRead" (ConNamed (field "wrFn" (TyCon "String")) (field "wrOrder" (TyCon "String")) (field "wrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "wrDeclared" (TyApp (TyCon "Option") (TyCon "Bool"))) (field "wrAwaited" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))) ())
+(DData Public "WholeLabelRead" () ((variant "WholeLabelRead" (ConNamed (field "wrFn" (TyCon "String")) (field "wrOrder" (TyCon "String")) (field "wrWhy" (TyApp (TyCon "Option") (TyCon "PathRefusal"))) (field "wrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "wrDeclared" (TyApp (TyCon "Option") (TyCon "Bool"))) (field "wrAwaited" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))) ())
 (DData Public "PendingEscape" () ((variant "PendingEscape" (ConNamed (field "peMember" (TyCon "String")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peMessage" (TyCon "String")) (field "peExtras" (TyApp (TyCon "List") (TyCon "Atom")))))) ())
 (DData Public "PinWatch" () ((variant "PinWatch" (ConNamed (field "pwVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))))) (field "pwRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "pwPins" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))) ())
 (DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcArgument" (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyCon "Mono")))) (field "dcTupleCall" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))) (field "dcBlame" (TyApp (TyCon "Option") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "dcPins" (TyApp (TyCon "Option") (TyCon "PinWatch"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcForcing" (TyCon "Bool")) (field "dcModule" (TyCon "ModuleCtx"))))) ())

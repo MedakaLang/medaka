@@ -1,0 +1,7 @@
+-- A text bound read where a path is taken is printed as it is written: its
+-- path form has one slash after the scheme.
+keep : String @"https://a.com/*" -> Unit
+keep _ = ()
+bad : Unit -> Unit
+bad _ = keep "https://a.com/b/../c"
+main = println "x"

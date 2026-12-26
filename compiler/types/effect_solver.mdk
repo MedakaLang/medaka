@@ -9,7 +9,7 @@ import types.effect_authority.{
   authBeyond, authNorm, authNormVars, authSub, authSubN, authVars, authJoinAll,
   linkAuthvar, authIsTop, authSplit, authvarIsPattern, markAuthvarPattern,
   authOrder, authTop, authvarDomain, pathReadingUnmet, authPathBeyond,
-  authUnknownTextVars
+  authUnknownTextVars, authUnheldTexts
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -165,6 +165,9 @@ public export data ScopeOutcome c = ScopeOutcome {
   -- domain's top because the lower side names an open text variable
   -- (`orderWidened`)
   esoWidened : List (AuthWanted c),
+  -- the obligations whose upper variable took its domain's top from a text
+  -- no pattern holds where a path is compared (`unheldWidened`)
+  esoUnheld : List (AuthWanted c),
 }
 
 export
@@ -775,6 +778,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   -- wherever the body determined them.
   let _ = solveOwnedStaged scope rigidAuths roles widen
   let widened = orderWidened (reverseL scope.essAuthorities.value)
+  let unheld = unheldWidened (reverseL scope.essAuthorities.value)
   let summaries = M.values scope.essNodes.value
   let untransferred =
     filter
@@ -879,6 +883,7 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     esoFailures = failures ++ authFailures,
     esoResiduals = residuals,
     esoWidened = widened,
+    esoUnheld = unheld,
   }
 
 -- The obligations of a scope just solved whose upper side is a path or a
@@ -897,6 +902,22 @@ orderWidened wanteds =
         not (isUnboundAuth cell)
           && authIsTop (AVar cell)
           && isNonEmptyL (authUnknownTextVars (authvarDomain cell) w.awLower)
+      _ => False)
+    wanteds
+
+-- The obligations of a scope just solved whose upper variable stands for its
+-- domain's top while the lower side holds a text no pattern holds in both
+-- orders (`authUnheldTexts`): a pattern-ranging variable has no other least
+-- solution above one (`patternAbove`), and nothing else says which text
+-- widened it.
+unheldWidened : List (AuthWanted c) -> List (AuthWanted c)
+unheldWidened wanteds =
+  filter
+    (w => match w.awUpper
+      AVar cell =>
+        not (isUnboundAuth cell)
+          && authIsTop (AVar cell)
+          && isNonEmptyL (authUnheldTexts w.awLower)
       _ => False)
     wanteds
 

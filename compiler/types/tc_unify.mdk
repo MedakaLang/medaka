@@ -103,9 +103,9 @@ import types.tc_diag.{
   pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
-  authorityWholeLabelCause, locKey, authorityCoverMsg, authorityIndexMsg,
-  authorityOrderMsg, authorityPathRefusal, orderRefusal, orderRefusalMsg,
-  namePatternRefusal, namePatternRefusalMsg, refusalSubject,
+  authorityWholeLabelCause, authorityUnheldCause, locKey, authorityCoverMsg,
+  authorityIndexMsg, authorityOrderMsg, authorityPathRefusal, orderRefusal,
+  orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg, refusalSubject,
   authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
   constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
   doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
@@ -134,6 +134,7 @@ import types.effect_authority.{
   authTop,
   authOpenTextVars,
   authUnknownTextVars,
+  authUnheldTexts,
   authvarDomain,
   authvarId,
   authvarIsPattern,
@@ -228,7 +229,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{head, drop, partition, replicate, somes, take}
+import list.{head, drop, findMap, partition, replicate, somes, take}
 import support.ordmap.{omHasKey, omInsert, omKeys, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -1085,7 +1086,27 @@ keepWholeLabelRead : ModuleCtx ->
   Unit
 keepWholeLabelRead mctx fn at cell lower =
   if isNonEmptyL (authUnknownTextVars (authvarDomain cell) lower) then
-    keepReadAt mctx fn at cell None
+    keepReadAt mctx fn at cell None None
+
+-- [cell] has taken a text of [lower] that no pattern holds where a path is
+-- compared, and stands for its domain's top (`patternAbove`,
+-- compiler/types/effect_authority.mdk).  The place is kept as a reading is,
+-- with the reason.
+export
+keepUnheldRead : ModuleCtx ->
+  String ->
+  Option Loc ->
+  Ref Authvar ->
+  Authority ->
+  Unit
+keepUnheldRead mctx fn at cell lower =
+  let refusal =
+    findMap
+      (pair => authorityPathRefusal (fst pair) (snd pair))
+      (authUnheldTexts lower)
+  match refusal
+    Some why => keepReadAt mctx fn at cell (Some why) None
+    None => ()
 
 -- Two qualifiers are about to be made one authority, [upper] above [lower]
 -- for this half.  Variables of two orders that bound each other each take
@@ -1096,7 +1117,13 @@ keepWholeLabelRead mctx fn at cell lower =
 keepWholeLabelCandidate : ModuleCtx -> Authority -> Authority -> Unit
 keepWholeLabelCandidate mctx (AVar cell) lower
   | isNonEmptyL (authOpenTextVars (authvarDomain cell) lower) =
-    keepReadAt mctx mctx.mcCells.currentFn.value mctx.mcLoc cell (Some cell)
+    keepReadAt
+      mctx
+      mctx.mcCells.currentFn.value
+      mctx.mcLoc
+      cell
+      None
+      (Some cell)
 keepWholeLabelCandidate _ _ _ = ()
 
 -- A place the solve found replaces one still waiting on its variable there.
@@ -1104,15 +1131,17 @@ keepReadAt : ModuleCtx ->
   String ->
   Option Loc ->
   Ref Authvar ->
+  Option PathRefusal ->
   Option (Ref Authvar) ->
   Unit
-keepReadAt mctx fn at cell awaited =
+keepReadAt mctx fn at cell why awaited =
   let top = authvarDomain cell
   let (open, reads) = mctx.mcCells.wholeLabelReads.value
   let key = locKey at
   let read = WholeLabelRead {
     wrFn = fn,
     wrOrder = orderKey top,
+    wrWhy = why,
     wrLoc = at,
     wrDeclared = None,
     wrAwaited = awaited,
@@ -1161,7 +1190,9 @@ wholeLabelCause mctx fn escaping =
         (filter (read => read.wrDeclared /= Some True) reads)
     own => own
   match chosen
-    Some read => authorityWholeLabelCause read.wrFn read.wrOrder read.wrLoc
+    Some read => match read.wrWhy
+      Some why => authorityUnheldCause read.wrFn why read.wrLoc
+      None => authorityWholeLabelCause read.wrFn read.wrOrder read.wrLoc
     None => ""
 
 earlierRead : Option WholeLabelRead -> WholeLabelRead -> Option WholeLabelRead

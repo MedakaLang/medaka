@@ -1,5 +1,5 @@
 # META
-source_lines=2424
+source_lines=2450
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -353,6 +353,32 @@ authorityWholeLabelHelp : String -> String
 authorityWholeLabelHelp order =
   let example = if order == "program" then "git" else "dir/*"
   "a bound is kept by annotating the value (`(v : String @\"\{example}\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"
+
+-- The note for a text no pattern holds where a path is compared ([why]),
+-- passed where a pattern is taken, in the binding [fn].
+export
+authorityUnheldMsg : String -> PathRefusal -> String
+authorityUnheldMsg fn why =
+  let within = if fn == "" then "" else "in `\{fn}`, "
+  "Warning: \{within}no pattern holds this text where a path is compared, since \{pathRefusalText why}: the authority it gives is the whole label"
+
+-- The help of a refusal of a whole label, for a text of that kind at [at] in
+-- the binding [fn].  The refusal may have another cause, and the help says so.
+export
+authorityUnheldCause : String -> PathRefusal -> Option Loc -> String
+authorityUnheldCause fn why at =
+  let place = match at
+    Some (Loc _ line _ _ _) => " at line \{line}"
+    None => ""
+  let passes = if fn == "" then "a text is passed" else "`\{fn}` passes a text"
+  "\{passes}\{place} that no pattern holds where a path is compared, since \{pathRefusalText why}; if this row comes from there, \{authorityUnheldHelp why}"
+
+export
+authorityUnheldHelp : PathRefusal -> String
+authorityUnheldHelp ClimbsOut = "write the text without the `..`"
+authorityUnheldHelp (FinalDots _) = "end the text with a `/`"
+authorityUnheldHelp NoSeparator =
+  "begin what is appended to the directory with a `/`"
 
 export
 effectUndeterminedMsg : String -> String -> List String -> String
@@ -2523,6 +2549,14 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "authorityWholeLabelCause" ((PVar "fn") (PVar "order") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "reads") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text authority not known where it is used is read")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` reads a text authority not known where it is used"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "reads"))) (ELit (LString " as a whole "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " label"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityWholeLabelHelp") (EVar "order")))) (ELit (LString ""))))))
 (DTypeSig true "authorityWholeLabelHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "authorityWholeLabelHelp" ((PVar "order")) (EBlock (DoLet false false (PVar "example") (EIf (EBinOp "==" (EVar "order") (ELit (LString "program"))) (ELit (LString "git")) (ELit (LString "dir/*")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "a bound is kept by annotating the value (`(v : String @\"")) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString "\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"))))))
+(DTypeSig true "authorityUnheldMsg" (TyFun (TyCon "String") (TyFun (TyCon "PathRefusal") (TyCon "String"))))
+(DFunDef false "authorityUnheldMsg" ((PVar "fn") (PVar "why")) (EBlock (DoLet false false (PVar "within") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "in `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "`, "))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: ")) (EApp (EVar "$core.display") (EVar "within"))) (ELit (LString "no pattern holds this text where a path is compared, since "))) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString ": the authority it gives is the whole label"))))))
+(DTypeSig true "authorityUnheldCause" (TyFun (TyCon "String") (TyFun (TyCon "PathRefusal") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))
+(DFunDef false "authorityUnheldCause" ((PVar "fn") (PVar "why") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "passes") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text is passed")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` passes a text"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "passes"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString " that no pattern holds where a path is compared, since "))) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityUnheldHelp") (EVar "why")))) (ELit (LString ""))))))
+(DTypeSig true "authorityUnheldHelp" (TyFun (TyCon "PathRefusal") (TyCon "String")))
+(DFunDef false "authorityUnheldHelp" ((PCon "ClimbsOut")) (ELit (LString "write the text without the `..`")))
+(DFunDef false "authorityUnheldHelp" ((PCon "FinalDots" PWild)) (ELit (LString "end the text with a `/`")))
+(DFunDef false "authorityUnheldHelp" ((PCon "NoSeparator")) (ELit (LString "begin what is appended to the directory with a `/`")))
 (DTypeSig true "effectUndeterminedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectUndeterminedMsg" ((PVar "iface") (PVar "mname") (PVar "vars")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "under-determined effect variable ")) (EApp (EVar "$core.display") (EApp (EVar "renderEffTailVars") (EVar "vars")))) (ELit (LString " in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: it appears only in the return type, pinned by no argument; use a concrete row such as `<Stdout>`, or thread it through a callback `a -> <e> b`"))))
 (DTypeSig true "kindName" (TyFun (TyCon "Kind") (TyCon "String")))
@@ -3232,6 +3266,14 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "authorityWholeLabelCause" ((PVar "fn") (PVar "order") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "reads") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text authority not known where it is used is read")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` reads a text authority not known where it is used"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "reads"))) (ELit (LString " as a whole "))) (EApp (EVar "$core.display") (EVar "order"))) (ELit (LString " label"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityWholeLabelHelp") (EVar "order")))) (ELit (LString ""))))))
 (DTypeSig true "authorityWholeLabelHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "authorityWholeLabelHelp" ((PVar "order")) (EBlock (DoLet false false (PVar "example") (EIf (EBinOp "==" (EVar "order") (ELit (LString "program"))) (ELit (LString "git")) (ELit (LString "dir/*")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "a bound is kept by annotating the value (`(v : String @\"")) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString "\")`), by writing it in place of the variable where a signature names the authority, or by indexing the value's type by the label it is used at"))))))
+(DTypeSig true "authorityUnheldMsg" (TyFun (TyCon "String") (TyFun (TyCon "PathRefusal") (TyCon "String"))))
+(DFunDef false "authorityUnheldMsg" ((PVar "fn") (PVar "why")) (EBlock (DoLet false false (PVar "within") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "in `")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "`, "))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: ")) (EApp (EVar "$core.display") (EVar "within"))) (ELit (LString "no pattern holds this text where a path is compared, since "))) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString ": the authority it gives is the whole label"))))))
+(DTypeSig true "authorityUnheldCause" (TyFun (TyCon "String") (TyFun (TyCon "PathRefusal") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))
+(DFunDef false "authorityUnheldCause" ((PVar "fn") (PVar "why") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "passes") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text is passed")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` passes a text"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "passes"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString " that no pattern holds where a path is compared, since "))) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityUnheldHelp") (EVar "why")))) (ELit (LString ""))))))
+(DTypeSig true "authorityUnheldHelp" (TyFun (TyCon "PathRefusal") (TyCon "String")))
+(DFunDef false "authorityUnheldHelp" ((PCon "ClimbsOut")) (ELit (LString "write the text without the `..`")))
+(DFunDef false "authorityUnheldHelp" ((PCon "FinalDots" PWild)) (ELit (LString "end the text with a `/`")))
+(DFunDef false "authorityUnheldHelp" ((PCon "NoSeparator")) (ELit (LString "begin what is appended to the directory with a `/`")))
 (DTypeSig true "effectUndeterminedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectUndeterminedMsg" ((PVar "iface") (PVar "mname") (PVar "vars")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "under-determined effect variable ")) (EApp (EVar "$core.display") (EApp (EVar "renderEffTailVars") (EVar "vars")))) (ELit (LString " in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: it appears only in the return type, pinned by no argument; use a concrete row such as `<Stdout>`, or thread it through a callback `a -> <e> b`"))))
 (DTypeSig true "kindName" (TyFun (TyCon "Kind") (TyCon "String")))

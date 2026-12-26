@@ -1,5 +1,5 @@
 # META
-source_lines=945
+source_lines=958
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -638,6 +638,19 @@ authPathBeyond lo hi =
   let bound = authNorm hi
   filterList (m => isSome (pathReadingUnmet m bound)) (operandsOf (authNorm lo))
 
+-- The exact texts of [a] that no pattern holds in both orders, each with the
+-- pattern it begins as a path reads it: as text it lies within that pattern
+-- and as a path it does not (`pathReadingUnmet`).  A pattern-ranging variable
+-- solved from one takes its domain's top (`patternAbove`).
+export
+authUnheldTexts : Authority -> List (Authority, Authority)
+authUnheldTexts a =
+  flatMap
+    (m => match pathReadingUnmet m (authNorm (authPatternClose m))
+      Some asPath => [(m, asPath)]
+      None => [])
+    (operandsOf (authNorm a))
+
 -- Equal as far as can be proven now: each within the other, as text and as
 -- paths.  Two text sets can cover each other and differ in what they hold as
 -- paths (`pathReadingUnmet`).
@@ -1112,6 +1125,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "pathReadingUnmet" ((PVar "lo") (PVar "hi")) (EIf (EApp (EApp (EVar "anyList") (EVar "isTextElement")) (EApp (EVar "constantsOf") (EApp (EVar "operandsOf") (EVar "hi")))) (EBlock (DoLet false false (PVar "asPath") (EApp (EApp (EVar "authRetag") (EApp (EVar "PPath") (EVar "None"))) (EVar "hi"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "authSubN") (EVar "lo")) (EVar "hi")) (EApp (EVar "not") (EApp (EApp (EVar "authSubN") (EVar "lo")) (EVar "asPath")))) (EApp (EVar "Some") (EVar "asPath")) (EVar "None")))) (EVar "None")))
 (DTypeSig true "authPathBeyond" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority")))))
 (DFunDef false "authPathBeyond" ((PVar "lo") (PVar "hi")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "authNorm") (EVar "hi"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EApp (EVar "pathReadingUnmet") (EVar "m")) (EVar "bound"))))) (EApp (EVar "operandsOf") (EApp (EVar "authNorm") (EVar "lo")))))))
+(DTypeSig true "authUnheldTexts" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyCon "Authority")))))
+(DFunDef false "authUnheldTexts" ((PVar "a")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EApp (EApp (EVar "pathReadingUnmet") (EVar "m")) (EApp (EVar "authNorm") (EApp (EVar "authPatternClose") (EVar "m")))) (arm (PCon "Some" (PVar "asPath")) () (EListLit (ETuple (EVar "m") (EVar "asPath")))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "operandsOf") (EApp (EVar "authNorm") (EVar "a")))))
 (DTypeSig true "authEqual" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "authEqual" ((PVar "p") (PVar "q")) (EBinOp "&&" (EApp (EApp (EVar "authHolds") (EVar "p")) (EVar "q")) (EApp (EApp (EVar "authHolds") (EVar "q")) (EVar "p"))))
 (DTypeSig true "authHolds" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
@@ -1376,6 +1391,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "pathReadingUnmet" ((PVar "lo") (PVar "hi")) (EIf (EApp (EApp (EVar "anyList") (EVar "isTextElement")) (EApp (EVar "constantsOf") (EApp (EVar "operandsOf") (EVar "hi")))) (EBlock (DoLet false false (PVar "asPath") (EApp (EApp (EVar "authRetag") (EApp (EVar "PPath") (EVar "None"))) (EVar "hi"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "authSubN") (EVar "lo")) (EVar "hi")) (EApp (EVar "not") (EApp (EApp (EVar "authSubN") (EVar "lo")) (EVar "asPath")))) (EApp (EVar "Some") (EVar "asPath")) (EVar "None")))) (EVar "None")))
 (DTypeSig true "authPathBeyond" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority")))))
 (DFunDef false "authPathBeyond" ((PVar "lo") (PVar "hi")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "authNorm") (EVar "hi"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EApp (EVar "pathReadingUnmet") (EVar "m")) (EVar "bound"))))) (EApp (EVar "operandsOf") (EApp (EVar "authNorm") (EVar "lo")))))))
+(DTypeSig true "authUnheldTexts" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyCon "Authority")))))
+(DFunDef false "authUnheldTexts" ((PVar "a")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EApp (EApp (EVar "pathReadingUnmet") (EVar "m")) (EApp (EVar "authNorm") (EApp (EVar "authPatternClose") (EVar "m")))) (arm (PCon "Some" (PVar "asPath")) () (EListLit (ETuple (EVar "m") (EVar "asPath")))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "operandsOf") (EApp (EVar "authNorm") (EVar "a")))))
 (DTypeSig true "authEqual" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "authEqual" ((PVar "p") (PVar "q")) (EBinOp "&&" (EApp (EApp (EVar "authHolds") (EVar "p")) (EVar "q")) (EApp (EApp (EVar "authHolds") (EVar "q")) (EVar "p"))))
 (DTypeSig true "authHolds" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))

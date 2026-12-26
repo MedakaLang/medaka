@@ -69,6 +69,7 @@ import types.effect_authority.{
 }
 import types.effect_domain.{
   Param(..),
+  PathRefusal(..),
 }
 import types.effect_infer.{
   AlphaBinder(..),
@@ -2706,10 +2707,13 @@ public export data GroupCtx = GroupCtx {
 -- label: the binding, the order, where, and whether the binding has a written
 -- type, None until the scope the reading is in closes.  A place kept where
 -- two qualifiers were equated is a reading once [wrAwaited] has taken its
--- domain's top (`readConfirmed`).
+-- domain's top (`readConfirmed`).  [wrWhy] is None for those; a text no
+-- pattern holds where a path is compared, passed where a pattern is taken,
+-- is kept the same way with the reason.
 public export data WholeLabelRead = WholeLabelRead {
   wrFn : String,
   wrOrder : String,
+  wrWhy : Option PathRefusal,
   wrLoc : Option Loc,
   wrDeclared : Option Bool,
   wrAwaited : Option (Ref Authvar),
