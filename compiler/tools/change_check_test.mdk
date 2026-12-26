@@ -2,7 +2,9 @@
 -- entries one load checks together, what such a load stands for, and which files a
 -- change is judged by.
 
-import driver.diagnostic_value.{Diag(..)}
+import driver.diagnostic_value.{Diag(..), DiagId(..), Places(..), Severity(..)}
+import support.diag_codes.{DiagCode(..)}
+import frontend.ast.{Loc(..)}
 import fs.{withTempDir}
 import list.{last, sort, unique}
 import string.{split}
@@ -18,7 +20,7 @@ import tools.change_check.{
   checkAfterFirst, checkChange, checkScope, entriesIn, graphOf, jointOf,
   spellingOf
 }
-import tools.diagnostic_delta.{Delta(..), Finding(..)}
+import tools.diagnostic_delta.{Delta(..), Finding(..), mistakes}
 import tools.mcp_edits_test.{writeIn}
 import tools.text_edits.{editFile}
 
@@ -81,7 +83,7 @@ errorsOf check =
   sort
     (map
       (f =>
-        let (Diag _ _ message _ _ _) = f.fdDiag
+        let (Diag _ _ message _ _ _ _) = f.fdDiag
         "\{nameOf f.fdFile}: \{message}")
       check.skFindings)
 
@@ -420,3 +422,31 @@ test "one entry's reading of an import is not taken for another's" = inFiles
       ("nothing before", expectEqual 0 (length check.ccDelta.dlKept)),
       ("nothing left out", expectEqual [] check.ccUnchecked),
     ]))
+
+test "a place that repeats a mistake is not one more, unless its first is not there" =
+  let at line = Loc "a.mdk" line 0 line 3
+  let first =
+    Diag
+      SevError
+      (Coded RUnbound)
+      "unbound variable `x`"
+      (Some (at 4))
+      None
+      None
+      Alone
+  let again line =
+    Diag
+      SevError
+      (Coded RUnbound)
+      "unbound variable `x`"
+      (Some (at line))
+      None
+      None
+      (SameAs (at 4))
+  let findings = map (d => Finding { fdFile = "a.mdk", fdDiag = d })
+  expectAll [
+    expectEqual 1 (mistakes (findings [first, again 8, again 9])),
+    expectEqual 1 (mistakes (findings [again 8, again 9])),
+    expectEqual 2 (mistakes (findings [first, first])),
+    expectEqual 0 (mistakes []),
+  ]

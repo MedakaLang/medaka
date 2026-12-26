@@ -106,7 +106,7 @@ rowOf g (m@(Mod ord mid _)) = declEnvModule g ord mid (modDecls m)
 readerIn : GraphCtx -> Mod -> ModuleCtx
 readerIn g (m@(Mod ord mid _)) =
   let mctx = blankModuleCtx g mid
-  mctx.mcCells.methodScopeCtxRef := Some (modDecls m, ord)
+  mctx.mcCells.methodScopeCtxRef := Some (modDecls m, [], ord)
   mctx
 
 -- The admitted set of [n], as identity strings.
@@ -202,7 +202,7 @@ test "the visible declarations of a spelling are the ordinal prefix, in ordinal 
 
 withOrd : ModuleCtx -> Int -> ModuleCtx
 withOrd m ord =
-  m.mcCells.methodScopeCtxRef := Some ([], ord)
+  m.mcCells.methodScopeCtxRef := Some ([], [], ord)
   m
 
 test "a single visible declaration decides without any import" =
@@ -335,7 +335,7 @@ iface (i, _, _, _) = i
 
 readerProg : ModuleCtx -> List Decl
 readerProg m = match m.mcCells.methodScopeCtxRef.value
-  Some (prog, _) => prog
+  Some (prog, _, _) => prog
   None => []
 
 test "an alias-qualified method spelling resolves to the aliased module's declaration" =

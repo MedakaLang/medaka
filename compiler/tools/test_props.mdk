@@ -7,7 +7,7 @@
 
 import frontend.ast.{Decl, Loc(..)}
 import tools.target_parse.{TestTarget}
-import types.typecheck.{TcDiag(..)}
+import types.publish.{TcDiag(..), eachReport}
 import tools.doctest.{Engine(..), engineName}
 import tools.native_props.{runNativePlannedPropRequests}
 import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
@@ -242,14 +242,26 @@ helperDiagFailures : OrdMap String ->
   OrdMap String ->
   Bool ->
   (OrdMap String, Bool)
-helperDiagFailures _ [] bad unexpected = (bad, unexpected)
-helperDiagFailures files ((_, TcDiag _ _ loc message _ _) :: rest) bad unexpected =
+helperDiagFailures files diags bad unexpected =
+  placedHelperFailures
+    files
+    (flatMap ((mid, d) => map (r => (mid, r)) (eachReport d)) diags)
+    bad
+    unexpected
+
+placedHelperFailures : OrdMap String ->
+  List (String, TcDiag) ->
+  OrdMap String ->
+  Bool ->
+  (OrdMap String, Bool)
+placedHelperFailures _ [] bad unexpected = (bad, unexpected)
+placedHelperFailures files ((_, TcDiag _ _ loc message _ _ _) :: rest) bad unexpected =
   match loc
     Some (Loc file _ _ _ _) => match omLookup file files
       Some word =>
-        helperDiagFailures files rest (omInsert word message bad) unexpected
-      None => helperDiagFailures files rest bad True
-    None => helperDiagFailures files rest bad True
+        placedHelperFailures files rest (omInsert word message bad) unexpected
+      None => placedHelperFailures files rest bad True
+    None => placedHelperFailures files rest bad True
 
 mergeHelperFailures : OrdMap String -> OrdMap String -> OrdMap String
 mergeHelperFailures prior next = mergeHelperFailureKeys (omKeys next) prior next

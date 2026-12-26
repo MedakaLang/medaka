@@ -127,7 +127,7 @@ renderRow (mid, (schemes, errs, warns)) =
 
 export
 diagCode : TcDiag -> String
-diagCode (TcDiag code _ _ _ _ _) = codeText code
+diagCode (TcDiag code _ _ _ _ _ _) = codeText code
 
 -- The real prelude texts, runtime.mdk and core.mdk, written into the existing
 -- directory [dir] and returned as read.

@@ -372,7 +372,7 @@ import support.ordmap.{
   OrdMap,
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{TcDiag(..), Behind(..)}
 import map.{Map}
 import support.util.{
   allList,
@@ -1469,7 +1469,8 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
           at
           intMinLiteralMsg
           (Some intMinLiteralHelp)
-          None)
+          None
+          TcAlone)
     -- A negated 2^62 is `intMinBound`. The unparenthesised minus is accepted at `Int`,
     -- so only the parenthesised negation reaches this arm, and the message names the
     -- form to write instead.
@@ -1482,7 +1483,8 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
           at
           "integer literal `-(\{lx})` is not accepted at `Int`; write `\{shown}` instead"
           None
-          None)
+          None
+          TcAlone)
     TCon tag _ if isU64Head tag =>
       if negated then
         recordTypeError
@@ -1493,7 +1495,8 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
             at
             "integer literal \{shown} does not fit U64 (\{u64RangeText})"
             None
-            None)
+            None
+            TcAlone)
     TCon tag _ if isI64Head tag =>
       if not (wideFitsI64 hi lo negated) then
         recordTypeError
@@ -1504,7 +1507,8 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
             at
             "integer literal \{shown} does not fit I64 (\{i64RangeText})"
             None
-            None)
+            None
+            TcAlone)
     TCon tag _ =>
       recordTypeError
         mctx
@@ -1514,7 +1518,8 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
           at
           "integer literal \{shown} does not fit \{tag}"
           (Some "only a `U64` or an `I64` holds a literal above 2^62")
-          None)
+          None
+          TcAlone)
     _ =>
       recordTypeError
         mctx
@@ -1524,7 +1529,8 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
           at
           "integer literal \{shown} fits only `U64` or `I64`, and its type here is undetermined"
           (Some (wideAnnotateHelp shown negated))
-          None)
+          None
+          TcAlone)
   checkWideLiterals mctx rest
 
 -- INTEGER-TYPES-DESIGN §3.2 item 2: a literal whose type grounded to a fixed-width
@@ -1549,7 +1555,8 @@ checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
               (orElseLoc loc mctx.mcLoc)
               "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
               None
-              None)
+              None
+              TcAlone)
       None =>
         if isU64Head tag && n < 0 then
           recordTypeError
@@ -1560,7 +1567,8 @@ checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
               (orElseLoc loc mctx.mcLoc)
               "integer literal \{n} does not fit U64 (\{u64RangeText})"
               None
-              None)
+              None
+              TcAlone)
     _ => ()
   checkFixedWidthLiterals mctx rest
 
@@ -2666,7 +2674,8 @@ applicationRow env appExpr ft xt result = match normalize ft
       Some name if not (lookupLocalFlag env name) => Some name
       _ => None
     let calleeDyn = { env.teDyn | dcCallee = callee }
-    let argEnv = { env | teDyn = { calleeDyn | dcArgument = Some (dom, xt) } }
+    let argDyn = { calleeDyn | dcArgument = Some (appExpr, dom, xt) }
+    let argEnv = { env | teDyn = argDyn }
     argumentInto argEnv (appArgExpr appExpr) dom xt
     bindFrom calleeDyn result res
     recordCalleeBound env appExpr row
@@ -3311,7 +3320,7 @@ checkMatchExhaustive mctx scrutTy arms =
           omInsert key () mctx.mcCells.bindersWarned.value
       let at = if binder then binderPlace arms else None
       let warning =
-        TcDiag WNonexhaustive 2 (orElseLoc at mctx.mcLoc) msg help None
+        TcDiag WNonexhaustive 2 (orElseLoc at mctx.mcLoc) msg help None TcAlone
       mctx.mcCells.matchWarnings :=
         writtenDiag warning :: mctx.mcCells.matchWarnings.value
 
@@ -3382,7 +3391,7 @@ checkRedundantGo mctx oracle col0 width p0 h0 l0 = go p0 h0 l0
 pushMatchWarning : ModuleCtx -> Option Loc -> DiagCode -> String -> Unit
 pushMatchWarning mctx loc code msg =
   mctx.mcCells.matchWarnings :=
-    TcDiag code 2 loc msg None None :: mctx.mcCells.matchWarnings.value
+    TcDiag code 2 loc msg None None TcAlone :: mctx.mcCells.matchWarnings.value
 
 -- PERF fast path.  `patUnreachable` runs the full Maranget `useful` recursion, which
 -- re-scans EVERY preceding row — so the fold as a whole is O(arms²) on a wide match.

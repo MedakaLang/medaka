@@ -2,7 +2,7 @@
 -- behind several clashes, and of one with two.  Each program is checked whole, since the
 -- causes are read from the tree and the errors a module's check leaves.
 
-import driver.diagnostic_value.{Diag(..), Severity(..)}
+import driver.diagnostic_value.{Diag(..), Severity(..), messageText}
 import driver.diagnostics.{
   analyzeProjectReport, freshLoad, noStdlibExports, openQuery
 }
@@ -37,12 +37,12 @@ errorsIn dir ls = do
   Ok (sort (map errorRow (filter isError (flatMap snd results))))
 
 isError : Diag -> Bool
-isError (Diag severity _ _ _ _ _) = severity == SevError
+isError (Diag severity _ _ _ _ _ _) = severity == SevError
 
 errorRow : Diag -> (Int, String, Option String)
-errorRow (Diag _ _ msg loc help _) = match loc
-  Some (Loc _ line _ _ _) => (line, msg, help)
-  None => (0, msg, help)
+errorRow (d@(Diag _ _ _ loc help _ _)) = match loc
+  Some (Loc _ line _ _ _) => (line, messageText d, help)
+  None => (0, messageText d, help)
 
 prices : String
 prices = "export rate = 3\n\nexport half = 0.5\n"
@@ -338,3 +338,44 @@ test "arguments moved along by a missing one are one mistake" =
       "f s b = three s b",
     ]
     [(5, "type mismatch: Int vs String")]
+
+-- The two types of the first mismatch differ from those of the second in the parameter
+-- alone: the socket wanted is one of any host.
+test "swapped arguments whose types differ in a parameter are one mistake" =
+  reports
+    [
+      "serve : ListenSocket host -> Int -> Int",
+      "serve _ port = port",
+      "",
+      "f : ListenSocket \"*\" -> Int -> Int",
+      "f lis port = serve port lis",
+    ]
+    [(5, "type mismatch: ListenSocket host vs Int")]
+
+test "two wrong arguments of one call are two mistakes, on one line or on two" = expectAll
+  [
+    reports
+      [
+        "three : Int -> String -> Bool -> Int",
+        "three a b c = a",
+        "",
+        "f = three \"x\" \"y\" 'c'",
+      ]
+      [
+        (4, "type mismatch: Bool vs Char"),
+        (4, "type mismatch: Int vs String"),
+      ],
+    reports
+      [
+        "same : Int -> Int -> Int",
+        "same a b = a",
+        "",
+        "f = same",
+        "  \"x\"",
+        "  \"y\"",
+      ]
+      [
+        (5, "type mismatch: Int vs String"),
+        (6, "type mismatch: Int vs String"),
+      ],
+  ]

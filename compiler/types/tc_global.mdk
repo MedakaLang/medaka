@@ -297,7 +297,7 @@ import support.ordmap.{
   OrdMap
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{TcDiag(..), Behind(..)}
 import support.util.{
   preludeModuleId,
   allList,
@@ -1221,6 +1221,7 @@ pushCoherenceWarning mctx loc msg =
       msg
       (Some cohIncomparableHelp)
       None
+      TcAlone
   mctx.mcCells.matchWarnings := warning :: mctx.mcCells.matchWarnings.value
 
 -- run coherence over USER decls; push at most one HARD conflict into typeErrors and

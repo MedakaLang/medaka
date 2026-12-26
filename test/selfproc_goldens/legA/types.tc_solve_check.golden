@@ -99,6 +99,7 @@ numObligIds : UObligation -> List Int
 numOccurrence : UObligation -> Option Mono
 numUnimplementableHead : Mono -> Bool
 numericPredicateTraceOn : GraphCtx -> Unit -> Bool
+numlitClash : List Mono -> Behind
 numlitCtxKind : ModuleCtx -> Option Loc -> Option JoinContext
 numlitMismatchHint : ModuleCtx -> Option Loc -> List Mono -> String
 numlitMismatchMsg : ModuleCtx -> Option Loc -> List Mono -> String

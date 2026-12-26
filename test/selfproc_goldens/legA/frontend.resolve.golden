@@ -41,6 +41,7 @@ buildFieldOwnerIndex : List (String, (String, String)) -> HashMap String (List (
 builtInEffects : List String
 builtinNames : BuiltinNames
 builtinTypeNames : List String
+chainErrors : Option Loc -> Env -> Scope -> Expr -> List ResError -> List ResError
 charMask : Int -> String -> Int
 charMaskGo : Int -> Array Char -> Int -> Int -> Int
 checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
@@ -138,6 +139,7 @@ duplicateTypeParams : Option Loc -> List String -> List ResError
 dvbName : ResError -> String
 emptyAdds : ImportAdds
 emptyScope : Scope
+errorsBefore : List ResError -> List ResError -> List ResError
 expandMemberErrs : (String -> Option ModuleExports) -> ModuleExports -> UseMember -> List ResError
 exportedTypeNames : List Decl -> List String
 exportedValueNames : List Decl -> List String
@@ -283,8 +285,9 @@ orBinderErrors : Option Loc -> List Pat -> List ResError
 orChoices : List String -> String
 orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
 orphanSignatureErrors : List Decl -> List ResError
-otherNames : List (String, Option Loc) -> List String
-otherPlaces : Option Loc -> List (String, Option Loc) -> String
+otherNames : ResError -> List ResError -> List String
+otherPlaces : ResError -> String
+otherPlacesOf : ResError -> List ResError -> String
 ownClasses : TrustClass -> TrustClasses
 ownDeclOf : String -> Decl -> Option OwnDecl
 ownDeclText : Option OwnDecl -> String
@@ -335,6 +338,7 @@ reopenedGroupErrors : List (String, Option Loc) -> List ResError
 repeatShared : Env -> String -> List String -> List String
 repeatedBinders : Map String Unit -> List (String, Option Loc) -> List (String, Option Loc)
 repeatedSignatureErrors : List IfaceMethod -> List ResError
+repeatsOf : ResError -> List (ResError, Option String)
 resErrorAroundName : ResError -> Bool
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
@@ -342,6 +346,7 @@ resErrorDidYouMean : ResError -> Option (String, String)
 resErrorHelp : ResError -> Option String
 resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
+resErrorName : ResError -> Option String
 resErrorSexp : ResError -> String
 resErrorText : ResError -> String
 resImportHelp : ResError -> Option String

@@ -1,5 +1,5 @@
 # META
-source_lines=3338
+source_lines=3339
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -301,7 +301,7 @@ import support.ordmap.{
   OrdMap
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{TcDiag(..), Behind(..)}
 import support.util.{
   preludeModuleId,
   allList,
@@ -1225,6 +1225,7 @@ pushCoherenceWarning mctx loc msg =
       msg
       (Some cohIncomparableHelp)
       None
+      TcAlone
   mctx.mcCells.matchWarnings := warning :: mctx.mcCells.matchWarnings.value
 
 -- run coherence over USER decls; push at most one HARD conflict into typeErrors and
@@ -3368,7 +3369,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -3510,7 +3511,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohImplLoc" (TyFun (TyCon "CohImpl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "cohImplLoc" ((PCon "CohImpl" PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig false "pushCoherenceWarning" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
+(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None")) (EVar "TcAlone"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
 (DTypeSig true "checkCoherence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "checkCoherence" ((PVar "mctx") (PVar "env") (PVar "cur")) (ELetGroup ((lgb "own" (clause () (EApp (EApp (EVar "cohRowsOwnedBy") (EVar "cur")) (EVar "env")))) (lgb "ifaces" (clause () (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName"))) (EVar "own"))) (EVar "omEmpty")))) (lgb "sharesIface" (clause ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName")) (EVar "ifaces"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "cohScan") (EVar "CohSweepOwn")) (EApp (EApp (EVar "cohRanked") (EVar "mctx")) (EVar "env"))) (EApp (EVar "reverse") (EApp (EApp (EVar "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EVar "own")))) (EApp (EApp (EVar "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EApp (EApp (EVar "filterList") (EVar "sharesIface")) (EApp (EVar "cohPreludeRows") (EVar "env"))))) (arm (PCon "CohScan" (PVar "hard") (PVar "soft")) () (EBlock (DoExpr (EApp (EApp (EVar "cohPushHard") (EVar "mctx")) (EVar "hard"))) (DoExpr (EApp (EApp (EVar "cohPushSoft") (EVar "mctx")) (EVar "soft"))))))))
 (DTypeSig false "cohPushHard" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit"))))
@@ -3747,7 +3748,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -3889,7 +3890,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohImplLoc" (TyFun (TyCon "CohImpl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "cohImplLoc" ((PCon "CohImpl" PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig false "pushCoherenceWarning" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
+(DFunDef false "pushCoherenceWarning" ((PVar "mctx") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "warning") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "WIncomparableImpls")) (ELit (LInt 2))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EApp (EVar "Some") (EVar "cohIncomparableHelp"))) (EVar "None")) (EVar "TcAlone"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EVar "warning") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))))
 (DTypeSig true "checkCoherence" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "checkCoherence" ((PVar "mctx") (PVar "env") (PVar "cur")) (ELetGroup ((lgb "own" (clause () (EApp (EApp (EVar "cohRowsOwnedBy") (EVar "cur")) (EVar "env")))) (lgb "ifaces" (clause () (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName"))) (EVar "own"))) (EVar "omEmpty")))) (lgb "sharesIface" (clause ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EApp (EVar "ieRowIface") (EVar "r")) "irName")) (EVar "ifaces"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "cohScan") (EVar "CohSweepOwn")) (EApp (EApp (EVar "cohRanked") (EVar "mctx")) (EVar "env"))) (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EVar "own")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "cohImplOfRow") (EVar "mctx"))) (EApp (EApp (EVar "filterList") (EVar "sharesIface")) (EApp (EVar "cohPreludeRows") (EVar "env"))))) (arm (PCon "CohScan" (PVar "hard") (PVar "soft")) () (EBlock (DoExpr (EApp (EApp (EVar "cohPushHard") (EVar "mctx")) (EVar "hard"))) (DoExpr (EApp (EApp (EVar "cohPushSoft") (EVar "mctx")) (EVar "soft"))))))))
 (DTypeSig false "cohPushHard" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit"))))

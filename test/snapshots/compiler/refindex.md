@@ -176,7 +176,7 @@ nsMethod = "method"
 -- LANGUAGE keeps interfaces in.  `resolve.mdk` carries `expInterfaces` as its own
 -- field of `ModuleExports`, built directly from `DInterface` decls
 -- ONLY, and `checkImplIface` admits an impl header solely on
--- `contains iface env.interfaces` — so `impl Foo P` where `Foo` is a `data` is
+-- `omHasKey iface env.interfaces` — so `impl Foo P` where `Foo` is a `data` is
 -- rejected outright ("Unknown interface: Foo"), verified on the binary.  A data
 -- type therefore cannot be a legal impl header, and must not occupy this slot.
 --
@@ -801,7 +801,7 @@ resolveIface w name = resolveIn w nsIface name
 -- entry from a `DInterface`, mirroring resolve's `expInterfaces`.
 --
 -- Two distinct interfaces with the same name imported into one module share the slot.
--- `env.interfaces` in resolve is a list of names too, so `impl Foo P` is ambiguous in
+-- `env.interfaces` in resolve is a set of names too, so `impl Foo P` is ambiguous in
 -- the source itself.
 --
 -- Unresolvable interface (a genuinely broken program) → `?ext`, and

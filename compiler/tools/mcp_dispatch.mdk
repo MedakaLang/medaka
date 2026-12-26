@@ -3,7 +3,7 @@
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
 import driver.diagnostics.{
   CheckDrive(..), CheckFiles(..), CheckJson(..), Diag(..), cjFileEntry,
-  checkJsonFileParts, diagIsError, sourceCheckFiles
+  checkJsonFileParts, diagIsError, eachPlace, sourceCheckFiles
 }
 import frontend.ast.{ImplSource(..), Loc(..)}
 import frontend.lexer.{tokenizeWithOffsetPairs}
@@ -475,7 +475,7 @@ errorPart checked place =
   else
     let reason =
       "the program has \{counted checked.ckObserved.obErrors "error" "errors"}, and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors"
-    let over = filter (errorCovers place) checked.ckErrors
+    let over = filter (errorCovers place) (flatMap eachPlace checked.ckErrors)
     (
       "Note: \{reason}." :: map errorLine over,
       [
@@ -492,14 +492,14 @@ errorPart checked place =
     )
 
 errorCovers : Place -> Diag -> Bool
-errorCovers place (Diag _ _ _ loc _ _) = match loc
+errorCovers place (Diag _ _ _ loc _ _ _) = match loc
   Some (Loc _ line col endLine endCol) =>
     let at = (place.plLine, place.plCol)
     (line, col) <= at && at < (endLine, endCol)
   None => False
 
 errorLine : Diag -> String
-errorLine (Diag _ _ message _ _ _) = "error here: \{message}"
+errorLine (Diag _ _ message _ _ _ _) = "error here: \{message}"
 
 spanOf : SitePlace -> Option Loc
 spanOf (AtToken at) = Some at

@@ -1,11 +1,11 @@
 -- resolve_repeats: one report for one mistake among a file's resolve errors.  A name
 -- that nothing binds is wrong at each of its uses, and one missing import leaves every
--- name it would bind unbound.  The first place carries the report and its text names the
--- others, so no place is left out, and with the first put right the rest are reported.
+-- name it would bind unbound.  The first place carries the report, which holds the errors
+-- at the others.
 
 import frontend.ast.{Loc(..)}
 import frontend.resolve.{
-  ResError(..), ppResError, resErrorHelp, resErrorLoc, startsUpper
+  ResError(..), ppResError, resErrorHelp, resErrorLoc, resErrorName, startsUpper
 }
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omInsert, omLookup}
 import support.util.{allList, contains, joinWith, listLen, reverseL}
@@ -55,36 +55,18 @@ qualifierIn (TypeAsQualifier q _ _ _) = Some q
 qualifierIn (UnknownType n _ _) = map fst (splitOnce "." n)
 qualifierIn _ = None
 
-nameIn : ResError -> String
-nameIn (UnboundVariable n _ _) = n
-nameIn (UnboundQualifier _ _ e) = nameIn e
-nameIn (TypeAsQualifier q member _ _) = "\{q}.\{member}"
-nameIn (UnknownType n _ _) = n
-nameIn (MethodNotInInterface m _ _) = m
-nameIn _ = ""
-
 -- One report for a group: the first of its errors that [isMistake] says is the mistake.
 underOne : (ResError -> Bool) -> ResError -> List ResError -> ResError
 underOne isMistake first later = match find isMistake (first :: later)
-  None => Repeated first (map placeOf later)
+  None => Repeated first later
   Some mistake =>
     let isIt e =
-      resErrorLoc e == resErrorLoc mistake && nameIn e == nameIn mistake
-    let label e = if nameIn e == nameIn mistake then "" else nameIn e
-    Repeated
-      mistake
-      (first :: later
-        |> filter (not << isIt)
-        |> map (e => (label e, resErrorLoc e)))
-
-placeOf : ResError -> (String, Option Loc)
-placeOf e = (nameIn e, resErrorLoc e)
+      resErrorLoc e == resErrorLoc mistake
+        && resErrorName e == resErrorName mistake
+    Repeated mistake (filter (not << isIt) (first :: later))
 
 foldNames : List ResError -> List ResError
-foldNames errs = merged unboundKey repeatedName errs
-
-repeatedName : ResError -> List ResError -> ResError
-repeatedName first later = Repeated first (map (e => ("", resErrorLoc e)) later)
+foldNames errs = merged unboundKey Repeated errs
 
 -- What two errors of one unbound name share.  None for an error of any other kind: only
 -- a name that stands for nothing has one mistake elsewhere, a misspelt or missing
@@ -135,20 +117,14 @@ missingImport : (ResError -> Option (List String)) ->
   List ResError ->
   ResError
 missingImport joinedTo first later =
-  let (base, places) = placesOf first
-  Repeated
-    (fromModules (optionOr [] (joinedTo first)) base)
-    (places ++ flatMap placesByName later)
+  let here = fromModules (optionOr [] (joinedTo first))
+  match flatMap eachError (first :: later)
+    base :: others => Repeated (here base) (map here others)
+    [] => first
 
-placesOf : ResError -> (ResError, List (String, Option Loc))
-placesOf (Repeated e places) = (e, places)
-placesOf e = (e, [])
-
-placesByName : ResError -> List (String, Option Loc)
-placesByName e =
-  let (base, places) = placesOf e
-  let name = optionOr "" (map fst (exported base))
-  (name, resErrorLoc base) :: map ((_, l) => (name, l)) places
+eachError : ResError -> List ResError
+eachError (Repeated e others) = e :: others
+eachError e = [e]
 
 -- The name an import would bind, with the modules that export it.
 exported : ResError -> Option (String, List String)

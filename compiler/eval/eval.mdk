@@ -136,6 +136,7 @@ import types.private_mangle.{mangleCtorCollisions, displayCtorName}
 -- cycle) — verified by grep before adding this import.
 import driver.diagnostics.{
   Diag(..),
+  Places(..),
   DiagId(..),
   Severity(..),
   cjAllToJsonWith,
@@ -3470,7 +3471,14 @@ runtimePanic code msg = match !currentEvalLoc
     -- rather than re-wrapping it in its native-user-panic `[E-PANIC]` banner.
     if !runJsonMode then
       let diag =
-        Diag SevError (Coded code) msg (Some (Loc ff sl sc el ec)) None None
+        Diag
+          SevError
+          (Coded code)
+          msg
+          (Some (Loc ff sl sc el ec))
+          None
+          None
+          Alone
       -- `pendingRunDiags` FIRST, so the driver's pre-eval warnings and this runtime
       -- error ride ONE envelope (see that Ref's note).  Empty on every path that did
       -- not stage anything, which makes this byte-identical to the old single-triple

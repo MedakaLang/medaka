@@ -38,7 +38,7 @@ import types.typecheck.{
   elaborateModulesWithReport
 }
 import types.tc_types.{DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)}
-import types.publish.{TcReport}
+import types.publish.{TcReport, eachReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
 import driver.main_autoprint.{valueMainCandidate}
@@ -782,9 +782,9 @@ exampleDiagLines perMod = match reverseL perMod
     firstMessagePerLine
       (flatMap
         (d => match d
-          TcDiag _ _ (Some (Loc _ line _ _ _)) msg _ _ => [(line, msg)]
+          TcDiag _ _ (Some (Loc _ line _ _ _)) msg _ _ _ => [(line, msg)]
           _ => [])
-        errs)
+        (flatMap eachReport errs))
   [] => omEmpty
 
 -- The first message of [lineMsgs] on each line, keyed by the line's decimal text.

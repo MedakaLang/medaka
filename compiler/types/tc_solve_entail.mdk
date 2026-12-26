@@ -132,6 +132,7 @@ import types.tc_env.{
   oblIfaceKey,
   openMalformedHead,
 }
+import types.publish.{Clash(..)}
 import types.tc_diag.{
   pushAmbiguityAt,
   pushTypeErrorOnceAt,
@@ -886,7 +887,7 @@ reportOverlapForIface : SiteCtx -> String -> List Mono -> List KeyEntry -> Unit
 reportOverlapForIface sx iface goals cands =
   pushAmbiguityAt
     sx.sxModule
-    True
+    (Some (AmbiguousGoal iface goals))
     sx.sxSite
     (ambiguousOverlapMsg iface (typesHere sx.sxModule goals) cands)
 

@@ -25,7 +25,6 @@ argOnlyEffVarMsg : String -> String -> String -> String
 argumentCount : Int -> String
 argumentInParens : String
 argumentNoun : Int -> String
-argumentTypes : String -> Option (String, String)
 arrayListHint : Mono -> Mono -> Option String
 authorityAsTypeMsg : String -> String
 authorityCoverMsg : Authority -> Authority -> String
@@ -59,7 +58,6 @@ builtinHeadIs : String -> Mono -> Bool
 calleeLabel : Option String -> String
 calleeSpelling : String -> String
 charHint : Mono -> Mono -> Option String
-clashingTypes : DiagCode -> String -> Option Clashing
 closedJoinMismatchMsg : String -> String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String

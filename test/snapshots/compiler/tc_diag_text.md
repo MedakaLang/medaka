@@ -1,5 +1,5 @@
 # META
-source_lines=2489
+source_lines=2452
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -85,9 +85,9 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, last, take}
-import string.{split, splitOnce, stripPrefix, stripSuffix, takeWhile, trimLeft}
+import string.{split, trimLeft}
 import support.diag_codes.{DiagCode(..)}
-import types.publish.{TcDiag(..), tcCode}
+import types.publish.{TcDiag(..), Behind(..), tcCode}
 import support.util.{
   anyList,
   contains,
@@ -536,7 +536,7 @@ stickyDiagsInPushOrder diags = dedupBy tcDiagGoalKey (reverseL diags)
 
 export
 tcDiagGoalKey : (String, TcDiag) -> String
-tcDiagGoalKey (mid, TcDiag code _ loc msg _ _) =
+tcDiagGoalKey (mid, TcDiag code _ loc msg _ _ _) =
   "\{mid}|\{code}|\{locGoalKey loc}|\{msg}"
 
 export
@@ -741,43 +741,6 @@ typeMismatchMsg : TypeScope -> Mono -> Mono -> String
 typeMismatchMsg scope a b =
   let (left, right) = mismatchSides scope a b
   "type mismatch: \{left} vs \{right}"
-
--- What a type error says cannot be: two types that are one, an impl of an interface for
--- a type, or a choice between the impls that a goal matches.
-public export data Clashing =
-  | Mismatched String String
-  | MissingImpl String String
-  | AmbiguousGoal String
-  deriving (Eq, Debug)
-
--- What a message of `typeMismatchMsg`, `noImplFoundMsg` or `ambiguousGoalMsg` says, read
--- back from it: a report keeps its text alone.  A note starts at a `;`, which no type holds.
--- A mismatch names the wanted type first, but for `Int literal`, which is the given one.
-export
-clashingTypes : DiagCode -> String -> Option Clashing
-clashingTypes TTypeMismatch msg = do
-  types <- stripPrefix "type mismatch: " msg
-  (a, b) <- splitOnce " vs " (takeWhile (/= ';') types)
-  pure
-    (optionOr (Mismatched a b) (map (Mismatched b) (stripSuffix " literal" a)))
-clashingTypes TNoImpl msg = do
-  wanted <- stripPrefix "no impl of " msg
-  (iface, t) <- splitOnce " for " (takeWhile (/= ';') wanted)
-  pure (MissingImpl iface t)
-clashingTypes TAmbiguousInstance msg =
-  map (_ => AmbiguousGoal msg) (splitOnce ": the goal `" msg)
-clashingTypes _ _ = None
-
--- The whole types of an argument whose mismatch is of a part of them, as the note of
--- `typeMismatchMsg`'s caller gives them: the type its place wants, and its own.
-export
-argumentTypes : String -> Option (String, String)
-argumentTypes msg =
-  match map (split "`" << snd) (splitOnce "; the argument is `" msg)
-    Some (given :: " where " :: _ :: " takes " :: wanted :: _) =>
-      Some (wanted, given)
-    Some (given :: " where " :: wanted :: _) => Some (wanted, given)
-    _ => None
 
 -- The help for a mismatch of `Int` with `Float` at [n], an `Int` of the module [mid] that
 -- another imports.  A module that its file's path names is called by the file.
@@ -2417,8 +2380,8 @@ dropRenameSuffixes (a :: rest) = "\{a}$\{dropRenameSuffixes rest}"
 -- A diagnostic as the user reads it: binder names as written.
 export
 writtenDiag : TcDiag -> TcDiag
-writtenDiag (TcDiag code sev loc msg help fix) =
-  TcDiag code sev loc (writtenNames msg) (map writtenNames help) fix
+writtenDiag (TcDiag code sev loc msg help fix behind) =
+  TcDiag code sev loc (writtenNames msg) (map writtenNames help) fix behind
 
 export
 findTupleCand : String ->
@@ -2438,7 +2401,7 @@ prependDiagOpt : DiagCode ->
   List TcDiag
 prependDiagOpt _ _ _ None ds = ds
 prependDiagOpt code sev help (Some msg) ds =
-  writtenDiag (TcDiag code sev None msg help None) :: ds
+  writtenDiag (TcDiag code sev None msg help None TcAlone) :: ds
 
 -- prepend the global coherence conflict, when there is one, to a module's errors.
 export
@@ -2501,9 +2464,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "takeWhile" false) (mem "trimLeft" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "Authority" true))))
@@ -2648,7 +2611,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "stickyDiagsInPushOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "stickyDiagsInPushOrder" ((PVar "diags")) (EApp (EApp (EVar "dedupBy") (EVar "tcDiagGoalKey")) (EApp (EVar "reverseL") (EVar "diags"))))
 (DTypeSig true "tcDiagGoalKey" (TyFun (TyTuple (TyCon "String") (TyCon "TcDiag")) (TyCon "String")))
-(DFunDef false "tcDiagGoalKey" ((PTuple (PVar "mid") (PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locGoalKey") (EVar "loc")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
+(DFunDef false "tcDiagGoalKey" ((PTuple (PVar "mid") (PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locGoalKey") (EVar "loc")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig true "authorityIndexMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "authorityIndexMsg" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "b"))) (DoLet false false (PTuple (PVar "x") (PVar "y")) (EIf (EBinOp "<=" (EVar "sa") (EVar "sb")) (ETuple (EVar "sa") (EVar "sb")) (ETuple (EVar "sb") (EVar "sa")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString "; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`"))))))
 (DTypeSig true "authorityOrderMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))))
@@ -2688,16 +2651,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "sameSpelledTypes" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "typeMismatchMsg" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
-(DData Public "Clashing" () ((variant "Mismatched" (ConPos (TyCon "String") (TyCon "String"))) (variant "MissingImpl" (ConPos (TyCon "String") (TyCon "String"))) (variant "AmbiguousGoal" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "Clashing")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Mismatched" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Mismatched" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "MissingImpl" (PVar "$der$a0") (PVar "$der$a1")) (PCon "MissingImpl" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "AmbiguousGoal" (PVar "$der$a0")) (PCon "AmbiguousGoal" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "Clashing")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Mismatched" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Mismatched ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "MissingImpl" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MissingImpl ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "AmbiguousGoal" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "AmbiguousGoal ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DTypeSig true "clashingTypes" (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Clashing")))))
-(DFunDef false "clashingTypes" ((PCon "TTypeMismatch") (PVar "msg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString "type mismatch: "))) (EVar "msg"))) (ELam ((PVar "types")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString " vs "))) (EApp (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar ";"))))) (EVar "types")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "a") (PVar "b")) () (EApp (EVar "pure") (EApp (EApp (EVar "optionOr") (EApp (EApp (EVar "Mismatched") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "map") (EApp (EVar "Mismatched") (EVar "b"))) (EApp (EApp (EVar "stripSuffix") (ELit (LString " literal"))) (EVar "a"))))))))))))
-(DFunDef false "clashingTypes" ((PCon "TNoImpl") (PVar "msg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString "no impl of "))) (EVar "msg"))) (ELam ((PVar "wanted")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString " for "))) (EApp (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar ";"))))) (EVar "wanted")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "iface") (PVar "t")) () (EApp (EVar "pure") (EApp (EApp (EVar "MissingImpl") (EVar "iface")) (EVar "t"))))))))))
-(DFunDef false "clashingTypes" ((PCon "TAmbiguousInstance") (PVar "msg")) (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EVar "AmbiguousGoal") (EVar "msg")))) (EApp (EApp (EVar "splitOnce") (ELit (LString ": the goal `"))) (EVar "msg"))))
-(DFunDef false "clashingTypes" (PWild PWild) (EVar "None"))
-(DTypeSig true "argumentTypes" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "argumentTypes" ((PVar "msg")) (EMatch (EApp (EApp (EVar "map") (EBinOp "<<" (EApp (EVar "split") (ELit (LString "`"))) (EVar "snd"))) (EApp (EApp (EVar "splitOnce") (ELit (LString "; the argument is `"))) (EVar "msg"))) (arm (PCon "Some" (PCons (PVar "given") (PCons (PLit (LString " where ")) (PCons PWild (PCons (PLit (LString " takes ")) (PCons (PVar "wanted") PWild)))))) () (EApp (EVar "Some") (ETuple (EVar "wanted") (EVar "given")))) (arm (PCon "Some" (PCons (PVar "given") (PCons (PLit (LString " where ")) (PCons (PVar "wanted") PWild)))) () (EApp (EVar "Some") (ETuple (EVar "wanted") (EVar "given")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "exportedIntHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exportedIntHelp" ((PVar "n") (PVar "mid")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "mid"))))) (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an `Int` in `"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "`, as a whole number declared with no type is; write `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString " : Float` there, or `intToFloat "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` here"))))))
 (DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -3192,13 +3145,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PCons PWild (PCons PWild (PCons (PVar "n") (PCons (PVar "lb") (PVar "more"))))))) (EIf (EBinOp "&&" (EApp (EVar "allDigits") (EVar "n")) (EApp (EApp (EVar "startsWith") (ELit (LString "lb"))) (EVar "lb"))) (EBinOp "++" (EVar "a") (EApp (EVar "dropRenameSuffixes") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EVar "lb"))) (EVar "lb")) (EVar "more")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "dropRenameSuffixes") (EVar "rest")))) (ELit (LString ""))))
 (DTypeSig true "writtenDiag" (TyFun (TyCon "TcDiag") (TyCon "TcDiag")))
-(DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EVar "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")))
+(DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EVar "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")) (EVar "behind")))
 (DTypeSig true "findTupleCand" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
 (DFunDef false "findTupleCand" (PWild (PList)) (EVar "None"))
 (DFunDef false "findTupleCand" ((PVar "key") (PCons (PTuple (PVar "res") (PVar "help") (PVar "fix")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "res"))) (EVar "key")) (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "findTupleCand") (EVar "key")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prependDiagOpt" (TyFun (TyCon "DiagCode") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
 (DFunDef false "prependDiagOpt" (PWild PWild PWild (PCon "None") (PVar "ds")) (EVar "ds"))
-(DFunDef false "prependDiagOpt" ((PVar "code") (PVar "sev") (PVar "help") (PCon "Some" (PVar "msg")) (PVar "ds")) (EBinOp "::" (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "None")) (EVar "msg")) (EVar "help")) (EVar "None"))) (EVar "ds")))
+(DFunDef false "prependDiagOpt" ((PVar "code") (PVar "sev") (PVar "help") (PCon "Some" (PVar "msg")) (PVar "ds")) (EBinOp "::" (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "None")) (EVar "msg")) (EVar "help")) (EVar "None")) (EVar "TcAlone"))) (EVar "ds")))
 (DTypeSig true "prependConflict" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "prependConflict" () (EApp (EApp (EApp (EVar "prependDiagOpt") (EVar "TConflictingImpl")) (ELit (LInt 1))) (EVar "None")))
 (DTypeSig true "prependIncomparable" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
@@ -3227,9 +3180,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "splitOnce" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "takeWhile" false) (mem "trimLeft" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "tcCode" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "setRefName" false) (mem "sortUniqS" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomsAsWritten" false) (mem "originPhrase" false) (mem "Atom" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabel" false) (mem "atomLabelOf" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "Effvar" true) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false) (mem "authIsTop" false) (mem "Authority" true))))
@@ -3374,7 +3327,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "stickyDiagsInPushOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "stickyDiagsInPushOrder" ((PVar "diags")) (EApp (EApp (EVar "dedupBy") (EVar "tcDiagGoalKey")) (EApp (EVar "reverseL") (EVar "diags"))))
 (DTypeSig true "tcDiagGoalKey" (TyFun (TyTuple (TyCon "String") (TyCon "TcDiag")) (TyCon "String")))
-(DFunDef false "tcDiagGoalKey" ((PTuple (PVar "mid") (PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locGoalKey") (EVar "loc")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
+(DFunDef false "tcDiagGoalKey" ((PTuple (PVar "mid") (PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "msg") PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locGoalKey") (EVar "loc")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
 (DTypeSig true "authorityIndexMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "String"))))
 (DFunDef false "authorityIndexMsg" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EVar "ctx")) (EVar "cnt")) (EVar "b"))) (DoLet false false (PTuple (PVar "x") (PVar "y")) (EIf (EBinOp "<=" (EVar "sa") (EVar "sb")) (ETuple (EVar "sa") (EVar "sb")) (ETuple (EVar "sb") (EVar "sa")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority index mismatch: ")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString "; an authority in a type argument is invariant, so write the same index on both sides or name it, `Handle p`"))))))
 (DTypeSig true "authorityOrderMsg" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))))
@@ -3414,16 +3367,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "sameSpelledTypes" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "typeMismatchMsg" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
-(DData Public "Clashing" () ((variant "Mismatched" (ConPos (TyCon "String") (TyCon "String"))) (variant "MissingImpl" (ConPos (TyCon "String") (TyCon "String"))) (variant "AmbiguousGoal" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "Clashing")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Mismatched" (PVar "$der$a0") (PVar "$der$a1")) (PCon "Mismatched" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "MissingImpl" (PVar "$der$a0") (PVar "$der$a1")) (PCon "MissingImpl" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "AmbiguousGoal" (PVar "$der$a0")) (PCon "AmbiguousGoal" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "Clashing")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Mismatched" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Mismatched ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "MissingImpl" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MissingImpl ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "AmbiguousGoal" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "AmbiguousGoal ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DTypeSig true "clashingTypes" (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Clashing")))))
-(DFunDef false "clashingTypes" ((PCon "TTypeMismatch") (PVar "msg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString "type mismatch: "))) (EVar "msg"))) (ELam ((PVar "types")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString " vs "))) (EApp (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar ";"))))) (EVar "types")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "a") (PVar "b")) () (EApp (EMethodRef "pure") (EApp (EApp (EVar "optionOr") (EApp (EApp (EVar "Mismatched") (EVar "a")) (EVar "b"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "Mismatched") (EVar "b"))) (EApp (EApp (EVar "stripSuffix") (ELit (LString " literal"))) (EVar "a"))))))))))))
-(DFunDef false "clashingTypes" ((PCon "TNoImpl") (PVar "msg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString "no impl of "))) (EVar "msg"))) (ELam ((PVar "wanted")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "splitOnce") (ELit (LString " for "))) (EApp (EApp (EVar "takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LChar ";"))))) (EVar "wanted")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "iface") (PVar "t")) () (EApp (EMethodRef "pure") (EApp (EApp (EVar "MissingImpl") (EVar "iface")) (EVar "t"))))))))))
-(DFunDef false "clashingTypes" ((PCon "TAmbiguousInstance") (PVar "msg")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EVar "AmbiguousGoal") (EVar "msg")))) (EApp (EApp (EVar "splitOnce") (ELit (LString ": the goal `"))) (EVar "msg"))))
-(DFunDef false "clashingTypes" (PWild PWild) (EVar "None"))
-(DTypeSig true "argumentTypes" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "argumentTypes" ((PVar "msg")) (EMatch (EApp (EApp (EMethodRef "map") (EBinOp "<<" (EApp (EVar "split") (ELit (LString "`"))) (EVar "snd"))) (EApp (EApp (EVar "splitOnce") (ELit (LString "; the argument is `"))) (EVar "msg"))) (arm (PCon "Some" (PCons (PVar "given") (PCons (PLit (LString " where ")) (PCons PWild (PCons (PLit (LString " takes ")) (PCons (PVar "wanted") PWild)))))) () (EApp (EVar "Some") (ETuple (EVar "wanted") (EVar "given")))) (arm (PCon "Some" (PCons (PVar "given") (PCons (PLit (LString " where ")) (PCons (PVar "wanted") PWild)))) () (EApp (EVar "Some") (ETuple (EVar "wanted") (EVar "given")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "exportedIntHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "exportedIntHelp" ((PVar "n") (PVar "mid")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "mid"))))) (DoLet false false (PVar "bare") (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EVar "last") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an `Int` in `"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "`, as a whole number declared with no type is; write `"))) (EApp (EVar "$core.display") (EVar "bare"))) (ELit (LString " : Float` there, or `intToFloat "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` here"))))))
 (DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -3918,13 +3861,13 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PCons PWild (PCons PWild (PCons (PVar "n") (PCons (PVar "lb") (PVar "more"))))))) (EIf (EBinOp "&&" (EApp (EVar "allDigits") (EVar "n")) (EApp (EApp (EVar "startsWith") (ELit (LString "lb"))) (EVar "lb"))) (EBinOp "++" (EVar "a") (EApp (EVar "dropRenameSuffixes") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EVar "lb"))) (EVar "lb")) (EVar "more")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "dropRenameSuffixes") (EVar "rest")))) (ELit (LString ""))))
 (DTypeSig true "writtenDiag" (TyFun (TyCon "TcDiag") (TyCon "TcDiag")))
-(DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EMethodRef "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")))
+(DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EMethodRef "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")) (EVar "behind")))
 (DTypeSig true "findTupleCand" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
 (DFunDef false "findTupleCand" (PWild (PList)) (EVar "None"))
 (DFunDef false "findTupleCand" ((PVar "key") (PCons (PTuple (PVar "res") (PVar "help") (PVar "fix")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "res"))) (EVar "key")) (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "findTupleCand") (EVar "key")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prependDiagOpt" (TyFun (TyCon "DiagCode") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
 (DFunDef false "prependDiagOpt" (PWild PWild PWild (PCon "None") (PVar "ds")) (EVar "ds"))
-(DFunDef false "prependDiagOpt" ((PVar "code") (PVar "sev") (PVar "help") (PCon "Some" (PVar "msg")) (PVar "ds")) (EBinOp "::" (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "None")) (EVar "msg")) (EVar "help")) (EVar "None"))) (EVar "ds")))
+(DFunDef false "prependDiagOpt" ((PVar "code") (PVar "sev") (PVar "help") (PCon "Some" (PVar "msg")) (PVar "ds")) (EBinOp "::" (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "None")) (EVar "msg")) (EVar "help")) (EVar "None")) (EVar "TcAlone"))) (EVar "ds")))
 (DTypeSig true "prependConflict" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "prependConflict" () (EApp (EApp (EApp (EVar "prependDiagOpt") (EVar "TConflictingImpl")) (ELit (LInt 1))) (EVar "None")))
 (DTypeSig true "prependIncomparable" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))

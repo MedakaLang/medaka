@@ -176,8 +176,8 @@ shownOf : ModuleCtx -> List String
 shownOf m = reverse (map shownDiag (wAll m.mcCells.typeErrors))
 
 shownDiag : TcDiag -> String
-shownDiag (TcDiag _ _ _ msg (Some help) _) = "\{msg}\nhelp: \{help}"
-shownDiag (TcDiag _ _ _ msg None _) = msg
+shownDiag (TcDiag _ _ _ msg (Some help) _ _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _ _) = msg
 
 -- The type of every signature among [ds], in source order.
 export
@@ -314,7 +314,7 @@ readerOfLib _ =
     deMethods = methodEnvGo g [lib, user] empty.deMethods,
   }
   let m = blankModuleCtx g "user"
-  m.mcCells.methodScopeCtxRef := Some ([], 2)
+  m.mcCells.methodScopeCtxRef := Some ([], [], 2)
   m.mcCells.bodyImplEnvRef :=
     implAccFinish
       (buildImplEnvGo emptyClassEnv [lib, user] emptyDeclEnvAcc.daImpls)

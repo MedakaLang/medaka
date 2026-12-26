@@ -29,7 +29,7 @@ import types.publish.{
   PubScheme(..), VarKind(..), LiveCell(..), emptyZonk, zonkScheme, freezePub,
   liveCells, graphCells, graphReport, ppPubScheme, TcReport(..),
   CheckedProgram(..), EntryOutcome(..), PartialAnalysis(..), ModDiags,
-  TcDiag(..), noEntryTables, noEntryOutcome
+  TcDiag(..), Behind(..), noEntryTables, noEntryOutcome
 }
 import types.disposition.{emptyDispositionTable}
 import types.evidence_coverage.{EvShape(..), evShapeOf}
@@ -1123,7 +1123,7 @@ weakScheme : PubScheme
 weakScheme = pub (plainScheme (TFun (tvar 7) pureRow intM))
 
 someDiag : TcDiag
-someDiag = TcDiag TTypeMismatch 1 None "boom" None None
+someDiag = TcDiag TTypeMismatch 1 None "boom" None None TcAlone
 
 test "graphReport: a clean graph is checked and lists its weak variables" =
   expectEqual

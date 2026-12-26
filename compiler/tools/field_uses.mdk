@@ -79,7 +79,7 @@ settle old new startOf sites choices errors =
   let renamed = having (== Renamed)
   let open = having (/= Settled)
   let unknownField name f =
-    let (Diag _ _ message _ _ _) = f.fdDiag
+    let (Diag _ _ message _ _ _ _) = f.fdDiag
     startsWith "no field `\{name}" message
   let about name = unknownField "\{name}`"
   let turned = hmNew ()
@@ -122,7 +122,7 @@ usesAt : (Site -> (Int, Int)) ->
   Finding ->
   List Site
 usesAt startOf candidates f = match f.fdDiag
-  Diag _ _ _ (Some (Loc _ sl sc el ec)) _ _ =>
+  Diag _ _ _ (Some (Loc _ sl sc el ec)) _ _ _ =>
     let here = optionOr [] (hmGet f.fdFile candidates)
     let inside =
       filter (s => startOf s >= (sl, sc) && startOf s < (el, ec)) here
@@ -144,7 +144,7 @@ useNear : (Site -> (Int, Int)) ->
   Finding ->
   List Site
 useNear startOf candidates f = match f.fdDiag
-  Diag _ _ _ (Some (Loc _ sl sc el ec)) _ _ =>
+  Diag _ _ _ (Some (Loc _ sl sc el ec)) _ _ _ =>
     let here = optionOr [] (hmGet f.fdFile candidates)
     let onLine = filter (s => fst (startOf s) == sl) here
     match (

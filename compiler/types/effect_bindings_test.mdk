@@ -800,7 +800,7 @@ helpsFor source =
   map helpOf errors
 
 helpOf : TcDiag -> Option String
-helpOf (TcDiag _ _ _ _ help _) = help
+helpOf (TcDiag _ _ _ _ help _ _) = help
 
 -- The bound a body exceeds is its signature's row only when the body itself
 -- performs the effect.  A callback slot and a constructor field carry the
@@ -951,7 +951,7 @@ moduleErrorsIn : ModDiags -> List TcDiag
 moduleErrorsIn (_, (_, errors, _)) = errors
 
 diagSpan : TcDiag -> (Int, Int, Int, Int)
-diagSpan (TcDiag _ _ (Some (Loc _ startLine startCol endLine endCol)) _ _ _) =
+diagSpan (TcDiag _ _ (Some (Loc _ startLine startCol endLine endCol)) _ _ _ _) =
   (startLine, startCol, endLine, endCol)
 diagSpan _ = (0, 0, 0, 0)
 

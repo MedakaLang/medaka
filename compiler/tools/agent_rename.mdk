@@ -247,11 +247,11 @@ decided check editsWith (old, new) undecided = go 1
           let places =
             filterMap
               (f => match f.fdDiag
-                Diag _ _ _ (Some loc) _ _ => Some (Site f.fdFile loc)
+                Diag _ _ _ (Some loc) _ _ _ => Some (Site f.fdFile loc)
                 _ => None)
               found.fcErrors
           let first = match found.fcErrors
-            (Finding { fdDiag = (Diag _ _ message _ _ _) }) :: _ => message
+            (Finding { fdDiag = (Diag _ _ message _ _ _ _) }) :: _ => message
             [] => ""
           let unread = hmNew ()
           each (path => hmSet path () unread) found.fcUnread

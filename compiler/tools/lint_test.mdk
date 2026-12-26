@@ -129,7 +129,7 @@ fixtureFiles = [
 ]
 
 diagCode : Diag -> String
-diagCode (Diag _ code _ _ _ _) = diagIdText code
+diagCode (Diag _ code _ _ _ _ _) = diagIdText code
 
 tripleDiags : (String, String, List Diag) -> List Diag
 tripleDiags (_, _, diags) = diags
@@ -157,7 +157,7 @@ tripleKeysOne : (String, String, List Diag) -> List String
 tripleKeysOne (path, _, diags) = map (diagKeyOf path) diags
 
 diagKeyOf : String -> Diag -> String
-diagKeyOf path (Diag _ code msg _ _ _) = "\{path}::\{diagIdText code}::\{msg}"
+diagKeyOf path (Diag _ code msg _ _ _ _) = "\{path}::\{diagIdText code}::\{msg}"
 
 -- ── 0. the stdlib index is built only when a reader of it can matter ─────────
 test "the edit rules that read no signatures ask for the index only on a wildcard import" = expectEach

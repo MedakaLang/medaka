@@ -3,9 +3,12 @@
 -- One mistake is one report.  A binding of the wrong type clashes at each of its uses, and
 -- a wrong signature at each part of the body it types and at each call.  Such errors name
 -- the same types and share the binding they come from; the report kept is the one nearest
--- to it, and its text names the lines of the others.  A report stands for every group, so
--- no program is accepted for it, and with the mistake put right an error of another cause
--- is reported at its own place.
+-- to it, and it holds the others, whose lines its text names.  A report stands for every
+-- group, so no program is accepted for it, and with the mistake put right an error of
+-- another cause is reported at its own place.
+--
+-- What a report clashes on is read from the types it carries (`Clash`), never from its
+-- text.
 
 import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), Expr(..), FunClause(..),
@@ -16,29 +19,38 @@ import frontend.ast_walk.{
   BodyOwner(..), childExprs, declBodies, DeclBody(..), firstExprLoc
 }
 import frontend.resolve.{againOnLines}
-import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
-import support.util.{anyList, contains, reverseL}
-import types.publish.{TcDiag(..)}
-import types.repr.{Scheme(..), ppMono}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+}
+import support.util.{anyList, lenKey, reverseL}
+import types.publish.{
+  ArgumentPlace(..), Behind(..), Clash(..), TcDiag(..), tcLoc
+}
+import types.repr.{Mono(..), Scheme(..), normalize}
 import types.tc_diag.{stdlibOwnsModule}
-import types.tc_diag_text.{
-  Clashing(..), argumentTypes, clashingTypes, exportedIntHelp
+import types.tc_diag_text.{exportedIntHelp}
+import types.tc_mono.{
+  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
 }
 import types.tc_types.{ModuleCtx, ModuleSeed}
-import list.{findMap, head, indexed, sort, sortOn, unique, zipWith}
+import list.{findMap, indexed, sort, sortOn, unique, uniqueOn, zipWith}
 import map as Map
 import set as Set
-import string.{splitOnce, stripPrefix, words}
+import string.{stripPrefix}
 
 -- An error that a binding of the wrong type can repeat: its place in the list, the start
--- of its span, the types it names, and those of the whole argument where they are parts.
-data Clash = Clash {
+-- of its span, and what clashes.
+data Located = Located {
   clIndex : Int,
   clStart : (Int, Int),
-  clTypes : Clashing,
-  clArgument : Option (String, String),
-  clHelp : Option String,
+  clTypes : Clash,
+  clReport : TcDiag,
 }
+
+helpOf : Located -> Option String
+helpOf c =
+  let (TcDiag _ _ _ _ help _ _) = c.clReport
+  help
 
 -- The errors [diags] of the module [decls] as they are reported.  [importedIntOf] is the
 -- module an imported name comes from, for a name that is an `Int` there.
@@ -67,15 +79,18 @@ importedInt mctx seed n = match (
   omLookup n seed.msImportedValues,
   omLookup n mctx.mcCells.currentImportDefinersRef.value,
 )
-  (Some (Forall _ _ _ _ _ t), Some mid) if ppMono t == "Int"
+  (Some (Forall _ _ _ _ _ t), Some mid) if isBuiltin "Int" t
     && not (stdlibOwnsModule mctx.mcGraph mid) => Some mid
   _ => None
+
+isBuiltin : String -> Mono -> Bool
+isBuiltin n t = shapeKey t == shapeKey (tconBuiltin n)
 
 -- A whole number exported with no signature is an `Int`, whatever its importers want of it.
 noteImportedInt : (String -> Option String) ->
   OrdMap (List Cause) ->
   Map.Map Int String ->
-  Clash ->
+  Located ->
   Map.Map Int String
 noteImportedInt importedIntOf causes helps c =
   let bound =
@@ -86,46 +101,46 @@ noteImportedInt importedIntOf causes helps c =
       (optionOr [] (omLookup (startKey c.clStart) causes))
   let imported = findMap (n => map (mid => (n, mid)) (importedIntOf n)) bound
   match (c.clTypes, imported)
-    (Mismatched a b, Some (n, mid)) if mismatchKey a b
-      == mismatchKey "Int" "Float" =>
+    (Mismatched a b _, Some (n, mid)) if isBuiltin "Int" a
+        && isBuiltin "Float" b
+      || isBuiltin "Float" a && isBuiltin "Int" b =>
       Map.insert c.clIndex (exportedIntHelp n mid) helps
     _ => helps
 
 withHelps : Map.Map Int String -> Int -> List TcDiag -> List TcDiag
 withHelps _ _ [] = []
 withHelps helps i (d :: rest) =
-  let (TcDiag code sev loc msg _ _) = d
+  let (TcDiag code sev loc msg _ _ behind) = d
   let here = match Map.get i helps
     None => d
-    Some help => TcDiag code sev loc msg (Some help) None
+    Some help => TcDiag code sev loc msg (Some help) None behind
   here :: withHelps helps (i + 1) rest
 
-clashesOf : Int -> List TcDiag -> List Clash
+clashesOf : Int -> List TcDiag -> List Located
 clashesOf _ [] = []
-clashesOf i ((TcDiag code _ (Some (Loc _ line col _ _)) msg help _) :: rest)
-  | (Some types) <- clashingTypes code msg =
-    Clash {
+clashesOf i (d :: rest) = match d
+  TcDiag _ _ (Some (Loc _ line col _ _)) _ _ _ (TcClash types) =>
+    Located {
         clIndex = i,
         clStart = (line, col),
         clTypes = types,
-        clArgument = argumentTypes msg,
-        clHelp = help,
+        clReport = d,
       }
       :: clashesOf (i + 1) rest
-clashesOf i (_ :: rest) = clashesOf (i + 1) rest
+  _ => clashesOf (i + 1) rest
 
 -- Errors with different helps are of different mistakes: two calls that take one argument
 -- can each be of a function that the wrong module supplies.
-byDiagnosis : List (Clash, Nearness) -> List (List (Clash, Nearness))
+byDiagnosis : List (Located, Nearness) -> List (List (Located, Nearness))
 byDiagnosis members =
-  let note acc m = Map.insertWith (++) (fst m).clHelp [m] acc
+  let note acc m = Map.insertWith (++) (helpOf (fst m)) [m] acc
   let groups = fold note Map.empty members
   let diagnoses = filter isSome (Map.keys groups)
   if length diagnoses > 1 then Map.values groups else [members]
 
--- What becomes of an error of a group: another one stands for it, or it stands for the
--- others, on these lines, with this help where it has none of its own.
-data Standing = LeftOut | StandsFor (List Int) (Option String)
+-- What becomes of an error of a group: another one stands for it, or it stands for
+-- these, with this help where it has none of its own.
+data Standing = LeftOut | StandsFor (List TcDiag) (Option String)
 
 -- [diags] with each error as [reports] has it.
 withReports : Map.Map Int Standing -> Int -> List TcDiag -> List TcDiag
@@ -135,10 +150,18 @@ withReports reports i (d :: rest) =
   match Map.get i reports
     None => d :: later
     Some LeftOut => later
-    Some (StandsFor lines otherHelp) =>
-      let (TcDiag code sev loc msg help fix) = d
-      let text = msg ++ againOnLines lines
-      TcDiag code sev loc text (orElse help otherHelp) fix :: later
+    Some (StandsFor others otherHelp) =>
+      let (TcDiag code sev loc msg help fix _) = d
+      let lineOf r = map ((Loc _ line _ _ _) => line) (tcLoc r)
+      let lines =
+        others
+          |> filterMap lineOf
+          |> filter (l => Some l /= lineOf d)
+          |> unique
+          |> sort
+      let behind =
+        if isEmpty others then TcAlone else TcAlsoAt (againOnLines lines) others
+      TcDiag code sev loc msg (orElse help otherHelp) fix behind :: later
 
 -- Where an error stands to the mistake behind it, the nearest place first: in the body of
 -- the binding at fault, at a use of it, at a call as a whole.
@@ -147,21 +170,24 @@ data Nearness = InBinding | AtUse | AtCall deriving (Eq, Ord)
 -- A group's report is its error nearest the mistake, the first in the source of those: of
 -- a branch and the `if` it belongs to, the `if`, whose wanted type a signature gives.
 noteGroup : Map.Map Int Standing ->
-  List (Clash, Nearness) ->
+  List (Located, Nearness) ->
   Map.Map Int Standing
 noteGroup reports members =
   match sortOn ((c, nearness) => (nearness, c.clStart)) members
     (nearest, _) :: rest@(_ :: _) =>
       let others = map fst rest
-      let lineOf = fst << (c => c.clStart)
-      let lines =
-        others |> map lineOf |> filter (/= lineOf nearest) |> unique |> sort
-      let helpThere c = if c.clStart == nearest.clStart then c.clHelp else None
+      let helpThere c = if c.clStart == nearest.clStart then helpOf c else None
+      let elsewhere =
+        others
+          |> filter (c => c.clStart /= nearest.clStart)
+          |> uniqueOn (c => c.clStart)
+          |> sortOn (c => c.clStart)
+          |> map (c => c.clReport)
       fold
         (acc c => Map.insert c.clIndex LeftOut acc)
         (Map.insert
           nearest.clIndex
-          (StandsFor lines (findMap helpThere others))
+          (StandsFor elsewhere (findMap helpThere others))
           reports)
         others
     _ => reports
@@ -344,9 +370,10 @@ argumentCauses e = headCauses e ++ map Argument (callsOf e)
 
 -- A call, by where it starts.
 callsOf : Expr -> List String
-callsOf e = match firstExprLoc e
-  Some (Loc _ line col _ _) => [startKey (line, col)]
-  None => []
+callsOf e = toList (map callKey (firstExprLoc e))
+
+callKey : Loc -> String
+callKey (Loc _ line col _ _) = startKey (line, col)
 
 headCauses : Expr -> List Cause
 headCauses (EApp f _) = headCauses f
@@ -368,16 +395,17 @@ bindingOf n (Global _) = globalBinding n
 -- ── the groups ───────────────────────────────────────────────────────────────
 
 -- An error with the causes its place can have and the key of the types it names.
-data Placed = Placed Clash (List Cause) String
+data Placed = Placed Located (List Cause) String
 
 -- [clashes] by the mistake behind them.
 grouped : List Decl ->
   OrdMap (List Cause) ->
-  List Clash ->
-  List (List (Clash, Nearness))
+  List Located ->
+  List (List (Located, Nearness))
 grouped decls causes clashes =
   let own = declaredTypes decls
-  let pairs = unique (filterMap (pairKey << (c => c.clTypes)) clashes)
+  let pairs =
+    omFromNames (filterMap (pairKey << (c => c.clTypes)) clashes) omEmpty
   let rows =
     map
       (c =>
@@ -386,12 +414,10 @@ grouped decls causes clashes =
           (optionOr [] (omLookup (startKey c.clStart) causes))
           (typesKey pairs c.clTypes))
       clashes
-  let faulty =
-    fold (acc k => omInsert k () acc) omEmpty (flatMap withinKeys rows)
+  let faulty = omFromNames (flatMap withinKeys rows) omEmpty
   let misplaced = misplacedKeys rows
   let keyed = map (rowKeys own faulty misplaced) rows
-  let called =
-    fold (acc k => omInsert k () acc) omEmpty (flatMap appliedKeys rows)
+  let called = omFromNames (flatMap appliedKeys rows) omEmpty
   joinedByKey (zipWith (row keys => (nearness called row, keys)) rows keyed)
 
 rowKeys : OrdMap Unit ->
@@ -402,8 +428,11 @@ rowKeys : OrdMap Unit ->
 rowKeys own faulty misplaced row =
   let (Placed c causes types) = row
   let missing = match c.clTypes
-    MissingImpl _ t if omHasKey (headWord t) own => [types]
-    AmbiguousGoal _ => [types]
+    MissingImpl _ (t :: _) if option
+      False
+      (n => omHasKey n own)
+      (headTyconNameMono t) => [types]
+    AmbiguousGoal _ _ => [types]
     _ => []
   let bound =
     filterMap
@@ -417,7 +446,7 @@ rowKeys own faulty misplaced row =
 
 -- An error stands in the binding at fault where a call of the binding clashes too, by the
 -- keys [called] of such calls.
-nearness : OrdMap Unit -> Placed -> (Clash, Nearness)
+nearness : OrdMap Unit -> Placed -> (Located, Nearness)
 nearness called row =
   let (Placed c causes _) = row
   let isCall =
@@ -439,31 +468,28 @@ nearness called row =
 data Side = Side {
   sdError : Int,
   sdCall : String,
-  sdWanted : String,
-  sdGiven : Option String,
+  sdWanted : Mono,
+  sdGiven : Option Mono,
 }
 
 argumentSides : Placed -> List Side
 argumentSides (Placed c causes _) = match c.clTypes
-  Mismatched a b =>
-    let (wanted, given) = optionOr (a, b) c.clArgument
+  Mismatched a b place =>
+    let (wanted, given) = option (a, b) (p => (p.apWanted, p.apGiven)) place
+    let sideOf call t known = Side {
+      sdError = c.clIndex,
+      sdCall = call,
+      sdWanted = t,
+      sdGiven = known,
+    }
+    let ownCall = andThen place (p => map callKey p.apCall)
+    let argumentOf call = match ownCall
+      Some own if own /= call => None
+      _ => Some (sideOf call wanted (Some given))
     filterMap
-      (cause => match cause
-        Argument call => Some Side {
-          sdError = c.clIndex,
-          sdCall = call,
-          sdWanted = wanted,
-          sdGiven = Some given,
-        }
-        Result call =>
-          map
-            ((t, _) => Side {
-              sdError = c.clIndex,
-              sdCall = call,
-              sdWanted = t,
-              sdGiven = None,
-            })
-            (splitOnce " -> " given)
+      (cause => match (cause, normalize given)
+        (Argument call, _) => argumentOf call
+        (Result call, TFun t _ _) => Some (sideOf call t None)
         _ => None)
       causes
   _ => []
@@ -476,27 +502,36 @@ misplacedKeys rows =
       (acc s => Map.insertWith (++) s.sdCall [s] acc)
       Map.empty
       (flatMap argumentSides rows)
-  let keysOf s =
-    map
-      (t => "\{s.sdCall} places \{t}")
-      (s.sdWanted :: optionOr [] (map (t => [t]) s.sdGiven))
+  let keysOf (s, wanted, given) = (
+    s.sdError,
+    map (t => "\{s.sdCall} places \{t}") (wanted :: toList given),
+  )
   fold
-    (acc s => Map.insertWith (++) s.sdError (keysOf s) acc)
+    (acc (i, keys) => Map.insertWith (++) i keys acc)
     Map.empty
-    (flatMap outOfPlace (Map.values byCall))
+    (flatMap (map keysOf << outOfPlace << sideKeys) (Map.values byCall))
+
+-- The sides of one call, each with the keys of its types.  Types that no argument needs
+-- its rows or authorities to tell from its place are compared without them.
+sideKeys : List Side -> List (Side, String, Option String)
+sideKeys sides =
+  let alike s = Some (shapeKey s.sdWanted) == map shapeKey s.sdGiven
+  let keyOf = if any alike sides then wholeKey else shapeKey
+  map (s => (s, keyOf s.sdWanted, map keyOf s.sdGiven)) sides
 
 -- Of the wrong arguments [sides] of one call, those in another's place: each is what
 -- another wants.  In a call that has all its arguments another is also what each wants;
 -- in one that is short of an argument the rest have moved along, and one type is missing.
 -- Two arguments of which only one is what the other wants are two mistakes.
-outOfPlace : List Side -> List Side
+outOfPlace : List (Side, String, Option String) ->
+  List (Side, String, Option String)
 outOfPlace sides =
-  let wanted = Set.fromList (map (s => s.sdWanted) sides)
-  let given = Set.fromList (filterMap (s => s.sdGiven) sides)
-  let isShort = any (s => isNone s.sdGiven) sides
-  let fits s = match s.sdGiven
-    None => Set.has s.sdWanted given
-    Some t => Set.has t wanted && (isShort || Set.has s.sdWanted given)
+  let wanted = Set.fromList (map ((_, w, _) => w) sides)
+  let given = Set.fromList (filterMap ((_, _, g) => g) sides)
+  let isShort = any ((_, _, g) => isNone g) sides
+  let fits (_, w, g) = match g
+    None => Set.has w given
+    Some t => Set.has t wanted && (isShort || Set.has w given)
   let kept = filter fits sides
   if length kept == length sides then sides else outOfPlace kept
 
@@ -524,31 +559,71 @@ withinKey types b = "\{b} has \{types}"
 -- The types an error names, as a key.  `no impl of Num for T` is what a mismatch of `T`
 -- with a number says at a literal or an operator, so it takes the key of the one mismatch
 -- of `T` with a number, where there is one.
-typesKey : List String -> Clashing -> String
-typesKey _ (Mismatched a b) = mismatchKey a b
-typesKey _ (AmbiguousGoal msg) = msg
-typesKey pairs (MissingImpl iface t) =
-  let withNumber = [mismatchKey t "Int", mismatchKey t "Float"]
-  match filter (k => contains k pairs) withNumber
-    [only] if iface == "Num" => only
-    _ => "\{iface} for \{t}"
+typesKey : OrdMap Unit -> Clash -> String
+typesKey _ (Mismatched a b _) = mismatchKey a b
+typesKey _ (AmbiguousGoal iface args) = "several \{goalKey iface args}"
+typesKey pairs (MissingImpl iface args) = match args
+  [t] if iface
+    == "Num" =>
+    match (filter
+      (k => omHasKey k pairs)
+      (map (n => mismatchKey t (tconBuiltin n)) ["Int", "Float"]))
+      [only] => only
+      _ => goalKey iface args
+  _ => goalKey iface args
 
-pairKey : Clashing -> Option String
-pairKey (Mismatched a b) = Some (mismatchKey a b)
+goalKey : String -> List Mono -> String
+goalKey iface args = "\{iface} for \{stringConcat (map shapeKey args)}"
+
+pairKey : Clash -> Option String
+pairKey (Mismatched a b _) = Some (mismatchKey a b)
 pairKey (MissingImpl _ _) = None
-pairKey (AmbiguousGoal _) = None
+pairKey (AmbiguousGoal _ _) = None
 
-mismatchKey : String -> String -> String
-mismatchKey a b = if a < b then "\{a} vs \{b}" else "\{b} vs \{a}"
+-- Two types in either order.  Rows and authorities count where nothing else differs.
+mismatchKey : Mono -> Mono -> String
+mismatchKey a b =
+  let (ka, kb) = (shapeKey a, shapeKey b)
+  if ka < kb then
+    "\{ka} vs \{kb}"
+  else if kb < ka then
+    "\{kb} vs \{ka}"
+  else
+    "\{wholeKey a} vs \{wholeKey b}"
 
-headWord : String -> String
-headWord t = optionOr t (head (words t))
+-- A type as a key, its open variables numbered in the order it names them.  The shape
+-- leaves out the rows and authorities, which often differ between two uses of one
+-- binding.
+wholeKey : Mono -> String
+wholeKey t = oblArgKeyNaming (numberIn t) t
+
+shapeKey : Mono -> String
+shapeKey t = go t
+  where
+    number = numberIn t
+    go m = match normalize m
+      TVar cell => "v\{number (tyvarId cell)}."
+      TCon n _ => "c\{lenKey n}"
+      TRigid n => "c\{lenKey n}"
+      TApp a b => "a\{go a}\{go b}"
+      TFun a _ b => "f\{go a}\{go b}"
+      TQual a _ => go a
+      TEff _ => "e"
+      TAuth _ => "i"
+
+numberIn : Mono -> Int -> String
+numberIn t =
+  let numbers =
+    fold
+      (acc id => Map.insertWith (_ old => old) id (Map.size acc) acc)
+      Map.empty
+      (monoUnboundIds t)
+  id => option "" intToString (Map.get id numbers)
 
 -- The types the module declares: an impl one of them lacks is one mistake wherever it is
 -- needed.
 declaredTypes : List Decl -> OrdMap Unit
-declaredTypes decls =
-  fold (acc n => omInsert n () acc) omEmpty (filterMap declaredType decls)
+declaredTypes decls = omFromNames (filterMap declaredType decls) omEmpty
 
 declaredType : Decl -> Option String
 declaredType (DData { dataName, ... }) = Some dataName

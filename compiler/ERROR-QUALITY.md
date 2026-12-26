@@ -102,10 +102,13 @@ A good error is:
 3. **Root-cause-honest** — names the *real* source of the problem, not the first
    place the compiler happened to notice it, and does not spray cascade errors
    from one root cause. Errors that share a cause are one report, at the place nearest
-   to it, and its text lists the lines of the others (`, and again on lines 8 and 9`):
+   to it, and its text lists the lines of the others (`, and again on lines 8 and 9`),
+   while a machine reads every place as an entry of its own (`repeatOf`, §5):
    `foldRepeats` in `compiler/frontend/resolve_repeats.mdk` for names, `reportsByCause` in
-   `compiler/types/tc_error_causes.mdk` for types. A place may be left out only if the
-   report names its line, so a second mistake is never hidden.
+   `compiler/types/tc_error_causes.mdk` for types. Both decide from the error's data
+   (the name, the two types, the argument's place and its call), never from its text. A
+   place may be left out of the text only if the report names its line, so a second
+   mistake is never hidden.
 4. **In the user's vocabulary** — talks about the names, types, and constructs
    *in this program*, not compiler internals (`TApp`, `Scheme`, `RDictFwd`,
    internal tyvar ids).
@@ -405,7 +408,16 @@ Target fields and current gaps:
 | `code` | stable machine category (`E-UNBOUND`, …) | **missing** — needed for §3 dim A |
 | `kind` | producing stage (`parse`/`resolve`/`type`/`exhaust`) | **missing** (implicit today) |
 | `help` | human fix line | **missing** |
+| `repeatOf` | the range of the first place of the same mistake | **have**, only on the entries after the first |
 | `fix` | machine-applicable edit (`range` + `replacement`) | **missing** — the highest-value agent field |
+
+A mistake that shows at several places (a name mistyped five times, a wrong signature the
+body contradicts twice) has one entry for each, in `check --json` and in what the language
+server publishes, each with its own `range` and `fix`, so an editor marks every place and an
+agent fixes them all at once. In the JSON every entry but the first has `repeatOf`; the
+language server's diagnostics have no such field in their protocol. The number of
+mistakes is the number of entries without it, which is the number the text output prints
+and the one a tool must state.
 
 Minimum to reach "2 on Agent-parseable": add `code` and `kind` to every
 diagnostic, and fix the warning `range` regression so *every* diagnostic carries

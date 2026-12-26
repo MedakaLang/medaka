@@ -47,7 +47,7 @@ isImportable s =
 -- The diagnostics of a name nothing binds.  A qualified name, or a message that says
 -- more than the name, has its own advice.
 missingOf : Diag -> Option Missing
-missingOf (Diag _ id message _ _ _) = match diagIdText id
+missingOf (Diag _ id message _ _ _ _) = match diagIdText id
   "R-UNBOUND" =>
     map
       (n => Missing (if startsUpper n then KindConstructor else KindValue) n)
@@ -83,7 +83,7 @@ startsUpper n =
 
 hinted : HashMap String (List Symbol) -> String -> Diag -> Diag
 hinted byName file d = match (d, missingOf d)
-  (Diag severity id message loc said fix, Some (Missing kind name)) =>
+  (Diag severity id message loc said fix others, Some (Missing kind name)) =>
     -- A path is written with `./` before it or without.
     let own = optionOr file (stripPrefix "./" file)
     let elsewhere s = match s.sySite
@@ -93,7 +93,7 @@ hinted byName file d = match (d, missingOf d)
         (s => s.syKind == kind && elsewhere s)
         (optionOr [] (hmGet name byName))
     match helpOf name found said
-      Some help => Diag severity id message loc (Some help) fix
+      Some help => Diag severity id message loc (Some help) fix others
       None => d
   _ => d
 

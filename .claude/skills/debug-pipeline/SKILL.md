@@ -193,7 +193,8 @@ wrong, and which previously-confident sentence turned out to be false.
 
 **[D-CHECK-JSON]** `medaka check --json <file>` emits `Diag` JSON: `code`
 (`T-*`/`R-*`/`P-*`/`L-*`/`W-*`), `kind`, `range`, `severity`, `message`, `help`/`fix`. **Key off
-`code`.** `run --json`/`lint --json` share it.
+`code`.** An entry with `repeatOf` is another place of the mistake at that range, not a new
+mistake. `run --json`/`lint --json` share it.
 
 **[D-TYPES-FLAG]** `--types` restores the full prelude scheme dump (bare `check` shows only
 your own bindings).

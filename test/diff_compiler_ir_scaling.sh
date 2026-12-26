@@ -572,6 +572,15 @@ USES_N="${IR_USES_N:-400}"
 # arity: N calls that each give a function one argument too many. Every refused call leaves
 # variables behind that the later ones ask after.
 ARITY_N="${IR_ARITY_N:-400}"
+# ifacecycle: one cycle through N superinterfaces, which must not search the walk's path
+# at every step.
+IFACECYCLE_N="${IR_IFACECYCLE_N:-250}"
+# tuplewidth: a tuple pattern of N variables against one tuple type, whose heads and
+# variances must not be read again at every position.
+TUPLEWIDTH_N="${IR_TUPLEWIDTH_N:-500}"
+# opchain: one chain of N operators, each operand an unbound name, whose errors must not
+# be copied at every operator, nor the long line at every report.
+OPCHAIN_N="${IR_OPCHAIN_N:-2000}"
 
 # A netting-noise guard, and the `Ir` analogue of perf_scaling's TIME_FLOOR — but
 # justified differently. It is NOT about a stage being too fast to time: `Ir` has
@@ -788,6 +797,31 @@ gen_uses() {
       gi=$((gi + 1))
     done
   } > "$gf"
+}
+
+gen_ifacecycle() {
+  awk -v n="$1" 'BEGIN {
+    for (i = 0; i < n; i++)
+      printf "interface A%d a requires A%d a where\n  m%d : a -> Int\n\n", i, (i + 1) % n, i
+    print "main = println 1"
+  }' > "$2"
+}
+
+gen_tuplewidth() {
+  awk -v n="$1" 'BEGIN {
+    printf "pick t = match t\n  (a"
+    for (i = 0; i < n; i++) printf ", b%d", i
+    print ") => a"
+    print "main = println 1"
+  }' > "$2"
+}
+
+gen_opchain() {
+  awk -v n="$1" 'BEGIN {
+    printf "f = 0"
+    for (i = 0; i < n; i++) printf " + zork%d", i
+    print "\nmain = println 1"
+  }' > "$2"
 }
 
 gen_arity() {
@@ -1155,6 +1189,9 @@ fan_out joinchain grade_shape joinchain "$JOINCHAIN_N" clean
 fan_out deepgoal grade_shape deepgoal "$DEEPGOAL_N" clean
 fan_out uses grade_shape uses "$USES_N" one
 fan_out arity grade_shape arity "$ARITY_N" diags
+fan_out ifacecycle grade_shape ifacecycle "$IFACECYCLE_N" one
+fan_out tuplewidth grade_shape tuplewidth "$TUPLEWIDTH_N" clean
+fan_out opchain grade_shape opchain "$OPCHAIN_N" diags
 fan_join
 
 echo

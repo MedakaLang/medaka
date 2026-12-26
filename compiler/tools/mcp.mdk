@@ -95,6 +95,7 @@ import driver.diagnostics.{
   checkJsonFileParts,
   CheckFiles(..),
   ppCheckJson,
+  messageText,
   cjAllToJson,
   cjFileEntry,
   parseErrDiag,
@@ -1989,7 +1990,7 @@ typeErrorField (Err (TestDiagnosticError triples)) = [
 
 testDiagnosticMessages : (String, String, List Diag) -> List String
 testDiagnosticMessages (_, _, diags) =
-  map ((Diag _ _ message _ _ _) => message) (filter diagIsError diags)
+  map messageText (filter diagIsError diags)
 
 testDiagnosticFile : (String, String, List Diag) -> Json
 testDiagnosticFile (path, src, diags) = cjFileEntry path src diags

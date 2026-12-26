@@ -119,6 +119,7 @@ import types.tc_mono.{
   unrigidSig,
 }
 import types.tc_diag_text.{
+  helpText,
   unqualified,
   ambiguousImplMsg,
   elselessIfHelp,
@@ -147,7 +148,11 @@ import types.tc_env.{
   sameIfaceDecl,
   superLookup,
 }
+import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
 import types.tc_diag.{
+  pushTypeErrorOncePerExpr,
+  recordOncePerHelp,
+  recordOncePerSite,
   boundaryOwnsOpen,
   typesHere,
   ifaceLabelHere,
@@ -157,9 +162,6 @@ import types.tc_diag.{
   pushBoundaryAmbiguity,
   pushNamingIface,
   pushNoImplError,
-  pushTypeErrorHelpFixAt,
-  pushTypeErrorHelpOnceAt,
-  pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
   pushUndeterminedNoImpl,
   writtenIfaceHere,
@@ -251,7 +253,7 @@ import types.solver_contract.{
 }
 import frontend.ast.{
   tabKeyEq, methodLevelConstraints, Decl(..), Loc(..), Require(..), Super(..),
-  Ty(..), implMethodName
+  Ty(..), implMethodName, orElseLoc
 }
 import types.evidence.{
   SolverEvidence(..),
@@ -1465,7 +1467,7 @@ checkCallObligationsU mctx deferNonGround univ xs0 = go xs0
           if methodReturnAmbiguousWithoutGiven mctx request then
             pushAmbiguityAt
               mctx
-              False
+              None
               loc
               (ambiguousImplMsg request.mrrIface.irName)
           else match methodReturnWanted mctx request
@@ -2072,14 +2074,19 @@ undeterminedNoImpl mctx iface [a] loc =
 undeterminedNoImpl mctx iface args loc
   | malformedImplAnswers mctx iface args = noteMalformedImplAnswer mctx loc
   | otherwise =
-    pushTypeErrorOnceAt
+    pushTypeErrorOncePerExpr
       mctx
-      TNoImpl
-      loc
-      (undeterminedNoImplMsg
-        mctx.mcGraph
-        (ifaceLabelHere mctx iface)
-        (typesHere mctx args))
+      (TcDiag
+        TNoImpl
+        1
+        (orElseLoc loc mctx.mcLoc)
+        (undeterminedNoImplMsg
+          mctx.mcGraph
+          (ifaceLabelHere mctx iface)
+          (typesHere mctx args))
+        None
+        None
+        (TcClash (frozenClash (MissingImpl iface.irName args))))
 
 -- The verdict on a boundary's goals that determination left open, once the
 -- group's schemes are registered.  A goal is this boundary's to judge when it has a
@@ -3085,13 +3092,22 @@ reportNumOrNoImpl mctx iface args loc
 -- report; a literal in no join is its own cause, reported at its own site.
 numlitMismatchPush : ModuleCtx -> List Mono -> Option Loc -> Unit
 numlitMismatchPush mctx args loc =
-  let hint = numlitMismatchHint mctx loc args
+  let help = helpText (numlitMismatchHint mctx loc args)
   let msg = numlitMismatchMsg mctx loc args
+  let report = TcDiag TTypeMismatch 1 (orElseLoc loc mctx.mcLoc) msg help None
   match numlitCtxKind mctx loc
-    None => pushTypeErrorOncePerSite mctx TTypeMismatch loc msg
-    Some JoinAppend =>
-      pushTypeErrorHelpFixAt mctx TTypeMismatch loc msg hint None
-    Some _ => pushTypeErrorHelpOnceAt mctx TTypeMismatch loc msg hint
+    None => recordOncePerSite mctx (report (numlitClash args))
+    Some JoinAppend => pushTypeErrorOncePerExpr mctx (report (numlitClash args))
+    -- The parts clash with each other, and no binding is at fault.
+    Some JoinIf | Some JoinList | Some JoinCons =>
+      recordOncePerHelp mctx (report TcAlone)
+    Some _ => recordOncePerHelp mctx (report (numlitClash args))
+
+-- A literal is an `Int` where [args], the type its place gives it, is wanted.
+numlitClash : List Mono -> Behind
+numlitClash [wanted] =
+  TcClash (frozenClash (Mismatched wanted (tconBuiltin "Int") None))
+numlitClash _ = TcAlone
 
 -- True iff [loc] is a literal-sourced Num obligation eligible for reframe: some
 -- literal was recorded at [loc] and that loc was NOT operator-tainted.

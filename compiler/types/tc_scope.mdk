@@ -646,7 +646,7 @@ standaloneValueHere mctx n =
 methodScopeHere : ModuleCtx -> String -> MethodScope
 methodScopeHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
   None => MsAbsent
-  Some (prog, cur) => match mctx.mcCells.methodScopeMemoRef.value
+  Some (prog, _, cur) => match mctx.mcCells.methodScopeMemoRef.value
     (Some (lastName, lastScope), _) if lastName == n => lastScope
     (_, memo) => match HM.get n memo
       Some s =>
@@ -716,7 +716,8 @@ export
 methodVisibleHere : ModuleCtx -> String -> List MethodRow
 methodVisibleHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
   None => []
-  Some (_, cur) => methodCandsAt n cur mctx.mcGraph.declEnvsRef.value.deMethods
+  Some (_, _, cur) =>
+    methodCandsAt n cur mctx.mcGraph.declEnvsRef.value.deMethods
 
 -- C5: the dispatch-arg index of an interface method, from the graph-wide map
 -- methodDispatchIdxByIdRef (built by checkModuleFullImpl from every interface decl).

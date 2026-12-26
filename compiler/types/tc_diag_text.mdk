@@ -81,9 +81,9 @@ import types.tc_types.{
   RecordInfo,
 }
 import list.{filterMap, findMap, last, take}
-import string.{split, splitOnce, stripPrefix, stripSuffix, takeWhile, trimLeft}
+import string.{split, trimLeft}
 import support.diag_codes.{DiagCode(..)}
-import types.publish.{TcDiag(..), tcCode}
+import types.publish.{TcDiag(..), Behind(..), tcCode}
 import support.util.{
   anyList,
   contains,
@@ -532,7 +532,7 @@ stickyDiagsInPushOrder diags = dedupBy tcDiagGoalKey (reverseL diags)
 
 export
 tcDiagGoalKey : (String, TcDiag) -> String
-tcDiagGoalKey (mid, TcDiag code _ loc msg _ _) =
+tcDiagGoalKey (mid, TcDiag code _ loc msg _ _ _) =
   "\{mid}|\{code}|\{locGoalKey loc}|\{msg}"
 
 export
@@ -737,43 +737,6 @@ typeMismatchMsg : TypeScope -> Mono -> Mono -> String
 typeMismatchMsg scope a b =
   let (left, right) = mismatchSides scope a b
   "type mismatch: \{left} vs \{right}"
-
--- What a type error says cannot be: two types that are one, an impl of an interface for
--- a type, or a choice between the impls that a goal matches.
-public export data Clashing =
-  | Mismatched String String
-  | MissingImpl String String
-  | AmbiguousGoal String
-  deriving (Eq, Debug)
-
--- What a message of `typeMismatchMsg`, `noImplFoundMsg` or `ambiguousGoalMsg` says, read
--- back from it: a report keeps its text alone.  A note starts at a `;`, which no type holds.
--- A mismatch names the wanted type first, but for `Int literal`, which is the given one.
-export
-clashingTypes : DiagCode -> String -> Option Clashing
-clashingTypes TTypeMismatch msg = do
-  types <- stripPrefix "type mismatch: " msg
-  (a, b) <- splitOnce " vs " (takeWhile (/= ';') types)
-  pure
-    (optionOr (Mismatched a b) (map (Mismatched b) (stripSuffix " literal" a)))
-clashingTypes TNoImpl msg = do
-  wanted <- stripPrefix "no impl of " msg
-  (iface, t) <- splitOnce " for " (takeWhile (/= ';') wanted)
-  pure (MissingImpl iface t)
-clashingTypes TAmbiguousInstance msg =
-  map (_ => AmbiguousGoal msg) (splitOnce ": the goal `" msg)
-clashingTypes _ _ = None
-
--- The whole types of an argument whose mismatch is of a part of them, as the note of
--- `typeMismatchMsg`'s caller gives them: the type its place wants, and its own.
-export
-argumentTypes : String -> Option (String, String)
-argumentTypes msg =
-  match map (split "`" << snd) (splitOnce "; the argument is `" msg)
-    Some (given :: " where " :: _ :: " takes " :: wanted :: _) =>
-      Some (wanted, given)
-    Some (given :: " where " :: wanted :: _) => Some (wanted, given)
-    _ => None
 
 -- The help for a mismatch of `Int` with `Float` at [n], an `Int` of the module [mid] that
 -- another imports.  A module that its file's path names is called by the file.
@@ -2413,8 +2376,8 @@ dropRenameSuffixes (a :: rest) = "\{a}$\{dropRenameSuffixes rest}"
 -- A diagnostic as the user reads it: binder names as written.
 export
 writtenDiag : TcDiag -> TcDiag
-writtenDiag (TcDiag code sev loc msg help fix) =
-  TcDiag code sev loc (writtenNames msg) (map writtenNames help) fix
+writtenDiag (TcDiag code sev loc msg help fix behind) =
+  TcDiag code sev loc (writtenNames msg) (map writtenNames help) fix behind
 
 export
 findTupleCand : String ->
@@ -2434,7 +2397,7 @@ prependDiagOpt : DiagCode ->
   List TcDiag
 prependDiagOpt _ _ _ None ds = ds
 prependDiagOpt code sev help (Some msg) ds =
-  writtenDiag (TcDiag code sev None msg help None) :: ds
+  writtenDiag (TcDiag code sev None msg help None TcAlone) :: ds
 
 -- prepend the global coherence conflict, when there is one, to a module's errors.
 export

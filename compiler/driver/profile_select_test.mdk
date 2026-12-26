@@ -38,7 +38,7 @@ badTarget : String
 badTarget = "\n[target]\nprofile = 5\n"
 
 diagMessage : Diag -> String
-diagMessage (Diag _ _ msg _ _ _) = msg
+diagMessage (Diag _ _ msg _ _ _ _) = msg
 
 -- The messages `analyzeProject` reports for a project holding `program`, after
 -- selecting that project's profile the way a verb does, with the project's

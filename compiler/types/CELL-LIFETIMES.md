@@ -166,7 +166,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.bodyImplEnvRef | impl environment of the module body being checked | module | ModuleCtx | checkBodyImpl, methodReturnProbeCodes, methodReturnProbeStamp, methodReturnResolutionMutationProbe | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.malformedHeadsRef | opened heads of the impls in scope whose own check rejects them, found at the first goal that asks | module | ModuleCtx | malformedHeads | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.methodAliasEntriesRef | alias method spellings the imports supply, mapped to declaration entries | module | ModuleCtx | checkBodyImpl, methodReturnProbeSpelling | freshModuleCtx | ModuleCtx | no | - | #1386 |
-| ModuleCells.methodScopeCtxRef | this module decls and ordinal, inputs of methodScopeHere | module | ModuleCtx | checkBodyImpl | freshModuleCtx | ModuleCtx | no | - | #2563 |
+| ModuleCells.methodScopeCtxRef | this module decls, imports and ordinal, inputs of methodScopeHere | module | ModuleCtx | checkBodyImpl | freshModuleCtx | ModuleCtx | no | - | #2563 |
 | ModuleCells.methodScopeMemoRef | methodScopeAt answers for spellings read in this module | module | ModuleCtx | methodScopeHere | freshModuleCtx | ModuleCtx | no | - | #2563 |
 | ModuleCells.aliasMethodOriginsRef | alias-qualified method spellings mapped to origin method names | module | ModuleCtx | checkBodyImpl | freshModuleCtx | ModuleCtx | no | - | #1386 |
 | ModuleCells.implObls | windowed impl obligation channel | module | ModuleCtx | checkMethodBodyAgainst, inferUserImplBodies, pushExactReturnObl | freshModuleCtx | ModuleCtx | no | - | #841 |
