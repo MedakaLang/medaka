@@ -3190,9 +3190,12 @@ fi
 # the environment builder_emit gives it for the compiler's own units, so that the
 # unit this build made of a module is the one such a probe is linked from. Without
 # units or a builder there is none, and a probe is built whole by this tree's own
-# emitter.
+# emitter. So it is while the builder's code generator is not this tree's
+# (BUILDER_STAMP): a tree that edits the backend or the runtime runs its tests
+# through what it edited.
 probe_env_keep() {
-  if [ "$UNITS" = "1" ] && [ -n "$UNIT_STORE" ] && [ -f "$BUILDER" ]; then
+  if [ "$UNITS" = "1" ] && [ -n "$UNIT_STORE" ] && [ -f "$BUILDER" ] \
+     && [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; then
     {
       printf 'MEDAKA_MODULE_STORE=%s\n' "${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}"
       printf 'MEDAKA_STORE_CUTOFF=%s\n' "$STORE_CUTOFF"

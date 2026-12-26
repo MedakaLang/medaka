@@ -1,5 +1,5 @@
 # META
-source_lines=3174
+source_lines=3176
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -37,7 +37,7 @@ import temp.{createDirIn}
 import support.replace_file.{placeFile, placeTexts}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
-import list.{findMap, zip}
+import list.{findMap, head, zip}
 import string.{
   chars, contains, endsWith, lines, replaceFirst, split, splitOnce, startsWith,
   trimAscii, words
@@ -1388,9 +1388,11 @@ runBuildNativeRoots paths tmpDir options = underNoProfile
     Some probe =>
       match runBuildNativeRootsGo paths tmpDir options None (Some probe)
         Ok report => Ok report
-        Err _ =>
+        Err report =>
+          let target = optionOr paths.bpInput (probeTarget options)
+          let why = optionOr "" (head (lines report.status))
           ePutStrLn
-            "medaka test: the builder did not build the probe of \{paths.bpInput}; this compiler's own emitter builds it"
+            "medaka test: the builder did not build the probe of \{target} (\{why}); this compiler's own emitter builds it"
           runBuildNativeRootsGo paths tmpDir options None None)
 
 -- ── a probe the builder emits ───────────────────────────────
@@ -3187,7 +3189,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("support" "replace_file") ((mem "placeFile" false) (mem "placeTexts" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false) (mem "endsWith" false) (mem "lines" false) (mem "replaceFirst" false) (mem "split" false) (mem "splitOnce" false) (mem "startsWith" false) (mem "trimAscii" false) (mem "words" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
@@ -3431,7 +3433,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
 (DTypeSig true "runBuildNativeRoots" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
-(DFunDef false "runBuildNativeRoots" ((PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EVar "underNoProfile") (ELam (PWild) (EMatch (EApp (EApp (EVar "builderProbe") (EVar "paths")) (EVar "options")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None"))) (arm (PCon "Some" (PVar "probe")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EApp (EVar "Some") (EVar "probe"))) (arm (PCon "Ok" (PVar "report")) () (EApp (EVar "Ok") (EVar "report"))) (arm (PCon "Err" PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: the builder did not build the probe of ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpInput"))) (ELit (LString "; this compiler's own emitter builds it"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None")))))))))))
+(DFunDef false "runBuildNativeRoots" ((PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EVar "underNoProfile") (ELam (PWild) (EMatch (EApp (EApp (EVar "builderProbe") (EVar "paths")) (EVar "options")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None"))) (arm (PCon "Some" (PVar "probe")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EApp (EVar "Some") (EVar "probe"))) (arm (PCon "Ok" (PVar "report")) () (EApp (EVar "Ok") (EVar "report"))) (arm (PCon "Err" (PVar "report")) () (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "paths") "bpInput")) (EApp (EVar "probeTarget") (EVar "options")))) (DoLet false false (PVar "why") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EApp (EVar "lines") (EFieldAccess (EVar "report") "status"))))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: the builder did not build the probe of ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "); this compiler's own emitter builds it"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None")))))))))))
 (DData Private "BuilderProbe" () ((variant "BuilderProbe" (ConNamed (field "bbEmitter" (TyCon "String")) (field "bbEnv" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "builderEnvFile" (TyCon "String"))
 (DFunDef false "builderEnvFile" () (ELit (LString "probe.env")))
@@ -3607,7 +3609,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("support" "replace_file") ((mem "placeFile" false) (mem "placeTexts" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false) (mem "endsWith" false) (mem "lines" false) (mem "replaceFirst" false) (mem "split" false) (mem "splitOnce" false) (mem "startsWith" false) (mem "trimAscii" false) (mem "words" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
@@ -3851,7 +3853,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
 (DTypeSig true "runBuildNativeRoots" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
-(DFunDef false "runBuildNativeRoots" ((PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EVar "underNoProfile") (ELam (PWild) (EMatch (EApp (EApp (EVar "builderProbe") (EVar "paths")) (EVar "options")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None"))) (arm (PCon "Some" (PVar "probe")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EApp (EVar "Some") (EVar "probe"))) (arm (PCon "Ok" (PVar "report")) () (EApp (EVar "Ok") (EVar "report"))) (arm (PCon "Err" PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: the builder did not build the probe of ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "paths") "bpInput"))) (ELit (LString "; this compiler's own emitter builds it"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None")))))))))))
+(DFunDef false "runBuildNativeRoots" ((PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EVar "underNoProfile") (ELam (PWild) (EMatch (EApp (EApp (EVar "builderProbe") (EVar "paths")) (EVar "options")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None"))) (arm (PCon "Some" (PVar "probe")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EApp (EVar "Some") (EVar "probe"))) (arm (PCon "Ok" (PVar "report")) () (EApp (EVar "Ok") (EVar "report"))) (arm (PCon "Err" (PVar "report")) () (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "paths") "bpInput")) (EApp (EVar "probeTarget") (EVar "options")))) (DoLet false false (PVar "why") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EApp (EVar "lines") (EFieldAccess (EVar "report") "status"))))) (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: the builder did not build the probe of ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "); this compiler's own emitter builds it"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runBuildNativeRootsGo") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "None")) (EVar "None")))))))))))
 (DData Private "BuilderProbe" () ((variant "BuilderProbe" (ConNamed (field "bbEmitter" (TyCon "String")) (field "bbEnv" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "builderEnvFile" (TyCon "String"))
 (DFunDef false "builderEnvFile" () (ELit (LString "probe.env")))

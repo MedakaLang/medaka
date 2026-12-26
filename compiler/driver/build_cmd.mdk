@@ -33,7 +33,7 @@ import temp.{createDirIn}
 import support.replace_file.{placeFile, placeTexts}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
-import list.{findMap, zip}
+import list.{findMap, head, zip}
 import string.{
   chars, contains, endsWith, lines, replaceFirst, split, splitOnce, startsWith,
   trimAscii, words
@@ -1384,9 +1384,11 @@ runBuildNativeRoots paths tmpDir options = underNoProfile
     Some probe =>
       match runBuildNativeRootsGo paths tmpDir options None (Some probe)
         Ok report => Ok report
-        Err _ =>
+        Err report =>
+          let target = optionOr paths.bpInput (probeTarget options)
+          let why = optionOr "" (head (lines report.status))
           ePutStrLn
-            "medaka test: the builder did not build the probe of \{paths.bpInput}; this compiler's own emitter builds it"
+            "medaka test: the builder did not build the probe of \{target} (\{why}); this compiler's own emitter builds it"
           runBuildNativeRootsGo paths tmpDir options None None)
 
 -- ── a probe the builder emits ───────────────────────────────

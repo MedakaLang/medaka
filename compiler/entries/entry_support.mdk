@@ -1387,19 +1387,24 @@ stampModulePaths pairs modules1 = SourceSites.stampModulePaths pairs modules1
 
 -- The `site-root` base of the entry the emitter's argv names, over the stdlib
 -- directory of its `core.mdk`.  An argv too short to name both has no base.
--- A scratch program of `medaka test` takes the base of a file it stands for
--- (`stoodFor`, or the first row of `groupStandIns`): every module but its
--- scratch ones is then named as a build of that file's project names it, and
--- the unit either makes of such a module is the other's.
+-- A scratch program of `medaka test` emitted as units takes the base of a
+-- file it stands for (`stoodFor`, or the first row of `groupStandIns`): a
+-- unit's key holds the paths its sites are written with, so every module but
+-- the scratch ones is named as a build of that file's project names it, and
+-- the unit either makes of such a module is the other's.  Emitted whole, the
+-- scratch program has no base, and its sites are the loader's paths.
 siteBaseOfArgs : List String -> <IO> Option String
 siteBaseOfArgs (_ :: core :: entry :: _) =
-  let real = match stoodFor entry
-    Some target => Some target
-    None =>
-      let rows = groupStandIns ()
-      match omKeys rows
-        copy :: _ => omLookup copy rows
-        [] => None
+  let real =
+    if getEnv "MEDAKA_EMIT_UNITS" /= Some "1" then
+      None
+    else match stoodFor entry
+      Some target => Some target
+      None =>
+        let rows = groupStandIns ()
+        match omKeys rows
+          copy :: _ => omLookup copy rows
+          [] => None
   siteBaseOf (dirOf core) (optionOr entry real)
 siteBaseOfArgs _ = None
 

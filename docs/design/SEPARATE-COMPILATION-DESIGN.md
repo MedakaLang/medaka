@@ -665,9 +665,15 @@ lowers the test's own modules alone.
 - **Which compiler made the probe.** The builder, as it made the tree's `medaka` in a
   one-stage build. The verdict on the test's source is still the tree's own: the test
   verb checks the file before it builds anything. A tree whose code generator or runtime
-  is under test wants the old path, and `MEDAKA_TEST_BUILDER=0` gives it, as does naming
-  an emitter (`MEDAKA_EMITTER`). CI builds no units and has no `probe.env`, so every probe
-  there is built whole by the tree's own emitter, as before.
+  is not the builder's has no `probe.env` (the build writes none while the builder's
+  stamp is of other backend or runtime sources), so its tests run through what it
+  edited. `MEDAKA_TEST_BUILDER=0` gives the old path anywhere, as does naming an emitter
+  (`MEDAKA_EMITTER`). CI builds no units and has no `probe.env`, so every probe there is
+  built whole by the tree's own emitter, as before.
+- **How a trap site is named.** From the project's `site-root`, as the build names it
+  (`compiler/frontend/resolve.mdk:3:9`): the units are the build's. A probe built whole
+  names a site by the loader's path, as before; the test file's own sites are named by
+  its path either way.
 - **When the builder cannot build it.** A builder older than the test's source may refuse
   what the tree's own compiler accepts. The probe is then built the old way, after one
   line on stderr that says so.
