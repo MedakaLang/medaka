@@ -104,7 +104,6 @@ import frontend.ast.{
 import support.util.{filterList, startsWith, listLen, joinWith}
 import support.ordmap.{omLookup}
 import list.{sort}
-import map.{has}
 
 -- A tuple of identities, rendered by plain concatenation. Injective on its
 -- own: each element contributes exactly four netstrings, so a stream of `4n`
@@ -127,7 +126,7 @@ mregKeys : MultiRegistry v -> List RegKey
 mregKeys mr = map fst (mregEntries mr)
 
 sregMemberK : RegKey -> SetRegistry -> Bool
-sregMemberK k (SetRegistry m) = has k m
+sregMemberK k set = any (== k) (sregKeys set)
 
 sregMember : Ident -> SetRegistry -> Bool
 sregMember ident s = sregMemberK (regKeyOf ident) s
