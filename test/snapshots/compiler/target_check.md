@@ -1,5 +1,5 @@
 # META
-source_lines=1195
+source_lines=1203
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -38,6 +38,7 @@ import frontend.ast.{
   ExternDecl(..),
   LetBind(..),
   Loc(..),
+  Ns(..),
   Ty(..),
   TyConOrigin(..),
   bareDecl,
@@ -45,6 +46,7 @@ import frontend.ast.{
   letBindName,
 }
 import frontend.marker.{declRefs}
+import frontend.name_scope.{declaredNames}
 import backend.core_validate.{unprovidedOn, isUnprovidedOn}
 import backend.extern_catalog.{
   GapKind(..), gapKindName, needsProcess, policyHeld, vmBound
@@ -169,7 +171,13 @@ runRefusal : RunTerms ->
   TargetInputs ->
   List Diag
 runRefusal terms profile file paths analysis =
-  match lookupAssoc "main" analysis.tiSchemes
+  -- An interface method named `main` has a scheme and is no entry.
+  let entry =
+    if any (== "main") (declaredNames NsValue analysis.tiEntryDecls) then
+      lookupAssoc "main" analysis.tiSchemes
+    else
+      None
+  match entry
     None => [missingEntryDiag profile file]
     Some sch =>
       let bound = bindingRefusals profile paths analysis
@@ -1207,8 +1215,9 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("tools" "check_policy") ((mem "GrantLine" true) (mem "capabilityGrants" false) (mem "frozenAtomText" false) (mem "isBuiltinAtom" false) (mem "policyLabels" false) (mem "unplacedKey" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "RunPolicy" true) (mem "decidingEntries" false) (mem "entryCount" false) (mem "policyEntries" false) (mem "policyKey" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true) (mem "profileColumn" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "bareDecl" false) (mem "externBindings" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "bareDecl" false) (mem "externBindings" false) (mem "letBindName" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredNames" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "unprovidedOn" false) (mem "isUnprovidedOn" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "GapKind" true) (mem "gapKindName" false) (mem "needsProcess" false) (mem "policyHeld" false) (mem "vmBound" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "HostRuns" true) (mem "TargetProfile" false) (mem "buildable" false) (mem "lookupProfile" false) (mem "profileName" false) (mem "profileNames" false) (mem "profileGrants" false) (mem "profileBindingHost" false) (mem "profileHostRuns" false) (mem "isGatedLabel" false) (mem "ioJoinGrants" false) (mem "runProfile" false) (mem "selectedProfile" false))))
@@ -1242,7 +1251,7 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DTypeSig true "targetRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "targetRefusal" () (EApp (EVar "runRefusal") (EVar "profileAlone")))
 (DTypeSig true "runRefusal" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "runRefusal" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "analysis") "tiSchemes")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "missingEntryDiag") (EVar "profile")) (EVar "file")))) (arm (PCon "Some" (PVar "sch")) () (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "bindingRefusals") (EVar "profile")) (EVar "paths")) (EVar "analysis"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "capabilityRefusal") (EVar "profile")) (EVar "analysis")) (EVar "sch")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "bound") (arm (PList) () (EListLit (EVar "d"))) (arm (PVar "ds") () (EVar "ds")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "policyRefusal") (EVar "terms")) (EVar "analysis")) (arm (PCon "Some" (PVar "d")) () (EBinOp "++" (EVar "bound") (EListLit (EVar "d")))) (arm (PCon "None") () (EBinOp "++" (EVar "bound") (EApp (EApp (EApp (EApp (EApp (EVar "builtinRefusals") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis"))))))))))))
+(DFunDef false "runRefusal" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "entry") (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "main"))))) (EApp (EApp (EVar "declaredNames") (EVar "NsValue")) (EFieldAccess (EVar "analysis") "tiEntryDecls"))) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "analysis") "tiSchemes")) (EVar "None"))) (DoExpr (EMatch (EVar "entry") (arm (PCon "None") () (EListLit (EApp (EApp (EVar "missingEntryDiag") (EVar "profile")) (EVar "file")))) (arm (PCon "Some" (PVar "sch")) () (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "bindingRefusals") (EVar "profile")) (EVar "paths")) (EVar "analysis"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "capabilityRefusal") (EVar "profile")) (EVar "analysis")) (EVar "sch")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "bound") (arm (PList) () (EListLit (EVar "d"))) (arm (PVar "ds") () (EVar "ds")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "policyRefusal") (EVar "terms")) (EVar "analysis")) (arm (PCon "Some" (PVar "d")) () (EBinOp "++" (EVar "bound") (EListLit (EVar "d")))) (arm (PCon "None") () (EBinOp "++" (EVar "bound") (EApp (EApp (EApp (EApp (EApp (EVar "builtinRefusals") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis"))))))))))))))
 (DTypeSig true "targetDiagFile" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String"))))
 (DFunDef false "targetDiagFile" ((PVar "entry") (PCon "Diag" PWild PWild PWild (PCon "Some" (PCon "Loc" (PVar "f") PWild PWild PWild PWild)) PWild PWild)) (EIf (EBinOp "==" (EVar "f") (ELit (LString ""))) (EVar "entry") (EVar "f")))
 (DFunDef false "targetDiagFile" ((PVar "entry") PWild) (EVar "entry"))
@@ -1457,8 +1466,9 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("tools" "check_policy") ((mem "GrantLine" true) (mem "capabilityGrants" false) (mem "frozenAtomText" false) (mem "isBuiltinAtom" false) (mem "policyLabels" false) (mem "unplacedKey" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "RunPolicy" true) (mem "decidingEntries" false) (mem "entryCount" false) (mem "policyEntries" false) (mem "policyKey" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true) (mem "profileColumn" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "bareDecl" false) (mem "externBindings" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "bareDecl" false) (mem "externBindings" false) (mem "letBindName" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredNames" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "unprovidedOn" false) (mem "isUnprovidedOn" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "GapKind" true) (mem "gapKindName" false) (mem "needsProcess" false) (mem "policyHeld" false) (mem "vmBound" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "HostRuns" true) (mem "TargetProfile" false) (mem "buildable" false) (mem "lookupProfile" false) (mem "profileName" false) (mem "profileNames" false) (mem "profileGrants" false) (mem "profileBindingHost" false) (mem "profileHostRuns" false) (mem "isGatedLabel" false) (mem "ioJoinGrants" false) (mem "runProfile" false) (mem "selectedProfile" false))))
@@ -1492,7 +1502,7 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DTypeSig true "targetRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "targetRefusal" () (EApp (EVar "runRefusal") (EVar "profileAlone")))
 (DTypeSig true "runRefusal" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "runRefusal" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "analysis") "tiSchemes")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "missingEntryDiag") (EVar "profile")) (EVar "file")))) (arm (PCon "Some" (PVar "sch")) () (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "bindingRefusals") (EVar "profile")) (EVar "paths")) (EVar "analysis"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "capabilityRefusal") (EVar "profile")) (EVar "analysis")) (EVar "sch")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "bound") (arm (PList) () (EListLit (EVar "d"))) (arm (PVar "ds") () (EVar "ds")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "policyRefusal") (EVar "terms")) (EVar "analysis")) (arm (PCon "Some" (PVar "d")) () (EBinOp "++" (EVar "bound") (EListLit (EVar "d")))) (arm (PCon "None") () (EBinOp "++" (EVar "bound") (EApp (EApp (EApp (EApp (EApp (EVar "builtinRefusals") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis"))))))))))))
+(DFunDef false "runRefusal" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "entry") (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "main"))))) (EApp (EApp (EVar "declaredNames") (EVar "NsValue")) (EFieldAccess (EVar "analysis") "tiEntryDecls"))) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "main"))) (EFieldAccess (EVar "analysis") "tiSchemes")) (EVar "None"))) (DoExpr (EMatch (EVar "entry") (arm (PCon "None") () (EListLit (EApp (EApp (EVar "missingEntryDiag") (EVar "profile")) (EVar "file")))) (arm (PCon "Some" (PVar "sch")) () (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EApp (EVar "bindingRefusals") (EVar "profile")) (EVar "paths")) (EVar "analysis"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "capabilityRefusal") (EVar "profile")) (EVar "analysis")) (EVar "sch")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "bound") (arm (PList) () (EListLit (EVar "d"))) (arm (PVar "ds") () (EVar "ds")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "policyRefusal") (EVar "terms")) (EVar "analysis")) (arm (PCon "Some" (PVar "d")) () (EBinOp "++" (EVar "bound") (EListLit (EVar "d")))) (arm (PCon "None") () (EBinOp "++" (EVar "bound") (EApp (EApp (EApp (EApp (EApp (EVar "builtinRefusals") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis"))))))))))))))
 (DTypeSig true "targetDiagFile" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String"))))
 (DFunDef false "targetDiagFile" ((PVar "entry") (PCon "Diag" PWild PWild PWild (PCon "Some" (PCon "Loc" (PVar "f") PWild PWild PWild PWild)) PWild PWild)) (EIf (EBinOp "==" (EVar "f") (ELit (LString ""))) (EVar "entry") (EVar "f")))
 (DFunDef false "targetDiagFile" ((PVar "entry") PWild) (EVar "entry"))

@@ -34,6 +34,7 @@ import frontend.ast.{
   ExternDecl(..),
   LetBind(..),
   Loc(..),
+  Ns(..),
   Ty(..),
   TyConOrigin(..),
   bareDecl,
@@ -41,6 +42,7 @@ import frontend.ast.{
   letBindName,
 }
 import frontend.marker.{declRefs}
+import frontend.name_scope.{declaredNames}
 import backend.core_validate.{unprovidedOn, isUnprovidedOn}
 import backend.extern_catalog.{
   GapKind(..), gapKindName, needsProcess, policyHeld, vmBound
@@ -165,7 +167,13 @@ runRefusal : RunTerms ->
   TargetInputs ->
   List Diag
 runRefusal terms profile file paths analysis =
-  match lookupAssoc "main" analysis.tiSchemes
+  -- An interface method named `main` has a scheme and is no entry.
+  let entry =
+    if any (== "main") (declaredNames NsValue analysis.tiEntryDecls) then
+      lookupAssoc "main" analysis.tiSchemes
+    else
+      None
+  match entry
     None => [missingEntryDiag profile file]
     Some sch =>
       let bound = bindingRefusals profile paths analysis

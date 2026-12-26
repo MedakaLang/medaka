@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/method_main.mdk:1:0: no `main` entry found, so there is nothing to check against the target `llvm/native-posix`; add `main = ...`
+  |
+1 | -- The only `main` here is an interface method, which is no entry: with a
+  | ^
