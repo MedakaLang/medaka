@@ -476,7 +476,7 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/prelude_write_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
+	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/source_closure_test.mdk compiler/driver/emitter_stamp_test.mdk compiler/driver/unit_objects_test.mdk
 
 inlang-tools-run-cache-test:
 	./medaka test --native compiler/tools/run_cache_test.mdk
@@ -631,7 +631,7 @@ inlang-frontend-lexer-test:
 ## entry's import closure ([W-MODULE-BLIND]): the unrendered-failure text and
 ## the furthest-failure choice would otherwise never run.
 inlang-frontend-parser-test:
-	./medaka test compiler/frontend/parser_test.mdk compiler/frontend/runtime_constructors_test.mdk compiler/frontend/parse_hints_test.mdk compiler/frontend/parse_engine_test.mdk compiler/frontend/parse_diagnostic_test.mdk compiler/frontend/parse_recovery_test.mdk compiler/frontend/syntax_source_test.mdk
+	./medaka test compiler/frontend/parser_test.mdk compiler/frontend/runtime_constructors_test.mdk compiler/frontend/parse_hints_test.mdk compiler/frontend/parse_engine_test.mdk compiler/frontend/parse_foreign_test.mdk compiler/frontend/parse_diagnostic_test.mdk compiler/frontend/parse_recovery_test.mdk compiler/frontend/syntax_source_test.mdk
 
 ## compiler/frontend/ast_codec.mdk is imported only by types.prelude_elab; this
 ## step runs its own sibling test by name.

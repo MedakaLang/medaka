@@ -2002,8 +2002,8 @@ noreturn void mdk_oob_at(long long idx) { mdk_oob_at_at(idx, 0); }
  * all along (sliceArray, compiler/eval/eval.mdk); only the native path was unchecked.
  *
  * `lo`/`hi_incl` are RAW (already >>1-untagged) i64s, and `hi_incl` is the INCLUSIVE
- * upper bound (end - 1) so the text is byte-identical to the interpreter's
- * `slice [\{lo}..\{hiX - 1}] out of bounds`.  Unlike mdk_oob (whose message carries no
+ * upper bound (end - 1).  The text has the exclusive bound, as `..` reads in a
+ * program and as the interpreter prints it: one past the last Int for `..=` it.  Unlike mdk_oob (whose message carries no
  * number, so it needs no args) exact parity with `run` is cheap here: this is an abort
  * path, so the two extra argument words cost nothing on the hot path. */
 noreturn void mdk_slice_oob_at(long long lo, long long hi_incl, unsigned long long site) {
@@ -2012,7 +2012,7 @@ noreturn void mdk_slice_oob_at(long long lo, long long hi_incl, unsigned long lo
   mdk_abuf_str(&a, "slice [");
   mdk_abuf_int(&a, lo);
   mdk_abuf_str(&a, "..");
-  mdk_abuf_int(&a, hi_incl);
+  mdk_abuf_int(&a, hi_incl + 1);
   mdk_abuf_str(&a, "] out of bounds");
   struct mdk_source_location inherited;
   mdk_abort_coded_source(site, call_source(site, NULL, &inherited), "E-SLICE-OOB", a.b, 0, 0, 0);

@@ -4,6 +4,7 @@ import frontend.lex_token.{
   isNewlineTok, isOfTok, isPipeTok, isPublicTok, isRBraceTok, isStarTok,
   isTUpperTok, isLayoutTok
 }
+import frontend.parse_foreign.{foreignHead}
 import frontend.parse_locate.{locateTokenDiagnostic}
 import frontend.lex_literal.{copyCharRange, hashRun}
 import frontend.lexer.{tokenize}
@@ -272,6 +273,14 @@ recordRemovedMsg =
 functionRemovedMsg : String
 functionRemovedMsg =
   "`function` is not a keyword; write `x => match x` with the arms indented below it"
+
+-- `function f(a, b)` is a definition in JavaScript's form, and any other use
+-- of the word the removed match.
+functionKind : Array Token -> Int -> ParseDiagnosticKind
+functionKind toks i = match (peekTok toks (i + 1), peekTok toks (i + 2))
+  (TIdent _, TLParen) =>
+    GenericParse "Medaka has no `function`; write `f x = ...`"
+  _ => GenericParse functionRemovedMsg
 
 -- A token that ends the current logical line for a token scan.
 export
@@ -594,6 +603,18 @@ isForPatTok _ = False
 
 forLoopMsg : ParseDiagnosticKind
 forLoopMsg = ForeignKeyword "for"
+
+-- A `with` inside braces is another language's record update; one outside them
+-- is a removed `let rec` group.
+withKind : Array Token -> Int -> ParseDiagnosticKind
+withKind toks i = if inBraces (i - 1) 0 then ForeignForm "a copy of the record `r` with a field changed is written `{ r | field = value }`, with `|`" (Some ("with", "|")) else GenericParse letRecWithRemovedMsg
+  where
+    inBraces j depth
+      | j < 0 || isLayoutTok (peekTok toks j) = False
+      | isBracketCloseTok (peekTok toks j) = inBraces (j - 1) (depth + 1)
+      | isLBraceTok (peekTok toks j) && depth == 0 = True
+      | isBracketOpenTok (peekTok toks j) = inBraces (j - 1) (depth - 1)
+      | otherwise = inBraces (j - 1) depth
 
 letRecWithRemovedMsg : String
 letRecWithRemovedMsg =
@@ -1247,10 +1268,11 @@ prescanRules index toks offs ends srcLen =
   let fkwIdx = hits.phForeignKw
   match prescanLexError toks hits.phLex
     Some (leIdx, leMsg) =>
-      let leMsg2 = match leMsg
-        UnexpectedCharacter ";" => semicolonMsg
-        _ => leMsg
-      Some (locateTokenDiagnostic index toks offs (ends ()) srcLen leMsg2 leIdx)
+      let (at, said) = match leMsg
+        UnexpectedCharacter ";" =>
+          optionOr (leIdx, semicolonMsg) (foreignHead toks leIdx)
+        _ => (leIdx, leMsg)
+      Some (locateTokenDiagnostic index toks offs (ends ()) srcLen said at)
     None =>
       if beIdx >= 0 then
         Some
@@ -1293,7 +1315,7 @@ prescanRules index toks offs ends srcLen =
             offs
             (ends ())
             srcLen
-            (GenericParse functionRemovedMsg)
+            (functionKind toks fnIdx)
             fnIdx)
       else if ilIdx >= 0 then
         Some
@@ -1353,7 +1375,7 @@ prescanRules index toks offs ends srcLen =
             offs
             (ends ())
             srcLen
-            (GenericParse letRecWithRemovedMsg)
+            (withKind toks wiIdx)
             wiIdx)
       else if bcIdx >= 0 then
         -- Before the `**` hint: a `/**` or `(**` comment opener lexes as a

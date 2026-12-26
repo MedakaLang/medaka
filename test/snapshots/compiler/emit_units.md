@@ -39,7 +39,7 @@ import backend.package_plan.{
 }
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
-import driver.prelude_write.{writeAllAtomically}
+import support.replace_file.{writeAllAtomically}
 import frontend.ast.{
   BinderId(..), Decl(..), LetBind(..), Loc(..), Pat(..), RecPatField(..),
   bareDecl, noBinderId, noDeclLoc, unminted
@@ -3404,7 +3404,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackageBinding" false) (mem "PackageBindingKind" true) (mem "PackagePlan" false) (mem "planPackage" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
-(DUse false (UseGroup ("driver" "prelude_write") ((mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "ObservedParts" false) (mem "TypedPart" false) (mem "broughtNames" false) (mem "observedDecls" false) (mem "observedParts" false) (mem "readWhole" false) (mem "typeAloneNames" false) (mem "typeName" false))))
@@ -3771,7 +3771,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackageBinding" false) (mem "PackageBindingKind" true) (mem "PackagePlan" false) (mem "planPackage" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
-(DUse false (UseGroup ("driver" "prelude_write") ((mem "writeAllAtomically" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "ObservedParts" false) (mem "TypedPart" false) (mem "broughtNames" false) (mem "observedDecls" false) (mem "observedParts" false) (mem "readWhole" false) (mem "typeAloneNames" false) (mem "typeName" false))))

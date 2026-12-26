@@ -6737,7 +6737,9 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
             ++ wasmTrapBytes emit "runtime error [\{ESliceOob}]: slice ["
             ++ writeInt
             ++ flatMap (trapWordInstr emit) (textWords (strBytesW "..")))
-        ++ writeInt
+        ++ [unboxIntW prog]
+        ++ ["i64.const 1", "i64.add"]
+        ++ [rtCallW prog "mdk_write_err_int" 1]
         ++ trapWordInstr emit (charCode ']')
         ++ wasmTrapBytes emit " out of bounds\n"
         ++ ["unreachable"]

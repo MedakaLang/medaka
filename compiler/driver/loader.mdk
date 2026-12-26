@@ -46,7 +46,7 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import frontend.visibility.{useModId}
-import frontend.resolve.{TrustClass(..), TrustClasses(..)}
+import frontend.resolve.{TrustClass(..), TrustClasses(..), nearestAmong}
 import support.diag_codes.{DiagCode(..)}
 import driver.package_graph.{
   DepLine(..),
@@ -82,7 +82,7 @@ import driver.package_graph.{
   shadowedBy,
 }
 import string as Str
-import list.{drop, head, last, sortOn, take}
+import list.{drop, dropEnd, head, last, sortOn, take}
 import support.manifest.{
   ManifestLine(..),
   Opener(..),
@@ -101,6 +101,7 @@ import driver.manifest_keys.{
 import support.util.{
   anyList,
   contains,
+  orElseOpt,
   reverseL,
   startsWith,
   endsWith,
@@ -405,6 +406,12 @@ nestedImportNote roots mid decls = match dottedImportOf mid decls
     "; `import \{whole}` reads the module `\{whole}`, or else the name `\{lastOr "" ns}` from a module `\{mid}`, and there is neither: `\{mid}` is a directory of modules"
   _ => ""
 
+-- The name the import that missed module [mid] writes: `a.b` of `import a.b`,
+-- which was read as the name `b` of a module `a` once no module `a.b` was found.
+export
+importWritten : String -> List Decl -> String
+importWritten mid decls = option mid joinDot (dottedImportOf mid decls)
+
 -- The segments of the first `import a.b` whose module is [mid].
 dottedImportOf : String -> List Decl -> Option (List String)
 dottedImportOf _ [] = None
@@ -473,6 +480,56 @@ mdkBaseName hidden name =
     if contains base hidden || endsWith "_test" base then None else Some base
   else
     None
+
+-- What to say of [written], an import nothing answers, in a file of the project
+-- at [projectRoot], `None` for a text of no project: the module it is likely to mean, else, for a dotted name
+-- under no directory of the standard library, where that module was looked for.
+-- `None` leaves the list of the standard library's modules to say.
+export
+missingModuleHelp : Option String ->
+  Option String ->
+  String ->
+  <IO> Option String
+missingModuleHelp projectRoot stdlibDir written =
+  let ids = option [] availableModuleIds stdlibDir
+  match nearModule projectRoot ids written
+    Some near => Some "did you mean `\{near}`?"
+    None => match splitOnChar "." written
+      top :: _ :: _ if isSome projectRoot
+        && not (anyList (startsWith "\{top}.") ids) =>
+        Some
+          "this project has no file `\{joinSlash (splitOnChar "." written)}.mdk`, and no dependency `\{top}` that holds one"
+      _ => None
+
+-- The nearest module beside the place [written] names in the project, or the
+-- one of the standard library it spells as another language does, as `HashMap`
+-- or `Data.List`, or nearly.
+nearModule : Option String -> List String -> String -> <IO> Option String
+nearModule projectRoot ids written =
+  let segments = splitOnChar "." written
+  let bare = plainName (optionOr written (last segments))
+  let inside = dropEnd 1 segments
+  let entries = root => resultOr [] (listDir (joinSlash (root :: inside)))
+  let beside =
+    filterMap (mdkBaseName []) (sortUniqS (option [] entries projectRoot))
+  match nearName beside (optionOr written (last segments))
+    Some base => Some (joinDot (inside ++ [base]))
+    None =>
+      orElseOpt
+        (find (id => plainName id == bare) ids)
+        (nearestAmong ids written)
+
+-- The name of [names] that is [written] in other capitals, else the nearest.
+nearName : List String -> String -> Option String
+nearName names written =
+  orElseOpt
+    (find (n => plainName n == plainName written) names)
+    (nearestAmong names written)
+
+-- A module's name without its capitals and underscores: `HashMap` and
+-- `hash_map` are one module's in two languages.
+plainName : String -> String
+plainName name = Str.toLower (Str.replaceAll "_" "" name)
 
 -- Plain "available modules: array, list, map, string" text (no leading
 -- separator) — this is what feeds the structured JSON "help" field.  `[]` (no

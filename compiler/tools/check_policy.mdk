@@ -911,11 +911,6 @@ joinTomlLines : List String -> String
 joinTomlLines [] = ""
 joinTomlLines (x :: xs) = "\{x}\n\{joinTomlLines xs}"
 
--- Parse args for `medaka manifest <file.mdk> [--fn name]`.
--- Default fn name: "main" (the conventional entry point for manifest extraction;
--- differs from check-policy's "transform" which is the plugin convention).
-public export data ManifestArgs = ManifestArgs (Option String) String
-
 -- The manifest for `fnName`, read from the same analysis `check-policy`
 -- decides its verdict from (`analyzeProgram`), over an analysis the caller
 -- already found free of diagnostics.  A name absent from the scheme list is
@@ -1116,3 +1111,44 @@ frozenAxisText (FrozenJoin members) =
   "(" ++ joinWith " | " (map frozenAxisText members) ++ ")"
 frozenAxisText authority =
   "(" ++ trimLeft (frozenAuthorityText authority) ++ ")"
+
+-- ── the verbs' help ────────────────────────────────────────────────────────
+export
+checkPolicyHelpText : String
+checkPolicyHelpText = stringConcat [
+  "medaka check-policy — Check a plugin's inferred effects against an allow-list\n",
+  "\n", "Usage:\n",
+  "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]\n",
+  "\n",
+  "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n",
+  "                     granted whole (default: Cache,Log)\n",
+  "  --policy FILE      the policy file the plugin must fit, as `medaka run\n",
+  "                     --policy` reads it; a grant with a value goes here\n",
+  "  --fn name          the function whose inferred effect row is checked\n",
+  "                     (default: transform)\n",
+  "  --target <name>    the target profile whose labels a written `IO` stands\n",
+  "                     for (default: [target] in medaka.toml, else every\n",
+  "                     label)\n", "\n",
+  "Prints an accept/reject header; on accept, also runs the plugin on a\n",
+  "sample request, unless the plugin reaches a function the sample run does\n",
+  "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n",
+  "sample is still accepted: one line after the header gives its error.\n"
+]
+
+export
+manifestHelpText : String
+manifestHelpText = stringConcat [
+  "medaka manifest — Emit a module's verified capability manifest as TOML\n",
+  "\n",
+  "Usage:\n",
+  "  medaka manifest <file.mdk> [--fn name] [--target <profile>]\n",
+  "\n",
+  "  --fn name        the function whose inferred effect row is emitted\n",
+  "                   (default: main)\n",
+  "  --target <name>  the target profile whose labels a written `IO` stands\n",
+  "                   for (default: [target] in medaka.toml, else every label)\n",
+  "\n",
+  "Prints a [package.capabilities] TOML block: one entry per effect label\n",
+  "in the function's inferred effect row (a prefix-param becomes a string\n",
+  "value; a Unit/top param becomes `true`).\n",
+]

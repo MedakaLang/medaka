@@ -21,14 +21,7 @@ import string.{contains, lines, stripSuffix}
 -- label the profile does not grant. A module listed here must still refuse,
 -- so the entry cannot outlive the need.
 expectedRefusals : List (String, String, String)
-expectedRefusals =
-  map
-    (p => (
-      p,
-      "benchmark",
-      "measures with `allocBytes`, which no wasm target provides and whose row is every host label",
-    ))
-    profiles
+expectedRefusals = []
 
 profiles : List String
 profiles =

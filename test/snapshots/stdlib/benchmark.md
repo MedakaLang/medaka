@@ -1,5 +1,5 @@
 # META
-source_lines=300
+source_lines=311
 stages=DESUGAR,MARK
 # SOURCE
 {- | Measures how long a function takes to run and how much it allocates.
@@ -82,7 +82,9 @@ public export data Measurement = Measurement {
 
    See `runWith` for how the runs are chosen. -}
 export
-run : String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+run : String ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement
 run label f = runWith options label f
 
 {- | Times `f` under the options `opts`.
@@ -93,7 +95,10 @@ run label f = runWith options label f
    at least one sample, once it has taken twice the budget. When a single
    run already takes the whole budget, that run is the only sample. -}
 export
-runWith : Options -> String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+runWith : Options ->
+  String ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement
 runWith opts label f =
   let budget = toSecondsFloat opts.budget
   let k = max 1 opts.samples
@@ -111,7 +116,9 @@ runWith opts label f =
    kilobytes at least: the counter moves a block at a time, so a small
    allocation can read as `0.0`. -}
 export
-allocated : Int -> (Unit -> <e> a) -> <IO | e> Float
+allocated : Int ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Float
 allocated n f =
   let count = max 1 n
   let _ = f ()
@@ -146,7 +153,9 @@ repeatRuns f n = split n
         let _ = f ()
         loop (k - 1)
 
-batch : (Unit -> <e> a) -> Int -> <Clock, IO | e> Batch
+batch : (Unit -> <e> a) ->
+  Int ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Batch
 batch f n =
   let t0 = monotonicSec ()
   let a0 = allocBytes ()
@@ -170,7 +179,9 @@ nextRuns target n took =
 
 -- Grows the run count from one until a batch lasts `target` seconds, and
 -- returns that batch.
-calibrate : Float -> (Unit -> <e> a) -> <Clock, IO | e> Batch
+calibrate : Float ->
+  (Unit -> <e> a) ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Batch
 calibrate target f = go 1
   where
     go n =
@@ -186,7 +197,7 @@ takeSamples : (Unit -> <e> a) ->
   Int ->
   Int ->
   Float ->
-  <Clock, IO | e> List Batch
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> List Batch
 takeSamples f n k deadline = go k []
   where
     go left acc =
@@ -318,24 +329,24 @@ row (w1, w2, w3, w4, w5) (a, b, c, d, e) = join "  " [
 (DData Public "Measurement" () ((variant "Measurement" (ConNamed (field "name" (TyCon "String")) (field "runs" (TyCon "Int")) (field "nanosPerRun" (TyCon "Float")) (field "sampleNanos" (TyApp (TyCon "List") (TyCon "Float"))) (field "bytesPerRun" (TyCon "Float"))))) ())
 (DImpl true "Eq" ((TyCon "Measurement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Measurement" ((rf "name" (PVar "$der$a0")) (rf "runs" (PVar "$der$a1")) (rf "nanosPerRun" (PVar "$der$a2")) (rf "sampleNanos" (PVar "$der$a3")) (rf "bytesPerRun" (PVar "$der$a4"))) false) (PRec "Measurement" ((rf "name" (PVar "$der$b0")) (rf "runs" (PVar "$der$b1")) (rf "nanosPerRun" (PVar "$der$b2")) (rf "sampleNanos" (PVar "$der$b3")) (rf "bytesPerRun" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
 (DImpl true "Debug" ((TyCon "Measurement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Measurement" ((rf "name" (PVar "$der$a0")) (rf "runs" (PVar "$der$a1")) (rf "nanosPerRun" (PVar "$der$a2")) (rf "sampleNanos" (PVar "$der$a3")) (rf "bytesPerRun" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Measurement {")) (ELit (LString " name = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", runs = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", nanosPerRun = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", sampleNanos = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", bytesPerRun = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
-(DTypeSig true "run" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "IO") (Some "e") (TyCon "Measurement")))))
+(DTypeSig true "run" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Measurement")))))
 (DFunDef false "run" ((PVar "label") (PVar "f")) (EApp (EApp (EApp (EVar "runWith") (EVar "options")) (EVar "label")) (EVar "f")))
-(DTypeSig true "runWith" (TyFun (TyCon "Options") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "IO") (Some "e") (TyCon "Measurement"))))))
+(DTypeSig true "runWith" (TyFun (TyCon "Options") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Measurement"))))))
 (DFunDef false "runWith" ((PVar "opts") (PVar "label") (PVar "f")) (EBlock (DoLet false false (PVar "budget") (EApp (EVar "toSecondsFloat") (EFieldAccess (EVar "opts") "budget"))) (DoLet false false (PVar "k") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EFieldAccess (EVar "opts") "samples"))) (DoLet false false (PVar "first") (EApp (EApp (EVar "calibrate") (EBinOp "/" (EVar "budget") (EApp (EVar "intToFloat") (EVar "k")))) (EVar "f"))) (DoExpr (EIf (EBinOp ">=" (EFieldAccess (EVar "first") "batchSeconds") (EVar "budget")) (EApp (EApp (EVar "fromBatches") (EVar "label")) (EListLit (EVar "first"))) (EBlock (DoLet false false (PVar "deadline") (EBinOp "+" (EApp (EVar "monotonicSec") (ELit LUnit)) (EBinOp "*" (ELit (LFloat 2.0)) (EVar "budget")))) (DoExpr (EApp (EApp (EVar "fromBatches") (EVar "label")) (EApp (EApp (EApp (EApp (EVar "takeSamples") (EVar "f")) (EFieldAccess (EVar "first") "batchRuns")) (EVar "k")) (EVar "deadline")))))))))
-(DTypeSig true "allocated" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("IO") (Some "e") (TyCon "Float")))))
+(DTypeSig true "allocated" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Float")))))
 (DFunDef false "allocated" ((PVar "n") (PVar "f")) (EBlock (DoLet false false (PVar "count") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EVar "n"))) (DoLet false false PWild (EApp (EVar "f") (ELit LUnit))) (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "repeatRuns") (EVar "f")) (EVar "count"))) (DoExpr (EBinOp "/" (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before")) (EApp (EVar "intToFloat") (EVar "count"))))))
 (DTypeSig false "maxRuns" (TyCon "Int"))
 (DFunDef false "maxRuns" () (ELit (LInt 1000000000)))
 (DData Private "Batch" () ((variant "Batch" (ConNamed (field "batchRuns" (TyCon "Int")) (field "batchSeconds" (TyCon "Float")) (field "batchBytes" (TyCon "Float"))))) ())
 (DTypeSig false "repeatRuns" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))
 (DFunDef false "repeatRuns" ((PVar "f") (PVar "n")) (ELetGroup ((lgb "split" (clause ((PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 1000))) (EApp (EVar "loop") (EVar "k")) (EBlock (DoExpr (EApp (EVar "split") (EBinOp "/" (EVar "k") (ELit (LInt 2))))) (DoExpr (EApp (EVar "split") (EBinOp "-" (EVar "k") (EBinOp "/" (EVar "k") (ELit (LInt 2)))))))))) (lgb "loop" (clause ((PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (ELit LUnit) (EBlock (DoLet false false PWild (EApp (EVar "f") (ELit LUnit))) (DoExpr (EApp (EVar "loop") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "split") (EVar "n"))))
-(DTypeSig false "batch" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Clock" "IO") (Some "e") (TyCon "Batch")))))
+(DTypeSig false "batch" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Batch")))))
 (DFunDef false "batch" ((PVar "f") (PVar "n")) (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "a0") (EApp (EVar "allocBytes") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "repeatRuns") (EVar "f")) (EVar "n"))) (DoLet false false (PVar "a1") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "t1") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (ERecordCreate "Batch" ((fa "batchRuns" (EVar "n")) (fa "batchSeconds" (EBinOp "-" (EVar "t1") (EVar "t0"))) (fa "batchBytes" (EBinOp "-" (EVar "a1") (EVar "a0"))))))))
 (DTypeSig false "nextRuns" (TyFun (TyCon "Float") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "Int")))))
 (DFunDef false "nextRuns" ((PVar "target") (PVar "n") (PVar "took")) (EBlock (DoLet false false (PVar "predicted") (EIf (EBinOp "<=" (EVar "took") (ELit (LFloat 0.0))) (EBinOp "*" (EVar "n") (ELit (LInt 100))) (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "/" (EBinOp "*" (EVar "target") (EApp (EVar "intToFloat") (EVar "n"))) (EVar "took")) (ELit (LFloat 1.2)))))) (DoExpr (EApp (EApp (EVar "max") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "min") (EBinOp "*" (EVar "n") (ELit (LInt 100)))) (EApp (EApp (EVar "min") (EVar "predicted")) (EVar "maxRuns")))))))
-(DTypeSig false "calibrate" (TyFun (TyCon "Float") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "IO") (Some "e") (TyCon "Batch")))))
+(DTypeSig false "calibrate" (TyFun (TyCon "Float") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Batch")))))
 (DFunDef false "calibrate" ((PVar "target") (PVar "f")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "batch") (EVar "f")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EFieldAccess (EVar "b") "batchSeconds") (EVar "target")) (EBinOp ">=" (EVar "n") (EVar "maxRuns"))) (EVar "b") (EApp (EVar "go") (EApp (EApp (EApp (EVar "nextRuns") (EVar "target")) (EVar "n")) (EFieldAccess (EVar "b") "batchSeconds"))))))))) (EApp (EVar "go") (ELit (LInt 1)))))
-(DTypeSig false "takeSamples" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyEffect ("Clock" "IO") (Some "e") (TyApp (TyCon "List") (TyCon "Batch"))))))))
+(DTypeSig false "takeSamples" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyApp (TyCon "List") (TyCon "Batch"))))))))
 (DFunDef false "takeSamples" ((PVar "f") (PVar "n") (PVar "k") (PVar "deadline")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "acc")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "left") (ELit (LInt 0))) (EBinOp "&&" (EBinOp "<" (EVar "left") (EVar "k")) (EBinOp ">=" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "deadline")))) (EApp (EVar "reverse") (EVar "acc")) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "batch") (EVar "f")) (EVar "n")) (EVar "acc"))))))) (EApp (EApp (EVar "go") (EVar "k")) (EListLit))))
 (DTypeSig false "fromBatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Batch")) (TyCon "Measurement"))))
 (DFunDef false "fromBatches" ((PVar "label") (PVar "bs")) (EBlock (DoLet false false (PVar "total") (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "batchRuns"))) (EVar "bs")))) (DoLet false false (PVar "perRun") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "/" (EBinOp "*" (EFieldAccess (EVar "b") "batchSeconds") (ELit (LFloat 1000000000.0))) (EApp (EVar "intToFloat") (EFieldAccess (EVar "b") "batchRuns"))))) (EVar "bs"))) (DoExpr (ERecordCreate "Measurement" ((fa "name" (EVar "label")) (fa "runs" (EVar "total")) (fa "nanosPerRun" (EApp (EApp (EVar "optionOr") (ELit (LFloat 0.0))) (EApp (EVar "median") (EVar "perRun")))) (fa "sampleNanos" (EVar "perRun")) (fa "bytesPerRun" (EBinOp "/" (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "batchBytes"))) (EVar "bs"))) (EApp (EVar "intToFloat") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EVar "total"))))))))))
@@ -372,24 +383,24 @@ row (w1, w2, w3, w4, w5) (a, b, c, d, e) = join "  " [
 (DData Public "Measurement" () ((variant "Measurement" (ConNamed (field "name" (TyCon "String")) (field "runs" (TyCon "Int")) (field "nanosPerRun" (TyCon "Float")) (field "sampleNanos" (TyApp (TyCon "List") (TyCon "Float"))) (field "bytesPerRun" (TyCon "Float"))))) ())
 (DImpl true "Eq" ((TyCon "Measurement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Measurement" ((rf "name" (PVar "$der$a0")) (rf "runs" (PVar "$der$a1")) (rf "nanosPerRun" (PVar "$der$a2")) (rf "sampleNanos" (PVar "$der$a3")) (rf "bytesPerRun" (PVar "$der$a4"))) false) (PRec "Measurement" ((rf "name" (PVar "$der$b0")) (rf "runs" (PVar "$der$b1")) (rf "nanosPerRun" (PVar "$der$b2")) (rf "sampleNanos" (PVar "$der$b3")) (rf "bytesPerRun" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
 (DImpl true "Debug" ((TyCon "Measurement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Measurement" ((rf "name" (PVar "$der$a0")) (rf "runs" (PVar "$der$a1")) (rf "nanosPerRun" (PVar "$der$a2")) (rf "sampleNanos" (PVar "$der$a3")) (rf "bytesPerRun" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Measurement {")) (ELit (LString " name = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", runs = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", nanosPerRun = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", sampleNanos = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", bytesPerRun = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
-(DTypeSig true "run" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "IO") (Some "e") (TyCon "Measurement")))))
+(DTypeSig true "run" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Measurement")))))
 (DFunDef false "run" ((PVar "label") (PVar "f")) (EApp (EApp (EApp (EVar "runWith") (EVar "options")) (EVar "label")) (EVar "f")))
-(DTypeSig true "runWith" (TyFun (TyCon "Options") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "IO") (Some "e") (TyCon "Measurement"))))))
+(DTypeSig true "runWith" (TyFun (TyCon "Options") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Measurement"))))))
 (DFunDef false "runWith" ((PVar "opts") (PVar "label") (PVar "f")) (EBlock (DoLet false false (PVar "budget") (EApp (EVar "toSecondsFloat") (EFieldAccess (EVar "opts") "budget"))) (DoLet false false (PVar "k") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EFieldAccess (EVar "opts") "samples"))) (DoLet false false (PVar "first") (EApp (EApp (EVar "calibrate") (EBinOp "/" (EVar "budget") (EApp (EVar "intToFloat") (EVar "k")))) (EVar "f"))) (DoExpr (EIf (EBinOp ">=" (EFieldAccess (EVar "first") "batchSeconds") (EVar "budget")) (EApp (EApp (EVar "fromBatches") (EVar "label")) (EListLit (EVar "first"))) (EBlock (DoLet false false (PVar "deadline") (EBinOp "+" (EApp (EVar "monotonicSec") (ELit LUnit)) (EBinOp "*" (ELit (LFloat 2.0)) (EVar "budget")))) (DoExpr (EApp (EApp (EVar "fromBatches") (EVar "label")) (EApp (EApp (EApp (EApp (EVar "takeSamples") (EVar "f")) (EFieldAccess (EVar "first") "batchRuns")) (EVar "k")) (EVar "deadline")))))))))
-(DTypeSig true "allocated" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("IO") (Some "e") (TyCon "Float")))))
+(DTypeSig true "allocated" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Float")))))
 (DFunDef false "allocated" ((PVar "n") (PVar "f")) (EBlock (DoLet false false (PVar "count") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EVar "n"))) (DoLet false false PWild (EApp (EVar "f") (ELit LUnit))) (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "repeatRuns") (EVar "f")) (EDictApp "count"))) (DoExpr (EBinOp "/" (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before")) (EApp (EVar "intToFloat") (EDictApp "count"))))))
 (DTypeSig false "maxRuns" (TyCon "Int"))
 (DFunDef false "maxRuns" () (ELit (LInt 1000000000)))
 (DData Private "Batch" () ((variant "Batch" (ConNamed (field "batchRuns" (TyCon "Int")) (field "batchSeconds" (TyCon "Float")) (field "batchBytes" (TyCon "Float"))))) ())
 (DTypeSig false "repeatRuns" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))
 (DFunDef false "repeatRuns" ((PVar "f") (PVar "n")) (ELetGroup ((lgb "split" (clause ((PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 1000))) (EApp (EVar "loop") (EVar "k")) (EBlock (DoExpr (EApp (EVar "split") (EBinOp "/" (EVar "k") (ELit (LInt 2))))) (DoExpr (EApp (EVar "split") (EBinOp "-" (EVar "k") (EBinOp "/" (EVar "k") (ELit (LInt 2)))))))))) (lgb "loop" (clause ((PVar "k")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (ELit LUnit) (EBlock (DoLet false false PWild (EApp (EVar "f") (ELit LUnit))) (DoExpr (EApp (EVar "loop") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "split") (EVar "n"))))
-(DTypeSig false "batch" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Clock" "IO") (Some "e") (TyCon "Batch")))))
+(DTypeSig false "batch" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Batch")))))
 (DFunDef false "batch" ((PVar "f") (PVar "n")) (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "a0") (EApp (EVar "allocBytes") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "repeatRuns") (EVar "f")) (EVar "n"))) (DoLet false false (PVar "a1") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "t1") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (ERecordCreate "Batch" ((fa "batchRuns" (EVar "n")) (fa "batchSeconds" (EBinOp "-" (EVar "t1") (EVar "t0"))) (fa "batchBytes" (EBinOp "-" (EVar "a1") (EVar "a0"))))))))
 (DTypeSig false "nextRuns" (TyFun (TyCon "Float") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "Int")))))
 (DFunDef false "nextRuns" ((PVar "target") (PVar "n") (PVar "took")) (EBlock (DoLet false false (PVar "predicted") (EIf (EBinOp "<=" (EVar "took") (ELit (LFloat 0.0))) (EBinOp "*" (EVar "n") (ELit (LInt 100))) (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "/" (EBinOp "*" (EVar "target") (EApp (EVar "intToFloat") (EVar "n"))) (EVar "took")) (ELit (LFloat 1.2)))))) (DoExpr (EApp (EApp (EMethodRef "max") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "min") (EBinOp "*" (EVar "n") (ELit (LInt 100)))) (EApp (EApp (EMethodRef "min") (EVar "predicted")) (EVar "maxRuns")))))))
-(DTypeSig false "calibrate" (TyFun (TyCon "Float") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "IO") (Some "e") (TyCon "Batch")))))
+(DTypeSig false "calibrate" (TyFun (TyCon "Float") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyCon "Batch")))))
 (DFunDef false "calibrate" ((PVar "target") (PVar "f")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "batch") (EVar "f")) (EVar "n"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EFieldAccess (EVar "b") "batchSeconds") (EVar "target")) (EBinOp ">=" (EVar "n") (EVar "maxRuns"))) (EVar "b") (EApp (EVar "go") (EApp (EApp (EApp (EVar "nextRuns") (EVar "target")) (EVar "n")) (EFieldAccess (EVar "b") "batchSeconds"))))))))) (EApp (EVar "go") (ELit (LInt 1)))))
-(DTypeSig false "takeSamples" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyEffect ("Clock" "IO") (Some "e") (TyApp (TyCon "List") (TyCon "Batch"))))))))
+(DTypeSig false "takeSamples" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") (Some "e") (TyApp (TyCon "List") (TyCon "Batch"))))))))
 (DFunDef false "takeSamples" ((PVar "f") (PVar "n") (PVar "k") (PVar "deadline")) (ELetGroup ((lgb "go" (clause ((PVar "left") (PVar "acc")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "left") (ELit (LInt 0))) (EBinOp "&&" (EBinOp "<" (EVar "left") (EVar "k")) (EBinOp ">=" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "deadline")))) (EApp (EVar "reverse") (EVar "acc")) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "left") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "batch") (EVar "f")) (EVar "n")) (EVar "acc"))))))) (EApp (EApp (EVar "go") (EVar "k")) (EListLit))))
 (DTypeSig false "fromBatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Batch")) (TyCon "Measurement"))))
 (DFunDef false "fromBatches" ((PVar "label") (PVar "bs")) (EBlock (DoLet false false (PVar "total") (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "batchRuns"))) (EVar "bs")))) (DoLet false false (PVar "perRun") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "/" (EBinOp "*" (EFieldAccess (EVar "b") "batchSeconds") (ELit (LFloat 1000000000.0))) (EApp (EVar "intToFloat") (EFieldAccess (EVar "b") "batchRuns"))))) (EVar "bs"))) (DoExpr (ERecordCreate "Measurement" ((fa "name" (EVar "label")) (fa "runs" (EVar "total")) (fa "nanosPerRun" (EApp (EApp (EVar "optionOr") (ELit (LFloat 0.0))) (EApp (EVar "median") (EVar "perRun")))) (fa "sampleNanos" (EVar "perRun")) (fa "bytesPerRun" (EBinOp "/" (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "batchBytes"))) (EVar "bs"))) (EApp (EVar "intToFloat") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EVar "total"))))))))))

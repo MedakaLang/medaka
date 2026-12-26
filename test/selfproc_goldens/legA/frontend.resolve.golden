@@ -20,6 +20,7 @@ ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
+asValueDuplicate : List String -> ResError -> ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 assignedField : FieldAssign -> String
 authorityParams : List String -> List (Option KindAnn) -> List String
@@ -38,6 +39,7 @@ buildErrors : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> 
 buildFieldOwnerIndex : List (String, (String, String)) -> HashMap String (List (String, String))
 builtInEffects : List String
 builtinNames : BuiltinNames
+builtinTypeNames : List String
 charMask : Int -> String -> Int
 charMaskGo : Int -> Array Char -> Int -> Int -> Int
 checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
@@ -96,6 +98,7 @@ contextPhrase : List String -> String
 contextPlaceWord : ContextPlace -> String
 contigGo : Int -> Map String Int -> List Decl -> List ResError
 contiguityErrors : List Decl -> List ResError
+conversionNotes : List (String, String)
 coreAliasImports : ModuleExports -> List Decl -> List String
 coreAliasNames : ModuleExports -> UsePath -> List String
 coreMemberName : ModuleExports -> UseMember -> List String
@@ -128,7 +131,9 @@ dupValGo : Option String -> Bool -> List Decl -> List ResError
 dupValueBindingErrors : List Decl -> List ResError
 duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
 duplicateErrors : String -> List Decl -> List Decl -> List ResError
+duplicateFields : Option Loc -> Variant -> List ResError
 duplicateReexport : ReexportClash -> ResError
+duplicateTypeParams : Option Loc -> List String -> List ResError
 dvbName : ResError -> String
 emptyAdds : ImportAdds
 emptyScope : Scope
@@ -155,6 +160,7 @@ firstConstraintLoc : List Constraint -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
+foreignCallOf : Expr -> Expr -> ResError -> ResError
 foreignKeywordNotes : List (String, String)
 freeNamesAt : (List String -> Ty -> List String) -> Option Loc -> List String -> List Ty -> List (String, Option Loc)
 freeRowTails : List String -> Ty -> List String
@@ -204,17 +210,21 @@ internalAccessError : Env -> String -> Option Loc -> ResError
 internalExterns : List String
 internalGuardFor : Bool -> TrustClass -> InternalGuard
 internalRemedy : TrustClass -> String
+interpolationNote : String
 isBareVarPat : Pat -> Bool
 isHaskellAliasPair : String -> String -> Bool
 isImportSpelling : String -> Bool
 isImportedModuleName : Env -> String -> Bool
 isLabelledTerm : EffParamTy -> Bool
 isModId : String -> (String, List String) -> Bool
+isNumber : Expr -> Bool
+isString : Expr -> Bool
 isTransparentDecl : Decl -> Bool
 isTupleCtorTyName : String -> Bool
 keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
 knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
+lastInCall : Expr -> Expr
 lastOf : List String -> String
 layerKeys : NameSet -> NameSet -> List String
 letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
@@ -255,6 +265,8 @@ namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
 nearestAmong : List String -> String -> Option String
 newtypeCtorRemedy : String
 noClasses : TrustClasses
+noExceptionsNote : String
+noNullNote : String
 notExported : ModuleExports -> String -> Option Loc -> ResError
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
@@ -300,6 +312,7 @@ pubErr : ModuleExports -> String -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
 publicTwin : List (String, List String) -> String -> Option (String, String)
 qualifiedParts : String -> Option (String, String)
+raiseNote : String
 readsTypeAsModule : Env -> Scope -> String -> String -> Bool
 realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> ImportAdds
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
@@ -423,6 +436,8 @@ stampTyOrigins : (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 stampTyOriginsWith : (String -> Option NameRef) -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 startsUpper : String -> Bool
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
+stringPrefixNote : String -> String
+stringPrefixes : List String
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 sugCandOf : String -> SugCand
 sugCtorPool : Env -> List SugCand
@@ -447,6 +462,7 @@ topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option
 topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topBinderNames : List Decl -> List String
 topClauseArityErrors : List Decl -> List ResError
+touching : Option Loc -> Option Loc -> Bool
 tupleCtorTyNames : List String
 twinIn : String -> (String, List String) -> Option (String, String)
 tyNames : Ty -> List String
@@ -458,6 +474,7 @@ unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundHeadRows : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundHeadVariables : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
+underItsAlias : Env -> String -> ResError -> ResError
 unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unionSameName : List (String, List String) -> List (String, List String)
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
@@ -498,7 +515,9 @@ usePathsOf : List Decl -> List UsePath
 useStubNames : UsePath -> List String
 userModuleId : String
 userValueNames : List Decl -> List String
+valueBindNames : List LetBind -> List String
 valueBinderNames : Decl -> List String
+valueDeclName : Decl -> List String
 variantFreeVars : (List String -> Ty -> List String) -> Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)
 variantName : Variant -> String
 whenL : Bool -> List a -> List a
@@ -506,3 +525,4 @@ withCtorPlace : CtorPlace -> ResError -> ResError
 withResErrorLoc : Loc -> ResError -> ResError
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withheldCtorRemedy : TypeDeclKind -> String -> String -> String
+wordOperator : Expr -> Expr -> Option ResError

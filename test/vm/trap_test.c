@@ -28,7 +28,7 @@ static const trap_case cases[] = {
   {"indexError", 1, 0, -1, 1, "runtime error [E-INDEX-OOB]: hé\n"},
   {"indexErrorAt", 1, -1, -1, 1, "runtime error [E-INDEX-OOB]: index -3 out of bounds\n"},
   {"indexErrorAtSite", 2, -1, 0, 1, "runtime error [E-INDEX-OOB]: index -3 out of bounds\n"},
-  {"sliceError", 2, -1, -1, 1, "runtime error [E-SLICE-OOB]: slice [-3..7] out of bounds\n"},
+  {"sliceError", 2, -1, -1, 1, "runtime error [E-SLICE-OOB]: slice [-3..8] out of bounds\n"},
   {"exit", 1, -1, -1, 7, ""},
 };
 

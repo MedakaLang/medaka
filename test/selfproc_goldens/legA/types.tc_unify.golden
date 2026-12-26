@@ -10,7 +10,7 @@ atomHolding : EffLabel -> List Authority -> Option Atom
 atomNaming : String -> EffAtomTy -> List String
 atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
 authElements : Authority -> List Authority
-authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
+authSlotNamesIn : ModuleCtx -> List (String, List Kind) -> (List Kind -> List Ty -> List a) -> Ty -> List a
 authorityFailureMsg : ModuleCtx -> String -> Option String -> Option String -> Authority -> Authority -> Option Authority -> String
 axesBesidePattern : Authority -> Authority -> Option (String, String)
 bindEach : List (Ref Effvar) -> EffRow -> Unit
@@ -47,6 +47,8 @@ effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
 escapedVariables : ModuleCtx -> List (String, Mono) -> List String
 exitLevel : ModuleCtx -> Unit -> Unit
+fixesHeadRow : DynCtx -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool
+fixesRowOf : DynCtx -> PinWatch -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool
 flexibleAuthvar : ModuleCtx -> Ref Authvar -> Bool
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
 flowSides : DynCtx -> Mono -> Mono -> (Mono, Mono)
@@ -76,6 +78,7 @@ generalizableEffvar : ModuleCtx -> Ref Effvar -> List Int
 generalize : ModuleCtx -> Mono -> Scheme
 generalizeBindingDeclared : DynCtx -> Map Int Unit -> List AuthResidual -> EffRow -> Mono -> Scheme
 generatedHead : Option String -> Bool
+headRowName : PinWatch -> Ref Effvar -> Option String
 heldReceiverKnown : HeldFieldRead -> Bool
 ifacesConstrainingVar : ModuleCtx -> Int -> List String
 importDeclNames : String -> Decl -> Bool
@@ -238,7 +241,7 @@ unifyIntoN : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
 unifyIntoOrd : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
 unifyIntoStep : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
 unifyIntoUnseen : DynCtx -> Bool -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
-unifyJoinRows : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
+unifyJoinRows : DynCtx -> Bool -> EffRow -> EffRow -> Unit
 unifyN : DynCtx -> Mono -> Mono -> Unit
 unifyOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
 unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit

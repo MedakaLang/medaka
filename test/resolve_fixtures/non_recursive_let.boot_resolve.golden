@@ -1,1 +1,1 @@
-`x` is not in scope in its own binding: a value `let` is not recursive; write `let rec x = ...` with a lambda on the right
+`x` is not in scope in its own binding; a line indented deeper than the `let` continues it, and a recursive function is `let rec x = ...` with a lambda on the right

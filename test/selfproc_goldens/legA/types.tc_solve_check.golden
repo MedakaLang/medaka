@@ -1,6 +1,7 @@
 absorbMeeting : Map Int Unit -> List (List Int) -> List (List Int) -> Bool -> (Map Int Unit, List (List Int), Bool)
 argsReaching : ModuleCtx -> ImplRow -> List (ImplRow, List (Int, Mono)) -> List Mono -> List Mono
 armNumGuard : GraphCtx -> NumGuard -> ArmedGuard
+bareVarIds : List Mono -> Option (List Int)
 bucketAnyLonger : List ImplRow -> Int -> Bool
 bucketRecvMatch : List ImplRow -> Mono -> Bool
 callOblsWindow : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
@@ -38,6 +39,7 @@ defaultLiveNumRoots : ModuleCtx -> Unit
 directInferredPredOf : List Int -> (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 directInferredPreds : List Int -> List (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, Int, List Mono)
 dispatchMonosOf : List String -> Ty -> Mono -> List Mono
+distinctVarPreds : List (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, List Mono, Option Loc)
 fileHolder : Int -> Map Int (List Int) -> Int -> Map Int (List Int)
 finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
 fixesDeclaredVariable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> Bool
@@ -50,6 +52,7 @@ goalIsOpen : WrittenContext -> List Mono -> Bool
 goalJudgedElsewhere : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 goalPredsOver : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List Int -> List (IfaceRef, List Mono, Option Loc)
 goalResiduals : SiteCtx -> ReqWalk -> Map String Unit -> (IfaceRef -> List Mono -> Bool) -> (IfaceRef -> List Mono -> Bool) -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
+goalRestsOn : ModuleCtx -> UObligation -> Option (List (Ref Tyvar))
 goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
 goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> Bool
 groundNumVarsWith : DynCtx -> Option Int -> ArmedGuard -> Map Int (Mono, Option Loc) -> List Int -> Unit
@@ -77,6 +80,7 @@ joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)
+liveCallObls : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
 liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
 liveNumVarGo : Int -> List UObligation -> Option Mono
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
@@ -175,6 +179,7 @@ unprotectedNumCandidates : Map String Unit -> List UObligation -> List Int
 unroutedResidual : SiteCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 verdictCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
 verdictReach : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> List (ImplRow, List (Int, Mono)) -> GoalReach
+wholeGoals : ModuleCtx -> List UObligation -> List (IfaceRef, List Mono, Option Loc)
 wholeReads : Int
 withHoles : GraphCtx -> (Int -> Bool) -> List Mono -> List Mono
 withKnownSupers : ModuleCtx -> List PredicateSlot -> List PredicateSlot

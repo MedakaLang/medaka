@@ -2328,13 +2328,33 @@ main = 1
       ],
     ),
     (
+      "a module of the project spelled nearly",
+      nestedSays dir """
+import shapes.aera.{square}
+
+main = square 1
+""" [
+        "unknown module: shapes.aera; did you mean `shapes.area`?",
+      ],
+    ),
+    (
+      "the same, imported whole",
+      nestedSays dir """
+import shapes.Area
+
+main = 1
+""" [
+        "did you mean `shapes.area`?",
+      ],
+    ),
+    (
       "no such directory",
       nestedSays dir """
 import nosuch.area
 
 main = 1
 """ [
-        "unknown module: nosuch; available modules:",
+        "unknown module: nosuch; this project has no file `nosuch/area.mdk`, and no dependency `nosuch` that holds one",
       ],
     ),
   ])

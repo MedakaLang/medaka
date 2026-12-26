@@ -2,6 +2,7 @@ import list.{reverse}
 import array.{sliceClamped}
 import frontend.parser as P
 import frontend.lex_token.{Token(..), isNoiseTok, isEofTok}
+import frontend.parse_foreign.{foreignSyntax}
 import frontend.parse_engine.{
   ParseContext, PR(..), newParseContext, contextTokens, contextOffsets,
   contextLineStarts, peekTok, mark, rewind, failProblem, locOfSpan,
@@ -221,7 +222,16 @@ recoverLoop run state =
     _ =>
       let saved = mark ctx
       let rejectFailure f q =
-        reject run state (failureDiag ctx size q (failProblem f))
+        let toks = contextTokens ctx
+        let (at, kind) =
+          optionOr
+            (q, failProblem f)
+            (foreignSyntax
+              toks
+              (map fst (contextOffsets ctx))
+              q
+              (failProblem f))
+        reject run state (failureDiag ctx size at kind)
       match P.parseDeclAt ctx p
         POk d q =>
           let end = noiseEnd ctx q

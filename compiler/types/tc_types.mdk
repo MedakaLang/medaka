@@ -36,6 +36,7 @@ import types.repr.{
   IfaceRef(..),
   Mono(..),
   Scheme(..),
+  Tyvar(..),
   VecObl(..),
 }
 import support.ordmap.{
@@ -871,6 +872,7 @@ public export data GraphCtx = GraphCtx {
   crossRun : CrossRun,
   graphRun : GraphRun,
   effectDomains : Ref (List (String, Param)),
+  effectDomainIndex : Ref (OrdMap Param),
   -- The drive's configuration, built once per drive by `graphPreamble` (`tcConfigOf`)
   -- after the effect domains its IO join reads.
   config : Ref TcConfig,
@@ -1177,7 +1179,26 @@ manifestDriverFor inputs None = inputs.diExecutedMainDriver
 -- `compiler/types/typecheck.mdk`'s `obls` field below.  #841 ported
 -- the impl-obligation list onto it too (the `implObls` field); the dictionary
 -- application channel lives on `GraphRun.goals` since #2547 unit 2.
-public export data Windowed a = Windowed { items : Ref (List a), n : Ref Int }
+--
+-- [resting] are stretches of the channel whose settled entries `wLive` passes over, the
+-- newest first and none overlapping another.
+public export data Windowed a = Windowed {
+  items : Ref (List a),
+  n : Ref Int,
+  resting : Ref (List (Resting a)),
+}
+
+-- The entries a channel gained between the marks [rsFrom] and [rsTo]: [rsLive] are those
+-- a local boundary can still act on, and [rsOlder] is the channel below [rsFrom].  The
+-- others rest while each variable of [rsOn] is free and at a level deeper than the
+-- boundary that reads them.
+public export data Resting a = Resting {
+  rsFrom : Int,
+  rsTo : Int,
+  rsLive : List a,
+  rsOlder : List a,
+  rsOn : List (Ref Tyvar),
+}
 
 -- U1b (#1482): ONE dict slot of a constrained callee — the interface the slot
 -- discharges, paired with the scheme-var id it is keyed on.
@@ -2565,10 +2586,12 @@ public export data InvocationBasis =
 -- arguments) and its authority binders, each name to one fresh cell shared by
 -- every occurrence in that signature.  A binder is an authority only where
 -- its written domain, an effect atom or an index names it; its domain is that
--- label's.
+-- label's.  [svKinds] are the slot kinds of the constructor variables the signature
+-- applies, where its interface or its constraints declare them.
 public export data SigVars = SigVars {
   svRows : List (String, Ref Effvar),
   svAuths : List (String, Ref Authvar),
+  svKinds : List (String, List Kind),
 }
 
 public export data ValueScheme = ValueScheme {
@@ -2689,9 +2712,13 @@ public export data PendingEscape = PendingEscape {
 
 -- The declared variables of one method body, by the id each is known by, and the span
 -- of the first unification that fixed one or made it another's.  A variable bound to
--- one the body introduced is followed under the new id.
+-- one the body introduced is followed under the new id.  [pwRows] are the row
+-- variables of an impl's head: a unification no other row can absorb fixes one of
+-- them (`fixesHeadRow`, compiler/types/tc_unify.mdk), and the impl is refused for it
+-- once its body is checked (`checkImplHeadRigidity`, compiler/types/tc_global.mdk).
 public export data PinWatch = PinWatch {
   pwVars : Ref (List (Int, String)),
+  pwRows : List (String, Ref Effvar),
   pwPins : Ref (List (String, Option Loc)),
 }
 

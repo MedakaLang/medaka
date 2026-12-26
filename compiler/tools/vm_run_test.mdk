@@ -543,7 +543,7 @@ test "VM CLI traps preserve prior output and coded errors" = expectAll [
   trapCase "println ([|10, 20|][7])" 1 ["E-INDEX-OOB", "index 7 out of bounds"],
   trapCase "println ([1, 2][-1])" 1 ["E-INDEX-OOB", "index -1 out of bounds"],
   trapCase "println ([|1, 2|].[0..4])" 1 [
-    "E-SLICE-OOB", "slice [0..3] out of bounds"
+    "E-SLICE-OOB", "slice [0..4] out of bounds"
   ],
   trapCase "exit 7" 7 [],
 ]
