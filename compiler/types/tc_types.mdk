@@ -2659,7 +2659,12 @@ public export data TcEnv = TcEnv {
 --     binder; a mismatch there can name a selectively imported head as the cause.
 --   dcArgument — while unifying one argument of an application with the slot it
 --     fills: the slot's type and the argument's, in that order.  A mismatch found
---     inside them names both whole types.
+--     inside them names both whole types.  The argument's type is absent while a
+--     part of an argument that builds a value is held to its slot, before the
+--     whole argument has a type.
+--   dcBuilding — while reading an argument that builds a value against the type
+--     its parameter declares: the application's head, as `dcCallee` has it, and
+--     that type.
 --   dcTupleCall — while applying a function to a tuple of as many elements as the
 --     function takes arguments: the help and the edit for a call written `f(a, b)`,
 --     which a mismatch there carries.
@@ -2752,7 +2757,8 @@ public export data DynCtx = DynCtx {
   dcDo : Option DoCtx,
   dcMethodMismatch : Option String,
   dcCallee : Option String,
-  dcArgument : Option (Mono, Mono),
+  dcArgument : Option (Mono, Option Mono),
+  dcBuilding : Option (Option String, Mono),
   dcTupleCall : Option (String, Option (Loc, String)),
   dcBlame : Option (Mono -> Mono -> Option Loc),
   dcPins : Option PinWatch,
@@ -2772,6 +2778,7 @@ dynFor mctx = DynCtx {
   dcMethodMismatch = None,
   dcCallee = None,
   dcArgument = None,
+  dcBuilding = None,
   dcTupleCall = None,
   dcBlame = None,
   dcPins = None,

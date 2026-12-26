@@ -1,5 +1,5 @@
 # META
-source_lines=4130
+source_lines=4137
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -2663,7 +2663,12 @@ public export data TcEnv = TcEnv {
 --     binder; a mismatch there can name a selectively imported head as the cause.
 --   dcArgument — while unifying one argument of an application with the slot it
 --     fills: the slot's type and the argument's, in that order.  A mismatch found
---     inside them names both whole types.
+--     inside them names both whole types.  The argument's type is absent while a
+--     part of an argument that builds a value is held to its slot, before the
+--     whole argument has a type.
+--   dcBuilding — while reading an argument that builds a value against the type
+--     its parameter declares: the application's head, as `dcCallee` has it, and
+--     that type.
 --   dcTupleCall — while applying a function to a tuple of as many elements as the
 --     function takes arguments: the help and the edit for a call written `f(a, b)`,
 --     which a mismatch there carries.
@@ -2756,7 +2761,8 @@ public export data DynCtx = DynCtx {
   dcDo : Option DoCtx,
   dcMethodMismatch : Option String,
   dcCallee : Option String,
-  dcArgument : Option (Mono, Mono),
+  dcArgument : Option (Mono, Option Mono),
+  dcBuilding : Option (Option String, Mono),
   dcTupleCall : Option (String, Option (Loc, String)),
   dcBlame : Option (Mono -> Mono -> Option Loc),
   dcPins : Option PinWatch,
@@ -2776,6 +2782,7 @@ dynFor mctx = DynCtx {
   dcMethodMismatch = None,
   dcCallee = None,
   dcArgument = None,
+  dcBuilding = None,
   dcTupleCall = None,
   dcBlame = None,
   dcPins = None,
@@ -4362,9 +4369,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "WholeLabelRead" () ((variant "WholeLabelRead" (ConNamed (field "wrFn" (TyCon "String")) (field "wrOrder" (TyCon "String")) (field "wrLabel" (TyCon "String")) (field "wrWhy" (TyApp (TyCon "Option") (TyCon "PathRefusal"))) (field "wrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "wrDeclared" (TyApp (TyCon "Option") (TyCon "Bool"))) (field "wrAwaited" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))) ())
 (DData Public "PendingEscape" () ((variant "PendingEscape" (ConNamed (field "peMember" (TyCon "String")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peMessage" (TyCon "String")) (field "peExtras" (TyApp (TyCon "List") (TyCon "Atom")))))) ())
 (DData Public "PinWatch" () ((variant "PinWatch" (ConNamed (field "pwVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))))) (field "pwRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "pwPins" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))) ())
-(DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcArgument" (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyCon "Mono")))) (field "dcTupleCall" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))) (field "dcBlame" (TyApp (TyCon "Option") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "dcPins" (TyApp (TyCon "Option") (TyCon "PinWatch"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcForcing" (TyCon "Bool")) (field "dcModule" (TyCon "ModuleCtx"))))) ())
+(DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcArgument" (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))) (field "dcBuilding" (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Mono")))) (field "dcTupleCall" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))) (field "dcBlame" (TyApp (TyCon "Option") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "dcPins" (TyApp (TyCon "Option") (TyCon "PinWatch"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcForcing" (TyCon "Bool")) (field "dcModule" (TyCon "ModuleCtx"))))) ())
 (DTypeSig true "dynFor" (TyFun (TyCon "ModuleCtx") (TyCon "DynCtx")))
-(DFunDef false "dynFor" ((PVar "mctx")) (ERecordCreate "DynCtx" ((fa "dcJoin" (EVar "None")) (fa "dcNonCovariant" (EVar "False")) (fa "dcDo" (EVar "None")) (fa "dcMethodMismatch" (EVar "None")) (fa "dcCallee" (EVar "None")) (fa "dcArgument" (EVar "None")) (fa "dcTupleCall" (EVar "None")) (fa "dcBlame" (EVar "None")) (fa "dcPins" (EVar "None")) (fa "dcGroup" (EVar "None")) (fa "dcPerformSites" (EVar "None")) (fa "dcForcing" (EVar "False")) (fa "dcModule" (EVar "mctx")))))
+(DFunDef false "dynFor" ((PVar "mctx")) (ERecordCreate "DynCtx" ((fa "dcJoin" (EVar "None")) (fa "dcNonCovariant" (EVar "False")) (fa "dcDo" (EVar "None")) (fa "dcMethodMismatch" (EVar "None")) (fa "dcCallee" (EVar "None")) (fa "dcArgument" (EVar "None")) (fa "dcBuilding" (EVar "None")) (fa "dcTupleCall" (EVar "None")) (fa "dcBlame" (EVar "None")) (fa "dcPins" (EVar "None")) (fa "dcGroup" (EVar "None")) (fa "dcPerformSites" (EVar "None")) (fa "dcForcing" (EVar "False")) (fa "dcModule" (EVar "mctx")))))
 (DData Public "SiteCtx" () ((variant "SiteCtx" (ConNamed (field "sxSite" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "sxInner" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Inner")))) (field "sxModule" (TyCon "ModuleCtx"))))) ())
 (DTypeSig true "siteFor" (TyFun (TyCon "ModuleCtx") (TyCon "SiteCtx")))
 (DFunDef false "siteFor" ((PVar "mctx")) (ERecordCreate "SiteCtx" ((fa "sxSite" (EVar "None")) (fa "sxInner" (EVar "None")) (fa "sxModule" (EVar "mctx")))))
@@ -4692,9 +4699,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "WholeLabelRead" () ((variant "WholeLabelRead" (ConNamed (field "wrFn" (TyCon "String")) (field "wrOrder" (TyCon "String")) (field "wrLabel" (TyCon "String")) (field "wrWhy" (TyApp (TyCon "Option") (TyCon "PathRefusal"))) (field "wrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "wrDeclared" (TyApp (TyCon "Option") (TyCon "Bool"))) (field "wrAwaited" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))) ())
 (DData Public "PendingEscape" () ((variant "PendingEscape" (ConNamed (field "peMember" (TyCon "String")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peMessage" (TyCon "String")) (field "peExtras" (TyApp (TyCon "List") (TyCon "Atom")))))) ())
 (DData Public "PinWatch" () ((variant "PinWatch" (ConNamed (field "pwVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))))) (field "pwRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "pwPins" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))) ())
-(DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcArgument" (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyCon "Mono")))) (field "dcTupleCall" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))) (field "dcBlame" (TyApp (TyCon "Option") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "dcPins" (TyApp (TyCon "Option") (TyCon "PinWatch"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcForcing" (TyCon "Bool")) (field "dcModule" (TyCon "ModuleCtx"))))) ())
+(DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcArgument" (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))) (field "dcBuilding" (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Mono")))) (field "dcTupleCall" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))) (field "dcBlame" (TyApp (TyCon "Option") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "dcPins" (TyApp (TyCon "Option") (TyCon "PinWatch"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcForcing" (TyCon "Bool")) (field "dcModule" (TyCon "ModuleCtx"))))) ())
 (DTypeSig true "dynFor" (TyFun (TyCon "ModuleCtx") (TyCon "DynCtx")))
-(DFunDef false "dynFor" ((PVar "mctx")) (ERecordCreate "DynCtx" ((fa "dcJoin" (EVar "None")) (fa "dcNonCovariant" (EVar "False")) (fa "dcDo" (EVar "None")) (fa "dcMethodMismatch" (EVar "None")) (fa "dcCallee" (EVar "None")) (fa "dcArgument" (EVar "None")) (fa "dcTupleCall" (EVar "None")) (fa "dcBlame" (EVar "None")) (fa "dcPins" (EVar "None")) (fa "dcGroup" (EVar "None")) (fa "dcPerformSites" (EVar "None")) (fa "dcForcing" (EVar "False")) (fa "dcModule" (EVar "mctx")))))
+(DFunDef false "dynFor" ((PVar "mctx")) (ERecordCreate "DynCtx" ((fa "dcJoin" (EVar "None")) (fa "dcNonCovariant" (EVar "False")) (fa "dcDo" (EVar "None")) (fa "dcMethodMismatch" (EVar "None")) (fa "dcCallee" (EVar "None")) (fa "dcArgument" (EVar "None")) (fa "dcBuilding" (EVar "None")) (fa "dcTupleCall" (EVar "None")) (fa "dcBlame" (EVar "None")) (fa "dcPins" (EVar "None")) (fa "dcGroup" (EVar "None")) (fa "dcPerformSites" (EVar "None")) (fa "dcForcing" (EVar "False")) (fa "dcModule" (EVar "mctx")))))
 (DData Public "SiteCtx" () ((variant "SiteCtx" (ConNamed (field "sxSite" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "sxInner" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Inner")))) (field "sxModule" (TyCon "ModuleCtx"))))) ())
 (DTypeSig true "siteFor" (TyFun (TyCon "ModuleCtx") (TyCon "SiteCtx")))
 (DFunDef false "siteFor" ((PVar "mctx")) (ERecordCreate "SiteCtx" ((fa "sxSite" (EVar "None")) (fa "sxInner" (EVar "None")) (fa "sxModule" (EVar "mctx")))))

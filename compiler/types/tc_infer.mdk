@@ -1996,7 +1996,16 @@ inferPart env e slot =
 partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 partInto env e slot actual = match normalize actual
   TQual _ _ | TVar _ => actual
-  _ => checkedInto env e slot actual
+  _ => checkedInto (inArgumentBuilt env) e slot actual
+
+-- [env] for holding a part to its slot: a mismatch there is inside the
+-- argument being built, if one is, and says which parameter that is.
+inArgumentBuilt : TcEnv -> TcEnv
+inArgumentBuilt env = match env.teDyn.dcBuilding
+  Some (callee, domain) => { env |
+    teDyn = { env.teDyn | dcCallee = callee, dcArgument = Some (domain, None) },
+  }
+  None => env
 
 -- Whether [e] builds a new value: a list, a cons, a tuple, or an application,
 -- whose result nothing else holds yet (a pipe is an application, and a `do`
@@ -2015,16 +2024,24 @@ buildsValue _ = False
 
 -- An argument that builds a new value meets the qualifier its parameter
 -- declares as a declared binding's right-hand side meets its own.
-inferArgument : TcEnv -> Expr -> Mono -> Mono
-inferArgument env x ft = match normalize ft
-  TFun domain _ _ => inferArgumentAt env x domain
+inferArgument : TcEnv -> Expr -> Expr -> Mono -> Mono
+inferArgument env f x ft = match normalize ft
+  TFun domain _ _ => inferArgumentAt env (calleeName env f) x domain
   _ => infer env x
 
--- The same, for the parameter type [domain].
-inferArgumentAt : TcEnv -> Expr -> Mono -> Mono
-inferArgumentAt env x domain
-  | endsIn buildsValue x && monoHasQualifier domain = inferExpected env x domain
+-- The same, for the parameter type [domain] of the head [callee].
+inferArgumentAt : TcEnv -> Option String -> Expr -> Mono -> Mono
+inferArgumentAt env callee x domain
+  | endsIn buildsValue x && monoHasQualifier domain =
+    let building = { env.teDyn | dcBuilding = Some (callee, domain) }
+    inferExpected { env | teDyn = building } x domain
   | otherwise = infer env x
+
+-- The spelling of an application's head, when it is not a body-local binder.
+calleeName : TcEnv -> Expr -> Option String
+calleeName env appExpr = match appSpineName appExpr
+  Some name if not (lookupLocalFlag env name) => Some name
+  _ => None
 
 -- A constructor or a function applied to [args], read against [expected].  An
 -- argument stored at one of the parameters of the type the application builds
@@ -2065,7 +2082,12 @@ builtArgument env built expected (appSoFar, ft) x =
       let declared = match built
         Some res => atSlots res expected dom
         None => dom
-      inferCall env appSoFar x ft (inferArgumentAt env x declared)
+      inferCall
+        env
+        appSoFar
+        x
+        ft
+        (inferArgumentAt env (calleeName env appSoFar) x declared)
   settleFieldReads env.teDyn.dcModule False
   (EApp appSoFar x, res)
 
@@ -2077,7 +2099,7 @@ pipedArgument env x ft expected = match normalize ft
     res
     expected => match parameterSlot dom (Some res) expected
     Some slot => inferPart env x slot
-    None => inferArgumentAt env x (atSlots res expected dom)
+    None => inferArgumentAt env None x (atSlots res expected dom)
   _ => infer env x
 
 -- Whether [res], the type an application builds, can be read against
@@ -2300,7 +2322,7 @@ inferAppExpr env f x = match lamUnderLoc x
     res
   None =>
     let ft = infer env f
-    let xt = inferArgument env x ft
+    let xt = inferArgument env f x ft
     let res = inferCall env f x ft xt
     -- An argument fixes what an earlier one left open: the receiver of a field
     -- read inside a lambda takes its type from the list the lambda is mapped over.
@@ -2680,11 +2702,9 @@ appCalleeExpr _ = None
 applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
 applicationRow env appExpr ft xt result = match normalize ft
   TFun dom row res =>
-    let callee = match appSpineName appExpr
-      Some name if not (lookupLocalFlag env name) => Some name
-      _ => None
-    let calleeDyn = { env.teDyn | dcCallee = callee }
-    let argEnv = { env | teDyn = { calleeDyn | dcArgument = Some (dom, xt) } }
+    let calleeDyn = { env.teDyn | dcCallee = calleeName env appExpr }
+    let argEnv =
+      { env | teDyn = { calleeDyn | dcArgument = Some (dom, Some xt) } }
     argumentInto argEnv (appArgExpr appExpr) dom xt
     bindFrom calleeDyn result res
     recordCalleeBound env appExpr row

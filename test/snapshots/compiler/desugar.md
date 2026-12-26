@@ -1,5 +1,5 @@
 # META
-source_lines=1832
+source_lines=1875
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -15,6 +15,7 @@ stages=DESUGAR,MARK
 import support.stage_count.{stageBump}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
+  variantFieldTys,
   OpPlace(..),
   unwrittenOp,
   ImplSource(..),
@@ -75,6 +76,7 @@ import frontend.ast.{
   Route(..),
 }
 import support.util.{
+  isEmptyL,
   listLen,
   joinWith,
   contains,
@@ -797,10 +799,16 @@ expandDecl : Decl -> List Decl
 -- #1110: record UPDATE — `deriving` is consumed here, identity must survive it.
 expandDecl (d@(DData { dataName = name, dataParams = params, dataParamKinds = kinds, dataCtors = variants, dataDerives = derives })) =
   DData { d | dataDerives = [] }
-    :: deriveImpls (deriveForData name params kinds variants) derives
+    :: (if isEmptyL (appliedParams params variants) then
+      deriveImpls (deriveForData name params kinds variants) derives
+    else
+      [])
 expandDecl (d@(DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = kinds, newtypeCtor = con, newtypeFieldTy = fty, newtypeDerives = derives })) =
   DNewtype { d | newtypeDerives = [] }
-    :: deriveImpls (deriveForNewtype name params kinds con fty) derives
+    :: (if isEmptyL (appliedParams params [Variant con (ConPos [fty])]) then
+      deriveImpls (deriveForNewtype name params kinds con fty) derives
+    else
+      [])
 expandDecl d = [d]
 
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
@@ -918,18 +926,19 @@ declDeriveErrors (DData { dataName = name, dataParams = params, dataParamKinds =
   match derives
     [] => []
     _ =>
-      flatMap
-        (unknownDerive name (map fst (dataDerivers name params kinds variants)))
-        derives
+      let supported = map fst (dataDerivers name params kinds variants)
+      flatMap (unknownDerive name supported) derives
+        ++ flatMap
+          (appliedParamDerive name supported (appliedParams params variants))
+          derives
 declDeriveErrors (DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = kinds, newtypeCtor = con, newtypeFieldTy = fty, newtypeDerives = derives }) =
   match derives
     [] => []
     _ =>
-      flatMap
-        (unknownDerive
-          name
-          (map fst (newtypeDerivers name params kinds con fty)))
-        derives
+      let supported = map fst (newtypeDerivers name params kinds con fty)
+      let applied = appliedParams params [Variant con (ConPos [fty])]
+      flatMap (unknownDerive name supported) derives
+        ++ flatMap (appliedParamDerive name supported applied) derives
 declDeriveErrors (DAttrib _ d) = declDeriveErrors d
 declDeriveErrors _ = []
 
@@ -937,6 +946,40 @@ unknownDerive : String -> List String -> DeriveRef -> List (String, Option Loc)
 unknownDerive tyName supported (DeriveRef n loc)
   | contains n supported = []
   | otherwise = [(cannotDeriveMsg tyName supported n, loc)]
+
+-- A deriver's impl asks its interface of each type parameter alone
+-- (`requires Eq f`), which a parameter a field applies to arguments (`f Int`)
+-- cannot answer, so no impl is generated for such a type (`expandDecl`) and
+-- each derive that has a deriver is reported here, at its own name.
+appliedParamDerive : String ->
+  List String ->
+  List String ->
+  DeriveRef ->
+  List (String, Option Loc)
+appliedParamDerive tyName supported (p :: _) (DeriveRef n loc)
+  | contains n supported = [(appliedParamMsg tyName n p, loc)]
+appliedParamDerive _ _ _ _ = []
+
+appliedParamMsg : String -> String -> String -> String
+appliedParamMsg tyName n p =
+  "cannot derive `\{n}` for `\{tyName}`: a field applies the parameter `\{p}` to arguments, and a derived impl asks `\{n}` of each parameter alone; write `impl \{n} (\{tyName} …)` by hand, with a `requires` on that field's type"
+
+-- The parameters among [params] that a field of [variants] applies to arguments.
+appliedParams : List String -> List Variant -> List String
+appliedParams params variants =
+  flatMap (appliedIn params) (flatMap variantFieldTys variants)
+
+appliedIn : List String -> Ty -> List String
+appliedIn params (TyApp (TyVar p) x) =
+  (if contains p params then [p] else []) ++ appliedIn params x
+appliedIn params (TyApp f x) = appliedIn params f ++ appliedIn params x
+appliedIn params (TyFun a b) = appliedIn params a ++ appliedIn params b
+appliedIn params (TyTuple ts) = flatMap (appliedIn params) ts
+appliedIn params (TyEffect _ _ t) = appliedIn params t
+appliedIn params (TyConstrained _ t) = appliedIn params t
+appliedIn params (TyNamed _ t _) = appliedIn params t
+appliedIn params (TyQual t _ _) = appliedIn params t
+appliedIn _ (TyVar _ | TyCon {} | TyRow _ _ _ | TyAuth _ _) = []
 
 -- Reports what was OBSERVED (no deriver claims this name), not a conclusion
 -- ("unknown interface") — `Num` IS a real interface, it just has no deriver here.
@@ -1838,8 +1881,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "stripLocP" false) (mem "placedPat" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "variantFieldTys" false) (mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "stripLocP" false) (mem "placedPat" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
@@ -2118,8 +2161,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "doCont" (PWild (POr (PCon "PWild") (PCon "PLoc" PWild (PCon "PWild"))) (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "body")))
 (DFunDef false "doCont" ((PVar "site") (PVar "pat") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "doX")))) (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "doX"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "body")))))))
 (DTypeSig false "expandDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives"))))
-(DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives"))))
+(DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EIf (EApp (EVar "isEmptyL") (EApp (EApp (EVar "appliedParams") (EVar "params")) (EVar "variants"))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives")) (EListLit))))
+(DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EIf (EApp (EVar "isEmptyL") (EApp (EApp (EVar "appliedParams") (EVar "params")) (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty"))))))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives")) (EListLit))))
 (DFunDef false "expandDecl" ((PVar "d")) (EListLit (EVar "d")))
 (DTypeSig false "deriveImpls" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "deriveImpls" (PWild (PList)) (EListLit))
@@ -2138,12 +2181,29 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "checkDerives" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "checkDerives" ((PVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "declDeriveErrors")) (EVar "decls")))
 (DTypeSig false "declDeriveErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "declDeriveErrors" ((PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))))) (EVar "derives")))))
-(DFunDef false "declDeriveErrors" ((PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EApp (EVar "newtypeDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))))) (EVar "derives")))))
+(DFunDef false "declDeriveErrors" ((PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "supported") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EVar "supported"))) (EVar "derives")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "appliedParamDerive") (EVar "name")) (EVar "supported")) (EApp (EApp (EVar "appliedParams") (EVar "params")) (EVar "variants")))) (EVar "derives"))))))))
+(DFunDef false "declDeriveErrors" ((PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "supported") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EApp (EVar "newtypeDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty")))) (DoLet false false (PVar "applied") (EApp (EApp (EVar "appliedParams") (EVar "params")) (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty"))))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EVar "supported"))) (EVar "derives")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "appliedParamDerive") (EVar "name")) (EVar "supported")) (EVar "applied"))) (EVar "derives"))))))))
 (DFunDef false "declDeriveErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declDeriveErrors") (EVar "d")))
 (DFunDef false "declDeriveErrors" (PWild) (EListLit))
 (DTypeSig false "unknownDerive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeriveRef") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
 (DFunDef false "unknownDerive" ((PVar "tyName") (PVar "supported") (PCon "DeriveRef" (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "supported")) (EListLit) (EIf (EVar "otherwise") (EListLit (ETuple (EApp (EApp (EApp (EVar "cannotDeriveMsg") (EVar "tyName")) (EVar "supported")) (EVar "n")) (EVar "loc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "appliedParamDerive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeriveRef") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))))
+(DFunDef false "appliedParamDerive" ((PVar "tyName") (PVar "supported") (PCons (PVar "p") PWild) (PCon "DeriveRef" (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "supported")) (EListLit (ETuple (EApp (EApp (EApp (EVar "appliedParamMsg") (EVar "tyName")) (EVar "n")) (EVar "p")) (EVar "loc"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "appliedParamDerive" (PWild PWild PWild PWild) (EListLit))
+(DTypeSig false "appliedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "appliedParamMsg" ((PVar "tyName") (PVar "n") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot derive `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "`: a field applies the parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` to arguments, and a derived impl asks `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` of each parameter alone; write `impl "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString " …)` by hand, with a `requires` on that field's type"))))
+(DTypeSig false "appliedParams" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "appliedParams" ((PVar "params") (PVar "variants")) (EApp (EApp (EVar "flatMap") (EApp (EVar "appliedIn") (EVar "params"))) (EApp (EApp (EVar "flatMap") (EVar "variantFieldTys")) (EVar "variants"))))
+(DTypeSig false "appliedIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyApp" (PCon "TyVar" (PVar "p")) (PVar "x"))) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "p")) (EVar "params")) (EListLit (EVar "p")) (EListLit)) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "x"))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "f")) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "x"))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "a")) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "b"))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "appliedIn") (EVar "params"))) (EVar "ts")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" (PWild (POr (PCon "TyVar" PWild) (PRec "TyCon" () false) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig false "cannotDeriveMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "cannotDeriveMsg" ((PVar "tyName") (PVar "supported") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot derive `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "`; supported: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "supported")))) (ELit (LString ""))))
 (DTypeSig false "applyDeriveParams" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))
@@ -2489,8 +2549,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "stripLocP" false) (mem "placedPat" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "variantFieldTys" false) (mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "stripLocP" false) (mem "placedPat" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
@@ -2769,8 +2829,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "doCont" (PWild (POr (PCon "PWild") (PCon "PLoc" PWild (PCon "PWild"))) (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "body")))
 (DFunDef false "doCont" ((PVar "site") (PVar "pat") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "doX")))) (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "doX"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "body")))))))
 (DTypeSig false "expandDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives"))))
-(DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives"))))
+(DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EIf (EApp (EVar "isEmptyL") (EApp (EApp (EVar "appliedParams") (EVar "params")) (EVar "variants"))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives")) (EListLit))))
+(DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EIf (EApp (EVar "isEmptyL") (EApp (EApp (EVar "appliedParams") (EVar "params")) (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty"))))))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives")) (EListLit))))
 (DFunDef false "expandDecl" ((PVar "d")) (EListLit (EVar "d")))
 (DTypeSig false "deriveImpls" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "deriveImpls" (PWild (PList)) (EListLit))
@@ -2789,12 +2849,29 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "checkDerives" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "checkDerives" ((PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "declDeriveErrors")) (EVar "decls")))
 (DTypeSig false "declDeriveErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "declDeriveErrors" ((PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))))) (EVar "derives")))))
-(DFunDef false "declDeriveErrors" ((PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EApp (EVar "newtypeDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))))) (EVar "derives")))))
+(DFunDef false "declDeriveErrors" ((PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "supported") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants")))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EVar "supported"))) (EVar "derives")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "appliedParamDerive") (EVar "name")) (EVar "supported")) (EApp (EApp (EVar "appliedParams") (EVar "params")) (EVar "variants")))) (EVar "derives"))))))))
+(DFunDef false "declDeriveErrors" ((PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false)) (EMatch (EVar "derives") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "supported") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EApp (EApp (EVar "newtypeDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty")))) (DoLet false false (PVar "applied") (EApp (EApp (EVar "appliedParams") (EVar "params")) (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty"))))))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "unknownDerive") (EVar "name")) (EVar "supported"))) (EVar "derives")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "appliedParamDerive") (EVar "name")) (EVar "supported")) (EVar "applied"))) (EVar "derives"))))))))
 (DFunDef false "declDeriveErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declDeriveErrors") (EVar "d")))
 (DFunDef false "declDeriveErrors" (PWild) (EListLit))
 (DTypeSig false "unknownDerive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeriveRef") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
 (DFunDef false "unknownDerive" ((PVar "tyName") (PVar "supported") (PCon "DeriveRef" (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "supported")) (EListLit) (EIf (EVar "otherwise") (EListLit (ETuple (EApp (EApp (EApp (EVar "cannotDeriveMsg") (EVar "tyName")) (EVar "supported")) (EVar "n")) (EVar "loc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "appliedParamDerive" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeriveRef") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))))
+(DFunDef false "appliedParamDerive" ((PVar "tyName") (PVar "supported") (PCons (PVar "p") PWild) (PCon "DeriveRef" (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "supported")) (EListLit (ETuple (EApp (EApp (EApp (EVar "appliedParamMsg") (EVar "tyName")) (EVar "n")) (EVar "p")) (EVar "loc"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "appliedParamDerive" (PWild PWild PWild PWild) (EListLit))
+(DTypeSig false "appliedParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "appliedParamMsg" ((PVar "tyName") (PVar "n") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot derive `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "`: a field applies the parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` to arguments, and a derived impl asks `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` of each parameter alone; write `impl "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString " …)` by hand, with a `requires` on that field's type"))))
+(DTypeSig false "appliedParams" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "appliedParams" ((PVar "params") (PVar "variants")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "appliedIn") (EVar "params"))) (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldTys")) (EVar "variants"))))
+(DTypeSig false "appliedIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyApp" (PCon "TyVar" (PVar "p")) (PVar "x"))) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "p")) (EVar "params")) (EListLit (EVar "p")) (EListLit)) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "x"))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "f")) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "x"))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "a")) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "b"))))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "appliedIn") (EVar "params"))) (EVar "ts")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyConstrained" PWild (PVar "t"))) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" ((PVar "params") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "appliedIn") (EVar "params")) (EVar "t")))
+(DFunDef false "appliedIn" (PWild (POr (PCon "TyVar" PWild) (PRec "TyCon" () false) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig false "cannotDeriveMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "cannotDeriveMsg" ((PVar "tyName") (PVar "supported") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot derive `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "`; supported: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "supported")))) (ELit (LString ""))))
 (DTypeSig false "applyDeriveParams" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))

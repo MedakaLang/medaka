@@ -11,6 +11,7 @@
 import support.stage_count.{stageBump}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
+  variantFieldTys,
   OpPlace(..),
   unwrittenOp,
   ImplSource(..),
@@ -71,6 +72,7 @@ import frontend.ast.{
   Route(..),
 }
 import support.util.{
+  isEmptyL,
   listLen,
   joinWith,
   contains,
@@ -793,10 +795,16 @@ expandDecl : Decl -> List Decl
 -- #1110: record UPDATE — `deriving` is consumed here, identity must survive it.
 expandDecl (d@(DData { dataName = name, dataParams = params, dataParamKinds = kinds, dataCtors = variants, dataDerives = derives })) =
   DData { d | dataDerives = [] }
-    :: deriveImpls (deriveForData name params kinds variants) derives
+    :: (if isEmptyL (appliedParams params variants) then
+      deriveImpls (deriveForData name params kinds variants) derives
+    else
+      [])
 expandDecl (d@(DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = kinds, newtypeCtor = con, newtypeFieldTy = fty, newtypeDerives = derives })) =
   DNewtype { d | newtypeDerives = [] }
-    :: deriveImpls (deriveForNewtype name params kinds con fty) derives
+    :: (if isEmptyL (appliedParams params [Variant con (ConPos [fty])]) then
+      deriveImpls (deriveForNewtype name params kinds con fty) derives
+    else
+      [])
 expandDecl d = [d]
 
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
@@ -914,18 +922,19 @@ declDeriveErrors (DData { dataName = name, dataParams = params, dataParamKinds =
   match derives
     [] => []
     _ =>
-      flatMap
-        (unknownDerive name (map fst (dataDerivers name params kinds variants)))
-        derives
+      let supported = map fst (dataDerivers name params kinds variants)
+      flatMap (unknownDerive name supported) derives
+        ++ flatMap
+          (appliedParamDerive name supported (appliedParams params variants))
+          derives
 declDeriveErrors (DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = kinds, newtypeCtor = con, newtypeFieldTy = fty, newtypeDerives = derives }) =
   match derives
     [] => []
     _ =>
-      flatMap
-        (unknownDerive
-          name
-          (map fst (newtypeDerivers name params kinds con fty)))
-        derives
+      let supported = map fst (newtypeDerivers name params kinds con fty)
+      let applied = appliedParams params [Variant con (ConPos [fty])]
+      flatMap (unknownDerive name supported) derives
+        ++ flatMap (appliedParamDerive name supported applied) derives
 declDeriveErrors (DAttrib _ d) = declDeriveErrors d
 declDeriveErrors _ = []
 
@@ -933,6 +942,40 @@ unknownDerive : String -> List String -> DeriveRef -> List (String, Option Loc)
 unknownDerive tyName supported (DeriveRef n loc)
   | contains n supported = []
   | otherwise = [(cannotDeriveMsg tyName supported n, loc)]
+
+-- A deriver's impl asks its interface of each type parameter alone
+-- (`requires Eq f`), which a parameter a field applies to arguments (`f Int`)
+-- cannot answer, so no impl is generated for such a type (`expandDecl`) and
+-- each derive that has a deriver is reported here, at its own name.
+appliedParamDerive : String ->
+  List String ->
+  List String ->
+  DeriveRef ->
+  List (String, Option Loc)
+appliedParamDerive tyName supported (p :: _) (DeriveRef n loc)
+  | contains n supported = [(appliedParamMsg tyName n p, loc)]
+appliedParamDerive _ _ _ _ = []
+
+appliedParamMsg : String -> String -> String -> String
+appliedParamMsg tyName n p =
+  "cannot derive `\{n}` for `\{tyName}`: a field applies the parameter `\{p}` to arguments, and a derived impl asks `\{n}` of each parameter alone; write `impl \{n} (\{tyName} …)` by hand, with a `requires` on that field's type"
+
+-- The parameters among [params] that a field of [variants] applies to arguments.
+appliedParams : List String -> List Variant -> List String
+appliedParams params variants =
+  flatMap (appliedIn params) (flatMap variantFieldTys variants)
+
+appliedIn : List String -> Ty -> List String
+appliedIn params (TyApp (TyVar p) x) =
+  (if contains p params then [p] else []) ++ appliedIn params x
+appliedIn params (TyApp f x) = appliedIn params f ++ appliedIn params x
+appliedIn params (TyFun a b) = appliedIn params a ++ appliedIn params b
+appliedIn params (TyTuple ts) = flatMap (appliedIn params) ts
+appliedIn params (TyEffect _ _ t) = appliedIn params t
+appliedIn params (TyConstrained _ t) = appliedIn params t
+appliedIn params (TyNamed _ t _) = appliedIn params t
+appliedIn params (TyQual t _ _) = appliedIn params t
+appliedIn _ (TyVar _ | TyCon {} | TyRow _ _ _ | TyAuth _ _) = []
 
 -- Reports what was OBSERVED (no deriver claims this name), not a conclusion
 -- ("unknown interface") — `Num` IS a real interface, it just has no deriver here.
