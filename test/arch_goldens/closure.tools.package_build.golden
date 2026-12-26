@@ -103,6 +103,7 @@ support.diag_codes
 support.display_text
 support.foreign_names
 support.manifest
+support.name_index
 support.opcount
 support.ordmap
 support.path
