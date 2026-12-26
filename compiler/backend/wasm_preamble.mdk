@@ -8,7 +8,9 @@ import backend.wasm_demand.{
   helperOrder, hasWasmHelper, jsWireParam, jsWireResult, unaryF64Sig,
   binaryF64Sig
 }
-import backend.wasm_demand.{JsImport(..)}
+import backend.wasm_demand.{
+  JsImport(..), closTypeName, directArityMax, slotTypeName
+}
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
   defineSymbol
@@ -84,100 +86,136 @@ importLines = [
 -- which kills the native backend's table-miss miscompile class by construction.
 --
 --   $argarr  = (array (mut (ref null eq)))  — args / captured-env vector
---   $codety  = (func (param $self (ref eq)) (param $args (ref $argarr))
---                     (result (ref eq)))    — ONE uniform code signature (no
---                     per-arity funcref type; over/under/exact stay uniform)
---   $clos    = (struct $code $arity $env)   — funcref + arity + spill/env array
+--   $clos    = (struct $arity $env)         — what every closure cell starts with
+--   $closN   = $clos + $code                — N parameters, 1 to `directArityMax`; its
+--                     code is a `$slotN+1`: the closure itself, then the operands
+--   $closn   = $clos + $code                — any other count; its code is a $codety,
+--                     (func (param $self (ref eq)) (param $args (ref $argarr)) (result (ref eq)))
 --
--- A lifted lambda reads its captures from `self`'s $env array and its params from
--- the $args array.  A capture-free top-level fn used as a VALUE gets a wrapper
+-- A lifted lambda reads its captures from `self`'s $env array.  A capture-free top-level fn used as a VALUE gets a wrapper
 -- closure (arity = param count, env = []).  Direct saturated top-level calls stay
 -- a plain `call` (the fast path) and never touch this machinery.
 export
 closTypeLines : List String
-closTypeLines = [
-  "    ;; ── §4 closure ABI (arity-in-struct, uniform code sig) ──",
-  "    (type $argarr (array (mut (ref null eq))))",
-  "    (type $codety (func (param (ref eq)) (param (ref $argarr)) (result (ref eq))))",
-  "    (type $clos (sub (struct (field $code (ref $codety)) (field $arity i32) (field $env (ref $argarr)))))"
-]
+closTypeLines =
+  [
+      "    ;; ── §4 closure ABI (one cell type an arity, code taking its operands) ──",
+      "    (type $argarr (array (mut (ref null eq))))",
+      "    (type $codety (func (param (ref eq)) (param (ref $argarr)) (result (ref eq))))",
+      "    (type $clos (sub (struct (field $arity i32) (field $env (ref $argarr)))))",
+      "    (type $closn (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $codety)))))",
+    ]
+    ++ map
+      (n => "    (type $\{closTypeName n} (sub final $clos (struct (field $arity i32) (field $env (ref $argarr)) (field $code (ref $\{slotTypeName (n + 1)})))))")
+      [1..=directArityMax]
 
 -- the universal apply runtime (emitted once, after the function defs).  `$__mdk_apply`
 -- takes a closure value + an args array and dispatches on the closure's arity:
 --   exact  (argc == arity) → return_call_ref the code (guaranteed-tail);
---   under  (argc <  arity) → build a PAP closure (env = [orig, partialArgs…],
---                            code = $mdk_pap) with the REMAINING arity;
---   over   (argc >  arity) → saturate the first `arity` args (call_ref), then
+--   under  (argc <  arity) → build a PAP closure (env = [orig, partialArgs…]) with the
+--                            REMAINING arity;
+--   over   (argc >  arity) → saturate the first `arity` args, then
 --                            return_call $__mdk_apply on the result with the surplus.
--- `$mdk_pap` is the PAP code: env[0] is the original closure, env[1..] the saved
--- partial args; it concatenates saved + incoming and re-applies the original.
+-- `$mdk_apN` applies a closure to N operands: a closure of N parameters is entered with
+-- them, any other goes through `$__mdk_apply`.  `$mdk_papN` is the code of a partial
+-- application N operands short: env[0] is the original closure, env[1..] the operands
+-- it was given.  `$mdk_pap` is the same past `directArityMax`, on an args array.
 export
 closApplyLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
-closApplyLines _callW tailW = [
-  "  ;; ── §4 universal apply runtime (exact / under-PAP / over-saturate) ──",
-  "  (func $mdk_pap (type $codety) (param $self (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
-  "    (local $c (ref $clos)) (local $env (ref $argarr)) (local $orig (ref eq))",
-  "    (local $ne i32) (local $na i32) (local $total (ref $argarr)) (local $i i32)",
-  "    (local.set $c (ref.cast (ref $clos) (local.get $self)))",
-  "    (local.set $env (struct.get $clos $env (local.get $c)))",
-  "    (local.set $orig (ref.as_non_null (array.get $argarr (local.get $env) (i32.const 0))))",
-  "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
-  "    (local.set $na (array.len (local.get $args)))",
-  "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (local.get $na))))",
-  "    (local.set $i (i32.const 0))",
-  "    (block $pd (loop $pl",
-  "      (br_if $pd (i32.ge_s (local.get $i) (local.get $ne)))",
-  "      (array.set $argarr (local.get $total) (local.get $i)",
-  "        (array.get $argarr (local.get $env) (i32.add (local.get $i) (i32.const 1))))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $pl)))",
-  "    (local.set $i (i32.const 0))",
-  "    (block $pd2 (loop $pl2",
-  "      (br_if $pd2 (i32.ge_s (local.get $i) (local.get $na)))",
-  "      (array.set $argarr (local.get $total) (i32.add (local.get $ne) (local.get $i))",
-  "        (array.get $argarr (local.get $args) (local.get $i)))",
-  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $pl2)))",
-  "    (\{tailW "__mdk_apply" 2} (local.get $orig) (local.get $total)))",
-  "  (func $__mdk_apply (param $f (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
-  "    (local $c (ref $clos)) (local $ar i32) (local $na i32)",
-  "    (local $sat (ref $argarr)) (local $surplus (ref $argarr)) (local $i i32) (local $r (ref eq))",
-  "    (local $penv (ref $argarr))",
-  "    (local.set $c (ref.cast (ref $clos) (local.get $f)))",
-  "    (local.set $ar (struct.get $clos $arity (local.get $c)))",
-  "    (local.set $na (array.len (local.get $args)))",
-  "    (if (result (ref eq)) (i32.eq (local.get $na) (local.get $ar))",
-  "      (then (return_call_ref $codety (local.get $f) (local.get $args) (struct.get $clos $code (local.get $c))))",
-  "      (else",
-  "        (if (result (ref eq)) (i32.lt_s (local.get $na) (local.get $ar))",
-  "          (then",
-  "            (local.set $penv (array.new $argarr (ref.null eq) (i32.add (local.get $na) (i32.const 1))))",
-  "            (array.set $argarr (local.get $penv) (i32.const 0) (local.get $f))",
-  "            (local.set $i (i32.const 0))",
-  "            (block $ud (loop $ul",
-  "              (br_if $ud (i32.ge_s (local.get $i) (local.get $na)))",
-  "              (array.set $argarr (local.get $penv) (i32.add (local.get $i) (i32.const 1))",
-  "                (array.get $argarr (local.get $args) (local.get $i)))",
-  "              (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $ul)))",
-  "            (struct.new $clos (ref.func $mdk_pap) (i32.sub (local.get $ar) (local.get $na)) (local.get $penv)))",
-  "          (else",
-  "            (local.set $sat (array.new $argarr (ref.null eq) (local.get $ar)))",
-  "            (local.set $i (i32.const 0))",
-  "            (block $sd (loop $sl",
-  "              (br_if $sd (i32.ge_s (local.get $i) (local.get $ar)))",
-  "              (array.set $argarr (local.get $sat) (local.get $i)",
-  "                (array.get $argarr (local.get $args) (local.get $i)))",
-  "              (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $sl)))",
-  "            (local.set $r (call_ref $codety (local.get $f) (local.get $sat) (struct.get $clos $code (local.get $c))))",
-  "            (local.set $surplus (array.new $argarr (ref.null eq) (i32.sub (local.get $na) (local.get $ar))))",
-  "            (local.set $i (i32.const 0))",
-  "            (block $od (loop $ol",
-  "              (br_if $od (i32.ge_s (local.get $i) (i32.sub (local.get $na) (local.get $ar))))",
-  "              (array.set $argarr (local.get $surplus) (local.get $i)",
-  "                (array.get $argarr (local.get $args) (i32.add (local.get $i) (local.get $ar))))",
-  "              (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $ol)))",
-  "            (\{tailW "__mdk_apply" 2} (local.get $r) (local.get $surplus)))))))",
-]
+closApplyLines callW tailW =
+  [
+      "  ;; ── §4 universal apply runtime (exact / under-PAP / over-saturate) ──",
+      "  (func $mdk_pap (type $codety) (param $self (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
+      "    (local $env (ref $argarr)) (local $ne i32) (local $na i32) (local $total (ref $argarr))",
+      "    (local.set $env (struct.get $clos $env (ref.cast (ref $clos) (local.get $self))))",
+      "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
+      "    (local.set $na (array.len (local.get $args)))",
+      "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (local.get $na))))",
+      "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
+      "    (array.copy $argarr $argarr (local.get $total) (local.get $ne) (local.get $args) (i32.const 0) (local.get $na))",
+      "    (\{tailW "__mdk_apply" 2} (ref.as_non_null (array.get $argarr (local.get $env) (i32.const 0))) (local.get $total)))",
+      "  (func $__mdk_apply (param $f (ref eq)) (param $args (ref $argarr)) (result (ref eq))",
+      "    (local $ar i32) (local $na i32) (local $part (ref $argarr)) (local $r (ref eq))",
+      "    (local.set $ar (struct.get $clos $arity (ref.cast (ref $clos) (local.get $f))))",
+      "    (local.set $na (array.len (local.get $args)))",
+      "    (if (i32.eq (local.get $na) (local.get $ar))",
+      "      (then",
+    ]
+    ++ map
+      (n => "        (if (ref.test (ref $\{closTypeName n}) (local.get $f)) (then (return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "args" i}") [0..n])} (struct.get $\{closTypeName n} $code (ref.cast (ref $\{closTypeName n}) (local.get $f))))))")
+      [1..=directArityMax]
+    ++ [
+      "        (return_call_ref $codety (local.get $f) (local.get $args) (struct.get $closn $code (ref.cast (ref $closn) (local.get $f))))))",
+      "    (if (i32.lt_s (local.get $na) (local.get $ar))",
+      "      (then",
+      "        (local.set $ar (i32.sub (local.get $ar) (local.get $na)))",
+      "        (local.set $part (array.new $argarr (local.get $f) (i32.add (local.get $na) (i32.const 1))))",
+      "        (array.copy $argarr $argarr (local.get $part) (i32.const 1) (local.get $args) (i32.const 0) (local.get $na))",
+    ]
+    ++ map
+      (n => "        (if (i32.eq (local.get $ar) (i32.const \{n})) (then (return (struct.new $\{closTypeName n} (local.get $ar) (local.get $part) (ref.func $mdk_pap\{n})))))")
+      [1..=directArityMax]
+    ++ [
+      "        (return (struct.new $closn (local.get $ar) (local.get $part) (ref.func $mdk_pap)))))",
+      "    (local.set $part (array.new $argarr (ref.null eq) (local.get $ar)))",
+      "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (i32.const 0) (local.get $ar))",
+      "    (local.set $r (\{callW "__mdk_apply" 2} (local.get $f) (local.get $part)))",
+      "    (local.set $part (array.new $argarr (ref.null eq) (i32.sub (local.get $na) (local.get $ar))))",
+      "    (array.copy $argarr $argarr (local.get $part) (i32.const 0) (local.get $args) (local.get $ar) (i32.sub (local.get $na) (local.get $ar)))",
+      "    (\{tailW "__mdk_apply" 2} (local.get $r) (local.get $part)))",
+    ]
+    ++ flatMap (applyOfW tailW) [1..=directArityMax]
+    ++ flatMap (papOfW tailW) [1..=directArityMax]
+
+-- item [i] of the argument array in local [arr]
+argItemW : String -> Int -> String
+argItemW arr i =
+  "(ref.as_non_null (array.get $argarr (local.get $\{arr}) (i32.const \{i})))"
+
+-- the operands `$a0`.. of a function taking a closure and [n] of them
+operandParamsW : Int -> String
+operandParamsW n = joinWith "" (map (i => " (param $a\{i} (ref eq))") [0..n])
+
+operandReadsW : Int -> String
+operandReadsW n = joinWith "" (map (i => " (local.get $a\{i})") [0..n])
+
+applyOfW : (String -> Int -> String) -> Int -> List String
+applyOfW tailW n =
+  let cell = "(ref $\{closTypeName n})"
+  [
+    "  (func $mdk_ap\{n} (param $f (ref eq))\{operandParamsW n} (result (ref eq))",
+    "    (if (ref.test \{cell} (local.get $f))",
+    "      (then (return_call_ref $\{slotTypeName (n + 1)} (local.get $f)\{operandReadsW n} (struct.get $\{closTypeName n} $code (ref.cast \{cell} (local.get $f))))))",
+    "    (\{tailW "__mdk_apply" 2} (local.get $f) (array.new_fixed $argarr \{n}\{operandReadsW n})))",
+  ]
+
+-- A partial application [n] operands short, whose original has [n] parameters more than
+-- it was given: entered directly where those are at most `directArityMax`.
+papOfW : (String -> Int -> String) -> Int -> List String
+papOfW tailW n =
+  let direct given =
+    let cell = closTypeName (given + n)
+    "    (if (i32.eq (array.len (local.get $env)) (i32.const \{given + 1})) (then (return_call_ref $\{slotTypeName (given + n + 1)} (local.get $f)\{joinWith "" (map (i => " \{argItemW "env" i}") [1..=given])}\{operandReadsW n} (struct.get $\{cell} $code (ref.cast (ref $\{cell}) (local.get $f))))))"
+  [
+      "  (func $mdk_pap\{n} (type $\{slotTypeName (n + 1)}) (param $self (ref eq))\{operandParamsW n} (result (ref eq))",
+      "    (local $env (ref $argarr)) (local $f (ref eq)) (local $total (ref $argarr)) (local $ne i32)",
+      "    (local.set $env (struct.get $clos $env (ref.cast (ref $\{closTypeName n}) (local.get $self))))",
+      "    (local.set $f \{argItemW "env" 0})",
+    ]
+    ++ map direct [1..=directArityMax - n]
+    ++ [
+      "    (local.set $ne (i32.sub (array.len (local.get $env)) (i32.const 1)))",
+      "    (local.set $total (array.new $argarr (ref.null eq) (i32.add (local.get $ne) (i32.const \{n}))))",
+      "    (array.copy $argarr $argarr (local.get $total) (i32.const 0) (local.get $env) (i32.const 1) (local.get $ne))",
+    ]
+    ++ map
+      (i => "    (array.set $argarr (local.get $total) (i32.add (local.get $ne) (i32.const \{i})) (local.get $a\{i}))")
+      [0..n]
+    ++ [
+      "    (\{tailW "__mdk_apply" 2} (local.get $f) (local.get $total)))"
+    ]
 
 -- the SCALAR-only preamble (no ADTs in the program): the W2 shape verbatim — an
 -- empty forward-compat rec group + the imports.  Kept byte-identical to the W2

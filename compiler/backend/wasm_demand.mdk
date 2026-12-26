@@ -1858,7 +1858,7 @@ physicalTypes constructors (cp@(CProgram _ _ ctorTypes _ _ _)) True clos rep =
           "T_Result", "C_Ok", "C_Err", "T_Ordering"
         ]
         ++ map slotTypeName (slotTypeArities cp)
-        ++ (if clos then ["argarr", "codety", "clos"] else [])
+        ++ (if clos then closPhysicalTypes else [])
         ++ (if hasUse rep UseStr then ["str", "u8arr"] else [])
         ++ (if hasUse rep UseList then ["T_List", "C_Cons"] else [])
         ++ flatMap
@@ -1891,6 +1891,41 @@ physicalTypes constructors (cp@(CProgram _ _ ctorTypes _ _ _)) True clos rep =
 export
 slotTypeName : Int -> String
 slotTypeName n = "slot" ++ intToString n
+
+-- A closure of at most this many parameters takes them as operands and is a cell of
+-- its own type, `$clos1` to `$clos4`: one type test tells its arity and gives a typed
+-- reference to its code.  Any other closure is a `$closn`, which takes an argument
+-- array and holds its arity.  All are `$clos` cells: an arity, then the captures.
+export
+directArityMax : Int
+directArityMax = 4
+
+export
+isDirectArity : Int -> Bool
+isDirectArity arity = arity >= 1 && arity <= directArityMax
+
+-- the closure cell type of [arity] parameters
+export
+closTypeName : Int -> String
+closTypeName arity =
+  if isDirectArity arity then
+    "clos" ++ intToString arity
+  else
+    "closn"
+
+-- the types a program with closures declares for them
+closPhysicalTypes : List String
+closPhysicalTypes =
+  ["argarr", "codety", "clos", "closn"]
+    ++ flatMap (n => [closTypeName n, slotTypeName (n + 1)]) directArities
+
+directArities : List Int
+directArities = [1..=directArityMax]
+
+-- the partial application codes, by the number of parameters still to come
+export
+papNames : List String
+papNames = "mdk_pap" :: map (n => "mdk_pap" ++ intToString n) directArities
 
 -- The widest slot function type the type section declares.
 export
@@ -2040,7 +2075,15 @@ helperManifest plan name =
 
 helperManifestWith : Bool -> List String -> Bool -> String -> HelperManifest
 helperManifestWith _ _ _ "closApplyLines" =
-  helperFunctions [("mdk_pap", 2), ("__mdk_apply", 2)] []
+  helperFunctions
+    ([("mdk_pap", 2), ("__mdk_apply", 2)]
+      ++ flatMap
+        (n => [
+          ("mdk_pap" ++ intToString n, n + 1),
+          ("mdk_ap" ++ intToString n, n + 1),
+        ])
+        directArities)
+    []
 helperManifestWith _ _ _ "ioRuntimeLines" =
   helperFunctions
     [
@@ -2895,7 +2938,7 @@ helperTypes : String -> List String
 helperTypes "appendRuntimeLines" = ["C_Cons", "str"]
 helperTypes "byteBlockRuntimeLines" = ["arr", "str", "u8arr"]
 helperTypes "charFromCodeRuntimeLines" = ["C_Some"]
-helperTypes "closApplyLines" = ["argarr", "clos"]
+helperTypes "closApplyLines" = closPhysicalTypes
 helperTypes "floatRuntimeLines" = ["float", "str", "u8arr"]
 helperTypes "floatFixedLines" = ["str", "u8arr"]
 helperTypes "floatSigLines" = ["str", "u8arr"]

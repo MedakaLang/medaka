@@ -958,18 +958,16 @@ emitFfiEtaW prog name = match jsImportForW prog name
     let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WFfi name 0)
     let params = synthWParams arity
     let body =
-      flatMap argLoadPosition (range 0 arity)
+      codeParamLoadsW arity
         ++ map (p => "local.get $" ++ wParamId p) params
         ++ [callFnW prog CallValueW (jsffiWrapperW prog imp) arity, "return"]
     noteFuncRef prog lamName
     addLiftedNamed
       prog
       lamName
-      codeShapeW
-      ([
-          "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
-        ]
-        ++ map (wParamLocal >> ("    " ++ _)) params
+      (codeShapeW arity)
+      ([codeHeadW lamName arity]
+        ++ map ("    " ++ _) (codeParamLocalsW arity)
         ++ indent body
         ++ ["  )"])
     wConstClos prog lamName arity
@@ -1430,9 +1428,63 @@ addLiftedNamed prog name shape def =
     emit.liftedDefinitionNames := omInsert name () !emit.liftedDefinitionNames
     addLifted prog name shape def
 
--- the shape of a `$codety` function: its self and its argument array
-codeShapeW : WasmShape
-codeShapeW = FuncOfType "codety" 2
+-- A closure's code takes the closure itself, then its parameters: one operand each up
+-- to `WD.directArityMax` of them, past that an argument array.
+codeTypeW : Int -> String
+codeTypeW arity =
+  if WD.isDirectArity arity then WD.slotTypeName (arity + 1) else "codety"
+
+-- the operands a call of a closure's code of [arity] parameters supplies
+codeOperandsW : Int -> Int
+codeOperandsW arity = if WD.isDirectArity arity then arity + 1 else 2
+
+codeShapeW : Int -> WasmShape
+codeShapeW arity = FuncOfType (codeTypeW arity) (codeOperandsW arity)
+
+-- the opening line of the code function [name] of [arity] parameters
+codeHeadW : String -> Int -> String
+codeHeadW name arity =
+  let params =
+    if WD.isDirectArity arity then
+      joinWith "" (map wParamDecl (synthWParams arity))
+    else
+      " (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr))"
+  "  (func \{name} (type $\{codeTypeW arity}) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq))\{params} (result (ref eq))"
+
+-- What a code function of [arity] parameters declares and runs so that each
+-- parameter is in its positional local: nothing where they arrive that way.
+codeParamLocalsW : Int -> List String
+codeParamLocalsW arity =
+  if WD.isDirectArity arity then
+    []
+  else
+    map wParamLocal (synthWParams arity)
+
+codeParamLoadsW : Int -> List String
+codeParamLoadsW arity =
+  if WD.isDirectArity arity then
+    []
+  else
+    flatMap argLoadPosition (range 0 arity)
+
+-- the instructions after a closure's arity and captures that make its cell
+closNewW : Prog -> String -> Int -> Int -> List String
+closNewW prog lamName arity captures = [
+  "array.new_fixed $argarr " ++ intToString captures,
+  refFuncW prog lamName,
+  "struct.new $" ++ WD.closTypeName arity,
+]
+
+-- Applies the closure under [n] operands on the stack to them, whatever its arity.
+applyW : Prog -> CallEndW -> Int -> List String
+applyW prog end n =
+  if WD.isDirectArity n then
+    [callFnW prog end "mdk_ap\{n}" (n + 1)]
+  else
+    [
+      "array.new_fixed $argarr " ++ intToString n,
+      callFnW prog end "__mdk_apply" 2,
+    ]
 
 -- ── the physical-identity registry (backend/wasm_symbols.mdk) ─────────────────
 
@@ -1557,8 +1609,8 @@ seedSymbolsW prog physical globals =
     if emit.closureChecked then
       forEachU (registerW emit) (checkPlannedHelperUses physical)
   if progUseClos prog then
-    let _ = declare (WasmElem "mdk_pap") ElemDecl
-    registerW emit (checkRef (WasmFunc "mdk_pap") origin)
+    let _ = forEachU (name => declare (WasmElem name) ElemDecl) WD.papNames
+    forEachU (name => registerW emit (checkRef (WasmFunc name) origin)) WD.papNames
 
 -- every defect this emission found: those found as it went, then (unless it is
 -- the census or the input-isolation harness) one for each identity a use still
@@ -1615,12 +1667,14 @@ wConstClos prog lamName arity =
   -- function and the `$clos` type have to exist
   registerW emit (checkRef (WasmFunc (symNameW lamName)) origin)
   if emit.closureChecked then
-    registerW emit (checkTypeUse "clos" (symNameW lamName) origin)
+    registerW
+      emit
+      (checkTypeUse (WD.closTypeName arity) (symNameW lamName) origin)
     registerW emit (checkTypeUse "argarr" (symNameW lamName) origin)
   hoistConstW
     prog
     "$clos"
-    "(struct.new $clos (ref.func \{lamName}) (i32.const \{intToString arity}) (array.new_fixed $argarr 0))"
+    "(struct.new $\{WD.closTypeName arity} (i32.const \{intToString arity}) (array.new_fixed $argarr 0) (ref.func \{lamName}))"
 
 -- A dictionary whose every part is known at compile time is one immutable global,
 -- built once at instantiation, instead of a table allocated at each use.  Its
@@ -3562,7 +3616,7 @@ emitFnClosWrapper : Prog -> String -> Int -> List String
 emitFnClosWrapper prog name arity =
   let wrapper = "$" ++ wrapperW name
   noteFuncRef prog wrapper
-  defineFnW prog wrapper codeShapeW
+  defineFnW prog wrapper (codeShapeW arity)
   closWrapperLines wrapper (callFnW prog CallTailW (userFnW name) arity) arity
 
 -- The define [fnSym] of [arity] parameters as a closure value: a lifted `$codety`
@@ -3576,7 +3630,7 @@ defineClosureW prog fnSym arity =
   addLifted
     prog
     wrapper
-    codeShapeW
+    (codeShapeW arity)
     (closWrapperLines wrapper (callFnW prog CallTailW fnSym arity) arity)
   wConstClos prog wrapper arity
 
@@ -3584,25 +3638,27 @@ defineClosureW prog fnSym arity =
 -- array and makes the tail call [call] on them.
 closWrapperLines : String -> String -> Int -> List String
 closWrapperLines wrapper call arity =
-  codeFuncLines wrapper (flatMap closArgW (range 0 arity) ++ [call])
+  codeFuncLines
+    wrapper
+    arity
+    (flatMap (closArgW arity) (range 0 arity) ++ [call])
 
--- the `$codety` function [name] with [body]
-codeFuncLines : String -> List String -> List String
-codeFuncLines name body =
-  [
-      "  (func \{name} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
+-- the closure code function [name] of [arity] parameters with [body]
+codeFuncLines : String -> Int -> List String -> List String
+codeFuncLines name arity body = [codeHeadW name arity] ++ indent body ++ ["  )"]
+
+-- argument [i] of a closure code function of [arity] parameters
+closArgW : Int -> Int -> List String
+closArgW arity i =
+  if WD.isDirectArity arity then
+    ["local.get $" ++ wParamId (ParamPosition i)]
+  else
+    [
+      "local.get \{syntheticLocalName WN.WAbiArgs 0}",
+      "i32.const " ++ intToString i,
+      "array.get $argarr",
+      "ref.as_non_null",
     ]
-    ++ indent body
-    ++ ["  )"]
-
--- argument [i] of a `$codety` function
-closArgW : Int -> List String
-closArgW i = [
-  "local.get \{syntheticLocalName WN.WAbiArgs 0}",
-  "i32.const " ++ intToString i,
-  "array.get $argarr",
-  "ref.as_non_null",
-]
 
 localDeclRef : String -> String
 localDeclRef l = "(local $" ++ gname l ++ " (ref eq))"
@@ -3837,11 +3893,7 @@ emitDictRoutedRef prog env d name iface dpar methRoutes args end =
           slotNullCheckW dpar
             ++ slotFieldW dpar 3 "$dictarr" i
             ++ operands
-            ++ [
-              "array.new_fixed $argarr "
-                ++ intToString (1 + listLen methRoutes + listLen args),
-              callFnW prog end "__mdk_apply" 2,
-            ]
+            ++ applyW prog end (1 + listLen methRoutes + listLen args)
       else
         missLP prog "wasm W5: dict param '\{dpar}' not in scope"
           ++ endValueW end
@@ -4115,20 +4167,24 @@ slotFunctionW prog key (slot, _) = slotCalleesGapW prog key slot
 -- define takes.  An empty slot's closure traps, as its function does.
 slotClosureW : Prog -> String -> (MethodSlot, List SlotCallee) -> List String
 slotClosureW prog _ (slot, []) =
-  let name = "$" ++ WN.wasmName (WN.WGenerated WN.WSlotClosure "" 0)
-  liftCodeW prog name (() => codeFuncLines name ["unreachable"])
-  wConstClos prog name (slotArityW slot)
+  let arity = slotArityW slot
+  let name = "$" ++ WN.wasmName (WN.WGenerated WN.WSlotClosure "" arity)
+  liftCodeW prog name arity (() => codeFuncLines name arity ["unreachable"])
+  wConstClos prog name arity
 slotClosureW prog key (slot, [callee]) =
   let name =
     "$" ++ WN.wasmName (WN.WGenerated WN.WSlotClosure "\{key}.\{slot.method}" 0)
   match get callee.group (progImplGroups prog)
     Some g =>
       let own = ownValuesW slot callee g
-      liftCodeW prog name (() =>
+      let arity = 1 + slot.contextDicts + own
+      let operand = closArgW arity
+      liftCodeW prog name arity (() =>
         codeFuncLines
           name
-          (slotBodyW prog (ifaceWordOfKey key) slot callee g closArgW own))
-      wConstClos prog name (1 + slot.contextDicts + own)
+          arity
+          (slotBodyW prog (ifaceWordOfKey key) slot callee g operand own))
+      wConstClos prog name arity
     None => missLP prog "wasm: invalid impl group ordinal"
 slotClosureW prog key (slot, _) = slotCalleesGapW prog key slot
 
@@ -4148,9 +4204,9 @@ liftSlotW prog name slot lines =
     lines
   [refFuncW prog name]
 
--- Lift the `$codety` function [name] once.
-liftCodeW : Prog -> String -> (Unit -> List String) -> Unit
-liftCodeW prog name lines = liftOnceW prog name codeShapeW lines
+-- Lift the closure code function [name] of [arity] parameters once.
+liftCodeW : Prog -> String -> Int -> (Unit -> List String) -> Unit
+liftCodeW prog name arity lines = liftOnceW prog name (codeShapeW arity) lines
 
 -- Lift the function [name] of [shape] once; [lines] are built only then.
 liftOnceW : Prog -> String -> WasmShape -> (Unit -> List String) -> Unit
@@ -4252,18 +4308,12 @@ slotBodyW prog iface slot callee (g@(ImplG _method _ _ total _ fnName)) operand 
       ++ flatMap value (range 0 own)
       ++ [callFnW prog CallValueW fnName (dicts + own)]
       ++ flatMap value (range own values)
-      ++ [
-        "array.new_fixed $argarr " ++ intToString (values - own),
-        callFnW prog CallTailW "__mdk_apply" 2,
-      ]
+      ++ applyW prog CallTailW (values - own)
   else
     defineClosureW prog fnName total
       ++ dictLoads
       ++ flatMap value (range 0 values)
-      ++ [
-        "array.new_fixed $argarr " ++ intToString (dicts + values),
-        callFnW prog CallTailW "__mdk_apply" 2,
-      ]
+      ++ applyW prog CallTailW (dicts + values)
 
 -- a constrained-function occurrence applied to `args`: prepend the materialized
 -- dict witnesses (one per `=>` constraint, in route order) to the args, then call
@@ -4325,10 +4375,7 @@ emitLocalDictRef prog env d name routes args end =
   emitVarRef prog env d name
     ++ dictWords
     ++ argInstrs
-    ++ [
-      "array.new_fixed $argarr " ++ intToString (listLen routes + listLen args),
-      callFnW prog end "__mdk_apply" 2,
-    ]
+    ++ applyW prog end (listLen routes + listLen args)
 
 -- ── EMITTER-GAPS E23 (wasm peer): CMethod / CDict in VALUE position ───────────
 -- A typeclass METHOD (`map negate xs`, `filter isEv xs`) or a `=>`-constrained NAMED
@@ -5004,7 +5051,7 @@ emitExternEtaClosure prog name =
   addLiftedNamed
     prog
     lamName
-    codeShapeW
+    (codeShapeW arity)
     (emitExternEtaDefine prog lamName name arity)
   -- S-4: an extern eta captures nothing (the comment above says so) ⇒ hoisted global.
   wConstClos prog lamName arity
@@ -5030,7 +5077,6 @@ emitExternEtaDefine : Prog -> String -> String -> Int -> List String
 emitExternEtaDefine outer lamName name arity =
   let prog = progInFn outer
   let params = synthParams arity
-  let argPrologue = flatMap argLoadPosition (range 0 arity)
   let argVars = map (p => CVar p AGlobal) params
   -- An ARRAY extern referenced point-free (e.g. `arrayFromList` passed to the byte_parser
   -- parse path) must route to emitArrayExternRef — mirroring the DIRECT-call arm at
@@ -5060,12 +5106,10 @@ emitExternEtaDefine outer lamName name arity =
     Some WasmArray => arrayEtaScratchLocals
     Some WasmByteBlock => arrayEtaScratchLocals
     _ => w7LocalDecls prog
-  let localLines = map wParamLocal (synthWParams arity) ++ arrayScratch
-  [
-      "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
-    ]
+  let localLines = codeParamLocalsW arity ++ arrayScratch
+  [codeHeadW lamName arity]
     ++ map ("  " ++ _) localLines
-    ++ indent (argPrologue ++ call ++ ["return"])
+    ++ indent (codeParamLoadsW arity ++ call ++ ["return"])
     ++ ["  )"]
 
 -- W9b: a bare/partial ADT constructor of arity > 0 used as a VALUE (`map PVar xs`)
@@ -5083,7 +5127,7 @@ emitCtorEtaClosure prog ctor =
   addLiftedNamed
     prog
     lamName
-    codeShapeW
+    (codeShapeW arity)
     (emitCtorEtaDefine prog lamName ctor arity)
   -- S-4: a ctor eta is captureless ⇒ hoisted global, not a per-reference `$clos`.
   wConstClos prog lamName arity
@@ -5091,16 +5135,13 @@ emitCtorEtaClosure prog ctor =
 emitCtorEtaDefine : Prog -> String -> String -> Int -> List String
 emitCtorEtaDefine prog lamName ctor arity =
   let params = synthParams arity
-  let argPrologue = flatMap argLoadPosition (range 0 arity)
   let argVars = map (p => CVar p AGlobal) params
   let body =
     emitCtorConstruct prog (syntheticEnv params 0 envEmpty) 0 ctor argVars
-  let localLines = map wParamLocal (synthWParams arity)
-  [
-      "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
-    ]
+  let localLines = codeParamLocalsW arity
+  [codeHeadW lamName arity]
     ++ map ("  " ++ _) localLines
-    ++ indent (argPrologue ++ body ++ ["return"])
+    ++ indent (codeParamLoadsW arity ++ body ++ ["return"])
     ++ ["  )"]
 
 -- arithmetic / comparison: unbox both operands from i31 to i32, do the i32 op, then
@@ -7091,14 +7132,8 @@ emitArrayExternRef prog env d "arrayMakeWith" [n, f] =
       "br_if " ++ labelName WN.WLabelAexd d,
     ]
     ++ ["local.get " ++ arrL, "ref.as_non_null", "local.get " ++ iL]
-    -- value = f applied to (i31 i): build a 1-element $argarr, call $__mdk_apply
-    ++ [
-      "local.get " ++ fL,
-      "local.get " ++ iL,
-      "ref.i31",
-      "array.new_fixed $argarr 1",
-      rtCallW prog "__mdk_apply" 2,
-    ]
+    ++ ["local.get " ++ fL, "local.get " ++ iL, "ref.i31"]
+    ++ applyW prog CallValueW 1
     ++ ["array.set $arr"]
     ++ ["local.get " ++ iL, "i32.const 1", "i32.add", "local.set " ++ iL]
     ++ ["br " ++ labelName WN.WLabelAexl d, "end", "end"]
@@ -7466,11 +7501,11 @@ emitCtorApp prog env d ctor args =
     emitCtorConstruct prog env d ctor args
   else
     emitCtorEtaClosure prog ctor
-      ++ emitArgsArray prog env d args
-      ++ [rtCallW prog "__mdk_apply" 2]
+      ++ flatMap (a => emitRefExpr prog env d a) args
+      ++ applyW prog CallValueW (listLen args)
 
--- an indirect application: emit the head (a (ref eq) closure value), pack the args
--- into an $argarr, and `call $__mdk_apply` — which dispatches on the closure's arity
+-- an indirect application: emit the head (a (ref eq) closure value) and the args, and
+-- call the apply helper of that count (`applyW`), which dispatches on the closure's arity
 -- (exact / under→PAP / over→saturate+reapply).  This makes over/under/exact uniform
 -- and reads arity from the value (never a name-keyed table), per WASMGC-DESIGN §11.
 emitIndirectApp : Prog ->
@@ -7481,9 +7516,9 @@ emitIndirectApp : Prog ->
   CallEndW ->
   List String
 emitIndirectApp prog env d hd args end =
-  let hi = emitRefExpr prog env d hd
-  let arr = emitArgsArray prog env d args
-  hi ++ arr ++ [callFnW prog end "__mdk_apply" 2]
+  emitRefExpr prog env d hd
+    ++ flatMap (a => emitRefExpr prog env d a) args
+    ++ applyW prog end (listLen args)
 
 -- Apply the value [head] computes to [args], each of which is evaluated before
 -- [head]'s instructions run: the head is a method or a constrained function with no
@@ -9016,7 +9051,7 @@ emitClosure prog env _d pats body =
   addLifted
     prog
     lamName
-    codeShapeW
+    (codeShapeW (listLen pats))
     (emitLamDefine prog lamName pats captured (envRestrict captured env) body)
   -- build the closure struct at the use site: ref.func, arity, env array of captures.
   -- S-4: with NO captures every operand is constant, so hoist the struct to a module
@@ -9024,13 +9059,9 @@ emitClosure prog env _d pats body =
   match captured
     [] => wConstClos prog lamName (listLen pats)
     _ =>
-      let capInstrs = flatMap (c => ["local.get $" ++ gname c]) captured
-      [refFuncW prog lamName, "i32.const " ++ intToString (listLen pats)]
-        ++ capInstrs
-        ++ [
-          "array.new_fixed $argarr " ++ intToString (listLen captured),
-          "struct.new $clos",
-        ]
+      ["i32.const " ++ intToString (listLen pats)]
+        ++ map (c => "local.get $" ++ gname c) captured
+        ++ closNewW prog lamName (listLen pats) (listLen captured)
 
 -- the lifted lambda body.  Prologue: bind each captured var from self's $env (cast
 -- self to $clos, get $env, array.get i, non-null) into its local; bind each param
@@ -9055,8 +9086,7 @@ emitLamDefine outer lamName pats captured capEnv body =
   -- each param i: load $args[i] into a synthetic local `$__lp<i>`, then bind its
   -- (possibly-destructuring) pattern against that local, as a clause head does.
   let synthPs = synthWParams arity
-  let capPrologue = flatMap capLoadAt (zipIdx captured 0)
-  let argLoads = flatMap argLoadPosition (range 0 arity)
+  let capPrologue = flatMap (capLoadAt arity) (zipIdx captured 0)
   let missLabel = labelName WN.WClause 0
   let (paramTests, paramBinds, bodyEnv) =
     clausePatCodeEnv prog capEnv pats synthPs missLabel
@@ -9065,15 +9095,11 @@ emitLamDefine outer lamName pats captured capEnv body =
     filterList
       (notIn (captured ++ patBoundVars))
       (dedupKeep (collectExprLocals body))
+  let (selfLocal, setup) = selfClosureW arity (not (isEmpty captured))
   let localLines =
-    ["(local \{syntheticLocalName WN.WSelfClosure 0} (ref $clos))"]
+    selfLocal
       ++ map (l => localDeclRef l) (captured ++ patBoundVars ++ bodyLocals)
-      ++ map wParamLocal synthPs
-  let setup = [
-    "local.get \{syntheticLocalName WN.WAbiSelf 0}",
-    "ref.cast (ref $clos)",
-    "local.set \{syntheticLocalName WN.WSelfClosure 0}",
-  ]
+      ++ codeParamLocalsW arity
   let bodyLines = emitRefTail prog bodyEnv arity body
   -- A parameter pattern that can miss is tested ahead of its bindings.
   let paramsAndBody =
@@ -9085,18 +9111,31 @@ emitLamDefine outer lamName pats captured capEnv body =
         ++ ["end"]
         ++ wasmNonexhTrap (progEmit prog) 0
   let w7Decls = w7LocalDecls prog
-  [
-      "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
-    ]
+  [codeHeadW lamName arity]
     ++ map ("  " ++ _) (localLines ++ w7Decls)
-    ++ indent (setup ++ capPrologue ++ argLoads ++ paramsAndBody)
+    ++ indent (setup ++ capPrologue ++ codeParamLoadsW arity ++ paramsAndBody)
     ++ ["  )"]
 
+-- A closure's own cell of [arity] parameters in its typed local, for a body that
+-- [reads] it: the local's declaration and the instructions that set it.
+selfClosureW : Int -> Bool -> (List String, List String)
+selfClosureW _ False = ([], [])
+selfClosureW arity True =
+  let cell = "(ref $\{WD.closTypeName arity})"
+  (
+    ["(local \{syntheticLocalName WN.WSelfClosure 0} \{cell})"],
+    [
+      "local.get \{syntheticLocalName WN.WAbiSelf 0}",
+      "ref.cast \{cell}",
+      "local.set \{syntheticLocalName WN.WSelfClosure 0}",
+    ],
+  )
+
 -- load captured var i: $s.selfclosure.0.$env[i] → its local.
-capLoadAt : (String, Int) -> List String
-capLoadAt (c, i) = [
+capLoadAt : Int -> (String, Int) -> List String
+capLoadAt arity (c, i) = [
   "local.get \{syntheticLocalName WN.WSelfClosure 0}",
-  "struct.get $clos $env",
+  "struct.get $\{WD.closTypeName arity} $env",
   "i32.const " ++ intToString i,
   "array.get $argarr",
   "ref.as_non_null",
@@ -9207,18 +9246,12 @@ constLgClosure prog gid name arity =
 buildLgClosure : Prog -> Int -> LgMember -> List String
 buildLgClosure prog gid m =
   let name = bindName m.bind
-  [
-      refFuncW prog (lgSymbol gid name),
-      "i32.const " ++ intToString (lgArity m),
-    ]
+  ["i32.const " ++ intToString (lgArity m)]
     ++ map
       (c => if c.late then "ref.null eq" else "local.get $" ++ gname c.name)
       m.captures
-    ++ [
-      "array.new_fixed $argarr " ++ intToString (listLen m.captures),
-      "struct.new $clos",
-      "local.set $" ++ gname name,
-    ]
+    ++ closNewW prog (lgSymbol gid name) (lgArity m) (listLen m.captures)
+    ++ ["local.set $" ++ gname name]
 
 -- the null slots of [m]'s closure, filled now that every sibling has one
 fillLgSlots : LgMember -> List String
@@ -9273,18 +9306,17 @@ emitLgLifted prog gid groupEnv m =
   -- synthetic names: this member also declares its captures and sibling names as
   -- locals, so a source-named param could collide with either.
   let params = synthWParams arity
-  let capPrologue = flatMap capLoadAt (zipIdx captured 0)
+  let capPrologue = flatMap (capLoadAt arity) (zipIdx captured 0)
   let selfPrologue =
     if m.readsSelf then
       [
-        "local.get \{syntheticLocalName WN.WSelfClosure 0}",
+        "local.get \{syntheticLocalName WN.WAbiSelf 0}",
         "local.set $" ++ gname name,
       ]
     else
       []
   let constPrologue =
     flatMap ((x, xArity) => constLgClosure prog gid x xArity) m.constants
-  let argPrologue = flatMap argLoadPosition (range 0 arity)
   -- a lifted letgroup member is an independent function: clear any live TMC /
   -- dispatch-group context so its body doesn't leak `$__tmc_*`/`$tmcloop` references
   -- (see emitLamDefine — same hazard when lifted under a live trmc context).
@@ -9298,31 +9330,25 @@ emitLgLifted prog gid groupEnv m =
       clauses
   let bodyLocals =
     filterList (notIn (captured ++ siblings)) (dedupKeep (clauseLocals clauses))
+  let (selfLocal, setup) = selfClosureW arity (not (isEmpty captured))
   let localLines =
-    ["(local \{syntheticLocalName WN.WSelfClosure 0} (ref $clos))"]
+    selfLocal
       ++ map (n => "(local $" ++ gname n ++ " (ref eq))") siblings
-      ++ map wParamLocal params
+      ++ codeParamLocalsW arity
       ++ map localDeclRef (captured ++ bodyLocals)
       ++ w7LocalDecls memberProg
-  let setup = [
-    "local.get \{syntheticLocalName WN.WAbiSelf 0}",
-    "ref.cast (ref $clos)",
-    "local.set \{syntheticLocalName WN.WSelfClosure 0}",
-  ]
   let def =
-    [
-        "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
-      ]
+    [codeHeadW lamName arity]
       ++ map ("  " ++ _) localLines
       ++ indent
         (setup
           ++ capPrologue
           ++ selfPrologue
           ++ constPrologue
-          ++ argPrologue
+          ++ codeParamLoadsW arity
           ++ bodyLines)
       ++ ["  )"]
-  addLifted prog lamName codeShapeW def
+  addLifted prog lamName (codeShapeW arity) def
 
 lgArity : LgMember -> Int
 lgArity m = clauseArityOf (lgClauses m.bind)
