@@ -1,5 +1,5 @@
 # META
-source_lines=522
+source_lines=524
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -242,7 +242,9 @@ acceptStep _ (Err e) = deferPure (Err (fromHostText e))
 {- | Receives up to `n` bytes, parking until some arrive.
 
    The result holds what arrived, which may be fewer than `n` bytes. An
-   empty result means the peer has closed the connection. -}
+   empty result means the peer has closed the connection, unless `n` is zero:
+   that asks for nothing, and the answer is empty at once. A negative `n` is
+   an error. -}
 export
 recv : Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
 recv conn n = deferThen (pendingRecv conn n) (step => recvStep conn n step)

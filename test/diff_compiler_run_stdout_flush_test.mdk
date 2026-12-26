@@ -461,6 +461,58 @@ test "run and build+exec hand standard output over before another stream, a read
       let _ = runVerb "rm" ["-rf", dir]
       result
 
+-- # A standard stream that is closed from the start
+--
+-- The first files a program opens would get the numbers of its closed standard
+-- streams, and then what it prints would land in them.
+
+closedSource : String
+closedSource =
+  """
+import file as F
+import bytes.{encodeUtf8}
+
+rows path = F.withWriter path (w => do
+  () <- F.write w (encodeUtf8 "row 1\\n")
+  () <- F.flush w
+  let _ = ePutStrLn "warning"
+  let _ = println "progress"
+  F.write w (encodeUtf8 "row 2\\n"))
+
+main = match args ()
+  [path] =>
+    match rows path
+      Ok _ => ()
+      Err e => panic (debug e)
+    match runCommand "sh" ["-c", "echo out; echo err >&2"]
+      Ok r => writeFile "\\{path}.child" (debug r)
+      Err e => panic e
+  _ => panic "no path"
+"""
+
+-- `$1` and `$2` are the program, `$4` the file it writes.  Its exit code is
+-- printed: 1 when what it printed could not be written.
+closedScript : String
+closedScript =
+  """
+for streams in '>&-' '2>&-' '<&- >&- 2>&-'; do
+  eval "\"$3\" \"$4\" $streams" >/dev/null 2>&1 </dev/null
+  echo "bin=$?"; cat "$4" "$4.child"; echo; rm -f "$4" "$4.child"
+done
+"""
+
+test "text printed on a stream closed from the start never lands in a file the program opened" =
+  match orderDir ()
+    Err e => fail "no scratch directory: \{e}"
+    Ok dir =>
+      let seen code = "bin=\{code}\nrow 1\nrow 2\n(0, \"out\\n\", \"err\\n\")\n"
+      let result =
+        expectEqual
+          (Ok (seen "1" ++ seen "0" ++ seen "1", ""))
+          (streamRun dir "closed" closedSource closedScript)
+      bestEffort "a scratch directory left behind" (runVerb "rm" ["-rf", dir])
+      result
+
 -- # Bytes on standard error
 --
 -- `writeStderr` hands standard output over first and then writes its

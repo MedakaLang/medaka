@@ -62,6 +62,13 @@ long long mdk_stdio_open(long long unit) {
   if (same_file(1, 2)) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdout and stderr are the same file");
   if (same_file(0, 2)) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdin and stderr are the same file");
   int moved = 0, err = 0, null_in = -1;
+  /* A stream the program was started without has a stand-in that closes at
+     exec (runtime/medaka_rt.c), which is nothing to hand over. */
+  for (int i = 0; i < 2; ++i) {
+    int fd_flags = fcntl(i, F_GETFD);
+    if (fd_flags < 0 || (fd_flags & FD_CLOEXEC))
+      return fail(MDK_STDIO_FAILED, EBADF, "open stdio channel");
+  }
   pins[0] = fcntl(0, F_DUPFD_CLOEXEC, STDIO_PIN_FLOOR);
   if (pins[0] < 0) { err = errno; goto unwind; }
   pins[1] = fcntl(1, F_DUPFD_CLOEXEC, STDIO_PIN_FLOOR);

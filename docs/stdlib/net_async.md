@@ -85,7 +85,9 @@ recv conn n
 Receives up to `n` bytes, parking until some arrive.
 
 The result holds what arrived, which may be fewer than `n` bytes. An
-empty result means the peer has closed the connection.
+empty result means the peer has closed the connection, unless `n` is zero:
+that asks for nothing, and the answer is empty at once. A negative `n` is
+an error.
 
 ## `recvWithin`
 

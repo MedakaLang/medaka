@@ -9,7 +9,7 @@
    fixture that uses one does not silently do nothing, it panics on the first
    readiness call with "unbound identifier".
 
-   The Net fixtures (`closed_while_parked`, `echo_overlap`,
+   The Net fixtures (`closed_while_parked`, `echo_overlap`, `many_waits`,
    `no_starvation`) are therefore native-only, and the absence of their other
    arms is a declared, checked property of this file (the last test below),
    not a call this file quietly never makes. `overlap_sleeps` uses only the clock, which the WasmGC
@@ -47,6 +47,9 @@
                       a receive or an accept whose handle another task closes
                       ends with `Closed`, though the connection opened next
                       has the closed descriptor's number and bytes waiting.
+     many_waits       more waits than the limit on open files, on one socket,
+                      are answered while other tasks have a deadline ready in
+                      every round, under a deadline centuries off.
      async_deadlock   every task waiting on a flag nothing sets is reported
                       as a deadlock (exit 1, coded stderr line), not a hang.
 
@@ -94,11 +97,12 @@ corpus () = "\{medakaRoot ()}/test/async_fixtures"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 7
+declaredFixtureCount = 8
 
 -- | Fixtures that use `Net`, which no wasm host binds: native arm only.
 nativeOnlyRoster : List String
-nativeOnlyRoster = ["closed_while_parked", "echo_overlap", "no_starvation"]
+nativeOnlyRoster =
+  ["closed_while_parked", "echo_overlap", "many_waits", "no_starvation"]
 
 -- | Fixtures with both a native and a wasm arm. A `Net` fixture added here
 -- is red (see the no-Net test below), because its wasm build cannot succeed.
@@ -124,7 +128,7 @@ exitZeroRoster = nativeOnlyRoster ++ wasmRoster
 roster : List String
 roster = exitZeroRoster ++ [deadlockFixture] ++ ioPollTrapRoster
 
-test "diff_async: exactly 7 fixtures on disk, matching the roster" =
+test "diff_async: exactly 8 fixtures on disk, matching the roster" =
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok found => match expectUnitCount declaredFixtureCount found
@@ -151,7 +155,8 @@ test "diff_async: no wasm-roster fixture uses Net" =
         "fixture(s) in wasmRoster use Net, which no wasm host binds: \{debug bad}"
 
 -- Builds `\{corpus}/\{name}.mdk` into `\{scratch}/\{name}` and executes it
--- once, without ever invoking `medaka run` — see the file header for why.
+-- once, without ever invoking `medaka run` — see the file header for why. The
+-- binary runs with at most 256 open files, which `many_waits` needs.
 buildAndRun : String -> String -> <Exec, IO> Result String (Int, String, String)
 buildAndRun scratch name =
   let entry = "\{corpus ()}/\{name}.mdk"
@@ -170,7 +175,9 @@ buildAndRun scratch name =
           if buildCode /= 0 then
             Err
               "\{name}: `medaka build` produced no binary (exit \{intToString buildCode}): \{buildOut ++ buildErr}"
-          else match boundedVerbSeconds 30 binPath []
+          else match (boundedVerbSeconds 30 "sh" [
+            "-c", "ulimit -n 256 && exec \"$0\"", binPath
+          ])
             Err e => Err "\{name}: could not run the built binary: \{e}"
             Ok r => Ok r
 
