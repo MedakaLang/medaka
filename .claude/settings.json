@@ -33,6 +33,15 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-wait-guard.py\""
           }
         ]
+      },
+      {
+        "matcher": "Bash|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/script-reminder.py\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
