@@ -623,6 +623,17 @@ operandsOf : Authority -> List Authority
 operandsOf (AJoin ms) = ms
 operandsOf m = [m]
 
+-- For each term of [a], its text when the term is one exact text element, and
+-- `None` when it is anything else: a pattern, a variable, another shape.
+export
+authTermTexts : Authority -> List (Option String)
+authTermTexts a = map termText (operandsOf (authNorm a))
+
+termText : Authority -> Option String
+termText (AConst (PPrefix (Some s)))
+  | not (isPatternParam (PPrefix (Some s))) = Some s
+termText _ = None
+
 isTextElement : Param -> Bool
 isTextElement (PPrefix (Some _)) = True
 isTextElement _ = False

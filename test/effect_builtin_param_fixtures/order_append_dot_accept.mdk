@@ -35,5 +35,30 @@ here n = rf ("." ++ n)
 kept : String -> String @"cfg/*"
 kept n = "cfg/." ++ n
 
+-- A form that may be empty is read with the text after it, which adds the
+-- name, however the appends are grouped.
+optional : Bool -> <FileRead "cfg/.*", Stdout> Unit
+optional c = rf ("cfg/." ++ (if c then "local-" else "") ++ "env")
+
+grouped : Bool -> <FileRead "cfg/.*", Stdout> Unit
+grouped c = rf ("cfg/." ++ ((if c then "local-" else "") ++ "env"))
+
+twice : Bool -> Bool -> <FileRead "cfg/.*", Stdout> Unit
+twice c d = rf ("cfg/." ++ (if c then "a" else "") ++ (if d then "b" else "c"))
+
+-- A later component that stops on a `.` is a directory under the name.
+deeper : Bool -> <FileRead "cfg/.*", Stdout> Unit
+deeper c = rf ("cfg/." ++ (if c then "x/." else "y"))
+
+later : Bool -> String -> <FileRead "cfg/.*", Stdout> Unit
+later c n = rf ("cfg/." ++ (if c then "e/." ++ n else "g"))
+
+-- A value of an exact text qualifier that a name is added to.
+stem : String @"cfg/."
+stem = "cfg/."
+
+typed : Bool -> <FileRead "cfg/.*", Stdout> Unit
+typed c = rf (stem ++ (if c then "env" else "npmrc"))
+
 main : <Stdout> Unit
 main = println "x"

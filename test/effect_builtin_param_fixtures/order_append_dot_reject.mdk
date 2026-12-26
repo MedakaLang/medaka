@@ -37,5 +37,29 @@ tool n = ex ("./bin/." ++ n)
 either : Bool -> String -> <FileRead "cfg/.*", Stdout> Unit
 either c n = rf ("cfg/." ++ (if c then n else "env"))
 
+-- A value of an exact text qualifier stops where that text does: on a `.`
+-- that the next text makes a `..`, or that a part may end.
+base : String @"cfg/."
+base = "cfg/."
+
+climbs : Bool -> <FileRead "cfg/.*", Stdout> Unit
+climbs c = rf (base ++ (if c then "./secret" else "x"))
+
+doubled : String -> <FileRead "cfg/*", Stdout> Unit
+doubled n = rf (base ++ "." ++ n)
+
+parent : Bool -> <FileRead "cfg/.*", Stdout> Unit
+parent c = rf (base ++ (if c then "." else "x"))
+
+program : (d : String @"bin/.") -> Bool -> <Exec "bin/*", Stdout> Unit
+program d c = ex (d ++ (if c then "./sh" else "x"))
+
+upward : (d : String @"cfg/..") -> String -> <FileRead "cfg/..*", Stdout> Unit
+upward d n = rf (d ++ n)
+
+-- A form that may be empty, and nothing the checker sees after it.
+open : Bool -> String -> <FileRead "cfg/.*", Stdout> Unit
+open c n = rf ("cfg/." ++ (if c then "local-" else "") ++ n)
+
 main : <Stdout> Unit
 main = println "x"

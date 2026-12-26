@@ -234,7 +234,7 @@ patternKeepsSuffix top suffix =
 
 -- Whether a suffix holds a `..` component, at either end included: the text it
 -- is appended to may end in a `/`.  A run of literal suffixes is judged as one
--- (`literalRun`, compiler/types/effect_infer.mdk), so a `..` cannot be closed
+-- (`appendSpine`, compiler/types/effect_infer.mdk), so a `..` cannot be closed
 -- across two of them.
 climbsBack : String -> Bool
 climbsBack suffix = contains ".." (splitOnChar '/' suffix)
@@ -969,17 +969,14 @@ pathSub (KPattern a d1 s1) (KPattern b d2 s2) =
 
 -- Why a path that a reader would take to lie within a bound does not: a `..` after a
 -- named directory, which the checker does not resolve, a last component `.` or `..`,
--- which names a directory where the bound's text has it begin a name, a text
--- appended to the bound's directory with no `/` between them (`unspelledParam`),
--- or a directory's pattern where the bound holds only its names that begin with
--- a `.` (`extendClosedParam`).
+-- which names a directory where the bound's text has it begin a name, or a text
+-- appended to the bound's directory with no `/` between them (`unspelledParam`).
 -- A reason of its own, read by the diagnostics alone.
 -- lint-disable-next-line rule-clone-type
 public export data PathRefusal =
   | ClimbsOut
   | FinalDots String
   | NoSeparator
-  | DotNamesOnly
   deriving (Eq, Debug)
 
 -- The reason [lo] is not within [hi], when it is one of those.
@@ -995,11 +992,6 @@ pathRefusal lo hi = match (pathText lo, pathText hi)
     && not (isSubTop lo)
     && dsub lo (unspelledParam hi)
     && dsub (unspelledParam hi) lo => Some NoSeparator
-  (Some (KPattern r1 d1 "", _), Some (KPattern r2 d2 stem, _)) =>
-    if r1 == r2 && d1 == d2 && startsWith "." stem then
-      Some DotNamesOnly
-    else
-      None
   (Some (KExact _ _, a), Some (KPattern _ _ _, b)) =>
     let final = match splitLast (splitOnChar '/' a)
       Some (_, name) => name

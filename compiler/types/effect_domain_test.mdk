@@ -600,26 +600,17 @@ test "an exact text that stops on a lone `.` extends as its directory where what
     expectEqual " \"cfg/.*\"" (drender (extendParam (PPath (Some "cfg/.")))),
   ]
 
-test "a directory's pattern beside a bound of its dot names has a reason" = expectAll
+-- The two elements do not say whether a text that stopped on a lone `.` was
+-- extended, so the refusal claims no cause.
+test "a directory's pattern beside a bound of its dot names has no reason of its own" = expectAll
   [
     expectEqual
-      (Some DotNamesOnly)
+      None
       (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "cfg/.*"))),
+    expectEqual None (pathRefusal (PPath (Some "./*")) (PPath (Some ".*"))),
     expectEqual
-      (Some DotNamesOnly)
-      (pathRefusal (PPath (Some "./*")) (PPath (Some ".*"))),
-    expectEqual
-      (Some DotNamesOnly)
+      None
       (pathRefusal (PProgram (Some "bin/*")) (PProgram (Some "bin/.*"))),
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "cfg/x*"))),
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "etc/.*"))),
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "cfg/.*")) (PPath (Some "cfg/*"))),
   ]
 
 test "a Product with every axis at its top holds an element of any shape" = expectAll

@@ -8,7 +8,7 @@ import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authExtendClosed,
   authWidenValue, authDomainTop, authInOrder, authIsTop, authRetag,
   authHoldSuffix, authAppendSeen, authUnspelled, authCoversSpelling,
-  authAppendCovers, authRetagCovers
+  authAppendCovers, authRetagCovers, authTermTexts
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
@@ -365,9 +365,21 @@ notSeen written q =
   if orderKey (authDomainTop written) /= "" then
     Shown q boundStops
   else
-    Shown q { atEdge |
+    Shown q { writtenStops written |
       stBound = not (authIsTop q) && authRetagCovers (authDomainTop q) written,
     }
+
+-- Where a value of a text qualifier stops.  An exact element is the value's
+-- own text, so it stops where that text does; of a pattern or a variable
+-- nothing is seen, and a part not seen leaves the next text at an edge.
+writtenStops : Authority -> Stops
+writtenStops written = match authTermTexts written
+  [] => atEdge
+  terms => fold eitherStops noReading.rdStops (map termStops terms)
+
+termStops : Option String -> Stops
+termStops (Some s) = (readText atEdge s).rdStops
+termStops None = atEdge
 
 -- The authority of a whole value.  A `..` it stops on is a component, as one
 -- at the edge of a written suffix is (`climbsBack`).
@@ -390,16 +402,12 @@ concatAuthority : Param ->
   Expr ->
   Option Shown
 concatAuthority top env lets a b
-  | prefixShaped top = match exactString env lets b
-    Some s =>
-      let (base, run) = literalRun env lets a s
-      mapOption
-        (shown => appendPart shown (PartText run))
-        (alphaSyntax top env lets base)
-    None =>
-      mapOption
-        (shown => fold appendPart shown (seenParts env lets b))
-        (alphaSyntax top env lets a)
+  | prefixShaped top =
+    let (base, operands) = appendSpine env lets a [b]
+    let parts = mergeParts (flatMap (seenParts env lets) operands)
+    mapOption
+      (shown => fold appendPart shown parts)
+      (alphaSyntax top env lets base)
   | otherwise = None
 
 -- One part of a right operand: a text, a part the checker does not see, or a
@@ -416,8 +424,8 @@ data Part = PartText String | PartUnseen | PartForm (List Reading)
 -- An exact element that stops on a lone `.` names a directory until a name is
 -- added to it, so at a part that may add nothing or begin with a `/` it
 -- extends as that directory (`authExtendClosed`).  A part not seen may do
--- either; a form may when its reading from the `.` closes the component or
--- stops on it still.
+-- either; a form is read with every text and form after it (`mergeParts`),
+-- and may when that reading from the `.` is empty or ends the component.
 --
 -- A value read through a bound of normal forms has no spelling to extend.  A
 -- text that begins with a `/` extends every spelling of it alike; any other
@@ -446,7 +454,7 @@ appendSpelled (Shown q from) (PartForm table) =
   let read = readThrough from table
   let afterDot = entryAt 1 table
   let extended =
-    if afterDot.rdDotClosed || afterDot.rdStops.stDot then
+    if afterDot.rdCloses || afterDot.rdEmpty then
       authExtendClosed q
     else
       authExtend q
@@ -493,8 +501,14 @@ seenParts env lets0 e0 =
           go fuel older rhs
       _ => [PartUnseen]
 
--- Adjacent texts are one text, and adjacent unseen parts one part.
+-- Adjacent texts are one text, and adjacent unseen parts one part.  A form
+-- and the text or the form after it are one form, so a name the second adds
+-- to a component the first may leave open is seen.
 mergeParts : List Part -> List Part
+mergeParts ((PartForm t) :: (PartText s) :: rest) =
+  mergeParts (PartForm (thenTable t (textTable s)) :: rest)
+mergeParts ((PartForm t) :: (PartForm u) :: rest) =
+  mergeParts (PartForm (thenTable t u) :: rest)
 mergeParts ((PartText "") :: rest) = mergeParts rest
 mergeParts ((PartText s) :: (PartText t) :: rest) =
   mergeParts (PartText (s ++ t) :: rest)
@@ -555,15 +569,15 @@ twoDots : Int
 twoDots = 2
 
 -- What reading a text from one state gives: the states it may stop in,
--- whether a `..` component was closed on the way, whether a `/` was read, and
--- whether the component it began in may have been a lone `.` when a `/` or a
--- part not seen ended it (of two readings in a row, either's: a later
--- component counted as the first only widens a pattern).
+-- whether a `..` component was closed on the way, whether a `/` was read,
+-- whether the text may be empty, and whether it may end the component it
+-- starts in before adding to it, by a `/` or by a part not seen.
 data Reading = Reading {
   rdStops : Stops,
   rdClimbed : Bool,
   rdSlashed : Bool,
-  rdDotClosed : Bool,
+  rdEmpty : Bool,
+  rdCloses : Bool,
 }
 
 eitherReading : Reading -> Reading -> Reading
@@ -571,7 +585,8 @@ eitherReading a b = Reading {
   rdStops = eitherStops a.rdStops b.rdStops,
   rdClimbed = a.rdClimbed || b.rdClimbed,
   rdSlashed = a.rdSlashed || b.rdSlashed,
-  rdDotClosed = a.rdDotClosed || b.rdDotClosed,
+  rdEmpty = a.rdEmpty || b.rdEmpty,
+  rdCloses = a.rdCloses || b.rdCloses,
 }
 
 noReading : Reading
@@ -585,7 +600,8 @@ noReading = Reading {
   },
   rdClimbed = False,
   rdSlashed = False,
-  rdDotClosed = False,
+  rdEmpty = False,
+  rdCloses = False,
 }
 
 -- A table holds the reading from each state, by the state's number.
@@ -653,10 +669,11 @@ readText from s = match splitOnChar '/' s
       rdStops = stop,
       rdClimbed = climbed,
       rdSlashed = True,
-      rdDotClosed = (stepStops from first).stDot,
+      rdEmpty = False,
+      rdCloses = first == "",
     }
-  [only] => { noReading | rdStops = stepStops from only }
-  [] => { noReading | rdStops = from }
+  [only] => { noReading | rdStops = stepStops from only, rdEmpty = only == "" }
+  [] => { noReading | rdStops = from, rdEmpty = True }
 
 textTable : String -> List Reading
 textTable s = tableOf (k => readText (stopsIn k) s)
@@ -667,7 +684,8 @@ readUnseen : Stops -> Reading
 readUnseen from = { noReading |
   rdStops = atEdge,
   rdClimbed = from.stDots,
-  rdDotClosed = from.stDot,
+  rdEmpty = True,
+  rdCloses = True,
 }
 
 unseenTable : List Reading
@@ -679,18 +697,23 @@ spentTable = tableOf (_ => Reading {
   rdStops = atEdge,
   rdClimbed = True,
   rdSlashed = True,
-  rdDotClosed = True,
+  rdEmpty = True,
+  rdCloses = True,
 })
 
 thenTable : List Reading -> List Reading -> List Reading
-thenTable first second = tableOf (k =>
-  let before = entryAt k first
-  let after = readThrough before.rdStops second
-  { after |
-    rdClimbed = before.rdClimbed || after.rdClimbed,
-    rdSlashed = before.rdSlashed || after.rdSlashed,
-    rdDotClosed = before.rdDotClosed || after.rdDotClosed,
-  })
+thenTable first second = tableOf
+  (k =>
+    let before = entryAt k first
+    let after = readThrough before.rdStops second
+    -- An empty first text leaves the second to start in the same state.
+    let same = entryAt k second
+    { after |
+      rdClimbed = before.rdClimbed || after.rdClimbed,
+      rdSlashed = before.rdSlashed || after.rdSlashed,
+      rdEmpty = before.rdEmpty && same.rdEmpty,
+      rdCloses = before.rdCloses || before.rdEmpty && same.rdCloses,
+    })
 
 -- One of several texts.
 oneOfTable : List (List Reading) -> List Reading
@@ -794,23 +817,29 @@ entriesBelow : Int -> Map Int (List Reading) -> Map Int (List Reading)
 entriesBelow position memo = match IdMap.split position memo
   (below, _, _) => below
 
--- The operand a run of literal suffixes is appended to, and the run joined:
--- `(x ++ "/.") ++ "./b"` is `x` and `"/../b"`.  A suffix is judged as the
--- whole text the program appends, so a `..` closed across two literals is
--- seen, and a `"."` between two parts the checker cannot see is not one.
-literalRun : AlphaEnv ->
+-- The leftmost operand of a run of appends, and the operands appended to it
+-- in order: `(x ++ "/.") ++ "./b"` is `x` with `"/."` and `"./b"`, which are
+-- then one text (`mergeParts`).  What is appended is judged as the whole the
+-- program appends, so a `..` closed across two literals is seen, and a `"."`
+-- between two parts the checker cannot see is not one.  An operand that is
+-- the empty string is skipped, as `alphaSyntax` skips it.
+appendSpine : AlphaEnv ->
   List (String, AlphaBinder) ->
   Expr ->
-  String ->
-  (Expr, String)
-literalRun env lets e0 run0 = go e0 run0
+  List Expr ->
+  (Expr, List Expr)
+appendSpine env lets e0 rest0 = go e0 rest0
   where
-    go (ELoc _ e) run = go e run
-    go (e@(EBinOp op a b _)) run
-      | op == "++" = match exactString env lets b
-        Some s => go a (s ++ run)
-        None => (e, run)
-    go e run = (e, run)
+    go (ELoc _ e) rest = go e rest
+    go (EBinOp op a b _) rest
+      | op == "++" =
+        if emptyString env lets a then
+          go b rest
+        else if emptyString env lets b then
+          go a rest
+        else
+          go a (b :: rest)
+    go e rest = (e, rest)
 
 -- The string an expression denotes exactly: a literal, a concatenation of
 -- two such, or an interpolated part whose operand is one.
