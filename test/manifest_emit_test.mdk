@@ -1040,13 +1040,13 @@ test "medaka test: a property's parameter written at a bound is not generated" =
         ])
 
 -- `medaka test --policy` on the vm engine with the capabilities [grants]
--- written as its policy: both streams of the run.
-heldTests : String -> String -> <Exec, IO> Result String String
+-- written as its policy: the exit code and both streams of the run.
+heldTests : String -> String -> <Exec, IO> Result String (Int, String)
 heldTests entry grants =
   let policy = "\{entry}.policy.toml"
   andThen (writeFile policy "[agent.capabilities]\n\{grants}") (_ =>
     map
-      ((_, out, err) => out ++ err)
+      ((code, out, err) => (code, out ++ err))
       (boundedInTree 240 (medakaBin ()) [
         "test",
         "--engines",
@@ -1062,23 +1062,26 @@ heldTests entry grants =
 -- one element less refuses the phase that needs it.
 test "manifest --tests: its capabilities are the policy `medaka test --policy` asks for" =
   withEntryFile
-    [("tested.mdk", testedProgram)]
+    [("tested.mdk", S.replaceAll "--\n-- > load (\n" "" testedProgram)]
     "tested.mdk"
     (entry =>
       let whole = "FileRead = [\"data/doc\", \"data/prop\", \"data/test\"]\n"
       expectAll [
         match heldTests entry whole
           Err e => fail e
-          Ok said => expectAll [
+          Ok (code, said) => expectAll [
+            expectEqual 0 code,
             expectTextContainsAll ["properties 2/2 passed", "1/1 passed"] said,
             expectEqual [] (filter (S.contains "a test performs") (lines said)),
           ],
         match heldTests entry "FileRead = [\"data/doc\", \"data/test\"]\n"
           Err e => fail e
-          Ok said =>
+          Ok (code, said) => expectAll [
+            expectEqual 1 code,
             expectTextContainsAll
               ["a test performs <FileRead \"data/prop\"", "does not grant"]
               said,
+          ],
       ])
 
 -- `medaka test` runs a test or a property under an attribute, so the manifest
