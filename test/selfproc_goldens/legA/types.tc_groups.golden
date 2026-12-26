@@ -76,7 +76,7 @@ freeStmtsEVars : Map String Unit -> List DoStmt -> List String -> List String
 funClauseEVars : FunClause -> List String
 genBindingRestricted : DynCtx -> Map Int Unit -> List AuthResidual -> Bool -> EffRow -> Mono -> Scheme
 genLocalBinding : DynCtx -> GoalMarks -> List AuthResidual -> Bool -> Mono -> Scheme
-generalizeGroup : TcEnv -> GoalMarks -> Map Int (List AuthResidual) -> List (LetBind, (String, Scheme)) -> TcEnv
+generalizeGroup : TcEnv -> GoalMarks -> Map Int (List AuthResidual) -> List EffRow -> List (LetBind, (String, Scheme)) -> TcEnv
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalsBelow : ModuleCtx -> RequireWalk -> List UObligation -> List (UObligation, ReqWalk)
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
@@ -104,7 +104,7 @@ isLetrecGroup : List String -> Bool
 isNonexpansive : TcEnv -> Expr -> Bool
 isSyntacticLambda : Expr -> Bool
 isTypeName : Ty -> Bool
-judgeLetBind : TcEnv -> GoalMarks -> (LetBind, (String, Scheme)) -> (LetBind, Mono, Bool)
+judgeLetBind : TcEnv -> GoalMarks -> (EffRow, (LetBind, (String, Scheme))) -> (LetBind, Mono, Bool)
 keepBoundResidual : (IfaceRef, List Int, List Mono) -> VecObl
 keepGroupNames : Map String Unit -> List String -> List String
 keepOneType : DynCtx -> EffRow -> Mono -> Unit
@@ -116,7 +116,7 @@ letBindLoc : LetBind -> (String, Option Loc)
 letGroupComponents : List LetBind -> List (List LetBind)
 literalGoalIsValue : ModuleCtx -> Obligation -> Bool
 literalsHaveClosedTypes : ModuleCtx -> Bool
-localIsValue : TcEnv -> GoalMarks -> String -> Mono -> List Expr -> Bool
+localIsValue : TcEnv -> GoalMarks -> String -> Mono -> List EffRow -> List Expr -> Bool
 lookupSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (Ty, List (String, Mono))
 matchedInstance : ModuleCtx -> IfaceRef -> List Mono -> Option ImplRow
 memberAbstracts : ModuleCtx -> GoalMarks -> ScopedMember -> Bool
@@ -156,6 +156,7 @@ requiresEnd : ModuleCtx -> Map String Unit -> UObligation -> Bool
 residualOblArgs : List Int -> List Mono -> List Mono
 residualVecObls : ModuleCtx -> Bool -> List Int -> IfaceRef -> List Mono -> Option Loc -> List VecObl
 residualsOf : Int -> Map Int (List AuthResidual) -> List AuthResidual
+rowMayPerform : EffRow -> Bool
 sameInstance : InstRef -> InstRef -> Bool
 sccProtectedSignatureIds : List (String, Ty, List (String, Mono)) -> Map String Unit
 sccSchemes : TcEnv -> List (String, Ty) -> Bool -> Map Int (List AuthResidual) -> Int -> List (ScopedMember, Option Obstacle) -> List (String, Scheme)

@@ -1,5 +1,5 @@
 # META
-source_lines=2454
+source_lines=2478
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -67,6 +67,7 @@ import types.repr.{
   ppEach,
   ppEffArgFmt,
   ppEffInsideTy,
+  ppEffAtomTy,
   ppEffvarName,
   ppGo,
   ppMono,
@@ -1111,6 +1112,29 @@ export
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowKindMismatchMsg labels tail =
   "the row <\{ppEffInsideTy labels tail}> is written at a type-argument position that is not row-kinded; write an ordinary type here"
+
+-- A result that leads with a row and has a second row under it.  One arrow
+-- carries one row, so the second is read by nothing.
+export
+rowUnderRowMsg : List EffAtomTy ->
+  List String ->
+  List EffAtomTy ->
+  List String ->
+  String
+rowUnderRowMsg outer outerTail under underTail =
+  let written = map ppEffAtomTy outer
+  let more = filter (atom => not (contains (ppEffAtomTy atom) written)) under
+  let tails =
+    outerTail ++ filter (name => not (contains name outerTail)) underTail
+  "the row <\{ppEffInsideTy under underTail}> is written under the row <\{ppEffInsideTy outer outerTail}>, and a result carries one row; write the atoms in one row, <\{ppEffInsideTy (outer ++ more) tails}>"
+
+-- A row in a place no arrow reads one from: a type argument, a component, a
+-- domain, a field.
+export
+strayRowMsg : List EffAtomTy -> List String -> String
+strayRowMsg labels tail =
+  let row = "<\{ppEffInsideTy labels tail}>"
+  "the row \{row} is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> \{row} B`"
 
 -- A type alias applied to the wrong number of arguments — over-applied,
 -- under-applied, or (got=0) used unapplied.  v1 requires a parameterized alias
@@ -2462,7 +2486,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "tc_mono") ((mem "isUnshaped" false) (mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "take" false))))
@@ -2745,6 +2769,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))
 (DTypeSig true "rowKindMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "rowKindMismatchMsg" ((PVar "labels") (PVar "tail")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "labels")) (EVar "tail")))) (ELit (LString "> is written at a type-argument position that is not row-kinded; write an ordinary type here"))))
+(DTypeSig true "rowUnderRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "rowUnderRowMsg" ((PVar "outer") (PVar "outerTail") (PVar "under") (PVar "underTail")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "map") (EVar "ppEffAtomTy")) (EVar "outer"))) (DoLet false false (PVar "more") (EApp (EApp (EVar "filter") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EApp (EVar "ppEffAtomTy") (EVar "atom"))) (EVar "written"))))) (EVar "under"))) (DoLet false false (PVar "tails") (EBinOp "++" (EVar "outerTail") (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EVar "outerTail"))))) (EVar "underTail")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the row <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "under")) (EVar "underTail")))) (ELit (LString "> is written under the row <"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "outer")) (EVar "outerTail")))) (ELit (LString ">, and a result carries one row; write the atoms in one row, <"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EBinOp "++" (EVar "outer") (EVar "more"))) (EVar "tails")))) (ELit (LString ">"))))))
+(DTypeSig true "strayRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "strayRowMsg" ((PVar "labels") (PVar "tail")) (EBlock (DoLet false false (PVar "row") (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "labels")) (EVar "tail")))) (ELit (LString ">")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the row ")) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString " is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString " B`"))))))
 (DTypeSig true "aliasArityMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "aliasArityMsg" ((PVar "n") (PVar "expected") (PVar "got")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type alias `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "expected")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "got")))) (ELit (LString ""))))
 (DTypeSig false "argumentCount" (TyFun (TyCon "Int") (TyCon "String")))
@@ -3179,7 +3207,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("types" "tc_mono") ((mem "isUnshaped" false) (mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "take" false))))
@@ -3462,6 +3490,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "nameNotAuthorityMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but nothing binds it as one; bind it as a named argument, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, or an `Authority`-kinded index"))))
 (DTypeSig true "rowKindMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "rowKindMismatchMsg" ((PVar "labels") (PVar "tail")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "labels")) (EVar "tail")))) (ELit (LString "> is written at a type-argument position that is not row-kinded; write an ordinary type here"))))
+(DTypeSig true "rowUnderRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "rowUnderRowMsg" ((PVar "outer") (PVar "outerTail") (PVar "under") (PVar "underTail")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EMethodRef "map") (EVar "ppEffAtomTy")) (EVar "outer"))) (DoLet false false (PVar "more") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EApp (EVar "ppEffAtomTy") (EVar "atom"))) (EVar "written"))))) (EVar "under"))) (DoLet false false (PVar "tails") (EBinOp "++" (EVar "outerTail") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EVar "outerTail"))))) (EVar "underTail")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the row <")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "under")) (EVar "underTail")))) (ELit (LString "> is written under the row <"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "outer")) (EVar "outerTail")))) (ELit (LString ">, and a result carries one row; write the atoms in one row, <"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EBinOp "++" (EVar "outer") (EVar "more"))) (EVar "tails")))) (ELit (LString ">"))))))
+(DTypeSig true "strayRowMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "strayRowMsg" ((PVar "labels") (PVar "tail")) (EBlock (DoLet false false (PVar "row") (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ppEffInsideTy") (EVar "labels")) (EVar "tail")))) (ELit (LString ">")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the row ")) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString " is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> "))) (EApp (EVar "$core.display") (EVar "row"))) (ELit (LString " B`"))))))
 (DTypeSig true "aliasArityMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "aliasArityMsg" ((PVar "n") (PVar "expected") (PVar "got")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type alias `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "expected")))) (ELit (LString " but is applied to "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "got")))) (ELit (LString ""))))
 (DTypeSig false "argumentCount" (TyFun (TyCon "Int") (TyCon "String")))
