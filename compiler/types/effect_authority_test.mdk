@@ -4161,7 +4161,7 @@ test "a joined bound beside a quantified authority is kept, not solved" =
       expectEqual kept (schemeOf (f ++ mutual) "u"),
       expectEqual kept (schemeOf (f ++ mutual) "w"),
       expectEqual
-        "(\"c/z\" <= (\"a/*\" | a)) => (Int, String @a) -> <Store \"a/*\", Store a> Int"
+        kept
         (schemeOf
           (f ++ "u x0 = if True then f Slot x0 \"c/z\" else u x0\n")
           "u"),
