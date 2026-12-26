@@ -134,7 +134,7 @@ search for.
   does.** The runtime checks the real file, after the `PATH` search and with
   links resolved. Under `medaka run --policy` and in a built binary on Linux
   the kernel holds the started program to the run's own bounds
-  ([VIII](effects-8-threat-model.md)); elsewhere it is not confined. A file
+  ([IX](effects-9-kernel-backstop.md)); elsewhere it is not confined. A file
   that something else replaces between the check and the start is not caught.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 
