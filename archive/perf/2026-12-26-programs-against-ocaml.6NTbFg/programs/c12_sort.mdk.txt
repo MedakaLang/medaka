@@ -1,0 +1,30 @@
+import array
+import list
+import string
+
+data Person = { name : String, age : Int, id : Int }
+
+lcg : Int -> Int
+lcg s = (s * 1103515245 + 12345) % 2147483648
+
+people : Int -> Int -> List Person -> List Person
+people n s acc =
+  if n == 0 then
+    acc
+  else
+    let s2 = lcg s
+    people (n - 1) (lcg s2) (Person { name = "p\{s / 65536 % 5000}", age = s2 / 65536 % 90, id = n } :: acc)
+
+byAgeName : Person -> Person -> Ordering
+byAgeName a b = match compare a.age b.age
+  Eq => compare a.name b.name
+  o => o
+
+digest : List Person -> Int
+digest = fold (h p => (h * 31 + p.id) % 1000000007) 7
+
+main : <Stdout> Unit
+main =
+  let ps = people 1000000 1 []
+  println (digest (List.sortBy byAgeName ps))
+  println (digest (List.sortOn (p => (p.name, negate p.age)) ps))

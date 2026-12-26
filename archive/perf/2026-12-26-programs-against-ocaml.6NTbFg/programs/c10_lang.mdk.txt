@@ -1,0 +1,158 @@
+import char
+import list
+import map.{Map}
+import map
+import string
+
+data Token = TNum Int | TName String | TOp String deriving (Eq, Debug)
+
+data Expr =
+  | Num Int
+  | Var String
+  | Bin String Expr Expr
+  | If Expr Expr Expr
+  | Let String Expr Expr
+  | Fun String Expr
+  | App Expr Expr
+
+data Value = VInt Int | VFun String Expr (Map String Value) | VRec String String Expr (Map String Value)
+
+tokenize : List Char -> List Token
+tokenize cs = match cs
+  [] => []
+  c :: rest if Char.isSpace c => tokenize rest
+  c :: _ if Char.isDigit c =>
+    let (ds, rest) = List.span Char.isDigit cs
+    TNum (fold (n d => n * 10 + (charCode d - 48)) 0 ds) :: tokenize rest
+  c :: _ if Char.isAlphaAscii c =>
+    let (ns, rest) = List.span Char.isAlphaAscii cs
+    TName (String.fromChars ns) :: tokenize rest
+  '=' :: '>' :: rest => TOp "=>" :: tokenize rest
+  c :: rest => TOp (String.fromChar c) :: tokenize rest
+
+type P a = List Token -> Result String (a, List Token)
+
+expr : P Expr
+expr ts = match ts
+  TName "if" :: r => do
+    (c, r) <- expr r
+    r <- word "then" r
+    (a, r) <- expr r
+    r <- word "else" r
+    (b, r) <- expr r
+    Ok (If c a b, r)
+  TName "let" :: TName x :: TOp "=" :: r => do
+    (e, r) <- expr r
+    r <- word "in" r
+    (b, r) <- expr r
+    Ok (Let x e b, r)
+  TName x :: TOp "=>" :: r => do
+    (b, r) <- expr r
+    Ok (Fun x b, r)
+  _ => binary 0 ts
+
+word : String -> List Token -> Result String (List Token)
+word w ts = match ts
+  TName x :: r if x == w => Ok r
+  _ => Err "expected \{w}"
+
+prec : String -> Int
+prec op = match op
+  "<" => 1
+  "+" | "-" => 2
+  "*" | "/" | "%" => 3
+  _ => -1
+
+binary : Int -> P Expr
+binary p ts = do
+  (a, r) <- apply ts
+  climb p a r
+
+climb : Int -> Expr -> P Expr
+climb p a ts = match ts
+  TOp op :: r if prec op > p => do
+    (b, r2) <- apply r
+    (b2, r3) <- climb (prec op) b r2
+    climb p (Bin op a b2) r3
+  _ => Ok (a, ts)
+
+apply : P Expr
+apply ts = do
+  (f, r) <- atom ts
+  args f r
+
+args : Expr -> P Expr
+args f ts = match atom ts
+  Ok (a, r) => args (App f a) r
+  Err _ => Ok (f, ts)
+
+atom : P Expr
+atom ts = match ts
+  TNum n :: r => Ok (Num n, r)
+  TName x :: r if not (x == "then" || x == "else" || x == "in") => Ok (Var x, r)
+  TOp "(" :: r => match expr r
+    Ok (e, TOp ")" :: r2) => Ok (e, r2)
+    Ok _ => Err "expected )"
+    Err e => Err e
+  _ => Err "unexpected token"
+
+eval : Map String Value -> Expr -> Result String Value
+eval env e = match e
+  Num n => Ok (VInt n)
+  Var x => match Map.get x env
+    Some v => Ok v
+    None => Err "unbound \{x}"
+  Fun x b => Ok (VFun x b env)
+  Let f (Fun x b) body => eval (Map.insert f (VRec f x b env) env) body
+  Let x a body => do
+    v <- eval env a
+    eval (Map.insert x v env) body
+  If c a b => match eval env c
+    Ok (VInt 0) => eval env b
+    Ok _ => eval env a
+    Err m => Err m
+  App f a => do
+    fv <- eval env f
+    av <- eval env a
+    match fv
+      VFun x b env2 => eval (Map.insert x av env2) b
+      VRec g x b env2 => eval (Map.insert x av (Map.insert g fv env2)) b
+      VInt _ => Err "not a function"
+  Bin op a b => do
+    x <- eval env a
+    y <- eval env b
+    arith op x y
+
+arith : String -> Value -> Value -> Result String Value
+arith op (VInt x) (VInt y) = match op
+  "+" => Ok (VInt (x + y))
+  "-" => Ok (VInt (x - y))
+  "*" => Ok (VInt (x * y))
+  "/" => if y == 0 then Err "division by zero" else Ok (VInt (x / y))
+  "%" => if y == 0 then Err "division by zero" else Ok (VInt (x % y))
+  "<" => Ok (VInt (if x < y then 1 else 0))
+  _ => Err "bad operator"
+arith _ _ _ = Err "not a number"
+
+program : Int -> String
+program n = """
+let fib = n => if n < 2 then n else fib (n - 1) + fib (n - 2) in
+let gcd = a => b => if b then gcd b (a % b) else a in
+let loop = i => acc => if i then loop (i - 1) ((acc * 7 + gcd i 360) % 10007) else acc in
+fib \{n} + loop 40000 1
+"""
+
+run : String -> String
+run s = match expr (tokenize (String.chars s))
+  Err e => "syntax: \{e}"
+  Ok (e, []) => match eval Map.empty e
+    Ok (VInt n) => display n
+    Ok _ => "function"
+    Err m => "error: \{m}"
+  Ok _ => "syntax: trailing input"
+
+main : <Stdout> Unit
+main =
+  println (run (program 23))
+  let big = String.join " + " (map (i => "(let x = \{i} in x * (x - 3) % 17 + (y => y * 2) x)") [1..=20000])
+  println (run big)

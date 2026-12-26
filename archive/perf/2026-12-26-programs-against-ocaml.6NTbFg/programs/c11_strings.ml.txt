@@ -1,0 +1,22 @@
+type item = { id : int; name : string; price : float; tags : string list }
+let s = string_of_int
+let item i = { id = i; name = "item " ^ s (i * 7919 mod 10007); price = float_of_int (i mod 1000) /. 8.0; tags = ["t" ^ s (i mod 7); "u" ^ s (i mod 11)] }
+let replace_char ch by str = if not (String.contains str ch) then str else
+  String.concat by (String.split_on_char ch str)
+let escape x = replace_char '<' "&lt;" (replace_char '&' "&amp;" x)
+let fl f = let r = Printf.sprintf "%.15g" f in if String.contains r '.' then r else r ^ ".0"
+let row it = String.concat "" ["<tr id=\"r"; s it.id; "\"><td>"; escape it.name; "</td><td>"; fl it.price; "</td><td>"; String.concat ", " (List.map String.uppercase_ascii it.tags); "</td></tr>"]
+let chars x = List.of_seq (String.to_seq x)
+let slug x = String.of_seq (List.to_seq (List.map (fun c -> if c = ' ' then '-' else c) (chars x)))
+let rec span p = function x :: r when p x -> let (a, b) = span p r in (x :: a, b) | l -> ([], l)
+let rle x = let rec go l out = match l with [] -> out | c :: rest -> let (same, more) = span ((=) c) rest in
+    go more (String.concat "" [out; String.make 1 c; s (List.length same + 1)]) in go (chars x) ""
+let count sub x = let n = String.length x and m = String.length sub in
+  let rec at i j = j = m || (x.[i+j] = sub.[j] && at i (j+1)) in
+  let rec go i k = if i + m > n then k else if at i 0 then go (i+m) (k+1) else go (i+1) k in go 0 0
+let () = let items = List.init 200000 (fun i -> item (i+1)) in
+  let page = String.concat "" (["<table>"] @ List.map row items @ ["</table>"]) in
+  Printf.printf "%d\n" (String.length page);
+  Printf.printf "%d\n" (String.length (String.concat " " (List.map (fun it -> slug it.name) items)));
+  Printf.printf "%d\n" (String.length (String.concat "" (List.map (fun it -> rle (s (it.id * 1111))) items)));
+  Printf.printf "%d\n" (count "td" page)

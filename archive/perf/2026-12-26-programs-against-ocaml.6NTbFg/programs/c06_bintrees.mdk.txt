@@ -1,0 +1,29 @@
+import list
+
+data Tree = Leaf | Node Tree Tree
+
+make : Int -> Tree
+make d = if d == 0 then Node Leaf Leaf else Node (make (d - 1)) (make (d - 1))
+
+check : Tree -> Int
+check Leaf = 0
+check (Node l r) = 1 + check l + check r
+
+trees : Int -> Int -> Int -> Int
+trees n d acc = if n == 0 then acc else trees (n - 1) d (acc + check (make d))
+
+main : <Stdout> Unit
+main =
+  let top = 18
+  let long = make top
+  println "stretch \{check (make (top + 1))}"
+  each (d => println "depth \{d}: \{trees (shift (top - d + 4)) d 0}") [4, 8, 12, 16]
+  println "long \{check long}"
+  where
+    each _ [] = ()
+    each f (x :: xs) =
+      f x
+      each f xs
+
+shift : Int -> Int
+shift k = if k == 0 then 1 else 2 * shift (k - 1)

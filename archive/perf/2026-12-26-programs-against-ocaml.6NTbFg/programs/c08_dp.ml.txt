@@ -1,0 +1,19 @@
+let lcg s = (s * 1103515245 + 12345) mod 2147483648
+let randoms n k seed = let out = Array.make n 0 in
+  let rec go i s = if i < n then (out.(i) <- s / 65536 mod k; go (i+1) (lcg s)) in go 0 (lcg seed); out
+let imax (a:int) b = if a > b then a else b
+let imin (a:int) b = if a < b then a else b
+let lcs (a : int array) (b : int array) = let m = Array.length b in let row = Array.make (m+1) 0 in
+  let rec cols i j diag = if j <= m then begin
+    let up = row.(j) in row.(j) <- (if a.(i) = b.(j-1) then diag+1 else imax up row.(j-1)); cols i (j+1) up end in
+  let rec rows i = if i < Array.length a then (cols i 1 0; rows (i+1)) in rows 0; row.(m)
+let edit (a : int array) (b : int array) = let n = Array.length a and m = Array.length b in
+  let t = Array.init (n+1) (fun i -> Array.init (m+1) (fun j -> if i = 0 then j else if j = 0 then i else 0)) in
+  let rec go i j = if i <= n then if j > m then go (i+1) 1 else begin
+    let sub = t.(i-1).(j-1) + (if a.(i-1) = b.(j-1) then 0 else 1) in
+    t.(i).(j) <- imin sub (imin t.(i-1).(j) t.(i).(j-1) + 1); go i (j+1) end in go 1 1; t.(n).(m)
+let knapsack weights values room = let best = Array.make (room+1) 0 in
+  let rec fill w v c = if c >= w then (best.(c) <- imax best.(c) (best.(c-w) + v); fill w v (c-1)) in
+  let rec items i = if i < Array.length weights then (fill (weights.(i)+1) values.(i) room; items (i+1)) in items 0; best.(room)
+let () = Printf.printf "%d\n%d\n%d\n" (lcs (randoms 9000 20 1) (randoms 9000 20 2)) (edit (randoms 4000 20 3) (randoms 4000 20 4))
+  (knapsack (randoms 800 300 5) (randoms 800 1000 6) 100000)

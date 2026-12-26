@@ -1,0 +1,58 @@
+type json = Null | Bool of bool | Int of int | Float of float | Str of string | Arr of json array | Obj of (string * json) array
+exception Bad of int
+let parse s =
+  let n = String.length s in
+  let pos = ref 0 in
+  let peek () = if !pos < n then s.[!pos] else '\000' in
+  let rec ws () = match peek () with ' '|'\n'|'\t'|'\r' -> incr pos; ws () | _ -> () in
+  let lit w v = let k = String.length w in
+    if !pos + k <= n && String.sub s !pos k = w then (pos := !pos + k; v) else raise (Bad !pos) in
+  let str () =
+    incr pos;
+    let b = Buffer.create 16 in
+    let rec go () = match peek () with
+      | '"' -> incr pos
+      | '\\' ->
+        incr pos;
+        (match peek () with
+         | 'n' -> Buffer.add_char b '\n'; incr pos | 't' -> Buffer.add_char b '\t'; incr pos
+         | 'r' -> Buffer.add_char b '\r'; incr pos | 'b' -> Buffer.add_char b '\b'; incr pos
+         | 'f' -> Buffer.add_char b '\012'; incr pos
+         | 'u' -> Buffer.add_utf_8_uchar b (Uchar.of_int (int_of_string ("0x" ^ String.sub s (!pos+1) 4))); pos := !pos + 5
+         | c -> Buffer.add_char b c; incr pos); go ()
+      | c -> if !pos >= n then raise (Bad !pos); Buffer.add_char b c; incr pos; go () in
+    go (); Buffer.contents b in
+  let num () =
+    let st = !pos in let fl = ref false in
+    let rec go () = match peek () with
+      | '0'..'9'|'-'|'+' -> incr pos; go () | '.'|'e'|'E' -> fl := true; incr pos; go () | _ -> () in
+    go (); if !pos = st then raise (Bad st);
+    let t = String.sub s st (!pos - st) in if !fl then Float (float_of_string t) else Int (int_of_string t) in
+  let rec value () = ws (); match peek () with
+    | '{' -> incr pos; ws (); if peek () = '}' then (incr pos; Obj [||]) else members []
+    | '[' -> incr pos; ws (); if peek () = ']' then (incr pos; Arr [||]) else elems []
+    | '"' -> Str (str ()) | 'n' -> lit "null" Null | 't' -> lit "true" (Bool true) | 'f' -> lit "false" (Bool false)
+    | _ -> num ()
+  and elems acc = let v = value () in ws (); (match peek () with
+      | ',' -> incr pos; elems (v::acc) | ']' -> incr pos; Arr (Array.of_list (List.rev (v::acc))) | _ -> raise (Bad !pos))
+  and members acc = ws (); let k = str () in ws (); if peek () <> ':' then raise (Bad !pos); incr pos;
+    let v = value () in ws (); (match peek () with
+      | ',' -> incr pos; members ((k,v)::acc) | '}' -> incr pos; Obj (Array.of_list (List.rev ((k,v)::acc))) | _ -> raise (Bad !pos)) in
+  let v = value () in ws (); if !pos < n then raise (Bad !pos); v
+let quote b s =
+  Buffer.add_char b '"';
+  String.iter (function '"' -> Buffer.add_string b "\\\"" | '\\' -> Buffer.add_string b "\\\\" | '\n' -> Buffer.add_string b "\\n"
+    | '\t' -> Buffer.add_string b "\\t" | '\r' -> Buffer.add_string b "\\r"
+    | c when c < ' ' -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c)) | c -> Buffer.add_char b c) s;
+  Buffer.add_char b '"'
+let fl f = let r = Printf.sprintf "%.15g" f in let r = if float_of_string r = f then r else Printf.sprintf "%.17g" f in
+  if String.contains r '.' || String.contains r 'e' then r else r ^ ".0"
+let rec render b = function
+  | Null -> Buffer.add_string b "null" | Bool t -> Buffer.add_string b (if t then "true" else "false")
+  | Int i -> Buffer.add_string b (string_of_int i) | Float f -> Buffer.add_string b (fl f) | Str s -> quote b s
+  | Arr a -> Buffer.add_char b '['; Array.iteri (fun i x -> if i > 0 then Buffer.add_char b ','; render b x) a; Buffer.add_char b ']'
+  | Obj a -> Buffer.add_char b '{'; Array.iteri (fun i (k,x) -> if i > 0 then Buffer.add_char b ','; quote b k; Buffer.add_char b ':'; render b x) a; Buffer.add_char b '}'
+let rec nodes = function Arr a -> Array.fold_left (fun n x -> n + nodes x) 1 a
+  | Obj a -> Array.fold_left (fun n (_,x) -> n + nodes x) 1 a | _ -> 1
+let () = let j = parse (In_channel.input_all stdin) in
+  Printf.printf "%d\n" (nodes j); let b = Buffer.create 1024 in render b j; print_endline (Buffer.contents b)

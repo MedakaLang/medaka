@@ -1,0 +1,16 @@
+let is_space c = c = ' ' || c = '\n' || c = '\t' || c = '\r'
+let words s =
+  let n = String.length s in
+  let rec skip i acc = if i >= n then List.rev acc else if is_space s.[i] then skip (i+1) acc else word i (i+1) acc
+  and word st i acc =
+    if i >= n || is_space s.[i] then skip i (String.sub s st (i-st) :: acc) else word st (i+1) acc in
+  skip 0 []
+let () =
+  let ws = words (In_channel.input_all stdin) in
+  let m = Hashtbl.create 16 in
+  List.iter (fun w -> match Hashtbl.find_opt m w with
+    | None -> Hashtbl.replace m w 1 | Some k -> Hashtbl.replace m w (k+1)) ws;
+  Printf.printf "%d distinct\n" (Hashtbl.length m);
+  let l = Hashtbl.fold (fun k v a -> (k,v)::a) m [] in
+  let l = List.map (fun (w,n) -> ((-n,w),(w,n))) l |> List.sort (fun (a,_) (b,_) -> compare a b) |> List.map snd in
+  print_endline (String.concat "\n" (List.filteri (fun i _ -> i < 10) l |> List.map (fun (w,n) -> w ^ " " ^ string_of_int n)))

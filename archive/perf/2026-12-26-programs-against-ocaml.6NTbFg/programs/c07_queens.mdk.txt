@@ -1,0 +1,70 @@
+import array
+import list
+import set.{Set}
+import set
+import string
+
+-- Queens over lists and sets of taken lines.
+queens : Int -> Int
+queens n = place 0 Set.empty Set.empty Set.empty
+  where
+    place row cols up down
+      | row == n = 1
+      | otherwise =
+        sum (flatMap (c =>
+          if not (Set.has c cols) && not (Set.has (row + c) up) && not (Set.has (row - c) down) then
+            [place (row + 1) (Set.insert c cols) (Set.insert (row + c) up) (Set.insert (row - c) down)]
+          else
+            []) [0..n])
+
+-- Sudoku over an array of cells: the emptiest-choice cell first.
+peers : Int -> List Int
+peers i =
+  let (r, c) = (i / 9, i % 9)
+  List.filter (j => j /= i && (j / 9 == r || j % 9 == c || (j / 27 == r / 3 && j % 9 / 3 == c / 3))) [0..81]
+
+peerTable : Array (List Int)
+peerTable = Array.makeWith 81 peers
+
+choices : Array Int -> Int -> List Int
+choices cells i =
+  let used = map (j => cells[j]) peerTable[i]
+  List.filter (d => not (contains d used)) [1..=9]
+
+solve : Array Int -> Option (Array Int)
+solve cells = match best 0 None
+  None => Some cells
+  Some (_, _, []) => None
+  Some (_, i, ds) => List.findMap (d =>
+    let next = Array.copy cells
+    next[i] := d
+    solve next) ds
+  where
+    best i found
+      | i == 81 = found
+      | cells[i] /= 0 = best (i + 1) found
+      | otherwise =
+        let ds = choices cells i
+        let k = length ds
+        match found
+          Some (m, _, _) if m <= k => best (i + 1) found
+          _ => best (i + 1) (Some (k, i, ds))
+
+contains : Int -> List Int -> Bool
+contains _ [] = False
+contains x (y :: ys) = x == y || contains x ys
+
+grid : String -> Array Int
+grid s = Array.fromList (map (c => if c == '.' then 0 else charCode c - 48) (String.chars s))
+
+puzzles : List String
+puzzles = [
+  "4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......",
+  "8..........36......7..9.2...5...7.......457.....1...3...1....68..85...1..9....4..",
+  "..............3.85..1.2.......5.7.....4...1...9.......5......73..2.1........4...9",
+]
+
+main : <Stdout> Unit
+main =
+  println (queens 9)
+  println (String.join "\n" (map (p => option "none" (String.join "" << map display << toList) (solve (grid p))) puzzles))
