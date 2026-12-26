@@ -49,6 +49,8 @@ import support.ordmap.{
   omLookup,
   omMapValues,
 }
+import hash_map as HM
+import support.name_index.{NameIndex}
 import support.util.{lookupAssoc, reverseL}
 import map.{
   Map,
@@ -1107,8 +1109,8 @@ public export data DriveArgs = DriveArgs {
 -- reads.  `doEffvarNext` is the drive's effect-variable counter at its end: a
 -- consumer that mints effect variables over `doInvocationView`'s schemes
 -- (`lastInvocationOps`) starts its own counter there, so its ids cannot collide with
--- an id the drive's schemes hold.  `doServedModules` counts the modules the
--- drive served from recorded interfaces instead of checking.  `doInitOrders` is
+-- an id the drive's schemes hold.  `doServed` names the modules the
+-- drive served from recorded interfaces instead of checking, newest first.  `doInitOrders` is
 -- `CrossRun.initOrdersRef` in drive order, the prelude's row first; a module a
 -- diagnostics drive served has no row, and an absent row is not an empty one.
 public export data DriveOutputs = DriveOutputs {
@@ -1125,7 +1127,7 @@ public export data DriveOutputs = DriveOutputs {
   doFfiAliases : List (TabKey, AliasDecl),
   doOrdIndex : OrdMap Int,
   doEffvarNext : Int,
-  doServedModules : Int,
+  doServed : List String,
   doInitOrders : List (String, List String),
 }
 
@@ -1146,7 +1148,7 @@ emptyDriveOutputs _ = DriveOutputs {
   doFfiAliases = [],
   doOrdIndex = omEmpty,
   doEffvarNext = 0,
-  doServedModules = 0,
+  doServed = [],
   doInitOrders = [],
 }
 
@@ -2377,10 +2379,10 @@ public export data ModuleCells = ModuleCells {
   numLitFromIntAnchorRef : Ref (Option MethodSchemeRow),  -- Identity-selected PRELUDE `Num.fromInt` descriptor.  Scheme, predicate identity/vector source, and method slots come from this one row.
   bodyImplEnvRef : Ref ImplEnv,
   malformedHeadsRef : Ref (Option (List (IfaceRef, List Ty))),  -- the opened heads (`openedHead`) of the impls in scope whose own check rejects them, found at the first goal that asks (`malformedHeads`)
-  methodAliasEntriesRef : Ref (OrdMap MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
+  methodAliasEntriesRef : Ref (NameIndex MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
   methodScopeCtxRef : Ref (Option (List Decl, Int)),  -- #2563: this module's decls and ordinal, the inputs `methodScopeHere` reads at
-  methodScopeMemoRef : Ref (Option (String, MethodScope), OrdMap MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
-  aliasMethodOriginsRef : Ref (OrdMap String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
+  methodScopeMemoRef : Ref (Option (String, MethodScope), HM.HashMap String MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
+  aliasMethodOriginsRef : Ref (NameIndex String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
@@ -3690,11 +3692,11 @@ public export data GraphOut = GOutDiags | GOutTrees
 -- it and none otherwise, its payload, and the policy for the next module), or has it
 -- checked (`ServeCheck`: given the module's record after its check, its own export
 -- and private bindings and the payloads so far, newest first, it returns those
--- payloads and the policy for the next module).  `msServed` counts the modules served and `msFrozen`
+-- payloads and the policy for the next module).  `msServed` names the modules served, newest first, and `msFrozen`
 -- the oldest payloads already frozen, which the drive's graph-end freeze skips.  The
 -- interfaces themselves are `types/module_interface.mdk`'s.
 public export data ModuleServe e = ModuleServe {
-  msServed : Int,
+  msServed : List String,
   msFrozen : Int,
   msStep : String -> List Decl -> ModuleCtx -> ServeStep e,
 }

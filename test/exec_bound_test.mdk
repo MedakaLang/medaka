@@ -18,12 +18,14 @@
    A binary `medaka build` makes gives the kernel what its own `main` is
    checked to perform, with no policy. The tests after those build `held.mdk`,
    `whole.mdk`, `foreign.mdk`, `made.mdk`, `flushed.mdk`, `relinked.mdk`,
-   `staged.mdk`, `rooted.mdk` and `plain.mdk` and start them as they are. `reach.mdk` is built with `--no-confine` wherever another program
+   `staged.mdk`, `rooted.mdk` and `plain.mdk` and start them as they are.
+   `absent.mdk` and `absent_made.mdk` are about a pattern whose directory is
+   not there when the run starts. `reach.mdk` is built with `--no-confine` wherever another program
    starts it, so that it shows what that program's hold lets through.
 
    Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
 
-import string.{unlines}
+import string.{replaceAll, unlines}
 import test.{Expectation, expectEach, expectEqual, fail, pass}
 import test_process.{
   boundedVerb, boundedVerbSeconds, expectSpawnFails, makeSymlink, medakaBin,
@@ -1110,4 +1112,95 @@ test "a built program refuses a MEDAKA_CONFINE it does not know" =
             "env"
             ["MEDAKA_CONFINE=on", "\{dir}/program"]
             "MEDAKA_CONFINE is `on`; `off` runs this program without the kernel holding it to its manifest")
+    _ => pass
+
+-- [command] run from [dir], as (exit code, what it printed and said), with
+-- [dir] written `DIR`.
+saidIn : String -> String -> List String -> <Exec> Result String (Int, String)
+saidIn dir command args =
+  let shell = "cd \"$1\" && shift && exec \"$@\" 2>&1"
+  map
+    ((code, out, _) => (code, replaceAll dir "DIR" out))
+    (boundedVerbSeconds 120 "sh" (["-c", shell, "sh", dir, command] ++ args))
+
+-- What the fixture [name] prints and says when it is built and started with
+-- [set] in a tree [laidOut] makes.
+expectSaid : (String -> <FileWrite> Result String Unit) ->
+  String ->
+  List String ->
+  String ->
+  <Exec, Env, FileRead, FileWrite> Expectation
+expectSaid laidOut name set printed = withScratchDir (dir =>
+  let ready = do
+    laidOut dir
+    build name "\{dir}/program"
+  match ready
+    Err e => fail e
+    Ok _ =>
+      expectEqual
+        (Ok (0, printed))
+        (saidIn dir "env" (set ++ ["\{dir}/program"])))
+
+-- What a run says at its start of the `FileRead` pattern `out/*` when `out`
+-- is not there.
+absentRemark : String
+absentRemark =
+  "medaka: warning: `FileRead \"out/*\"`: there is no directory DIR/out, so the kernel has no rule for it and will refuse a read in it if it is made after the start; make the directory before the program starts\n"
+
+-- What `absent.mdk` prints: how making `out` went, and reading back from it.
+absentPrinted : String -> String -> String
+absentPrinted made read = unlines [
+  "make the directory: \{made}",
+  "write in it: done",
+  "read it back: \{read}",
+]
+
+test "a read pattern whose directory is not there at the start has no rule, and the run says so" =
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => expectEach [
+      (
+        "built, the run makes the directory",
+        expectSaid
+          (_ => Ok ())
+          "absent"
+          []
+          (absentRemark ++ absentPrinted "done" "EACCES"),
+      ),
+      (
+        "built, the directory is there",
+        expectSaid
+          (dir => makeDir "\{dir}/out")
+          "absent"
+          []
+          (absentPrinted "EEXIST" "done"),
+      ),
+      (
+        "built, a write element admits making the directory",
+        expectSaid (_ => Ok ()) "absent_made" [] (absentPrinted "done" "done"),
+      ),
+      (
+        "MEDAKA_CONFINE=off",
+        expectSaid
+          (_ => Ok ())
+          "absent"
+          ["MEDAKA_CONFINE=off"]
+          (absentPrinted "done" "done"),
+      ),
+      (
+        "under a policy",
+        withScratchDir (dir =>
+          let held = policyOf ["FileRead = \"out/*\"", "FileWrite = true"]
+          match writeFile "\{dir}/policy.toml" held
+            Err e => fail e
+            Ok _ =>
+              expectEqual
+                (Ok (0, absentRemark ++ absentPrinted "done" "EACCES"))
+                (saidIn dir (medakaBin ()) [
+                  "run",
+                  "--policy",
+                  "policy.toml",
+                  fixture "absent",
+                ])),
+      ),
+    ]
     _ => pass

@@ -544,6 +544,14 @@ the unit store's key.
   `run --policy` remarks on an exact write element beside `Exec`; it does
   not yet remark on a write pattern beside an exact read element, which now
   opens a directory to started programs as well.
+- *A `FileRead` or `Exec` pattern whose directory is not there at the start*
+  gets no rule, and the run says so on standard error, naming the directory
+  (`mdk_confine_absent`). Ruled on #5927 (2026-12-26): a rule on the directory
+  above was declined, because a started program would read all of it, and so
+  was a broker process. A program that makes a directory under `FileWrite`
+  whole and reads it back by a pattern is refused the read until the
+  directory is there before the start; one whose `FileWrite` element admits
+  making the directory is held by the directory above, as before.
 - *The seventeenth profile.* The kernel stacks sixteen. A built program
   started inside sixteen runs inside them with no profile of its own
   (`MEDAKA_CONFINE=require` refuses); a run under a policy refuses. The

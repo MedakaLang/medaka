@@ -1,0 +1,14 @@
+import fs.{errCode}
+
+-- A directory the run makes after it starts and then reads by a pattern,
+-- under a row that writes anywhere.  The kernel's rule names a directory that
+-- is there when the run starts, so this pattern has none.
+shown : Result String a -> String
+shown (Ok _) = "done"
+shown (Err e) = errCode e
+
+main : <FileRead "out/*", FileWrite, Stdout> Unit
+main =
+  println "make the directory: \{shown (makeDir "out")}"
+  println "write in it: \{shown (writeFile "out/f" "x")}"
+  println "read it back: \{shown (readFile "out/f")}"

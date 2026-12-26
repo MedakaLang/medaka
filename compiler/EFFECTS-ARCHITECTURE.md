@@ -782,7 +782,7 @@ receipts in [the handoff](../docs/ops/EFFECTS-REARCHITECTURE-HANDOFF.md) §
    (`openedAuthvarsRef`) and named as the opened value's authority.
 6. **One parameter-shape rule for every consumer.** `effectParamProblems` is
    the pure shape check; the typechecker reports its problems at the atom, and
-   `check-policy` keeps an `--allow` entry written and decodes it against the
+   `check-policy` keeps a policy file's entry as written and decodes it against the
    domain of the label it is compared with (`decodeWrittenParam`), refusing a
    malformed entry instead of widening it. A bare literal on a Product label
    is checked as its first axis's value before the lift, which canonicalised

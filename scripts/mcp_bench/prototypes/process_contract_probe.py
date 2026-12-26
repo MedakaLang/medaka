@@ -257,24 +257,29 @@ def main():
                     raise AssertionError(result.stdout)
         print(name + ": " + ("rejected as expected" if name in rejected else "native output matched"), flush=True)
 
+    def judged(source, fn, grants, expected):
+        policy = out / "policy.toml"
+        policy.write_text("[agent.capabilities]\n" + "".join(line + "\n" for line in grants))
+        run([binary, "check-policy", source, "--fn", fn, "--policy", str(policy)],
+            expected, "accepted. " if expected == 0 else "Not permitted by policy")
+
     model = str(out / "model-native.mdk")
-    for allowed, expected in [("Exec=/bin/true", 0), ("Exec=/bin/*", 0),
-                              ("Exec=/usr/bin/*", 1), ("Stdout", 1)]:
-        run([binary, "check-policy", model, "--fn", "entry", "--allow", allowed],
-            expected, "accepted" if expected == 0 else "rejected")
+    for grants, expected in [(['Exec = "/bin/true"'], 0), (['Exec = "/bin/*"'], 0),
+                             (['Exec = "/usr/bin/*"'], 1), (["Stdout = true"], 1)]:
+        judged(model, "entry", grants, expected)
     for fn in ("throughAlias", "throughWrapper", "throughList", "throughRef"):
         run([binary, "manifest", model, "--fn", fn], contains="Exec = true  # unresolved: authority variable `p`")
     run([binary, "manifest", model, "--fn", "throughPacked"], exact="[package.capabilities]\nExec = true\n",
         contains="note: `Exec` hands this manifest on")
 
     surface = str(out / "surface.mdk")
-    for fn, allowed, expected in [
-        ("literal", "Exec=/bin/true", 0), ("literal", "Env={SPIKE_ONLY}", 1),
-        ("fromHost", "Exec=/bin/true", 1), ("fromHost", "Exec=/bin/true,Env={OTHER}", 1),
-        ("fromHost", "Exec=/bin/true,Env={SPIKE_ONLY}", 0),
+    exec_true = 'Exec = "/bin/true"'
+    for fn, grants, expected in [
+        ("literal", [exec_true], 0), ("literal", ['Env = ["SPIKE_ONLY"]'], 1),
+        ("fromHost", [exec_true], 1), ("fromHost", [exec_true, 'Env = ["OTHER"]'], 1),
+        ("fromHost", [exec_true, 'Env = ["SPIKE_ONLY"]'], 0),
     ]:
-        run([binary, "check-policy", surface, "--fn", fn, "--allow", allowed],
-            expected, "accepted" if expected == 0 else "rejected")
+        judged(surface, fn, grants, expected)
     bad = out / "env-launder.mdk"
     bad.write_text(SURFACE.replace('Exec "/bin/true", Env {"SPIKE_ONLY"}', 'Exec "/bin/true"'))
     run([binary, "fmt", "--write", str(bad)])

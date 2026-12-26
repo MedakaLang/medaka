@@ -18,9 +18,12 @@ exfiltration chain.
 
 ```sh
 medaka check-policy demo/plugin_good.mdk --allow Cache,Log,FFI --fn transform
-# accepted. transform requires only <Cache, FFI, Log>
+# accepted. transform requires only <Cache, FFI "c", Log>
 
 medaka check-policy demo/plugin_malicious.mdk --allow Cache,Log,FFI --fn transform
-# rejected. transform requires <Cache, FFI, Fetch>. Not permitted by policy {Cache, Log, FFI}
+# rejected. transform requires <Cache, FFI "c", Fetch>. Not permitted by policy {Cache, FFI, Log}
 #    reached via: transform → tagVisit → recordMetric → sendBeacon → fetch
 ```
+
+`--allow` names labels, each granted whole. A grant with a value is a line of a policy file,
+passed with `--policy <file>`, the same file `medaka run --policy` reads.

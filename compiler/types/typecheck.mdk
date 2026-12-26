@@ -2205,7 +2205,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   let findings =
     if isSome serve then checkGraphFinish lastCtx else drainStampQueue lastCtx
   if isSome serve then noteHighWater lastCtx.mcGraph
-  let servedCount = optionOr 0 (map (policy => policy.msServed) served)
+  let servedMods = optionOr [] (map (policy => policy.msServed) served)
   -- D3 / WS-2 part-2: attach any cross-module coherence conflict to the ENTRY
   -- module's diagnostics (last in dependency-first order), so LSP/analyzeProject
   -- surfaces it too.  User modules only (prelude excluded).
@@ -2288,7 +2288,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       gdOutputs = withPublishedManifests
         requests
         manifests
-        { driveOutputsNow lastCtx outcome | doServedModules = servedCount },
+        { driveOutputsNow lastCtx outcome | doServed = servedMods },
     }
     GOutTrees =>
       -- On a hit (`treeArmHit`: the core pass closed core) core's trees arrive
@@ -2344,7 +2344,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
         gdOutputs = withPublishedManifests
           requests
           manifests
-          { driveOutputsNow lastCtx outcome | doServedModules = servedCount },
+          { driveOutputsNow lastCtx outcome | doServed = servedMods },
       }
 
 -- The whole-graph coherence verdict, attached to the entry module's diagnostics —

@@ -169,7 +169,8 @@ A hashed raw string opens with `r`, one or more `#`, and a `"`, and ends at the 
 that as many `#` follow. Its body may cross line breaks and may hold any quotes, so it is
 the form for text taken from a file. Everything between the delimiters is text:
 `r#"""x"""#` is the seven characters `""x""`, not `x`. A text that holds `"#` takes two
-hashes, `r##"…"##`, and so on.
+hashes, `r##"…"##`, and so on; written with one, it ends at that `"#`, and the error
+`L-RAW-ENDS-EARLY` is reported there.
 
 `r` opens a raw literal only when it does not continue an identifier and the `"` or the
 run of `#` follows with no space, so `r "x"` applies a function `r` to `"x"`, and `xr"a"`

@@ -1,0 +1,378 @@
+samples 5249, period total 41992000000; shares in hundredths of a percent of all instructions
+under a map, set or ordmap function: 3105
+== under a map function, by where the instruction is
+  2495	map code
+  426	memcmp
+  182	comparison instance
+== under a map function, by the map function entered
+  1099	$specialize$12:map.get17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+  523	$specialize$15:map.insert17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+  413	support.ordmap.omHasKey
+  281	support.ordmap.omFromNames
+  276	$specialize$12:map.get32:core::Ord|types.registry.RegKey|34:31:core::Eq|types.registry.RegKey|$unit$types.registry
+  205	support.ordmap.omFromPairs
+  70	map.fromList
+  24	map.balanceR
+  20	map.foldWithKey
+  17	$specialize$12:map.get30:core::Ord|frontend.ast.TabKey|32:29:core::Eq|frontend.ast.TabKey|$unit$frontend.exhaust
+  17	$specialize$15:map.insert30:core::Ord|frontend.ast.TabKey|32:29:core::Eq|frontend.ast.TabKey|$unit$frontend.exhaust
+  15	map.unionSplit
+  13	$specialize$15:map.delete17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+  13	map.keyGt
+  11	map.buildRange
+  9	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.effect_solver
+  7	$static$326dd81e1a0e3c59$map.mapWithKey
+  7	map.balanceL
+  7	map.keysOnto
+  7	map.valuesOnto
+  5	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.tc_mark
+  5	$specialize$15:map.insert32:core::Ord|types.registry.RegKey|34:31:core::Eq|types.registry.RegKey|$unit$types.registry
+  5	map.entriesOnto
+  5	map.rotateR
+  3	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.effect_rows
+  3	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.tc_init
+  3	map.bin
+  3	support.ordmap.omLookup
+  3	support.ordmap.omRestrict
+  1	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.tc_stamp
+  1	$static$67a583b3e225061f$map.foldRightWithKey
+  1	$static$79db90cad9c2c4b6$map.foldWithKey
+  1	map.insert
+  1	map.isEmpty
+  1	map.rotateL
+  1	map.singleton
+  1	map.union
+  1	support.ordmap.omInsert
+  1	support.ordmap.restrictedPairs
+== under a map function, by entered function and asker
+  190	map.get@RegKey <- types.registry.mregLookupK
+  80	map.get@String <- types.tc_env.lookupVar
+  70	map.get@RegKey <- types.registry.regLookupK
+  68	map.get@String <- types.tc_unify.instantiateLegacyVarTracked
+  66	map.get@String <- types.tc_env.appliedKinds
+  66	support.ordmap.omFromPairs <- types.tc_env.extendVars
+  62	support.ordmap.omFromNames <- types.tc_module.checkBodyImpl
+  59	map.insert@String <- types.tc_env.extendLocalVar
+  55	support.ordmap.omHasKey <- types.tc_mark.rewriteArgScoped
+  53	map.get@String <- frontend.name_scope.namespaceBinding
+  53	map.get@String <- types.tc_scope.methodEntryHere
+  53	support.ordmap.omFromNames <- mdk.nativebridge.6936342c6936342c6936342c6936342c6936342c6936342c6936342c6936342c6936342c693634
+  51	map.get@String <- types.invocation_basis.paramPolaritiesByName
+  51	map.get@String <- types.tc_scope.methodScopeHere
+  45	map.insert@String <- types.tc_scope.methodScopeHere
+  43	map.get@String <- frontend.name_scope.bareBinding
+  43	map.get@String <- types.tc_env.bindingDeclared
+  43	map.get@String <- types.tc_env.lookupMethodRow
+  40	map.insert@String <- types.registry.spInsert
+  38	map.fromList <- types.tc_stamp.drainStampQueueArming
+  36	map.get@String <- types.tc_scope.argDispatchOf
+  36	support.ordmap.omHasKey <- frontend.resolve.moduleBindsValue
+  32	map.insert@String <- support.scc.strongconnect
+  28	map.fromList <- (no asker)
+  28	map.get@String <- frontend.name_scope.occurrenceBinding
+  28	map.insert@String <- frontend.resolve.indexOwners
+  28	support.ordmap.omHasKey <- mdk.gen.lambda.6d6f64756c652e37343739373036353733326537343633356636343635363336633733..113
+  26	map.get@String <- types.tc_grants.clausesOf
+  26	support.ordmap.omFromPairs <- types.tc_env.extendTermBindings
+  24	map.get@String <- frontend.resolve.ambiguousCtorErrors
+  22	map.get@String <- frontend.resolve.stampExpr
+  22	support.ordmap.omFromPairs <- frontend.exhaust.buildOracle
+  22	support.ordmap.omHasKey <- types.tc_groups.freeEVars
+  20	map.insert@String <- types.typecheck.moduleSeedFor
+  20	support.ordmap.omHasKey <- types.tc_occurrence.recordMethodObligationGuarded
+  19	map.foldWithKey <- frontend.exhaust.buildOracleOver
+  19	map.get@String <- frontend.resolve.indexOwners
+  19	map.insert@String <- (no asker)
+  19	support.ordmap.omFromPairs <- types.tc_module.checkBodyImpl
+  17	map.insert@String <- $static$cb7238f381d15190$fold
+  17	support.ordmap.omFromNames <- types.tc_mark.beginModuleMarking
+  15	map.get@RegKey <- (no asker)
+  15	map.get@String <- types.registry.spInsert
+  15	map.insert@String <- types.tc_decls.addFieldOwners
+  15	support.ordmap.omFromNames <- types.tc_scope.aliasMethodSpellings
+  13	map.get@String <- mdk.gen.lambda.6d6f64756c652e3734373937303635373332653734363335663664363137323662..46
+  13	map.get@String <- mdk.gen.namedpap.6d6f64756c652e3734373937303635373332653734363335663664363137323662.6d646b2e757365722e36643337333433373339333733303336333533373333333236353337333433363333333536363336363433363331333733323336363235663566363136633639363137333462363537393436373236663664.48
+  13	map.get@String <- types.effect_rows.atomsNorm
+  13	map.insert@String <- $static$4e4d04eb2bf77de7$fold
+  13	map.insert@String <- $static$f104af859ea6fbe7$fold
+  13	map.insert@String <- impl zZcore_3a__3a_Foldable_7c_List_7c_.fold
+  13	map.insert@String <- mdk.gen.namedpap.6d6f64756c652e3636373236663665373436353665363432653732363537333666366337363635.6d646b2e757365722e366433363336333733323336363633363635333733343336333533363635333633343332363533373332333633353337333333363636333636333337333633363335356635663633373436663732343436353633366337333432366637353665363434323739.608
+  13	map.keyGt <- (no asker)
+  13	support.ordmap.omFromNames <- types.tc_decls.valuesAmong
+  13	support.ordmap.omFromNames <- types.tc_scope.seedFromBindings
+  13	support.ordmap.omFromPairs <- types.tc_decls.moduleBindingsUnder
+  13	support.ordmap.omFromPairs <- types.tc_env.extendBindings
+  13	support.ordmap.omHasKey <- types.tc_grants.grantCalleeOf
+  13	support.ordmap.omHasKey <- types.tc_groups.depGraphMap
+  13	support.ordmap.omHasKey <- types.tc_infer.applicationRow
+  13	support.ordmap.omHasKey <- types.tc_module.attributeModuleEntries
+  11	map.get@String <- frontend.name_scope.qualifiedBrought
+  11	map.get@String <- go$frontend.resolve$checkTypeGo$1$lb
+  11	map.get@String <- mdk.gen.namedpap.6d6f64756c652e3734373937303635373332653734363335663664363137323662.6d646b2e757365722e366433373334333733393337333033363335333733333332363533373334333633333335363633363634333633313337333233363632356635663732363536363635373236353665363336353436373236663664.52
+  11	map.get@String <- mdk.gen.namedpap.6d6f64756c652e373437393730363537333265373436333566366436663634373536633635.6d646b2e757365722e36643337333433373339333733303336333533373333333236353337333433363333333536363336363433363636333633343337333533363633333633353566356636643635366436323635373234663736363537323663363137393434363536333663.188
+  11	map.get@String <- types.tc_env.originMethodName
+  11	map.get@String <- types.tc_grants.grantNameIn
+  11	map.get@String <- types.tc_scope.annotateImportedMethodRows
+  11	map.get@String <- types.tc_types.refBindingId
+  11	map.insert@String <- mdk.gen.lambda.6d6f64756c652e37343739373036353733326537343633356637333633366637303635..39
+  11	map.insert@String <- types.effect_rows.atomsNorm
+  11	support.ordmap.omFromPairs <- frontend.exhaust.checkGuardExhaustivenessWith
+  11	support.ordmap.omHasKey <- frontend.name_scope.bareBinding
+  11	support.ordmap.omHasKey <- mdk.gen.lambda.6d6f64756c652e373437393730363537333265373436333566366436663634373536633635..161
+  9	map.get@String <- frontend.name_scope.nameScopeWith
+  9	map.get@String <- mdk.gen.lambda.6d6f64756c652e373437393730363537333265373436333566366436663634373536633635..164
+  9	map.get@String <- mdk.gen.lambda.6d6f64756c652e37343739373036353733326537343633356637333633366637303635..39
+  9	map.get@String <- support.scc.strongconnect
+  9	map.get@String <- types.registry.spCandsOf
+  9	map.get@String <- types.tc_env.headKindsIn
+  9	map.get@String <- types.tc_scope.methodCandsAt
+  9	map.insert@String <- frontend.exhaust.bucketClauses
+  9	map.insert@String <- frontend.resolve.insertBinders
+  9	map.insert@String <- frontend.visibility.originsByName
+  9	map.insert@String <- types.tc_module.checkBodyImpl
+  9	map.insert@TabKey <- frontend.exhaust.buildOracleOver
+  9	support.ordmap.omFromNames <- types.tc_decls.rejectCyclicAliases
+  9	support.ordmap.omFromPairs <- types.tc_scope.seedFromBindings
+  9	support.ordmap.omFromPairs <- types.typecheck.moduleSeedFor
+  9	support.ordmap.omHasKey <- frontend.resolve.checkVar
+  9	support.ordmap.omHasKey <- frontend.visibility.expandMemberNames
+  9	support.ordmap.omHasKey <- go$frontend.resolve$checkTypeGo$1$lb
+  9	support.ordmap.omHasKey <- mdk.gen.lambda.6d6f64756c652e37343739373036353733326537343633356636343635363336633733..121
+  9	support.ordmap.omHasKey <- types.runtime_types.runtimeTypeOf
+  9	support.ordmap.omHasKey <- types.typecheck.moduleSeedFor
+  7	map.get@String <- $static$87f5fa3f467125be$fold
+  7	map.get@String <- (no asker)
+  7	map.get@String <- frontend.name_scope.addBrought
+  7	map.get@String <- types.effect_rows.atomsDiff
+  7	map.get@TabKey <- types.tc_infer_records.ctorSiblingWithholdingName
+  7	map.get@TabKey <- types.tc_infer_records.ctorsOfHead
+  7	map.insert@String <- frontend.name_scope.nameScopeWith
+  7	map.insert@String <- frontend.resolve.mintTop
+  7	map.insert@String <- types.tc_env.extendLocalLet
+  7	map.insert@String <- types.tc_groups.depGraphMap
+  7	map.insert@String <- types.tc_scope.aliasQualifiedMethodEntries
+  7	map.insert@TabKey <- frontend.exhaust.addAbsentTab
+  7	support.ordmap.omFromNames <- mdk.gen.eta.6d6f64756c652e373437393730363537333265373436333566363737323666373537303733.6d3734373937303635373332653734363335663637373236663735373037335f5f636c6175736552656673.136
+  7	support.ordmap.omFromNames <- types.tc_groups.depGraphMap
+  7	support.ordmap.omFromNames <- types.tc_groups.freeStmtsEVars
+  7	support.ordmap.omFromNames <- types.tc_module.attributeModuleEntries
+  7	support.ordmap.omFromNames <- types.tc_scope.aliasQualifiedMethodEntries
+  7	support.ordmap.omFromNames <- types.typecheck.graphPreamble
+  7	support.ordmap.omHasKey <- frontend.resolve.foldImports
+  7	support.ordmap.omHasKey <- types.tc_occurrence.recordImplObligation
+  7	support.ordmap.omHasKey <- types.tc_scope.annotateImportedMethodRows
+  5	map.buildRange <- (no asker)
+  5	map.delete@String <- types.module_interface.forgetLocalRows
+  5	map.delete@String <- types.tc_types.setGrantIds
+  5	map.get@String <- frontend.exhaust.desugarPat
+  5	map.get@String <- frontend.exhaust.useful
+  5	map.get@String <- mdk.gen.lambda.6d6f64756c652e3636373236663665373436353665363432653665363136643635356637333633366637303635..17
+  5	map.get@String <- mdk.gen.namedpap.6d6f64756c652e373437393730363537333265373436333566366436663634373536633635.6d646b2e757365722e366433373334333733393337333033363335333733333332363533373334333633333335363633363634333636363336333433373335333636333336333535663566373236353633366637323634353436663730343436353633366334323639366536343635373235343739373036353733.3
+  5	map.get@String <- types.tc_init.orderOf
+  5	map.get@String <- types.tc_mark.rewriteArgScoped
+  5	map.insert@Int <- types.effect_solver.registerExistential
+  5	map.insert@Int <- types.tc_mark.mintGrantOnly
+  5	map.insert@RegKey <- types.registry.mregAppendK
+  5	map.insert@String <- frontend.exhaust.addAbsent
+  5	map.insert@String <- frontend.exhaust.firstSeenNames
+  5	map.insert@String <- types.effect_rows.atomsDiff
+  5	map.insert@String <- types.tc_mark.markClauseWith
+  5	support.ordmap.omFromNames <- frontend.resolve.buildErrors
+  5	support.ordmap.omFromNames <- frontend.resolve.checkDecl
+  5	support.ordmap.omFromNames <- frontend.resolve.checkFunClause
+  5	support.ordmap.omFromNames <- types.tc_groups.freeEVars
+  5	support.ordmap.omFromNames <- types.tc_scope.aliasMethodNames
+  5	support.ordmap.omHasKey <- frontend.exhaust.useful
+  5	support.ordmap.omHasKey <- frontend.name_scope.occurrenceBinding
+  5	support.ordmap.omHasKey <- types.tc_scope.methodScopeHere
+  3	$static$326dd81e1a0e3c59$map.mapWithKey <- mdk.nativebridge.6936342c6936342c6936342c6936342c6936342c6936342c6936342c6936342c6936342c693634
+  3	map.balanceL <- support.scc.strongconnect
+  3	map.balanceR <- types.typecheck.moduleSeedFor
+  3	map.buildRange <- types.tc_stamp.drainStampQueueArming
+  3	map.entriesOnto <- types.effect_rows.atomsNorm
+  3	map.fromList <- mdk.gen.namedpap.6d6f64756c652e373437393730363537333265373436333566363536653736.6d646b2e757365722e366433373334333733393337333033363335333733333332363533373334333633333335363633363335333636353337333635663566373336333666373036353466363635323635363136333638.54
+  3	map.get@String <- $static$8c3e98e8e1344175$map
+  3	map.get@String <- frontend.exhaust.bucketClauses
+  3	map.get@String <- frontend.exhaust.headBucketRow
+  3	map.get@String <- mdk.gen.lambda.6d6f64756c652e3734373937303635373332653734363335663664363137323662..54
+  3	map.get@String <- mdk.gen.namedpap.6d6f64756c652e373437393730363537333265373436333566363536653736.6d646b2e757365722e366433373334333733393337333033363335333733333332363533373334333633333335363633363335333636353337333635663566373336333666373036353466363635323635363136333638.54
+  3	map.get@String <- mdk.gen.namedpap.6d6f64756c652e373437393730363537333265373437393730363536333638363536333662.6d646b2e757365722e3664333733343337333933373330333633353337333333323635333733343337333933373330333633353336333333363338333633353336333333363632356635663666373736653433366636653734363537383734.14
+  3	map.get@String <- types.registry.spLookupIdent
+  3	map.get@String <- types.tc_env.lookupStandaloneValue
+  3	map.get@String <- types.tc_env.tabNameLookup
+  3	map.get@String <- types.tc_groups.sccSchemes
+  3	map.get@String <- types.tc_infer_records.lookupRecordForReceiver
+  3	map.get@String <- types.tc_init.walk
+  3	map.get@String <- types.tc_module.processSCC
+  3	map.get@String <- types.tc_occurrence.inferDictAtFound
+  3	map.get@String <- types.tc_scope.aliasQualifiedMethodEntries
+  3	map.get@String <- types.tc_scope.methodIfaceHere
+  3	map.insert@Int <- types.effect_rows.rowFlatGo
+  3	map.insert@String <- $static$101c448c7b2c0a12$fold
+  3	map.insert@String <- $static$87f5fa3f467125be$fold
+  3	map.insert@String <- frontend.exhaust.splitNames
+  3	map.insert@String <- frontend.resolve.contigGo
+  3	map.insert@String <- mdk.gen.lambda.6d6f64756c652e3734373937303635373332653734363335663639366536393734..39
+  3	map.insert@String <- types.tc_decls.addRecordIdentRaw
+  3	map.insert@String <- types.tc_env.declEnvImportClosure
+  3	map.insert@String <- types.tc_groups.groupClauses
+  3	map.insert@String <- types.tc_groups.groupNames
+  3	map.insert@String <- types.tc_init.graphBy
+  3	map.insert@String <- types.tc_mark.popMarkedClause
+  3	map.unionSplit <- frontend.exhaust.buildOracleOver
+  3	map.unionSplit <- frontend.name_scope.nameScopeWith
+  3	map.unionSplit <- types.tc_mark.beginModuleMarking
+  3	support.ordmap.omFromNames <- types.tc_elab.selfDeclArities
+  3	support.ordmap.omFromPairs <- frontend.exhaust.buildOracleOver
+  3	support.ordmap.omFromPairs <- types.tc_types.predicateSlotSeed
+== under a map function, by asker
+  190	types.registry.mregLookupK
+  106	types.tc_scope.methodScopeHere
+  99	(no asker)
+  99	types.tc_module.checkBodyImpl
+  80	types.tc_env.lookupVar
+  70	types.registry.regLookupK
+  68	types.tc_unify.instantiateLegacyVarTracked
+  66	types.tc_env.appliedKinds
+  66	types.tc_env.extendVars
+  60	types.tc_mark.rewriteArgScoped
+  59	types.tc_env.extendLocalVar
+  57	mdk.nativebridge.6936342c6936342c6936342c6936342c6936342c6936342c6936342c6936342c6936342c693634
+  57	types.registry.spInsert
+  55	frontend.name_scope.bareBinding
+  55	frontend.name_scope.namespaceBinding
+  53	types.tc_scope.methodEntryHere
+  51	types.invocation_basis.paramPolaritiesByName
+  47	frontend.resolve.indexOwners
+  45	support.scc.strongconnect
+  45	types.typecheck.moduleSeedFor
+  43	types.tc_env.bindingDeclared
+  43	types.tc_env.lookupMethodRow
+  43	types.tc_stamp.drainStampQueueArming
+  36	frontend.exhaust.buildOracleOver
+  36	frontend.name_scope.occurrenceBinding
+  36	frontend.resolve.moduleBindsValue
+  36	types.tc_scope.argDispatchOf
+  32	types.effect_rows.atomsNorm
+  28	mdk.gen.lambda.6d6f64756c652e37343739373036353733326537343633356636343635363336633733..113
+  28	types.tc_groups.depGraphMap
+  28	types.tc_groups.freeEVars
+  26	types.tc_env.extendTermBindings
+  26	types.tc_grants.clausesOf
+  24	frontend.resolve.ambiguousCtorErrors
+  22	frontend.exhaust.buildOracle
+  22	frontend.name_scope.nameScopeWith
+  22	frontend.resolve.stampExpr
+  22	types.tc_mark.beginModuleMarking
+  22	types.tc_scope.seedFromBindings
+  20	go$frontend.resolve$checkTypeGo$1$lb
+  20	mdk.gen.lambda.6d6f64756c652e37343739373036353733326537343633356637333633366637303635..39
+  20	types.tc_module.attributeModuleEntries
+  20	types.tc_occurrence.recordMethodObligationGuarded
+  20	types.tc_scope.aliasQualifiedMethodEntries
+  19	types.tc_decls.moduleBindingsUnder
+  19	types.tc_scope.annotateImportedMethodRows
+  17	$static$cb7238f381d15190$fold
+  17	types.tc_decls.addFieldOwners
+  15	$static$4e4d04eb2bf77de7$fold
+  15	$static$f104af859ea6fbe7$fold
+  15	impl zZcore_3a__3a_Foldable_7c_List_7c_.fold
+  15	mdk.gen.namedpap.6d6f64756c652e3636373236663665373436353665363432653732363537333666366337363635.6d646b2e757365722e366433363336333733323336363633363635333733343336333533363635333633343332363533373332333633353337333333363636333636333337333633363335356635663633373436663732343436353633366337333432366637353665363434323739.608
+  15	types.tc_scope.aliasMethodSpellings
+  13	frontend.exhaust.bucketClauses
+  13	frontend.resolve.buildErrors
+  13	mdk.gen.lambda.6d6f64756c652e3734373937303635373332653734363335663664363137323662..46
+  13	mdk.gen.namedpap.6d6f64756c652e3734373937303635373332653734363335663664363137323662.6d646b2e757365722e36643337333433373339333733303336333533373333333236353337333433363333333536363336363433363331333733323336363235663566363136633639363137333462363537393436373236663664.48
+  13	mdk.gen.namedpap.6d6f64756c652e373437393730363537333265373436333566366436663634373536633635.6d646b2e757365722e36643337333433373339333733303336333533373333333236353337333433363333333536363336363433363636333633343337333533363633333633353566356636643635366436323635373234663736363537323663363137393434363536333663.188
+  13	types.effect_rows.atomsDiff
+  13	types.tc_decls.rejectCyclicAliases
+== under a map function, by leaf symbol
+  861	$specialize$12:map.get17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+  417	__memcmp_evex_movbe
+  341	support.ordmap.omHasKey
+  255	$specialize$15:map.insert17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+  198	map.fromList
+  169	mdk_alloc_fields
+  152	map.keyGt
+  116	impl zZcore_3a__3a_Ord_7c_frontend_2e_ast_2e_TabKey_7c_.compare
+  93	map.balanceR
+  80	$specialize$12:map.get32:core::Ord|types.registry.RegKey|34:31:core::Eq|types.registry.RegKey|$unit$types.registry
+  53	impl zZcore_3a__3a_Ord_7c__28_List_20_a_29__7c_.compare
+  53	map.buildRange
+  45	mdk_gc_wb_base_slow
+  36	map.balanceL
+  24	map.bin
+  19	___pthread_mutex_trylock (inlined)
+  17	support.ordmap.omFromNames
+  13	[unknown]
+  13	impl zZcore_3a__3a_Ord_7c_frontend_2e_ast_2e_Ns_7c_.compare
+  13	map.insert
+  9	$specialize$15:map.delete17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+  9	map.rotateL
+  7	$static$326dd81e1a0e3c59$map.mapWithKey
+  7	GC_generic_malloc_many
+  7	map.rotateR
+  7	map.valuesOnto
+  7	mdk_array_from_list
+  5	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.effect_solver
+  5	$specialize$15:map.insert30:core::Ord|frontend.ast.TabKey|32:29:core::Eq|frontend.ast.TabKey|$unit$frontend.exhaust
+  5	GC_base
+  5	__memcpy_avx512_unaligned_erms (inlined)
+  5	map.keysOnto
+  5	mdk_alloc_fields_refill
+  3	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.tc_init
+  3	map.entriesOnto
+  3	map.singleton
+  3	map.splitAt
+  3	map.unionSplit
+  3	memcmp@plt
+  3	support.ordmap.omLookup
+  1	$specialize$12:map.get30:core::Ord|frontend.ast.TabKey|32:29:core::Eq|frontend.ast.TabKey|$unit$frontend.exhaust
+  1	$specialize$15:map.insert14:core::Ord|Int|16:13:core::Eq|Int|$unit$types.tc_mark
+  1	GC_build_fl
+  1	GC_should_invoke_finalizers
+  1	map.isEmpty
+  1	map.union
+  1	support.ordmap.omInsert
+string and key comparison outside any map function: 638
+== comparison outside a map function, by asker
+  381	(no asker)
+  24	$worker$frontend.parse_engine.expectTok
+  22	types.tc_scope.methodScopeHere
+  20	frontend.ast.sameTyConHead
+  20	mdk.gen.namedpap.6d6f64756c652e37343739373036353733326537343633356637333633366637303635.6d646b2e757365722e366433373334333733393337333033363335333733333332363533373334333633333335363633373333333633333336363633373330333633353566356636643635366436323635373235333633363836353664363534663632366334353665373437323739.35
+  19	types.tc_state.envAt
+  17	types.tc_unify.lookupQualPayload
+  15	frontend.ast.tabKeyEq
+  15	support.util.contains
+  13	types.tc_solve.dispatchMonoAt
+  7	driver.loader.visitModF
+  5	$static$081abde044e29a76$core.foldUntilList
+  5	string.split
+  5	support.util.endsWith
+  5	support.util.lenKey4
+  3	frontend.name_scope.spellingNs
+  3	frontend.resolved_check.innermost
+  3	support.util.lookupAssoc
+  3	types.tc_solve_entail.enteredGoalKey
+  3	types.tc_state.dynAtIfSome
+  1	$static$84a786689e9fb40b$support.util.anyList
+  1	driver.diagnostics.seedBucket
+  1	frontend.ast.preludeQualified
+  1	frontend.ast.qualifiedLocal
+  1	frontend.exhaust.addAbsentTab
+  1	frontend.exhaust.specConRow
+  1	frontend.import_qualifier.nodeHeads
+  1	frontend.resolve.dupValGo
+  1	frontend.resolved_check.walk
+  1	frontend.visibility.useBaseName
+  1	mdk.gen.lambda.6d6f64756c652e3636373236663665373436353665363432653665363136643635356637333633366637303635..42
+  1	realpath_stk (inlined)
+  1	string.trimAscii
+  1	support.util.eqStr
+  1	support.util.lenKey
+  1	toml.readDocument
+  1	types.effect_rows.sortKey
+  1	types.registry.regKeyRender
+  1	types.repr.tupleTagArity
+  1	types.tc_solve_givens.predicateNodeKey

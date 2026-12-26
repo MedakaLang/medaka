@@ -94,7 +94,7 @@ richDrive p seed chainKey =
     ("\{p}_lib", richSrc),
     ("\{p}_entry", richEntrySrc "\{p}_lib"),
   ]
-  (render report, outputs.doServedModules)
+  (render report, length outputs.doServed)
 
 -- What a fault says, as text: the verdict a reader names.
 verdict : Result InterfaceFault a -> String

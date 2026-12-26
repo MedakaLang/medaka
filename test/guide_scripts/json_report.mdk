@@ -1,5 +1,6 @@
 import csv as C
-import json.{Json(..), asNumber, atPath, jObject, parseLines, pretty}
+import json.{Json(..), atPath, jObject, parseLines, pretty}
+import json.decoder as D
 import list.{partitionResults}
 import map.{entries, groupOn}
 import math.{mean, median, percentile}
@@ -18,25 +19,12 @@ log =
 
 data Req = { path : String, ms : Float, status : Int }
 
-text : String -> Json -> Result String String
-text key j = match atPath [key] j
-  Ok (JString s) => Ok s
-  Ok _ => Err "\{key}: not a string"
-  Err e => Err e
-
-number : String -> Json -> Result String Float
-number key j = match atPath [key] j
-  Err e => Err e
-  Ok v => match asNumber v
-    Some x => Ok x
-    None => Err "\{key}: not a number"
-
-request : Json -> Result String Req
-request j = do
-  path <- text "path" j
-  ms <- number "ms" j
-  status <- number "status" j
-  pure Req { path = path, ms = ms, status = roundInt status }
+request : D.Decoder Req
+request = defer
+  path <- D.field "path" D.string
+  ms <- D.field "ms" D.number
+  status <- D.field "status" D.int
+  deferPure Req { path = path, ms = ms, status = status }
 
 whole : Option Float -> Json
 whole x = JInt (roundInt (optionOr 0.0 x))
@@ -48,7 +36,7 @@ pathRow (path, rs) =
 
 main =
   let (bad, parsed) = partitionResults (parseLines (dedent log))
-  let (unusable, reqs) = partitionResults (map request parsed)
+  let (unusable, reqs) = partitionResults (map (D.decode request) parsed)
   let times = map (r => r.ms) reqs
   let byStatus = entries (groupOn (r => r.status) reqs)
   let stats = jObject [

@@ -150,7 +150,7 @@ test "emptyDriveOutputs: no errors, no served modules, no diagnostics" =
     (False, 0, 0)
     (
       outputs.doHadTypeErrors,
-      outputs.doServedModules,
+      length outputs.doServed,
       length outputs.doStickyDiags,
     )
 

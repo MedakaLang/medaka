@@ -31,6 +31,7 @@ test "the established frontend code roster is assigned by kinds" =
       [
         (UnterminatedString, LUnterminatedString),
         (QuoteAfterBlock True, LQuoteAfterBlock),
+        (RawStringEndsEarly 1 1 2, LRawEndsEarly),
         (UnterminatedComment, LUnterminatedComment),
         (UnterminatedChar, LBadCharLiteral),
         (InvalidEscape "\\v" False, LBadEscape),
@@ -324,6 +325,115 @@ test "a quote directly after a block's close is refused at that quote" = expectE
         (1, 15, 1, 16)
         [],
     ),
+  ]
+
+codeOf : String -> String
+codeOf source = match parseResult source
+  Ok _ => "accepted"
+  Err error => codeText (diagnosticCode (parseErrorDiagnostic error))
+
+test "a raw string that ends at a quote and hash in its text is reported at that end" = expectEach
+  [
+    (
+      "the text quotes two literals, and a string is left open after it",
+      expectSource
+        "x = f [(r#\"a (r#\"old\"#, r#\"new\"#) b\n\"#)]\nmain = x\n"
+        "L-RAW-ENDS-EARLY"
+        (1, 20, 1, 22)
+        [],
+    ),
+    (
+      "two hashes, and a backtick that takes the rest of the file",
+      expectSource
+        "x = r##\"takes `r##\"...\"##`.\n\"##\nmain = println x\n"
+        "L-RAW-ENDS-EARLY"
+        (1, 22, 1, 25)
+        [],
+    ),
+    (
+      "a `#` after a string's closing quote",
+      expectSource
+        "a = r#\"say \"#hi\" twice \"#ho\" end\"#\n"
+        "L-RAW-ENDS-EARLY"
+        (1, 11, 1, 13)
+        [],
+    ),
+    (
+      "the text goes on to a later line",
+      expectSource
+        "x = r#\"color = \"#fff\"\n\"#\nmain = println x\n"
+        "L-RAW-ENDS-EARLY"
+        (1, 15, 1, 17)
+        [],
+    ),
+    (
+      "the first error is a character no token takes, lines before the closing quote",
+      expectSource
+        "x = r#\"one \"# two\nthree $ four\n\"#\nmain = println x\n"
+        "L-RAW-ENDS-EARLY"
+        (1, 11, 1, 13)
+        [],
+    ),
+    (
+      "the string ends its line, and the quote left over ends its own",
+      expectSource
+        "x = r#\"line one ends \"#\nline two\n\"#\nmain = println x\n"
+        "L-RAW-ENDS-EARLY"
+        (1, 21, 1, 23)
+        [],
+    ),
+  ]
+
+test "an error after a raw string that ended where it was written to keeps its own report" = expectEach
+  [
+    (
+      "a semicolon",
+      expectEqual "L-SEMICOLON" (codeOf "a = r#\"x\"#\nb = 1;\n"),
+    ),
+    (
+      "a text that names an opening and is closed",
+      expectEqual
+        "L-SEMICOLON"
+        (codeOf "a = r#\"opens with r#\" here\"#\nb = 1;\n"),
+    ),
+    (
+      "a plain string left open that begins with a hash",
+      expectEqual
+        "L-UNTERMINATED-STRING"
+        (codeOf "a = r#\"x\"#\nb = \"#abc\nmain = a\n"),
+    ),
+    (
+      "a plain string that begins with a hash, on the raw string's line",
+      expectEqual "P-PARSE" (codeOf "a = f r#\"x\"# \"#fff\" \"b\"\nc = (1\n"),
+    ),
+    (
+      "a comment that names the closing quote, before a grammar error",
+      expectEqual
+        "P-PARSE"
+        (codeOf "-- names \"# here\na = f r#\"x\"# y\nb = (1\nmain = a\n"),
+    ),
+    (
+      "a comment line that names the closing quote, after a lex error",
+      expectEqual
+        "L-SEMICOLON"
+        (codeOf "a = f r#\"x\"# y\nb = 1;\n-- closes with \"#\nmain = a\n"),
+    ),
+    (
+      "a grammar error and no quote left over",
+      expectEqual "P-PARSE" (codeOf "a = r#\"mentions r#\" only\"#\nb = (1\n"),
+    ),
+  ]
+
+test "a raw string that ended early is told where it opened and where the quote left over is" =
+  let early = makeParseDiagnostic (RawStringEndsEarly 2 7 10) (Loc "" 7 4 7 7)
+  expectAll [
+    expectEqual
+      "the raw string opened on line 7 ends at this `\"##`, and the `\"##` on line 10 ends nothing; write a text that holds `\"##` as `r###\"...\"###`"
+      (renderParseDiagnostic early),
+    expectEqual
+      (Some
+        "a raw string ends at the first quote that its count of `#` follows, so the text after this one is read as code")
+      (diagnosticHelp early),
   ]
 
 test "the help for a quote after a block says where the quote can go" =

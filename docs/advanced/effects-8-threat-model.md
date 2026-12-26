@@ -248,9 +248,18 @@ The kernel grants a file or a whole directory, so for a started program the
 profile is wider than the policy in these ways. The run's own calls stay held
 to the elements, by the runtime.
 
-- A pattern `d/s*` is the directory `d`. When `d` is not there yet, it is the
-  directory that will hold `d`, so that the run can make it. Patterns in `/`
-  are in the narrower list below.
+- A pattern `d/s*` is the directory `d`. For a `FileWrite` pattern, when `d`
+  is not there yet, it is the directory that will hold `d`, so that the run
+  can make it. Patterns in `/` are in the narrower list below.
+- A `FileRead` or `Exec` pattern whose directory is not there when the run
+  starts has no rule. A rule on the directory above would let a started
+  program read all of that directory, so none is made, and the run says so on
+  standard error as it starts, naming the directory. If the directory is made
+  later, by the run or by anything else, the kernel refuses what the pattern
+  admits in it (`EACCES`), to the run and to what it starts. Make the
+  directory before the program starts. The exception is a directory that a
+  `FileWrite` element admits making: its rule is on the nearest directory
+  above that the run cannot replace, as for the exact element below.
 - An exact `FileWrite` element is the directory that holds the file, because
   making or replacing one name takes the right to write its directory. A
   policy that grants `Exec` and writes `notes.txt` beside its own source lets
@@ -291,7 +300,8 @@ to the elements, by the runtime.
 - A `FileWrite` granted whole is no such element. A program that writes
   anywhere and reads `out/report.txt` by an exact element is refused that
   read by the kernel once it has made or replaced the file. Read it by a
-  pattern, `FileRead "out/*"`, which is the directory.
+  pattern, `FileRead "out/*"`, which is the directory, and have `out` there
+  before the run starts.
 - An exact `FileRead` element that names a directory lets a started program
   list it, and no more.
 - A `FileWrite` grant lets a started program list the directories it covers,

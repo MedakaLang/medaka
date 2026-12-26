@@ -8,8 +8,8 @@
 -- keeps the ACCEPT-path run from forcing the unstubbed netGet extern — the
 -- accept run yields the closure value with no panic, so accept is a clean rc 0.
 --
--- A param-aware policy `--allow 'Net=idp.example.com/*'` must ADMIT it (inferred
--- concrete prefix ⊑ policy wildcard); `--allow 'Net=other.com/*'` must REJECT;
+-- A policy file granting `Net = "idp.example.com/*"` must ADMIT it (inferred
+-- concrete prefix ⊑ policy wildcard); `Net = "other.com/*"` must REJECT;
 -- bare `--allow Net` (⊤) must admit.
 effect Net Prefix
 

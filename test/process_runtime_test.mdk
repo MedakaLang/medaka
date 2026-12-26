@@ -18,7 +18,7 @@ import test.{
   pass,
 }
 import fs.{isDir}
-import string.{contains, trim}
+import string.{contains, trim, unlines}
 import int
 
 run : String -> List String -> String -> <Exec> Expectation
@@ -169,6 +169,17 @@ test "optional submission startup preserves standalone, archive, cached and inst
       ]
       "submission linkage controls passed")
 
+-- Writes [grants] under `[agent.capabilities]` at [path], a policy file for
+-- `check-policy --policy`, and hands [path] to [judge].
+underPolicy : String ->
+  List String ->
+  (String -> <Exec> Expectation) ->
+  <Exec, FileWrite> Expectation
+underPolicy path grants judge =
+  match writeFile path (unlines ("[agent.capabilities]" :: grants))
+    Err e => fail "could not write \{path}: \{e}"
+    Ok _ => judge path
+
 runPolicy : Unit -> <Env {"MEDAKA_ROOT"}> String
 runPolicy () = underRoot "test/process_runtime_fixtures/run_true.toml"
 
@@ -181,13 +192,20 @@ test "typed submission preserves Exec grants, runs under a policy and is refused
       expectSpawnOk compiler ["check", source],
       expectSpawnOk compiler ["build", source, "-o", binary],
       expectSpawnOkLine binary [] "submitted native passed",
-      expectSpawnOk compiler [
-        "check-policy", source, "--allow", "Exec=/bin/true", "--fn", "launch"
-      ],
-      expectSpawnFails
-        compiler
-        ["check-policy", source, "--allow", "Exec=/bin/false", "--fn", "launch"]
-        "Exec",
+      underPolicy
+        "\{dir}/true.toml"
+        ["Exec = \"/bin/true\""]
+        (policy => expectSpawnOk compiler [
+          "check-policy", source, "--policy", policy, "--fn", "launch"
+        ]),
+      underPolicy
+        "\{dir}/false.toml"
+        ["Exec = \"/bin/false\""]
+        (policy =>
+          expectSpawnFails
+            compiler
+            ["check-policy", source, "--policy", policy, "--fn", "launch"]
+            "Exec \"/bin/false\""),
       expectSpawnFails
         compiler
         [
@@ -297,17 +315,20 @@ test "async launch retains grants and supports cross-module result inspection" =
         compiler
         ["run", "--policy", runPolicy (), source]
         "adapter native passed",
-      expectSpawnOk compiler [
-        "check-policy", source, "--allow", "Clock,Exec=/bin/true,Stdout",
-        "--fn", "launch"
-      ],
-      expectSpawnFails
-        compiler
-        [
-          "check-policy", source, "--allow", "Clock,Exec=/bin/false,Stdout",
-          "--fn", "launch"
-        ]
-        "Exec",
+      underPolicy
+        "\{dir}/true.toml"
+        ["Clock = true", "Exec = \"/bin/true\"", "Stdout = true"]
+        (policy => expectSpawnOk compiler [
+          "check-policy", source, "--policy", policy, "--fn", "launch"
+        ]),
+      underPolicy
+        "\{dir}/false.toml"
+        ["Clock = true", "Exec = \"/bin/false\"", "Stdout = true"]
+        (policy =>
+          expectSpawnFails
+            compiler
+            ["check-policy", source, "--policy", policy, "--fn", "launch"]
+            "Exec \"/bin/false\""),
       expectSpawnFails
         compiler
         ["check", underRoot "test/process_runtime_fixtures/adapter_forge.mdk"]

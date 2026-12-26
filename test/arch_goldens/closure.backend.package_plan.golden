@@ -26,6 +26,7 @@ ir.extern_types
 ir.extern_uses
 ir.let_group
 support.diag_codes
+support.name_index
 support.opcount
 support.ordmap
 support.path

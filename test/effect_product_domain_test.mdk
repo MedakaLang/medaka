@@ -12,6 +12,9 @@ import compiler_cli_test_support.{
   expectVerbExitStartsWithAndContains,
   fixtureIn,
 }
+import string.{unlines}
+import test_process.{withScratchDir}
+import test.{Expectation, fail}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_product_fixtures" name
@@ -74,79 +77,78 @@ test "a product that names arguments prints back as written" =
 test "a non-Product Prefix domain keeps its old behavior" =
   expectCheckAccept (fixture "prod_compat_prefix.mdk")
 
+-- `check-policy` of [path]'s entry [name] under a policy file whose
+-- `[agent.capabilities]` lines are [grants].
+expectUnderPolicy : List String ->
+  String ->
+  String ->
+  Int ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+expectUnderPolicy grants path name code prefix needles = withScratchDir (dir =>
+  let policy = "\{dir}/policy.toml"
+  match writeFile policy (unlines ("[agent.capabilities]" :: grants))
+    Err e => fail "could not write \{policy}: \{e}"
+    Ok _ =>
+      expectVerbExitStartsWithAndContains
+        "check-policy"
+        [path, "--policy", policy, "--fn", name]
+        code
+        prefix
+        needles)
+
+pluginUnder : List String ->
+  Int ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+pluginUnder grants code prefix needles =
+  expectUnderPolicy
+    (grants ++ ["FFI = true"])
+    (fixture "prod_policy_plugin.mdk")
+    "transform"
+    code
+    prefix
+    needles
+
 test "check-policy accepts a Product policy that admits both axes" =
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "prod_policy_plugin.mdk",
-      "--allow",
-      "Net=Host=\"idp.example.com/*\";Method={GET,POST},FFI",
-      "--fn",
-      "transform",
-    ]
+  pluginUnder
+    ["Net = { Host = \"idp.example.com/*\", Method = [\"GET\", \"POST\"] }"]
     0
     "accepted"
+    []
 
 test "check-policy rejects a Product policy with a narrow Method axis" =
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "prod_policy_plugin.mdk",
-      "--allow",
-      "Net=Host=\"idp.example.com/*\";Method={GET},FFI",
-      "--fn",
-      "transform",
-    ]
+  pluginUnder
+    ["Net = { Host = \"idp.example.com/*\", Method = [\"GET\"] }"]
     1
-    "rejected"
+    "rejected. transform requires"
+    []
 
 -- A policy entry is read by the rules a source atom is: a bare pattern on a
 -- Product label lifts into its first axis, and an entry the label's domain
 -- does not admit is refused with the reason, never read as the whole domain.
-policyRun : String -> <IO> List String
-policyRun allow = [
-  fixture "prod_policy_plugin.mdk",
-  "--allow",
-  allow,
-  "--fn",
-  "transform",
-]
-
 test "check-policy lifts a bare Product pattern into the first axis" =
-  expectVerbExitStartsWith
-    "check-policy"
-    (policyRun "Net=idp.example.com/*,FFI")
-    0
-    "accepted"
+  pluginUnder ["Net = \"idp.example.com/*\""] 0 "accepted" []
 
 test "check-policy confines a lifted Product pattern" =
-  expectVerbExitStartsWith
-    "check-policy"
-    (policyRun "Net=other.com/*,FFI")
+  pluginUnder ["Net = \"other.com/*\""] 1 "rejected. transform requires" []
+
+-- A `*` on a Set axis is one member, the text `*`.
+test "check-policy reads a value on a Set axis as one member, never as a pattern" =
+  pluginUnder
+    ["Net = { Host = \"idp.example.com/*\", Method = \"*\" }"]
     1
-    "rejected"
+    "rejected. transform requires"
+    ["Method={\"*\"}"]
 
--- As a policy file's `Method = "*"` is: one member, the text `*`.
-test "check-policy reads a value on a Set axis as one member, never as a pattern" = expectVerbExitStartsWithAndContains
-  "check-policy"
-  (policyRun "Net=Host=\"idp.example.com/*\";Method=*,FFI")
-  1
-  "rejected"
-  ["Method={\"*\"}"]
-
-test "check-policy refuses an axis without a value rather than widening it" = expectVerbExitStartsWithAndContains
-  "check-policy"
-  (policyRun "Net=Host=\"idp.example.com/*\";Method,FFI")
-  1
-  "rejected"
-  ["axis 'Method' has no value"]
-
-test "check-policy refuses an undeclared axis" = expectVerbExitStartsWithAndContains
-  "check-policy"
-  (policyRun "Net=Host=\"idp.example.com/*\";Verb={GET},FFI")
-  1
-  "rejected"
-  ["unknown product axis `Verb`"]
+test "check-policy refuses an undeclared axis" =
+  pluginUnder
+    ["Net = { Host = \"idp.example.com/*\", Verb = [\"GET\"] }"]
+    1
+    "rejected. transform requires"
+    ["unknown product axis `Verb`"]
 
 test "a 16-member Set axis beside an axis binder is accepted" =
   expectCheckAccept (fixture "prod_binder_set16_accept.mdk")

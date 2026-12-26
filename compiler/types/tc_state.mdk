@@ -41,6 +41,8 @@ import types.scopes.{
 }
 import types.scopes as Scopes
 import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
+import hash_map as HM
+import support.name_index.{niEmpty}
 import support.ordmap.{omEmpty, omKeys}
 import support.util.{joinWith, preludeModuleId}
 import types.effect_rows.{Atom}
@@ -895,10 +897,10 @@ freshModuleCells seed mid = ModuleCells {
   numLitFromIntAnchorRef = Ref None,
   bodyImplEnvRef = Ref emptyImplEnv,
   malformedHeadsRef = Ref None,
-  methodAliasEntriesRef = Ref omEmpty,
+  methodAliasEntriesRef = Ref niEmpty,
   methodScopeCtxRef = Ref None,
-  methodScopeMemoRef = Ref (None, omEmpty),
-  aliasMethodOriginsRef = Ref omEmpty,
+  methodScopeMemoRef = Ref (None, HM.new ()),
+  aliasMethodOriginsRef = Ref niEmpty,
   implObls = wNew (),
   poisonedVars = Ref Map.empty,
   deferrableVarIds = Ref Map.empty,

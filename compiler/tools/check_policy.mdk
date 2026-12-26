@@ -11,7 +11,8 @@ import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
 import string.{
-  chars, contains as hasText, lines, stripPrefix, trimAscii, trimLeft
+  chars, contains as hasText, lines, split, splitOnce, trimAscii, trimLeft,
+  unlines
 }
 import tools.run_policy.{
   AxisGrants, Grant(..), RunPolicy(..), decidingEntries, grantEntries,
@@ -22,7 +23,6 @@ import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
   programSpelling
 }
-import types.effect_authority.{authConsts}
 import types.effect_param_decode.{atomOfLabel, dtopIn}
 import backend.core_validate.{externLabels}
 import types.effect_policy as EP
@@ -30,15 +30,14 @@ import types.effect_policy.{
   PolicyVerdict(..), Permit(..), buildCallGraph, fnEffectsTable, refusedLike,
   topNames, viaChain, allOk
 }
-import types.effect_rows.{
-  atomKey, atomLabel, atomAuth, labelKey, Atom(..), EffLabel(..)
-}
+import types.effect_rows.{atomKey, atomLabel, labelKey, Atom(..), EffLabel(..)}
 import ir.dce.{
   ReachRoots(..), declaresBuiltins, reachedExternRoutes, runtimeUnit
 }
 -- compiler/tools/check_policy.mdk — the native `medaka check-policy` capability
 -- policy checker.  Given a
--- plugin file, a policy (`--allow L1,L2,…`) and an entry function (`--fn name`):
+-- plugin file, a policy (`--allow L1,L2,…` or `--policy <file>`) and an entry
+-- function (`--fn name`):
 --   1. the CLI loads the file and its imports as `medaka check` does and refuses
 --      what `check` refuses; `analyzeProgram` elaborates the loaded program once,
 --      and `manifest` reads its row from the same analysis;
@@ -49,8 +48,8 @@ import ir.dce.{
 --   4. read each fn's inferred effect row → its concrete labels
 --      (effrowLabels/atomLabel);
 --   5. policy compare: a label is forbidden iff it is NOT in the policy set
---      or its parameter is outside every entry the policy gives that label
---      (`--allow 'Net=host/*'`);
+--      or its parameter is outside every entry the policy file gives that
+--      label (`Net = "host/*"`);
 --   6. if any forbidden label → REJECT with the call chain that introduces the
 --      forbidden effects (`effectRoute`); else ACCEPT and run the plugin on a sample
 --      request with stub platform capabilities (cacheGet/cacheSet/logEvent).
@@ -96,161 +95,106 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, dedup, isNonEmptyL, zipL
 }
-import list.{drop, last, mapWithIndex, partition, replicate, reverse, unique}
+import list.{last, partition, replicate, unique}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
 
--- ── policy args ──────────────────────────────────────────────────────────
-public export data PolicyArgs = PolicyArgs (Option String) String String
+-- ── the policy asked for ─────────────────────────────────────────────────
+-- What `check-policy` judges a row against: the labels `--allow` names, or
+-- the text of the file `--policy` names.
+public export data PolicyAsked = AllowLabels String | PolicyFile String String
 
--- The entries of an `--allow` value: the text between its commas.  A comma in
--- double quotes, or inside the `{…}` or `[…]` of a value, separates nothing.
-splitComma : String -> List String
-splitComma s = go 0 0 []
-  where
-    cs = stringToChars s
-    n = arrayLength cs
-    go start i open
-      | i >= n = [sliceStr cs start n]
-      | arrayGetUnsafe i cs == '"' = go start (afterQuote cs n (i + 1)) open
-      | arrayGetUnsafe i cs == '{' = go start (i + 1) ('{' :: open)
-      | arrayGetUnsafe i cs == '[' && opensValue cs start i =
-        go start (i + 1) ('[' :: open)
-      | closes (arrayGetUnsafe i cs) open = go start (i + 1) (drop 1 open)
-      | arrayGetUnsafe i cs == ',' && listIsEmpty open =
-        sliceStr cs start i :: go (i + 1) (i + 1) []
-      | otherwise = go start (i + 1) open
+-- The policy [asked] states, or why it states none.  A file is read by the
+-- reader of `run --policy`, so the verdict is the run's.
+export
+askedPolicy : PolicyAsked -> Result String RunPolicy
+askedPolicy (AllowLabels text) = allowedPolicy text
+askedPolicy (PolicyFile file text) =
+  mapErr (reason => "the policy \{reason}") (readPolicy file text)
 
--- Whether [c] closes the bracket opened last.  Any other closing bracket is a
--- character of a bare pattern.
-closes : Char -> List Char -> Bool
-closes '}' ('{' :: _) = True
-closes ']' ('[' :: _) = True
-closes _ _ = False
-
--- Whether the `[` at [i] opens an entry's value: nothing but blanks lies
--- between it and the `=` before it.  Any other `[` is a character of a bare
--- pattern, and no comma after it is held back.
-opensValue : Array Char -> Int -> Int -> Bool
-opensValue cs start i0 = go (i0 - 1)
-  where
-    go i
-      | i < start = False
-      | isBlank (arrayGetUnsafe i cs) = go (i - 1)
-      | otherwise = arrayGetUnsafe i cs == '='
-
-isBlank : Char -> Bool
-isBlank c = c == ' ' || c == '\t'
-
--- [s] without the spaces and tabs at its ends: the blanks the file's reader
--- skips around a key, `=` and a value, where `trim` and `trimAscii` take more.
-unpadded : String -> String
-unpadded s = sliceStr cs (from 0) (upTo n)
-  where
-    cs = stringToChars s
-    n = arrayLength cs
-    from i
-      | i < n && isBlank (arrayGetUnsafe i cs) = from (i + 1)
-      | otherwise = i
-    upTo j
-      | j > 0 && isBlank (arrayGetUnsafe (j - 1) cs) = upTo (j - 1)
-      | otherwise = j
-
-sliceStr : Array Char -> Int -> Int -> String
-sliceStr cs a b = stringFromChars (arrayFromList (sliceGo cs a b))
-
-sliceGo : Array Char -> Int -> Int -> List Char
-sliceGo cs a0 b = go a0
-  where
-    go a
-      | a >= b = []
-      | otherwise = arrayGetUnsafe a cs :: go (a + 1)
-
--- ── policy as (label, written parameter) ───────────────────────────────────
--- The policy an `--allow` list states: the one `run --policy` would read from
--- a file that grants the same, so that the verdict is the run's
--- (`policyVerdict`).  Each entry is a bare label `L` (the label's whole
--- domain) or `L=value`, whose value is a pattern (`Net=a.com/*`), a set
--- (`Env={HOME,PATH}`) or a product's axes (`Net=Host=a.com/*;Method={GET}`,
--- `;` between axes).  It is rewritten to the line of a policy file it says
--- (`entryLine`) and read by the file's reader, which alone says what a key, a
--- string and a table mean; an entry that opens with a double quote or holds a
--- line break is that file's text already and is read as written.  A label
--- granted by several entries is granted what any of them grants, as a row's
--- atoms of one label are.
---
--- A text with a line that opens a table is no list of entries: it is a policy
--- file whole, read by the file's reader and by nothing here.  A comma in it
--- is the file's, so a line cut from its table can never become a grant of
--- its own.
---
--- Blanks are the reader's: it trims a line with `trimAscii`, and skips spaces
--- and tabs around a key, `=` and a value (`unpadded`).  Any other space is
--- a character of the key or the value it stands in.
-parsePolicy : String -> Result String RunPolicy
-parsePolicy s
-  | any opensTable (lines s) = match readPolicy "" s
-    Err why =>
-      Err
-        "the `--allow` text opens a table, so it is read whole as a policy file\{why}"
-    Ok policy => Ok ({ policy | file = "--allow" })
-  | otherwise = do
-    entries <- allOk
-      (map parsePolicyTok (filter (tok => trimAscii tok /= "") (splitComma s)))
-    grants <- joinedGrants (flatMap identity entries)
-    Ok RunPolicy { file = "--allow", grants = grants, declared = [] }
-
-parsePolicyTok : String -> Result String (List (String, Grant))
-parsePolicyTok spelled =
-  let tok = trimAscii spelled
-  let read =
-    if hasText "\n" tok then
-      grantLines tok
-    else match (andThen
-      (andThen (unmarked True tok) (_ => entryLine tok))
-      grantLines)
-      -- An entry of one line has no line to number.
-      Err why => Err (optionOr why (stripPrefix "line 1: " why))
-      grants => grants
-  match read
-    Err why => Err "policy entry '\{tok}': \{why}"
-    grants => grants
-
--- The line of a policy file that the one-line entry [tok] says.  One that
--- opens with a double quote is a line of that file already, as a manifest
--- prints a key that names a module; a key alone, in either form, is its label
--- granted whole.
-entryLine : String -> Result String String
-entryLine tok =
-  let cs = stringToChars tok
-  let n = arrayLength cs
-  match splitOnFirstEq cs n 0
-    None if isQuoted tok => Ok "\{tok} = true"
-    None => map (key => "\{key} = true") (keyText tok)
-    Some _ if isQuoted tok => Ok tok
-    Some i => do
-      key <- keyText (unpadded (sliceStr cs 0 i))
-      value <- valueText (unpadded (sliceStr cs (i + 1) n))
-      Ok "\{key} = \{value}"
-
--- A bare key as a policy file writes it: a label or `module.label`, quoted so
--- that its `.` stays part of the key.
-keyText : String -> Result String String
-keyText key
-  | key == "" = Err "no label stands before the `=`"
-  | isNamed key = Ok (tomlQuoted key)
+-- The policy an `--allow` list states: each label it names, granted whole.
+-- An entry is a label or `module.label`.  A grant with a value is a line of
+-- a policy file, which `--policy` reads and nothing here does: one syntax
+-- says what a key, a string and a table mean.
+export
+allowedPolicy : String -> Result String RunPolicy
+allowedPolicy text
+  | any (mark => hasText mark text) ["\n", "\"", "[", "{"] = Err valuedText
   | otherwise =
-    Err
-      "`\{key}` is no label; write `L`, `L=value` or `module.L=value`, or the whole entry as a manifest prints it, its key in double quotes"
+    let entries = filter (/= "") (map trimAscii (split "," text))
+    if all isNamed entries then
+      wholeGrants entries
+    else
+      andThen (allOk (map allowedEntry entries)) (asked =>
+        Err (valuedLines asked))
+
+-- The policy that grants each of [labels] whole.
+wholeGrants : List String -> Result String RunPolicy
+wholeGrants labels =
+  readGrantLines
+    (unlines (map (label => "\{tomlQuoted label} = true") (unique labels)))
+
+-- One entry of a list that is not all names: the label it names and the
+-- plain text it gives the label, or why no line of a policy file says it.
+allowedEntry : String -> Result String (String, Option String)
+allowedEntry entry
+  | isNamed entry = Ok (entry, None)
+  | otherwise = match splitOnce "=" entry
+    None =>
+      Err
+        "`\{entry}` is no label; `--allow` takes label names with commas between them (`Cache,Log`), and `--policy <file>` reads a policy file"
+    Some (rawKey, rawValue) =>
+      let key = trimAscii rawKey
+      let value = trimAscii rawValue
+      let plain =
+        value /= ""
+          && not (any (mark => hasText mark value) ["=", ";", "}", "]"])
+      if key == "" || not (isNamed key) || not plain then
+        Err valuedText
+      else if value == "true" then
+        Err
+          "`\{entry}`: `--allow` takes label names, each granted whole, so write `\{key}` alone; in a policy file `\{keyLine key} = true` grants the label whole, and `\{keyLine key} = \"true\"` the element named `true`"
+      else if value == "false" then
+        Err
+          "`\{entry}`: `--allow` names the labels that are granted; leave `\{key}` out to grant none of it"
+      else
+        Ok (key, Some value)
+
+-- A key as a policy file writes it: a bare key with a dot would be a table
+-- and a key in it, and one with a prime is no bare key.
+keyLine : String -> String
+keyLine key = if hasText "." key || hasText "'" key then tomlQuoted key else key
+
+-- Why a list that gives a label a value is refused: the policy file that
+-- says what the whole list says, where the file's reader takes its keys, and
+-- that reader's reason where it does not.
+valuedLines : List (String, Option String) -> String
+valuedLines asked =
+  let valued = filterMap ((key, value) => map (v => "\{key}=\{v}") value) asked
+  let line key =
+    let given = filter ((k, _) => k == key) asked
+    match filterMap snd given
+      values if length values < length given => "\{keyLine key} = true"
+      [value] => "\{keyLine key} = \{tomlQuoted value}"
+      values => "\{keyLine key} = [\{joinWith ", " (map tomlQuoted values)}]"
+  let lines = map line (unique (map fst asked))
+  match readGrantLines (unlines lines)
+    Err reason => reason
+    Ok _ =>
+      "`--allow` takes label names, and \{joinWith ", " (map (e => "`\{e}`") valued)} \{if length valued == 1 then "gives one" else "give them"} a value. A grant with a value is a line of a policy file: in place of `--allow`, pass `--policy <file>` with a file that holds\n\n    [agent.capabilities]\n\{joinWith "\n" (map (l => "    \{l}") lines)}"
+
+valuedText : String
+valuedText =
+  "`--allow` takes label names (`Cache,Log`); a grant with a value is a line of a policy file, so write these grants under `[agent.capabilities]` in a file, as `medaka manifest` prints them, and pass it with `--policy <file>`"
 
 labelChar : Char -> Bool
 labelChar c = charIsAlpha c || c >= '0' && c <= '9' || c == '_' || c == '.'
 
--- Whether [text] is names joined by dots, as a label, a module key or an axis
--- is written bare.  A prime belongs to the name it follows (`Host'`): one
--- that opens the text or a segment is a quote, which a policy file reads as
--- the key inside it.
+-- Whether [text] is names joined by dots, as a label or a module key is
+-- written bare.  A prime belongs to the name it follows (`Host'`): one that
+-- opens the text or a segment is a quote, which a policy file reads as the
+-- key inside it.
 isNamed : String -> Bool
 isNamed text = go False (chars text)
   where
@@ -258,233 +202,6 @@ isNamed text = go False (chars text)
     go inName (c :: rest)
       | c == '\'' = inName && go True rest
       | otherwise = labelChar c && go (c /= '.') rest
-
--- The value of an entry as a policy file writes it.  One that opens with `"`,
--- `[` or a table's `{` is the file's already.  `{a,b}` is the array of its
--- members, `Axis=v;Axis={a,b}` a table of axes, and any other text is the
--- string holding it: `Exec=true` is the program of that name.
-valueText : String -> Result String String
-valueText rhs
-  | stringStartsWith "\"" rhs || stringStartsWith "[" rhs = Ok rhs
-  | isBraced rhs && rhsIsProduct rhs = Ok rhs
-  | isBraced rhs = membersText rhs
-  | rhsIsProduct rhs =
-    map
-      (axes => "{ \{joinWith ", " axes} }")
-      (allOk
-        (map axisText (filter (part => unpadded part /= "") (splitSemi rhs))))
-  | otherwise = bareText rhs
-
--- Text with no quotes around it, as the string holding it.  A quote or a
--- brace in it is one of the forms above left open, which is no value.
-bareText : String -> Result String String
-bareText text
-  | any (c => c == '"' || c == '{' || c == '}') (chars text) =
-    Err
-      "`\{text}` is no value: a quote or a brace in it is not closed; write the value in double quotes if it holds one"
-  | otherwise = Ok (tomlQuoted text)
-
-isBraced : String -> Bool
-isBraced rhs = stringStartsWith "{" rhs && stringEndsWith "}" rhs
-
--- `{a, "b,c"}` as an array of strings: a member in quotes is a string already,
--- any other is the text between the commas.
-membersText : String -> Result String String
-membersText braced =
-  let inner = stringSlice 1 (stringLength braced - 1) braced
-  if unpadded inner == "" then
-    Ok "[]"
-  else
-    map
-      (members => "[\{joinWith ", " members}]")
-      (allOk
-        (map
-          (written => memberText braced (unpadded written))
-          (splitAt ',' inner)))
-
-memberText : String -> String -> Result String String
-memberText braced written
-  | stringStartsWith "\"" written = Ok written
-  | written == "" =
-    Err "`\{braced}` has an empty member; write `\"\"` for the empty string"
-  | otherwise = bareText written
-
--- One axis of `Axis=value;Axis={a,b}` as a key of an inline table.
-axisText : String -> Result String String
-axisText spec =
-  let cs = stringToChars spec
-  let n = arrayLength cs
-  match splitOnFirstEq cs n 0
-    None =>
-      Err
-        "axis '\{unpadded spec}' has no value; write `\{unpadded spec}=…`, or leave the axis out for its whole domain"
-    Some i =>
-      let axis = unpadded (sliceStr cs 0 i)
-      let value = unpadded (sliceStr cs (i + 1) n)
-      if axis == "" || not (isNamed axis) || hasText "." axis then
-        Err "`\{axis}` is no axis name"
-      else if value == "" then
-        Err
-          "axis '\{axis}' has no value; write `\{axis}=…`, or leave the axis out for its whole domain"
-      else
-        map (text => "\{tomlQuoted axis} = \{text}") (axisValueText value)
-
-axisValueText : String -> Result String String
-axisValueText value
-  | stringStartsWith "\"" value || stringStartsWith "[" value = Ok value
-  | isBraced value = membersText value
-  | otherwise = bareText value
-
--- One grant for each key, in the order the keys first appear.
-joinedGrants : List (String, Grant) -> Result String (List (String, Grant))
-joinedGrants entries =
-  let add (order, byKey) (key, grant) = match FV.get key byKey
-    None => (key :: order, FV.insert key [grant] byKey)
-    Some later => (order, FV.insert key (grant :: later) byKey)
-  let (order, byKey) = fold add ([], FV.empty) entries
-  let joined key =
-    map
-      (grant => (key, grant))
-      (joinGrants key (reverse (optionOr [] (FV.get key byKey))))
-  allOk (map joined (reverse order))
-
--- What the entries for one key grant together, whatever their order: the
--- whole label if any says so, else the union of their elements or of their
--- tables.  Elements beside tables are refused: which axis an element is on is
--- the label's to say, and a policy has no domain.
-joinGrants : String -> List Grant -> Result String Grant
-joinGrants _ [only] = Ok only
-joinGrants key grants
-  | any isWhole grants = Ok Whole
-  | otherwise = match (traverse elementsOf grants, traverse tablesOf grants)
-    (Some elements, _) => Ok (Elements (flatMap identity elements))
-    (_, Some tables) =>
-      Ok
-        (Tables
-          (FV.fromList
-            (mapWithIndex
-              (i axes => (intToString i, axes))
-              (flatMap identity tables))))
-    _ =>
-      Err
-        "`\{key}` is granted both values and tables of axes; write each value as a table of its axis, `\{key} = [{ Axis = \"value\" }, { … }]`"
-
-isWhole : Grant -> Bool
-isWhole Whole = True
-isWhole _ = False
-
-elementsOf : Grant -> Option (List String)
-elementsOf (Elements elements) = Some elements
-elementsOf _ = None
-
-tablesOf : Grant -> Option (List AxisGrants)
-tablesOf (Axes axes) = Some [axes]
-tablesOf (Tables tables) = Some (FV.values tables)
-tablesOf _ = None
-
-isQuoted : String -> Bool
-isQuoted key = stringStartsWith "\"" key
-
--- What lines of a policy file's `[agent.capabilities]` grant.  The split at
--- commas reads double quotes alone, and the file's reader also reads a `#`
--- comment and a single-quoted key, either of which would end or hold a quote
--- for one of the two and not for the other: `L = "a" # ", M` would grant `M`.
--- So both are refused outside double quotes.  A line that opens a table can
--- stand here only after a comma, which has cut it from the lines before it.
-grantLines : String -> Result String (List (String, Grant))
-grantLines text = do
-  _ <- allOk (map readableLine (lines text))
-  policy <- readGrantLines text
-  Ok policy.grants
-
-opensTable : String -> Bool
-opensTable line = stringStartsWith "[" (trimAscii line)
-
-readableLine : String -> Result String Unit
-readableLine line
-  | opensTable line =
-    Err
-      "`\{trimAscii line}` opens a table, which is read where the whole `--allow` text is a policy file: there a line begins with it, and here a comma stands before it"
-  | otherwise = unmarked False line
-
--- [text] with no `#` and no `'` outside double quotes.  The text of a policy
--- file takes no prime ([primes] False): there a primed name is in double
--- quotes.  A one-line entry may name a label or an axis bare, prime included.
-unmarked : Bool -> String -> Result String Unit
-unmarked primes text = match markOutsideQuotes primes (stringToChars text)
-  Some '#' =>
-    Err
-      "a `#` comment is not read in `--allow`; take it out, or put the `#` in double quotes if it is part of a key or a value"
-  Some _ =>
-    Err
-      "a single-quoted key or string is not read in `--allow`; write it in double quotes"
-  None => Ok ()
-
--- Split [s] at each [sep] outside quotes: a product rhs at `;`, the axis
--- separator, and a set's members at `,`.
-splitAt : Char -> String -> List String
-splitAt sep s = go 0 0
-  where
-    cs = stringToChars s
-    n = arrayLength cs
-    go start i
-      | i >= n = [sliceStr cs start n]
-      | arrayGetUnsafe i cs == '"' = go start (afterQuote cs n (i + 1))
-      | arrayGetUnsafe i cs == sep = sliceStr cs start i :: go (i + 1) (i + 1)
-      | otherwise = go start (i + 1)
-
-splitSemi : String -> List String
-splitSemi = splitAt ';'
-
--- a policy rhs is a product when it contains an axis assignment `=` (after the
--- label `=` already consumed) — e.g. `Host="…"` / `Method={…}`.  A bare prefix
--- pattern (`a.com/*`) has no `=`.
-rhsIsProduct : String -> Bool
-rhsIsProduct rhs =
-  isSome
-    (splitOnFirstEq (stringToChars rhs) (arrayLength (stringToChars rhs)) 0)
-
--- The index after the `"` that closes a quoted pattern opened before [i], or
--- [n] when none does.  A separator inside the quotes is part of the pattern:
--- `FileRead="in/a=b,c"` is one entry.  A backslash takes the character after
--- it, as in a TOML string, so `\"` closes nothing.
-afterQuote : Array Char -> Int -> Int -> Int
-afterQuote cs n i0 = go i0
-  where
-    go i
-      | i >= n = n
-      | arrayGetUnsafe i cs == '"' = i + 1
-      | arrayGetUnsafe i cs == '\\' = go (i + 2)
-      | otherwise = go (i + 1)
-
--- The first `#` or `'` outside double quotes.  With [primes], a `'` straight
--- after a name's character is that name's prime (`Host'`) and is passed over:
--- a single-quoted string opens after a blank, `=`, `.`, a bracket or nothing.
-markOutsideQuotes : Bool -> Array Char -> Option Char
-markOutsideQuotes primes cs = go 0
-  where
-    n = arrayLength cs
-    primed i = primes && i > 0 && primeBase (arrayGetUnsafe (i - 1) cs)
-    go i
-      | i >= n = None
-      | arrayGetUnsafe i cs == '"' = go (afterQuote cs n (i + 1))
-      | arrayGetUnsafe i cs == '#' = Some '#'
-      | arrayGetUnsafe i cs == '\'' && not (primed i) = Some '\''
-      | otherwise = go (i + 1)
-
--- A character a prime may follow: one of a name, or another prime.
-primeBase : Char -> Bool
-primeBase c = c /= '.' && labelChar c || c == '\''
-
--- Index of the first '=' outside quotes in the char array, or None.
-splitOnFirstEq : Array Char -> Int -> Int -> Option Int
-splitOnFirstEq cs n i0 = go i0
-  where
-    go i
-      | i >= n = None
-      | arrayGetUnsafe i cs == '"' = go (afterQuote cs n (i + 1))
-      | arrayGetUnsafe i cs == '=' = Some i
-      | otherwise = go (i + 1)
 
 -- [policy] as a reject report renders it (`{…}`): each key with what it was
 -- written to grant, a table as one entry with its axes.  The domain [domainOf]
@@ -912,7 +629,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
     EntryAnalysis {
       eaElab = elaborated,
       eaStdlibDecls =
-        if outputs.doServedModules == 0 then
+        if isEmpty outputs.doServed then
           []
         else
           flatMap
@@ -966,6 +683,12 @@ export
 sampleRunEnv : String
 sampleRunEnv = "MEDAKA_POLICY_SAMPLE"
 
+-- The variable that hands the sample run the text of the policy file its
+-- parent judged.
+export
+samplePolicyEnv : String
+samplePolicyEnv = "MEDAKA_POLICY_SAMPLE_TEXT"
+
 -- The report's text for a sample run of [fnName] in [target] that ended as
 -- [ended]: what the run printed, or one line that says which run failed and why.
 export
@@ -980,12 +703,12 @@ sampleReport target fnName ended =
         (find (hasText "runtime error [") (lines err))
   "   the sample run of '\{fnName}' on \{escStr sampleRequest} failed: \{why}\n"
 
--- The verdict for `fnName` under the `--allow` policy, over an analysis the
+-- The verdict for `fnName` under the policy asked for, over an analysis the
 -- caller already found free of diagnostics.  The caller prints the report and
 -- sets the exit code (0 accept / 1 reject).
 export
-runCheckPolicy : EntryAnalysis -> String -> String -> PolicyOutcome
-runCheckPolicy analysis allowStr fnName = match parsePolicy allowStr
+runCheckPolicy : EntryAnalysis -> PolicyAsked -> String -> PolicyOutcome
+runCheckPolicy analysis asked fnName = match askedPolicy asked
   Err m => PolicyReject "rejected. \{m}\n"
   Ok policy => policyVerdict policy analysis fnName
 
@@ -1393,47 +1116,3 @@ frozenAxisText (FrozenJoin members) =
   "(" ++ joinWith " | " (map frozenAxisText members) ++ ")"
 frozenAxisText authority =
   "(" ++ trimLeft (frozenAuthorityText authority) ++ ")"
-
--- Render the manifest as --allow tokens for round-trip through check-policy.
--- PPrefix (Some s) → "Label=s"
--- PUnit / PPrefix None → "Label"
--- A set of elements is one token per element.
--- Returns a comma-joined string suitable for --allow.
-export
-manifestToAllowStr : List Atom -> String
-manifestToAllowStr atoms =
-  let toks = flatMap atomToAllowToks atoms
-  joinWith "," toks
-
-atomToAllowToks : Atom -> List String
-atomToAllowToks a =
-  let label = atomLabel a
-  match authConsts (atomAuth a)
-    Some ps if anyList pathClimbs ps => [label]
-    Some (ps@(_ :: _)) => map (paramAllowTok label) ps
-    _ => [label]
-
-paramAllowTok : String -> Param -> String
-paramAllowTok label p = match canonParam p
-  PPrefix (Some s) => "\{label}=\{s}"
-  PPath (Some s) => "\{label}=\{pathSpelling s}"
-  PProgram (Some s) => "\{label}=\{programSpelling s}"
-  PSet (Some xs) => "\{label}={\{joinWith "," xs}}"
-  PProduct ax if not (isSubTop (PProduct ax)) =>
-    "\{label}=\{productAllowRhs ax}"  -- WS-4 round-trip form
-  _ => label
-
--- WS-4: render product axes as a policy `--allow` rhs `Host="…";Method={…}` —
--- `;`-separated so it round-trips through `parsePolicyTok`/`splitComma` (the
--- brace-depth-aware comma split keeps `{…}` intact).
-productAllowRhs : List (String, Param) -> String
-productAllowRhs ax = joinSemiTok (flatMap axisToAllow ax)
-
--- A top axis is spelled by leaving it out, as a policy entry spells it.
-axisToAllow : (String, Param) -> List String
-axisToAllow (name, PPrefix (Some s)) = ["\{name}=\"\{s}\""]
-axisToAllow (name, PSet (Some xs)) = ["\{name}={\{joinWith "," xs}}"]
-axisToAllow _ = []
-
-joinSemiTok : List String -> String
-joinSemiTok xs = joinWith ";" xs

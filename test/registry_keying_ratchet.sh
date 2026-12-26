@@ -1200,7 +1200,7 @@ echo "checking #4332 ModuleCtx field allowlist, writer set and field-name collis
 modulectx_allowed=$(cat <<'ALLOWLIST_EOF'
 absorptions - -- windowed trail of row-unifier events; not keyed
 admittedOccObls W -- list of this module`s admitted-occurrence goals; not keyed
-aliasMethodOriginsRef W -- OrdMap keyed by the alias-qualified spelling of this module`s own imports
+aliasMethodOriginsRef W -- hash index keyed by the alias-qualified spelling of this module`s own imports
 aliasTableRef W -- assoc list keyed by TabKey, identity-bearing; seeded from the alias universe projected at the reader`s ordinal
 ambiguitySitesRef W -- OrdMap keyed by source span of this module`s own diagnostics
 explainedSpans W -- List of source spans of this module`s own goals
@@ -1261,12 +1261,12 @@ mcGraph - -- one GraphCtx value, the drive's graph record the module is checked 
 mcJudged - -- one Option Loc value, the span of the body being held to its declared type; not a table. Scoped as mcLoc is, so it is never assigned
 mcLoc - -- one Option Loc value, the span of the innermost construct around the check; not a table. A construct hands its sub-walk an updated copy of the record, so it is never assigned
 malformedHeadsRef W -- list of (interface, opened head) pairs, tested in order against a goal; not keyed
-methodAliasEntriesRef W -- OrdMap keyed by the alias method spelling (`A.mth`) of this module`s own imports
+methodAliasEntriesRef W -- hash index keyed by the alias method spelling (`A.mth`) of this module`s own imports
 methodDispatchIdxByIdRef W -- assoc list keyed ((IfaceRef, String), Int): interface identity carries the origin, so same-spelled interfaces do not collide
 methodPredicateSlotsRef W -- assoc list keyed by the method slot key (interface identity and method name)
 methodPredicateSlotsMemoRef W -- first-match memo over methodPredicateSlotsRef, same key and scope; emptied by every whole-table write
 methodScopeCtxRef W -- one Option of (decls, ordinal); not keyed
-methodScopeMemoRef W -- OrdMap keyed by the spellings this module has read; per module
+methodScopeMemoRef W -- hash table keyed by the spellings this module has read; per module
 numLitFromIntAnchorRef W -- one Option row, not a table
 numlitCtxTags W -- list; not keyed
 numlitOpLocs W -- list; not keyed

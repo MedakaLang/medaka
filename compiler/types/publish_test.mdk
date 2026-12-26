@@ -284,7 +284,7 @@ test "changed requests publish after warm prefix replay and profile changes" =
         HostInvocation,
     ],
   }
-  let replayed = warm.doServedModules
+  let replayed = length warm.doServed
   let browser =
     driveInputsFor
       (match lookupProfile "wasmgc/browser-worker"
@@ -294,7 +294,7 @@ test "changed requests publish after warm prefix replay and profile changes" =
       []
   let (_, switched) =
     run { browser | diManifestRequests = requestInputs.diManifestRequests }
-  let switchedReplayed = switched.doServedModules
+  let switchedReplayed = length switched.doServed
   let (_, back) = run requestInputs
   expectEach [
     (
@@ -325,7 +325,7 @@ test "changed requests publish after warm prefix replay and profile changes" =
         (map manifestAtoms cold.doManifests)
         (map manifestAtoms switched.doManifests),
     ),
-    ("profile back cold", expectEqual 0 back.doServedModules),
+    ("profile back cold", expectEqual 0 (length back.doServed)),
     (
       "profile back manifests",
       expectEqual
@@ -896,7 +896,7 @@ weakChainSteps held =
           ("weak_main", desugar (parseLocated mainSrc)),
         ])
   let _ = drive ()
-  (snd (drive ())).doServedModules
+  length (snd (drive ())).doServed
 
 test "a weak-variable prefix records no interface; the ground twin records one" = expectEach
   [
@@ -1082,7 +1082,7 @@ replayDrive key entrySrc =
         ("b", desugar (parseLocated bSrc)),
         ("e", desugar (parseLocated entrySrc)),
       ])
-  outputs.doServedModules
+  length outputs.doServed
 
 test "the keyed drive serves the prefix after a body edit and not after an orphan impl" =
   let _ = replayDrive "replay-k" instEntry
@@ -1850,7 +1850,7 @@ test "request-independent prefix views replay A B A and invalidate by source and
           ("dep", boxOwner visibility "Clock"),
           ("entry", suffix),
         ])
-    (isSome report.trChecked, ownerAtoms outputs, outputs.doServedModules)
+    (isSome report.trChecked, ownerAtoms outputs, length outputs.doServed)
   let a = drop 1 ownerSelectors
   let b = ownerSelectors
   let cold = run a "export" defaultDriveInputs "abstract" boxImporter
