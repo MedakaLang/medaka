@@ -60,7 +60,12 @@ ffiSourceNameDiags d row =
   let hostDiags = match clauseDiags
     [] => ffiRowHostDiags d row
     _ => filterList isNotUnbound (ffiRowHostDiags d row)
-  ffiLabelDiags d row ++ hostDiags ++ ffiBindDiags d
+  -- A row that names an unbound host, or none, is one mistake with the
+  -- binding it leaves unnamed, and is reported once.
+  let unnamedDiags = match ffiRowHostDiags d row
+    [] => ffiUnnamedHostDiags d row
+    _ => []
+  ffiLabelDiags d row ++ hostDiags ++ unnamedDiags ++ ffiBindDiags d
 
 isNotUnbound : FfiDiag -> Bool
 isNotUnbound (FfiDiag code _ _) = code /= TFfiUnboundHost
@@ -108,6 +113,35 @@ ffiAtomHostDiags d a = match a.eatParam
         [FfiDiag TFfiUnboundHost (Some d.edLoc) (ffiUnboundHostMsg d.edName h)]
     None => [FfiDiag TFfiNoHost (Some d.edLoc) (ffiNoHostMsg d.edName (Some p))]
   _ => [FfiDiag TFfiNoHost (Some d.edLoc) (ffiNoHostMsg d.edName None)]
+
+-- Each written binding's host is named by a foreign-call atom of the row.  The
+-- row is what a manifest states and a policy grants, and each target runs the
+-- binding of its own host: one the row does not name would run under a row
+-- that says another host.  A binding to an unknown host has its own report.
+ffiUnnamedHostDiags : ExternDecl -> Option (List EffAtomTy) -> List FfiDiag
+ffiUnnamedHostDiags _ None = []
+ffiUnnamedHostDiags d (Some atoms) =
+  match traverse atomHost (filterList isForeignCallAtom atoms)
+    None | Some [] => []
+    Some named =>
+      flatMap
+        (b =>
+          if contains b.ebHost named || not (contains b.ebHost ffiHosts) then
+            []
+          else
+            [
+              FfiDiag
+                TFfiUnnamedHost
+                (Some b.ebLoc)
+                (ffiUnnamedHostMsg d.edName b.ebHost named),
+            ])
+        d.edBinds
+
+-- The host a declaration row's atom names, none for one that names none.
+atomHost : EffAtomTy -> Option String
+atomHost a = match a.eatParam
+  EPLit p => ffiParamHost p ffiHosts
+  _ => None
 
 -- The host an `FFI` parameter names: a host alone, or a host, `/` and a
 -- non-empty library.
@@ -248,6 +282,15 @@ dropTrailingSlash s = optionOr s (stripSuffix "/" s)
 ffiUnboundHostMsg : String -> String -> String
 ffiUnboundHostMsg n h =
   "foreign declaration `\{n}` names the `\{h}` host in its result row but has no `\{h}` binding; add an indented `bind \{h} \"<name>\"` line under its signature"
+
+ffiUnnamedHostMsg : String -> String -> List String -> String
+ffiUnnamedHostMsg n h named =
+  let others = joinWith " and " (map (o => "`\{o}`") (dedupHosts named))
+  "foreign declaration `\{n}` binds the `\{h}` host, and its result row names only \{others}; a target of the `\{h}` host would call the binding under a row that does not say so: add `FFI \"\{h}\"` to the row, or remove the `bind \{h}` line"
+
+-- [hosts] with each host once, in the order of `ffiHosts`.
+dedupHosts : List String -> List String
+dedupHosts hosts = filterList (h => contains h hosts) ffiHosts
 
 ffiUnknownHostMsg : String -> String -> String
 ffiUnknownHostMsg n h =
