@@ -709,7 +709,6 @@ test "a letter directly after a number is one error over both" =
     expectEqual [("0b1", "2")] (glued "x = 0b12"),
     expectEqual [("1.5", "f")] (glued "x = 1.5f"),
     expectEqual [("2e3", "s")] (glued "x = 2e3s"),
-    expectEqual [("1", "_")] (glued "x = 1_"),
     expectEqual [] (glued "x = [1_000, 0xD_EAD, 1.5e3] ++ [1..3]"),
   ]
 

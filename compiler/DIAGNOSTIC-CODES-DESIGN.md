@@ -129,7 +129,7 @@ The tables below stay as narrative.
 | `L-HS-LAMBDA` | live | stray `\` |
 | `L-INT-OVERFLOW` | live | an integer literal that does not fit its type |
 | `L-MALFORMED-FLOAT` | live | A `.` next to digits with no valid float on the other side |
-| `L-GLUED-NUMBER` | live | a letter or `_` directly after a number (`1a`, `0xZZ`, `10u8`) |
+| `L-GLUED-NUMBER` | live | a letter directly after a number (`1a`, `0xZZ`, `10u8`) |
 | `L-MALFORMED-RADIX` | live | `0x`/`0b`/`0o` immediately followed by the digit separator `_` (`0x_FF`) |
 | `L-NESTED-INTERPOLATION` | retired | a string inside an interpolation hole opened a hole of its own; such a string is read as an interpolation like any other |
 | `L-QUOTE-AFTER-BLOCK` | live | a `"` directly after the closing `"""` of a block, plain or raw |

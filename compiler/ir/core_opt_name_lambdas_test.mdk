@@ -140,6 +140,21 @@ manyFunctions count =
   let uses = map (i => "g\{i} 1 + g\{i} 2") [1..=count]
   "f : Int -> Int\nf d =\n\{concat binds}  \{join " + " uses}\nmain = f 1\n"
 
+-- The same functions, each bound by a `let … in` around the next.
+manyInLets : Int -> String
+manyInLets count =
+  let binds = map (i => "let g\{i} x = x + d in ") [1..=count]
+  let uses = map (i => "g\{i} 1 + g\{i} 2") [1..=count]
+  "f : Int -> Int\nf d = \{concat binds}\{join " + " uses}\nmain = f 1\n"
+
+test "a definition whose `let … in`s bind more than the limit is left alone" =
+  let (_, named, _, answer) = nameCase (manyInLets 64)
+  expectAll [
+    expectTrue (contains "CLetGroup" named),
+    expectEqual "320" answer,
+    expectUntouched "325" (manyInLets 65),
+  ]
+
 -- Each function answers 2 and 3 for the arguments 1 and 2.
 test "a block that binds more functions than the limit is left alone" =
   let (_, named, _, answer) = nameCase (manyFunctions 64)

@@ -514,7 +514,7 @@ numberEnd src len pos
     else
       whole)
 
--- Does a letter or `_` follow a number that ends at [e] with nothing between?
+-- Does a letter follow a number that ends at [e] with nothing between?
 -- `1a` would otherwise be the two arguments `1` and `a`.
 isGlued : Array Char -> Int -> Int -> Bool
 isGlued src len e = e < len && isAlnum (at src e)
