@@ -1721,6 +1721,14 @@ BASE_ALLOC="$(alloc_of "$BASE_FIX")"
 case "$BASE_ALLOC" in
   ''|*[!0-9.]*) echo "FAIL: could not measure the baseline allocation (harness bug)"; exit 1 ;;
 esac
+# `typos` is a program resolve rejects, which has no backend stage to pay for, so the
+# constant it is netted by is that of a rejected program: one unbound name.
+REJECTED_FIX="$WORK/_rejected.mdk"
+printf 'e : Int -> Int\ne _ = xqzvj\nmain = println 1\n' > "$REJECTED_FIX"
+REJECTED_ALLOC="$(alloc_of "$REJECTED_FIX")"
+case "$REJECTED_ALLOC" in
+  ''|*[!0-9.]*) echo "FAIL: could not measure the rejected baseline allocation (harness bug)"; exit 1 ;;
+esac
 # ── TIME grading, PER STAGE (issue #110) ─────────────────────────────────────
 #
 # One profile_main run emits a `[perf] <stage> <time>s <alloc>MB` line per stage,
@@ -3126,6 +3134,11 @@ for shape in $SHAPES; do
   profile_run "$f1" > "$R1"; profile_run "$f2" > "$R2"; profile_run "$f3" > "$R3"
   a1="$(alloc_from "$R1")"; a2="$(alloc_from "$R2")"; a3="$(alloc_from "$R3")"
 
+  case "$shape" in
+    typos) base_alloc="$REJECTED_ALLOC" ;;
+    *)     base_alloc="$BASE_ALLOC" ;;
+  esac
+
   # A shape that produces no measurement is a HARNESS failure, not a pass. Never
   # let "I could not measure it" read as "it is fine" — that is the silent-green
   # bug class this whole suite was hardened against.
@@ -3288,7 +3301,7 @@ for shape in $SHAPES; do
 
   # Subtract the fixed prelude cost — see the BASELINE note above. Without this the
   # gate is blind.
-  verdict="$(awk -v a1="$a1" -v a2="$a2" -v a3="$a3" -v b="$BASE_ALLOC" -v th="$THRESH" -v cr="$PERF_CLIMB_R" -v cm="$PERF_CLIMB_MIN" 'BEGIN {
+  verdict="$(awk -v a1="$a1" -v a2="$a2" -v a3="$a3" -v b="$base_alloc" -v th="$THRESH" -v cr="$PERF_CLIMB_R" -v cm="$PERF_CLIMB_MIN" 'BEGIN {
     d1 = a1 - b; d2 = a2 - b; d3 = a3 - b
     # If the input costs less than the noise floor, N is too small to say anything.
     # Report that honestly instead of certifying it as "ok".
@@ -3311,9 +3324,9 @@ for shape in $SHAPES; do
   why="$(echo "$verdict" | cut -d' ' -f4)"
   clause="$(clause_of "$why")"
 
-  d1="$(awk -v a="$a1" -v b="$BASE_ALLOC" 'BEGIN{printf "%.1f", a-b}')"
-  d2="$(awk -v a="$a2" -v b="$BASE_ALLOC" 'BEGIN{printf "%.1f", a-b}')"
-  d3="$(awk -v a="$a3" -v b="$BASE_ALLOC" 'BEGIN{printf "%.1f", a-b}')"
+  d1="$(awk -v a="$a1" -v b="$base_alloc" 'BEGIN{printf "%.1f", a-b}')"
+  d2="$(awk -v a="$a2" -v b="$base_alloc" 'BEGIN{printf "%.1f", a-b}')"
+  d3="$(awk -v a="$a3" -v b="$base_alloc" 'BEGIN{printf "%.1f", a-b}')"
 
   if [ "$word" = "TOOSMALL" ] && is_known "$shape"; then
     # A LEDGERED shape under the floor is not "raise PERF_N" — it is a DRAIN CLAIM, and
