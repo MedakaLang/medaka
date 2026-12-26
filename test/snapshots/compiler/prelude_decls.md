@@ -1,5 +1,5 @@
 # META
-source_lines=259
+source_lines=351
 stages=DESUGAR,MARK
 # SOURCE
 -- The prelude's desugared declarations as a file.
@@ -32,7 +32,8 @@ import support.sexp_value.{
 }
 import types.interface_frame.{
   InterfaceFault(..), KeyGate, checkedFramed, failure, firstLine, framedFile,
-  keyFields, noGate, refuse, renderFramedFault
+  framedHeader, gated, keyFields, noGate, openHeaderLine, readKeyFields, refuse,
+  renderFramedFault, sha256Hex, verifyDigest
 }
 import types.prelude_elab.{BinderRun(..), binderRunIs, binderSpan}
 import types.prelude_interface.{InterfaceKey(..), interfaceKeyOf, keysMatch}
@@ -217,36 +218,127 @@ negativeRun : BinderRun -> Bool
 negativeRun run = run.brFirst < 0 || run.brCount < 0
 
 -- A library module's located parser output, before the loader rewrites any
--- imports. Parsing depends only on the source bytes and the parser version.
+-- imports, in three parts of which a reader takes one: its imports, its heads
+-- (`frontend.decl_heads`, the imports among them) and the whole.  Parsing depends
+-- only on the source bytes and the parser version.
+--
+--   (medaka-module-syntax <version> (sources ((<module> <hash>))) (compiler <id>)
+--     (heads <bytes> <hex>) (whole <bytes> <hex>) (digest <hex>))
+--   <imports>
+--   <heads>
+--   <whole>
+--
+-- Each part is one list of declarations on a line of its own.  The frame's digest
+-- covers the imports line, and the header's `heads` and `whole` fields are the
+-- byte offset each of the other two starts at, counted from the end of the
+-- header line, and its digest.  So a reader cuts out, hashes and decodes the
+-- part it takes and no other.
 export
 moduleDeclsTag : String
 moduleDeclsTag = "medaka-module-syntax"
 
 moduleDeclsVersion : Int
-moduleDeclsVersion = 2
+moduleDeclsVersion = 3
 
 export
 moduleDeclsKey : String -> String -> String -> InterfaceKey
 moduleDeclsKey mid digest compiler =
   interfaceKeyOf moduleDeclsVersion [(mid, digest)] compiler
 
+-- The part of a module's saved syntax a reader takes.
+public export data SyntaxPart =
+  -- its `import` declarations, in order
+  | ImportsPart
+  -- `declHeads` of the whole
+  | HeadsPart
+  | WholePart
+
+-- The file of the three parts under [key]: [imports], [heads] and [whole], which
+-- its one caller cuts from one parse (`driver.interface_files.savedSyntaxFile`).
 export
-encodeModuleDecls : InterfaceKey -> List Decl -> String
-encodeModuleDecls key decls =
-  framedFile
+encodeModuleDecls : InterfaceKey ->
+  List Decl ->
+  List Decl ->
+  List Decl ->
+  String
+encodeModuleDecls key imports heads whole =
+  let importsLine = partLine imports
+  let headsLine = partLine heads
+  let wholeLine = partLine whole
+  let headsAt = S.byteLength importsLine
+  let header =
+    framedHeader
+      moduleDeclsTag
+      moduleDeclsVersion
+      (keyFields key
+        ++ [
+          partField "heads" headsAt headsLine,
+          partField "whole" (headsAt + S.byteLength headsLine) wholeLine,
+        ])
+      (sha256Hex importsLine)
+  "\{renderSExp header}\n\{importsLine}\{headsLine}\{wholeLine}"
+
+partLine : List Decl -> String
+partLine decls = "\{renderSExp (declsSExp decls)}\n"
+
+partField : String -> Int -> String -> SExp
+partField name at covered =
+  SList [SAtom name, SAtom (intToString at), SAtom (sha256Hex covered)]
+
+-- The key the file [text] claims and [part] of its declarations.  The version
+-- is checked first, then the header, then [gate] on the key, then the digest
+-- of [part]: a file the gate calls stale has no part hashed or decoded.
+export
+readModulePart : SyntaxPart ->
+  KeyGate ->
+  String ->
+  Result InterfaceFault (InterfaceKey, List Decl)
+readModulePart part gate text = do
+  (fields, digest, body) <- openHeaderLine
     moduleDeclsTag
     moduleDeclsVersion
-    (keyFields key)
-    (renderSExp (declsSExp decls))
+    4
+    text
+  (key, parts) <- mapErr Malformed (readKeyFields moduleDeclsVersion fields)
+  _ <- gated gate key
+  (headsAt, headsDigest, wholeAt, wholeDigest) <- partsOf parts
+  let end = S.byteLength text - body
+  if headsAt < 0 || wholeAt < headsAt || end < wholeAt then
+    refuse "header" "the parts do not lie in the file"
+  else do
+    let (from, to, claimed) = match part
+      ImportsPart => (0, headsAt, digest)
+      HeadsPart => (headsAt, wholeAt, headsDigest)
+      WholePart => (wholeAt, end, wholeDigest)
+    let covered = stringSliceBytes (body + from) (body + to) text
+    _ <- verifyDigest claimed covered
+    decls <- mapErr Malformed (decodeDecls covered)
+    Ok (key, decls)
+
+partsOf : List SExp -> Result InterfaceFault (Int, String, Int, String)
+partsOf [SList [SAtom "heads", headsAt, SAtom headsDigest], SList [SAtom "whole", wholeAt, SAtom wholeDigest]] = mapErr
+  Malformed
+  (do
+    h <- atomInt "header/heads" headsAt
+    w <- atomInt "header/whole" wholeAt
+    Ok (h, headsDigest, w, wholeDigest))
+partsOf _ = refuse "header" "expected where the heads and the whole lie"
+
+-- Every part of the file [text] read, for a verdict on the file and not on
+-- the part one reader takes.
+export
+checkModuleParts : KeyGate -> String -> Result InterfaceFault Unit
+checkModuleParts gate text = do
+  _ <- readModulePart ImportsPart gate text
+  _ <- readModulePart HeadsPart gate text
+  _ <- readModulePart WholePart gate text
+  Ok ()
 
 export
 readModuleDecls : KeyGate ->
   String ->
   Result InterfaceFault (InterfaceKey, List Decl)
-readModuleDecls gate text = do
-  (key, body) <- checkedFramed moduleDeclsTag moduleDeclsVersion gate text
-  decls <- mapErr Malformed (decodeDecls body)
-  Ok (key, decls)
+readModuleDecls = readModulePart WholePart
 
 -- A newer text of the same module is an ordinary parser-cache miss. A file
 -- installed under another module's name is a misplaced artifact.
@@ -267,7 +359,7 @@ renderModuleDeclsFault =
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "readDecls" false) (mem "decodeDecls" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "renderSExp" false))))
-(DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "keyFields" false) (mem "noGate" false) (mem "refuse" false) (mem "renderFramedFault" false))))
+(DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "framedHeader" false) (mem "gated" false) (mem "keyFields" false) (mem "noGate" false) (mem "openHeaderLine" false) (mem "readKeyFields" false) (mem "refuse" false) (mem "renderFramedFault" false) (mem "sha256Hex" false) (mem "verifyDigest" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "BinderRun" true) (mem "binderRunIs" false) (mem "binderSpan" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "interfaceKeyOf" false) (mem "keysMatch" false))))
 (DData Public "PreludeTree" () ((variant "PreludeTree" (ConNamed (field "ptDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "ptBinders" (TyCon "Int")) (field "ptBase" (TyCon "Int"))))) ())
@@ -312,13 +404,25 @@ renderModuleDeclsFault =
 (DTypeSig true "moduleDeclsTag" (TyCon "String"))
 (DFunDef false "moduleDeclsTag" () (ELit (LString "medaka-module-syntax")))
 (DTypeSig false "moduleDeclsVersion" (TyCon "Int"))
-(DFunDef false "moduleDeclsVersion" () (ELit (LInt 2)))
+(DFunDef false "moduleDeclsVersion" () (ELit (LInt 3)))
 (DTypeSig true "moduleDeclsKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "InterfaceKey")))))
 (DFunDef false "moduleDeclsKey" ((PVar "mid") (PVar "digest") (PVar "compiler")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "moduleDeclsVersion")) (EListLit (ETuple (EVar "mid") (EVar "digest")))) (EVar "compiler")))
-(DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "encodeModuleDecls" ((PVar "key") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "framedFile") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EApp (EVar "keyFields") (EVar "key"))) (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EVar "decls")))))
+(DData Public "SyntaxPart" () ((variant "ImportsPart" (ConPos)) (variant "HeadsPart" (ConPos)) (variant "WholePart" (ConPos))) ())
+(DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))
+(DFunDef false "encodeModuleDecls" ((PVar "key") (PVar "imports") (PVar "heads") (PVar "whole")) (EBlock (DoLet false false (PVar "importsLine") (EApp (EVar "partLine") (EVar "imports"))) (DoLet false false (PVar "headsLine") (EApp (EVar "partLine") (EVar "heads"))) (DoLet false false (PVar "wholeLine") (EApp (EVar "partLine") (EVar "whole"))) (DoLet false false (PVar "headsAt") (EApp (EVar "S.byteLength") (EVar "importsLine"))) (DoLet false false (PVar "header") (EApp (EApp (EApp (EApp (EVar "framedHeader") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EBinOp "++" (EApp (EVar "keyFields") (EVar "key")) (EListLit (EApp (EApp (EApp (EVar "partField") (ELit (LString "heads"))) (EVar "headsAt")) (EVar "headsLine")) (EApp (EApp (EApp (EVar "partField") (ELit (LString "whole"))) (EBinOp "+" (EVar "headsAt") (EApp (EVar "S.byteLength") (EVar "headsLine")))) (EVar "wholeLine"))))) (EApp (EVar "sha256Hex") (EVar "importsLine")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EVar "header")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "importsLine"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "headsLine"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "wholeLine"))) (ELit (LString ""))))))
+(DTypeSig false "partLine" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
+(DFunDef false "partLine" ((PVar "decls")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EVar "decls"))))) (ELit (LString "\n"))))
+(DTypeSig false "partField" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "SExp")))))
+(DFunDef false "partField" ((PVar "name") (PVar "at") (PVar "covered")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "at"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "covered"))))))
+(DTypeSig true "readModulePart" (TyFun (TyCon "SyntaxPart") (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "readModulePart" ((PVar "part") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openHeaderLine") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (ELit (LInt 4))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "readKeyFields") (EVar "moduleDeclsVersion")) (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "parts")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "partsOf") (EVar "parts"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "headsAt") (PVar "headsDigest") (PVar "wholeAt") (PVar "wholeDigest")) () (ELet false (PVar "end") (EBinOp "-" (EApp (EVar "S.byteLength") (EVar "text")) (EVar "body")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "headsAt") (ELit (LInt 0))) (EBinOp "<" (EVar "wholeAt") (EVar "headsAt"))) (EBinOp "<" (EVar "end") (EVar "wholeAt"))) (EApp (EApp (EVar "refuse") (ELit (LString "header"))) (ELit (LString "the parts do not lie in the file"))) (ELet false (PTuple (PVar "from") (PVar "to") (PVar "claimed")) (EMatch (EVar "part") (arm (PCon "ImportsPart") () (ETuple (ELit (LInt 0)) (EVar "headsAt") (EVar "digest"))) (arm (PCon "HeadsPart") () (ETuple (EVar "headsAt") (EVar "wholeAt") (EVar "headsDigest"))) (arm (PCon "WholePart") () (ETuple (EVar "wholeAt") (EVar "end") (EVar "wholeDigest")))) (ELet false (PVar "covered") (EApp (EApp (EApp (EVar "stringSliceBytes") (EBinOp "+" (EVar "body") (EVar "from"))) (EBinOp "+" (EVar "body") (EVar "to"))) (EVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "claimed")) (EVar "covered"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "decodeDecls") (EVar "covered")))) (ELam ((PVar "decls")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "decls"))))))))))))))))))))))))))
+(DTypeSig false "partsOf" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "Int") (TyCon "String")))))
+(DFunDef false "partsOf" ((PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "heads"))) (PVar "headsAt") (PCon "SAtom" (PVar "headsDigest")))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "whole"))) (PVar "wholeAt") (PCon "SAtom" (PVar "wholeDigest")))))) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/heads"))) (EVar "headsAt"))) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/whole"))) (EVar "wholeAt"))) (ELam ((PVar "w")) (EApp (EVar "Ok") (ETuple (EVar "h") (EVar "headsDigest") (EVar "w") (EVar "wholeDigest")))))))))
+(DFunDef false "partsOf" (PWild) (EApp (EApp (EVar "refuse") (ELit (LString "header"))) (ELit (LString "expected where the heads and the whole lie"))))
+(DTypeSig true "checkModuleParts" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
+(DFunDef false "checkModuleParts" ((PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModulePart") (EVar "ImportsPart")) (EVar "gate")) (EVar "text"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModulePart") (EVar "HeadsPart")) (EVar "gate")) (EVar "text"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModulePart") (EVar "WholePart")) (EVar "gate")) (EVar "text"))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))
 (DTypeSig true "readModuleDecls" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "readModuleDecls" ((PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkedFramed") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "decodeDecls") (EVar "body")))) (ELam ((PVar "decls")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "decls"))))))))))
+(DFunDef false "readModuleDecls" () (EApp (EVar "readModulePart") (EVar "WholePart")))
 (DTypeSig true "moduleDeclsGate" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "KeyGate")))))
 (DFunDef false "moduleDeclsGate" ((PVar "mid") (PVar "digest") (PVar "compiler") (PVar "key")) (EMatch (EFieldAccess (EVar "key") "ikSources") (arm (PList (PTuple (PVar "name") PWild)) ((GBool (EBinOp "==" (EVar "name") (EVar "mid")))) (EApp (EApp (EVar "keysMatch") (EApp (EApp (EApp (EVar "moduleDeclsKey") (EVar "mid")) (EVar "digest")) (EVar "compiler"))) (EVar "key"))) (arm PWild () (EApp (EVar "Some") (ELit (LString "module"))))))
 (DTypeSig true "renderModuleDeclsFault" (TyFun (TyCon "InterfaceFault") (TyCon "String")))
@@ -329,7 +433,7 @@ renderModuleDeclsFault =
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "readDecls" false) (mem "decodeDecls" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "renderSExp" false))))
-(DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "keyFields" false) (mem "noGate" false) (mem "refuse" false) (mem "renderFramedFault" false))))
+(DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "framedHeader" false) (mem "gated" false) (mem "keyFields" false) (mem "noGate" false) (mem "openHeaderLine" false) (mem "readKeyFields" false) (mem "refuse" false) (mem "renderFramedFault" false) (mem "sha256Hex" false) (mem "verifyDigest" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "BinderRun" true) (mem "binderRunIs" false) (mem "binderSpan" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "interfaceKeyOf" false) (mem "keysMatch" false))))
 (DData Public "PreludeTree" () ((variant "PreludeTree" (ConNamed (field "ptDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "ptBinders" (TyCon "Int")) (field "ptBase" (TyCon "Int"))))) ())
@@ -374,13 +478,25 @@ renderModuleDeclsFault =
 (DTypeSig true "moduleDeclsTag" (TyCon "String"))
 (DFunDef false "moduleDeclsTag" () (ELit (LString "medaka-module-syntax")))
 (DTypeSig false "moduleDeclsVersion" (TyCon "Int"))
-(DFunDef false "moduleDeclsVersion" () (ELit (LInt 2)))
+(DFunDef false "moduleDeclsVersion" () (ELit (LInt 3)))
 (DTypeSig true "moduleDeclsKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "InterfaceKey")))))
 (DFunDef false "moduleDeclsKey" ((PVar "mid") (PVar "digest") (PVar "compiler")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "moduleDeclsVersion")) (EListLit (ETuple (EVar "mid") (EVar "digest")))) (EVar "compiler")))
-(DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
-(DFunDef false "encodeModuleDecls" ((PVar "key") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "framedFile") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EApp (EVar "keyFields") (EVar "key"))) (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EVar "decls")))))
+(DData Public "SyntaxPart" () ((variant "ImportsPart" (ConPos)) (variant "HeadsPart" (ConPos)) (variant "WholePart" (ConPos))) ())
+(DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))
+(DFunDef false "encodeModuleDecls" ((PVar "key") (PVar "imports") (PVar "heads") (PVar "whole")) (EBlock (DoLet false false (PVar "importsLine") (EApp (EVar "partLine") (EVar "imports"))) (DoLet false false (PVar "headsLine") (EApp (EVar "partLine") (EVar "heads"))) (DoLet false false (PVar "wholeLine") (EApp (EVar "partLine") (EVar "whole"))) (DoLet false false (PVar "headsAt") (EApp (EVar "S.byteLength") (EVar "importsLine"))) (DoLet false false (PVar "header") (EApp (EApp (EApp (EApp (EVar "framedHeader") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EBinOp "++" (EApp (EVar "keyFields") (EVar "key")) (EListLit (EApp (EApp (EApp (EVar "partField") (ELit (LString "heads"))) (EVar "headsAt")) (EVar "headsLine")) (EApp (EApp (EApp (EVar "partField") (ELit (LString "whole"))) (EBinOp "+" (EVar "headsAt") (EApp (EVar "S.byteLength") (EVar "headsLine")))) (EVar "wholeLine"))))) (EApp (EVar "sha256Hex") (EVar "importsLine")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EVar "header")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "importsLine"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "headsLine"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "wholeLine"))) (ELit (LString ""))))))
+(DTypeSig false "partLine" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
+(DFunDef false "partLine" ((PVar "decls")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EVar "decls"))))) (ELit (LString "\n"))))
+(DTypeSig false "partField" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "SExp")))))
+(DFunDef false "partField" ((PVar "name") (PVar "at") (PVar "covered")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "at"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "covered"))))))
+(DTypeSig true "readModulePart" (TyFun (TyCon "SyntaxPart") (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "readModulePart" ((PVar "part") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openHeaderLine") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (ELit (LInt 4))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "readKeyFields") (EVar "moduleDeclsVersion")) (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "parts")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gated") (EVar "gate")) (EVar "key"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "partsOf") (EVar "parts"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "headsAt") (PVar "headsDigest") (PVar "wholeAt") (PVar "wholeDigest")) () (ELet false (PVar "end") (EBinOp "-" (EApp (EVar "S.byteLength") (EVar "text")) (EVar "body")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "headsAt") (ELit (LInt 0))) (EBinOp "<" (EVar "wholeAt") (EVar "headsAt"))) (EBinOp "<" (EVar "end") (EVar "wholeAt"))) (EApp (EApp (EVar "refuse") (ELit (LString "header"))) (ELit (LString "the parts do not lie in the file"))) (ELet false (PTuple (PVar "from") (PVar "to") (PVar "claimed")) (EMatch (EVar "part") (arm (PCon "ImportsPart") () (ETuple (ELit (LInt 0)) (EVar "headsAt") (EVar "digest"))) (arm (PCon "HeadsPart") () (ETuple (EVar "headsAt") (EVar "wholeAt") (EVar "headsDigest"))) (arm (PCon "WholePart") () (ETuple (EVar "wholeAt") (EVar "end") (EVar "wholeDigest")))) (ELet false (PVar "covered") (EApp (EApp (EApp (EVar "stringSliceBytes") (EBinOp "+" (EVar "body") (EVar "from"))) (EBinOp "+" (EVar "body") (EVar "to"))) (EVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "claimed")) (EVar "covered"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "decodeDecls") (EVar "covered")))) (ELam ((PVar "decls")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "decls"))))))))))))))))))))))))))
+(DTypeSig false "partsOf" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "Int") (TyCon "String")))))
+(DFunDef false "partsOf" ((PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "heads"))) (PVar "headsAt") (PCon "SAtom" (PVar "headsDigest")))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "whole"))) (PVar "wholeAt") (PCon "SAtom" (PVar "wholeDigest")))))) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/heads"))) (EVar "headsAt"))) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/whole"))) (EVar "wholeAt"))) (ELam ((PVar "w")) (EApp (EVar "Ok") (ETuple (EVar "h") (EVar "headsDigest") (EVar "w") (EVar "wholeDigest")))))))))
+(DFunDef false "partsOf" (PWild) (EApp (EApp (EVar "refuse") (ELit (LString "header"))) (ELit (LString "expected where the heads and the whole lie"))))
+(DTypeSig true "checkModuleParts" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
+(DFunDef false "checkModuleParts" ((PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModulePart") (EVar "ImportsPart")) (EVar "gate")) (EVar "text"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModulePart") (EVar "HeadsPart")) (EVar "gate")) (EVar "text"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "readModulePart") (EVar "WholePart")) (EVar "gate")) (EVar "text"))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))
 (DTypeSig true "readModuleDecls" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "readModuleDecls" ((PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkedFramed") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "decodeDecls") (EVar "body")))) (ELam ((PVar "decls")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "decls"))))))))))
+(DFunDef false "readModuleDecls" () (EApp (EVar "readModulePart") (EVar "WholePart")))
 (DTypeSig true "moduleDeclsGate" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "KeyGate")))))
 (DFunDef false "moduleDeclsGate" ((PVar "mid") (PVar "digest") (PVar "compiler") (PVar "key")) (EMatch (EFieldAccess (EVar "key") "ikSources") (arm (PList (PTuple (PVar "name") PWild)) ((GBool (EBinOp "==" (EVar "name") (EVar "mid")))) (EApp (EApp (EVar "keysMatch") (EApp (EApp (EApp (EVar "moduleDeclsKey") (EVar "mid")) (EVar "digest")) (EVar "compiler"))) (EVar "key"))) (arm PWild () (EApp (EVar "Some") (ELit (LString "module"))))))
 (DTypeSig true "renderModuleDeclsFault" (TyFun (TyCon "InterfaceFault") (TyCon "String")))

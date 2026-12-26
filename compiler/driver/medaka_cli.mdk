@@ -56,8 +56,10 @@ import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
   seedCheckedLibraries, seedNamedLibraries, stdlibModuleParser,
-  servedHeadsUnlessProfile
+  stdlibPartParser, servedFromHeads, readAsLoaded, noticeOnce, newPartLoad,
+  wholeAfter, PartLoad(..), servedHeadsUnlessProfile
 }
+import types.prelude_decls.{SyntaxPart(..)}
 import driver.module_store.{
   ModuleStore(..), CheckPending(..), checkMadeBy, checkStoreOfEnv,
   seedCheckStore, persistChecked
@@ -741,11 +743,9 @@ runCheckCmd argv =
           let rsrc = prelude.pnRuntimeSrc
           let csrc = prelude.pnCoreSrc
           loadCheckPrelude prelude
-          let parseModule =
-            stdlibModuleParser
-              True
-              (msg => reportStaleLine dieMsg None (Some msg))
-              prelude
+          let notice =
+            noticeOnce (msg => reportStaleLine dieMsg None (Some msg))
+          let parseModule = stdlibModuleParser True notice prelude
           if jsonMode then
             -- E: `--types` requests a human-text scheme dump; the `--json`
             -- envelope has no field for one (structured diagnostics only), so
@@ -781,7 +781,15 @@ runCheckCmd argv =
             -- line instead of the actual use site.
             Ok tsrc =>
               let held = heldSourceOverride target tsrc
-              match loadProgramFilesUsing parseModule held target roots
+              -- A check reads no body of a stdlib module it serves, so the load
+              -- takes each one's heads and is taken again, whole, only when a
+              -- module read so turns out to be checked (`servedFromHeads`).  A
+              -- profile's target gate walks every body.
+              let parts = newPartLoad ()
+              let headsParser = match !selectedProfile
+                None => stdlibPartParser HeadsPart target parts notice prelude
+                Some _ => parseModule
+              match loadProgramFilesUsing headsParser held target roots
                 Err lerr => dieMsg (loadFailureText stdlibDir tsrc target lerr)
                 Ok (modsWithPath, notes) =>
                   emitOverrideNotes notes
@@ -828,10 +836,26 @@ runCheckCmd argv =
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
                     diSibling = siblingPairsOf roots modsWithPath,
                   }
-                  let loaded =
+                  let asServed whole =
                     optionOr
-                      modsWithPath
-                      (servedHeadsUnlessProfile inputs served modsWithPath)
+                      whole
+                      (servedHeadsUnlessProfile inputs served whole)
+                  let asHeads = !parts.plPartial
+                  let loaded =
+                    match servedFromHeads inputs served asHeads modsWithPath
+                      Some heads => heads
+                      None if isEmpty asHeads => asServed modsWithPath
+                      None =>
+                        let again = readAsLoaded modsWithPath held
+                        match (loadProgramFilesUsing
+                          (wholeAfter parts parseModule)
+                          again
+                          target
+                          roots)
+                          Err lerr =>
+                            dieMsg (loadFailureText stdlibDir tsrc target lerr)
+                            modsWithPath
+                          Ok (whole, _) => asServed whole
                   let perfTLoad = now ()
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute

@@ -1,5 +1,5 @@
 # META
-source_lines=273
+source_lines=292
 stages=DESUGAR,MARK
 # SOURCE
 -- The framing every on-disk interface file shares: one header line, then the
@@ -213,6 +213,25 @@ openFramed tag version count text = do
   (fields, digest) <- headerFields tag version count node
   Ok (fields, digest, covered)
 
+-- The header's [count] fields and its digest, and the byte offset its line
+-- ends at, from a file's text: for a kind whose header says where each part
+-- of its body lies, so a reader cuts out the one part it takes.  The version
+-- and the header's shape are checked, nothing else.
+export
+openHeaderLine : String ->
+  Int ->
+  Int ->
+  String ->
+  Result InterfaceFault (List SExp, String, Int)
+openHeaderLine tag version count text = match S.indexOf "\n" text
+  None => refuse "file" "no header line"
+  Some i =>
+    let line = S.take (i + 1) text
+    do
+      node <- mapErr Malformed (parseSExp line)
+      (fields, digest) <- headerFields tag version count node
+      Ok (fields, digest, S.byteLength line)
+
 -- The [count] fields and the digest of the header [node]: a version other than
 -- [version] is `WrongFormat`, before the header's shape is checked.
 headerFields : String ->
@@ -331,6 +350,8 @@ gated gate key = match gate key
 (DFunDef false "verifyDigest" ((PVar "claimed") (PVar "covered")) (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "covered")) (EVar "claimed")) (EApp (EApp (EVar "refuse") (ELit (LString "header/digest"))) (ELit (LString "the body does not match the digest"))) (EApp (EVar "Ok") (ELit LUnit))))
 (DTypeSig true "openFramed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "openFramed" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "file"))) (ELit (LString "no header line"))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EVar "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "covered"))))))))))))
+(DTypeSig true "openHeaderLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "Int"))))))))
+(DFunDef false "openHeaderLine" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "None") () (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (ELit (LString "no header line")))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "line") (EApp (EApp (EVar "S.take") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "parseSExp") (EVar "line")))) (ELam ((PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EVar "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EApp (EVar "S.byteLength") (EVar "line")))))))))))))))
 (DTypeSig false "headerFields" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String"))))))))
 (DFunDef false "headerFields" ((PVar "tag") (PVar "version") (PVar "count") (PVar "node")) (EMatch (EApp (EApp (EVar "declaredVersion") (EVar "tag")) (EVar "node")) (arm (PCon "Some" (PVar "v")) ((GBool (EBinOp "/=" (EVar "v") (EVar "version")))) (EApp (EVar "Err") (EApp (EVar "WrongFormat") (EVar "v")))) (arm PWild () (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EApp (EVar "headerOf") (EVar "tag")) (EVar "version")) (EVar "count")) (EVar "node"))))))
 (DTypeSig true "splitAfterLine" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -397,6 +418,8 @@ gated gate key = match gate key
 (DFunDef false "verifyDigest" ((PVar "claimed") (PVar "covered")) (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "covered")) (EVar "claimed")) (EApp (EApp (EVar "refuse") (ELit (LString "header/digest"))) (ELit (LString "the body does not match the digest"))) (EApp (EVar "Ok") (ELit LUnit))))
 (DTypeSig true "openFramed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "openFramed" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "file"))) (ELit (LString "no header line"))) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EDictApp "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EVar "covered"))))))))))))
+(DTypeSig true "openHeaderLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String") (TyCon "Int"))))))))
+(DFunDef false "openHeaderLine" ((PVar "tag") (PVar "version") (PVar "count") (PVar "text")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "None") () (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (ELit (LString "no header line")))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "line") (EApp (EApp (EVar "S.take") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "parseSExp") (EVar "line")))) (ELam ((PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "headerFields") (EVar "tag")) (EVar "version")) (EDictApp "count")) (EVar "node"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest")) () (EApp (EVar "Ok") (ETuple (EVar "fields") (EVar "digest") (EApp (EVar "S.byteLength") (EVar "line")))))))))))))))
 (DTypeSig false "headerFields" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "String"))))))))
 (DFunDef false "headerFields" ((PVar "tag") (PVar "version") (PVar "count") (PVar "node")) (EMatch (EApp (EApp (EVar "declaredVersion") (EVar "tag")) (EVar "node")) (arm (PCon "Some" (PVar "v")) ((GBool (EBinOp "/=" (EVar "v") (EVar "version")))) (EApp (EVar "Err") (EApp (EVar "WrongFormat") (EVar "v")))) (arm PWild () (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EApp (EVar "headerOf") (EVar "tag")) (EVar "version")) (EDictApp "count")) (EVar "node"))))))
 (DTypeSig true "splitAfterLine" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))

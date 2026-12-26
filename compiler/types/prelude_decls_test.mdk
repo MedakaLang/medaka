@@ -5,20 +5,28 @@
 -- the relocation onto a moved counter and the refusals, not ordinal values.
 -- The writer's rows, where a fresh process gives core its promised ordinals,
 -- are in `compiler/tools/interface_cmd_test.mdk`.
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail, labelFail}
+import test.{
+  Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
+  labelFail
+}
 import test_process.{underRoot}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugarPrelude, freshBinderId}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
+import list.{head, take}
 import string as S
 import types.framed_test_support.{testKeyAt, treeText, withDigestOf}
 import types.interface_frame.{InterfaceFault(..)}
 import types.prelude_decls.{
-  PreludeDecls(..), acceptedDeclsBody, preludeDeclsOf, encodeDeclsFile,
-  readDeclsFile, readDeclsKey, readDeclsFramedGated, declsKeyOf,
+  PreludeDecls(..), SyntaxPart(..), acceptedDeclsBody, checkModuleParts,
+  preludeDeclsOf, encodeDeclsFile, encodeModuleDecls, moduleDeclsKey,
+  readDeclsFile, readDeclsKey, readDeclsFramedGated, readModulePart, declsKeyOf,
   declsFormatVersion, renderDeclsFault
 }
+import frontend.decl_heads.{declHeads}
+import frontend.parser.{parseLocated}
+import types.interface_frame.{noGate}
 import types.prelude_elab.{BinderRun(..), binderSpan, relocDecls}
 import types.prelude_interface.{InterfaceKey(..), keysMatch}
 
@@ -327,3 +335,108 @@ test "a counters line that does not describe the trees is not accepted, whatever
             "a runtime count"
             (expectEqual refused (accepted "(counters 5 0 \{n} 0)")),
         ]
+
+-- ── a module's saved syntax ──────────────────────────────────────────────────
+
+moduleSrc : String
+moduleSrc =
+  """
+  import list.{map}
+  import string as S
+
+  double : Int -> Int
+  double n = n + n
+
+  pin = 1
+
+  impl Display Bool where
+    display b = if b then "yes" else "no"
+  """
+
+-- [moduleSrc]'s file, with `pin` the one function whose head keeps its body.
+moduleFile : Unit -> String
+moduleFile _ =
+  let decls = parseLocated moduleSrc
+  encodeModuleDecls
+    (moduleDeclsKey "m" "digest" "compiler")
+    (take 2 decls)
+    (declHeads (== "pin") decls)
+    decls
+
+partText : SyntaxPart -> String -> Option String
+partText part text = match readModulePart part noGate text
+  Ok (_, decls) => Some (treeText decls)
+  Err _ => None
+
+-- [text] with the byte at [i] replaced by another digit.
+damagedAt : Int -> String -> String
+damagedAt i text =
+  let other = if stringSliceBytes i (i + 1) text == "7" then "8" else "7"
+  stringSliceBytes 0 i text
+    ++ other
+    ++ stringSliceBytes (i + 1) (stringByteLength text) text
+
+test "each part of a module's saved syntax is its imports, its heads or the whole" =
+  let decls = parseLocated moduleSrc
+  let file = moduleFile ()
+  expectAll [
+    expectEqual (Some (treeText (take 2 decls))) (partText ImportsPart file),
+    expectEqual
+      (Some (treeText (declHeads (== "pin") decls)))
+      (partText HeadsPart file),
+    expectEqual (Some (treeText decls)) (partText WholePart file),
+    expectNotEqual (treeText (declHeads (== "pin") decls)) (treeText decls),
+    expectTrue (isOk (checkModuleParts noGate file)),
+  ]
+
+test "a damaged part is refused by the reader that takes it, and by no other" =
+  let file = moduleFile ()
+  let lines = S.split "\n" file
+  let lineStart n = sum (map (line => stringByteLength line + 1) (take n lines))
+  -- Past the opening parentheses of each line, inside its first declaration.
+  let inImports = damagedAt (lineStart 1 + 12) file
+  let inHeads = damagedAt (lineStart 2 + 12) file
+  let inWhole = damagedAt (lineStart 3 + 12) file
+  let reads text =
+    map
+      (part => isSome (partText part text))
+      [
+        ImportsPart,
+        HeadsPart,
+        WholePart,
+      ]
+  expectAll [
+    expectEqual 5 (length lines),
+    expectEqual [False, True, True] (reads inImports),
+    expectEqual [True, False, True] (reads inHeads),
+    expectEqual [True, True, False] (reads inWhole),
+    expectTrue (isErr (checkModuleParts noGate inImports)),
+    expectTrue (isErr (checkModuleParts noGate inHeads)),
+    expectTrue (isErr (checkModuleParts noGate inWhole)),
+  ]
+
+test "a file cut short is refused by each reader whose part is not all there" =
+  let file = moduleFile ()
+  let cut = stringSliceBytes 0 (stringByteLength file - 40) file
+  let lines = S.split "\n" file
+  let headerOnly = optionOr "" (head lines) ++ "\n"
+  expectAll [
+    expectEqual
+      [True, True, False]
+      (map
+        (part => isSome (partText part cut))
+        [
+          ImportsPart,
+          HeadsPart,
+          WholePart,
+        ]),
+    expectEqual
+      [False, False, False]
+      (map
+        (part => isSome (partText part headerOnly))
+        [
+          ImportsPart,
+          HeadsPart,
+          WholePart,
+        ]),
+  ]
