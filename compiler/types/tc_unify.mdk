@@ -1647,10 +1647,20 @@ authorityFailureMsg mctx name label origin lower upper written =
   let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
-  let hi = ppAuthority ctx cnt upper
+  let hi = ppAuthority ctx cnt (boundAsWritten upper written)
   match origin
     Some callee => residualFailureMsg callee lo hi
     None => boundFailureMsg mctx name label lower lo hi upper written
+
+-- The bound a refusal prints.  [upper] may be a written text bound as a path
+-- reads it (`unprovenFailure`, compiler/types/effect_solver.mdk), which is not
+-- what the program wrote: as a path, `"https://a.com/*"` has one slash.
+boundAsWritten : Authority -> Option Authority -> Authority
+boundAsWritten upper (Some bound)
+  | authOrder upper == Some "path"
+    && authOrder bound == Some ""
+    && not (authHasVars bound) = bound
+boundAsWritten upper _ = upper
 
 -- What keeps a value within the pattern-ranging binder it was read through.
 -- A path's may be a directory spelled with no `/` at its end, so only a text
