@@ -1,0 +1,27 @@
+import array
+import int
+
+a : Int -> Int -> Float
+a i j = 1.0 / Int.toFloat ((i + j) * (i + j + 1) / 2 + i + 1)
+
+mulWith : (Int -> Int -> Float) -> Array Float -> Array Float
+mulWith f v = Array.makeWith n (i => go i 0 0.0)
+  where
+    n = arrayLength v
+    go i j acc = if j == n then acc else go i (j + 1) (acc + f i j * v[j])
+
+atAv : Array Float -> Array Float
+atAv v = mulWith (i j => a j i) (mulWith a v)
+
+rounds : Int -> Array Float -> (Array Float, Array Float)
+rounds k u =
+  let v = atAv u
+  if k == 1 then (u, v) else rounds (k - 1) (atAv v)
+
+dot : Array Float -> Array Float -> Float
+dot u v = sum (Array.zipWith (*) u v)
+
+main : <Stdout> Unit
+main =
+  let (u, v) = rounds 10 (Array.make 2000 1.0)
+  println (sqrt (dot u v / dot v v))

@@ -1,0 +1,35 @@
+import list
+import string
+
+data Item = { id : Int, name : String, price : Float, tags : List String }
+
+item : Int -> Item
+item i = Item { id = i, name = "item \{i * 7919 % 10007}", price = intToFloat (i % 1000) / 8.0, tags = ["t\{i % 7}", "u\{i % 11}"] }
+
+row : Item -> String
+row it =
+  "<tr id=\"r\{it.id}\"><td>\{escape it.name}</td><td>\{it.price}</td><td>\{String.join ", " (map String.toUpper it.tags)}</td></tr>"
+
+escape : String -> String
+escape s = String.replaceAll "<" "&lt;" (String.replaceAll "&" "&amp;" s)
+
+slug : String -> String
+slug s = String.fromChars (map (c => if c == ' ' then '-' else c) (String.chars s))
+
+-- Characters pushed one at a time, as a small scanner would.
+rle : String -> String
+rle s = go (String.chars s) ""
+  where
+    go [] out = out
+    go (c :: rest) out =
+      let (same, more) = List.span (== c) rest
+      go more "\{out}\{c}\{length same + 1}"
+
+main : <Stdout> Unit
+main =
+  let items = map item [1..=200000]
+  let page = String.concat (["<table>"] ++ map row items ++ ["</table>"])
+  println (String.length page)
+  println (String.length (String.join " " (map (it => slug it.name) items)))
+  println (String.length (String.concat (map (it => rle (display (it.id * 1111))) items)))
+  println (String.countOccurrences "td" page)

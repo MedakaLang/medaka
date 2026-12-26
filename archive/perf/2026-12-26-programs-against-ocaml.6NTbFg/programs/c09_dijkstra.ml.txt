@@ -1,0 +1,31 @@
+module M = Map.Make (Int)
+let lcg s = (s * 1103515245 + 12345) mod 2147483648
+let edges nodes n seed =
+  let rec go k s acc = if k = 0 then acc else let s2 = lcg s in let s3 = lcg s2 in
+    go (k-1) (lcg s3) ((s/7 mod nodes, s2/7 mod nodes, s3/7 mod 100 + 1) :: acc) in go n (lcg seed) []
+let graph es = List.fold_left (fun g (a,b,w) -> M.update a (function None -> Some [(b,w)] | Some l -> Some ((b,w)::l)) g) M.empty es
+(* the leftist heap of the Medaka library, over (int * int) *)
+type heap = E | N of int * (int*int) * heap * heap
+let leq ((a:int),(b:int)) (c,d) = a < c || (a = c && b <= d)
+let rank = function E -> 0 | N (r,_,_,_) -> r
+let mk x a b = if rank a >= rank b then N (rank b + 1, x, a, b) else N (rank a + 1, x, b, a)
+let rec merge a b = match a, b with E, h | h, E -> h
+  | N (_,x,l,r), N (_,y,l2,r2) -> if leq x y then mk x l (merge r b) else mk y l2 (merge a r2)
+let push x h = merge (N (1,x,E,E)) h
+let pop = function E -> None | N (_,x,l,r) -> Some (x, merge l r)
+let dijkstra g start =
+  let rec go q d = match pop q with None -> d
+    | Some ((_,n),rest) when M.mem n d -> go rest d
+    | Some ((k,n),rest) -> let out = Option.value (M.find_opt n g) ~default:[] in
+      go (List.fold_left (fun q (m,w) -> if M.mem m d then q else push (k+w,m) q) rest out) (M.add n k d) in
+  go (push (0,start) E) M.empty
+let dijkstra_array g start = let dist = Array.make (Array.length g) (-1) in
+  let rec go q = match pop q with None -> dist
+    | Some ((d,n),rest) -> if dist.(n) >= 0 then go rest else begin dist.(n) <- d;
+      go (List.fold_left (fun q (m,w) -> if dist.(m) >= 0 then q else push (d+w,m) q) rest g.(n)) end in
+  go (push (0,start) E)
+let () = let nodes = 40000 in let g = graph (edges nodes 200000 1) in let ds = dijkstra g 5 in
+  let h a d = (a*31+d) mod 1000000007 in
+  Printf.printf "%d %d\n" (M.cardinal ds) (M.fold (fun _ d a -> h a d) ds 7);
+  let ga = Array.init nodes (fun n -> Option.value (M.find_opt n g) ~default:[]) in
+  Printf.printf "%d\n" (Array.fold_left h 7 (dijkstra_array ga 5))

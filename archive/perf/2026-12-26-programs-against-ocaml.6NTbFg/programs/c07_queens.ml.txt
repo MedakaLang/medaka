@@ -1,0 +1,27 @@
+module S = Set.Make (Int)
+let rec range a b = if a >= b then [] else a :: range (a+1) b
+let queens n =
+  let rec place row cols up down = if row = n then 1 else
+    List.fold_left (+) 0 (List.concat_map (fun c ->
+      if not (S.mem c cols) && not (S.mem (row+c) up) && not (S.mem (row-c) down)
+      then [place (row+1) (S.add c cols) (S.add (row+c) up) (S.add (row-c) down)] else []) (range 0 n)) in
+  place 0 S.empty S.empty S.empty
+let peers i = let r = i/9 and c = i mod 9 in
+  List.filter (fun j -> j <> i && (j/9 = r || j mod 9 = c || (j/27 = r/3 && j mod 9/3 = c/3))) (range 0 81)
+let table = Array.init 81 peers
+let rec contains (x:int) = function [] -> false | y::ys -> x = y || contains x ys
+let choices cells i = let used = List.map (fun j -> cells.(j)) table.(i) in
+  List.filter (fun d -> not (contains d used)) (range 1 10)
+let rec solve cells =
+  let rec best i found = if i = 81 then found else if cells.(i) <> 0 then best (i+1) found else
+    let ds = choices cells i in let k = List.length ds in
+    match found with Some (m,_,_) when m <= k -> best (i+1) found | _ -> best (i+1) (Some (k,i,ds)) in
+  match best 0 None with None -> Some cells | Some (_,_,[]) -> None
+  | Some (_,i,ds) -> List.find_map (fun d -> let nx = Array.copy cells in nx.(i) <- d; solve nx) ds
+let grid s = Array.of_list (List.map (fun c -> if c = '.' then 0 else Char.code c - 48) (List.of_seq (String.to_seq s)))
+let puzzles = ["4.....8.5.3..........7......2.....6.....8.4......1.......6.3.7.5..2.....1.4......";
+  "8..........36......7..9.2...5...7.......457.....1...3...1....68..85...1..9....4..";
+  "..............3.85..1.2.......5.7.....4...1...9.......5......73..2.1........4...9"]
+let () = Printf.printf "%d\n" (queens 9);
+  List.iter (fun p -> match solve (grid p) with None -> print_endline "none"
+    | Some a -> print_endline (String.concat "" (List.map string_of_int (Array.to_list a)))) puzzles

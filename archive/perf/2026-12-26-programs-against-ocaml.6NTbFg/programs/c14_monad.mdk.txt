@@ -1,0 +1,89 @@
+import list
+import map.{Map}
+import map
+
+-- A program written against interfaces, run over a user's writer-reader-error computation.
+data App (e : Effect) a = App (Int -> Int -> <e> Result String (a, Int))
+
+runApp : App e a -> Int -> Int -> <e> Result String (a, Int)
+runApp (App f) r w = f r w
+
+impl DeferredMappable App where
+  deferMap f (App g) = App (r w => map (((a, w2)) => (f a, w2)) (g r w))
+
+impl DeferredApplicative App where
+  deferPure a = App (_ w => Ok (a, w))
+  deferAp f a = defer
+    g <- f
+    x <- a
+    deferPure (g x)
+
+impl DeferredThenable App where
+  deferThen (App g) k = App (r w => match g r w
+    Ok (a, w2) => runApp (k a) r w2
+    Err e => Err e)
+
+interface MonadApp (m : Effect -> Type -> Type) requires DeferredThenable m where
+  ask : Unit -> m e Int
+  tell : Int -> m e Unit
+  fail : String -> m e a
+
+impl MonadApp App where
+  ask () = App (r w => Ok (r, w))
+  tell n = App (_ w => Ok ((), w + n))
+  fail e = App (_ _ => Err e)
+
+interface Store s where
+  load : Int -> s -> Option Int
+  save : Int -> Int -> s -> s
+  blank : s
+
+data Tree = MapStore (Map Int Int)
+
+impl Store Tree where
+  load k (MapStore m) = Map.get k m
+  save k v (MapStore m) = MapStore (Map.insert k v m)
+  blank = MapStore Map.empty
+
+-- Collatz lengths, memoised in a store, over any computation that can ask and tell.
+collatz : (MonadApp m, Store s) => Int -> s -> m e (Int, s)
+collatz n s = match load n s
+  Some k => deferPure (k, s)
+  None if n == 1 => deferPure (0, s)
+  None => defer
+    limit <- ask ()
+    if n > limit then fail "too big: \{n}" else deferPure ()
+    tell 1
+    (k, s2) <- collatz (if n % 2 == 0 then n / 2 else 3 * n + 1) s
+    deferPure (k + 1, save n (k + 1) s2)
+
+longest : (MonadApp m, Store s) => Int -> Int -> (Int, Int) -> s -> m e (Int, Int)
+longest i n best s
+  | i > n = deferPure best
+  | otherwise = defer
+    (k, s2) <- collatz i s
+    longest (i + 1) n (if k > fst best then (k, i) else best) s2
+
+mapM : MonadApp m => (a -> m e b) -> List a -> m e (List b)
+mapM _ [] = deferPure []
+mapM f (x :: xs) = defer
+  y <- f x
+  ys <- mapM f xs
+  deferPure (y :: ys)
+
+squares : MonadApp m => Int -> m e Int
+squares n = defer
+  xs <- mapM (i => defer
+    tell i
+    r <- ask ()
+    deferPure (i * i % (r + 1))) [1..=n]
+  deferPure (sum xs)
+
+main : <Stdout> Unit
+main =
+  println (match runApp (longest 1 60000 (0, 0) (MapStore Map.empty)) 100000000000 0
+    Ok ((k, i), w) => "\{k} \{i} \{w}"
+    Err e => e)
+  println (match runApp (squares 400000) 97 0
+    Ok (s, w) => "\{s} \{w}"
+    Err e => e)

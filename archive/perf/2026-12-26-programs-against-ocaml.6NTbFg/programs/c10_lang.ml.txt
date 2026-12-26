@@ -1,0 +1,55 @@
+module M = Map.Make (String)
+type token = TNum of int | TName of string | TOp of string
+type expr = Num of int | Var of string | Bin of string * expr * expr | If of expr * expr * expr | Let of string * expr * expr | Fun of string * expr | App of expr * expr
+type value = VInt of int | VFun of string * expr * value M.t | VRec of string * string * expr * value M.t
+let is_digit c = c >= '0' && c <= '9'
+let is_alpha c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+let rec span p = function x :: r when p x -> let (a, b) = span p r in (x :: a, b) | l -> ([], l)
+let str cs = String.of_seq (List.to_seq cs)
+let rec tokenize cs = match cs with [] -> []
+  | (' '|'\n'|'\t') :: r -> tokenize r
+  | c :: _ when is_digit c -> let (ds, r) = span is_digit cs in
+    let n = List.fold_left (fun n d -> n*10 + (Char.code d - 48)) 0 ds in let t = tokenize r in TNum n :: t
+  | c :: _ when is_alpha c -> let (ns, r) = span is_alpha cs in let w = str ns in let t = tokenize r in TName w :: t
+  | '=' :: '>' :: r -> let t = tokenize r in TOp "=>" :: t
+  | c :: r -> let t = tokenize r in TOp (String.make 1 c) :: t
+let (let*) = Result.bind
+let prec = function "<" -> 1 | "+" | "-" -> 2 | "*" | "/" | "%" -> 3 | _ -> -1
+let word w = function TName x :: r when x = w -> Ok r | _ -> Error ("expected " ^ w)
+let rec expr ts = match ts with
+  | TName "if" :: r -> let* (c, r) = expr r in let* r = word "then" r in let* (a, r) = expr r in let* r = word "else" r in
+    let* (b, r) = expr r in Ok (If (c,a,b), r)
+  | TName "let" :: TName x :: TOp "=" :: r -> let* (e, r) = expr r in let* r = word "in" r in let* (b, r) = expr r in Ok (Let (x,e,b), r)
+  | TName x :: TOp "=>" :: r -> let* (b, r) = expr r in Ok (Fun (x,b), r)
+  | _ -> binary 0 ts
+and binary p ts = let* (a, r) = apply ts in climb p a r
+and climb p a ts = match ts with
+  | TOp op :: r when prec op > p -> let* (b, r2) = apply r in let* (b2, r3) = climb (prec op) b r2 in climb p (Bin (op,a,b2)) r3
+  | _ -> Ok (a, ts)
+and apply ts = let* (f, r) = atom ts in args f r
+and args f ts = match atom ts with Ok (a, r) -> args (App (f,a)) r | Error _ -> Ok (f, ts)
+and atom ts = match ts with TNum n :: r -> Ok (Num n, r)
+  | TName x :: r when not (x = "then" || x = "else" || x = "in") -> Ok (Var x, r)
+  | TOp "(" :: r -> (match expr r with Ok (e, TOp ")" :: r2) -> Ok (e, r2) | Ok _ -> Error "expected )" | Error e -> Error e)
+  | _ -> Error "unexpected token"
+let arith op a b = match a, b with
+  | VInt x, VInt y -> (match op with "+" -> Ok (VInt (x+y)) | "-" -> Ok (VInt (x-y)) | "*" -> Ok (VInt (x*y))
+    | "/" -> if y = 0 then Error "division by zero" else Ok (VInt (x/y))
+    | "%" -> if y = 0 then Error "division by zero" else Ok (VInt (x mod y))
+    | "<" -> Ok (VInt (if x < y then 1 else 0)) | _ -> Error "bad operator")
+  | _ -> Error "not a number"
+let rec eval env e = match e with Num n -> Ok (VInt n)
+  | Var x -> (match M.find_opt x env with Some v -> Ok v | None -> Error ("unbound " ^ x))
+  | Fun (x,b) -> Ok (VFun (x,b,env))
+  | Let (f, Fun (x,b), body) -> eval (M.add f (VRec (f,x,b,env)) env) body
+  | Let (x,a,body) -> let* v = eval env a in eval (M.add x v env) body
+  | If (c,a,b) -> (match eval env c with Ok (VInt 0) -> eval env b | Ok _ -> eval env a | Error m -> Error m)
+  | App (f,a) -> let* fv = eval env f in let* av = eval env a in
+    (match fv with VFun (x,b,env2) -> eval (M.add x av env2) b
+     | VRec (g,x,b,env2) -> eval (M.add x av (M.add g fv env2)) b | VInt _ -> Error "not a function")
+  | Bin (op,a,b) -> let* x = eval env a in let* y = eval env b in arith op x y
+let run s = match expr (tokenize (List.of_seq (String.to_seq s))) with Error e -> "syntax: " ^ e
+  | Ok (e, []) -> (match eval M.empty e with Ok (VInt n) -> string_of_int n | Ok _ -> "function" | Error m -> "error: " ^ m)
+  | Ok _ -> "syntax: trailing input"
+let () = print_endline (run "\nlet fib = n => if n < 2 then n else fib (n - 1) + fib (n - 2) in\nlet gcd = a => b => if b then gcd b (a % b) else a in\nlet loop = i => acc => if i then loop (i - 1) ((acc * 7 + gcd i 360) % 10007) else acc in\nfib 23 + loop 40000 1\n");
+  print_endline (run (String.concat " + " (List.init 20000 (fun i -> let i = string_of_int (i+1) in "(let x = " ^ i ^ " in x * (x - 3) % 17 + (y => y * 2) x)"))))

@@ -1,0 +1,150 @@
+import fs
+import list.{replicate}
+import int
+import process
+import string.{join, repeat}
+
+st : Ref Int
+st = Ref 1
+
+rnd : Int -> Int
+rnd n =
+  st := (!st * 1103515245 + 12345) % 2147483648
+  !st / 65536 % n
+
+ctr : Ref Int
+ctr = Ref 0
+
+fresh : String -> String
+fresh p =
+  ctr := !ctr + 1
+  "\{p}\{!ctr}"
+
+data F = F { name : String, ar : Int }
+-- vars, functions callable
+data Env = Env { vars : List String, funs : List F, fuel : String }
+
+pick : List a -> a
+pick xs = listGet xs (rnd (length xs))
+
+listGet : List a -> Int -> a
+listGet (x :: _) 0 = x
+listGet (_ :: xs) n = listGet xs (n - 1)
+listGet [] _ = panic "empty"
+
+-- now and then an existing name is bound again
+binder : Env -> String -> String
+binder env p =
+  if rnd 8 == 0 && not (isEmpty env.vars) then pick env.vars else fresh p
+
+bindVar : String -> Env -> Env
+bindVar x env =
+  if x == env.fuel then
+    { env | fuel = "0", vars = env.vars }
+  else
+    { env | vars = x :: env.vars }
+
+atom : Env -> String
+atom env = if rnd 3 == 0 then intToString (rnd 20) else pick (env.vars ++ ["d0"])
+
+call : Env -> Int -> String
+call env d =
+  let f = pick env.funs
+  let args = map (_ => ex env (d - 2)) (replicate (f.ar - 1) ())
+  "(\{f.name} (\{env.fuel} - 1) \{join " " args})"
+
+lam : Env -> Int -> String
+lam env d =
+  let x = binder env "l"
+  "(\{x} => \{ex (bindVar x env) (d - 1)})"
+
+ex : Env -> Int -> String
+ex env d
+  | d <= 0 = atom env
+  | otherwise = match rnd 16
+    0 | 1 | 2 => "((\{ex env (d - 1)} + \{ex env (d - 1)}) % 99991)"
+    3 => "((\{ex env (d - 1)} * \{ex env (d - 1)}) % 997)"
+    4 => "(if \{ex env (d - 1)} < \{ex env (d - 1)} then \{ex env (d - 1)} else \{ex env (d - 1)})"
+    5 => "(tick \{ex env (d - 1)})"
+    6 | 7 => "(applyTo \{lam env d} \{ex env (d - 1)})"
+    8 => "(twice \{lam env d} \{ex env (d - 1)})"
+    9 => "(sumOf \{lam env d} [\{atom env}, \{atom env}])"
+    10 =>
+      let x = binder env "v"
+      let e = ex env (d - 1)
+      "(let \{x} = \{e} in \{ex (bindVar x env) (d - 1)})"
+    11 if not (isEmpty env.funs) =>
+      let f = pick env.funs
+      if f.ar == 2 then "(applyTo (\{f.name} (\{env.fuel} - 1)) \{atom env})" else call env d
+    _ => if isEmpty env.funs then atom env else call env d
+
+pad : Int -> String
+pad n = repeat n " "
+
+-- a body as indented lines: block functions, lets, a result
+block : Env -> Int -> Int -> String
+block env ind d =
+  let n = rnd 3
+  go n env
+  where
+    go 0 env = "\{pad ind}\{ex env d}\n"
+    go n env
+      | rnd 2 == 0 =
+        let x = binder env "w"
+        let e = ex env (d - 1)
+        "\{pad ind}let \{x} = \{e}\n" ++ go (n - 1) (bindVar x env)
+      | otherwise =
+        let isRec = rnd 2 == 0
+        let f = F { name = fresh "g", ar = 1 + rnd 4 }
+        let env2 = { env | funs = f :: env.funs }
+        let (ps, body) = funBody (if isRec then env2 else env) f (d - 1)
+        "\{pad ind}let \{if isRec then "rec " else ""}\{f.name} \{ps} = \{body}\n" ++ go (n - 1) env2
+
+funBody : Env -> F -> Int -> (String, String)
+funBody env f d =
+  let k = fresh "k"
+  let ps = map (_ => fresh "p") (replicate (f.ar - 1) ())
+  let inner = { env | vars = ps ++ (k :: env.vars), fuel = k }
+  (join " " (k :: ps), "if \{k} <= 0 then \{atom inner} else \{ex inner d}")
+
+whereFuns : Env -> List F -> Int -> String
+whereFuns env fs d =
+  concatMap (f =>
+    let (ps, body) = funBody env f d
+    "    \{f.name} \{ps} = \{body}\n") fs
+
+concatMap : (a -> <e> String) -> List a -> <e> String
+concatMap f xs = join "" (map f xs)
+
+top : Int -> String
+top i =
+  ctr := i * 1000
+  let ps = map (_ => fresh "a") (replicate 4 ())
+  let base = Env { vars = ps, funs = [], fuel = "4" }
+  let fs = map (_ => F { name = fresh "h", ar = 1 + rnd 4 }) (replicate (1 + rnd 4) ())
+  let env = { base | funs = fs }
+  let body = block env 2 (3 + rnd 2)
+  let wh = whereFuns env fs (2 + rnd 3)
+  "t\{i} \{join " " ps} =\n\{body}  where\n\{wh}\n"
+
+prelude : String
+prelude = """
+d0 = 3
+tick x =
+  println x
+  x
+applyTo f x = f x
+twice f x = f (f x)
+sumOf f xs = fold (a x => (a + f x) % 99991) 0 xs
+
+"""
+
+main : <Env, FileWrite> Unit
+main = match args ()
+  [dir, lo, hi] => each (seed =>
+      st := seed * 7919 + 13
+      let n = 3
+      let parts = map top [1..=n]
+      let src = prelude ++ join "" parts ++ "main =\n" ++ concatMap (i => "  println (t\{i} 5 7 11 2)\n") [1..=n]
+      resultOrPanic "write" (writeFile "\{dir}/q\{seed}.mdk" src)) [(optionOr 0 (Int.parse lo))..=(optionOr 0 (Int.parse hi))]
+  _ => panic "args"

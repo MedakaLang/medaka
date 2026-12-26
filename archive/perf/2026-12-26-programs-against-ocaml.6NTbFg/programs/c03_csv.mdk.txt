@@ -1,0 +1,18 @@
+import csv
+import list
+import string
+
+widths : List (List String) -> List Int
+widths rows = match rows
+  [] => []
+  first :: rest => fold (ws row => List.zipWith max ws (map String.length row)) (map String.length first) rest
+
+line : List Int -> List String -> String
+line ws row = "| \{String.join " | " (List.zipWith (w s => String.padRight w ' ' s) ws row)} |"
+
+main : <Stdin, Stdout> Unit
+main = match Csv.parse (readAll ())
+  Err e => println "error \{e}"
+  Ok rows =>
+    let ws = widths rows
+    println (String.join "\n" (map (line ws) rows))

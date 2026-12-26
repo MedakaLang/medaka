@@ -1,0 +1,53 @@
+import array
+import heap
+import map.{Map}
+import map
+
+lcg : Int -> Int
+lcg s = (s * 1103515245 + 12345) % 2147483648
+
+edges : Int -> Int -> Int -> List (Int, Int, Int)
+edges nodes n seed = go n (lcg seed) []
+  where
+    go 0 _ acc = acc
+    go k s acc =
+      let s2 = lcg s
+      let s3 = lcg s2
+      go (k - 1) (lcg s3) ((s / 7 % nodes, s2 / 7 % nodes, s3 / 7 % 100 + 1) :: acc)
+
+graph : List (Int, Int, Int) -> Map Int (List (Int, Int))
+graph = fold (g ((a, b, w)) => Map.insertWith (++) a [(b, w)] g) Map.empty
+
+-- Persistent: a map of distances and a heap of (distance, node).
+dijkstra : Map Int (List (Int, Int)) -> Int -> Map Int Int
+dijkstra g start = go (Heap.push (0, start) empty) Map.empty
+  where
+    go queue done = match Heap.pop queue
+      None => done
+      Some ((_, n), rest) if Map.has n done => go rest done
+      Some ((d, n), rest) =>
+        let out = optionOr [] (Map.get n g)
+        go (fold (q ((m, w)) => if Map.has m done then q else Heap.push (d + w, m) q) rest out) (Map.insert n d done)
+
+-- The same over arrays.
+dijkstraArray : Array (List (Int, Int)) -> Int -> Array Int
+dijkstraArray g start =
+  let dist = Array.make (arrayLength g) (-1)
+  let rec go queue = match Heap.pop queue
+    None => dist
+    Some ((d, n), rest) =>
+      if dist[n] >= 0 then
+        go rest
+      else
+        dist[n] := d
+        go (fold (q ((m, w)) => if dist[m] >= 0 then q else Heap.push (d + w, m) q) rest g[n])
+  go (Heap.push (0, start) empty)
+
+main : <Stdout> Unit
+main =
+  let nodes = 40000
+  let g = graph (edges nodes 200000 1)
+  let ds = dijkstra g 5
+  println "\{Map.size ds} \{fold (a d => (a * 31 + d) % 1000000007) 7 ds}"
+  let ga = Array.makeWith nodes (n => optionOr [] (Map.get n g))
+  println (fold (a d => (a * 31 + d) % 1000000007) 7 (dijkstraArray ga 5))

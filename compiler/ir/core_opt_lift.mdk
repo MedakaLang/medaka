@@ -57,9 +57,14 @@ import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 --   head of an application of exactly its clause arity, counted from the
 --   arguments; a member with dictionary parameters of its own is applied
 --   through a `CDict` and counts its arity without them;
--- - no occurrence is under a lambda, inside the clauses of a member outside
---   its run or inside a function of a nested group, so no outside function
---   reaches it;
+-- - the closures its occurrences sit in stay small.  A closure that calls the
+--   member holds one word for it before the lift and the run's captures after.
+--   With at most one capture no closure grows.  With more, every such closure
+--   must be one that a pass through the group builds at most once, and the words
+--   they gain together may not pass the size of the member's own closure, which
+--   the lift saves (`closuresPay`);
+-- - none of its captures is a member lifted beside it: the group is judged again
+--   once those are gone, with their captures in place of their names;
 -- - it is a function (`core_opt_static.isFunctionBind`); its own dictionaries
 --   stay leading while the captures trail;
 -- - its parameters and captures number at most `liftArityCap`;
@@ -115,6 +120,7 @@ data CallShape = CallShape {
   wantsDict : Bool,
   passed : List String,
   runId : String,
+  runWidth : Int,
   runUses : Ref Uses,
 }
 
@@ -186,15 +192,20 @@ admit scope copied binds body =
   let candidates = filterMap (candidate scope copied) (byCycle omKeys read)
   let calls = omFromPairs (flatMap runCalls candidates) omEmpty
   if not (isEmpty candidates) then noteCalls calls binds body
-  omFromPairs
-    (flatMap
-      (run =>
-        if liftsRun !run.ruUses then
-          map (b => (bindName b, run.ruCaptures)) run.ruMembers
-        else
-          [])
-      candidates)
-    omEmpty
+  fold admitRun omEmpty candidates
+
+-- [acc] with [run], if its calls allow the lift and neither it nor a run admitted
+-- before it captures a member of the other.
+admitRun : OrdMap (List String) -> Run -> OrdMap (List String)
+admitRun acc run
+  | liftsRun (length run.ruCaptures) !run.ruUses
+    && not (any (x => omHasKey x acc) run.ruCaptures)
+    && not (any (capturesOneOf (bindNames run.ruMembers)) acc) =
+    omFromPairs (map (b => (bindName b, run.ruCaptures)) run.ruMembers) acc
+  | otherwise = acc
+
+capturesOneOf : List String -> List String -> Bool
+capturesOneOf members captures = any (x => elem x members) captures
 
 -- A run the lift takes when its calls allow it.
 data Run = Run {
@@ -217,7 +228,7 @@ candidate scope copied run = do
     || any (x => omLookup x free == Some True) captures then
     None
   else
-    Some (Run binds captures (Ref (Uses 0 0 False)))
+    Some (Run binds captures (Ref (Uses 0 0 0 False)))
 
 -- The names either of two members reads, `True` for one that either reads as the
 -- head of a `CDict`.
@@ -241,6 +252,7 @@ runCalls run =
             wantsDict = sh.ndict > 0,
             passed = run.ruCaptures,
             runId = optionOr "" (get 0 (bindNames run.ruMembers)),
+            runWidth = length run.ruCaptures,
             runUses = run.ruUses,
           },
         ))
@@ -297,16 +309,24 @@ noteName c dictHead acc x =
   else
     omInsert x (dictHead || omLookup x acc == Some True) acc
 
--- How the run's occurrences stand: the saturated calls, the variables, and
--- whether one occurrence refuses the lift outright.
-data Uses = Uses { calls : Int, vars : Int, refused : Bool }
+-- How the run's occurrences stand: the saturated calls, the variables, the
+-- calls that sit in a closure outside the run, and whether one occurrence
+-- refuses the lift outright.
+data Uses = Uses { calls : Int, vars : Int, closed : Int, refused : Bool }
 
-liftsRun : Uses -> Bool
-liftsRun uses = not uses.refused && uses.vars == uses.calls
+liftsRun : Int -> Uses -> Bool
+liftsRun captures uses =
+  not uses.refused
+    && uses.vars == uses.calls
+    && closuresPay captures uses.closed
+
+-- Whether [closed] closures that hold [captures] words in place of one gain no
+-- more than the member's closure takes: a header, two entries and its captures.
+closuresPay : Int -> Int -> Bool
+closuresPay captures closed = closed * (captures - 1) <= captures + 3
 
 -- Count every occurrence of a member of [calls] in [body] and in the clauses of
--- [binds] with its run.  The clauses of a function outside the run count as a
--- function of their own, so an occurrence there refuses.
+-- [binds] with its run.
 noteCalls : OrdMap CallShape -> List CBind -> CExpr -> Unit
 noteCalls calls binds body =
   each
@@ -332,23 +352,27 @@ noteUse calls member c (CApp h args _) = match headName h
       let u = !call.runUses
       if head.viaDict == call.wantsDict
         && length args == call.argCount
-        && not c.underLambda
-        && not c.inFunction
-        && inRun calls member call
-        && not (any (y => omHasKey y c.bound) call.passed) then
-        call.runUses := { u | calls = u.calls + 1 }
+        && not (any (y => omHasKey y c.bound) call.passed)
+        && (call.runWidth <= 1 || closureDepth calls member call c <= 1) then
+        call.runUses := { u |
+          calls = u.calls + 1,
+          closed = u.closed + closureDepth calls member call c,
+        }
       else
         call.runUses := { u | refused = True }
     None => ()
   None => ()
 noteUse _ _ _ _ = ()
 
--- The clauses walked are the group's body or a member of the run of [call].
-inRun : OrdMap CallShape -> Option String -> CallShape -> Bool
-inRun _ None _ = True
-inRun calls (Some member) call = match omLookup member calls
-  Some own => own.runId == call.runId
-  None => False
+-- How many closures lie between the group and a call in the clauses of [member],
+-- or in the group's body.  A closure inside a member is built on every call of
+-- that member, so it counts as nested in a second one.
+closureDepth : OrdMap CallShape -> Option String -> CallShape -> Ctx -> Int
+closureDepth _ None _ c = c.closures
+closureDepth calls (Some member) call c = match omLookup member calls
+  Some own if own.runId == call.runId =>
+    if c.closures == 0 then 0 else c.closures + 1
+  _ => c.closures + 1
 
 noteVar : OrdMap CallShape -> Ctx -> String -> Unit
 noteVar calls c x = match omLookup x calls
@@ -387,11 +411,11 @@ bindClauses (CBind _ clauses _ _) = clauses
 -- ── the scoped fold ───────────────────────────────────────────────────────
 
 -- Where a node sits, counted from where the fold started: the names bound on
--- the way, and whether a lambda or a let-group function lies between.
-data Ctx = Ctx { bound : OrdMap Unit, underLambda : Bool, inFunction : Bool }
+-- the way, and how many lambdas and let-group functions lie between.
+data Ctx = Ctx { bound : OrdMap Unit, closures : Int }
 
 rootCtx : Ctx
-rootCtx = Ctx { bound = omEmpty, underLambda = False, inFunction = False }
+rootCtx = Ctx { bound = omEmpty, closures = 0 }
 
 within : List Pat -> Ctx -> Ctx
 within pats c = { c | bound = bindPats pats c.bound }
@@ -413,13 +437,13 @@ scopedChildren _ (CVar _ _) = []
 scopedChildren c (CApp h args _) = at c (h :: args)
 scopedChildren c (CLam pats body) =
   let inner = within pats c
-  [({ inner | underLambda = True }, body)]
+  [({ inner | closures = inner.closures + 1 }, body)]
 scopedChildren c (CLet isRec pat rhs body) =
   let inner = within [pat] c
   [(if isRec then inner else c, rhs), (inner, body)]
 scopedChildren c (CLetGroup binds body) =
   let inner = { c | bound = omFromNames (bindNames binds) c.bound }
-  flatMap (memberChildren { inner | inFunction = True }) binds
+  flatMap (memberChildren { inner | closures = inner.closures + 1 }) binds
     ++ [(inner, body)]
 scopedChildren c (CMatch scrut arms) =
   (c, scrut) :: flatMap (armChildren c) arms
@@ -527,8 +551,9 @@ liftImpl lf (CImplEntry n score arity (CImplDefault iface tag key sym ps pats bo
       pats
       (liftIn lf (withBinders pats omEmpty) body))
 
--- Lift the admitted members of a group, then the groups inside it.  Only the
--- group's body and the lifted members' own clauses can call a lifted member.
+-- Lift the admitted members of a group, then judge the members left again, as a
+-- lifted sibling is no longer a capture.  A group that lifts nothing has its
+-- insides lifted.
 liftGroup : Lifter -> OrdMap Pat -> List CBind -> CExpr -> CExpr
 liftGroup lf s binds body =
   let inner = omFromPairs (map memberParam binds) s
@@ -551,12 +576,17 @@ liftGroup lf s binds body =
         rewriteExpr (passCaptures (omFromPairs (map captureArgs lifts) omEmpty))
       each (emitLifted lf pass) lifts
       let gone = omFromNames (map (l => bindName l.source) lifts) omEmpty
-      let kept = filter (b => not (omHasKey (bindName b) gone)) binds
-      let scope = omFromPairs (map memberParam kept) s
-      let body2 = liftIn lf scope (pass body)
-      match kept
-        [] => body2
-        _ => CLetGroup (map (liftMember lf scope) kept) body2
+      liftIn lf s (match filter (b => not (omHasKey (bindName b) gone)) binds
+        [] => pass body
+        kept => CLetGroup (map (passMember pass) kept) (pass body))
+
+passMember : (CExpr -> CExpr) -> CBind -> CBind
+passMember pass (CBind name clauses site bid) =
+  CBind
+    name
+    (map ((CClause pats body) => CClause pats (pass body)) clauses)
+    site
+    bid
 
 -- The lifted function, its own groups lifted in turn, with each capture a
 -- trailing parameter of every clause.
