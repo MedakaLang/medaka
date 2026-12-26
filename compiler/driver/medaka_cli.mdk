@@ -3,6 +3,7 @@ import tools.run_cmd.{
 }
 import tools.emitter_cmd.{runEmitter}
 import driver.version.{medakaVersion}
+import driver.edited_first.{checkEditedFirst, editedFirstEntry, endEditedFirst}
 import driver.check_many.{
   CheckFlags(..), runCheckManyTargets, runCheckProjectCmd
 }
@@ -794,7 +795,8 @@ runCheckCmd argv =
             -- which collapses every span to 1:0, so an import-bearing
             -- file's Unbound-variable diagnostic pointed at the import
             -- line instead of the actual use site.
-            Ok tsrc =>
+            Ok read =>
+              let (second, tsrc) = editedFirstEntry target read
               let held = heldSourceOverride target tsrc
               -- A check reads no body of a stdlib module it serves, so the load
               -- takes each one's heads and is taken again, whole, only when a
@@ -866,6 +868,15 @@ runCheckCmd argv =
                         (initList first) then
                         librariesPlan inputs libraries parts again first
                       else
+                        if not second then
+                          checkEditedFirst
+                            allowInternal
+                            target
+                            named
+                            inputs
+                            parts
+                            !missed
+                            first
                         storePlan
                           StoreAsk {
                             saStore = store,
@@ -889,6 +900,7 @@ runCheckCmd argv =
                   let perfTLoad = now ()
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute
+                    second
                     (_ => foreignFiles target roots stdlibDir plan.ckLoaded)
                     plan
                     inputs
@@ -938,7 +950,8 @@ runCheckCmd argv =
 -- internal-extern calls unless the flag is passed every time.
 -- S-3/#164: the single-file arm analyses the loader's parsed, real-span `decls`
 -- for its one module, so the entry is not parsed a second time.
-checkRoute : (Unit -> <IO> OrdMap Unit) ->
+checkRoute : Bool ->
+  (Unit -> <IO> OrdMap Unit) ->
   CheckPlan ->
   DriveInputs ->
   Bool ->
@@ -951,7 +964,7 @@ checkRoute : (Unit -> <IO> OrdMap Unit) ->
   String ->
   String ->
   <IO> Unit
-checkRoute foreignOf plan inputs typesMode allowInternal trusted classes roots rsrc csrc tsrc target =
+checkRoute second foreignOf plan inputs typesMode allowInternal trusted classes roots rsrc csrc tsrc target =
   let program = plan.ckProgram
   -- With a store the drive serves the modules the store holds as they are now
   -- and records the rest, and what it recorded is written once the raw-tree
@@ -979,6 +992,7 @@ checkRoute foreignOf plan inputs typesMode allowInternal trusted classes roots r
       persistChecked seeded rows
       plan.ckKeep seeded rows
     None => ()
+  endEditedFirst second
   match program
     FrontFile (_, file, decls) | FrontNamedFile _ (_, file, decls) =>
       checkFileReport typesMode rsrc csrc tsrc target file decls front

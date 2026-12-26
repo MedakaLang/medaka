@@ -1555,3 +1555,98 @@ test "the modules a store may hold are those with no error at or below them" =
         ("d", ["a"]),
         ("e", ["c", "d"]),
       ]))
+
+-- A hub that twelve modules import, and an entry that imports those: enough
+-- importers for a check to check an edited hub first
+-- (`medaka_cli.checkEditedFirst`).
+stageFan : String -> String -> <IO> Result String Unit
+stageFan root hub =
+  let leaf n =
+    writeFile
+      "\{root}/leaf\{intToString n}.mdk"
+      "import hub.{scale}\n\nexport\nleaf\{intToString n} : Int -> Int\nleaf\{intToString n} k = scale k + \{intToString n}\n"
+  let imports =
+    S.join
+      ""
+      (map
+        (n => "import leaf\{intToString n}.{leaf\{intToString n}}\n")
+        [1..=12])
+  do
+    _ <- makeDir root
+    _ <- writeFile "\{root}/hub.mdk" hub
+    _ <- traverse leaf [1..=12]
+    writeFile
+      "\{root}/main.mdk"
+      "\{imports}\nmain : <Stdout> Unit\nmain = println (intToString (leaf1 (leaf12 2)))\n"
+
+fanHub : String -> String
+fanHub body =
+  "export\nscale : Int -> Int\nscale n = widen n\n\nwiden : Int -> Int\nwiden n = \{body}\n"
+
+editedFirst : Checked -> Int
+editedFirst (Checked _ _ _ counts) = countOf "check.edited.first" counts
+
+test "a module edited under many importers is checked first, and its importers are read as their heads" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/p"
+    let pair _ = do
+      viaStore <- checkOver store root
+      plain <- checkOver "" root
+      Ok (viaStore, plain)
+    let run = do
+      _ <- stageFan root (fanHub "n * 2")
+      _ <- checkOver store root
+      warm <- pair ()
+      _ <- writeFile "\{root}/hub.mdk" (fanHub "n * 3")
+      body <- pair ()
+      _ <- writeFile
+        "\{root}/hub.mdk"
+        (fanHub "n * 3" ++ "\nexport\nextra : Int\nextra = 1\n")
+      grown <- pair ()
+      _ <- writeFile "\{root}/hub.mdk" (fanHub "n ++ \"x\"")
+      erred <- pair ()
+      after <- pair ()
+      Ok (warm, body, grown, erred, after)
+    match run
+      Err e => fail e
+      Ok ((warm, warmPlain), (body, bodyPlain), (grown, grownPlain), (erred, erredPlain), (after, afterPlain)) =>
+        let (Checked code _ _ _) = erred
+        expectAll [
+          labelFail "warm" (expectChecked 1 0 warm warmPlain),
+          labelFail
+            "no edit, no first check"
+            (expectEqual 0 (editedFirst warm)),
+          labelFail "a body edited" (expectChecked 1 0 body bodyPlain),
+          labelFail "is checked first" (expectEqual 1 (editedFirst body)),
+          labelFail
+            "and the importers are not parsed"
+            (expectEqual (2, 12) (lexed body, keptHeads body)),
+          labelFail "an export added" (expectChecked 13 12 grown grownPlain),
+          labelFail "is checked first too" (expectEqual 1 (editedFirst grown)),
+          labelFail "an error" (expectEqual 1 code),
+          labelFail
+            "says what it says with no store"
+            (expectChecked 2 0 erred erredPlain),
+          labelFail "and again" (expectChecked 2 0 after afterPlain),
+        ])
+
+-- The variable a check sets for the process it starts, left set in a shell:
+-- the check says what it is doing, gives no report and does not exit 0, so a
+-- program with an error cannot pass for a checked one.
+test "a check told to check edited modules first gives no report of its entry and never exits 0" = withScratchDir
+  (dir =>
+    let root = "\{dir}/p"
+    let run = do
+      _ <- makeDir root
+      _ <- writeFile "\{root}/main.mdk" "main : Int\nmain = \"not an int\"\n"
+      checkIn ["MEDAKA_NO_CHECK_STORE=1", "MEDAKA_CHECK_EDITED_FIRST=,"] [] root
+    match run
+      Err e => fail e
+      Ok (Checked code out said _) => expectAll [
+        labelFail "exit code" (expectEqual 2 code),
+        labelFail "no report" (expectEqual "" out),
+        labelFail
+          "says so"
+          (expectTrue (S.contains "MEDAKA_CHECK_EDITED_FIRST is set" said)),
+      ])

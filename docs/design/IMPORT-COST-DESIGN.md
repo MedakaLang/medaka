@@ -286,6 +286,12 @@ lands with its numbers.
    also says where the 8.8 G went: the entry's own check is 0.3 G of it.
    A store's facts file then lost the two fields its reader steps over: 6.56 G to 6.03 G
    (`archive/perf/2026-12-26-store-facts-unread-fields.Wqcvf6/REPORT.md`).
+   After an edit the importers of the edited module were still read whole, however far
+   up, since whether they are served is known only once it is checked. A check now
+   checks the edited modules first, in a process of its own, when enough modules import
+   them: an edit to `frontend/ast` 18.70 G to 6.68 G
+   (`archive/perf/2026-12-26-check-edited-first.dU9SSK/REPORT.md`). No prediction is
+   made, so there is nothing to fall back from.
 3. **The target gate's facts of a library module saved** with its interface, then `run`
    on the VM reads heads too; its fallback to a whole lowering reads the syntax whole.
 4. **The surface and the heads** saved and read in place of declarations (§3).
