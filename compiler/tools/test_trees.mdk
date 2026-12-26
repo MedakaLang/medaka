@@ -42,6 +42,8 @@ import types.publish.{TcReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
 import driver.main_autoprint.{valueMainCandidate}
+import driver.module_store.{checkStoreOfEnv}
+import io.{runCommandOk}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{ProgramFacts, factsOfElab, withSibling}
 import eval.eval.{modulePathMap}
@@ -405,6 +407,8 @@ prepareMulti request =
           unlessRefused
             (preparedPair unreadTrees)
             (resolveGate roots sources mods written)
+        else if request.treeUse == TreesUnread && checkedClean path then
+          Ok (preparedPair unreadTrees)
         else
           perfRow
             "test-gate"
@@ -430,6 +434,21 @@ prepareMulti request =
                 (buildSynthDecls batch.bindings)
                 injectedProgram)
       map (work => (work, batch)) prepared
+
+-- Whether `medaka check` of the file at [path], run by this binary as a child,
+-- reports nothing.  The child reads the check store, which holds what an
+-- earlier check judged of each module, so a graph it knows is judged without
+-- being elaborated in this process.  A child that reports anything settles
+-- nothing here: the caller's own gate then says it in the test verb's words.
+-- False with no store to read, where the child would elaborate what this
+-- process can, and under a target profile, which a check keeps no store for.
+-- A compiled probe is built from a program its emitter checks without the
+-- store, so a verdict the store got wrong still fails that build.
+checkedClean : String -> <IO> Bool
+checkedClean path = match checkStoreOfEnv ()
+  Ok (Some _) if isNone !selectedProfile =>
+    isOk (runCommandOk (executablePath ()) ["check", path])
+  _ => False
 
 -- [value], or a gate's refusal when it has one.
 unlessRefused : a -> Option TestReportError -> Result TestReportError a
