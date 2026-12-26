@@ -7,8 +7,8 @@
    a change to what the server may do shows up as a diff to a file a
    reviewer reads.
 
-   The sandbox half derives a `check-policy --allow` list from
-   `pds/pds.service` and checks `serve` against it. It makes two claims of
+   The sandbox half derives a policy file from `pds/pds.service` and checks
+   `serve` against it with `check-policy --policy`. It makes two claims of
    different kinds.
 
    Writes and dials are an agreement. `ProtectSystem=strict` and
@@ -42,10 +42,15 @@
    Runs under `medaka test --native`: every assertion but the derivation's
    own spawns `medaka`, and the interpreter binds no subprocess extern. -}
 
-import list.{lookup, zip, zipWith}
-import string.{join, lines, startsWith, stripPrefix, unwords, words}
+import fs.{removeTree}
+import list.{lookup, zip, zipWith, zipWith3}
+import string.{
+  contains, join, lines, startsWith, stripPrefix, unlines, unwords, words
+}
 import test.{Expectation(..), expectEqual, expectEqualLines}
-import test_process.{medakaBin, spawnTimeoutSeconds, testJobs, underRoot}
+import test_process.{
+  medakaBin, scratchDir, spawnTimeoutSeconds, testJobs, underRoot
+}
 
 -- # The subject
 
@@ -119,10 +124,10 @@ ungoverned = [
 directiveValues : String -> List String -> List String
 directiveValues key ls = filterMap (stripPrefix "\{key}=") ls
 
-{- | The `check-policy --allow` entries the unit's lines give, or why they
-   cannot be read. The `FileWrite` and `Net` entries are what the sandbox
-   permits; the `FileRead` entries are the directories the unit names, which
-   is narrower than what it permits.
+{- | The lines of the policy file's `[agent.capabilities]` that the unit's
+   lines give, or why they cannot be read. The `FileWrite` and `Net` lines are
+   what the sandbox permits; the `FileRead` line holds the directories the unit
+   names, which is narrower than what it permits.
 
    A path outside `WorkingDirectory=` is an `Err` rather than skipped: the
    program names no path outside it, so such a line is one this derivation
@@ -132,17 +137,27 @@ unitPolicy ls = match directiveValues "WorkingDirectory" ls
   [root] => do
     written <- beneath
       root
-      (rel => ["FileRead=\{rel}/*", "FileWrite=\{rel}/*"])
+      (rel => ["\{rel}/*"])
       (flatMap words (directiveValues "ReadWritePaths" ls))
     named <- beneath
       root
-      (rel => ["FileRead=\{rel}/*"])
+      (rel => ["\{rel}/*"])
       (flatMap words (directiveValues "ReadOnlyPaths" ls))
     let dialled =
-      map netEntry (flatMap words (directiveValues "IPAddressAllow" ls))
-    Ok (written ++ named ++ dialled ++ ungoverned)
+      map netAddress (flatMap words (directiveValues "IPAddressAllow" ls))
+    Ok
+      (grantLine "FileRead" (written ++ named)
+        ++ grantLine "FileWrite" written
+        ++ grantLine "Net" dialled
+        ++ map (label => "\{label} = true") ungoverned)
   [] => Err "the unit sets no WorkingDirectory="
   _ => Err "the unit sets WorkingDirectory= more than once"
+
+-- | The line that grants `label` each of `values`, or no line for none.
+grantLine : String -> List String -> List String
+grantLine _ [] = []
+grantLine label values =
+  ["\{label} = [\{join ", " (map (v => "\"\{v}\"") values)}]"]
 
 -- | `grant` of each path's name relative to `root`.
 beneath : String ->
@@ -156,9 +171,9 @@ beneath root grant xs0 = go xs0
       Some rel if rel /= "" => map (grant rel ++ _) (go rest)
       _ => Err "\{path} is not beneath WorkingDirectory=\{root}"
 
-netEntry : String -> String
-netEntry "localhost" = "Net=127.0.0.1"
-netEntry address = "Net=\{address}"
+netAddress : String -> String
+netAddress "localhost" = "127.0.0.1"
+netAddress address = address
 
 -- | The unit as it is on disk, one element per line.
 unitLines : Unit -> <FileRead, IO> Result String (List String)
@@ -177,20 +192,27 @@ replacing old new ls = map (l => if l == old then new else l) ls
 
 test "the unit's sandbox derives the expected policy" =
   expectEqual
-    (Ok
-      ([
-          "FileRead=data/*", "FileWrite=data/*", "FileRead=secrets/*",
-          "Net=127.0.0.1"
-        ]
-        ++ ungoverned))
+    (Ok [
+      "FileRead = [\"data/*\", \"secrets/*\"]",
+      "FileWrite = [\"data/*\"]",
+      "Net = [\"127.0.0.1\"]",
+      "Clock = true",
+      "Kdf = true",
+      "Mint = true",
+      "Rand = true",
+      "Sign = true",
+      "Signal = true",
+      "Stderr = true",
+      "Stdout = true",
+    ])
     (policyOf identity)
 
 -- # Checking serve against it
 
 -- | The `check-policy` runs this suite grades, each named: the entry it
 -- checks and the policy it checks it under. A row whose policy cannot be read
--- is still spawned, with an empty `--allow`, and its verdict is that read
--- error (see `verdictGraded`), so the spawn's own result is never graded.
+-- is still spawned, under a policy granting nothing, and its verdict is that
+-- read error (see `verdictGraded`), so the spawn's own result is never graded.
 policyRuns : Unit ->
   <FileRead, IO> List (String, (String, Result String (List String)))
 policyRuns () = [
@@ -219,44 +241,76 @@ everyReadPolicy : Unit -> <FileRead, IO> Result String (List String)
 everyReadPolicy () = everyReadAllowed (servePolicy ())
 
 {- | The verdict of every `policyRuns` row, in order, each as `verdictOf`
-   would report it. The checks run side by side, at most `testJobs ()` at once. -}
+   would report it. The checks run side by side, at most `testJobs ()` at once,
+   each on a policy file of its own in one scratch directory. -}
 policyVerdicts : Unit ->
-  <Exec, FileRead, IO> List (String, Result String (Int, String))
-policyVerdicts () =
+  <Exec, FileRead, FileWrite, IO> List (String, Result String (Int, String))
+policyVerdicts () = match scratchDir ()
+  Err e =>
+    map ((name, _) => (name, Err "no scratch directory: \{e}")) (policyRuns ())
+  Ok dir =>
+    let verdicts = policyVerdictsIn dir
+    match removeTree dir
+      Ok _ => verdicts
+      Err e =>
+        map
+          ((name, _) => (name, Err "could not remove \{dir}: \{debug e}"))
+          verdicts
+
+policyVerdictsIn : String ->
+  <Exec, FileRead, FileWrite, IO> List (String, Result String (Int, String))
+policyVerdictsIn dir =
   let bin = medakaBin ()
   let src = serveSource ()
+  let runs = policyRuns ()
+  let files =
+    zipWith
+      (i (_, (_, policy)) =>
+        writePolicy "\{dir}/policy-\{intToString i}.toml" policy)
+      [0..length runs]
+      runs
   let argvs =
-    map
-      ((_, (entry, policy)) =>
-        boundedArgv bin (checkPolicyArgs src entry policy))
-      (policyRuns ())
-  zipWith
-    ((name, (_, policy)) run => (name, verdictGraded policy run))
-    (policyRuns ())
+    zipWith
+      ((_, (entry, _)) file => boundedArgv bin (checkPolicyArgs src entry file))
+      runs
+      files
+  zipWith3
+    ((name, (_, policy)) file run =>
+      (name, verdictGraded (andThen file (_ => policy)) run))
+    runs
+    files
     (runCommandBatch "perl" (testJobs ()) argvs)
 
--- The `check-policy` arguments for `entry` under `policy`.
-checkPolicyArgs : String -> String -> Result String (List String) -> List String
-checkPolicyArgs src entry policy = [
+-- Writes `policy` as the policy file at `path`, and gives the path back. A
+-- policy that cannot be read is written granting nothing.
+writePolicy : String ->
+  Result String (List String) ->
+  <FileWrite> Result String String
+writePolicy path policy =
+  let granted = resultOr [] policy
+  match writeFile path (unlines ("[agent.capabilities]" :: granted))
+    Err e => Err "could not write \{path}: \{e}"
+    Ok _ => Ok path
+
+-- The `check-policy` arguments for `entry` under the policy file `file`.
+checkPolicyArgs : String -> String -> Result String String -> List String
+checkPolicyArgs src entry file = [
   "check-policy",
   src,
   "--fn",
   entry,
-  "--allow",
-  allowList policy,
+  "--policy",
+  resultOr "" file,
 ]
-
--- The `--allow` value a policy gives, or none when it cannot be read.
-allowList : Result String (List String) -> String
-allowList (Ok policy) = join "," policy
-allowList (Err _) = ""
 
 {- | The exit status of `medaka check-policy pds/serve.mdk --fn <entry>`
    under `policy`, and the first word of its verdict line, graded from the
    spawn "spawned".
 
    The verdict word, not only the status, is graded: a run that could not
-   read the policy also exits nonzero. -}
+   read the policy also exits nonzero, and one whose policy file is not a
+   policy also says `rejected.`, so that word stands for a judgment only: a
+   line that says what the entry requires. -}
 verdictGraded : Result String (List String) ->
   Result String (Int, String, String) ->
   Result String (Int, String)
@@ -266,19 +320,21 @@ verdictGraded (Ok _) (Ok (code, out, err)) =
   Ok (code, verdictWord (lines (out ++ err)))
 
 -- | The verdict of the `policyRuns` row named `name`.
-verdictNamed : String -> <Exec, FileRead, IO> Result String (Int, String)
+verdictNamed : String ->
+  <Exec, FileRead, FileWrite, IO> Result String (Int, String)
 verdictNamed name = match lookup name (policyVerdicts ())
   Some verdict => verdict
   None => Err "no check-policy run named \{name}"
 
-{- | `policy` with its `FileRead` entries replaced by `FileRead` whole: every
+{- | `policy` with its `FileRead` line replaced by `FileRead` whole: every
    read allowed, which is closer to what `ProtectSystem=strict` permits than
    the named directories are. -}
 everyReadAllowed : Result String (List String) -> Result String (List String)
 everyReadAllowed policy =
   map
     (entries =>
-      "FileRead" :: filter (e => not (startsWith "FileRead=" e)) entries)
+      "FileRead = true"
+        :: filter (e => not (startsWith "FileRead = " e)) entries)
     policy
 
 verdictWord : List String -> String
@@ -287,7 +343,7 @@ verdictWord (line :: rest) =
   if startsWith "accepted." line then
     "accepted."
   else if startsWith "rejected." line then
-    "rejected."
+    if contains " requires <" line then "rejected." else "policy not read"
   else
     verdictWord rest
 

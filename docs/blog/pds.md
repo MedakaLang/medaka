@@ -336,8 +336,12 @@ $ medaka check-policy pds/lib/handlers.mdk --fn readHandled --allow ''
 accepted. readHandled requires only pure
    no sample run: 'readHandled' is not a String -> String entry
 
-$ medaka check-policy pds/lib/handlers.mdk --fn recordHandled --allow Sign=service-auth
-rejected. recordHandled requires <Sign {"commit"}>. Not permitted by policy {Sign "service-auth"}
+$ cat policy.toml
+[agent.capabilities]
+Sign = "service-auth"
+
+$ medaka check-policy pds/lib/handlers.mdk --fn recordHandled --policy policy.toml
+rejected. recordHandled requires <Sign {"commit"}>. Not permitted by policy {Sign {"service-auth"}}
    reached via: recordHandled → applyBatchWrites → repoApplyWrites → finishMutation → buildCommit → signCommitDigest
 ```
 

@@ -383,7 +383,7 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | `doc` | `medaka doc: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 | ✅ |
 | `lint` | `medaka lint: unrecognized flag '--zzz…' (known: --fix, --json, --cache, --disable, --only, …)` | 1 | stderr | ✅ | 1 | ✅ |
 | `codemod` | `medaka codemod: unknown codemod '--zzz…'` | 1 | stderr | ✅ (names the token; the sub-name arm doesn't have a flag set to name, same shape as `gate`) | 1 | ✅ |
-| `check-policy` | `medaka check-policy: unrecognized flag '--zzz…' (known: --allow, --fn)` | 1 | stderr | ✅ | 1 | ✅ |
+| `check-policy` | `medaka check-policy: unrecognized flag '--zzz…' (known: --allow, --policy, --fn)` | 1 | stderr | ✅ | 1 | ✅ |
 | `manifest` | `medaka manifest: unrecognized flag '--zzz…' (known: --fn)` | 1 | stderr | ✅ | 1 | ✅ |
 | `gate` | `medaka gate: unknown subcommand '--zzz…' (expected: list, run, verify, explain, reach, ci, balance, budget)` | 1 | stderr | ✅ | 1 | ✅ |
 | `interface` | `medaka interface: unknown subcommand '--zzz…' (expected: write, show, verify)`; per subcommand, `medaka interface write: unrecognized flag '--zzz…' (known: --help, -h, --stdlib, --target)` | 1 | stderr | ✅ | 1 | ✅ |
@@ -457,7 +457,7 @@ Pinned by `test/check_json_fixtures/order_errors_before_warnings.mdk`.
 | `test` | stdout | 1 | ✅ |
 | `run` | stderr | 1 | ✅ envelope on STDERR — a stdout consumer sees nothing; deliberate that stdout is the program's own (§4), and §4(a)'s routing (perf/staleness INTO the envelope) applies here too |
 | `doc` | none | 1 | ✅ honestly rejected (`medaka doc: unrecognized flag '--json' (known: none)`) — was accepted-and-ignored |
-| `check-policy` | none | 1 | ✅ honestly rejected (`medaka check-policy: unrecognized flag '--json' (known: --allow, --fn)`) — was read as the FILENAME |
+| `check-policy` | none | 1 | ✅ honestly rejected (`medaka check-policy: unrecognized flag '--json' (known: --allow, --policy, --fn)`) — was read as the FILENAME |
 | `manifest` | none | 1 | ✅ honestly rejected (`medaka manifest: unrecognized flag '--json' (known: --fn)`) — was read as the FILENAME |
 | `snapshot` | none | 1 | ✅ honestly rejected (`medaka snapshot: unrecognized flag '--json' (known: …)`) — was accepted and silently ignored |
 | `fmt` | none | 1 | ✅ honestly rejected (`medaka fmt: unrecognized flag '--json' (known: …)`) |

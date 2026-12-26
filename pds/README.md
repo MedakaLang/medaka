@@ -282,7 +282,7 @@ the three secret-spending labels, which systemd does not govern.
 
 `pds/test/sandbox_agreement_test.mdk` checks both claims. It compares both
 checked-in manifests with a fresh `medaka manifest` run byte for byte, derives
-a `check-policy --allow` list from `pds/pds.service` (`FileWrite` and `Net`
+a `check-policy --policy` file from `pds/pds.service` (`FileWrite` and `Net`
 from the lines that confine them, `FileRead` from the directories the unit
 names), and requires `medaka check-policy pds/serve.mdk --fn serve` to answer
 `accepted.` under it. Two mutation controls narrow the unit (`ReadWritePaths`

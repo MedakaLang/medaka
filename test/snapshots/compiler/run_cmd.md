@@ -1,5 +1,5 @@
 # META
-source_lines=886
+source_lines=901
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -296,8 +296,9 @@ export
 runRunCmd : Bool -> List String -> <IO, FFI "c"> Unit
 runRunCmd = runInvocation UserRun
 
--- The text of the policy file at [path]; a run given one it cannot read
--- stops here.
+-- The text of the policy file at [path]; a run or a `check-policy` given one
+-- it cannot read stops here.
+export
 readPolicyFile : String -> <IO> String
 readPolicyFile path = match readFile path
   Ok text => text
@@ -442,6 +443,20 @@ remarkPolicy entry policy =
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
     (policyRemarks absolute entry policy
       ++ machineRemarks absolute (machinePlaces ()) policy)
+
+-- Prints what a run under [policy] would say of the policy's own text and of
+-- its keys, for a verb that judges the program in [modules] and does not run
+-- it: `policyRemarks` and `labelRemarks`.  What a run says of this install
+-- and of the files it loaded is the run's to say.
+export
+remarkJudged : String -> List (String, List Decl) -> RunPolicy -> <IO> Unit
+remarkJudged entry modules policy =
+  let absolute = match currentDir ()
+    Ok cwd => absoluteIn cwd
+    Err _ => path => path
+  each
+    (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
+    (policyRemarks absolute (Some entry) policy ++ labelRemarks modules policy)
 
 -- Prints what `loadedRemarks` says about [paths], the files the program was
 -- loaded from, without its [entry], which `policyRemarks` speaks of.
@@ -963,7 +978,7 @@ prepareInvocation invocation sourcesMatch argv =
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))))
 (DFunDef false "runRunCmd" () (EApp (EVar "runInvocation") (EVar "UserRun")))
-(DTypeSig false "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DTypeSig true "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
 (DData Private "RunSlotFacts" () ((variant "RunSlotFacts" (ConNamed (field "slotFlags" (TyApp (TyCon "List") (TyCon "String"))) (field "slotPolicy" (TyApp (TyCon "Option") (TyCon "String"))) (field "slotTarget" (TyCon "String")) (field "slotStdlib" (TyCon "String")) (field "slotRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSourcesMatch" (TyCon "Bool")) (field "slotPrelude" (TyCon "PreludeInputs")) (field "slotModules" (TyApp (TyCon "List") (TyCon "LoadedDecls"))) (field "slotTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "slotClasses" (TyCon "TrustClasses")) (field "slotFlatStdlib" (TyCon "Bool")) (field "slotOwnedStdlib" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSiblings" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DTypeSig false "replayedRun" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -985,6 +1000,8 @@ prepareInvocation invocation sourcesMatch argv =
 (DFunDef false "keepRun" ((PCon "Some" (PTuple (PVar "dir") (PVar "key"))) (PVar "warnings") (PVar "prepared")) (EIf (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "writeCachedRun") (EVar "dir")) (EVar "key")) (ERecordCreate "CachedRun" ((fa "entry" (EFieldAccess (EVar "prepared") "entry")) (fa "warnings" (EVar "warnings")) (fa "object" (EFieldAccess (EVar "prepared") "bytes"))))) (ELit LUnit)))
 (DTypeSig false "remarkPolicy" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "remarkPolicy" ((PVar "entry") (PVar "policy")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "warning: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EBinOp "++" (EApp (EApp (EApp (EVar "policyRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy")) (EApp (EApp (EApp (EVar "machineRemarks") (EVar "absolute")) (EApp (EVar "machinePlaces") (ELit LUnit))) (EVar "policy")))))))
+(DTypeSig true "remarkJudged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "RunPolicy") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "remarkJudged" ((PVar "entry") (PVar "modules") (PVar "policy")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "warning: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EBinOp "++" (EApp (EApp (EApp (EVar "policyRemarks") (EVar "absolute")) (EApp (EVar "Some") (EVar "entry"))) (EVar "policy")) (EApp (EApp (EVar "labelRemarks") (EVar "modules")) (EVar "policy")))))))
 (DTypeSig false "remarkLoaded" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "remarkLoaded" ((PVar "entry") (PVar "paths") (PVar "policy")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoLet false false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "path")) (EBinOp "/=" (EApp (EVar "absolute") (EVar "path")) (EApp (EVar "absolute") (EVar "entry"))))) (EVar "paths"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "warning: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EApp (EApp (EApp (EVar "loadedRemarks") (EVar "absolute")) (EVar "others")) (EVar "policy"))))))
 (DTypeSig false "manifestsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
@@ -1074,7 +1091,7 @@ prepareInvocation invocation sourcesMatch argv =
 (DFunDef false "runVmProbeCmd" (PWild PWild) (EApp (EVar "runAbort") (ELit (LString "medaka test --vm-probe: invalid worker arguments"))))
 (DTypeSig true "runRunCmd" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))))
 (DFunDef false "runRunCmd" () (EApp (EVar "runInvocation") (EVar "UserRun")))
-(DTypeSig false "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DTypeSig true "readPolicyFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "readPolicyFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EBlock (DoExpr (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (DoExpr (ELit (LString "")))))))
 (DData Private "RunSlotFacts" () ((variant "RunSlotFacts" (ConNamed (field "slotFlags" (TyApp (TyCon "List") (TyCon "String"))) (field "slotPolicy" (TyApp (TyCon "Option") (TyCon "String"))) (field "slotTarget" (TyCon "String")) (field "slotStdlib" (TyCon "String")) (field "slotRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSourcesMatch" (TyCon "Bool")) (field "slotPrelude" (TyCon "PreludeInputs")) (field "slotModules" (TyApp (TyCon "List") (TyCon "LoadedDecls"))) (field "slotTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "slotClasses" (TyCon "TrustClasses")) (field "slotFlatStdlib" (TyCon "Bool")) (field "slotOwnedStdlib" (TyApp (TyCon "List") (TyCon "String"))) (field "slotSiblings" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DTypeSig false "replayedRun" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -1096,6 +1113,8 @@ prepareInvocation invocation sourcesMatch argv =
 (DFunDef false "keepRun" ((PCon "Some" (PTuple (PVar "dir") (PVar "key"))) (PVar "warnings") (PVar "prepared")) (EIf (EBinOp "==" (EUnOp "!" (EVar "staleLinesReported")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "writeCachedRun") (EVar "dir")) (EVar "key")) (ERecordCreate "CachedRun" ((fa "entry" (EFieldAccess (EVar "prepared") "entry")) (fa "warnings" (EVar "warnings")) (fa "object" (EFieldAccess (EVar "prepared") "bytes"))))) (ELit LUnit)))
 (DTypeSig false "remarkPolicy" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "remarkPolicy" ((PVar "entry") (PVar "policy")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "warning: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EBinOp "++" (EApp (EApp (EApp (EVar "policyRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy")) (EApp (EApp (EApp (EVar "machineRemarks") (EVar "absolute")) (EApp (EVar "machinePlaces") (ELit LUnit))) (EVar "policy")))))))
+(DTypeSig true "remarkJudged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "RunPolicy") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "remarkJudged" ((PVar "entry") (PVar "modules") (PVar "policy")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "warning: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EBinOp "++" (EApp (EApp (EApp (EVar "policyRemarks") (EVar "absolute")) (EApp (EVar "Some") (EVar "entry"))) (EVar "policy")) (EApp (EApp (EVar "labelRemarks") (EVar "modules")) (EVar "policy")))))))
 (DTypeSig false "remarkLoaded" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "remarkLoaded" ((PVar "entry") (PVar "paths") (PVar "policy")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EBinOp "/=" (EApp (EVar "absolute") (EVar "path")) (EApp (EVar "absolute") (EVar "entry"))))) (EVar "paths"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "warning: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EApp (EApp (EApp (EVar "loadedRemarks") (EVar "absolute")) (EVar "others")) (EVar "policy"))))))
 (DTypeSig false "manifestsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))

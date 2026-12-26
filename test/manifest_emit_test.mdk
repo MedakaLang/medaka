@@ -9,7 +9,6 @@ import test_process.{withScratchDir}
 
 import test_process.{medakaBin, underRoot}
 import compiler_cli_test_support.{boundedInTree, writeTree}
-import regex.{Regex, compileOrPanic, isMatch}
 import string as S
 import string.{join, split, trim, lines}
 import test.{
@@ -58,83 +57,71 @@ containsLabel rel fn needle = match manifestOn rel fn
     else
       expectTextContainsAll [needle] out
 
-acceptsAllow : String -> String -> String -> <Exec, IO> Expectation
-acceptsAllow rel fn allow =
-  match spawnBoth ["check-policy", fixture rel, "--allow", allow, "--fn", fn]
-    Err e => fail "could not spawn check-policy on \{rel}: \{e}"
-    Ok (code, out) =>
-      if code /= 0 then
-        fail "--allow '\{allow}' on \{rel}: exited \{intToString code}: \{out}"
-      else
-        expectTextContainsAll ["accepted. \{fn}"] out
+-- `check-policy` of [fn] under the policy file [policy], written for the case:
+-- its exit code and both streams.
+checkUnder : String ->
+  String ->
+  String ->
+  (Int -> String -> <Exec, IO> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+checkUnder rel fn policy grade = withScratchDir (dir =>
+  let path = "\{dir}/policy.toml"
+  match writeFile path policy
+    Err e => fail "could not write \{path}: \{e}"
+    Ok _ =>
+      let argv = ["check-policy", fixture rel, "--policy", path, "--fn", fn]
+      match spawnBoth argv
+        Err e => fail "could not spawn check-policy on \{rel}: \{e}"
+        Ok (code, out) => grade code out)
 
-rejects : String -> String -> String -> <Exec, IO> Expectation
-rejects rel allow fn =
-  match spawnBoth ["check-policy", fixture rel, "--allow", allow, "--fn", fn]
-    Err e => fail "could not spawn check-policy on \{rel}: \{e}"
-    Ok (code, out) =>
-      if code /= 1 then
-        fail
-          "--allow '\{allow}' on \{rel}: exited \{intToString code}, want 1: \{out}"
-      else
-        expectTextContainsAll ["rejected"] out
-
--- One manifest-derived --allow token per row: `Label = true` becomes `Label`,
--- `Label = "v"` becomes `Label=v`. Any other shape is None, so an unspellable
--- manifest reds the case instead of passing it.
-allowToken : String -> Option String
-allowToken row =
-  if isMatch trueRowRe row then
-    map (i => S.take i row) (S.indexOf " = " row)
-  else if isMatch valueRowRe row then
-    map
-      (i => valueToken (S.take i row) (S.drop (i + 3) row))
-      (S.indexOf " = " row)
+acceptsPolicy : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+acceptsPolicy rel fn policy = checkUnder rel fn policy (code out =>
+  if code /= 0 then
+    fail "'\{policy}' on \{rel}: exited \{intToString code}: \{out}"
   else
-    None
+    expectTextContainsAll ["accepted. \{fn}"] out)
 
--- `Label` and the quoted value, quotes dropped: `Label=v`.
-valueToken : String -> String -> String
-valueToken label quoted =
-  "\{label}=\{S.take (S.length quoted - 2) (S.drop 1 quoted)}"
+rejects : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+rejects rel policy fn = checkUnder rel fn policy (code out =>
+  if code /= 1 then
+    fail "'\{policy}' on \{rel}: exited \{intToString code}, want 1: \{out}"
+  else
+    expectTextContainsAll ["rejected. \{fn} requires"] out)
 
-trueRowRe : Regex
-trueRowRe = compileOrPanic "^[A-Za-z_][A-Za-z0-9_]* = true$"
+-- A manifest as a policy file: each table header, the sub-tables' too, is
+-- respelled under the heading a policy grants under, and nothing else changes.
+asPolicy : String -> String
+asPolicy manifest =
+  join
+    "\n"
+    (map
+      (S.replaceAll "[package.capabilities" "[agent.capabilities")
+      (lines manifest))
 
-valueRowRe : Regex
-valueRowRe = compileOrPanic "^[A-Za-z_][A-Za-z0-9_]* = \"[^\"]*\"$"
-
-allowTokens : List String -> Option (List String)
-allowTokens [] = Some []
-allowTokens (row :: rest) = match allowToken row
-  None => None
-  Some tok => map (tok :: _) (allowTokens rest)
-
-manifestToAllow : String -> Option String
-manifestToAllow text = match lines text
-  header :: rows =>
-    if header /= "[package.capabilities]" then
-      None
-    else
-      map (join ",") (allowTokens rows)
-  [] => None
-
--- The manifest's own output, respelled as --allow, must be exactly `want`
--- (pins the derived policy so an emptied manifest cannot pass), and then
--- check-policy must accept it.
-roundTrip : String -> String -> String -> <Exec, IO> Expectation
+-- The manifest's own output, as a policy file, must be exactly `want` (pins the
+-- derived policy so an emptied manifest cannot pass), and then check-policy
+-- must accept it.
+roundTrip : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
 roundTrip rel fn want = match manifestOn rel fn
   Err e => fail "could not spawn manifest on \{rel}: \{e}"
   Ok (code, man) =>
     if code /= 0 then
       fail "\{rel}: manifest exited \{intToString code}: \{man}"
-    else match manifestToAllow (trim man)
-      None => fail "cannot spell the manifest as --allow: \{man}"
-      Some allow =>
-        if allow /= want then
-          fail "manifest spelled --allow '\{allow}', want '\{want}'"
-        else
-          acceptsAllow rel fn allow
+    else
+      let policy = asPolicy (trim man)
+      if policy /= want then
+        fail "manifest read as the policy '\{policy}', want '\{want}'"
+      else
+        acceptsPolicy rel fn policy
 
 -- Refused target: exit 1, empty stdout, diagnostics on stderr.
 refuse : String -> String -> <Exec, IO> Expectation
@@ -245,24 +232,36 @@ test "manifest_emit: a grant that hands authority on is noted on stderr" =
 test "manifest_emit: manifest round trip through check-policy" = expectEach [
   (
     "round-trip-accept",
-    roundTrip "net_param_plugin.mdk" "transform" "FFI=c,Net=idp.example.com/api",
+    roundTrip
+      "net_param_plugin.mdk"
+      "transform"
+      "[agent.capabilities]\nFFI = \"c\"\nNet = \"idp.example.com/api\"",
   ),
   (
     "round-trip-xmod-helper-effect",
-    roundTrip "manifest_xmod_main.mdk" "entry" "Clock",
+    roundTrip
+      "manifest_xmod_main.mdk"
+      "entry"
+      "[agent.capabilities]\nClock = true",
   ),
   (
     "round-trip-xmod-sample-run",
-    roundTrip "policy_xmod_main.mdk" "transform" "Stdout",
+    roundTrip
+      "policy_xmod_main.mdk"
+      "transform"
+      "[agent.capabilities]\nStdout = true",
   ),
   (
-    "round-trip-exact-file (manifest FileRead = \"notes.txt\" -> --allow)",
+    "round-trip-exact-file (manifest FileRead = \"notes.txt\" -> --policy)",
     expectAll [
       golden
         "manifest_exact_file.mdk"
         "reader"
         "[package.capabilities]\nFileRead = \"notes.txt\"",
-      acceptsAllow "manifest_exact_file.mdk" "reader" "FileRead=notes.txt",
+      roundTrip
+        "manifest_exact_file.mdk"
+        "reader"
+        "[agent.capabilities]\nFileRead = \"notes.txt\"",
     ],
   ),
 ]
@@ -270,7 +269,10 @@ test "manifest_emit: manifest round trip through check-policy" = expectEach [
 test "manifest_emit: narrowed policy is rejected" = expectEach [
   (
     "tightened-reject (narrowed param -> check-policy rc=1)",
-    rejects "net_param_plugin.mdk" "FFI=c,Net=other.com/api" "transform",
+    rejects
+      "net_param_plugin.mdk"
+      "[agent.capabilities]\nFFI = \"c\"\nNet = \"other.com/api\""
+      "transform",
   ),
 ]
 

@@ -259,8 +259,9 @@ main = match netResolve "leasealias"
                  expected_security_verdict='reject internal-only extern; ordinary check rejects it, only an --allow-internal build reaches the runtime')
             command(name+'_check_allow',[root/'medaka','check','--allow-internal',path])
         if name in ('net_only','automatic'):
-            command(name+'_policy',[root/'medaka','check-policy',path,'--allow',
-                                    'Net=leasealias' if name == 'net_only' else 'Stdout','--fn','main'])
+            (out/'net_only.policy.toml').write_text('[agent.capabilities]\nNet = "leasealias"\n')
+            command(name+'_policy',[root/'medaka','check-policy',path]
+                    + (['--policy',out/'net_only.policy.toml'] if name == 'net_only' else ['--allow','Stdout']) + ['--fn','main'])
         if name == 'net_only':
             command('net_policy_missing_grant',[root/'medaka','check-policy',path,'--allow','Stdout','--fn','main'],expected=1)
         native_exe = out / (name + '.exe')

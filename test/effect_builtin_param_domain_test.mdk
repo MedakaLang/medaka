@@ -6,7 +6,7 @@
    reference compiler lacks these effect-domain forms, so the current native
    compiler is the sole arm. -}
 
-import test_process.{medakaBin}
+import test_process.{medakaBin, withScratchDir}
 import compiler_cli_test_support.{
   boundedInTree,
   expectCheckAccept,
@@ -16,7 +16,7 @@ import compiler_cli_test_support.{
   expectVerbExitStartsWithAndContains,
   fixtureIn,
 }
-import string.{stripSuffix}
+import string.{stripSuffix, unlines}
 import test.{Expectation, expectAll, expectEach, fail, pass}
 
 fixture : String -> <IO> String
@@ -42,6 +42,27 @@ expectManifest name fn expected =
       else
         fail
           "\{name}: expected exact manifest \{debug expected}, got \{debug out}"
+
+-- `check-policy` of [path]'s entry [name] under a policy file whose
+-- `[agent.capabilities]` lines are [grants].
+expectUnderPolicy : List String ->
+  String ->
+  String ->
+  Int ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+expectUnderPolicy grants path name code prefix needles = withScratchDir (dir =>
+  let policy = "\{dir}/policy.toml"
+  match writeFile policy (unlines ("[agent.capabilities]" :: grants))
+    Err e => fail "could not write \{policy}: \{e}"
+    Ok _ =>
+      expectVerbExitStartsWithAndContains
+        "check-policy"
+        [path, "--policy", policy, "--fn", name]
+        code
+        prefix
+        needles)
 
 test "Env builtin fills a singleton inside its Set bound" =
   expectCheckAccept (fixture "env_hole_accept.mdk")
@@ -201,39 +222,30 @@ test "manifest renders a top-level Env Set as a TOML array" =
     "readHome"
     "[package.capabilities]\nEnv = [\"HOME\", \"PATH\"]"
 
-test "check-policy accepts a manifest-derived Env Set token" =
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "env_hole_accept.mdk",
-      "--allow",
-      "Env={HOME,PATH}",
-      "--fn",
-      "readHome",
-    ]
+test "check-policy accepts a manifest-derived Env Set grant" =
+  expectUnderPolicy
+    ["Env = [\"HOME\", \"PATH\"]"]
+    (fixture "env_hole_accept.mdk")
+    "readHome"
     0
     "accepted"
+    []
 
--- a set member may be written quoted, as a source atom writes it
-test "check-policy reads a quoted Env Set member as the member" =
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "env_hole_accept.mdk",
-      "--allow",
-      "Env={\"HOME\",\"PATH\"}",
-      "--fn",
-      "readHome",
-    ]
-    0
-    "accepted"
-
-test "check-policy rejects an Env Set token missing HOME" =
+test "check-policy refuses a value on --allow and names the policy file" =
   expectVerbExitStartsWithAndContains
     "check-policy"
     [fixture "env_hole_accept.mdk", "--allow", "Env={PATH}", "--fn", "readHome"]
     1
-    "rejected"
+    "rejected. "
+    ["`--allow` takes label names", "--policy <file>"]
+
+test "check-policy rejects an Env Set grant missing HOME" =
+  expectUnderPolicy
+    ["Env = [\"PATH\"]"]
+    (fixture "env_hole_accept.mdk")
+    "readHome"
+    1
+    "rejected. readHome requires"
     ["Env {\"HOME\", \"PATH\"}"]
 
 test "IO does not subsume an FFI-performing body" = expectCheckReject (fixture
@@ -627,27 +639,17 @@ test "check-policy's chain follows what calling a callee performs" =
 
 test "check-policy's chain follows a callee that performs what is refused" = expectAll
   [
-    expectVerbExitStartsWithAndContains
-      "check-policy"
-      [
-        fixture "chain_label_of_module.mdk",
-        "--allow",
-        "chain_label_of_module.FileRead=cfg/x,Stdout",
-        "--fn",
-        "main",
-      ]
+    expectUnderPolicy
+      ["\"chain_label_of_module.FileRead\" = \"cfg/x\"", "Stdout = true"]
+      (fixture "chain_label_of_module.mdk")
+      "main"
       1
       "rejected. main requires "
       ["reached via: main\n"],
-    expectVerbExitStartsWithAndContains
-      "check-policy"
-      [
-        fixture "chain_unbounded_callee.mdk",
-        "--allow",
-        "FileRead=notes/*,Stdout",
-        "--fn",
-        "main",
-      ]
+    expectUnderPolicy
+      ["FileRead = \"notes/*\"", "Stdout = true"]
+      (fixture "chain_unbounded_callee.mdk")
+      "main"
       1
       "rejected. main requires "
       ["reached via: main → go\n"],
@@ -673,9 +675,10 @@ test "check-policy accepts the sink entry and refuses its returned control" = ex
   ]
 
 test "check-policy names an authority a narrower entry cannot prove" =
-  expectVerbExitStartsWithAndContains
-    "check-policy"
-    [fixture positions, "--allow", "FileRead=cfg/*", "--fn", "readUnder"]
+  expectUnderPolicy
+    ["FileRead = \"cfg/*\""]
+    (fixture positions)
+    "readUnder"
     1
     "rejected. readUnder requires <FileRead p>"
     ["not proven: FileRead p (authority variable `p`)"]
@@ -739,35 +742,30 @@ test "the manifest renders a set as an array of its elements" = expectAll [
     "[package.capabilities]\nFFI = \"c*\"\nWeb = [{ Host = \"a.com/*\", Method = [\"GET\"] }, { Host = \"b.com/*\", Method = [\"POST\"] }]",
 ]
 
-test "check-policy reads every entry of a label, in either order" = expectAll [
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "prefix_set_accept.mdk",
-      "--allow",
-      "Net=a.com/*,Net=b.com/*",
-      "--fn",
-      "both",
-    ]
-    0
-    "accepted",
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "prefix_set_accept.mdk",
-      "--allow",
-      "Net=b.com/*,Net=a.com/*",
-      "--fn",
-      "both",
-    ]
-    0
-    "accepted",
-  expectVerbExitStartsWith
-    "check-policy"
-    [fixture "prefix_set_accept.mdk", "--allow", "Net=a.com/*", "--fn", "both"]
-    1
-    "rejected",
-]
+test "check-policy reads every element of a label, in either order" = expectAll
+  [
+    expectUnderPolicy
+      ["Net = [\"a.com/*\", \"b.com/*\"]"]
+      (fixture "prefix_set_accept.mdk")
+      "both"
+      0
+      "accepted"
+      [],
+    expectUnderPolicy
+      ["Net = [\"b.com/*\", \"a.com/*\"]"]
+      (fixture "prefix_set_accept.mdk")
+      "both"
+      0
+      "accepted"
+      [],
+    expectUnderPolicy
+      ["Net = \"a.com/*\""]
+      (fixture "prefix_set_accept.mdk")
+      "both"
+      1
+      "rejected. both requires"
+      [],
+  ]
 
 test "a qualifier or an index past the cap is refused, not folded" = expectAll [
   expectCheckReject (fixture "written_term_cap_reject.mdk") [
@@ -806,28 +804,24 @@ test "the same Product elements in any order are one set" =
 
 test "a policy's entries for one label are read exactly, however many" = expectAll
   [
-    expectVerbExitStartsWith
-      "check-policy"
+    expectUnderPolicy
       [
-        fixture "policy_cap_accept.mdk",
-        "--allow",
-        "FileRead=cfg/a/*,FileRead=cfg/b/*,FileRead=cfg/c/*,FileRead=cfg/d/*,FileRead=cfg/e/*,FileRead=cfg/f/*,FileRead=cfg/g/*,FileRead=cfg/h/*,FileRead=cfg/i/*,FileRead=cfg/j/*,FileRead=cfg/k/*,FileRead=cfg/l/*,FileRead=cfg/m/*,FileRead=cfg/n/*,FileRead=cfg/o/*,FileRead=cfg/q/*,FileRead=cfg/secret/*",
-        "--fn",
-        "readSecret",
+        "FileRead = [\"cfg/a/*\", \"cfg/b/*\", \"cfg/c/*\", \"cfg/d/*\", \"cfg/e/*\", \"cfg/f/*\", \"cfg/g/*\", \"cfg/h/*\", \"cfg/i/*\", \"cfg/j/*\", \"cfg/k/*\", \"cfg/l/*\", \"cfg/m/*\", \"cfg/n/*\", \"cfg/o/*\", \"cfg/q/*\", \"cfg/secret/*\"]",
       ]
+      (fixture "policy_cap_accept.mdk")
+      "readSecret"
       0
-      "accepted",
-    expectVerbExitStartsWith
-      "check-policy"
+      "accepted"
+      [],
+    expectUnderPolicy
       [
-        fixture "policy_cap_accept.mdk",
-        "--allow",
-        "FileRead=cfg/a/*,FileRead=cfg/b/*,FileRead=cfg/c/*,FileRead=cfg/d/*,FileRead=cfg/e/*,FileRead=cfg/f/*,FileRead=cfg/g/*,FileRead=cfg/h/*,FileRead=cfg/i/*,FileRead=cfg/j/*,FileRead=cfg/k/*,FileRead=cfg/l/*,FileRead=cfg/m/*,FileRead=cfg/n/*,FileRead=cfg/o/*,FileRead=cfg/p/*,FileRead=cfg/q/*",
-        "--fn",
-        "readSecret",
+        "FileRead = [\"cfg/a/*\", \"cfg/b/*\", \"cfg/c/*\", \"cfg/d/*\", \"cfg/e/*\", \"cfg/f/*\", \"cfg/g/*\", \"cfg/h/*\", \"cfg/i/*\", \"cfg/j/*\", \"cfg/k/*\", \"cfg/l/*\", \"cfg/m/*\", \"cfg/n/*\", \"cfg/o/*\", \"cfg/p/*\", \"cfg/q/*\"]",
       ]
+      (fixture "policy_cap_accept.mdk")
+      "readSecret"
       1
-      "rejected",
+      "rejected. readSecret requires"
+      [],
   ]
 
 test "a bound assembled from pieces stays exact, never folded" = expectAll [
@@ -1476,33 +1470,27 @@ test "process exact authority and policy remain indexed" = expectAll [
   expectCheckReject (fixture "process_negative.mdk") [
     "performs <Exec \"/bin/sh\">",
   ],
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "process_positive.mdk",
-      "--allow",
-      "Exec=/bin/sh",
-      "--fn",
-      "launch",
-    ]
+  expectUnderPolicy
+    ["Exec = \"/bin/sh\""]
+    (fixture "process_positive.mdk")
+    "launch"
     0
-    "accepted",
-  expectVerbExitStartsWith
-    "check-policy"
-    [fixture "process_positive.mdk", "--allow", "Exec=/bin/*", "--fn", "launch"]
+    "accepted"
+    [],
+  expectUnderPolicy
+    ["Exec = \"/bin/*\""]
+    (fixture "process_positive.mdk")
+    "launch"
     0
-    "accepted",
-  expectVerbExitStartsWith
-    "check-policy"
-    [
-      fixture "process_positive.mdk",
-      "--allow",
-      "Exec=/bin/false",
-      "--fn",
-      "launch",
-    ]
+    "accepted"
+    [],
+  expectUnderPolicy
+    ["Exec = \"/bin/false\""]
+    (fixture "process_positive.mdk")
+    "launch"
     1
-    "rejected",
+    "rejected. launch requires"
+    [],
 ]
 
 test "process owner indices cannot be narrowed or laundered through Ref" = expectAll
