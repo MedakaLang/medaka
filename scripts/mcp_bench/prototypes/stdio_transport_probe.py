@@ -150,7 +150,10 @@ def main():
     original = (root / name).read_text()
     stubs = '\n'.join('long long mdk_transport_' + symbol + '(' + ', '.join('long long ' + operand for operand in operands)
                       + ') { abort(); }' for _, symbol, operands, _ in RAW)
-    patch(name, original + '\n/* Link-only reference stubs; the reference executable is never run. */\n' + stubs + '\n')
+    # The build compiles this file as two objects; a definition past this line is in both.
+    anchor = '#endif /* !MDK_HOT_ONLY */'
+    patch(name, replace_once(original, anchor,
+          '/* Link-only reference stubs; the reference executable is never run. */\n' + stubs + '\n' + anchor))
     name = 'compiler/backend/llvm_preamble.mdk'
     original = (root / name).read_text()
     added = ''.join('  fn "i64" "mdk_transport_' + symbol + '" [' + ', '.join('"i64"' for _ in operands) + '],\n'
@@ -212,7 +215,7 @@ def main():
         shutil.copy2(out / 'legacy' / name, out / name)
     target = scratch / (PREFIX + 'stdio_transport_cases/door.mdk')
     reference = out / 'reference'
-    run([str(scratch / 'medaka'), 'build', '--keep-ir', str(target), '-o', str(reference)], scratch, 'target-build')
+    run([str(scratch / 'medaka'), 'build', '--no-confine', '--keep-ir', str(target), '-o', str(reference)], scratch, 'target-build')
     ir = Path(str(reference) + '.ll')
     compiled = out / 'compiled-transport'
     command = ['clang', '-O1', '-std=c11', '-DMDK_PROCESS_TESTING', '-ffunction-sections', '-fdata-sections',
