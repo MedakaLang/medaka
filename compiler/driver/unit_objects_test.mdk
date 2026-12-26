@@ -1,0 +1,140 @@
+import driver.unit_objects.{
+  UnitObjects(..), isStoredUnit, unitObjectDir, unitObjects
+}
+import io.{runCommandOk}
+import list.{zip}
+import string.{endsWith, lines, startsWith}
+import test_process.{withScratchDir}
+import test.{
+  expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue, fail,
+  labelFail
+}
+
+-- The names a unit store would give two units.
+storedA : String
+storedA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ll"
+
+storedB : String
+storedB = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.ll"
+
+test "a unit store's file is told from any other by its name" = expectAll [
+  expectTrue (isStoredUnit storedA),
+  expectTrue (isStoredUnit storedB),
+  expectFalse (isStoredUnit "u3.ll"),
+  expectFalse
+    (isStoredUnit
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.ll"),
+  expectFalse
+    (isStoredUnit
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.o"),
+  expectFalse (isStoredUnit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ll"),
+]
+
+-- A compiler that copies its input to its output and writes the input's name
+-- in `log` beside itself, and compiles nothing while `refuse` is there.
+compilerText : String
+compilerText =
+  "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\nif [ \"$1\" = --version ]; then echo 'stand-in 1'; exit 0; fi\nin=; out=\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -c) in=\"$2\"; shift ;;\n    -o) out=\"$2\"; shift ;;\n  esac\n  shift\ndone\n[ -f \"$here/refuse\" ] && exit 1\necho \"$in\" >> \"$here/log\"\ncp \"$in\" \"$out\"\n"
+
+-- A scratch directory holding the compiler, a store of two units and one unit
+-- of another name: (compiler, units, store).
+staged : String -> <IO> Result String (String, List String, String)
+staged dir = do
+  let cc = "\{dir}/cc"
+  let store = "\{dir}/store"
+  _ <- runCommandOk "mkdir" ["-p", store]
+  _ <- writeFile cc compilerText
+  _ <- runCommandOk "chmod" ["755", cc]
+  _ <- writeFile "\{store}/\{storedA}" "; unit a\n"
+  _ <- writeFile "\{store}/\{storedB}" "; unit b\n"
+  _ <- writeFile "\{dir}/u0.ll" "; a unit no store named\n"
+  Ok (cc, ["\{store}/\{storedA}", "\{dir}/u0.ll", "\{store}/\{storedB}"], store)
+
+-- How many units the compiler staged in [dir] has compiled.
+compiledBy : String -> <IO> Int
+compiledBy dir = match readFile "\{dir}/log"
+  Ok text => count (/= "") (lines text)
+  Err _ => 0
+
+test "a stored unit is compiled once and linked as its object afterwards" = withScratchDir
+  (dir => match staged dir
+    Err e => fail e
+    Ok (cc, units, store) =>
+      let first = unitObjects cc ["-O0"] True units
+      let once = compiledBy dir
+      let again = unitObjects cc ["-O0"] True units
+      let twice = compiledBy dir
+      expectAll [
+        labelFail
+          "first"
+          (expectEqual (2, 0) (first.uoCompiled, first.uoReused)),
+        labelFail
+          "again"
+          (expectEqual (0, 2) (again.uoCompiled, again.uoReused)),
+        labelFail "compiled" (expectEqual (2, 2) (once, twice)),
+        labelFail "same inputs" (expectEqual first.uoInputs again.uoInputs),
+        labelFail
+          "objects of the stored units, the other as it is"
+          (expectEqual
+            [True, False, True]
+            (map (endsWith ".o") first.uoInputs)),
+        labelFail
+          "beside the store"
+          (expectEqual
+            [True, False, True]
+            (map (startsWith "\{store}/objects/") first.uoInputs)),
+        labelFail
+          "each object is there"
+          (expectTrue (all fileExists (filter (endsWith ".o") first.uoInputs))),
+      ])
+
+test "objects made under other flags, or of a unit of another size, are not read" = withScratchDir
+  (dir => match staged dir
+    Err e => fail e
+    Ok (cc, units, store) =>
+      let first = unitObjects cc ["-O0"] True units
+      let other = unitObjects cc ["-O1"] True units
+      let grown = writeFile "\{dir}/store/\{storedA}" "; unit a, longer\n"
+      let after = unitObjects cc ["-O0"] True units
+      expectAll [
+        labelFail "staged" (expectTrue (isOk grown)),
+        labelFail
+          "other flags"
+          (expectEqual (2, 0) (other.uoCompiled, other.uoReused)),
+        labelFail
+          "another directory"
+          (expectNotEqual
+            (unitObjectDir store cc ["-O0"])
+            (unitObjectDir store cc ["-O1"])),
+        labelFail
+          "grown"
+          (expectEqual (1, 1) (after.uoCompiled, after.uoReused)),
+        labelFail
+          "the grown unit has another object"
+          (expectEqual
+            [False, True, True]
+            (map ((a, b) => a == b) (zip first.uoInputs after.uoInputs))),
+      ])
+
+test "a build that keeps no objects, or whose compiler fails, links the units as they are" = withScratchDir
+  (dir => match staged dir
+    Err e => fail e
+    Ok (cc, units, store) =>
+      let uncached = unitObjects cc ["-O0"] False units
+      let refusing = writeFile "\{dir}/refuse" ""
+      let failed = unitObjects cc ["-O0"] True units
+      let left = runCommandOk "find" ["\{store}/objects", "-type", "f"]
+      let allowed = removeFile "\{dir}/refuse"
+      let after = unitObjects cc ["-O0"] True units
+      expectAll [
+        labelFail "staged" (expectTrue (isOk refusing && isOk allowed)),
+        labelFail "no objects kept" (expectEqual units uncached.uoInputs),
+        labelFail "failed" (expectEqual units failed.uoInputs),
+        labelFail
+          "failed count"
+          (expectEqual (0, 0) (failed.uoCompiled, failed.uoReused)),
+        labelFail "nothing left behind" (expectEqual (Ok ("", "")) left),
+        labelFail
+          "then made"
+          (expectEqual (2, 0) (after.uoCompiled, after.uoReused)),
+      ])

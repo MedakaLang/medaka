@@ -22,7 +22,7 @@ import env
 import string.{
   contains, endsWith, join, replaceAll, split, startsWith, trimRight
 }
-import list.{reverse}
+import list.{head, reverse}
 
 fixtures : Unit -> <IO> String
 fixtures () = underRoot "test/build_cmd_fixtures"
@@ -1376,6 +1376,86 @@ test "unit build: a test sibling is handed the functions its subject keeps to it
             "the program's units are the ones stored first"
             (expectEqual second third),
         ])
+
+-- A sibling that `medaka test` runs: its probe's entry is a copy of it under
+-- another name, which reads `inner` as the sibling itself would.
+keepTestedSrc : String
+keepTestedSrc =
+  """
+import keep.{shown, inner}
+import test.{expectEqual}
+
+test "the sibling reads what its subject keeps" = expectEqual 21 (inner 3)
+
+test "and what it exports" = expectEqual (\{sumTerms ()}) (shown 0)
+"""
+
+-- `medaka test` of [file] with its probes built from units over [store]:
+-- what it printed, when every test passed.
+unitTested : String -> String -> <Exec, IO> Result String String
+unitTested store file =
+  let argv =
+    flatMap (name => ["-u", name]) unitKnobs
+      ++ unitSets store
+      ++ [
+        "MEDAKA_PERF=1",
+        medakaBin (),
+        "test",
+        file,
+      ]
+  match boundedInTree 600 "env" argv
+    Err e => Err "could not spawn the test of \{file}: \{e}"
+    Ok (0, stdout, stderr) => Ok "\{stdout}\{stderr}"
+    Ok (code, stdout, stderr) =>
+      Err "test \{file} exited \{intToString code}: \{stdout}\{stderr}"
+
+-- The `[perf] unit-obj` line of [said]: how many unit objects a build
+-- compiled and how many it found kept.
+unitObjectLine : String -> String
+unitObjectLine said =
+  optionOr
+    "no unit-obj line"
+    (head
+      (filterMap
+        (line => match split "\t" line
+          ["[perf] unit-obj", _, counts] => Some counts
+          _ => None)
+        (split "\n" said)))
+
+test "unit build: a `medaka test` probe reads its subject whole, and its units' objects are kept" = withScratchDir
+  (work => match writeTree work [
+    ("keep.mdk", keepSrc),
+    ("keep_test.mdk", keepTestedSrc),
+  ]
+    Err e => fail e
+    Ok () =>
+      let store = "\{work}/store"
+      let ran = do
+        _ <- mapErr display (makeDirAll store)
+        first <- unitTested store "\{work}/keep_test.mdk"
+        stored <- storedUnits store
+        again <- unitTested store "\{work}/keep_test.mdk"
+        Ok (first, stored, again)
+      match ran
+        Err e => fail e
+        Ok (first, stored, again) => expectAll
+          [
+            labelFail
+              "the tests ran"
+              (expectTextContainsAll ["2 passed"] first),
+            labelFail "again" (expectTextContainsAll ["2 passed"] again),
+            labelFail "from units" (expectAtLeast 2 stored),
+            -- The entry is a copy made for each run, so its unit is compiled
+            -- each time; every other unit's object is the one kept.
+            labelFail
+              "the second probe compiles its entry alone"
+              (expectTextContainsAll ["1 compiled, "] (unitObjectLine again)),
+            labelFail
+              "the first compiles every unit"
+              (expectTextContainsAll
+                [" compiled, 0 reused"]
+                (unitObjectLine first)),
+          ])
 
 -- An impl that omits a method is given the interface's default, and the unit
 -- that holds the impl lowers that default: it calls `fallback`, which `sized`
@@ -2752,18 +2832,21 @@ test "unit build: several lowering processes store what one stores" = withScratc
   ]
     Err e => fail e
     Ok () => match (parallelBuild work "1", parallelBuild work "3")
-      (Ok (serial, one), Ok (parallel, three)) => expectAll [
-        labelFail
-          "the stores"
-          (match boundedVerb "diff" ["-r", serial, parallel]
+      (Ok (serial, one), Ok (parallel, three)) => expectAll
+        [
+          labelFail
+            "the stores"
+            -- An object names the store its unit was read from, so the objects
+            -- two stores keep of the same units differ.
+            (match boundedVerb "diff" ["-r", "-x", "objects", serial, parallel]
+              Err e => fail e
+              Ok (0, "", "") => pass
+              Ok (code, out, err) =>
+                fail "diff -r exited \{intToString code}:\n\{out}\{err}"),
+          match storedUnits serial
             Err e => fail e
-            Ok (0, "", "") => pass
-            Ok (code, out, err) =>
-              fail "diff -r exited \{intToString code}:\n\{out}\{err}"),
-        match storedUnits serial
-          Err e => fail e
-          Ok n => expectAtLeast 4 n,
-        sameRun [] 0 [] one three,
-      ]
+            Ok n => expectAtLeast 4 n,
+          sameRun [] 0 [] one three,
+        ]
       (Err e, _) => fail e
       (_, Err e) => fail e)

@@ -1,6 +1,6 @@
 import frontend.source_sites as SourceSites
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omKeys, omLookup, omSize}
-import types.program_facts.{withSymbolOrigins}
+import types.program_facts.{withSibling, withSymbolOrigins}
 import driver.main_autoprint.{executedMainInputs, mainEntryKey}
 import types.capability_manifest.{
   EntryKey(..), ManifestRequirement(..), ManifestSelector(..),
@@ -1177,11 +1177,16 @@ emitElaborated sibling outputs requirement asyncDriver emitTail runtimeDecls cor
             emitTail
               requirement
               outputs
-              (factsForExecutedTrees
-                (withSymbolOrigins
-                  origins
-                  (factsWithEvidence checked.cpEvidence externFacts))
-                modulesW)
+              -- The pairs go with the facts: a tail that lowers one unit a module
+              -- gives a sibling its subject's whole body by them
+              -- (`tools.emit_units`).
+              (withSibling
+                sibling
+                (factsForExecutedTrees
+                  (withSymbolOrigins
+                    origins
+                    (factsWithEvidence checked.cpEvidence externFacts))
+                  modulesW))
               runtimeDecls
               coreD
               modules2
