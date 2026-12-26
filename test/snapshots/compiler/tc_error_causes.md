@@ -1,5 +1,5 @@
 # META
-source_lines=662
+source_lines=673
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_error_causes: what the type errors of a module come from.
@@ -22,7 +22,7 @@ import frontend.ast.{
 import frontend.ast_walk.{
   BodyOwner(..), childExprs, declBodies, DeclBody(..), firstExprLoc
 }
-import frontend.resolve.{againOnLines}
+import frontend.resolve.{againOnLines, startsUpper}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
@@ -37,10 +37,10 @@ import types.tc_mono.{
   headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
 }
 import types.tc_types.{ModuleCtx, ModuleSeed}
-import list.{findMap, indexed, sort, sortOn, unique, uniqueOn, zipWith}
+import list.{findMap, indexed, last, sort, sortOn, unique, uniqueOn, zipWith}
 import map as Map
 import set as Set
-import string.{stripPrefix}
+import string.{split, stripPrefix}
 
 -- An error that a binding of the wrong type can repeat: its place in the list, the start
 -- of its span, and what clashes.
@@ -258,6 +258,14 @@ globalBinding n = "\{globalMark}\{n}"
 globalMark : String
 globalMark = "g:"
 
+-- Whether the key [binding] is of a constructor, by the case of its last name.
+namesConstructor : String -> Bool
+namesConstructor binding =
+  option
+    False
+    startsUpper
+    (andThen (stripPrefix globalMark binding) (last << split "."))
+
 localBinding : BinderId -> String
 localBinding (BinderId m i) = "\{m}#\{intToString i}"
 
@@ -364,7 +372,10 @@ valueCauses sites (EBinOp _ a b _) = valueCauses sites a ++ valueCauses sites b
 valueCauses sites (EListLit es) = flatMap (valueCauses sites) es
 valueCauses sites (EArrayLit es) = flatMap (valueCauses sites) es
 valueCauses sites (ETuple es) = flatMap (valueCauses sites) es
+-- A constructor is of the type its declaration names, which no use of it can make
+-- wrong: where two of them clash, each stands in the wrong place itself.
 valueCauses sites e = match occurrence e
+  Some binding if namesConstructor binding => []
   Some binding =>
     Bound binding :: optionOr [] (omLookup binding !sites.siBinders)
   None => []
@@ -668,7 +679,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" false) (mem "patBinders" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true) (mem "firstExprLoc" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "againOnLines" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "againOnLines" false) (mem "startsUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
@@ -677,10 +688,10 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseAlias ("set") "Set"))
-(DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "stripPrefix" false))))
 (DData Private "Located" () ((variant "Located" (ConNamed (field "clIndex" (TyCon "Int")) (field "clStart" (TyTuple (TyCon "Int") (TyCon "Int"))) (field "clTypes" (TyCon "Clash")) (field "clReport" (TyCon "TcDiag"))))) ())
 (DTypeSig false "helpOf" (TyFun (TyCon "Located") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "helpOf" ((PVar "c")) (EBlock (DoLet false false (PCon "TcDiag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EFieldAccess (EVar "c") "clReport")) (DoExpr (EVar "help"))))
@@ -726,6 +737,8 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "globalBinding" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "globalMark"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig false "globalMark" (TyCon "String"))
 (DFunDef false "globalMark" () (ELit (LString "g:")))
+(DTypeSig false "namesConstructor" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "namesConstructor" ((PVar "binding")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "startsUpper")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "stripPrefix") (EVar "globalMark")) (EVar "binding"))) (EBinOp "<<" (EVar "last") (EApp (EVar "split") (ELit (LString ".")))))))
 (DTypeSig false "localBinding" (TyFun (TyCon "BinderId") (TyCon "String")))
 (DFunDef false "localBinding" ((PCon "BinderId" (PVar "m") (PVar "i"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "walk" (TyFun (TyCon "Sites") (TyFun (TyApp (TyCon "List") (TyCon "Cause")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
@@ -765,7 +778,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "valueCauses" ((PVar "sites") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "valueCauses") (EVar "sites"))) (EVar "es")))
 (DFunDef false "valueCauses" ((PVar "sites") (PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "valueCauses") (EVar "sites"))) (EVar "es")))
 (DFunDef false "valueCauses" ((PVar "sites") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "valueCauses") (EVar "sites"))) (EVar "es")))
-(DFunDef false "valueCauses" ((PVar "sites") (PVar "e")) (EMatch (EApp (EVar "occurrence") (EVar "e")) (arm (PCon "Some" (PVar "binding")) () (EBinOp "::" (EApp (EVar "Bound") (EVar "binding")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "binding")) (EUnOp "!" (EFieldAccess (EVar "sites") "siBinders")))))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "valueCauses" ((PVar "sites") (PVar "e")) (EMatch (EApp (EVar "occurrence") (EVar "e")) (arm (PCon "Some" (PVar "binding")) ((GBool (EApp (EVar "namesConstructor") (EVar "binding")))) (EListLit)) (arm (PCon "Some" (PVar "binding")) () (EBinOp "::" (EApp (EVar "Bound") (EVar "binding")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "binding")) (EUnOp "!" (EFieldAccess (EVar "sites") "siBinders")))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "argumentCauses" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Cause"))))
 (DFunDef false "argumentCauses" ((PVar "e")) (EBinOp "++" (EApp (EVar "headCauses") (EVar "e")) (EApp (EApp (EVar "map") (EVar "Argument")) (EApp (EVar "callsOf") (EVar "e")))))
 (DTypeSig false "callsOf" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
@@ -841,7 +854,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" false) (mem "patBinders" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true) (mem "firstExprLoc" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "againOnLines" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "againOnLines" false) (mem "startsUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
@@ -850,10 +863,10 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseAlias ("set") "Set"))
-(DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "stripPrefix" false))))
 (DData Private "Located" () ((variant "Located" (ConNamed (field "clIndex" (TyCon "Int")) (field "clStart" (TyTuple (TyCon "Int") (TyCon "Int"))) (field "clTypes" (TyCon "Clash")) (field "clReport" (TyCon "TcDiag"))))) ())
 (DTypeSig false "helpOf" (TyFun (TyCon "Located") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "helpOf" ((PVar "c")) (EBlock (DoLet false false (PCon "TcDiag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EFieldAccess (EVar "c") "clReport")) (DoExpr (EVar "help"))))
@@ -899,6 +912,8 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "globalBinding" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "globalMark"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig false "globalMark" (TyCon "String"))
 (DFunDef false "globalMark" () (ELit (LString "g:")))
+(DTypeSig false "namesConstructor" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "namesConstructor" ((PVar "binding")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "startsUpper")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "stripPrefix") (EVar "globalMark")) (EVar "binding"))) (EBinOp "<<" (EVar "last") (EApp (EVar "split") (ELit (LString ".")))))))
 (DTypeSig false "localBinding" (TyFun (TyCon "BinderId") (TyCon "String")))
 (DFunDef false "localBinding" ((PCon "BinderId" (PVar "m") (PVar "i"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "walk" (TyFun (TyCon "Sites") (TyFun (TyApp (TyCon "List") (TyCon "Cause")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
@@ -938,7 +953,7 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "valueCauses" ((PVar "sites") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "valueCauses") (EVar "sites"))) (EVar "es")))
 (DFunDef false "valueCauses" ((PVar "sites") (PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "valueCauses") (EVar "sites"))) (EVar "es")))
 (DFunDef false "valueCauses" ((PVar "sites") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "valueCauses") (EVar "sites"))) (EVar "es")))
-(DFunDef false "valueCauses" ((PVar "sites") (PVar "e")) (EMatch (EApp (EVar "occurrence") (EVar "e")) (arm (PCon "Some" (PVar "binding")) () (EBinOp "::" (EApp (EVar "Bound") (EVar "binding")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "binding")) (EUnOp "!" (EFieldAccess (EVar "sites") "siBinders")))))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "valueCauses" ((PVar "sites") (PVar "e")) (EMatch (EApp (EVar "occurrence") (EVar "e")) (arm (PCon "Some" (PVar "binding")) ((GBool (EApp (EVar "namesConstructor") (EVar "binding")))) (EListLit)) (arm (PCon "Some" (PVar "binding")) () (EBinOp "::" (EApp (EVar "Bound") (EVar "binding")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "binding")) (EUnOp "!" (EFieldAccess (EVar "sites") "siBinders")))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "argumentCauses" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Cause"))))
 (DFunDef false "argumentCauses" ((PVar "e")) (EBinOp "++" (EApp (EVar "headCauses") (EVar "e")) (EApp (EApp (EMethodRef "map") (EVar "Argument")) (EApp (EVar "callsOf") (EVar "e")))))
 (DTypeSig false "callsOf" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))

@@ -83,7 +83,7 @@ import backend.wasm_let_groups.{
 --     is a `$closN` struct `{ arity:i32; env:$argarr; code }` under the (ref eq) unitype,
 --     where N is the arity up to `directArityMax` and the code takes N (ref eq)
 --     parameters after `self`; a longer one is a `$closn`, whose `$codety` code takes
---     its arguments in an `$argarr`.  ARITY LIVES IN THE STRUCT (§11) — every apply
+--     its arguments in an `$argarr`.  The arity is in the struct (§11): every apply
 --     site reads it from the value, never a name-keyed table, which kills the native
 --     backend's table-miss miscompile class by construction.  Captures live in the
 --     `env` array, which a lifted fn reads from `self`.  A capture-free top-level fn used as a VALUE gets a wrapper closure
