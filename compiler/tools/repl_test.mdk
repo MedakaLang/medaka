@@ -328,6 +328,47 @@ shout Blue
     "<repl>: no impl of Shout for Color\n  help: write `impl Shout Color`\n"
   expectEqual (Ok (0, expected, errors)) (prompt source)
 
+test "an impl entered after its interface inherits the default, which calls another method" =
+  expectEqual
+    (Ok (
+      0,
+      "\{banner}>         val say : Say a => a -> String\nval twice : Say a => a -> String\ninterface Say\n> 2 : Int\n>     > \"3|3\" : String\n>     > \"yes|yes\" : String\n> ",
+      "",
+    ))
+    (prompt
+      """
+interface Say a where
+  say : a -> String
+  twice : a -> String
+  twice x = say x ++ "|" ++ say x
+
+1 + 1
+impl Say Int where
+  say n = debug n
+
+twice 3
+impl Say Bool where
+  say b = if b then "yes" else "no"
+
+twice True
+""")
+
+test "a newtype serves the inputs after it" =
+  expectEqual
+    (Ok (
+      0,
+      "\{banner}> type Name\n> 2 : Int\n> Name \"a\" : Name\n> True : Bool\n> val text : Name -> String\n> \"b\" : String\n> ",
+      "",
+    ))
+    (prompt
+      """newtype Name = Name String deriving (Debug, Eq)
+1 + 1
+Name "a"
+Name "a" == Name "a"
+text (Name s) = s
+text (Name "b")
+""")
+
 test "the tree evaluator's prompt is selected by name" =
   expectEqual
     (Ok (0, "\{banner}> 3 : Int\n> abc : String\n> ", ""))

@@ -1314,6 +1314,40 @@ extern g : Int -> <FFI "c"> Int
 """),
 ]
 
+test "a member with no parameters has one clause" = expectAll [
+  expectEqual
+    ["duplicate definition of `zero`; rename or remove this one"]
+    (locatedMessages
+      """
+interface Zero a where
+  zero : a
+impl Zero Int where
+  zero = 1
+  zero = 2
+"""),
+  expectEqual
+    ["duplicate definition of `zero`; rename or remove this one"]
+    (locatedMessages
+      """
+interface Zero a where
+  zero : a
+  one : a
+impl Zero Int where
+  zero = 1
+  one = 1
+  zero = 2
+"""),
+  expectEqual
+    ["duplicate definition of `zero`; rename or remove this one"]
+    (locatedMessages
+      """
+interface Zero a where
+  zero : a
+  zero = zero
+  zero = zero
+"""),
+]
+
 test "an impl's clauses are contiguous, and an interface member has one signature" = expectEach
   [
     (

@@ -1,7 +1,7 @@
 import frontend.parser.{
   parseErrorCol, parseErrorLine, parseErrorMessage, parseResult
 }
-import string.{contains}
+import string.{contains, repeat}
 import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
 
 verdict : String -> String
@@ -152,6 +152,42 @@ test "an ordinary mistake keeps the message of the token it is at" = saysAt [
   ),
 ]
 
+test "a declaration without its name is told which name it wants" = saysAt [
+  ("data 1 = A\n", "1:5", "expected a type name"),
+  ("type t = Int\n", "1:5", "expected a type name"),
+  ("newtype T = \n", "", "as in `newtype T = T Int`"),
+  ("interface a b\n", "1:10", "expected an interface name"),
+  ("data T = | A\n", "1:9", "expected a constructor"),
+  ("data T = A deriving (1)\n", "1:21", "as in `deriving (Eq)`"),
+]
+
+test "only constraints stand before the `=>` of a type" = expectAll [
+  saysAt
+    (map
+      (src =>
+        (src, "1:4", "only an interface and its arguments go before `=>`"))
+      [
+        "f : a => a\n",
+        "f : (a -> b) => a\n",
+        "f : (Eq a, b) => a\n",
+        "f : (Eq a, a -> b) => a\n",
+      ]),
+  expectAll
+    (map
+      (src => expectEqual "parsed" (verdict src))
+      [
+        "f : Eq a => a\n",
+        "f : (Eq a, Conv a (List b)) => a\n",
+        "f : M.Eq a => a\n",
+        "f : Eq a =>\n  a\n",
+      ]),
+]
+
+test "brackets left open to the end of the file are read once" =
+  expectEqual
+    "1:10007 expected a complete parenthesized expression"
+    (verdict ("main = " ++ repeat 10000 "(" ++ "\n"))
+
 test "a word another language reserves is still a name" =
   expectAll
     (map
@@ -167,3 +203,17 @@ test "a word another language reserves is still a name" =
         "f x = { x | a = 1 }\n",
         "enum : List Int\nenum = [1]\n",
       ])
+
+test "a declaration after a block stands at the column of the first one" = expectAll
+  [
+    saysAt [
+      ("x =\n  1\n y = 2\n", "3:1", "matches no enclosing block"),
+      (
+        "f x = match x\n  _ => 1\n\n g = 2\n",
+        "4:1",
+        "matches no enclosing block",
+      ),
+    ],
+    expectEqual "parsed" (verdict " x =\n   1\n y = 2\n"),
+    expectEqual "parsed" (verdict "x =\n  1\ny = 2\n"),
+  ]

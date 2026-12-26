@@ -1,10 +1,10 @@
 import tools.vm_run.{VmCompileInput(..)}
-import frontend.ast.{Decl}
+import frontend.ast.{Decl, EvTable}
 import frontend.resolve.{resolvedRuntime}
 import list.{lookup}
 import tools.repl_session.{
   ReplInput, inputOwner, inputCodeUnits, inputProgram, inputSteps,
-  inputLibraries, inputIncrements, inputCompiled
+  inputLibraries, inputIncrements, inputCompiled, inputEvidence
 }
 import support.ordmap.{omEmpty, omFromNames}
 import types.capability_manifest.{
@@ -27,6 +27,8 @@ public export data TypedInput = TypedInput {
   served : Int,
   -- The input's module as the check elaborated it.
   current : List Decl,
+  -- What the check decided at each dispatch of `current`.
+  evidence : EvTable,
 }
 
 export
@@ -59,7 +61,7 @@ checkInput settings input =
               checkedFfiExternTypeNamesModules
               outputs
               elab
-              proof.cpEvidence,
+              (inputEvidence input proof.cpEvidence),
         },
         checked = proof,
         published =
@@ -68,4 +70,5 @@ checkInput settings input =
             (optionOr [] (lookup owner proof.cpSchemes)),
         served = length (outputs : DriveOutputs).doServed,
         current = current,
+        evidence = proof.cpEvidence,
       }

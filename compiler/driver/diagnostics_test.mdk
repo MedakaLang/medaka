@@ -29,7 +29,8 @@ import driver.diagnostics.{
   diagOfCarried, rawPassRows, projectWarnings, deriveErrToDiag, guardWarnToDiag,
   preludeShadowWarnToDiag, diagOfTypeError, servedResolve, LibraryTrees(..),
   noLibraryTrees, desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef,
-  resDiagText, resErrorHelpFix, stdlibExportsRef, moduleExports, spellsName
+  resDiagText, resErrorHelpFix, mainArityWarning, stdlibExportsRef,
+  moduleExports, spellsName
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.resolve.{
@@ -1196,6 +1197,133 @@ impl Debug Two where
 """
     0
     "  let _ = debug A"
+
+-- Each diagnostic of [src] as its line and column, or `None` without a position.
+diagStarts : String -> String -> String -> List (Option (Int, Int))
+diagStarts rsrc csrc src =
+  analyzeFrom noStdlibExports "main" rsrc csrc (parseLocated src)
+    |> map diagStart
+
+diagStart : Diag -> Option (Int, Int)
+diagStart (Diag _ _ _ at _ _) = map ((Loc _ line col _ _) => (line, col)) at
+
+expectDiagStarts : List (Int, Int) -> String -> <IO> Expectation
+expectDiagStarts want src = withPrelude (rsrc csrc =>
+  expectEqual (map Some want) (diagStarts rsrc csrc src))
+
+test "a finding whose own span is missing stands at its declaration" = expectEach
+  [
+    (
+      "an impl's clauses under a literal pattern",
+      expectDiagStarts
+        [(4, 8)]
+        """interface Halve a where
+  halve : a -> Bool -> a
+impl Halve Float where
+  halve x True = x / 2.0
+""",
+    ),
+    (
+      "a binder in a constructor's field",
+      expectDiagStarts [(1, 18)] "data T a = N (t : T Int)\n",
+    ),
+    (
+      "a binder over a variable in a method",
+      expectDiagStarts [(2, 2)] "interface Q a where\n  q : a -> List (b : c)\n",
+    ),
+    (
+      "two constraints that want one variable at two kinds",
+      expectDiagStarts
+        [(5, 20), (5, 0)]
+        """interface Ixd (a : Type) b where
+  ixd : a -> b -> Int
+interface Shb (f : Type -> Type) where
+  shb : f Int -> Int
+nonlead : (Ixd a b, Shb b) => Int -> Int
+nonlead x = x
+""",
+    ),
+    (
+      "a kind used two ways in a method of variables",
+      expectDiagStarts
+        [(2, 2)]
+        """interface Gr (f : Effect -> Type -> Type) where
+  gth : e -> f e a -> f e b
+""",
+    ),
+  ]
+
+test "a function `main` whose body is a block is reported at its name" =
+  expectEqual
+    (Some (Some (2, 0)))
+    (map
+      diagStart
+      (mainArityWarning
+        (parseLocated "x = 1\nmain _ =\n  println x\n  println 2\n")))
+
+test "an impl whose head has the wrong number of arguments is one error" = expectEach
+  [
+    (
+      "none",
+      expectDiagStarts
+        [(2, 5)]
+        """data D = D Int
+impl Num where
+  add (D a) (D b) = D (a + b)
+""",
+    ),
+    (
+      "one too many",
+      expectDiagStarts
+        [(2, 5)]
+        """data D = D Int
+impl Eq (List a) D where
+  eq a b = 1
+""",
+    ),
+    (
+      "the right number, and a body that does not fit",
+      expectDiagStarts
+        [(3, 11)]
+        """data D = D Int
+impl Eq D where
+  eq a b = "no"
+""",
+    ),
+  ]
+
+test "a definition its signature does not fit leaves its uses unremarked" = expectEach
+  [
+    (
+      "the body makes two variables one",
+      expectDiagStarts
+        [(2, 8)]
+        """f : a -> b -> a
+f x y = y
+main =
+  println (f "a" 1)
+  println (f 1 "a")
+""",
+    ),
+    (
+      "the body gives the variable a type",
+      expectDiagStarts
+        [(2, 20), (2, 11)]
+        """pick : a -> a -> a
+pick x y = x append y
+main = println (pick "a" "b")
+""",
+    ),
+    (
+      "a use that does not fit the signature is still refused",
+      expectDiagStarts
+        [(2, 8), (3, 16)]
+        """f : a -> b -> a
+f x y = y
+main = println (1 + f "a" 1)
+""",
+    ),
+  ]
 
 ifaceDefault : String -> String
 ifaceDefault clause =

@@ -123,6 +123,7 @@ export import frontend.parse_positions.{
   declPosNameLoc, declPosChildLocs
 }
 import frontend.parse_positions.{positionsFromSpans}
+import support.source_index.{lineStartIndex}
 import frontend.lex_token.{isDeferTok, isEofTok, isEqualTok, isCloseDelim}
 import support.util.{reverseL, joinWith}
 import list.{last}
@@ -276,13 +277,13 @@ annotTail e = defer
 -- begins like a type and stops at a token that follows no annotation.
 annotTy : Parser Ty
 annotTy = ParserE (ctx pos => match runPWith ctx parseTyFun pos
-  POk lhs q => annotConstraint ctx lhs q (peekTok (contextTokens ctx) q)
+  POk lhs q => annotConstraint ctx pos lhs q (peekTok (contextTokens ctx) q)
   r => r)
 
-annotConstraint : ParseContext -> Ty -> Int -> Token -> PR Ty
-annotConstraint ctx lhs q TFatArrow =
+annotConstraint : ParseContext -> Int -> Ty -> Int -> Token -> PR Ty
+annotConstraint ctx start lhs q TFatArrow =
   let saved = mark ctx
-  match runPWith ctx (constraintTail lhs) q
+  match runPWith ctx (constraintTail start lhs) q
     PErr f at =>
       rewind saved
       noteDiscarded ctx (annotatedParamFail f) at
@@ -291,11 +292,14 @@ annotConstraint ctx lhs q TFatArrow =
       rewind saved
       let (said, far) = reportedFailure ctx (FailExpect x t) at
       PFatal (annotatedParamFail said) far
+    PFatal (FailMsg msg) _ if msg == notContextMsg =>
+      rewind saved
+      PFatal (FailMsg (annotatedParamMsg (unexpectedTokenMsg TFatArrow))) q
     PFatal f at =>
       rewind saved
       PFatal f at
     POk t end => annotConstraintEnd t end (peekTok (contextTokens ctx) end)
-annotConstraint _ lhs q _ = POk lhs q
+annotConstraint _ _ lhs q _ = POk lhs q
 
 annotConstraintEnd : Ty -> Int -> Token -> PR Ty
 annotConstraintEnd t end next
@@ -408,14 +412,28 @@ thenPR (PFatal f q) _ = PFatal f q
 -- Did an expression reading that began at [start] fail past its first token, drop
 -- an item that failed further on (`many`), or stop at a token that only a pattern
 -- has there?  Text that begins no expression begins no pattern, and text nested past
--- the cap is past it as a pattern too: without that case each of the enclosing
+-- the cap is past it as a pattern too, as text that runs to the end of the source
+-- holds no arrow outside its brackets: without those cases each of the enclosing
 -- brackets would read the whole text again.
 gaveUp : ParseContext -> Int -> PR a -> Bool
 gaveUp ctx _ (POk _ q) =
   isPatOnlyTok (peekTok (contextTokens ctx) q) || isSome (discardedBeyond ctx q)
-gaveUp ctx start (PErr _ q) = q > start || isSome (discardedBeyond ctx start)
-gaveUp _ _ (PFatal (FailMsg msg) _) = msg /= nestTooDeepMsg
-gaveUp _ _ (PFatal _ _) = True
+gaveUp ctx start (PErr _ q) =
+  not (atSourceEnd ctx q) && (q > start || isSome (discardedBeyond ctx start))
+gaveUp ctx _ (PFatal f q) = not (atSourceEnd ctx q) && not (isNestTooDeep f)
+
+isNestTooDeep : PFail -> Bool
+isNestTooDeep (FailMsg msg) = msg == nestTooDeepMsg
+isNestTooDeep _ = False
+
+-- Whether nothing but the end of the last line follows token [q].
+atSourceEnd : ParseContext -> Int -> Bool
+atSourceEnd ctx q =
+  let toks = contextTokens ctx
+  match peekTok toks q
+    TEof => True
+    TNewline => peekTok toks (q + 1) == TEof
+    _ => False
 
 isPatOnlyTok : Token -> Bool
 isPatOnlyTok (TEllipsis | TDotDot | TDotDotEq) = True
@@ -2652,12 +2670,13 @@ parseTy = ParserE (ctx pos =>
   runPWith
     ctx
     (defer
+      start <- getPos
       lhs <- parseTyFun
-      parseOrElse (constraintTail lhs) (deferPure lhs))
+      parseOrElse (constraintTail start lhs) (deferPure lhs))
     pos)
 
-constraintTail : Ty -> Parser Ty
-constraintTail lhs = defer
+constraintTail : Int -> Ty -> Parser Ty
+constraintTail start lhs = defer
   expectTok TFatArrow
   t <- peekP
   indented <- tyArrowSkipLayout t
@@ -2665,7 +2684,20 @@ constraintTail lhs = defer
   deferWhen indented (defer
     skipNewlines
     expectTok TDedent)
+  deferWhen (not (isContext lhs)) (fatalAtP notContextMsg start)
   deferPure (constrainedTy (extractConstraints lhs) rhs)
+
+notContextMsg : String
+notContextMsg =
+  "only an interface and its arguments go before `=>` in a type, as in `Eq a => a -> Bool`; a function type is written with `->`"
+
+-- Whether every part of [lhs] is a predicate, so that `extractConstraints` loses none.
+isContext : Ty -> Bool
+isContext (TyTuple parts) = all isContext parts
+isContext (TyCon { ... }) = True
+isContext (t@(TyApp _ _)) = isSome (tyAppSpine t)
+isContext (TyVar _ | TyFun _ _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
+  False
 
 -- One `TyConstrained` holds a type's whole context: `C a => D b => t` is
 -- `(C a, D b) => t`, its constraints in source order.  Consumers read the
@@ -2899,14 +2931,29 @@ pipeTailFor TPipe = defer
   deferPure (v :: rest)
 pipeTailFor _ = deferPure []
 
+-- An effect label.
 upperNameP : Parser String
-upperNameP = defer
-  t <- peekP
-  upperNameFor t
+upperNameP = upperNameOr "expected an effect label"
 
-upperNameFor : Token -> Parser String
-upperNameFor (TUpper c) = emit c
-upperNameFor _ = failP "expected an effect label"
+-- An upper-case name.  [wanted] says what the name is of when another token is there.
+upperNameOr : String -> Parser String
+upperNameOr wanted = defer
+  t <- peekP
+  upperNameFor wanted t
+
+upperNameFor : String -> Token -> Parser String
+upperNameFor _ (TUpper c) = emit c
+upperNameFor wanted _ = failP wanted
+
+typeNameWanted : String
+typeNameWanted = "expected a type name, which starts with a capital letter"
+
+ifaceNameWanted : String
+ifaceNameWanted =
+  "expected an interface name, which starts with a capital letter"
+
+constructorWanted : String
+constructorWanted = "expected a constructor, as in `data T = A | B`"
 
 -- `D.Leaf` in constructor, `impl`-head and `requires` position: a module alias
 -- qualifies a CONSTRUCTOR and an INTERFACE name too, not only a type (#1287).
@@ -3580,7 +3627,7 @@ parseExtern pub = defer
 parseExternFor : Bool -> Token -> Parser Decl
 parseExternFor pub TData = defer
   expectTok TData
-  named <- locatedUpperNameP
+  named <- locatedUpperNameP typeNameWanted
   let name = fst named
   let nameLoc = snd named
   ps <- tyParamsP
@@ -3709,12 +3756,13 @@ externDataEnd pub name ps _ = defer
   deferPure (externDataUnresolved pub name (map fst ps) (map snd ps))
 
 -- A declaration's upper-case name and its span, which diagnostics about the
--- declaration (a duplicate, a reserved name) are located at.
-locatedUpperNameP : Parser (String, Loc)
-locatedUpperNameP = defer
+-- declaration (a duplicate, a reserved name) are located at.  [wanted] is as
+-- `upperNameOr` reads it.
+locatedUpperNameP : String -> Parser (String, Loc)
+locatedUpperNameP wanted = defer
   ctx <- contextP
   s <- getPos
-  name <- upperNameP
+  name <- upperNameOr wanted
   q <- getPos
   deferPure (name, locOfSpan ctx s q)
 
@@ -3723,7 +3771,7 @@ locatedUpperNameP = defer
 parseTypeAlias : Bool -> Parser Decl
 parseTypeAlias pub = defer
   expectTok TType
-  named <- locatedUpperNameP
+  named <- locatedUpperNameP typeNameWanted
   let name = fst named
   let nameLoc = snd named
   ps <- tyParamsP
@@ -3739,12 +3787,12 @@ parseTypeAlias pub = defer
 parseNewtype : Bool -> Parser Decl
 parseNewtype pub = defer
   expectTok TNewtype
-  named <- locatedUpperNameP
+  named <- locatedUpperNameP typeNameWanted
   let name = fst named
   let nameLoc = snd named
   ps <- tyParamsP
   expectTok TEqual
-  con <- upperNameP
+  con <- upperNameOr "expected a constructor, as in `newtype T = T Int`"
   binders <- ctorBindersP
   fty <- parseTy
   t <- peekP
@@ -4179,9 +4227,9 @@ effAxesFor _ = deferPure []
 
 effAxisP : Parser (String, String)
 effAxisP = defer
-  name <- upperNameP
+  name <- upperNameOr "expected an axis name, as in `(Host : Prefix)`"
   expectTok TColon
-  dom <- upperNameP
+  dom <- upperNameOr "expected a domain, as in `(Host : Prefix)`"
   deferPure (name, dom)
 
 effDomainP : Parser (Option String)
@@ -4202,7 +4250,7 @@ parseInterface pub isDefault = defer
   expectTok TInterface
   t <- peekP
   deferWhen (t == TLParen) (fatalP ifaceConstraintsFirstMsg)
-  named <- locatedUpperNameP
+  named <- locatedUpperNameP ifaceNameWanted
   let name = fst named
   let nameLoc = snd named
   ps <- tyParamsP
@@ -4249,7 +4297,7 @@ ifaceNameP : Parser (String, Loc)
 ifaceNameP = defer
   ctx <- contextP
   s <- getPos
-  head <- upperNameP
+  head <- upperNameOr ifaceNameWanted
   name <- upperQualTail head
   q <- getPos
   deferPure (name, locOfSpan ctx s q)
@@ -4830,7 +4878,7 @@ kindAtomEmit k = defer
 parseData : DataVis -> Parser Decl
 parseData vis = defer
   expectTok TData
-  named <- locatedUpperNameP
+  named <- locatedUpperNameP typeNameWanted
   let name = fst named
   let nameLoc = snd named
   ps <- tyParamsP
@@ -5007,7 +5055,7 @@ variantsRestFor _ = deferPure []
 
 parseVariant : Parser ParsedCtor
 parseVariant = defer
-  (name, loc) <- locatedUpperNameP
+  (name, loc) <- locatedUpperNameP constructorWanted
   binders <- ctorBindersP
   payload <- parsePayload
   deferPure ParsedCtor {
@@ -5113,7 +5161,7 @@ derivedNameP : Parser DeriveRef
 derivedNameP = defer
   ctx <- contextP
   s <- getPos
-  n <- upperNameP
+  n <- upperNameOr "expected an interface name, as in `deriving (Eq)`"
   q <- getPos
   deferPure (DeriveRef n (Some (locOfSpan ctx s q)))
 
@@ -5688,8 +5736,30 @@ afterNoise = defer
   advance
   skipNoise
 
-declThenNoise : Parser Decl
-declThenNoise = defer
+-- A line that closes a block stands at the column of an enclosing one, and what
+-- encloses a declaration's blocks is the column of the [first] declaration.  A
+-- deeper one is left over, for `unexpectedLeftoverMsg` to report.
+inDeclColumn : Int -> Parser Unit
+inDeclColumn first = ParserE (ctx pos =>
+  if tokenColumn ctx pos <= tokenColumn ctx first then
+    POk () pos
+  else
+    PErr (FailMsg (unexpectedTokenMsg (peekTok (contextTokens ctx) pos))) pos)
+
+-- 0 for a token without a position: past the last one, or in a parse of tokens alone.
+tokenColumn : ParseContext -> Int -> Int
+tokenColumn ctx pos =
+  let offs = contextOffsets ctx
+  if pos < arrayLength offs then
+    let off = fst (arrayGetUnsafe pos offs)
+    let starts = contextLineStarts ctx
+    off - arrayGetUnsafe (lineStartIndex starts off) starts
+  else
+    0
+
+declThenNoise : Int -> Parser Decl
+declThenNoise first = defer
+  inDeclColumn first
   d <- parseDecl
   skipNoise
   deferPure d
@@ -5697,7 +5767,8 @@ declThenNoise = defer
 parseProgram : Parser (List Decl)
 parseProgram = defer
   skipNoise
-  many declThenNoise
+  first <- getPos
+  many (declThenNoise first)
 
 -- ── Position side-channel ─────────────────────────────────────────────────
 -- Three channels, surfaced for `medaka fmt`'s
@@ -5739,8 +5810,9 @@ declWithSpan = defer
 
 -- Program parse that records each decl's token span, mirroring parseProgram's
 -- skipNoise + many declThenNoise but threading spans.
-spanDeclThenNoise : Parser (Decl, Int, Int)
-spanDeclThenNoise = defer
+spanDeclThenNoise : Int -> Parser (Decl, Int, Int)
+spanDeclThenNoise first = defer
+  inDeclColumn first
   ds <- declWithSpan
   skipNoise
   deferPure ds
@@ -5748,7 +5820,8 @@ spanDeclThenNoise = defer
 programWithSpans : Parser (List (Decl, Int, Int))
 programWithSpans = defer
   skipNoise
-  many spanDeclThenNoise
+  first <- getPos
+  many (spanDeclThenNoise first)
 
 -- Parse `src` and return the position side-channel alongside the decls.  The
 -- non-panicking `parseWithPositionsOpt` does the work; this wrapper preserves the

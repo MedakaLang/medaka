@@ -1203,7 +1203,7 @@ unreachableClauses oracle name clauses
         (
             WUnreachableClause,
             unreachableClauseMsg name,
-            orElseLoc (findMap patLoc pats) (leftmostLoc (underWhere body)),
+            clauseLoc (pats, body),
           )
           :: later
 
@@ -1636,10 +1636,19 @@ keyedByName (DAttrib attrs d) = DAttrib attrs (keyedByName d)
 -- lint-disable-next-line rule-walker-wildcard
 keyedByName d = d
 
+-- A method's group.  Its clauses have no name token of their own to report at.
 checkNamedGroup : Oracle ->
   (String, List (List Pat, Expr)) ->
   List (DiagCode, String, Option Loc)
-checkNamedGroup oracle (name, clauses) = checkGroup oracle name clauses
+checkNamedGroup oracle (name, clauses) =
+  map
+    (locatedAt (_ => findMap clauseLoc clauses))
+    (checkGroup oracle name clauses)
+
+-- The span of a clause's first located pattern, or of the start of its body.
+clauseLoc : (List Pat, Expr) -> Option Loc
+clauseLoc (pats, body) =
+  orElseLoc (findMap patLoc pats) (leftmostLoc (underWhere body))
 
 -- Back-compat: build the oracle from the checked decls only (the historical
 -- entry-only oracle) and drop the loc channel to a plain message list.
@@ -1697,7 +1706,7 @@ declBodyWarnings oracle (DImpl { methods, ... }) =
   let clauses = implClauses methods
   let split = splitNames (map (c => Some (fst c)) clauses)
   flatMap
-      ((name, cs) => inOneRun split name (checkGroup oracle name cs))
+      ((name, cs) => checkNamedGroup oracle (name, cs) |> inOneRun split name)
       (groupByName clauses)
     ++ flatMap (implMethodBodyWarnings oracle) methods
 declBodyWarnings oracle (DInterface { methods, ... }) =
