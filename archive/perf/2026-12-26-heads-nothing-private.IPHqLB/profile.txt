@@ -1,0 +1,103 @@
+warm check of the compiler's driver, baseline, perf record -e instructions:u, by module and by function
+total 8.764 G
+ 1.628 G  18.6%  support.sexp_value
+ 1.568 G  17.9%  GC
+ 0.632 G   7.2%  runtime mdk_alloc_fields
+ 0.410 G   4.7%  runtime mdk_sha256_x86
+ 0.310 G   3.5%  runtime mdk_byteblock_get
+ 0.254 G   2.9%  __memcmp_evex_movbe
+ 0.226 G   2.6%  runtime mdk_string_slice_bytes_at
+ 0.218 G   2.5%  map
+ 0.194 G   2.2%  pthread_mutex_trylock@@GLIBC_2.34
+ 0.186 G   2.1%  specialized map.get17:core::Ord|String|1
+ 0.116 G   1.3%  types.interface_sexp
+ 0.116 G   1.3%  runtime mdk_utf8_valid_count
+ 0.108 G   1.2%  specialized map.insert17:core::Ord|Strin
+ 0.108 G   1.2%  $static$b01e36ef4d129e74$frontend.visibility.scanD
+ 0.106 G   1.2%  frontend.ast_codec
+ 0.100 G   1.1%  hash_set
+ 0.094 G   1.1%  core
+ 0.094 G   1.1%  frontend.ast
+ 0.084 G   1.0%  runtime mdk_alloc_atomic
+ 0.080 G   0.9%  zZcore_3a__3a_Thenable_7c_List_7c_
+ 0.080 G   0.9%  support.ordmap
+ 0.072 G   0.8%  0xffffffff878fef4f
+ 0.070 G   0.8%  zZcore_3a__3a_Eq_7c_Int_7c_
+ 0.068 G   0.8%  frontend.visibility
+--- top functions
+ 1.058 G  12.1%  GC_mark_from
+ 0.632 G   7.2%  mdk_alloc_fields
+ 0.574 G   6.5%  support.sexp_value.skipNodeAt
+ 0.410 G   4.7%  mdk_sha256_x86
+ 0.348 G   4.0%  support.sexp_value.bareEnd
+ 0.310 G   3.5%  mdk_byteblock_get
+ 0.278 G   3.2%  support.sexp_value.cursorInt
+ 0.254 G   2.9%  __memcmp_evex_movbe
+ 0.250 G   2.9%  support.sexp_value.cursorPeek
+ 0.226 G   2.6%  mdk_string_slice_bytes_at
+ 0.194 G   2.2%  pthread_mutex_trylock@@GLIBC_2.34
+ 0.186 G   2.1%  $specialize$12:map.get17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+ 0.122 G   1.4%  GC_header_cache_miss
+ 0.116 G   1.3%  mdk_utf8_valid_count
+ 0.108 G   1.2%  $static$b01e36ef4d129e74$frontend.visibility.scanDecls
+ 0.104 G   1.2%  $specialize$15:map.insert17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+ 0.084 G   1.0%  mdk_alloc_atomic
+ 0.082 G   0.9%  GC_generic_malloc_many
+ 0.080 G   0.9%  zZcore_3a__3a_Thenable_7c_List_7c_
+ 0.080 G   0.9%  support.sexp_value.parseSExp
+ 0.074 G   0.8%  support.ordmap.omHasKey
+ 0.072 G   0.8%  0xffffffff878fef4f
+ 0.070 G   0.8%  zZcore_3a__3a_Eq_7c_Int_7c_
+ 0.066 G   0.8%  GC_reclaim_generic
+
+the same with the candidate
+total 6.548 G
+ 1.136 G  17.3%  GC
+ 1.104 G  16.9%  support.sexp_value
+ 0.460 G   7.0%  runtime mdk_alloc_fields
+ 0.288 G   4.4%  runtime mdk_sha256_x86
+ 0.254 G   3.9%  runtime mdk_byteblock_get
+ 0.226 G   3.5%  __memcmp_evex_movbe
+ 0.210 G   3.2%  runtime mdk_string_slice_bytes_at
+ 0.178 G   2.7%  map
+ 0.172 G   2.6%  pthread_mutex_trylock@@GLIBC_2.34
+ 0.152 G   2.3%  specialized map.get17:core::Ord|String|1
+ 0.118 G   1.8%  core
+ 0.104 G   1.6%  specialized map.insert17:core::Ord|Strin
+ 0.098 G   1.5%  hash_set
+ 0.098 G   1.5%  types.interface_sexp
+ 0.096 G   1.5%  runtime mdk_utf8_valid_count
+ 0.074 G   1.1%  0xffffffff878fef4f
+ 0.068 G   1.0%  runtime mdk_hash_string
+ 0.060 G   0.9%  __memmove_avx512_unaligned_erms
+ 0.060 G   0.9%  support.ordmap
+ 0.052 G   0.8%  frontend.ast
+ 0.050 G   0.8%  frontend.ast_codec
+ 0.048 G   0.7%  zZcore_3a__3a_Eq_7c_frontend_2e_ast_2e_ModuleHome_
+ 0.044 G   0.7%  zZcore_3a__3a_Thenable_7c_List_7c_
+ 0.042 G   0.6%  __GI___pthread_mutex_unlock_usercnt
+--- top functions
+ 0.758 G  11.6%  GC_mark_from
+ 0.572 G   8.7%  support.sexp_value.skipNodeAt
+ 0.460 G   7.0%  mdk_alloc_fields
+ 0.288 G   4.4%  mdk_sha256_x86
+ 0.256 G   3.9%  support.sexp_value.bareEnd
+ 0.254 G   3.9%  mdk_byteblock_get
+ 0.226 G   3.5%  __memcmp_evex_movbe
+ 0.210 G   3.2%  mdk_string_slice_bytes_at
+ 0.172 G   2.6%  pthread_mutex_trylock@@GLIBC_2.34
+ 0.152 G   2.3%  $specialize$12:map.get17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+ 0.106 G   1.6%  support.sexp_value.cursorPeek
+ 0.102 G   1.6%  $specialize$15:map.insert17:core::Ord|String|19:16:core::Eq|String|$unit$support.ordmap
+ 0.096 G   1.5%  mdk_utf8_valid_count
+ 0.092 G   1.4%  GC_generic_malloc_many
+ 0.074 G   1.1%  GC_reclaim_generic
+ 0.074 G   1.1%  0xffffffff878fef4f
+ 0.070 G   1.1%  GC_header_cache_miss
+ 0.070 G   1.1%  support.sexp_value.parseSExp
+ 0.068 G   1.0%  mdk_hash_string
+ 0.060 G   0.9%  __memmove_avx512_unaligned_erms
+ 0.058 G   0.9%  core.not
+ 0.056 G   0.9%  support.sexp_value.cursorInt
+ 0.050 G   0.8%  map.fromList
+ 0.050 G   0.8%  support.ordmap.omHasKey

@@ -69,6 +69,7 @@ isNewtypeExport : String -> ModuleExports -> Bool
 isPubExp : ModuleExports -> String -> Bool
 isSubjectIn : List SiblingPair -> String -> Bool
 isWildPath : UsePath -> Bool
+leftOutNames : List Decl -> List String
 localsExportedFrom : List String -> List (String, String) -> List String
 memberEntry : UseMember -> ExpandedMember
 methodKey : String -> String -> String

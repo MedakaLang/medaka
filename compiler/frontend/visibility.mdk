@@ -32,6 +32,9 @@ import frontend.ast.{
   ExternDecl(..),
   Ns(..),
   qualifiedLocal,
+  Expr(..),
+  Lit(..),
+  declHeadSite,
 }
 import list.{head, last}
 import support.name_index.{
@@ -1811,7 +1814,21 @@ unexportedUnder ExportedView prog =
     map fst (directUnder ExportedView nsAbstractCtors prog)
       ++ map fst (directUnder ExportedView nsNewtypeCtors prog)
   let shown = omFromNames (under ExportedView ++ withheld) omEmpty
-  filter (n => not (omHasKey n shown)) (under FullView)
+  filter (n => not (omHasKey n shown)) (under FullView) ++ leftOutNames prog
+
+-- The private functions the heads [prog] left out, which the one private
+-- function they keep names in its body (`frontend.decl_heads.moduleHeads`):
+-- none when [prog] is a module's whole declarations.  An import of one is told
+-- it is declared without `export`, as when the module is read whole.
+export
+leftOutNames : List Decl -> List String
+leftOutNames prog = flatMap namesIn prog
+  where
+    namesIn (DFunDef _ _ [] (ELoc site (EListLit items)) _ _)
+      | site == declHeadSite = flatMap nameOf items
+    namesIn _ = []
+    nameOf (ELit (LString n)) = [n]
+    nameOf _ = []
 
 ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownValueRow modId ns n =

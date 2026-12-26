@@ -1,5 +1,5 @@
 # META
-source_lines=2029
+source_lines=2046
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -36,6 +36,9 @@ import frontend.ast.{
   ExternDecl(..),
   Ns(..),
   qualifiedLocal,
+  Expr(..),
+  Lit(..),
+  declHeadSite,
 }
 import list.{head, last}
 import support.name_index.{
@@ -1815,7 +1818,21 @@ unexportedUnder ExportedView prog =
     map fst (directUnder ExportedView nsAbstractCtors prog)
       ++ map fst (directUnder ExportedView nsNewtypeCtors prog)
   let shown = omFromNames (under ExportedView ++ withheld) omEmpty
-  filter (n => not (omHasKey n shown)) (under FullView)
+  filter (n => not (omHasKey n shown)) (under FullView) ++ leftOutNames prog
+
+-- The private functions the heads [prog] left out, which the one private
+-- function they keep names in its body (`frontend.decl_heads.moduleHeads`):
+-- none when [prog] is a module's whole declarations.  An import of one is told
+-- it is declared without `export`, as when the module is read whole.
+export
+leftOutNames : List Decl -> List String
+leftOutNames prog = flatMap namesIn prog
+  where
+    namesIn (DFunDef _ _ [] (ELoc site (EListLit items)) _ _)
+      | site == declHeadSite = flatMap nameOf items
+    namesIn _ = []
+    nameOf (ELit (LString n)) = [n]
+    nameOf _ = []
 
 ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownValueRow modId ns n =
@@ -2033,7 +2050,7 @@ reexportSource coreExp known path = match useModId path
   mid => findExports mid known
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "bareDecl" false) (mem "SiblingPair" true) (mem "variantName" false) (mem "letBindName" false) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ns" true) (mem "qualifiedLocal" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "bareDecl" false) (mem "SiblingPair" true) (mem "variantName" false) (mem "letBindName" false) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ns" true) (mem "qualifiedLocal" false) (mem "Expr" true) (mem "Lit" true) (mem "declHeadSite" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "NameIndex" false) (mem "NameSet" false) (mem "niEmpty" false) (mem "niFromPairs" false) (mem "niLookup" false) (mem "nsEmpty" false) (mem "nsFromNames" false) (mem "nsHas" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omSize" false) (mem "omFromPairs" false))))
@@ -2373,7 +2390,9 @@ reexportSource coreExp known path = match useModId path
 (DFunDef false "withoutCtors" ((PVar "settled")) (EApp (EVar "filterMap") (EApp (EVar "withCtors") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "settled")))))))
 (DTypeSig false "unexportedUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unexportedUnder" ((PCon "FullView") PWild) (EListLit))
-(DFunDef false "unexportedUnder" ((PCon "ExportedView") (PVar "prog")) (EBlock (DoLet false false (PVar "spaces") (EListLit (EVar "nsValues") (EVar "nsTypes") (EVar "nsCtors") (EVar "nsInterfaces") (EVar "nsEffects"))) (DoLet false true (PVar "under") (ELam ((PVar "view")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "ns")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "ns")) (EVar "prog")))) (EVar "spaces")))) (DoLet false false (PVar "withheld") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsAbstractCtors")) (EVar "prog"))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsNewtypeCtors")) (EVar "prog"))))) (DoLet false false (PVar "shown") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "under") (EVar "ExportedView")) (EVar "withheld"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shown"))))) (EApp (EVar "under") (EVar "FullView"))))))
+(DFunDef false "unexportedUnder" ((PCon "ExportedView") (PVar "prog")) (EBlock (DoLet false false (PVar "spaces") (EListLit (EVar "nsValues") (EVar "nsTypes") (EVar "nsCtors") (EVar "nsInterfaces") (EVar "nsEffects"))) (DoLet false true (PVar "under") (ELam ((PVar "view")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "ns")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "ns")) (EVar "prog")))) (EVar "spaces")))) (DoLet false false (PVar "withheld") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsAbstractCtors")) (EVar "prog"))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsNewtypeCtors")) (EVar "prog"))))) (DoLet false false (PVar "shown") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "under") (EVar "ExportedView")) (EVar "withheld"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shown"))))) (EApp (EVar "under") (EVar "FullView"))) (EApp (EVar "leftOutNames") (EVar "prog"))))))
+(DTypeSig true "leftOutNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "leftOutNames" ((PVar "prog")) (ELetGroup ((lgb "namesIn" (clause ((PCon "DFunDef" PWild PWild (PList) (PCon "ELoc" (PVar "site") (PCon "EListLit" (PVar "items"))) PWild PWild)) (EIf (EBinOp "==" (EVar "site") (EVar "declHeadSite")) (EApp (EApp (EVar "flatMap") (EVar "nameOf")) (EVar "items")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause (PWild) (EListLit))) (lgb "nameOf" (clause ((PCon "ELit" (PCon "LString" (PVar "n")))) (EListLit (EVar "n"))) (clause (PWild) (EListLit)))) (EApp (EApp (EVar "flatMap") (EVar "namesIn")) (EVar "prog"))))
 (DTypeSig false "ownValueRow" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
 (DFunDef false "ownValueRow" ((PVar "modId") (PVar "ns") (PVar "n")) (ETuple (EVar "n") (ERecordCreate "ValueDecl" ((fa "vdModule" (EVar "modId")) (fa "vdName" (EVar "n")) (fa "vdNs" (EVar "ns"))))))
 (DTypeSig false "ownSettled" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl")))))))
@@ -2419,7 +2438,7 @@ reexportSource coreExp known path = match useModId path
 (DFunDef false "reexportSource" ((PVar "coreExp") (PVar "known") (PVar "path")) (EMatch (EApp (EVar "useModId") (EVar "path")) (arm (PLit (LString "core")) () (EApp (EVar "Some") (EVar "coreExp"))) (arm (PVar "mid") () (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "bareDecl" false) (mem "SiblingPair" true) (mem "variantName" false) (mem "letBindName" false) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ns" true) (mem "qualifiedLocal" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "bareDecl" false) (mem "SiblingPair" true) (mem "variantName" false) (mem "letBindName" false) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ns" true) (mem "qualifiedLocal" false) (mem "Expr" true) (mem "Lit" true) (mem "declHeadSite" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "NameIndex" false) (mem "NameSet" false) (mem "niEmpty" false) (mem "niFromPairs" false) (mem "niLookup" false) (mem "nsEmpty" false) (mem "nsFromNames" false) (mem "nsHas" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omSize" false) (mem "omFromPairs" false))))
@@ -2759,7 +2778,9 @@ reexportSource coreExp known path = match useModId path
 (DFunDef false "withoutCtors" ((PVar "settled")) (EApp (EMethodRef "filterMap") (EApp (EVar "withCtors") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "settled")))))))
 (DTypeSig false "unexportedUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unexportedUnder" ((PCon "FullView") PWild) (EListLit))
-(DFunDef false "unexportedUnder" ((PCon "ExportedView") (PVar "prog")) (EBlock (DoLet false false (PVar "spaces") (EListLit (EVar "nsValues") (EVar "nsTypes") (EVar "nsCtors") (EVar "nsInterfaces") (EVar "nsEffects"))) (DoLet false true (PVar "under") (ELam ((PVar "view")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "ns")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "ns")) (EVar "prog")))) (EVar "spaces")))) (DoLet false false (PVar "withheld") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsAbstractCtors")) (EVar "prog"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsNewtypeCtors")) (EVar "prog"))))) (DoLet false false (PVar "shown") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "under") (EVar "ExportedView")) (EVar "withheld"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shown"))))) (EApp (EVar "under") (EVar "FullView"))))))
+(DFunDef false "unexportedUnder" ((PCon "ExportedView") (PVar "prog")) (EBlock (DoLet false false (PVar "spaces") (EListLit (EVar "nsValues") (EVar "nsTypes") (EVar "nsCtors") (EVar "nsInterfaces") (EVar "nsEffects"))) (DoLet false true (PVar "under") (ELam ((PVar "view")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "ns")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "ns")) (EVar "prog")))) (EVar "spaces")))) (DoLet false false (PVar "withheld") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsAbstractCtors")) (EVar "prog"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EApp (EVar "directUnder") (EVar "ExportedView")) (EVar "nsNewtypeCtors")) (EVar "prog"))))) (DoLet false false (PVar "shown") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "under") (EVar "ExportedView")) (EVar "withheld"))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shown"))))) (EApp (EVar "under") (EVar "FullView"))) (EApp (EVar "leftOutNames") (EVar "prog"))))))
+(DTypeSig true "leftOutNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "leftOutNames" ((PVar "prog")) (ELetGroup ((lgb "namesIn" (clause ((PCon "DFunDef" PWild PWild (PList) (PCon "ELoc" (PVar "site") (PCon "EListLit" (PVar "items"))) PWild PWild)) (EIf (EBinOp "==" (EVar "site") (EVar "declHeadSite")) (EApp (EApp (EDictApp "flatMap") (EVar "nameOf")) (EVar "items")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause (PWild) (EListLit))) (lgb "nameOf" (clause ((PCon "ELit" (PCon "LString" (PVar "n")))) (EListLit (EVar "n"))) (clause (PWild) (EListLit)))) (EApp (EApp (EDictApp "flatMap") (EVar "namesIn")) (EVar "prog"))))
 (DTypeSig false "ownValueRow" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
 (DFunDef false "ownValueRow" ((PVar "modId") (PVar "ns") (PVar "n")) (ETuple (EVar "n") (ERecordCreate "ValueDecl" ((fa "vdModule" (EVar "modId")) (fa "vdName" (EVar "n")) (fa "vdNs" (EVar "ns"))))))
 (DTypeSig false "ownSettled" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl")))))))
