@@ -449,7 +449,9 @@ test "a read and a write in separate steps may have another task between them, i
   let manySteps =
     cell => defer
       before <- liftIO (_ => !cell)
-      liftIO (_ => cell := before + 1)
+      one <- deferPure 1
+      more <- deferPure (one - 1)
+      liftIO (_ => cell := before + one + more)
   let oneStep = cell => liftIO (_ => cell := !cell + 1)
   let after =
     bump =>
@@ -457,3 +459,13 @@ test "a read and a write in separate steps may have another task between them, i
       let _ = run (concurrent [bump cell, bump cell])
       !cell
   expectEqual (1, 2) (after manySteps, after oneStep)
+
+test "a line before the first step of a defer block runs when the task is built" =
+  let cell = Ref 1
+  let read =
+    c => defer
+      let before = !c
+      deferPure before
+  let task = read cell
+  let _ = cell := 2
+  expectEqual 1 (run task)

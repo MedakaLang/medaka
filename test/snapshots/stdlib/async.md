@@ -1,5 +1,5 @@
 # META
-source_lines=715
+source_lines=717
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -13,7 +13,9 @@ stages=DESUGAR,MARK
 
    Another task may run between any two steps of a `defer` block, not only
    where a task yields or parks, and never inside a step. To read a `Ref` and
-   write it back with no other task in between, do both in one step.
+   write it back with no other task in between, do both in one step. A
+   `let` line above the block's first step runs when the task is built, not
+   when it is driven: read a `Ref` inside a `liftIO` step instead.
 
    `sleep` parks a task for a duration, `spawn` and `spawnTask` start a
    child task, `await` waits for a spawned task's value, and `concurrent`
