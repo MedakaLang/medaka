@@ -1,5 +1,5 @@
 # META
-source_lines=1055
+source_lines=1088
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/change_check.mdk — what a change of some files does to the diagnostics
@@ -40,7 +40,7 @@ import string.{
 }
 import support.char.{isDigit, isLower}
 import support.ordmap.{OrdMap, omEmpty}
-import support.path.{dirOf}
+import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, lookupAssoc}
 import tools.agent_symbols.{
   Checked(..), Snapshot, Source(..), checkedOnce, importsByModule,
@@ -172,6 +172,39 @@ importedBy table x = optionOr [] (hmGet x table)
 
 firstSegment : String -> String
 firstSegment spelling = optionOr spelling (head (split "." spelling))
+
+-- The files of [snap]'s project that import a module of a package among [packages].
+export
+packageReaders : Snapshot -> List String -> List String
+packageReaders snap packages =
+  let wanted = setOf packages
+  let readsOne path =
+    any
+      (any (m => isSome (hmGet (firstSegment m) wanted)))
+      (writtenImports snap path)
+  filter readsOne (map (s => s.scPath) (projectSources snap))
+
+-- The dependencies of the project at [root], by the names its imports use, through
+-- which it reads a project among [changed] (canonical directories): one of them, or
+-- one that depends on one of them in turn.
+export
+reachingPackages : String -> HashMap String Unit -> <IO> List String
+reachingPackages root changed =
+  -- The answer for each directory read.  One met again while it is being read
+  -- closes a cycle, which reaches nothing more.
+  let known = hmNew ()
+  let go dir =
+    let real = canonicalOrSelf dir
+    match hmGet real known
+      Some answer => answer
+      None =>
+        hmSet real False known
+        let answer =
+          isSome (hmGet real changed)
+            || any (dep => go (snd dep)) (readDeps dir)
+        hmSet real answer known
+        answer
+  map fst (filter (dep => go (snd dep)) (readDeps root))
 
 fileOfImport : String -> String -> String
 fileOfImport dir spelling = "\{dir}/\{replaceAll "." "/" spelling}.mdk"
@@ -1072,7 +1105,7 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "endsWith" false) (mem "replaceAll" false) (mem "split" false) (mem "stripPrefix" false) (mem "stripSuffix" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isDigit" false) (mem "isLower" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Checked" true) (mem "Snapshot" false) (mem "Source" true) (mem "checkedOnce" false) (mem "importsByModule" false) (mem "pathInSnapshot" false) (mem "projectSources" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "wasChecked" false) (mem "writtenImports" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "deltaOf" false))))
@@ -1092,6 +1125,10 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DFunDef false "importedBy" ((PVar "table") (PVar "x")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "x")) (EVar "table"))))
 (DTypeSig false "firstSegment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstSegment" ((PVar "spelling")) (EApp (EApp (EVar "optionOr") (EVar "spelling")) (EApp (EVar "head") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "spelling")))))
+(DTypeSig true "packageReaders" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "packageReaders" ((PVar "snap") (PVar "packages")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "setOf") (EVar "packages"))) (DoLet false true (PVar "readsOne") (ELam ((PVar "path")) (EApp (EApp (EVar "any") (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "firstSegment") (EVar "m"))) (EVar "wanted")))))) (EApp (EApp (EVar "writtenImports") (EVar "snap")) (EVar "path"))))) (DoExpr (EApp (EApp (EVar "filter") (EVar "readsOne")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scPath"))) (EApp (EVar "projectSources") (EVar "snap")))))))
+(DTypeSig true "reachingPackages" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "reachingPackages" ((PVar "root") (PVar "changed")) (EBlock (DoLet false false (PVar "known") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "go") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "known")) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "False")) (EVar "known"))) (DoLet false false (PVar "answer") (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EVar "any") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "dir"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "answer")) (EVar "known"))) (DoExpr (EVar "answer"))))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filter") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "root")))))))
 (DTypeSig false "fileOfImport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "fileOfImport" ((PVar "dir") (PVar "spelling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "spelling")))) (ELit (LString ".mdk"))))
 (DTypeSig false "remembered" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyCon "String") (TyVar "a"))))
@@ -1194,7 +1231,7 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "endsWith" false) (mem "replaceAll" false) (mem "split" false) (mem "stripPrefix" false) (mem "stripSuffix" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isDigit" false) (mem "isLower" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Checked" true) (mem "Snapshot" false) (mem "Source" true) (mem "checkedOnce" false) (mem "importsByModule" false) (mem "pathInSnapshot" false) (mem "projectSources" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "wasChecked" false) (mem "writtenImports" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "deltaOf" false))))
@@ -1214,6 +1251,10 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DFunDef false "importedBy" ((PVar "table") (PVar "x")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "x")) (EVar "table"))))
 (DTypeSig false "firstSegment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstSegment" ((PVar "spelling")) (EApp (EApp (EVar "optionOr") (EVar "spelling")) (EApp (EVar "head") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "spelling")))))
+(DTypeSig true "packageReaders" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "packageReaders" ((PVar "snap") (PVar "packages")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "setOf") (EVar "packages"))) (DoLet false true (PVar "readsOne") (ELam ((PVar "path")) (EApp (EApp (EDictApp "any") (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EApp (EVar "firstSegment") (EVar "m"))) (EVar "wanted")))))) (EApp (EApp (EVar "writtenImports") (EVar "snap")) (EVar "path"))))) (DoExpr (EApp (EApp (EMethodRef "filter") (EVar "readsOne")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scPath"))) (EApp (EVar "projectSources") (EVar "snap")))))))
+(DTypeSig true "reachingPackages" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "reachingPackages" ((PVar "root") (PVar "changed")) (EBlock (DoLet false false (PVar "known") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "go") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "known")) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "False")) (EVar "known"))) (DoLet false false (PVar "answer") (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "real")) (EVar "changed"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "dir"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "real")) (EVar "answer")) (EVar "known"))) (DoExpr (EVar "answer"))))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "dep")) (EApp (EVar "go") (EApp (EVar "snd") (EVar "dep"))))) (EApp (EVar "readDeps") (EVar "root")))))))
 (DTypeSig false "fileOfImport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "fileOfImport" ((PVar "dir") (PVar "spelling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "spelling")))) (ELit (LString ".mdk"))))
 (DTypeSig false "remembered" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyCon "String") (TyVar "a"))))

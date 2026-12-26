@@ -36,7 +36,7 @@ import string.{
 }
 import support.char.{isDigit, isLower}
 import support.ordmap.{OrdMap, omEmpty}
-import support.path.{dirOf}
+import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, lookupAssoc}
 import tools.agent_symbols.{
   Checked(..), Snapshot, Source(..), checkedOnce, importsByModule,
@@ -168,6 +168,39 @@ importedBy table x = optionOr [] (hmGet x table)
 
 firstSegment : String -> String
 firstSegment spelling = optionOr spelling (head (split "." spelling))
+
+-- The files of [snap]'s project that import a module of a package among [packages].
+export
+packageReaders : Snapshot -> List String -> List String
+packageReaders snap packages =
+  let wanted = setOf packages
+  let readsOne path =
+    any
+      (any (m => isSome (hmGet (firstSegment m) wanted)))
+      (writtenImports snap path)
+  filter readsOne (map (s => s.scPath) (projectSources snap))
+
+-- The dependencies of the project at [root], by the names its imports use, through
+-- which it reads a project among [changed] (canonical directories): one of them, or
+-- one that depends on one of them in turn.
+export
+reachingPackages : String -> HashMap String Unit -> <IO> List String
+reachingPackages root changed =
+  -- The answer for each directory read.  One met again while it is being read
+  -- closes a cycle, which reaches nothing more.
+  let known = hmNew ()
+  let go dir =
+    let real = canonicalOrSelf dir
+    match hmGet real known
+      Some answer => answer
+      None =>
+        hmSet real False known
+        let answer =
+          isSome (hmGet real changed)
+            || any (dep => go (snd dep)) (readDeps dir)
+        hmSet real answer known
+        answer
+  map fst (filter (dep => go (snd dep)) (readDeps root))
 
 fileOfImport : String -> String -> String
 fileOfImport dir spelling = "\{dir}/\{replaceAll "." "/" spelling}.mdk"

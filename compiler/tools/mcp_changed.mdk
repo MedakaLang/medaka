@@ -18,14 +18,18 @@ import driver.diagnostics.{diagIsError}
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
 import json.{Json(..), jArray, jObject}
 import list.{head, reverse, sort, take, unique}
-import string.{contains, endsWith, join, split, startsWith, stripPrefix, trim}
-import support.path.{canonicalOrSelf}
+import string.{
+  contains, endsWith, join, split, startsWith, stripPrefix, stripSuffix, trim
+}
+import support.path.{canonicalOrSelf, dirOf}
 import support.util.{gitAsksOnly}
 import tools.agent_symbols.{
   Coverage(..), Session, coverageOf, isCurrent, openSnapshot, pathInSnapshot,
   rootOf, snapshotRoot, sourceText
 }
-import tools.change_check.{ScopeCheck(..), Toolchain(..), checkScope}
+import tools.change_check.{
+  ScopeCheck(..), Toolchain(..), checkScope, packageReaders, reachingPackages
+}
 import tools.diagnostic_delta.{Finding(..)}
 import tools.import_hints.{withImportHints}
 import tools.mcp_edits.{findingFiles, profileText}
@@ -106,6 +110,34 @@ checkWithDependents session toolchain limit within files =
       else
         alone := file :: !alone)
     files
+  let changedRoots = reverse !order
+  let changed = hmNew ()
+  each (root => hmSet (canonicalOrSelf root) () changed) changedRoots
+  -- A project that reads a changed one has its files that import the changed
+  -- package checked as well.  The projects looked at are the working directory's
+  -- and the one each changed project lies inside.
+  let around = hmNew ()
+  let readingRoots = Ref []
+  each
+    (place =>
+      let home = rootOf stdlibDir place
+      let real = canonicalOrSelf home
+      if isNone (hmGet real around) && isProject stdlibDir home then
+        hmSet real Reading { rdPackages = [], rdFiles = [] } around
+        match reachingPackages home changed
+          [] => ()
+          packages =>
+            let snap = openSnapshot session stdlibDir home
+            match packageReaders snap packages
+              [] => ()
+              files =>
+                hmSet
+                  real
+                  Reading { rdPackages = packages, rdFiles = files }
+                  around
+                if isNone (hmGet real changed) then
+                  readingRoots := home :: !readingRoots)
+    ("." :: map dirAbove changedRoots)
   let reports =
     map
       (root =>
@@ -114,8 +146,12 @@ checkWithDependents session toolchain limit within files =
           toolchain
           limit
           (within, mayStart)
+          root
+          (optionOr
+            Reading { rdPackages = [], rdFiles = [] }
+            (hmGet (canonicalOrSelf root) around))
           (reverse (optionOr [] (hmGet root roots))))
-      (reverse !order)
+      (changedRoots ++ reverse !readingRoots)
   let several = length reports > 1
   Changed {
     cdFiles = flatMap (r => r.prFiles) reports,
@@ -128,6 +164,14 @@ checkWithDependents session toolchain limit within files =
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
   }
 
+-- The directory that holds the directory [dir].
+dirAbove : String -> String
+dirAbove dir
+  | dir == "." || endsWith ".." dir = "\{dir}/.."
+  | otherwise = match dirOf (optionOr dir (stripSuffix "/" dir))
+    "" => "/"
+    above => above
+
 -- Whether [file] is in a project: under a manifest, or in the library.
 export
 inProject : String -> String -> <IO> Bool
@@ -137,6 +181,10 @@ isProject : String -> String -> <IO> Bool
 isProject stdlibDir root =
   fileExists "\{root}/medaka.toml"
     || canonicalOrSelf root == canonicalOrSelf stdlibDir
+
+-- What a project reads of the changed ones: the packages it reads them through,
+-- and its files that import one.
+data Reading = Reading { rdPackages : List String, rdFiles : List String }
 
 data ProjectReport = ProjectReport {
   prRoot : String,
@@ -152,14 +200,18 @@ projectReport : Session ->
   Toolchain ->
   Int ->
   (Option Int, Unit -> <IO> Bool) ->
+  String ->
+  Reading ->
   List String ->
   <IO> ProjectReport
-projectReport session toolchain limit (within, mayStart) files =
+projectReport session toolchain limit (within, mayStart) root reading files =
   let stdlibDir = toolchain.tcStdlibDir
-  let snap = openSnapshot session stdlibDir (optionOr "." (head files))
+  let snap = openSnapshot session stdlibDir (optionOr root (head files))
   let held = filterMap (pathInSnapshot snap) files
   let outside = filter (f => isNone (pathInSnapshot snap f)) files
-  let scoped = checkScope toolchain snap limit mayStart held
+  let importing = filter (p => not (any (== p) held)) reading.rdFiles
+  let subjects = held ++ importing
+  let scoped = checkScope toolchain snap limit mayStart subjects
   let check = { scoped | skFindings = withImportHints snap scoped.skFindings }
   let asked = hmNew ()
   each (p => hmSet p () asked) held
@@ -177,7 +229,7 @@ projectReport session toolchain limit (within, mayStart) files =
       (map
         (f => { f | fdFile = shown f.fdFile })
         (filter (f => diagIsError f.fdDiag || isAsked f) check.skFindings))
-  let tests = filter (endsWith "_test.mdk") (held ++ check.skDependents)
+  let tests = filter (endsWith "_test.mdk") (subjects ++ check.skDependents)
   let found = match (length errors, length warnings)
     (0, 0) => "no errors"
     (e, 0) => counted e "error"
@@ -189,11 +241,21 @@ projectReport session toolchain limit (within, mayStart) files =
   let dependents = match length check.skDependents
     0 => "which no other file of the project depends on"
     1 if reached == 1 =>
-      "and the 1 file that depends on \{themOrIt (length held)}"
+      "and the 1 file that depends on \{themOrIt (length subjects)}"
     n if reached == n =>
-      "and the \{intToString n} files that depend on \{themOrIt (length held)}"
+      "and the \{intToString n} files that depend on \{themOrIt (length subjects)}"
     n =>
-      "and \{intToString reached} of the \{counted n "file"} that depend on \{themOrIt (length held)}"
+      "and \{intToString reached} of the \{counted n "file"} that depend on \{themOrIt (length subjects)}"
+  let importers = match length importing
+    1 => "the 1 file that imports \{changedPackages reading.rdPackages}"
+    n =>
+      "the \{intToString n} files that import \{changedPackages reading.rdPackages}"
+  let comma =
+    if isEmpty importing || not (isEmpty check.skDependents) then "" else ","
+  let subject = match (held, importing)
+    (_, []) => counted (length held) "file"
+    ([], _) => importers
+    _ => "\{counted (length held) "file"}, \{importers}"
   let ran = check.skMade
   let left = check.skWaiting + check.skLeft
   let seconds = if check.skWaiting > 0 then within else None
@@ -204,7 +266,7 @@ projectReport session toolchain limit (within, mayStart) files =
     _ =>
       "that takes \{counted left "more check"} of a program; this call made \{intToString ran}, and a larger `limit` makes more"
   let headline =
-    "Checked \{counted (length held) "file"} \{dependents}, with this compiler\{profileText check.skProfile}: \{found}."
+    "Checked \{subject}\{comma} \{dependents}, with this compiler\{profileText check.skProfile}: \{found}."
   let stale =
     if isCurrent stdlibDir snap then
       []
@@ -240,25 +302,42 @@ projectReport session toolchain limit (within, mayStart) files =
           check.skUntyped
         ++ listed "Tests that reach these files" tests
         ++ stale,
-    prJson = jObject [
-      ("root", JString (snapshotRoot snap)),
-      ("files", names held),
-      ("dependentCount", JInt (length check.skDependents)),
-      ("entries", names check.skEntries),
-      ("checkedTogether", JInt check.skJoint),
-      ("asModulesOnly", names check.skAsModules),
-      ("unchecked", names check.skUnchecked),
-      ("checksMade", JInt ran),
-      ("checksLeft", JInt left),
-      ("stoppedAfterSeconds", option JNull JInt seconds),
-      ("untyped", names check.skUntyped),
-      ("tests", names tests),
-      ("warningsLeftOut", JInt leftOut),
-      ("profile", option JNull JString check.skProfile),
-    ],
+    prJson =
+      jObject
+        ([
+            ("root", JString (snapshotRoot snap)),
+            ("files", names held),
+          ]
+          ++ (if isEmpty importing then
+            []
+          else
+            [
+              ("changedPackages", jArray (map JString reading.rdPackages)),
+              ("importers", names importing),
+            ])
+          ++ [
+            ("dependentCount", JInt (length check.skDependents)),
+            ("entries", names check.skEntries),
+            ("checkedTogether", JInt check.skJoint),
+            ("asModulesOnly", names check.skAsModules),
+            ("unchecked", names check.skUnchecked),
+            ("checksMade", JInt ran),
+            ("checksLeft", JInt left),
+            ("stoppedAfterSeconds", option JNull JInt seconds),
+            ("untyped", names check.skUntyped),
+            ("tests", names tests),
+            ("warningsLeftOut", JInt leftOut),
+            ("profile", option JNull JString check.skProfile),
+          ]),
     prErrors = length errors,
     prOutside = outside,
   }
+
+-- "the changed package `d`", of one or several.
+changedPackages : List String -> String
+changedPackages [one] = "the changed package `\{one}`"
+changedPackages several =
+  "the changed packages \{join ", " (map (p => "`\{p}`") several)}"
 
 themOrIt : Int -> String
 themOrIt 1 = "it"
