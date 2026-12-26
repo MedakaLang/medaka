@@ -248,9 +248,9 @@ projectReport session toolchain limit (within, mayStart) root reading files =
     n =>
       "and \{intToString reached} of the \{counted n "file"} that depend on \{themOrIt (length subjects)}"
   let importers = match length importing
-    1 => "the 1 file that imports \{changedPackages reading.rdPackages}"
+    1 => "the 1 file that imports \{reachedPackages reading.rdPackages}"
     n =>
-      "the \{intToString n} files that import \{changedPackages reading.rdPackages}"
+      "the \{intToString n} files that import \{reachedPackages reading.rdPackages}"
   let comma =
     if isEmpty importing || not (isEmpty check.skDependents) then "" else ","
   let subject = match (held, importing)
@@ -313,7 +313,7 @@ projectReport session toolchain limit (within, mayStart) root reading files =
             []
           else
             [
-              ("changedPackages", jArray (map JString reading.rdPackages)),
+              ("reachedPackages", jArray (map JString reading.rdPackages)),
               ("importers", names importing),
             ])
           ++ [
@@ -334,11 +334,12 @@ projectReport session toolchain limit (within, mayStart) root reading files =
     prOutside = outside,
   }
 
--- "the changed package `d`", of one or several.
-changedPackages : List String -> String
-changedPackages [one] = "the changed package `\{one}`"
-changedPackages several =
-  "the changed packages \{join ", " (map (p => "`\{p}`") several)}"
+-- "a package the change reaches (`d`)", of one or several: the package may be
+-- the changed project or one that depends on it.
+reachedPackages : List String -> String
+reachedPackages [one] = "a package the change reaches (`\{one}`)"
+reachedPackages several =
+  "packages the change reaches (\{join ", " (map (p => "`\{p}`") several)})"
 
 themOrIt : Int -> String
 themOrIt 1 = "it"

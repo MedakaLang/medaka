@@ -470,7 +470,7 @@ test "a dependency on a cycle of dependencies reaches what the cycle reaches" =
           "both dependencies reach the change",
           expectEqual
             [None, Some (jArray [JString "a", JString "b"])]
-            (map (get "changedPackages") projects),
+            (map (get "reachedPackages") projects),
         ),
         (
           "so the program that imports the second is checked",
@@ -510,14 +510,14 @@ test "a change in a dependency is checked in the project that reads it" =
             ]
             (map
               (project =>
-                (get "changedPackages" project, get "importers" project))
+                (get "reachedPackages" project, get "importers" project))
               projects),
         ),
         (
           "and what the change breaks there is reported",
           expectTextContainsAll
             [
-              "Checked the 1 file that imports the changed package `d`, which no other file of the project depends on",
+              "Checked the 1 file that imports a package the change reaches (`d`), which no other file of the project depends on",
               "performs <FileRead \"other/a.txt\"> where only <FileRead \"cfg/*\", Stdout> is allowed",
             ]
             (textOf answer),

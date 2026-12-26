@@ -136,9 +136,10 @@ a tool error. The server continues handling subsequent requests.
   projects, each part starts `In <root>:`.
 - **A project that reads a changed one is checked too.** When a changed file is in a
   dependency of the project at the working directory, or of the project its own project
-  lies inside, the files of that project that import the changed package are checked
+  lies inside, the files of that project that import a package the change reaches
+  (the changed project, or one that depends on it) are checked
   with their dependents, under a line `In <root>:`. Its member of the document names
-  them in `importers`, with `changedPackages`. They count as files asked for, so
+  them in `importers`, with `reachedPackages`. They count as files asked for, so
   `limit` and `seconds` bound their dependents and not them. Other projects that
   depend on the changed one are not looked for.
 - **A program is checked as a program.** A changed file, or a dependent, that declares
