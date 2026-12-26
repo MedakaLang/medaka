@@ -149,6 +149,9 @@ gh issue list --label known-red                   # check BEFORE diagnosing a re
 - ⚠️ **[W-QUIETER]** A fix that makes a defect **quieter** (loud → silent) is a severity
   INCREASE. If a fix turns "returned nothing" into "returns something", that something is
   untested by construction, so test it from the spec.
+- ⚠️ **[W-EFFECT-CLAIM]** The effect claim covers what a program asks its runtime for. Its OWN
+  call over its row or bound is an S0; what a started program or foreign code reaches is not, and
+  the kernel profile is a frozen backstop, not hunted. `docs/design/HOST-AUTHORITY-DESIGN.md` §13.
 - ⚠️ **[W-VERIFIED-VS-REPRO]** Reproduce before you fix. Closing an issue as already-fixed is a
   good outcome.
 - `.claude/workstreams/` holds per-workstream domain knowledge; read the one for your labels

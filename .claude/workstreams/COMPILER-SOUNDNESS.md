@@ -101,6 +101,27 @@ discarded stdout on panic**, so a `println` probe returned nothing whether the p
 
 ---
 
+## Effects: where the claim stops (Val, 2026-12-26)
+
+The effect claim covers **what a program asks its runtime for**. Read
+`docs/design/HOST-AUTHORITY-DESIGN.md` §13 before you file, fix or hunt an effects issue.
+
+- **A hole in the claim (S0):** a program's own call performs an effect its row does not list,
+  or reaches a file, program or host its bound does not admit; a tool (`manifest`,
+  `check-policy`, `check --changed`, the MCP server, a kept result) gives a verdict the checker
+  would not.
+- **Not a hole in the claim:** what a started program or foreign code reaches; the kernel profile
+  (Landlock, the system-call filter) being wider or narrower than a policy. The profile is a
+  backstop, on by default, and its scope is frozen: no new rule, filter row or macOS profile
+  without a new word from Val. A correct program it refuses is still an S1.
+- **Hunt** the checker, the rows on the primitives, the runtime's primitives as a program's own
+  calls reach them, and the verdict tools. Do not hunt the profile.
+- **Do not extend the path-text hold** in `runtime/medaka_rt.c` (macOS, the tree evaluator, the
+  program a run starts), and do not point-fix #3585 (check-then-use race) or #3644 (existence
+  oracle through `..`), until the trial of held directories named in §13 has reported.
+- A change to the runtime's authority code gets a reviewer who is not its author before it
+  merges.
+
 ## ⚠️ Practical traps (each cost real time)
 
 - **`stdlib/core.mdk` is THE PRELUDE.** Blast radius: **5 golden families, ~120 files, 7 gates** — and

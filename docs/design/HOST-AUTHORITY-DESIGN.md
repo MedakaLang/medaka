@@ -8,6 +8,12 @@ Rule 1 holds on Linux for the primitives that open a file, act on an entry
 or ask what a file is; the program a run starts is not held (§11). Epic #5690 (EPIC: checkable
 agents), after milestone C1.
 
+**Narrowed by Val on 2026-12-26 (§13).** The claim covers what a program asks
+its runtime for. Rule 2, the kernel's hold, stays on by default as a backstop
+and is no longer part of the claim, and its scope is frozen. The next step for
+Rule 1 is a trial of its strong form (§3), a directory held from the moment a
+bound is entered. Read §13 before acting on anything below that it changes.
+
 ## 1. The problem, stated once
 
 A parameterised label judges a **name**: a path, a program name, a host name.
@@ -633,3 +639,128 @@ start. Neither is built.
 **Left.** macOS (Seatbelt for the profile; no `Net` by host name, no
 system-call filter); a profile for `medaka test`; a note at build time when a
 row grants `Exec` without `Net`, since a started `curl` then has no network.
+
+## 13. Where the claim stops
+
+Decided by Val on 2026-12-26. Asked whether the work of §§8 to 12 was the
+right path, she chose this, in the words put to her:
+
+> Redraw the claim. The claim covers what the program asks its runtime for.
+> The kernel profile stays on by default as a backstop, stated coarsely,
+> outside the claim; I stop hunting it and fix only refusals of correct
+> programs. Next host work is a spike of held-directory file primitives.
+
+Two other courses were put to her and passed over: keeping the kernel's hold
+inside the claim and carrying it to macOS, and building a host of Medaka's own
+now (the program run with no authority of the operating system's, in
+WebAssembly or behind a process that performs each operation for it).
+
+### Why
+
+The effects design assumes a host that hands a program its capabilities
+(`docs/spec/EFFECTS-SEMANTICS.md` §7, "the host is the handler"). A native
+process is handed everything its user has. The work of §§8 to 12 makes up for
+that twice. The runtime guards each call: it opens by name with the user's
+whole authority, asks the system where the open file is, and compares the text
+of that path with the bound (`mdk_open_held`). The kernel profile then states
+the same manifest a second time, in Landlock's terms: files that exist when
+the run starts, and whole directories. The two do not agree, which is where
+the lists of "wider" and "narrower" in the threat model come from.
+
+What was measured on 2026-12-26, on `main` at `b8c151103`:
+
+- `runtime/medaka_rt.c` had 7,092 lines on 2026-12-18 and 11,537 eight days
+  later.
+- The threat-model page was first written on 2026-12-19 and had 786 lines,
+  about 270 of them rules of the kernel profile.
+- The independent review of each of PRs #5877, #5880, #5885, #5888 and #5895
+  found a fault to fix.
+- §3 says "a correct program never meets the kernel's refusal". That no
+  longer holds: the page lists about a dozen correct programs the kernel
+  refuses (a rename into a directory with more rights, a directory removed and
+  made again, a pattern on a directory that is not there yet).
+- The kernel's hold exists on Linux 6.2 and later, on two processors.
+- The language side converges. The last three passes of #5684 (the
+  adversarial hunt) and hunt rounds 6 and 7 found no program that did more
+  than its row or its file bound; round 8 found one S0, in the files
+  `check --changed` selects, and none in the checker.
+
+A limit on what any native program does to a machine is the claim of an
+operating-system sandbox. Dedicated projects have not finished that claim, and
+it is not what Medaka adds. What Medaka adds is known before the run, for each
+function and each dependency: what the program will ask for.
+
+### What follows
+
+Val chose the sentence above. The list below is the implementer's reading of
+it, and each line can be overturned.
+
+| A finding | Is |
+|---|---|
+| A program's own call performs an effect its row does not list, or reaches a file, program or host its bound does not admit | a hole in the claim: S0, as before |
+| A tool gives a verdict the checker would not (`manifest`, `check-policy`, `check --changed`, the MCP server, a kept result) | a hole in the claim, as before |
+| A correct program is refused by the kernel profile | loud breakage: S1, as before |
+| A program the run started, or foreign code, reaches something the manifest does not name | not a hole in the claim. A line for the hardening notes at most |
+| The kernel profile is wider or narrower than a policy for a started program | not a hole in the claim |
+| The kernel profile turns out to be the only thing that holds a program's own call | a hole in the claim, to be closed in the runtime's own check and not in the profile |
+
+- **Hunts** cover the checker, the rows written on the primitives, the
+  runtime's primitives as the program's own calls reach them, and every tool
+  that gives a verdict. They do not cover the Landlock rules, the system-call
+  filter, or what a started program can reach.
+- **The kernel profile** stays as built and on by default. No rule, filter
+  row, newer Landlock interface or macOS profile is added without a new word
+  from Val. Nothing of it is removed. Where the profile and a correct
+  program disagree, the profile gives way: the refusal is fixed by widening
+  the profile, where §12 wrote such a refusal down as a limit. Its tests stay
+  as regression tests; none is added to pin what a started program reaches.
+  The remarks of §3 stay: they say when a grant is not a bound, which is a
+  statement about the claim. Two rulings of hers tie a run to the profile and
+  stand until she changes them: `run --policy` refuses to start on a kernel
+  that cannot hold it (§9), and a built binary there runs unheld (§12).
+- **macOS.** §12 records that the macOS gaps were to be closed later. A
+  kernel profile for macOS is no longer planned under this decision. The gap
+  in a program's own file calls there is what the trial below aims at. This
+  was pointed out to Val on 2026-12-26, and she can restore the profile.
+- **Review.** A change to the runtime's authority code is read by a reviewer
+  who is not its author before it merges. Each such review so far found a
+  fault.
+- **Where the runtime holds** has to be stated with the claim. Today a
+  program's own file call is held on Linux by the bytecode engine and by a
+  built binary. On macOS, and under the tree evaluator on every system, a
+  bound is compared as path text and nothing is held, so the race of #3585
+  (check-then-use race) is open there against the claim itself.
+- **Rule 1's next step is a trial of its strong form** (§3): a descriptor for
+  each element of a bound, taken when the bound is entered, and every path
+  resolved beneath it by the kernel. It needs no `/proc`. macOS has the same
+  primitive in its current headers (`O_RESOLVE_BENEATH` for `openat`, in
+  `bsd/sys/fcntl.h` of xnu; which release first had it was not confirmed).
+  The trial measures which entries of the threat model it removes, which
+  correct programs it refuses, and what a call costs, before anything is
+  proposed for building. Until it reports, the form of §10 is not extended:
+  no hold on macOS by `F_GETPATH`, none in the tree evaluator, none for the
+  program a run starts (§11), and no separate fix for #3585 or #3644
+  (existence oracle through `..`). Two questions it has to answer are a bound
+  on a directory that is not there when the bound is entered, and a grant
+  with no bound around the call.
+- **The threat-model page** is to be organised by who the opponent is, the
+  program's source, with the kernel's rules moved to a page of hardening
+  notes. The public wording and the deploy are Val's.
+- **A temporary file** is inside the claim without the profile:
+  `makeTempDir` carries `FileWrite` over the whole domain, so a program that
+  makes one shows that in its manifest. The run's private directory of §9
+  serves started programs.
+- **`Exec` and `FFI` hand authority on**, as §2 says, and the claim says
+  which program starts and that foreign code is called, no more. The answer
+  inside the language is a library of typed operations over a tool, so that a
+  policy can deny `Exec` itself (epic #4412, capability-checked agent
+  scripts, milestone A2, not started). It needs something the language lacks:
+  a body may perform less than its signature and never more, so a library
+  cannot yet put a label of its own in place of `Exec`.
+- **A host of Medaka's own** was not chosen and is not ruled out. The reason
+  to take it up would be a need to run hostile Medaka, such as plugins, where
+  a fault in the checker or the runtime must not be an escape. It does not
+  remove the handoff of `Exec`: a native program needs the operating system's
+  sandbox whatever runs its parent.
+- **The static system is unchanged.** Rows, authorities and the solver are as
+  they were.
