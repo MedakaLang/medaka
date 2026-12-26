@@ -1,5 +1,5 @@
 # META
-source_lines=1105
+source_lines=1169
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable string of bytes.
@@ -372,14 +372,86 @@ matchesAtGo nb hb i pos n =
   else
     False
 
-indexOfWithinGo : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Option Int
-indexOfWithinGo nb nlen hb pos lastPos =
-  if pos > lastPos then
-    None
-  else if matchesAtGo nb hb 0 pos nlen then
-    Some pos
+-- The number of bytes from the start of `nb` that equal `hb`'s from `pos` on.
+sharedAt : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Int
+sharedAt nb nlen hb pos i =
+  if i < nlen && byteBlockGetUnsafe i nb == byteBlockGetUnsafe (pos + i) hb then
+    sharedAt nb nlen hb pos (i + 1)
   else
-    indexOfWithinGo nb nlen hb (pos + 1) lastPos
+    i
+
+-- The first occurrence that starts in `[lo, lastPos]`. Each position is
+-- compared from the needle's first byte while such comparisons stay cheap,
+-- as they do in almost every search. Once the bytes read twice pass a multiple
+-- of the distance covered, the rest is searched by `prefixSearch`, so the cost
+-- is linear for every needle.
+indexOfWithinGo : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Option Int
+indexOfWithinGo nb nlen hb lo lastPos = go lo (4 * nlen)
+  where
+    go pos spare
+      | pos > lastPos = None
+      | otherwise =
+        let same = sharedAt nb nlen hb pos 0
+        if same == nlen then
+          Some pos
+        else if same > spare then
+          prefixSearch False nb nlen hb pos (lastPos + nlen)
+        else
+          go (pos + 1) (spare - same + 4)
+
+-- The last occurrence, found the same way from the other end.
+lastIndexOfGo : Bytes -> Bytes -> Option Int
+lastIndexOfGo (Bytes nb) (Bytes hb) = go (byteBlockLength hb - nlen) (4 * nlen)
+  where
+    nlen = byteBlockLength nb
+    go pos spare
+      | pos < 0 = None
+      | otherwise =
+        let same = sharedAt nb nlen hb pos 0
+        if same == nlen then
+          Some pos
+        else if same > spare then
+          prefixSearch True nb nlen hb 0 (pos + nlen)
+        else
+          go (pos - 1) (spare - same + 4)
+
+-- The first occurrence in `[lo, hi)`, or the last when `wantLast`, by the
+-- search of Knuth, Morris and Pratt: `borders[i]` is the length of the longest
+-- proper prefix of the needle that also ends at its index `i`, so no byte of
+-- the text is read twice.
+prefixSearch : Bool -> ByteBlock -> Int -> ByteBlock -> Int -> Int -> Option Int
+prefixSearch wantLast nb nlen hb lo hi =
+  let borders = arrayMake nlen 0
+  fillBorders borders nb nlen 1 0
+  go borders lo 0 None
+  where
+    go borders pos matched found
+      | pos >= hi = found
+      | otherwise =
+        let now = extendPrefix borders nb matched (byteBlockGetUnsafe pos hb)
+        if now < nlen then
+          go borders (pos + 1) now found
+        else if wantLast then
+          let next = arrayGetUnsafe (nlen - 1) borders
+          go borders (pos + 1) next (Some (pos + 1 - nlen))
+        else
+          Some (pos + 1 - nlen)
+
+fillBorders : Array Int -> ByteBlock -> Int -> Int -> Int -> Unit
+fillBorders borders nb nlen i matched
+  | i >= nlen = ()
+  | otherwise =
+    let now = extendPrefix borders nb matched (byteBlockGetUnsafe i nb)
+    arraySetUnsafe i now borders
+    fillBorders borders nb nlen (i + 1) now
+
+-- The length of the longest prefix of the needle that ends with the byte `b`
+-- after `matched` matching bytes. `matched` is below the needle's length.
+extendPrefix : Array Int -> ByteBlock -> Int -> Int -> Int
+extendPrefix borders nb matched b
+  | byteBlockGetUnsafe matched nb == b = matched + 1
+  | matched == 0 = 0
+  | otherwise = extendPrefix borders nb (arrayGetUnsafe (matched - 1) borders) b
 
 {- | The index of the first occurrence of `needle` within `[lo, hi)`, or
    `None`.
@@ -431,18 +503,7 @@ export
 lastIndexOf : Bytes -> Bytes -> Option Int
 lastIndexOf needle haystack
   | isEmpty needle = Some (length haystack)
-  | otherwise = lastIndexOfGo needle haystack 0 None
-
--- Walks forward from each hit, advancing one byte so overlapping matches
--- still count, and keeps the latest. Searching the tail `[from, length)` in
--- place rather than slicing it out keeps the walk allocation-free: the tail
--- copy is `O(length)` per hit, so a needle that hits often costs quadratic
--- bytes.
-lastIndexOfGo : Bytes -> Bytes -> Int -> Option Int -> Option Int
-lastIndexOfGo needle haystack from acc =
-  match indexOfWithin from (length haystack) needle haystack
-    None => acc
-    Some i => lastIndexOfGo needle haystack (i + 1) (Some i)
+  | otherwise = lastIndexOfGo needle haystack
 
 {- | Whether `needle` occurs anywhere in `haystack`. The empty needle occurs
    in every byte string.
@@ -807,12 +868,15 @@ export impl Hashable Bytes where
 hexDigit : Int -> Char
 hexDigit n = optionOr '?' (Char.fromDigit n)
 
-debugBytesHex : ByteBlock -> Int -> Int -> String
-debugBytesHex bb i n
-  | i >= n = ""
-  | otherwise =
-    let b = byteBlockGetUnsafe i bb
-    "\{hexDigit (shiftRight b 4)}\{hexDigit (bitAnd b 15)}\{debugBytesHex bb (i + 1) n}"
+debugBytesHex : ByteBlock -> String
+debugBytesHex bb =
+  stringFromChars (arrayMakeWith (2 * byteBlockLength bb) (hexDigitAt bb))
+
+-- The digit at index `i` of the block's hexadecimal text.
+hexDigitAt : ByteBlock -> Int -> Char
+hexDigitAt bb i =
+  let b = byteBlockGetUnsafe (shiftRight i 1) bb
+  hexDigit (if bitAnd i 1 == 0 then shiftRight b 4 else bitAnd b 15)
 
 {- | Renders as `Bytes "<hex>"`: lowercase, two digits per byte, with no
    separator between bytes. The rendering differs from that of the
@@ -823,7 +887,7 @@ debugBytesHex bb i n
    > debug (fromArrayAssumeByteDomain [||])
    "Bytes \"\"" -}
 export impl Debug Bytes where
-  debug (Bytes bb) = "Bytes \"\{debugBytesHex bb 0 (byteBlockLength bb)}\""
+  debug (Bytes bb) = "Bytes \"\{debugBytesHex bb}\""
 
 -- > debug (encodeUtf8 "hi") /= debug [|104, 105|]
 -- True
@@ -1154,16 +1218,24 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "elemIndexWithin" ((PVar "lo") (PVar "hi") (PVar "v") (PCon "Bytes" (PVar "bb"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "bb"))) (DoLet false false (PVar "lo'") (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EVar "min") (EVar "lo")) (EVar "n")))) (DoLet false false (PVar "hi'") (EIf (EBinOp "<" (EVar "hi") (EVar "lo'")) (EVar "lo'") (EApp (EApp (EVar "min") (EVar "hi")) (EVar "n")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "searchRange") (EApp (EVar "u8ToInt") (EVar "v"))) (EVar "bb")) (EVar "lo'")) (EVar "hi'")))))
 (DTypeSig false "matchesAtGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))))
 (DFunDef false "matchesAtGo" ((PVar "nb") (PVar "hb") (PVar "i") (PVar "pos") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "nb")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EBinOp "+" (EVar "pos") (EVar "i"))) (EVar "hb"))) (EApp (EApp (EApp (EApp (EApp (EVar "matchesAtGo") (EVar "nb")) (EVar "hb")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "pos")) (EVar "n")) (EVar "False"))))
+(DTypeSig false "sharedAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))))
+(DFunDef false "sharedAt" ((PVar "nb") (PVar "nlen") (PVar "hb") (PVar "pos") (PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "nlen")) (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "nb")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EBinOp "+" (EVar "pos") (EVar "i"))) (EVar "hb")))) (EApp (EApp (EApp (EApp (EApp (EVar "sharedAt") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "i")))
 (DTypeSig false "indexOfWithinGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "indexOfWithinGo" ((PVar "nb") (PVar "nlen") (PVar "hb") (PVar "pos") (PVar "lastPos")) (EIf (EBinOp ">" (EVar "pos") (EVar "lastPos")) (EVar "None") (EIf (EApp (EApp (EApp (EApp (EApp (EVar "matchesAtGo") (EVar "nb")) (EVar "hb")) (ELit (LInt 0))) (EVar "pos")) (EVar "nlen")) (EApp (EVar "Some") (EVar "pos")) (EApp (EApp (EApp (EApp (EApp (EVar "indexOfWithinGo") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "lastPos")))))
+(DFunDef false "indexOfWithinGo" ((PVar "nb") (PVar "nlen") (PVar "hb") (PVar "lo") (PVar "lastPos")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "spare")) (EIf (EBinOp ">" (EVar "pos") (EVar "lastPos")) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "same") (EApp (EApp (EApp (EApp (EApp (EVar "sharedAt") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EVar "same") (EVar "nlen")) (EApp (EVar "Some") (EVar "pos")) (EIf (EBinOp ">" (EVar "same") (EVar "spare")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prefixSearch") (EVar "False")) (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (EBinOp "+" (EVar "lastPos") (EVar "nlen"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "-" (EVar "spare") (EVar "same")) (ELit (LInt 4)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "lo")) (EBinOp "*" (ELit (LInt 4)) (EVar "nlen")))))
+(DTypeSig false "lastIndexOfGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "lastIndexOfGo" ((PCon "Bytes" (PVar "nb")) (PCon "Bytes" (PVar "hb"))) (ELetGroup ((lgb "nlen" (clause () (EApp (EVar "byteBlockLength") (EVar "nb")))) (lgb "go" (clause ((PVar "pos") (PVar "spare")) (EIf (EBinOp "<" (EVar "pos") (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "same") (EApp (EApp (EApp (EApp (EApp (EVar "sharedAt") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EVar "same") (EVar "nlen")) (EApp (EVar "Some") (EVar "pos")) (EIf (EBinOp ">" (EVar "same") (EVar "spare")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prefixSearch") (EVar "True")) (EVar "nb")) (EVar "nlen")) (EVar "hb")) (ELit (LInt 0))) (EBinOp "+" (EVar "pos") (EVar "nlen"))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "-" (EVar "spare") (EVar "same")) (ELit (LInt 4)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EBinOp "-" (EApp (EVar "byteBlockLength") (EVar "hb")) (EVar "nlen"))) (EBinOp "*" (ELit (LInt 4)) (EVar "nlen")))))
+(DTypeSig false "prefixSearch" (TyFun (TyCon "Bool") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))))
+(DFunDef false "prefixSearch" ((PVar "wantLast") (PVar "nb") (PVar "nlen") (PVar "hb") (PVar "lo") (PVar "hi")) (ELetGroup ((lgb "go" (clause ((PVar "borders") (PVar "pos") (PVar "matched") (PVar "found")) (EIf (EBinOp ">=" (EVar "pos") (EVar "hi")) (EVar "found") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EApp (EVar "extendPrefix") (EVar "borders")) (EVar "nb")) (EVar "matched")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "pos")) (EVar "hb")))) (DoExpr (EIf (EBinOp "<" (EVar "now") (EVar "nlen")) (EApp (EApp (EApp (EApp (EVar "go") (EVar "borders")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "now")) (EVar "found")) (EIf (EVar "wantLast") (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "nlen") (ELit (LInt 1)))) (EVar "borders"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "borders")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "next")) (EApp (EVar "Some") (EBinOp "-" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "nlen")))))) (EApp (EVar "Some") (EBinOp "-" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "nlen"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBlock (DoLet false false (PVar "borders") (EApp (EApp (EVar "arrayMake") (EVar "nlen")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "fillBorders") (EVar "borders")) (EVar "nb")) (EVar "nlen")) (ELit (LInt 1))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "borders")) (EVar "lo")) (ELit (LInt 0))) (EVar "None"))))))
+(DTypeSig false "fillBorders" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
+(DFunDef false "fillBorders" ((PVar "borders") (PVar "nb") (PVar "nlen") (PVar "i") (PVar "matched")) (EIf (EBinOp ">=" (EVar "i") (EVar "nlen")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EApp (EVar "extendPrefix") (EVar "borders")) (EVar "nb")) (EVar "matched")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "nb")))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "now")) (EVar "borders"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "fillBorders") (EVar "borders")) (EVar "nb")) (EVar "nlen")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "now")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "extendPrefix" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "extendPrefix" ((PVar "borders") (PVar "nb") (PVar "matched") (PVar "b")) (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "matched")) (EVar "nb")) (EVar "b")) (EBinOp "+" (EVar "matched") (ELit (LInt 1))) (EIf (EBinOp "==" (EVar "matched") (ELit (LInt 0))) (ELit (LInt 0)) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "extendPrefix") (EVar "borders")) (EVar "nb")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "matched") (ELit (LInt 1)))) (EVar "borders"))) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "indexOfWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DFunDef false "indexOfWithin" ((PVar "lo") (PVar "hi") (PCon "Bytes" (PVar "nb")) (PCon "Bytes" (PVar "bb"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "bb"))) (DoLet false false (PVar "lo'") (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EVar "min") (EVar "lo")) (EVar "n")))) (DoLet false false (PVar "hi'") (EIf (EBinOp "<" (EVar "hi") (EVar "lo'")) (EVar "lo'") (EApp (EApp (EVar "min") (EVar "hi")) (EVar "n")))) (DoLet false false (PVar "nlen") (EApp (EVar "byteBlockLength") (EVar "nb"))) (DoExpr (EIf (EBinOp "==" (EVar "nlen") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "lo'")) (EApp (EApp (EApp (EApp (EApp (EVar "indexOfWithinGo") (EVar "nb")) (EVar "nlen")) (EVar "bb")) (EVar "lo'")) (EBinOp "-" (EVar "hi'") (EVar "nlen")))))))
 (DTypeSig true "indexOf" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "indexOf" ((PVar "needle") (PVar "bytes")) (EApp (EApp (EApp (EApp (EVar "indexOfWithin") (ELit (LInt 0))) (EApp (EVar "length") (EVar "bytes"))) (EVar "needle")) (EVar "bytes")))
 (DTypeSig true "lastIndexOf" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "lastIndexOf" ((PVar "needle") (PVar "haystack")) (EIf (EApp (EVar "isEmpty") (EVar "needle")) (EApp (EVar "Some") (EApp (EVar "length") (EVar "haystack"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "lastIndexOfGo") (EVar "needle")) (EVar "haystack")) (ELit (LInt 0))) (EVar "None")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "lastIndexOfGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "lastIndexOfGo" ((PVar "needle") (PVar "haystack") (PVar "from") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "indexOfWithin") (EVar "from")) (EApp (EVar "length") (EVar "haystack"))) (EVar "needle")) (EVar "haystack")) (arm (PCon "None") () (EVar "acc")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EApp (EVar "lastIndexOfGo") (EVar "needle")) (EVar "haystack")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "Some") (EVar "i"))))))
+(DFunDef false "lastIndexOf" ((PVar "needle") (PVar "haystack")) (EIf (EApp (EVar "isEmpty") (EVar "needle")) (EApp (EVar "Some") (EApp (EVar "length") (EVar "haystack"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lastIndexOfGo") (EVar "needle")) (EVar "haystack")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "contains" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyCon "Bool"))))
 (DFunDef false "contains" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig true "startsWith" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyCon "Bool"))))
@@ -1219,9 +1291,11 @@ utf8Valid bb = validate 0 n == n
 (DImpl true "Hashable" ((TyCon "Bytes")) () ((im "hash" ((PCon "Bytes" (PVar "bb"))) (EApp (EApp (EApp (EApp (EVar "hashGo") (ELit (LInt 0))) (EVar "bb")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "bb"))))))
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "hexDigit" ((PVar "n")) (EApp (EApp (EVar "optionOr") (ELit (LChar "?"))) (EApp (EVar "Char.fromDigit") (EVar "n"))))
-(DTypeSig false "debugBytesHex" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "debugBytesHex" ((PVar "bb") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit (LString "")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bb"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "hexDigit") (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "hexDigit") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "debugBytesHex") (EVar "bb")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (ELit (LString ""))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DImpl true "Debug" ((TyCon "Bytes")) () ((im "debug" ((PCon "Bytes" (PVar "bb"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Bytes \"")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "debugBytesHex") (EVar "bb")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "bb"))))) (ELit (LString "\""))))))
+(DTypeSig false "debugBytesHex" (TyFun (TyCon "ByteBlock") (TyCon "String")))
+(DFunDef false "debugBytesHex" ((PVar "bb")) (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EBinOp "*" (ELit (LInt 2)) (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "hexDigitAt") (EVar "bb")))))
+(DTypeSig false "hexDigitAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyCon "Char"))))
+(DFunDef false "hexDigitAt" ((PVar "bb") (PVar "i")) (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "byteBlockGetUnsafe") (EApp (EApp (EVar "shiftRight") (EVar "i")) (ELit (LInt 1)))) (EVar "bb"))) (DoExpr (EApp (EVar "hexDigit") (EIf (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "i")) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4))) (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15))))))))
+(DImpl true "Debug" ((TyCon "Bytes")) () ((im "debug" ((PCon "Bytes" (PVar "bb"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Bytes \"")) (EApp (EVar "$core.display") (EApp (EVar "debugBytesHex") (EVar "bb")))) (ELit (LString "\""))))))
 (DTypeSig true "encodeUtf8" (TyFun (TyCon "String") (TyCon "Bytes")))
 (DFunDef false "encodeUtf8" ((PVar "s")) (EApp (EVar "Bytes") (EApp (EVar "byteBlockFromString") (EVar "s"))))
 (DTypeSig false "utf8Continuation" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -1305,16 +1379,24 @@ utf8Valid bb = validate 0 n == n
 (DFunDef false "elemIndexWithin" ((PVar "lo") (PVar "hi") (PVar "v") (PCon "Bytes" (PVar "bb"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "bb"))) (DoLet false false (PVar "lo'") (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EMethodRef "min") (EVar "lo")) (EVar "n")))) (DoLet false false (PVar "hi'") (EIf (EBinOp "<" (EVar "hi") (EVar "lo'")) (EVar "lo'") (EApp (EApp (EMethodRef "min") (EVar "hi")) (EVar "n")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "searchRange") (EApp (EVar "u8ToInt") (EVar "v"))) (EVar "bb")) (EVar "lo'")) (EVar "hi'")))))
 (DTypeSig false "matchesAtGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))))
 (DFunDef false "matchesAtGo" ((PVar "nb") (PVar "hb") (PVar "i") (PVar "pos") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "nb")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EBinOp "+" (EVar "pos") (EVar "i"))) (EVar "hb"))) (EApp (EApp (EApp (EApp (EApp (EVar "matchesAtGo") (EVar "nb")) (EVar "hb")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "pos")) (EVar "n")) (EVar "False"))))
+(DTypeSig false "sharedAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))))
+(DFunDef false "sharedAt" ((PVar "nb") (PVar "nlen") (PVar "hb") (PVar "pos") (PVar "i")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "i") (EVar "nlen")) (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "nb")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EBinOp "+" (EVar "pos") (EVar "i"))) (EVar "hb")))) (EApp (EApp (EApp (EApp (EApp (EVar "sharedAt") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "i")))
 (DTypeSig false "indexOfWithinGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "indexOfWithinGo" ((PVar "nb") (PVar "nlen") (PVar "hb") (PVar "pos") (PVar "lastPos")) (EIf (EBinOp ">" (EVar "pos") (EVar "lastPos")) (EVar "None") (EIf (EApp (EApp (EApp (EApp (EApp (EVar "matchesAtGo") (EVar "nb")) (EVar "hb")) (ELit (LInt 0))) (EVar "pos")) (EVar "nlen")) (EApp (EVar "Some") (EVar "pos")) (EApp (EApp (EApp (EApp (EApp (EVar "indexOfWithinGo") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "lastPos")))))
+(DFunDef false "indexOfWithinGo" ((PVar "nb") (PVar "nlen") (PVar "hb") (PVar "lo") (PVar "lastPos")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "spare")) (EIf (EBinOp ">" (EVar "pos") (EVar "lastPos")) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "same") (EApp (EApp (EApp (EApp (EApp (EVar "sharedAt") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EVar "same") (EVar "nlen")) (EApp (EVar "Some") (EVar "pos")) (EIf (EBinOp ">" (EVar "same") (EVar "spare")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prefixSearch") (EVar "False")) (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (EBinOp "+" (EVar "lastPos") (EVar "nlen"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "-" (EVar "spare") (EVar "same")) (ELit (LInt 4)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "lo")) (EBinOp "*" (ELit (LInt 4)) (EVar "nlen")))))
+(DTypeSig false "lastIndexOfGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "lastIndexOfGo" ((PCon "Bytes" (PVar "nb")) (PCon "Bytes" (PVar "hb"))) (ELetGroup ((lgb "nlen" (clause () (EApp (EVar "byteBlockLength") (EVar "nb")))) (lgb "go" (clause ((PVar "pos") (PVar "spare")) (EIf (EBinOp "<" (EVar "pos") (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "same") (EApp (EApp (EApp (EApp (EApp (EVar "sharedAt") (EVar "nb")) (EVar "nlen")) (EVar "hb")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EVar "same") (EVar "nlen")) (EApp (EVar "Some") (EVar "pos")) (EIf (EBinOp ">" (EVar "same") (EVar "spare")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prefixSearch") (EVar "True")) (EVar "nb")) (EVar "nlen")) (EVar "hb")) (ELit (LInt 0))) (EBinOp "+" (EVar "pos") (EVar "nlen"))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "-" (EVar "spare") (EVar "same")) (ELit (LInt 4)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EBinOp "-" (EApp (EVar "byteBlockLength") (EVar "hb")) (EVar "nlen"))) (EBinOp "*" (ELit (LInt 4)) (EVar "nlen")))))
+(DTypeSig false "prefixSearch" (TyFun (TyCon "Bool") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))))
+(DFunDef false "prefixSearch" ((PVar "wantLast") (PVar "nb") (PVar "nlen") (PVar "hb") (PVar "lo") (PVar "hi")) (ELetGroup ((lgb "go" (clause ((PVar "borders") (PVar "pos") (PVar "matched") (PVar "found")) (EIf (EBinOp ">=" (EVar "pos") (EVar "hi")) (EVar "found") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EApp (EVar "extendPrefix") (EVar "borders")) (EVar "nb")) (EVar "matched")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "pos")) (EVar "hb")))) (DoExpr (EIf (EBinOp "<" (EVar "now") (EVar "nlen")) (EApp (EApp (EApp (EApp (EVar "go") (EVar "borders")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "now")) (EVar "found")) (EIf (EVar "wantLast") (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "nlen") (ELit (LInt 1)))) (EVar "borders"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "borders")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "next")) (EApp (EVar "Some") (EBinOp "-" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "nlen")))))) (EApp (EVar "Some") (EBinOp "-" (EBinOp "+" (EVar "pos") (ELit (LInt 1))) (EVar "nlen"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBlock (DoLet false false (PVar "borders") (EApp (EApp (EVar "arrayMake") (EVar "nlen")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "fillBorders") (EVar "borders")) (EVar "nb")) (EVar "nlen")) (ELit (LInt 1))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "borders")) (EVar "lo")) (ELit (LInt 0))) (EVar "None"))))))
+(DTypeSig false "fillBorders" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
+(DFunDef false "fillBorders" ((PVar "borders") (PVar "nb") (PVar "nlen") (PVar "i") (PVar "matched")) (EIf (EBinOp ">=" (EVar "i") (EVar "nlen")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EApp (EVar "extendPrefix") (EVar "borders")) (EVar "nb")) (EVar "matched")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "nb")))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "now")) (EVar "borders"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "fillBorders") (EVar "borders")) (EVar "nb")) (EVar "nlen")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "now")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "extendPrefix" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "extendPrefix" ((PVar "borders") (PVar "nb") (PVar "matched") (PVar "b")) (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "matched")) (EVar "nb")) (EVar "b")) (EBinOp "+" (EVar "matched") (ELit (LInt 1))) (EIf (EBinOp "==" (EVar "matched") (ELit (LInt 0))) (ELit (LInt 0)) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "extendPrefix") (EVar "borders")) (EVar "nb")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "matched") (ELit (LInt 1)))) (EVar "borders"))) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "indexOfWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DFunDef false "indexOfWithin" ((PVar "lo") (PVar "hi") (PCon "Bytes" (PVar "nb")) (PCon "Bytes" (PVar "bb"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "bb"))) (DoLet false false (PVar "lo'") (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EMethodRef "min") (EVar "lo")) (EVar "n")))) (DoLet false false (PVar "hi'") (EIf (EBinOp "<" (EVar "hi") (EVar "lo'")) (EVar "lo'") (EApp (EApp (EMethodRef "min") (EVar "hi")) (EVar "n")))) (DoLet false false (PVar "nlen") (EApp (EVar "byteBlockLength") (EVar "nb"))) (DoExpr (EIf (EBinOp "==" (EVar "nlen") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "lo'")) (EApp (EApp (EApp (EApp (EApp (EVar "indexOfWithinGo") (EVar "nb")) (EVar "nlen")) (EVar "bb")) (EVar "lo'")) (EBinOp "-" (EVar "hi'") (EVar "nlen")))))))
 (DTypeSig true "indexOf" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "indexOf" ((PVar "needle") (PVar "bytes")) (EApp (EApp (EApp (EApp (EVar "indexOfWithin") (ELit (LInt 0))) (EApp (EVar "length#shadow") (EVar "bytes"))) (EVar "needle")) (EVar "bytes")))
 (DTypeSig true "lastIndexOf" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "lastIndexOf" ((PVar "needle") (PVar "haystack")) (EIf (EApp (EVar "isEmpty#shadow") (EVar "needle")) (EApp (EVar "Some") (EApp (EVar "length#shadow") (EVar "haystack"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "lastIndexOfGo") (EVar "needle")) (EVar "haystack")) (ELit (LInt 0))) (EVar "None")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "lastIndexOfGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "lastIndexOfGo" ((PVar "needle") (PVar "haystack") (PVar "from") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "indexOfWithin") (EVar "from")) (EApp (EVar "length#shadow") (EVar "haystack"))) (EVar "needle")) (EVar "haystack")) (arm (PCon "None") () (EVar "acc")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EApp (EVar "lastIndexOfGo") (EVar "needle")) (EVar "haystack")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "Some") (EVar "i"))))))
+(DFunDef false "lastIndexOf" ((PVar "needle") (PVar "haystack")) (EIf (EApp (EVar "isEmpty#shadow") (EVar "needle")) (EApp (EVar "Some") (EApp (EVar "length#shadow") (EVar "haystack"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lastIndexOfGo") (EVar "needle")) (EVar "haystack")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "contains" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyCon "Bool"))))
 (DFunDef false "contains" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig true "startsWith" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyCon "Bool"))))
@@ -1370,9 +1452,11 @@ utf8Valid bb = validate 0 n == n
 (DImpl true "Hashable" ((TyCon "Bytes")) () ((im "hash" ((PCon "Bytes" (PVar "bb"))) (EApp (EApp (EApp (EApp (EVar "hashGo") (ELit (LInt 0))) (EVar "bb")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "bb"))))))
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "hexDigit" ((PVar "n")) (EApp (EApp (EVar "optionOr") (ELit (LChar "?"))) (EApp (EVar "Char.fromDigit") (EVar "n"))))
-(DTypeSig false "debugBytesHex" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "debugBytesHex" ((PVar "bb") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit (LString "")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bb"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "hexDigit") (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "hexDigit") (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "debugBytesHex") (EVar "bb")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (ELit (LString ""))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DImpl true "Debug" ((TyCon "Bytes")) () ((im "debug" ((PCon "Bytes" (PVar "bb"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Bytes \"")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "debugBytesHex") (EVar "bb")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "bb"))))) (ELit (LString "\""))))))
+(DTypeSig false "debugBytesHex" (TyFun (TyCon "ByteBlock") (TyCon "String")))
+(DFunDef false "debugBytesHex" ((PVar "bb")) (EApp (EVar "stringFromChars") (EApp (EApp (EVar "arrayMakeWith") (EBinOp "*" (ELit (LInt 2)) (EApp (EVar "byteBlockLength") (EVar "bb")))) (EApp (EVar "hexDigitAt") (EVar "bb")))))
+(DTypeSig false "hexDigitAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyCon "Char"))))
+(DFunDef false "hexDigitAt" ((PVar "bb") (PVar "i")) (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "byteBlockGetUnsafe") (EApp (EApp (EVar "shiftRight") (EVar "i")) (ELit (LInt 1)))) (EVar "bb"))) (DoExpr (EApp (EVar "hexDigit") (EIf (EBinOp "==" (EApp (EApp (EVar "bitAnd") (EVar "i")) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "shiftRight") (EVar "b")) (ELit (LInt 4))) (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 15))))))))
+(DImpl true "Debug" ((TyCon "Bytes")) () ((im "debug" ((PCon "Bytes" (PVar "bb"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Bytes \"")) (EApp (EVar "$core.display") (EApp (EVar "debugBytesHex") (EVar "bb")))) (ELit (LString "\""))))))
 (DTypeSig true "encodeUtf8" (TyFun (TyCon "String") (TyCon "Bytes")))
 (DFunDef false "encodeUtf8" ((PVar "s")) (EApp (EVar "Bytes") (EApp (EVar "byteBlockFromString") (EVar "s"))))
 (DTypeSig false "utf8Continuation" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyCon "Bool"))))

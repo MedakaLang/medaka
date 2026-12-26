@@ -1,5 +1,5 @@
 # META
-source_lines=242
+source_lines=287
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/bytes.mdk`'s UTF-8 decoding, and for `string.fromUtf8`,
@@ -18,7 +18,7 @@ import bytes.{
 }
 import list.{intersperse, replicate}
 import int.{floorMod}
-import string.{fromUtf8, join, repeat, split, toChars}
+import string.{fromUtf8, indexOf, join, lastIndexOf, repeat, split, toChars}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 -- # The reference reading
@@ -244,13 +244,58 @@ test "split leaves bytes that are not UTF-8 as they are" =
 prop "joining the pieces with the separator gives the byte string back" (parts : List String) =
   let text = encodeUtf8 (join "\n" parts)
   B.concat (intersperse newline (B.split newline text)) == text
+
+-- # Searches whose candidates nearly match
+
+-- Whether each search of `text` for `needle` finds what the search of the same
+-- ASCII text as a `String` finds.
+searchesAgree : String -> String -> Bool
+searchesAgree needle text =
+  let n = encodeUtf8 needle
+  let t = encodeUtf8 text
+  B.indexOf n t == indexOf needle text
+    && B.lastIndexOf n t == lastIndexOf needle text
+    && map B.decodeUtf8Lossy (B.split n t) == split needle text
+
+-- A word of the letters `a` and `b`, one for each number.
+abWord : List Int -> String
+abWord ns = join "" (map (k => if floorMod k 5 == 0 then "b" else "a") ns)
+
+prop "a search over two letters agrees with the text search" (needle : List Int) (text : List Int) (k : Int) =
+  let word = repeat (1 + floorMod k 8) (abWord needle)
+  isEmpty needle
+    || searchesAgree word (abWord text ++ repeat 9 word ++ abWord text)
+
+test "a needle that almost matches everywhere is found or refused" = expectAll [
+  expectTrue (searchesAgree (repeat 40 "a" ++ "b") (repeat 400 "a")),
+  expectTrue (searchesAgree ("b" ++ repeat 40 "a") (repeat 400 "a")),
+  expectTrue
+    (searchesAgree (repeat 40 "a" ++ "b") "\{repeat 400 "a"}b\{repeat 90 "a"}"),
+  expectTrue
+    (searchesAgree ("b" ++ repeat 40 "a") "\{repeat 90 "a"}b\{repeat 400 "a"}"),
+  expectTrue (searchesAgree (repeat 9 "ab" ++ "c") (repeat 99 "ab" ++ "c")),
+  expectEqual
+    (Some 60)
+    (B.indexOfWithin
+      0
+      81
+      (encodeUtf8 (repeat 20 "a" ++ "b"))
+      (encodeUtf8 (repeat 80 "a" ++ "b"))),
+  expectEqual
+    None
+    (B.indexOfWithin
+      0
+      80
+      (encodeUtf8 (repeat 20 "a" ++ "b"))
+      (encodeUtf8 (repeat 80 "a" ++ "b"))),
+]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EApp (EApp (EVar "floorMod") (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i"))) (ELit (LInt 256))))
@@ -294,13 +339,19 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DTest false "split cuts at each separator and keeps the empty pieces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "one"))) (EApp (EVar "encodeUtf8") (ELit (LString "two"))) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "one\ntwo\n"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString "x"))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "\n\nx"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a"))) (EApp (EVar "encodeUtf8") (ELit (LString "b--"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "---")))) (EApp (EVar "encodeUtf8") (ELit (LString "a---b--"))))))))
 (DTest false "split leaves bytes that are not UTF-8 as they are" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 128)))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 10)) (ELit (LInt 128)))))))
 (DProp false "joining the pieces with the separator gives the byte string back" ((pp "parts" (TyApp (TyCon "List") (TyCon "String")))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "parts")))) (DoExpr (EBinOp "==" (EApp (EVar "B.concat") (EApp (EApp (EVar "intersperse") (EVar "newline")) (EApp (EApp (EVar "B.split") (EVar "newline")) (EVar "text")))) (EVar "text")))))
+(DTypeSig false "searchesAgree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "searchesAgree" ((PVar "needle") (PVar "text")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "encodeUtf8") (EVar "needle"))) (DoLet false false (PVar "t") (EApp (EVar "encodeUtf8") (EVar "text"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "B.indexOf") (EVar "n")) (EVar "t")) (EApp (EApp (EVar "indexOf") (EVar "needle")) (EVar "text"))) (EBinOp "==" (EApp (EApp (EVar "B.lastIndexOf") (EVar "n")) (EVar "t")) (EApp (EApp (EVar "lastIndexOf") (EVar "needle")) (EVar "text")))) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "B.decodeUtf8Lossy")) (EApp (EApp (EVar "B.split") (EVar "n")) (EVar "t"))) (EApp (EApp (EVar "split") (EVar "needle")) (EVar "text")))))))
+(DTypeSig false "abWord" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
+(DFunDef false "abWord" ((PVar "ns")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EIf (EBinOp "==" (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 5))) (ELit (LInt 0))) (ELit (LString "b")) (ELit (LString "a"))))) (EVar "ns"))))
+(DProp false "a search over two letters agrees with the text search" ((pp "needle" (TyApp (TyCon "List") (TyCon "Int"))) (pp "text" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EVar "repeat") (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 8))))) (EApp (EVar "abWord") (EVar "needle")))) (DoExpr (EBinOp "||" (EApp (EVar "isEmpty") (EVar "needle")) (EApp (EApp (EVar "searchesAgree") (EVar "word")) (EBinOp "++" (EBinOp "++" (EApp (EVar "abWord") (EVar "text")) (EApp (EApp (EVar "repeat") (ELit (LInt 9))) (EVar "word"))) (EApp (EVar "abWord") (EVar "text"))))))))
+(DTest false "a needle that almost matches everywhere is found or refused" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))) (ELit (LString "b")))) (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (ELit (LString "b")) (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))) (ELit (LString "b")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (ELit (LString "b"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 90))) (ELit (LString "a"))))) (ELit (LString ""))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (ELit (LString "b")) (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 90))) (ELit (LString "a"))))) (ELit (LString "b"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (ELit (LString ""))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 9))) (ELit (LString "ab"))) (ELit (LString "c")))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "ab"))) (ELit (LString "c"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 60)))) (EApp (EApp (EApp (EApp (EVar "B.indexOfWithin") (ELit (LInt 0))) (ELit (LInt 81))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 20))) (ELit (LString "a"))) (ELit (LString "b"))))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 80))) (ELit (LString "a"))) (ELit (LString "b")))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EApp (EVar "B.indexOfWithin") (ELit (LInt 0))) (ELit (LInt 80))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 20))) (ELit (LString "a"))) (ELit (LString "b"))))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 80))) (ELit (LString "a"))) (ELit (LString "b")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "replicate" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EApp (EApp (EVar "floorMod") (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i"))) (ELit (LInt 256))))
@@ -344,3 +395,9 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DTest false "split cuts at each separator and keeps the empty pieces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "one"))) (EApp (EVar "encodeUtf8") (ELit (LString "two"))) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "one\ntwo\n"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString ""))) (EApp (EVar "encodeUtf8") (ELit (LString "x"))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString "\n\nx"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "encodeUtf8") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString "a\nb"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "encodeUtf8") (ELit (LString "a"))) (EApp (EVar "encodeUtf8") (ELit (LString "b--"))))) (EApp (EApp (EVar "B.split") (EApp (EVar "encodeUtf8") (ELit (LString "---")))) (EApp (EVar "encodeUtf8") (ELit (LString "a---b--"))))))))
 (DTest false "split leaves bytes that are not UTF-8 as they are" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 128)))))) (EApp (EApp (EVar "B.split") (EVar "newline")) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 254)) (ELit (LInt 10)) (ELit (LInt 128)))))))
 (DProp false "joining the pieces with the separator gives the byte string back" ((pp "parts" (TyApp (TyCon "List") (TyCon "String")))) (EBlock (DoLet false false (PVar "text") (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "parts")))) (DoExpr (EBinOp "==" (EApp (EVar "B.concat") (EApp (EApp (EVar "intersperse") (EVar "newline")) (EApp (EApp (EVar "B.split") (EVar "newline")) (EVar "text")))) (EVar "text")))))
+(DTypeSig false "searchesAgree" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "searchesAgree" ((PVar "needle") (PVar "text")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "encodeUtf8") (EVar "needle"))) (DoLet false false (PVar "t") (EApp (EVar "encodeUtf8") (EVar "text"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "B.indexOf") (EVar "n")) (EVar "t")) (EApp (EApp (EVar "indexOf") (EVar "needle")) (EVar "text"))) (EBinOp "==" (EApp (EApp (EVar "B.lastIndexOf") (EVar "n")) (EVar "t")) (EApp (EApp (EVar "lastIndexOf") (EVar "needle")) (EVar "text")))) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "B.decodeUtf8Lossy")) (EApp (EApp (EVar "B.split") (EVar "n")) (EVar "t"))) (EApp (EApp (EVar "split") (EVar "needle")) (EVar "text")))))))
+(DTypeSig false "abWord" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
+(DFunDef false "abWord" ((PVar "ns")) (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EIf (EBinOp "==" (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 5))) (ELit (LInt 0))) (ELit (LString "b")) (ELit (LString "a"))))) (EVar "ns"))))
+(DProp false "a search over two letters agrees with the text search" ((pp "needle" (TyApp (TyCon "List") (TyCon "Int"))) (pp "text" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EVar "repeat") (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "floorMod") (EVar "k")) (ELit (LInt 8))))) (EApp (EVar "abWord") (EVar "needle")))) (DoExpr (EBinOp "||" (EApp (EMethodRef "isEmpty") (EVar "needle")) (EApp (EApp (EVar "searchesAgree") (EVar "word")) (EBinOp "++" (EBinOp "++" (EApp (EVar "abWord") (EVar "text")) (EApp (EApp (EVar "repeat") (ELit (LInt 9))) (EVar "word"))) (EApp (EVar "abWord") (EVar "text"))))))))
+(DTest false "a needle that almost matches everywhere is found or refused" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))) (ELit (LString "b")))) (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (ELit (LString "b")) (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))) (ELit (LString "b")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (ELit (LString "b"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 90))) (ELit (LString "a"))))) (ELit (LString ""))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (ELit (LString "b")) (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 90))) (ELit (LString "a"))))) (ELit (LString "b"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 400))) (ELit (LString "a"))))) (ELit (LString ""))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "searchesAgree") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 9))) (ELit (LString "ab"))) (ELit (LString "c")))) (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 99))) (ELit (LString "ab"))) (ELit (LString "c"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 60)))) (EApp (EApp (EApp (EApp (EVar "B.indexOfWithin") (ELit (LInt 0))) (ELit (LInt 81))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 20))) (ELit (LString "a"))) (ELit (LString "b"))))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 80))) (ELit (LString "a"))) (ELit (LString "b")))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EApp (EVar "B.indexOfWithin") (ELit (LInt 0))) (ELit (LInt 80))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 20))) (ELit (LString "a"))) (ELit (LString "b"))))) (EApp (EVar "encodeUtf8") (EBinOp "++" (EApp (EApp (EVar "repeat") (ELit (LInt 80))) (ELit (LString "a"))) (ELit (LString "b")))))))))

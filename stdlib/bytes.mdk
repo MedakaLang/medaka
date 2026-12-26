@@ -368,14 +368,86 @@ matchesAtGo nb hb i pos n =
   else
     False
 
-indexOfWithinGo : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Option Int
-indexOfWithinGo nb nlen hb pos lastPos =
-  if pos > lastPos then
-    None
-  else if matchesAtGo nb hb 0 pos nlen then
-    Some pos
+-- The number of bytes from the start of `nb` that equal `hb`'s from `pos` on.
+sharedAt : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Int
+sharedAt nb nlen hb pos i =
+  if i < nlen && byteBlockGetUnsafe i nb == byteBlockGetUnsafe (pos + i) hb then
+    sharedAt nb nlen hb pos (i + 1)
   else
-    indexOfWithinGo nb nlen hb (pos + 1) lastPos
+    i
+
+-- The first occurrence that starts in `[lo, lastPos]`. Each position is
+-- compared from the needle's first byte while such comparisons stay cheap,
+-- as they do in almost every search. Once the bytes read twice pass a multiple
+-- of the distance covered, the rest is searched by `prefixSearch`, so the cost
+-- is linear for every needle.
+indexOfWithinGo : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Option Int
+indexOfWithinGo nb nlen hb lo lastPos = go lo (4 * nlen)
+  where
+    go pos spare
+      | pos > lastPos = None
+      | otherwise =
+        let same = sharedAt nb nlen hb pos 0
+        if same == nlen then
+          Some pos
+        else if same > spare then
+          prefixSearch False nb nlen hb pos (lastPos + nlen)
+        else
+          go (pos + 1) (spare - same + 4)
+
+-- The last occurrence, found the same way from the other end.
+lastIndexOfGo : Bytes -> Bytes -> Option Int
+lastIndexOfGo (Bytes nb) (Bytes hb) = go (byteBlockLength hb - nlen) (4 * nlen)
+  where
+    nlen = byteBlockLength nb
+    go pos spare
+      | pos < 0 = None
+      | otherwise =
+        let same = sharedAt nb nlen hb pos 0
+        if same == nlen then
+          Some pos
+        else if same > spare then
+          prefixSearch True nb nlen hb 0 (pos + nlen)
+        else
+          go (pos - 1) (spare - same + 4)
+
+-- The first occurrence in `[lo, hi)`, or the last when `wantLast`, by the
+-- search of Knuth, Morris and Pratt: `borders[i]` is the length of the longest
+-- proper prefix of the needle that also ends at its index `i`, so no byte of
+-- the text is read twice.
+prefixSearch : Bool -> ByteBlock -> Int -> ByteBlock -> Int -> Int -> Option Int
+prefixSearch wantLast nb nlen hb lo hi =
+  let borders = arrayMake nlen 0
+  fillBorders borders nb nlen 1 0
+  go borders lo 0 None
+  where
+    go borders pos matched found
+      | pos >= hi = found
+      | otherwise =
+        let now = extendPrefix borders nb matched (byteBlockGetUnsafe pos hb)
+        if now < nlen then
+          go borders (pos + 1) now found
+        else if wantLast then
+          let next = arrayGetUnsafe (nlen - 1) borders
+          go borders (pos + 1) next (Some (pos + 1 - nlen))
+        else
+          Some (pos + 1 - nlen)
+
+fillBorders : Array Int -> ByteBlock -> Int -> Int -> Int -> Unit
+fillBorders borders nb nlen i matched
+  | i >= nlen = ()
+  | otherwise =
+    let now = extendPrefix borders nb matched (byteBlockGetUnsafe i nb)
+    arraySetUnsafe i now borders
+    fillBorders borders nb nlen (i + 1) now
+
+-- The length of the longest prefix of the needle that ends with the byte `b`
+-- after `matched` matching bytes. `matched` is below the needle's length.
+extendPrefix : Array Int -> ByteBlock -> Int -> Int -> Int
+extendPrefix borders nb matched b
+  | byteBlockGetUnsafe matched nb == b = matched + 1
+  | matched == 0 = 0
+  | otherwise = extendPrefix borders nb (arrayGetUnsafe (matched - 1) borders) b
 
 {- | The index of the first occurrence of `needle` within `[lo, hi)`, or
    `None`.
@@ -427,18 +499,7 @@ export
 lastIndexOf : Bytes -> Bytes -> Option Int
 lastIndexOf needle haystack
   | isEmpty needle = Some (length haystack)
-  | otherwise = lastIndexOfGo needle haystack 0 None
-
--- Walks forward from each hit, advancing one byte so overlapping matches
--- still count, and keeps the latest. Searching the tail `[from, length)` in
--- place rather than slicing it out keeps the walk allocation-free: the tail
--- copy is `O(length)` per hit, so a needle that hits often costs quadratic
--- bytes.
-lastIndexOfGo : Bytes -> Bytes -> Int -> Option Int -> Option Int
-lastIndexOfGo needle haystack from acc =
-  match indexOfWithin from (length haystack) needle haystack
-    None => acc
-    Some i => lastIndexOfGo needle haystack (i + 1) (Some i)
+  | otherwise = lastIndexOfGo needle haystack
 
 {- | Whether `needle` occurs anywhere in `haystack`. The empty needle occurs
    in every byte string.
@@ -803,12 +864,15 @@ export impl Hashable Bytes where
 hexDigit : Int -> Char
 hexDigit n = optionOr '?' (Char.fromDigit n)
 
-debugBytesHex : ByteBlock -> Int -> Int -> String
-debugBytesHex bb i n
-  | i >= n = ""
-  | otherwise =
-    let b = byteBlockGetUnsafe i bb
-    "\{hexDigit (shiftRight b 4)}\{hexDigit (bitAnd b 15)}\{debugBytesHex bb (i + 1) n}"
+debugBytesHex : ByteBlock -> String
+debugBytesHex bb =
+  stringFromChars (arrayMakeWith (2 * byteBlockLength bb) (hexDigitAt bb))
+
+-- The digit at index `i` of the block's hexadecimal text.
+hexDigitAt : ByteBlock -> Int -> Char
+hexDigitAt bb i =
+  let b = byteBlockGetUnsafe (shiftRight i 1) bb
+  hexDigit (if bitAnd i 1 == 0 then shiftRight b 4 else bitAnd b 15)
 
 {- | Renders as `Bytes "<hex>"`: lowercase, two digits per byte, with no
    separator between bytes. The rendering differs from that of the
@@ -819,7 +883,7 @@ debugBytesHex bb i n
    > debug (fromArrayAssumeByteDomain [||])
    "Bytes \"\"" -}
 export impl Debug Bytes where
-  debug (Bytes bb) = "Bytes \"\{debugBytesHex bb 0 (byteBlockLength bb)}\""
+  debug (Bytes bb) = "Bytes \"\{debugBytesHex bb}\""
 
 -- > debug (encodeUtf8 "hi") /= debug [|104, 105|]
 -- True
