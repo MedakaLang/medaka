@@ -100,7 +100,9 @@ diagsPayload marked schemes errs warns view = DiagsPayload {
 -- The serve policy's state: whether the drive serves trees, whether it records,
 -- the source keys of the modules still to come, the graph key, the interface rows
 -- of the modules so far, the identity of each module so far, the modules checked
--- and not recorded, and the counts `ModuleServe` reports.  [ssKeeps] is whether a
+-- and not recorded, and the counts `ModuleServe` reports.  [ssExpected] is the
+-- identity a store's files expect of each module that has none
+-- (`StepKeys.RecordingForFiles`).  [ssKeeps] is whether a
 -- module checked is recorded, and [ssWithin] the modules still to come of the graph
 -- a `ServingWithin` drive is part of, each one it leaves out with its interface rows.
 export data ServeState = ServeState {
@@ -113,6 +115,7 @@ export data ServeState = ServeState {
   ssReplayTrees : Bool,
   ssSeeded : OrdMap String,
   ssContent : OrdMap String,
+  ssExpected : OrdMap String,
   ssCompleted : CompletedMains,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
@@ -146,14 +149,17 @@ serveStateOf ops capture gctx modules (chain, keys) =
     RecordingWithFiles ks files => (True, False, files, ks)
     RecordingWithValues ks _ => (True, False, omEmpty, ks)
     RecordingWithTrees ks files => (True, True, files, ks)
-    RecordingForFiles ks files _ => (True, True, files, ks)
+    RecordingForFiles ks files _ _ => (True, True, files, ks)
     ReadOnly ks => (False, False, omEmpty, ks)
     ReadOnlyTrees ks => (False, True, omEmpty, ks)
   let forFiles = match keys
-    RecordingForFiles _ _ _ => True
+    RecordingForFiles _ _ _ _ => True
     _ => False
   let content = match keys
-    RecordingForFiles _ _ ids => ids
+    RecordingForFiles _ _ ids _ => ids
+    _ => omEmpty
+  let expected = match keys
+    RecordingForFiles _ _ _ idents => idents
     _ => omEmpty
   let whole = match keys
     ServingWithin _ _ order => Some order
@@ -189,6 +195,7 @@ serveStateOf ops capture gctx modules (chain, keys) =
     ssReplayTrees = replayTrees,
     ssSeeded = seeded,
     ssContent = content,
+    ssExpected = expected,
     ssCompleted = match keys
       RecordingWithValues _ values => values
       _ => emptyCompletedMains,
@@ -495,6 +502,27 @@ unrecordedState st mid = { st |
   ssUnrecorded = omInsert mid () st.ssUnrecorded,
 }
 
+-- The identity the rest of the drive knows the module of [mi] by, [mi] being
+-- its interface as its check under [key] left it.  It is the interface's own,
+-- unless the check gave errors and the interface without them is the one the
+-- store's files were recorded against (`ssExpected`): then it is that one's,
+-- so a module that read the same of this one before the errors is served, not
+-- checked under them.  What a module checked after an error does otherwise is
+-- report less of what follows from one (`tc_diag.typeErrorsArmed`), and a module
+-- the store holds was checked to no error, so its files say what a check of it
+-- here would.  A drive that knows a module by such an identity ends in that
+-- module's errors, and a store keeps no module at or above one.
+knownIdentity : ServeState -> ModuleKey -> ModuleInterface -> String
+knownIdentity st key mi =
+  let mid = key.mkModule
+  match (mi.miSticky, omLookup mid st.ssExpected, omLookup mid st.ssContent)
+    (_ :: _, Some expected, Some decls) if observedIdentity
+        decls
+        (observedInterfaceText { mi | miSticky = [] })
+        key.mkImports
+      == expected => expected
+    _ => moduleInterfaceIdentity mi
+
 -- How much each queue the drain reads held before a module's check, and the next
 -- evidence ordinal: what that check queued is the head of each queue (newest first)
 -- beyond these lengths.
@@ -645,7 +673,7 @@ recordChecked st key before mctx own private done =
             },
           )
           :: older,
-        diagsServe (rowFrozen st mid (moduleInterfaceIdentity mi)),
+        diagsServe (rowFrozen st mid (knownIdentity st key mi)),
       )
 
 -- [f] over the diagnostics rows of [done], each payload keeping its marked tree.

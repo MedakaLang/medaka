@@ -35,6 +35,9 @@ authorityParamAsTypeMsg : String -> String -> String
 authorityPathRefusal : Authority -> Authority -> Option PathRefusal
 authorityTermAsTypeMsg : List EffParamTy -> String
 authorityTermTextIn : Ref TypeNames -> Ref Int -> Authority -> String
+authorityUnheldCause : String -> PathRefusal -> Option Loc -> String
+authorityUnheldHelp : PathRefusal -> String
+authorityUnheldMsg : String -> PathRefusal -> String
 authorityWholeLabelCause : String -> String -> Option Loc -> String
 authorityWholeLabelHelp : String -> String
 authorityWholeLabelMsg : String -> String -> String

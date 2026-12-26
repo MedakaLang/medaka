@@ -1,5 +1,5 @@
 # META
-source_lines=2450
+source_lines=2454
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -376,7 +376,11 @@ authorityUnheldCause fn why at =
 export
 authorityUnheldHelp : PathRefusal -> String
 authorityUnheldHelp ClimbsOut = "write the text without the `..`"
-authorityUnheldHelp (FinalDots _) = "end the text with a `/`"
+authorityUnheldHelp (FinalDots dots) =
+  if dots == ".." then
+    "write the text without the `..`"
+  else
+    "end the text with a `/`"
 authorityUnheldHelp NoSeparator =
   "begin what is appended to the directory with a `/`"
 
@@ -2555,7 +2559,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "authorityUnheldCause" ((PVar "fn") (PVar "why") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "passes") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text is passed")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` passes a text"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "passes"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString " that no pattern holds where a path is compared, since "))) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityUnheldHelp") (EVar "why")))) (ELit (LString ""))))))
 (DTypeSig true "authorityUnheldHelp" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "authorityUnheldHelp" ((PCon "ClimbsOut")) (ELit (LString "write the text without the `..`")))
-(DFunDef false "authorityUnheldHelp" ((PCon "FinalDots" PWild)) (ELit (LString "end the text with a `/`")))
+(DFunDef false "authorityUnheldHelp" ((PCon "FinalDots" (PVar "dots"))) (EIf (EBinOp "==" (EVar "dots") (ELit (LString ".."))) (ELit (LString "write the text without the `..`")) (ELit (LString "end the text with a `/`"))))
 (DFunDef false "authorityUnheldHelp" ((PCon "NoSeparator")) (ELit (LString "begin what is appended to the directory with a `/`")))
 (DTypeSig true "effectUndeterminedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectUndeterminedMsg" ((PVar "iface") (PVar "mname") (PVar "vars")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "under-determined effect variable ")) (EApp (EVar "$core.display") (EApp (EVar "renderEffTailVars") (EVar "vars")))) (ELit (LString " in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: it appears only in the return type, pinned by no argument; use a concrete row such as `<Stdout>`, or thread it through a callback `a -> <e> b`"))))
@@ -3272,7 +3276,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "authorityUnheldCause" ((PVar "fn") (PVar "why") (PVar "at")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "at") (arm (PCon "Some" (PCon "Loc" PWild (PVar "line") PWild PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " at line ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoLet false false (PVar "passes") (EIf (EBinOp "==" (EVar "fn") (ELit (LString ""))) (ELit (LString "a text is passed")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "` passes a text"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "passes"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString " that no pattern holds where a path is compared, since "))) (EApp (EVar "$core.display") (EApp (EVar "pathRefusalText") (EVar "why")))) (ELit (LString "; if this row comes from there, "))) (EApp (EVar "$core.display") (EApp (EVar "authorityUnheldHelp") (EVar "why")))) (ELit (LString ""))))))
 (DTypeSig true "authorityUnheldHelp" (TyFun (TyCon "PathRefusal") (TyCon "String")))
 (DFunDef false "authorityUnheldHelp" ((PCon "ClimbsOut")) (ELit (LString "write the text without the `..`")))
-(DFunDef false "authorityUnheldHelp" ((PCon "FinalDots" PWild)) (ELit (LString "end the text with a `/`")))
+(DFunDef false "authorityUnheldHelp" ((PCon "FinalDots" (PVar "dots"))) (EIf (EBinOp "==" (EVar "dots") (ELit (LString ".."))) (ELit (LString "write the text without the `..`")) (ELit (LString "end the text with a `/`"))))
 (DFunDef false "authorityUnheldHelp" ((PCon "NoSeparator")) (ELit (LString "begin what is appended to the directory with a `/`")))
 (DTypeSig true "effectUndeterminedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "effectUndeterminedMsg" ((PVar "iface") (PVar "mname") (PVar "vars")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "under-determined effect variable ")) (EApp (EVar "$core.display") (EApp (EVar "renderEffTailVars") (EVar "vars")))) (ELit (LString " in method `"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString "` of interface `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: it appears only in the return type, pinned by no argument; use a concrete row such as `<Stdout>`, or thread it through a callback `a -> <e> b`"))))

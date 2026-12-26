@@ -1,0 +1,4 @@
+import base.{peek}
+
+export
+firsts u = peek u
