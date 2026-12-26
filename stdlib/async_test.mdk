@@ -467,5 +467,5 @@ test "a line before the first step of a defer block runs when the task is built"
       let before = !c
       deferPure before
   let task = read cell
-  let _ = cell := 2
+  cell := 2
   expectEqual 1 (run task)
