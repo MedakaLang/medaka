@@ -1317,7 +1317,7 @@ undecidedGoals : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
 undecidedGoals sx scope iface0 goals0 = go selectionDepth iface0 goals0
   where
     go depth iface goals
-      | monoVectorClosed goals && not (hasOpenIndex goals)
+      | goalVectorClosed goals
         || isNonEmptyL (contextVectorsAt sx.sxModule iface goals scope) = []
       | depth <= 0 = goals
       | otherwise =
@@ -2418,6 +2418,11 @@ hasOpenIndex : List Mono -> Bool
 hasOpenIndex types =
   not (IdMap.isEmpty (fold (acc t => effectCells t acc) IdMap.empty types))
     || not (IdMap.isEmpty (fold (acc t => authCellsIn t acc) IdMap.empty types))
+
+-- Whether nothing in the goal [args] is still a variable: no type, row or authority.
+export
+goalVectorClosed : List Mono -> Bool
+goalVectorClosed args = monoVectorClosed args && not (hasOpenIndex args)
 
 -- [row]'s heads with each of its variables fresh, and the name each fresh variable
 -- stands for.

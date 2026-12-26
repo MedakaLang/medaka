@@ -284,7 +284,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
         "open_goal_head_row_reject.mdk:35:15: `impl Rank a (Unit -> <Stdout> Bool)` is the instance for `Rank b (Unit -> Bool)`",
         "open_goal_head_row_reject.mdk:43:15: `impl Rank a (Unit -> <Stdout> String)` is the instance for `Rank b (Unit -> String)`",
         "open_goal_head_row_reject.mdk:49:19: `impl Rank a (Unit -> <Stdout> Char)` is the instance for `Rank b (Unit -> Char)`",
-        "open_goal_head_row_reject.mdk:52:16: `impl Run (Unit -> Int) a` is the instance for `Run (Unit -> <Stdout> Int) b`",
+        "open_goal_head_row_reject.mdk:52:20: performs <Stdout> where only <> is allowed",
       ],
     ),
     (
@@ -303,7 +303,7 @@ test "An instance selected for a goal with a type variable is held to its head" 
       "a parametric impl's body: a head with a row variable alone, the instance dispatch selects",
       expectCheckReject (fixture "open_goal_impl_body_reject.mdk") [
         "open_goal_impl_body_reject.mdk:33:15: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank b (Unit -> Int)`",
-        "open_goal_impl_body_reject.mdk:36:19: `impl Pick a (Unit -> <Stdout> Int)` is the instance for `Pick b (Unit -> Int)`",
+        "open_goal_impl_body_reject.mdk:36:18: performs <Stdout> where only <> is allowed",
         "open_goal_impl_body_reject.mdk:48:14: `impl Names a (List String)` is the instance for `Names b (List (String @FileRead \"a/*\"))`",
       ],
     ),

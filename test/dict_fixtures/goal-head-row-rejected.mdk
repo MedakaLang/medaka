@@ -1,0 +1,23 @@
+-- EFFECTS §6.9: the row an instance's head writes is the goal's where the goal's is open:
+-- `uses` takes a pure function, so it is given no printing one.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+quiet : Unit -> <> Int
+quiet () = 7
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+interface Uses k a where
+  uses : k -> a -> Int
+impl Uses Int (Unit -> <> Int) where
+  uses _ f = f ()
+q : Int -> <> Int
+q n =
+  let f x y =
+    let pick a = if x == n then quiet else a
+    uses x (conv x (pick y))
+  f n loud
+main = println (q 1)

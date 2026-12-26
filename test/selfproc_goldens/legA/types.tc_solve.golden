@@ -34,6 +34,7 @@ enclosingVarIds : Option Int -> List Mono -> List Int
 equateAnswered : DynCtx -> ScopeId -> (IfaceRef, List Mono) -> Unit
 equateGoalIndices : DynCtx -> List UObligation -> Unit
 evCell : EvDest -> Ref Route
+evidenceMayAnswer : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
 exactReturnBlockers : List Mono -> List SolverBlocker
 exactReturnDefers : ModuleCtx -> Wanted -> List Mono -> Bool
 exactReturnRoutes : SiteCtx -> String -> String -> ScopeId -> Bool -> MethodReturnResolution -> (Route, List Route)
@@ -54,6 +55,7 @@ goalSelectionStable : ModuleCtx -> List Int -> IfaceRef -> List Mono -> Bool
 goalSlotStillOpen : ModuleCtx -> List Mono -> Bool
 goalVarsAllHeld : Map String Unit -> List Mono -> Bool
 goalWindowOf : GraphCtx -> List UObligation -> GoalWindow
+goalsCarried : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
 goalsFiledUnder : Map Int (Map Int Unit) -> Int -> List Int
 goalsMark : GraphCtx -> Unit -> Int
 goalsOfKindIn : GoalKind -> List Obligation -> List Obligation

@@ -844,26 +844,83 @@ unifyIndexRow dyn r1 r2 = unifyIndexRowN dyn (effrowNorm r1) (effrowNorm r2)
 -- Two types of one shape made one type in their effect rows and authority indices, each
 -- by a variable that inference may still solve: none a declaration quantifies, nor one
 -- whose scope has ended.  Two that differ with none are left as they are, for the check of
--- what asked for the equation.  A value's qualifier is no index.
+-- what asked for the equation.  A qualifier is an index where it stands in the argument of
+-- a type constructor (`List (String @p)`), and none on a value itself.
 export
 equateIndices : DynCtx -> Mono -> Mono -> Unit
 equateIndices dyn a b = match (peelQual a, peelQual b)
   (TApp f x, TApp g y) =>
     equateIndices dyn f g
+    match (normalize x, normalize y)
+      (TQual _ p, TQual _ q) => equateAuthorities dyn.dcModule p q
+      _ => ()
     equateIndices dyn x y
   (TFun x r y, TFun z s w) =>
     equateIndices dyn x z
     equateRows dyn r s
     equateIndices dyn y w
   (TEff r, TEff s) => equateRows dyn r s
-  (TAuth p, TAuth q) =>
-    let mctx = dyn.dcModule
-    let solves term other = match authNorm term
-      AVar cell =>
-        flexibleIndex mctx cell other && not (isClosedLevel (authvarLevel cell))
-      _ => False
-    if solves p (authNorm q) || solves q (authNorm p) then unifyIndex mctx p q
+  (TAuth p, TAuth q) => equateAuthorities dyn.dcModule p q
   _ => ()
+
+equateAuthorities : ModuleCtx -> Authority -> Authority -> Unit
+equateAuthorities mctx p q =
+  let solves term other = match authNorm term
+    AVar cell =>
+      flexibleIndex mctx cell other && not (isClosedLevel (authvarLevel cell))
+    _ => False
+  if solves p (authNorm q) || solves q (authNorm p) then
+    unifyIndex mctx p q
+  else
+    absorbElements mctx p q
+    absorbElements mctx q p
+
+-- Solves `v = (e | v)`, which holds where [v] covers `e`: [v] becomes `(e | w)`, `w` a new
+-- variable, so it may still take more.  Two terms that are no such equation stay as they are.
+absorbElements : ModuleCtx -> Authority -> Authority -> Unit
+absorbElements mctx variable joined = match (authNorm variable, authNorm joined)
+  (AVar cell, AJoin members) if flexibleAuthvar mctx cell
+    && not (isClosedLevel (authvarLevel cell) || authvarIsPattern cell) =>
+    let isCell m = match m
+      AVar c => authvarId c == authvarId cell
+      _ => False
+    let others = filterList (m => not (isCell m)) members
+    let rest =
+      Ref
+        (AUnbound
+          (newEffvarId mctx.mcGraph ())
+          (authvarLevel cell)
+          (authvarDomain cell)
+          False
+          (authvarBinder cell))
+    if anyList isCell members && isNone (indexOrders variable joined) then
+      substituteIndexLinked mctx cell (authJoinAll (AVar rest :: others))
+  _ => ()
+
+-- The rows and authorities that the instance head [written] writes out, given to the goal's
+-- type [goal] where it has a variable there.  A row that already holds more than the head
+-- writes is left as it is, for the check of the instance.
+export
+equateWritten : DynCtx -> Mono -> Mono -> Unit
+equateWritten dyn written goal = match (peelQual written, peelQual goal)
+  (TApp f x, TApp g y) =>
+    equateWritten dyn f g
+    equateWritten dyn x y
+  (TFun x r y, TFun z s w) =>
+    equateWritten dyn x z
+    equateWrittenRow dyn r s
+    equateWritten dyn y w
+  (TEff r, TEff s) => equateWrittenRow dyn r s
+  (TAuth p, TAuth _) if not (authHasVars p) => equateIndices dyn written goal
+  _ => ()
+
+equateWrittenRow : DynCtx -> EffRow -> EffRow -> Unit
+equateWrittenRow dyn written goal =
+  let (atoms, tails) = rowFlat written
+  if isEmptyL tails
+    && not (anyList (a => authHasVars (atomAuth a)) atoms)
+    && isEmptyL (atomsDiff (fst (rowFlat goal)) atoms) then
+    equateRows dyn goal written
 
 equateRows : DynCtx -> EffRow -> EffRow -> Unit
 equateRows dyn r s =

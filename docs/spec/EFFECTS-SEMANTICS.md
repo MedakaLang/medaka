@@ -2100,13 +2100,21 @@ where a goal still to be decided gives it an effect.
 **Index equations of a goal.** Selection, improvement and determination compare types and
 neither rows nor authorities, so a goal whose types are known can still have open indices.
 When one instance answers the goal whatever its open variables become, and no evidence in
-scope does, the instance is taken at the goal: where its head writes one variable twice, the
-goal's two types there are one type, rows and authorities included, and the same holds
-through its `requires` and its supers'. Each equation is solved by a variable of the goal that
+scope answers it or could once a signature's types are met, the instance is taken at the
+goal: where its head writes one variable twice, the goal's two types there are one type, rows
+and authorities included, and the same holds through its `requires` and its supers'. Each equation is solved by a variable of the goal that
 inference may still solve (`test/dict_fixtures/goal-repeated-head-authority.mdk`,
-`test/dict_fixtures/goal-two-locals.mdk`). A row or an authority the head writes out is no
-equation: the goal is held to it where the instance is judged, as above. For the same reason a goal beside one being
-determined does not refute an instance over an index that is still open
+`test/dict_fixtures/goal-two-locals.mdk`), the authority of a type constructor's argument
+(`List (String @p)`) included. A variable equal to a join that holds it, `v = (e | v)`, covers
+`e` and may cover more: it becomes `(e | w)`, `w` new
+(`test/dict_fixtures/goal-joined-authority.mdk`). A row or an authority the head writes out is
+the goal's where the goal's is still a variable (`test/dict_fixtures/goal-head-row.mdk`), and
+the goal is held to it where the instance is judged, as above. A goal whose types are closed
+is settled so too while a row or an authority of it is open, in a local's scope as in a
+top-level group's (`test/dict_fixtures/goal-row-in-local.mdk`), and what an instance answers
+so is no predicate of a recursive group
+(`test/dict_fixtures/goal-answered-in-group.mdk`). Because types alone are compared, a goal
+beside one being determined does not refute an instance over an index that is still open
 (`test/dict_fixtures/goal-key-by-goal.mdk`), and a prerequisite is determined by its types
 (DICT-SEMANTICS §3, "Through a prerequisite").
 

@@ -7821,6 +7821,90 @@ table = [
     pinned = "",
     codes = [Present "T-AUTHORITY"],
   },
+  Row {
+    entry = "goal-row-in-local.mdk",
+    label =
+      "EFFECTS §6.9: a goal of closed types and an open row, in a local. Hand-derived: LOUD, 3",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "LOUD\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-row-in-local-rejected.mdk",
+    label = "EFFECTS §6.9: that row is the argument's",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-head-row.mdk",
+    label =
+      "EFFECTS §6.9: the row a head writes is the goal's. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-head-row-rejected.mdk",
+    label = "EFFECTS §6.9: a printing function does not reach that row",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-joined-authority.mdk",
+    label =
+      "EFFECTS §6.9: a variable equal to a join that holds it covers the join. Hand-derived: unset twice",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "unset\nunset\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-joined-authority-rejected.mdk",
+    label = "EFFECTS §6.9: what the join holds is performed",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "goal-answered-in-group.mdk",
+    label =
+      "EFFECTS §6.9: a recursive group carries no goal an instance answers. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-answered-in-group-rejected.mdk",
+    label = "EFFECTS §6.9: the row of that instance's result",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -7832,7 +7916,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 699
+tableRows = 707
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

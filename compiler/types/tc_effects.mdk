@@ -83,7 +83,7 @@ import types.tc_diag_text.{
   indexEagerMsg,
   locWithin,
 }
-import types.tc_solve.{uOblArgs}
+import types.tc_solve.{goalsCarried, uOblArgs}
 import types.tc_solve_entail.{undecidedGoals}
 import types.tc_state.{mctxAt, wMark, wLive, wSnapshot}
 import types.tc_env.{
@@ -387,7 +387,7 @@ retainCarriedRows mctx quantifying retained =
     _ => retained
 
 -- The types of those of [goals] that a scheme quantifying [quantified] carries and that
--- [wanted] holds of: each names one of its variables and nothing in scope answers it.
+-- [wanted] holds of: each names one of its variables, and its types leave it undecided.
 carriedTypes : ModuleCtx ->
   Map Int Unit ->
   (List Mono -> Bool) ->
@@ -402,8 +402,8 @@ carriedTypes mctx quantified wanted goals =
           (id => IdMap.has id quantified)
           (flatMap monoUnboundIds args))
     |> flatMap ((o, args) =>
-      undecidedGoals
-        { siteFor mctx | sxSite = o.loc }
+      goalsCarried
+        (mctxAt o.loc mctx)
         o.uoScope
         o.pred.iface
         (map normalize args))

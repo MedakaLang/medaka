@@ -199,6 +199,7 @@ import types.tc_solve_entail.{
   rowHeadMatches,
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
+  goalVectorClosed,
   hasOpenIndex,
   rowTypesMatch,
   selectableHead,
@@ -949,7 +950,7 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
     ngOuterBelow = Some owner,
   }
   let open =
-    filterList (o => not (monoVectorClosed (uOblArgs mctx.mcGraph o))) goals
+    filterList (o => not (goalVectorClosed (uOblArgs mctx.mcGraph o))) goals
   let settle _ =
     settleLocalGoals
       dyn
@@ -967,18 +968,19 @@ settleLocalBoundary dyn disposition members oblN0 callN0 =
   settle ()
 
 -- The variables a goal rests on once no local boundary has anything left to do with it
--- (`wRest`): none for a closed one, and its one variable where a closed local quantifies
--- that.  A boundary acts on a goal for a variable of its own or of an enclosing binder,
--- which this one is not while it is free and deeper than the boundary, and a goal joins
--- two such variables only if it mentions both.  So a goal over two variables stays, and so
--- does one whose occurrence lacks the shape its method declares, which has no arguments
--- yet.
+-- (`wRest`): none for one that is closed, its rows and authorities too, since an instance
+-- can still give those a term (`equateGoalIndices`), and its one variable where a closed
+-- local quantifies that.  A boundary acts on a goal for a variable of its own or of an
+-- enclosing binder, which this one is not while it is free and deeper than the boundary,
+-- and a goal joins two such variables only if it mentions both.  So a goal over two
+-- variables stays, and so does one whose occurrence lacks the shape its method declares,
+-- which has no arguments yet.
 goalRestsOn : ModuleCtx -> UObligation -> Option (List (Ref Tyvar))
 goalRestsOn mctx o =
   let args = uOblArgs mctx.mcGraph o
   let read = numObligIds o ++ flatMap monoUnboundIds (oblDispatchMonos o)
   match flatMap monoVarCells args
-    [] if isNonEmptyL args && monoVectorClosed args && isEmptyL read => Some []
+    [] if isNonEmptyL args && goalVectorClosed args && isEmptyL read => Some []
     cell :: more =>
       let id = tyvarId cell
       if allList (c => tyvarId c == id) more

@@ -1,0 +1,22 @@
+-- EFFECTS §6.9: `conv` makes the authority of the join and that of `names` one, so
+-- `names` covers "A" and may cover more.
+two : a -> a -> a
+two x _ = x
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+aL : List (String @Env "A")
+aL = ["A"]
+bL : List (String @Env "B")
+bL = ["B"]
+rd [] = "none"
+rd (x :: _) = optionOr "unset" (getEnv x)
+joined names = two (conv 1 aL) (two (conv 1 aL) names)
+qa : Unit -> <Env "A"> String
+qa () = rd (joined aL)
+qb : Unit -> <Env "A", Env "B"> String
+qb () = rd (joined bL)
+main =
+  println (qa ())
+  println (qb ())

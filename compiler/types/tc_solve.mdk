@@ -137,6 +137,7 @@ import types.tc_unify.{
   atDepthOf,
   enterLevel,
   equateIndices,
+  equateWritten,
   exitLevel,
   freshVar,
   instantiateMethodTracked,
@@ -165,6 +166,7 @@ import types.tc_solve_givens.{
   slotStates,
 }
 import types.tc_solve_entail.{
+  goalVectorClosed,
   hasOpenIndex,
   selectedHeadRowsDiffer,
   determinedGoalInstance,
@@ -875,7 +877,7 @@ settleLocalGoals dyn chosenByUses goals =
 -- through the instance's prerequisites and its supers' (EFFECTS-SEMANTICS §6.9).
 -- Improvement and determination compare no row, so this runs after them, once the
 -- types they settle say which instance it is.  A row or an authority the head writes out
--- is no equation: the goal is held to it where it is checked.
+-- is the goal's too, where the goal's is still a variable.
 export
 equateGoalIndices : DynCtx -> List UObligation -> Unit
 equateGoalIndices dyn obls =
@@ -891,12 +893,21 @@ equateGoalIndices dyn obls =
         equateAnswered { dyn | dcModule = at } o.uoScope (o.pred.iface, args))
     obls
 
+-- Whether a predicate in scope answers the goal [iface args], or could once the goal's
+-- variables have met the types a signature declares, which happens after its body.
+evidenceMayAnswer : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
+evidenceMayAnswer mctx scope iface args =
+  isNonEmptyL (contextVectorsAt mctx iface args scope)
+    || anyList
+      (vector => cohOverlap vector args)
+      (ifaceVectorsAt mctx iface args scope)
+
 equateAnswered : DynCtx -> ScopeId -> (IfaceRef, List Mono) -> Unit
 equateAnswered dyn scope goal = go selectionDepth goal
   where
     go depth (iface, args)
       | depth <= 0 || not (hasOpenIndex args) = ()
-      | isNonEmptyL (contextVectorsAt dyn.dcModule iface args scope) = ()
+      | evidenceMayAnswer dyn.dcModule scope iface args = ()
       | otherwise = match answeringRow dyn.dcModule iface args
         None => ()
         Some row =>
@@ -904,8 +915,30 @@ equateAnswered dyn scope goal = go selectionDepth goal
             ((first, again) => equateIndices dyn first again)
             (repeatedGoalPairs (ieRowTys row) args)
           each
+            ((written, arg) => equateWritten dyn written arg)
+            (zip (freshRowHeads dyn.dcModule row) args)
+          each
             ((below, vec) => go (depth - 1) (below, map normalize vec))
             (rowFollowUps (siteFor dyn.dcModule) row args)
+
+-- The types of the goal [iface args], and of each goal below the instances that answer it
+-- by its types, that a scheme carries: no evidence in scope answers one, and no instance
+-- does whatever its open variables become.
+export
+goalsCarried : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> List Mono
+goalsCarried mctx scope iface0 args0 = go selectionDepth (iface0, args0)
+  where
+    go depth (iface, args)
+      | goalVectorClosed args
+        || isNonEmptyL (contextVectorsAt mctx iface args scope)
+        || goalIsProjection args (goalRows mctx iface args) = []
+      | depth <= 0 = args
+      | otherwise = match answeringRow mctx iface args
+        None => args
+        Some row =>
+          flatMap
+            ((below, vec) => go (depth - 1) (below, map normalize vec))
+            (rowFollowUps (siteFor mctx) row args)
 
 -- The instance that answers the goal [iface args] at every choice of its open variables:
 -- its head has the goal's shape as it stands, and every other head that unifies with the
