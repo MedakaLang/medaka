@@ -134,7 +134,7 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   pushAmbiguityAt,
-  pushTypeErrorOnceAt,
+  pushTypeErrorOncePerSite,
   typeErrorsArmed,
   typesHere,
 }
@@ -1160,7 +1160,7 @@ export
 reportHeadRowsDiffer : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportHeadRowsDiffer sx iface tys goals = match implHeadScope sx.sxModule tys
   (_, _, heads) =>
-    pushTypeErrorOnceAt
+    pushTypeErrorOncePerSite
       sx.sxModule
       TEffectLeak
       sx.sxSite
@@ -1173,7 +1173,7 @@ export
 reportHeadDiffers : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportHeadDiffers sx iface tys goals = match implHeadScope sx.sxModule tys
   (_, _, heads) =>
-    pushTypeErrorOnceAt
+    pushTypeErrorOncePerSite
       sx.sxModule
       TEffectLeak
       sx.sxSite
@@ -1211,7 +1211,7 @@ reportHeadQualifiers sx iface tys subst goals =
   let debts = headQualifierDebts sx.sxModule tys subst goals
   if not (allList qualifierDebtHolds debts) then
     let (_, _, heads) = implHeadScope sx.sxModule tys
-    pushTypeErrorOnceAt
+    pushTypeErrorOncePerSite
       sx.sxModule
       TAuthority
       sx.sxSite
@@ -1223,7 +1223,7 @@ export
 reportGivenQualifiers : SiteCtx -> IfaceRef -> List Mono -> List Mono -> Unit
 reportGivenQualifiers sx iface given goals =
   if not (evidenceHolds given goals) then
-    pushTypeErrorOnceAt
+    pushTypeErrorOncePerSite
       sx.sxModule
       TAuthority
       sx.sxSite

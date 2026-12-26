@@ -1463,6 +1463,31 @@ test "a Product's authority beside a pattern in an invariant slot is one refusal
     ),
   ]
 
+test "an instance refused at two uses is reported at each" = checks (only
+  """
+    loud : Unit -> <Stdout> Int
+    loud () =
+      println "LOUD"
+      3
+
+    interface Rank a b where
+      rank : List a -> b
+
+    impl Rank a (Unit -> <Stdout> Int) where
+      rank _ = loud
+
+    g1 : List Int -> (Unit -> <> Int)
+    g1 xs = rank xs
+
+    g2 : List Int -> (Unit -> <> Int)
+    g2 xs = rank xs
+
+    main = println ((g1 [1]) () + (g2 [1]) ())
+    """) [
+  "error: main.mdk:16:8: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank Int (Unit -> Int)`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row",
+  "error: main.mdk:13:8: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank Int (Unit -> Int)`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row",
+]
+
 -- ── ambiguity ─────────────────────────────────────────────────────────────
 
 test "an ambiguous goal names the impls it could mean while they are few" =
