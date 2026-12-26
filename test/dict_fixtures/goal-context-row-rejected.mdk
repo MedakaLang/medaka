@@ -1,0 +1,22 @@
+-- EFFECTS §6.9: the row of the context is that of the argument, which prints.
+data Job (e : Effect) = Job (Unit -> <e> Int)
+work : Job e -> <e> Int
+work (Job f) = f ()
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+interface Conv k a b where
+  conv : k -> a -> b
+impl Conv Int a a where
+  conv _ x = x
+g x w = work (conv x w)
+top : Unit -> <> Int
+top () = g 1 (Job loud)
+local : Unit -> <> Int
+local () =
+  let h x w = work (conv x w)
+  h 1 (Job loud)
+main =
+  println (top ())
+  println (local ())

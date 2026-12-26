@@ -5,6 +5,7 @@ answeredOnlyByBindingHead : ModuleCtx -> Map String Unit -> IfaceRef -> List Mon
 answeringRow : ModuleCtx -> IfaceRef -> List Mono -> Option ImplRow
 anyClaimRow : List Int -> List (String, List PredicateSlot) -> Bool
 arithEntry : Obligation -> List (Ref Route, Mono)
+atInstantiation : ModuleCtx -> MethodInstantiationSubst -> Mono -> Mono
 builtinClassPresent : GraphCtx -> BuiltinClass -> Bool
 commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
 commitSoleCandidate : ModuleCtx -> HeldVars -> List GoalWindow -> UObligation -> List Mono -> (List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))) -> Bool
@@ -69,8 +70,8 @@ instanceSuperEvidence : GraphCtx -> IfaceRef -> List Mono -> List SuperEvidence
 isLocalAbsName : String -> Bool
 isSelection : AdmittedAnswer -> Bool
 isUndecided : AdmittedAnswer -> Bool
-localSlotArgs : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> List Mono
-localSlotLead : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> Mono
+localSlotArgs : ModuleCtx -> MethodInstantiationSubst -> PredicateSlot -> List Mono
+localSlotLead : ModuleCtx -> MethodInstantiationSubst -> PredicateSlot -> Mono
 localSourceName : String -> String
 methodDictEntry : Obligation -> List PendingMethodDict
 methodPredicateTemplateArgs : List (Option Mono) -> Option (List Mono)
@@ -125,7 +126,7 @@ predicateHeads : IfaceRef -> List Mono -> List String
 prerequisiteEvidence : (IfaceRef, List Mono) -> PrerequisiteEvidence
 pushDictApp : GraphCtx -> PendingDictApp -> Unit
 pushGoal : GraphCtx -> Obligation -> Unit
-pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -> ScopeId -> Option Loc -> Mono -> Unit
+pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> MethodInstantiationSubst -> ScopeId -> Option Loc -> Mono -> Unit
 recDictAppEntry : Obligation -> List RecDictApp
 refileDeterminedRows : ModuleCtx -> Unit -> Unit
 refileGoals : GraphCtx -> GoalWindow -> List Int -> Unit
@@ -145,7 +146,6 @@ routesOfMonosTopV : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef -
 rowBindsNone : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Bool
 rowHeadSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowHeadUnifies : ModuleCtx -> List Mono -> ImplRow -> Bool
-rowTypesMatch : List Mono -> ImplRow -> Bool
 sameButIndices : IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Bool
 sameTraceEvId : EvId -> EvId -> Bool
 settleDeterminedReads : DynCtx -> (Unit -> Map String Unit) -> (Unit -> Map String Unit) -> (Unit -> List UObligation) -> Unit

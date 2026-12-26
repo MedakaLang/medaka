@@ -2070,6 +2070,11 @@ as it does its own choices, and the module's root as the rows of a module-level 
 would take a copy that the instance never reaches. A goal that the scheme itself carries is not
 left: each use poses it afresh, at rows and authorities of its own
 (`test/dict_fixtures/goal-carried-row.mdk`, `test/dict_fixtures/goal-carried-row-rejected.mdk`).
+So a row that such a goal names stays a variable of the scheme even where the type names it in
+no argument or result, only in the row the binding runs. `g x w = work (conv x w)` has the type
+`Conv a b (Job e) => a -> b -> <e> Int`; the least solution of `e` at the binding would be the
+pure row, where the instance a use selects gives an effect
+(`test/dict_fixtures/goal-context-row.mdk`, `test/dict_fixtures/goal-context-row-rejected.mdk`).
 
 A row or an authority that a signature declares does not leave with a goal that names it: each
 caller of the signature chooses one, and no enclosing binding has it to solve
@@ -2098,7 +2103,8 @@ inference may still solve (`test/dict_fixtures/goal-repeated-head-authority.mdk`
 `test/dict_fixtures/goal-two-locals.mdk`). A row or an authority the head writes out is no
 equation: the goal is held to it where the instance is judged, as above. For the same reason a goal beside one being
 determined does not refute an instance over an index that is still open
-(`test/dict_fixtures/goal-key-by-goal.mdk`).
+(`test/dict_fixtures/goal-key-by-goal.mdk`), and a prerequisite is determined by its types
+(DICT-SEMANTICS §3, "Through a prerequisite").
 
 A goal need not be ground for an instance to be selected for it. `rank xs`
 at `Rank a (Unit -> <> Int)`, `a` the binder's own variable, is answered by

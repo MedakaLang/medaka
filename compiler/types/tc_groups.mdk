@@ -140,6 +140,7 @@ import types.tc_scope.{methodIfaceHere}
 import types.tc_solve_entail.{
   determinedGoalInstance,
   freshRowHeadsTvs,
+  openRowReqMatch,
   goalCandidates,
   goalIsProjection,
   goalReach,
@@ -1295,7 +1296,10 @@ requireGoalsBelow mctx (RequireWalk { rwRigid = rigidIds, rwLive = liveIds, rwUn
                   (rwEnter walk)
                   (requireGoalAt o ids (reqToObligation mctx subst req)))
               reqs
-        match selectedRowReqMatch mctx args row
+        let selected = match selectedRowReqMatch mctx args row
+          None => openRowReqMatch mctx args row
+          found => found
+        match selected
           Some (subst, reqs) => goalsOf parentIds subst reqs
           None if not rwUnselected => []
           None => match unifiedRowReqs mctx rigidIds args row

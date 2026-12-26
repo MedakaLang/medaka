@@ -142,6 +142,7 @@ import types.tc_effects.{
   flushPendingEscapes,
   freshEffectSummary,
   memberEffectRoots,
+  retainCarriedRows,
   reportEffectSummaryFailures,
 }
 import types.tc_grants.{
@@ -2080,10 +2081,9 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
         { quantifiableAuthorities env2 grouped scopedMembers |
           rlRigidAfter = Some savedRigidAuths,
         })
-      (fold
-        (acc member => memberEffectRoots member acc)
-        Map.empty
-        scopedMembers)
+      (scopedMembers
+        |> fold (acc member => memberEffectRoots member acc) Map.empty
+        |> retainCarriedRows env.teDyn.dcModule (map snd placeholders))
       (fold
         (acc member =>
           borrowedEffectCells env.teDyn.dcModule member.smOwned.bsValue acc)

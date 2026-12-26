@@ -41,6 +41,7 @@ goalRows : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 goalsClosed : ModuleCtx -> List Mono -> Bool
 hasOpenIndex : List Mono -> Bool
 headQualifierDebts : ModuleCtx -> List Ty -> List (String, Mono) -> List Mono -> List QualifierDebt
+headRowBindings : SigVars -> List (String, Mono)
 headRowTakes : GraphCtx -> List Int -> EffRow -> EffRow -> Bool
 headScopeAt : ModuleCtx -> List Ty -> List Mono -> HeadScope
 headSubstWithParams : Ty -> List Ty -> Mono -> List Mono -> Option (List (String, Mono))
@@ -66,6 +67,7 @@ noteSelection : SiteCtx -> ImplEnv -> Option IfaceRef -> List Mono -> List KeyEn
 occurrenceGoalOf : ModuleCtx -> String -> Mono -> List (String, Mono) -> Option ClassPredicate
 occurrenceParamMonos : ModuleCtx -> String -> Mono -> List (String, Mono) -> Option (List Mono)
 occurrenceVector : ModuleCtx -> String -> Mono -> Mono -> List (String, Mono) -> List Mono
+openRowReqMatch : ModuleCtx -> List Mono -> ImplRow -> Option (List (String, Mono), List Require)
 paramMonoOf : List (String, Mono) -> String -> Mono
 pickMostSpecificEntry : SiteCtx -> ImplEnv -> Option IfaceRef -> List Mono -> List KeyEntry -> Option KeyEntry
 positionBindings : List Ty -> List Mono -> List (String, Mono) -> Option (List (String, Mono))
@@ -95,6 +97,8 @@ rowHeadMatchesByBinding : ModuleCtx -> List Mono -> ImplRow -> Bool
 rowPrefixSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowRouteKey : ImplRow -> String
 rowSiteRoutes : SiteCtx -> String -> String -> ScopeId -> List Mono -> ImplRow -> (Route, List Route)
+rowTakesGoal : List Mono -> ImplRow -> Bool
+rowTypesMatch : List Mono -> ImplRow -> Bool
 rowsAgree : GraphCtx -> List Int -> Mono -> Mono -> Bool
 sameWalkGoal : IfaceRef -> List Mono -> Int -> (IfaceRef, List Mono, Int) -> Bool
 selectReturnRow : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow

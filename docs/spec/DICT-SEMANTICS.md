@@ -1004,6 +1004,10 @@ candidate. With `impl Cv a a` and `impl Conv k a b requires Cv a b`, the goal
 `Conv Int (Bool, Int) (?j, Int)` selects the second instance whatever `?j` is, and its
 prerequisite `Cv (Bool, Int) (?j, Int)` has the one instance, which is the one type the
 program can have: `?j = Bool` (`test/dict_fixtures/determine-through-prerequisite.mdk`).
+A goal or a prerequisite with an open row or authority selects by its types alone, here and
+where the least of several instances is sought: the instance gives the index its term
+(EFFECTS-SEMANTICS §6.9; `test/dict_fixtures/determine-prerequisite-open-authority.mdk`,
+`test/dict_fixtures/determine-prerequisite-open-authority-rejected.mdk`).
 
 Clause 1 is what makes the commit forced: any typing of the program answers `ρ`, and,
 with clause 5, only `I` can. Counting as a posed goal's candidates are counted would not be: under

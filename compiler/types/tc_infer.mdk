@@ -587,7 +587,7 @@ inferLocalDictAt env name ev =
           name
           ev
           la
-          inst.mtiSubstitution.misTypeSubst
+          inst.mtiSubstitution
           (captureScope env.teDyn.dcModule ())
           env.teDyn.dcModule.mcLoc
           inst.mtiBody

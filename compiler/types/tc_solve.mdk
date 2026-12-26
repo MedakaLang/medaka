@@ -22,6 +22,7 @@
 import frontend.route.{instanceRoute}
 import types.tc_types.{
   methodPredicateSlotsFor,
+  MethodInstantiationSubst(..),
   siteFor,
   Provenance(..),
   OblProjection(..),
@@ -185,6 +186,8 @@ import types.tc_solve_entail.{
   routeOfD,
   rowCountsFor,
   rowHeadMatches,
+  rowTakesGoal,
+  rowTypesMatch,
   rowHeadMatchesByBinding,
   rowRouteKey,
   selectedCallSupers,
@@ -685,15 +688,15 @@ localSourceName name
   | otherwise = name
 
 -- One dictionary application of a local: each slot's predicate at the occurrence's
--- instantiation [subst] (empty for a recursive use, whose predicate is the binder's
--- own), solved in the occurrence's scope.  [at] is the occurrence's span and
+-- instantiation [subst], its rows and authorities included (empty for a recursive use,
+-- whose predicate is the binder's own), solved in the occurrence's scope.  [at] is the occurrence's span and
 -- [occurrence] its type.
 export
 pushLocalDictApp : ModuleCtx ->
   String ->
   EvId ->
   LocalAbs ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   ScopeId ->
   Option Loc ->
   Mono ->
@@ -714,16 +717,29 @@ pushLocalDictApp mctx name ev la subst useScope at occurrence =
     pdaOccurrence = occurrence,
   }
 
-localSlotArgs : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> List Mono
+localSlotArgs : ModuleCtx ->
+  MethodInstantiationSubst ->
+  PredicateSlot ->
+  List Mono
 localSlotArgs mctx subst slot = match slot.psArgs
-  PSArgsKnown args => map (substMono mctx.mcGraph subst [] []) args
+  PSArgsKnown args => map (atInstantiation mctx subst) args
   PSArgsUnknown => [localSlotLead mctx subst slot]
 
-localSlotLead : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> Mono
+atInstantiation : ModuleCtx -> MethodInstantiationSubst -> Mono -> Mono
+atInstantiation mctx subst t =
+  substMono
+    mctx.mcGraph
+    subst.misTypeSubst
+    subst.misEffectSubst
+    subst.misAuthSubst
+    t
+
+localSlotLead : ModuleCtx -> MethodInstantiationSubst -> PredicateSlot -> Mono
 localSlotLead mctx subst slot = match slot.psArgs
-  PSArgsKnown (a :: _) => substMono mctx.mcGraph subst [] [] a
+  PSArgsKnown (a :: _) => atInstantiation mctx subst a
   _ => match slot.psBoundIds
-    id :: _ => optionOrElse (_ => freshVar mctx ()) (lookupAssocI id subst)
+    id :: _ =>
+      optionOrElse (_ => freshVar mctx ()) (lookupAssocI id subst.misTypeSubst)
     [] => freshVar mctx ()
 
 -- #1539 / DICT §8 I7 qualification 4: THE GATE.  True iff the declaration list this
@@ -907,17 +923,6 @@ answeringRow mctx iface args =
           (other => tySubsumesV (ieRowTys other) (ieRowTys row))
           reached
     head (filterList least reached)
-
--- Whether the head of [row] matches [args] as they stand, their rows and authorities
--- left out.
-export
-rowTypesMatch : List Mono -> ImplRow -> Bool
-rowTypesMatch args row = match positionBindings (ieRowTys row) args []
-  Some binds =>
-    allList
-      ((first, again) => cohEqMono first again)
-      (repeatedBindings binds [])
-  None => False
 
 -- An annotated expression's goals are improved before its context is checked, for the
 -- same reason: its declared variables, [declared], and an enclosing binder's take part as
@@ -2160,9 +2165,7 @@ siblingStaysSatisfiable mctx scratch bound s =
   else
     let after = map (cohApply scratch) args
     let reached row =
-      listLen (ieRowTys row) > listLen after
-        || rowHeadMatches after row
-        || hasOpenIndex after && rowHeadUnifies mctx after row
+      listLen (ieRowTys row) > listLen after || rowTakesGoal after row
     not (monoVectorClosed after)
       || anyList reached (improvementPool mctx s.pred.iface after)
 

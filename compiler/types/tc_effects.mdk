@@ -354,6 +354,47 @@ leaveGoalIndices mctx leaves quantifying =
         |> lowerIndices mctx outer
     [] => noneLeft
 
+-- [retained], the rows of the members' types that the closing scope keeps as variables,
+-- with those of the goals a scheme of [quantifying] will carry.  A scheme's context is
+-- part of its type: a use answers the goal at rows of its own, so the least solution here
+-- would be the pure row where the use's instance gives an effect (EFFECTS-SEMANTICS §6.9).
+export
+retainCarriedRows : ModuleCtx -> List Mono -> Map Int Unit -> Map Int Unit
+retainCarriedRows mctx quantifying retained =
+  match mctx.mcCells.openEffectScopes.value
+    scope :: _ if isNonEmptyL quantifying =>
+      let outer = mctx.mcCells.currentLevel.value - 1
+      let declared = mctx.mcCells.declaredSigVarIds.value
+      let quantified =
+        fold
+          (acc (id, level) =>
+            if level > outer && not (omHasKey (intToString id) declared) then
+              IdMap.insert id () acc
+            else
+              acc)
+          IdMap.empty
+          (flatMap monoUnboundVarLevels quantifying)
+      let namesNew args =
+        anyList
+          (id => not (IdMap.has id retained))
+          (IdMap.keys (ownIndices mctx outer args).liRows)
+      wLive mctx mctx.mcCells.implObls scope.oesImplObls
+          ++ wLive mctx mctx.mcCells.obls scope.oesObls
+        |> map (o => (o, uOblArgs mctx.mcGraph o))
+        |> filterList ((_, args) =>
+          namesNew args
+            && anyList
+              (id => IdMap.has id quantified)
+              (flatMap monoUnboundIds args))
+        |> flatMap ((o, args) =>
+          undecidedGoals
+            { siteFor mctx | sxSite = o.loc }
+            o.uoScope
+            o.pred.iface
+            (map normalize args))
+        |> fold (acc t => effectRoots t acc) retained
+    _ => retained
+
 -- The goals of [goals] that name a row or an authority the closing scope owns, with
 -- their types.
 indexedGoals : ModuleCtx ->
@@ -689,7 +730,9 @@ finishValueEffectsKeeping dyn disposition generalizing =
     dyn.dcModule
     dyn.dcGroup
     (leavingIndices left (scopeRolesOf members))
-    (fold (acc mono => effectRoots mono acc) Map.empty monos)
+    (monos
+      |> fold (acc mono => effectRoots mono acc) Map.empty
+      |> retainCarriedRows dyn.dcModule quantifying)
     (fold
       (acc mono => borrowedEffectCells dyn.dcModule mono acc)
       Map.empty

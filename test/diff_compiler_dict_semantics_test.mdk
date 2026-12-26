@@ -7735,6 +7735,50 @@ table = [
     codes = [Present "T-EFFECT-LEAK"],
   },
   Row {
+    entry = "goal-context-row.mdk",
+    label =
+      "EFFECTS §6.9: a row that only the goal of a context names is each use's own. Hand-derived: loud, 3 twice",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "loud\n3\nloud\n3\n",
+    codes = [],
+  },
+  Row {
+    entry = "goal-context-row-rejected.mdk",
+    label =
+      "EFFECTS §6.9: the row a use gives the context is held to the use's bound",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "determine-prerequisite-open-authority.mdk",
+    label =
+      "DICT §3: a prerequisite is determined by its types while its authority is open. Hand-derived: 7",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "7\n",
+    codes = [],
+  },
+  Row {
+    entry = "determine-prerequisite-open-authority-rejected.mdk",
+    label =
+      "DICT §3: that prerequisite gives the result the authority of the argument",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
     entry = "goal-key-by-goal.mdk",
     label =
       "DICT §3: two goals on one key that a third goal gives. Hand-derived: unset",
@@ -7767,7 +7811,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 693
+tableRows = 697
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

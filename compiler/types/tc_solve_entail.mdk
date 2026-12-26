@@ -1063,6 +1063,27 @@ selectedRowReqMatch mctx goals (ImplRow _ _ _ itys reqs _ _) =
     HeadHolds subst => Some (subst, reqs)
     HeadShapeDiffers | HeadRowsDiffer => None
 
+-- The same for a goal that takes the row's head by its types alone (`rowTakesGoal`): a
+-- head variable stands for the goal's type, or its row, at the first position it has.
+export
+openRowReqMatch : ModuleCtx ->
+  List Mono ->
+  ImplRow ->
+  Option (List (String, Mono), List Require)
+openRowReqMatch mctx goals (row@(ImplRow _ _ _ itys reqs _ _))
+  | not (rowTakesGoal goals row) = None
+  | otherwise =
+    let (_, headSig, heads) = implHeadScope mctx itys
+    let headIds = map effvarIdOf headSig.svRows
+    -- Links each row variable of the head to what it meets first.
+    let _ =
+      map
+        ((head, goal) => rowsAgree mctx.mcGraph headIds head goal)
+        (zip heads goals)
+    map
+      (binds => (headRowBindings headSig ++ binds, reqs))
+      (positionBindings itys goals [])
+
 -- The typing obligation a selected instance owes (EFFECTS-SEMANTICS §6.9).
 -- Selection reads a head's shape and no effect row, so the instance it chooses
 -- can write another row than the goal has; the instance was checked at its
@@ -1088,11 +1109,13 @@ headScopeAt mctx tys goals = match matchTyMonos tys goals
         if allList
           (p => rowsAgree mctx.mcGraph headIds (fst p) (snd p))
           (zip heads goals) then
-          HeadHolds
-            (map (r => (fst r, TEff (EffRow [] (Some (snd r))))) headSig.svRows
-              ++ subst)
+          HeadHolds (headRowBindings headSig ++ subst)
         else
           HeadRowsDiffer
+
+headRowBindings : SigVars -> List (String, Mono)
+headRowBindings headSig =
+  map (r => (fst r, TEff (EffRow [] (Some (snd r))))) headSig.svRows
 
 -- Whether a written type states an effect row: an arrow (a bare one states the
 -- empty row) or a row in an `Effect` slot.
@@ -2355,7 +2378,7 @@ goalReach args cands =
 
 stableMinimum : List Mono -> List ImplRow -> ImplRow -> Bool
 stableMinimum args rows row =
-  rowHeadMatches args row
+  rowTakesGoal args row
     && allList (other => tySubsumesV (ieRowTys other) (ieRowTys row)) rows
 
 -- A candidate does not count when its first head unifies with the goal only by
@@ -2408,6 +2431,25 @@ freshRowHeadsTvs mctx row =
 export
 rowHeadMatches : List Mono -> ImplRow -> Bool
 rowHeadMatches args row = isSome (matchTyMonos (ieRowTys row) args)
+
+-- Whether the head of [row] matches [args] as they stand, their rows and authorities
+-- left out.
+export
+rowTypesMatch : List Mono -> ImplRow -> Bool
+rowTypesMatch args row = match positionBindings (ieRowTys row) args []
+  Some binds =>
+    allList
+      ((first, again) => cohEqMono first again)
+      (repeatedBindings binds [])
+  None => False
+
+-- Whether the goal [args] takes [row]'s head as it stands, which its types alone decide
+-- while a row or an authority of it is open: the scope that solves that one, or the
+-- instance's equations (`equateGoalIndices`), can still make it the head's.
+export
+rowTakesGoal : List Mono -> ImplRow -> Bool
+rowTakesGoal args row =
+  rowHeadMatches args row || hasOpenIndex args && rowTypesMatch args row
 
 -- Whether [row]'s head matches [args] once the types a repeated head variable stands
 -- at are made equal (`matchEqPairs`), so `Get (Box a) a` accepts `Get (Box t) Int` by

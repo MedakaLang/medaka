@@ -24,6 +24,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  MethodInstantiationSubst(..),
   addFunConstraintDeclared,
   HeadScope(..),
   HeadUse(..),
@@ -199,6 +200,7 @@ import types.tc_solve_entail.{
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
   hasOpenIndex,
+  rowTypesMatch,
   selectableHead,
   goalsClosed,
   goalIsProjection,
@@ -220,7 +222,6 @@ import types.tc_solve.{
   givenRulesOut,
   enclosingVarIds,
   fileDeterminedRow,
-  rowTypesMatch,
   goalAnsweredBy,
   goalDefersOpenWorld,
   goalIdsClaimed,
@@ -413,9 +414,14 @@ registerLocalAbs mctx name lscope sch slotsOver =
         laParams = localAbsParams mctx.mcGraph lscope 0 slots,
       }
       st.lasBinders := omInsert name (Some la) st.lasBinders.value
+      let bindersOwn = MethodInstantiationSubst {
+        misTypeSubst = [],
+        misEffectSubst = [],
+        misAuthSubst = [],
+      }
       each
         ((ev, scope, at) =>
-          pushLocalDictApp mctx name ev la [] scope at (schemeMono sch))
+          pushLocalDictApp mctx name ev la bindersOwn scope at (schemeMono sch))
         recOccs
 
 -- One dictionary parameter per predicate over [boundIds] that the goals recorded since

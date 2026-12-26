@@ -97,6 +97,7 @@ reportRowFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure ObligationSite
 reportRowLeak : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Unit
 reportSummaryFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure ObligationSite -> Unit
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
+retainCarriedRows : ModuleCtx -> List Mono -> Map Int Unit -> Map Int Unit
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
 settleOpenLocal : DynCtx -> (Int -> NumBoundaryDisposition) -> List Mono -> Unit
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
