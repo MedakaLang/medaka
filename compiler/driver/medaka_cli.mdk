@@ -54,6 +54,7 @@ import driver.build_cmd.{
   readPreludeSources,
 }
 import types.serve_policy.{ServedLibraries(..)}
+import driver.linked_manifest.{noteLinked, withLinkedLibraries}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
@@ -2463,8 +2464,8 @@ buildUsage _ =
       "                    links; a field that cannot be derived is stamped empty\n",
       "  --no-confine      build a binary that does not hold itself with the kernel. By\n",
       "                    default a native binary gives the kernel, before `main` runs,\n",
-      "                    what `medaka manifest` prints for it, and the kernel holds the\n",
-      "                    program, the programs it starts and its foreign code to that\n",
+      "                    what its `main` is checked to perform, and the kernel holds the\n",
+      "                    program, the programs it starts and the foreign code it calls to that\n",
       "                    (Linux 6.2 or later; elsewhere the binary runs without it).\n",
       "                    MEDAKA_CONFINE=off does the same for one run of a binary, and\n",
       "                    MEDAKA_CONFINE=require makes it refuse to run where the kernel\n",
@@ -3227,7 +3228,9 @@ analyzeTarget verb target entry =
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => Err (loadFailureText stdlibDir tsrc target lerr)
     Ok modsWithPath =>
-      analyzeLoaded prelude target roots stdlibDir entry.enFn modsWithPath
+      andThen
+        (analyzeLoaded prelude target roots stdlibDir entry.enFn modsWithPath)
+        (withLinkedLibraries stdlibDir target)
 
 -- The drive's inputs for the entry `fn`.  `main` is the binding `run` and a
 -- built binary execute, so its manifest is asked for as they judge it: a `main`
@@ -3366,6 +3369,7 @@ printManifest target entry =
         (Some d, _) => dieMsg (ppMainEntryError (readFileSafe target) target d)
         (None, Ok toml) =>
           putStr toml
+          noteLinked analysis
           remarkManifest target toml
         (None, Err refusal) => dieMsg refusal
 

@@ -1,0 +1,4 @@
+(medaka-module-syntax 3 (sources (("" 35b9620bd8705e96046087106b2b3fc921e330785ba28bf2373bdd53f934adc4))) (compiler "check e884c394e107bec2e03222f127eb4b230dbf43e15ea67c32449bc09f0b6c1b70") (heads 41 99f512449f30e0c5212da5543292c955fd1a55e7617f1487fa005f3ff1a36a7f) (whole 209 71d200d8ffab1b98ab940769da680c27d48873242f3f141a4910e6e10766e84b) (digest c447130ec65fbbf2dd2bd1a172eb6b2d85296f0f44954708436823351b8210a5))
+((4 f (3 (json5 core) J) ("" 1 0 1 22)))
+((4 f (3 (json5 core) J) ("" 1 0 1 22)) (0 t hello (0 String (("" 4 8 4 14)) 0) ("" 4 0 4 5)) (2 f hello () (38 ("<declaration head>" 0 0 0 0) (0 7)) ("" 5 0 5 5) -1))
+()
