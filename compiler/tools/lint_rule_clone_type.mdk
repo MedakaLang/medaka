@@ -16,15 +16,17 @@
 -- as impl-less as a bare one for this purpose.
 --
 -- Arity cannot separate a clone from a two-variant DOMAIN sum that lands on the
--- same shape by coincidence (`SExp = SAtom String | SList (List SExp)` is
--- atom-vs-list, not failure-vs-success), and no syntactic test can: the
+-- same shape by coincidence (`Entry = File Path | Folder (List Path)` is
+-- file-vs-folder, not failure-vs-success), and no syntactic test can: the
 -- difference is what the variants MEAN.  A declaration a human has ruled on for
 -- exactly that reason carries a `-- lint-disable-next-line rule-clone-type`
 -- directly above it, so the exclusion sits at the declaration it exonerates and
 -- binds to THAT declaration alone; a global list of names would exclude every
 -- like-named type anywhere in the tree, including ones nobody has read.
 
-import frontend.ast.{Loc(..), Ty(..), Variant(..), ConPayload(..), Decl(..)}
+import frontend.ast.{
+  Loc(..), Ty(..), Variant(..), ConPayload(..), Decl(..), Field(..)
+}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, listLen}
@@ -45,6 +47,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   ruleNameCloneType,
   tyHeadName,
+  tyMentionsCon,
 }
 
 export
@@ -127,10 +130,17 @@ cloneTypeHit : List String ->
   List Variant ->
   List Finding
 cloneTypeHit impls loc n ctors
-  | contains n impls = []
+  | contains n impls || any (variantMentions n) ctors = []
   | otherwise = match cloneShapeName ctors
     Some shape => [cloneTypeFinding loc n shape]
     None => []
+
+-- A recursive type is no clone: `Option` and `Result` hold no value of their own
+-- type, and an alias for one that did would be infinite.
+variantMentions : String -> Variant -> Bool
+variantMentions n (Variant _ (ConPos ts)) = any (tyMentionsCon n) ts
+variantMentions n (Variant _ (ConNamed fs _)) =
+  any ((Field _ t) => tyMentionsCon n t) fs
 
 cloneTypeFinding : Option Loc -> String -> String -> Finding
 cloneTypeFinding loc n shape = Finding {

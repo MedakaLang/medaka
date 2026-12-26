@@ -104,3 +104,13 @@ foldInLambda xss =
   map (ys =>
     -- expect-next-line rule-accumulator-append unfixed
     fold (acc x => acc ++ [x]) [] ys) xss
+
+-- a fold from `empty` over some other `Monoid`, whose `++` copies nothing
+foldMonoid : Monoid m => (a -> m) -> List a -> m
+foldMonoid f xs = fold (acc x => acc ++ f x) empty xs
+
+-- a fold from `empty` that appends a list
+foldEmptyList : List Int -> List Int
+foldEmptyList xs =
+  -- expect-next-line rule-accumulator-append unfixed
+  fold (acc x => acc ++ [x]) empty xs
