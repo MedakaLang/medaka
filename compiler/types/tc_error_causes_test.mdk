@@ -60,6 +60,30 @@ test "a binding of the wrong type is one report at its first use" =
     ]
     [(3, "no impl of Num for String, and again on line 6")]
 
+test "one constructor in two wrong places is two reports" =
+  reports
+    [
+      "size : List String -> Int",
+      "size = length",
+      "",
+      "both : (Int, List String) -> Int",
+      "both (n, xs) = n + length xs",
+      "",
+      "a = size [True]",
+      "",
+      "b = both (1, [True])",
+    ]
+    [
+      (
+        7,
+        "type mismatch: String vs Bool; this is in an argument where `size` takes `List String`",
+      ),
+      (
+        9,
+        "type mismatch: String vs Bool; this is in an argument where `both` takes `(Int, List String)`",
+      ),
+    ]
+
 test "a wrong signature is one report in the body it types" =
   reports
     [
