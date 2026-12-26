@@ -34,6 +34,7 @@ import backend.package_plan.{
   PackageBinding, PackageBindingKind(..), PackagePlan, planPackage
 }
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
+import driver.diagnostics.{emitWarnedEnv}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import support.replace_file.{writeAllAtomically}
 import frontend.ast.{
@@ -1489,13 +1490,17 @@ missedPath dir = "\{dir}/heads.missed"
 -- the store does not hold its unit: the record that said it would is of another
 -- state of the store or of the program's types.  Nothing is on standard output
 -- yet, since the entry's unit is the last, so the emission is run again in a
--- process that holds every body, and this one ends as that one did.
+-- process that holds every body, and this one ends as that one did.  This
+-- one's front end has written the program's warnings, so that one is told to
+-- write none (`emitWarnedEnv`).
 againWithBodies : String -> <IO> Unit
 againWithBodies mid =
   ePutStrLn
     "units: the store does not hold the unit of \{mid}, which was handed on without its bodies; the program is emitted again with every body"
   let again =
-    runCommand "/usr/bin/env" ("\{headsEnv}=0" :: executablePath () :: args ())
+    runCommand
+      "/usr/bin/env"
+      ("\{headsEnv}=0" :: "\{emitWarnedEnv}=1" :: executablePath () :: args ())
   match again
     Ok (code, out, err) =>
       ePutStr err

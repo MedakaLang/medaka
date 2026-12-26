@@ -52,11 +52,11 @@ import entries.entry_support.{
   stampSiteFiles,
   siteFilesOf,
   emitPreludeSources,
-  emitWithoutBodies,
+  FirstLook(..),
 }
 import support.timer.{statsEnabled, emitStats}
 import support.util.{filterList}
-import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
 import tools.emit_units.{
@@ -98,11 +98,12 @@ emitModulesProgram () = driveEmitLocatedFirst emitFirst emitTail
 -- the unit store holds one and few of them changed since: nothing is lowered
 -- when none did, and otherwise the changed units are, from a front end run
 -- over their import closures alone (`tools.emit_units`, "the program record").
--- Whether the program is emitted; when not, the whole of it is driven.
+-- When it is not so emitted the whole of it is driven, without the bodies of
+-- the modules `withoutBodiesOf` names.
 emitFirst : (String, String) ->
   List (String, String, List Decl) ->
   (String -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
-  <IO, FFI "c"> Bool
+  <IO, FFI "c"> FirstLook
 emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
   -- A record holds no stand-in: which modules a scratch entry reads whole is
@@ -124,14 +125,19 @@ emitFirst texts mods part =
       True
     Some found => attemptPart dir found (wider =>
       part (partEntryText wider) (partTail dir wider))
-  if not emitted && not (standsIn ()) then withoutBodiesOf texts mods
-  emitted
+  if emitted then
+    EmittedAlready
+  else if standsIn () then
+    DriveWhole omEmpty
+  else
+    DriveWhole (withoutBodiesOf texts mods)
 
--- Tell the drive of the whole program which of [mods] it need not hold the
--- bodies of (`tools.emit_units.bodiesWanted`), and say how many.
+-- The modules of [mods] the drive of the whole program need not hold the
+-- bodies of (`tools.emit_units.bodiesWanted`), said on standard error when
+-- there are any.
 withoutBodiesOf : (String, String) ->
   List (String, String, List Decl) ->
-  <IO> Unit
+  <IO> OrdMap Unit
 withoutBodiesOf texts mods =
   let forecast =
     bodiesWanted
@@ -141,15 +147,15 @@ withoutBodiesOf texts mods =
       (siteFilesOf mods)
       mods
   match forecast
-    None => ()
+    None => omEmpty
     Some wanted =>
       let without =
         filter
           (mid => not (omHasKey mid wanted))
           (map ((mid, _, _) => mid) mods)
-      emitWithoutBodies := omFromNames without omEmpty
       ePutStrLn
         "units: \{debug (length without)} of \{debug (length mods)} modules are handed on without their bodies: the store holds their units"
+      omFromNames without omEmpty
 
 -- Whether this emission is of a `medaka test` scratch program, one of whose
 -- modules stands for a test file under another id.

@@ -1,0 +1,13 @@
+#!/bin/sh
+# e2_main.sh: the same case emitted by a compiler built from origin/main (the ke tree), for the baseline.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+W=$S/small/e2main; mkdir -p $W
+git -C $S/ke checkout -q --detach origin/main; git -C $S/ke log --oneline | head -1
+/var/tmp/medaka-build-slots/run.sh make -C $S/ke medaka > $S/imp/ke.build.log 2>&1; echo "build rc=$?"
+export E2_COMPILER=$S/ke/medaka E2_W=$W
+mv $S/em/compiler/tools/em_added4.mdk $W/em_added4.mdk.keep; cp $S/em/compiler/tools/fmt.mdk $W/fmt.mdk.with4
+grep -v "emAdded4\|^emUse4" $W/fmt.mdk.with4 > $S/em/compiler/tools/fmt.mdk
+sh $S/imp/e2.sh A | tail -2
+mv $W/em_added4.mdk.keep $S/em/compiler/tools/em_added4.mdk; cp $W/fmt.mdk.with4 $S/em/compiler/tools/fmt.mdk
+sh $S/imp/e2.sh B m1 "" | tail -3
+sh $S/imp/e2.sh B m2 "" | tail -3

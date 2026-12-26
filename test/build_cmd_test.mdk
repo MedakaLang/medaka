@@ -383,6 +383,7 @@ unitKnobs : List String
 unitKnobs = [
   "MEDAKA_UNIT_BODIES",
   "MEDAKA_UNIT_BODY_LIMIT",
+  "MEDAKA_UNIT_HEADS",
   "MEDAKA_UNIT_COMPILER",
   "MEDAKA_UNIT_JOBS",
   "MEDAKA_UNIT_READ_CHECK",
@@ -1579,7 +1580,12 @@ emitUnder runtime work store tag sets = do
     flatMap
         (name => ["-u", name])
         (unitKnobs
-          ++ ["MEDAKA_UNIT_PART", "MEDAKA_MODULE_STORE", "MEDAKA_UNIT_BASE"])
+          ++ [
+            "MEDAKA_UNIT_PART",
+            "MEDAKA_MODULE_STORE",
+            "MEDAKA_UNIT_BASE",
+            "MEDAKA_EMIT_WARNED",
+          ])
       ++ [
         "MEDAKA_EMITTER_MODE=1",
         "MEDAKA_EMIT_UNITS=1",
@@ -3005,6 +3011,12 @@ extra n = "\\{loud (Tag (total [n, 1]))} \\{beside (Tag n) (grow (Box n))}"
 export
 passwd : Unit -> <FileRead "/etc/passwd"> Int
 passwd () = linesOf "/etc/passwd"
+
+export
+firstTwo : Int -> Int
+firstTwo n = match n
+  0 => 1
+  1 => 2
 """,
   ),
   (
@@ -3074,6 +3086,9 @@ test "unit emit: an emission handed modules without their bodies leaves what one
               )),
           labelFail "the entry's IR" (expectEqual allOut out),
           labelFail "the manifest" (expectEqual allListed listed),
+          labelFail
+            "the diagnostics"
+            (expectEqual (diagnosticsOf allErr) (diagnosticsOf err)),
           labelFail "the units" (sameUnits few all listed),
         ])
 
@@ -3093,7 +3108,7 @@ lostRow work jobs =
     b <- addedOver "\{work}/a" all "true" ["MEDAKA_UNIT_HEADS=0"]
     Ok (a, b))
     Err e => fail e
-    Ok (Emitted code out err listed, Emitted allCode allOut _ allListed) => expectAll
+    Ok (Emitted code out err listed, Emitted allCode allOut allErr allListed) => expectAll
       [
         labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
         labelFail
@@ -3103,6 +3118,9 @@ lostRow work jobs =
             (contains "the program is emitted again with every body" err)),
         labelFail "the entry's IR" (expectEqual allOut out),
         labelFail "the manifest" (expectEqual allListed listed),
+        labelFail
+          "the diagnostics"
+          (expectEqual (diagnosticsOf allErr) (diagnosticsOf err)),
         labelFail "the units" (sameUnits lost all listed),
       ]
 
@@ -3147,7 +3165,7 @@ treesRow work tag rooted handed =
     b <- acrossTrees one two all rooted ["MEDAKA_UNIT_HEADS=0"]
     Ok (a, b))
     Err e => fail e
-    Ok (Emitted code out err listed, Emitted allCode allOut _ allListed) => expectAll
+    Ok (Emitted code out err listed, Emitted allCode allOut allErr allListed) => expectAll
       [
         labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
         labelFail
@@ -3160,6 +3178,9 @@ treesRow work tag rooted handed =
             )),
         labelFail "the entry's IR" (expectEqual allOut out),
         labelFail "the manifest" (expectEqual allListed listed),
+        labelFail
+          "the diagnostics"
+          (expectEqual (diagnosticsOf allErr) (diagnosticsOf err)),
         labelFail "the units" (sameUnits few all listed),
       ]
 

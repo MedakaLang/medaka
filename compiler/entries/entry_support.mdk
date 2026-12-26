@@ -128,6 +128,7 @@ import driver.diagnostics.{
   frontNamedProgram,
   chainKeyOf,
   emitDiagExitCode,
+  emitWarnedEnv,
   emitGateDiags,
   frontEnd,
   internalFrontWalk,
@@ -312,7 +313,7 @@ driveModules : (DriveInputs -> ResolvedProgram -> <IO> Unit) -> <IO> Unit
 driveModules runEmit =
   driveModulesFor
     OracleProbe
-    (_ _ _ => False)
+    (_ _ _ => DriveWhole omEmpty)
     (ask _ _ _ modsD =>
       runEmit (emitDriveInputs !selectedProfile ask) (askResolved ask modsD))
 
@@ -341,8 +342,23 @@ public export data EmitAsk = EmitAsk {
 }
 
 -- The module store of an emit, with the parses its loader made that the store did
--- not hold.
-public export data EmitStore = EmitStore ModuleStore (Ref (List ParsedMiss))
+-- not hold and the modules the drive seeds without the bodies of their trees
+-- (`FirstLook`).
+public export data EmitStore =
+  EmitStore ModuleStore (Ref (List ParsedMiss)) (OrdMap Unit)
+
+-- What an emitter answers when it is handed the loaded program before any
+-- drive: that it has emitted the program, or that the whole of it is to be
+-- driven.  The drive need not hold the bodies of the modules named with the
+-- second: a unit store holds the unit of each, so the tail lowers none of them
+-- (`tools.emit_units.bodiesWanted`).
+-- lint-disable-next-line rule-clone-type
+public export data FirstLook = EmittedAlready | DriveWhole (OrdMap Unit)
+
+-- [store] seeding the modules [without] names without their bodies.
+seedingWithout : OrdMap Unit -> Option EmitStore -> Option EmitStore
+seedingWithout without store =
+  map ((EmitStore held misses _) => EmitStore held misses without) store
 
 -- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
 -- ungated run resolved it: the emitter child has refused (`refuseResolved`)
@@ -400,7 +416,7 @@ export
 driveModulesLocated : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesLocated runEmit =
-  driveModulesFor EmitterChild (_ _ _ => False) runEmit
+  driveModulesFor EmitterChild (_ _ _ => DriveWhole omEmpty) runEmit
 
 -- `driveModulesLocated` for an emitter that may be able to emit the program
 -- from a part of it.  [first] is asked once the program is loaded, with the
@@ -410,7 +426,7 @@ driveModulesLocated runEmit =
 -- whole program to [runEmit].  When [first] answers that the program is
 -- emitted, nothing more is driven.  Only a load with no front-end gate asks.
 export
-driveModulesLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
+driveModulesLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesLocatedFirst first runEmit =
@@ -425,7 +441,7 @@ partEntryFile = "zz_part_entry.mdk"
 data EmitRole = EmitterChild | OracleProbe
 
 driveModulesFor : EmitRole ->
-  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
+  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesFor role first runEmit = match args ()
@@ -473,7 +489,7 @@ loadModulesLocated entry roots =
 -- `(module <mid>)` with no caret.  `ELoc` is transparent to every backend, so
 -- the emitted IR is unchanged by the swap.
 driveModulesGo : EmitRole ->
-  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
+  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   String ->
   String ->
@@ -496,11 +512,11 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
         (_, (Some _, Some _)) => None
         _ => emitStoreOfEnv ()
       let shipped = match store
-        Some (EmitStore held _) => Some (storePreludeInputs held rsrc csrc)
+        Some (EmitStore held _ _) => Some (storePreludeInputs held rsrc csrc)
         None => childPreludeInputs (dirOf coreP) rsrc csrc
       let parserFor =
         notice => match store
-          Some (EmitStore held misses) => storeModuleParser held misses
+          Some (EmitStore held misses _) => storeModuleParser held misses
           None => shippedModuleParser notice shipped
       let emit = emitLoaded runEmit (rsrc, csrc) shipped store
       match gate
@@ -585,27 +601,31 @@ driveModulesGo role first runEmit runtimeP coreP entry roots =
             Err e => failWith (moduleLoadHint e)
             Ok (mods, _) =>
               let partEntry = "\{dirOf entry}/\{partEntryFile}"
-              let emitted =
+              let look =
                 first (rsrc, csrc) mods (text run => driven run partEntry text)
-              if emitted then
-                ()
-              else
-                let runtimeD = desugaredPrelude rsrc
-                let coreD = desugaredPrelude csrc
-                let modsD = desugaredWithoutPaths mods
-                emit
-                  (sibling =>
-                    let resolved =
-                      resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-                    refuseResolved role roots entry mods resolved
-                    EmitResolved resolved)
-                  coreP
-                  entry
-                  roots
-                  mods
-                  runtimeD
-                  coreD
-                  modsD
+              match look
+                EmittedAlready => ()
+                DriveWhole without =>
+                  let runtimeD = desugaredPrelude rsrc
+                  let coreD = desugaredPrelude csrc
+                  let modsD = desugaredWithoutPaths mods
+                  emitLoaded
+                    runEmit
+                    (rsrc, csrc)
+                    shipped
+                    (seedingWithout without store)
+                    (sibling =>
+                      let resolved =
+                        resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
+                      refuseResolved role roots entry mods resolved
+                      EmitResolved resolved)
+                    coreP
+                    entry
+                    roots
+                    mods
+                    runtimeD
+                    coreD
+                    modsD
 
 -- The store `MEDAKA_MODULE_STORE` names, if it names one this binary can use.
 emitStoreOfEnv : Unit -> <IO> Option EmitStore
@@ -613,7 +633,7 @@ emitStoreOfEnv () = match moduleStoreOfEnv ()
   Err msg =>
     refuseBuild msg
     None
-  Ok held => map (st => EmitStore st (Ref [])) held
+  Ok held => map (st => EmitStore st (Ref []) omEmpty) held
 
 -- The ungated emitter child's verdict on its one resolve: the refusal `build`'s
 -- gate prints for the same program, under the same exit code.  An oracle probe
@@ -645,14 +665,6 @@ emitPreludeRef = Ref None
 export
 emitPreludeSources : Unit -> Option (String, String)
 emitPreludeSources () = !emitPreludeRef
-
--- The modules this process's emit drive need not hold the bodies of: a unit
--- store holds the unit of each, so the tail lowers none of them
--- (`tools.emit_units.bodiesWanted`).  Empty unless the emitter said so before
--- the drive, and read by the drive that seeds from a module store.
-export
-emitWithoutBodies : Ref (OrdMap Unit)
-emitWithoutBodies = Ref omEmpty
 
 -- #2072: the FFI-stamp discriminator, derived before anything elaborates and
 -- handed to the emit in its ask.  `ffiStampModeOwned` defaults to "apply the
@@ -828,7 +840,8 @@ emitFullGate foreignOf modsWithPath buckets report =
     -- same file, and louder than this same `build` was before the child owned the
     -- verdict.
     [] =>
-      let _ = map ePutStrLn warnLines
+      let _ =
+        if getEnv emitWarnedEnv == Some "1" then [] else map ePutStrLn warnLines
       emitResidualGate pathMap (entryPathOf modsWithPath) report
     _ =>
       let _ = map ePutStrLn errLines
@@ -869,12 +882,12 @@ emitTreeKeys : EmitAsk ->
   <IO> (Option StepKeys, Option StorePending)
 emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
   (Some inputs, EmitResolved _) => match ask.askStore
-    Some (EmitStore store misses) =>
+    Some (EmitStore store misses headed) =>
       holdStorePrelude inputs
       let pending =
         seedStore
           store
-          !emitWithoutBodies
+          headed
           inputs
           d.fdMods
           (resolvedModules d.fdResolved)
@@ -1215,14 +1228,15 @@ emitElaborated sibling outputs requirement asyncDriver emitTail runtimeDecls cor
 export
 driveEmitLocated : (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
-driveEmitLocated emitTail = driveEmitLocatedFirst (_ _ _ => False) emitTail
+driveEmitLocated emitTail =
+  driveEmitLocatedFirst (_ _ _ => DriveWhole omEmpty) emitTail
 
 -- `driveEmitLocated` for a backend that may emit the program from a part of
 -- it (`driveModulesLocatedFirst`): [first] is handed the prelude texts, the
 -- loaded modules and a drive of the part whose entry text it is given, to the
 -- emit tail it is given.
 export
-driveEmitLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
+driveEmitLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
   (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveEmitLocatedFirst first emitTail =
