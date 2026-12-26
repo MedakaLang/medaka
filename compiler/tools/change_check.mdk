@@ -234,19 +234,22 @@ data Scope = Scope {
 }
 
 -- The entries a change of the files [changed] may show in: each file that nothing else
--- among the dependents imports, and each one that reads other files on its own than
--- below them.
-entriesIn : Graph -> List String -> List Entry
-entriesIn graph changed =
+-- among the dependents imports, each program ([isProgram]), and each file that reads
+-- other files on its own than below them.  A check of a program judges its `main`,
+-- which the load of a file that imports the program does not, so a program is an
+-- entry whatever imports it.
+entriesIn : Graph -> (String -> Bool) -> List String -> List Entry
+entriesIn graph isProgram changed =
   let mayDepend = closure (importedBy graph.grImporters) changed
   let among = setOf mayDepend
   let isTop path =
-    not
-      (any
-        (p => p /= path && isSome (hmGet p among))
-        (importedBy graph.grImporters path))
+    isProgram path
+      || not
+        (any
+          (p => p /= path && isSome (hmGet p among))
+          (importedBy graph.grImporters path))
   let own = remembered (path => joinWith "\n" (loadedBy graph path))
-  let entryOf = entryFor graph own changed
+  let entryOf = entryFor graph isProgram own changed
   let tops = filterMap entryOf (filter isTop mayDepend)
   let settled = setOf (flatMap (e => e.enAlike) tops)
   -- Any other file reads other files on its own than below the tops, or is in a cycle.
@@ -283,6 +286,7 @@ scopeAmong limit changed entries members programs =
     chLeft = Ref limit,
     chDone = hmNew (),
     chSettled = hmNew (),
+    chTaken = hmNew (),
     chEntries = Ref [],
   }
   each
@@ -296,6 +300,10 @@ scopeAmong limit changed entries members programs =
       (filter (e => isSome (hmGet e.enPath isProgram)) members)
   each (choose state) own
   let rest = filter (e => isNone (hmGet e.enPath taken)) entries
+  -- A changed program is checked as one whatever the bound and whatever else reaches it.
+  each
+    (choose state)
+    (filter (e => e.enProgram && isSome (hmGet e.enPath asked)) rest)
   coverChanged state rest changed
   let needed = length !state.chEntries
   let byReach = sortOn (e => (0 - length e.enCovers, e.enPath))
@@ -327,8 +335,13 @@ scopeAmong limit changed entries members programs =
 
 -- [path] as an entry, when its load reads a changed file.  [own] is what a load of a file
 -- reads, one a line.
-entryFor : Graph -> (String -> String) -> List String -> String -> Option Entry
-entryFor graph own changed path =
+entryFor : Graph ->
+  (String -> Bool) ->
+  (String -> String) ->
+  List String ->
+  String ->
+  Option Entry
+entryFor graph isProgram own changed path =
   let read = loadedBy graph path
   let held = setOf read
   let importers = hmNew ()
@@ -350,28 +363,47 @@ entryFor graph own changed path =
         enCovers = leading,
         enAlike = filter isAlike leading,
         enWeight = graph.grWeight [path],
+        enProgram = isProgram path,
       }
 
 -- [enCovers] are the files that lead to a changed one in a load of [enPath], and
--- [enAlike] those of them that read nothing else in a load of their own.
+-- [enAlike] those of them that read nothing else in a load of their own.  [enProgram]
+-- says the file declares `main`.
 data Entry = Entry {
   enPath : String,
   enCovers : List String,
   enAlike : List String,
   enWeight : Int,
+  enProgram : Bool,
 }
 
+-- Whether the source [text] may declare `main`: a line starts with the name.  A line
+-- of a string literal that starts so makes one check more, never one less.
+declaresMain : String -> Bool
+declaresMain text = any startsMain (split "\n" text)
+
+startsMain : String -> Bool
+startsMain line =
+  let unpublished = optionOr line (stripPrefix "public " line)
+  let bare = optionOr unpublished (stripPrefix "export " unpublished)
+  match stripPrefix "main" bare
+    Some "" => True
+    Some after => any (lead => isSome (stripPrefix lead after)) [" ", "=", ":"]
+    None => False
+
 -- What is chosen so far: the files that may still be loaded, the dependents reached,
--- those that need no load of their own, and the entries, last first.
+-- those that need no load of their own, the entries taken, and the same, last first.
 data Chosen = Chosen {
   chLeft : Ref Int,
   chDone : HashMap String Unit,
   chSettled : HashMap String Unit,
+  chTaken : HashMap String Unit,
   chEntries : Ref (List String),
 }
 
 choose : Chosen -> Entry -> Unit
 choose state e =
+  hmSet e.enPath () state.chTaken
   state.chEntries := e.enPath :: !state.chEntries
   state.chLeft := !state.chLeft - e.enWeight
   each (p => hmSet p () state.chDone) e.enCovers
@@ -399,8 +431,12 @@ rankOf isLeft e =
   else
     Some ((0 - reached, plain, e.enWeight, e.enPath), e)
 
+-- Whether a check of [e] would find what no check taken so far does: a file not yet
+-- read as it is read under [e], or the program [e] itself.
 brings : Chosen -> Entry -> Bool
-brings state e = any (p => isNone (hmGet p state.chSettled)) e.enAlike
+brings state e =
+  isNone (hmGet e.enPath state.chTaken)
+    && (e.enProgram || any (p => isNone (hmGet p state.chSettled)) e.enAlike)
 
 coverWithin : Chosen -> Entry -> Unit
 coverWithin state e =
@@ -617,7 +653,11 @@ checkChangeWith afterFirst toolchain snap limit move edits =
   let parses = Ref omEmpty
   let check = checkEntry toolchain snap parses None
   let keyOf what = "\{optionOr "" profile}\t\{what}"
-  let entries = entriesIn graph changed
+  let entries =
+    entriesIn
+      graph
+      (remembered (path => option False declaresMain (textAfter path)))
+      changed
   -- Each load of the changed sources is made once, whichever side asks first.
   let loadsAfter = hmNew ()
   let once key load = match hmGet key loadsAfter
@@ -795,7 +835,11 @@ checkScope toolchain snap limit mayStart files =
   let parses = Ref omEmpty
   let check = checkEntry toolchain snap parses None (sourceText snap)
   let keyOf what = "\{optionOr "" profile}\t\{what}"
-  let entries = entriesIn graph files
+  let entries =
+    entriesIn
+      graph
+      (remembered (path => option False declaresMain (sourceText snap path)))
+      files
   let together =
     jointChecked
       snap
