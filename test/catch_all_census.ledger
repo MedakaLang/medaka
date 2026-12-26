@@ -27,6 +27,7 @@ declNameLocs	Decl	1/14
 declRefNames	Decl	7/14
 declRow	Decl	2/14
 declaredRefIsValue	Expr	4/43
+declaresParamKind	Decl	1/14
 declaresUnconstrained	Decl	2/14
 derivingTypeLoc	Decl	3/14
 directIfaceSchemeRows	Decl	1/14
