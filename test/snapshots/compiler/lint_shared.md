@@ -1,5 +1,5 @@
 # META
-source_lines=1470
+source_lines=1474
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -216,6 +216,10 @@ ruleNameTestEqualInTrue = "rule-test-equal-in-true"
 export
 ruleNameShellInterpolation : String
 ruleNameShellInterpolation = "rule-shell-interpolation"
+
+export
+ruleNameHashedRawBlock : String
+ruleNameHashedRawBlock = "rule-hashed-raw-block"
 
 export
 ruleNamePreludeShadow : String
@@ -1580,6 +1584,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameTestEqualInTrue" () (ELit (LString "rule-test-equal-in-true")))
 (DTypeSig true "ruleNameShellInterpolation" (TyCon "String"))
 (DFunDef false "ruleNameShellInterpolation" () (ELit (LString "rule-shell-interpolation")))
+(DTypeSig true "ruleNameHashedRawBlock" (TyCon "String"))
+(DFunDef false "ruleNameHashedRawBlock" () (ELit (LString "rule-hashed-raw-block")))
 (DTypeSig true "ruleNamePreludeShadow" (TyCon "String"))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
 (DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2056,6 +2062,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameTestEqualInTrue" () (ELit (LString "rule-test-equal-in-true")))
 (DTypeSig true "ruleNameShellInterpolation" (TyCon "String"))
 (DFunDef false "ruleNameShellInterpolation" () (ELit (LString "rule-shell-interpolation")))
+(DTypeSig true "ruleNameHashedRawBlock" (TyCon "String"))
+(DFunDef false "ruleNameHashedRawBlock" () (ELit (LString "rule-hashed-raw-block")))
 (DTypeSig true "ruleNamePreludeShadow" (TyCon "String"))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
 (DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
