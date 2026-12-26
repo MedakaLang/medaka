@@ -1,5 +1,5 @@
 # META
-source_lines=2206
+source_lines=2211
 stages=DESUGAR,MARK
 # SOURCE
 {- | Regular expressions, matched in linear time.
@@ -510,12 +510,12 @@ digitsGo : PState -> Int -> Option Int
 digitsGo st acc =
   if atEnd st || not (isDigit (cur st)) then
     Some acc
-  else if acc > repeatCap then
-    Some acc
   else
     let d = charCode (cur st) - 48
     advance st
-    digitsGo st (acc * 10 + d)
+    -- Past the cap the rest of the digits are read but not added, so a bound of
+    -- any length is reported as too large and none overflows.
+    digitsGo st (if acc > repeatCap then acc else acc * 10 + d)
 
 finishRepeat : PState -> Node -> Int -> Int -> Node
 finishRepeat st node lo hi =
@@ -1535,6 +1535,8 @@ finishCompile st node pattern multi = match !st.perr
 -- Err (RegexError { message = "repetition bounds are out of order", position = 6 })
 -- > compile "a{1001}"
 -- Err (RegexError { message = "repetition bound is larger than the maximum of 1000", position = 7 })
+-- > compile "a{99999999999999999999}"
+-- Err (RegexError { message = "repetition bound is larger than the maximum of 1000", position = 23 })
 -- > compile "*a"
 -- Err (RegexError { message = "repetition operator with nothing to repeat", position = 0 })
 -- > compile "a)b"
@@ -2101,6 +2103,7 @@ groupText m k = match get (k - 1) m.groups
    ["", "a", ""] -}
 export
 split : Regex -> String -> List String
+split _ "" = [""]
 split re s = reverse (splitGo s (findAll re s) 0 0 [])
 
 splitGo : String -> List Match -> Int -> Int -> List String -> List String
@@ -2115,6 +2118,8 @@ splitGo s (m :: rest) beg _ acc =
   let acc2 = if m.end /= 0 then sliceClamped beg m.start s :: acc else acc
   splitGo s rest m.end m.start acc2
 
+-- > split (compileOrPanic ",") ""
+-- [""]
 -- > split (compileOrPanic ",") "abc"
 -- ["abc"]
 -- > split (compileOrPanic "") "abc"
@@ -2357,7 +2362,7 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "parseDigits" (TyFun (TyCon "PState") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "parseDigits" ((PVar "st")) (EIf (EBinOp "||" (EApp (EVar "atEnd") (EVar "st")) (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EVar "cur") (EVar "st"))))) (EVar "None") (EApp (EApp (EVar "digitsGo") (EVar "st")) (ELit (LInt 0)))))
 (DTypeSig false "digitsGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "digitsGo" ((PVar "st") (PVar "acc")) (EIf (EBinOp "||" (EApp (EVar "atEnd") (EVar "st")) (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EVar "cur") (EVar "st"))))) (EApp (EVar "Some") (EVar "acc")) (EIf (EBinOp ">" (EVar "acc") (EVar "repeatCap")) (EApp (EVar "Some") (EVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EVar "charCode") (EApp (EVar "cur") (EVar "st"))) (ELit (LInt 48)))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "digitsGo") (EVar "st")) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))))))))
+(DFunDef false "digitsGo" ((PVar "st") (PVar "acc")) (EIf (EBinOp "||" (EApp (EVar "atEnd") (EVar "st")) (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EVar "cur") (EVar "st"))))) (EApp (EVar "Some") (EVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EVar "charCode") (EApp (EVar "cur") (EVar "st"))) (ELit (LInt 48)))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "digitsGo") (EVar "st")) (EIf (EBinOp ">" (EVar "acc") (EVar "repeatCap")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))))))))
 (DTypeSig false "finishRepeat" (TyFun (TyCon "PState") (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Node"))))))
 (DFunDef false "finishRepeat" ((PVar "st") (PVar "node") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp ">" (EVar "lo") (EVar "repeatCap")) (EBinOp ">" (EVar "hi") (EVar "repeatCap"))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "repetition bound is larger than the maximum of 1000")))) (DoExpr (EVar "node"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "hi") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "repetition bounds are out of order")))) (DoExpr (EVar "node"))) (EIf (EBinOp ">" (EBinOp "*" (EApp (EApp (EVar "repeatWidth") (EVar "lo")) (EVar "hi")) (EApp (EVar "nodeSize") (EVar "node"))) (EVar "progCap")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern compiles to more than 20000 instructions")))) (DoExpr (EVar "node"))) (EBlock (DoLet false false (PVar "greedy") (EApp (EVar "greedFlag") (EVar "st"))) (DoExpr (EApp (EApp (EVar "parseQuant") (EVar "st")) (EApp (EApp (EApp (EApp (EVar "expandRepeat") (EVar "greedy")) (EVar "node")) (EVar "lo")) (EVar "hi")))))))))
 (DTypeSig false "repeatWidth" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -2580,6 +2585,7 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "groupText" ((PVar "m") (PLit (LInt 0))) (EFieldAccess (EVar "m") "text"))
 (DFunDef false "groupText" ((PVar "m") (PVar "k")) (EMatch (EApp (EApp (EVar "get") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EFieldAccess (EVar "m") "groups")) (arm (PCon "Some" (PCon "Some" (PVar "g"))) () (EFieldAccess (EVar "g") "text")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "split" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "split" (PWild (PLit (LString ""))) (EListLit (ELit (LString ""))))
 (DFunDef false "split" ((PVar "re") (PVar "s")) (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EVar "splitGo") (EVar "s")) (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))
 (DTypeSig false "splitGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "splitGo" ((PVar "s") (PList) (PVar "beg") (PVar "lastStart") (PVar "acc")) (EIf (EBinOp "/=" (EVar "lastStart") (EApp (EVar "stringLength") (EVar "s"))) (EBinOp "::" (EApp (EApp (EApp (EVar "sliceClamped") (EVar "beg")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "acc")) (EVar "acc")))
@@ -2745,7 +2751,7 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "parseDigits" (TyFun (TyCon "PState") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "parseDigits" ((PVar "st")) (EIf (EBinOp "||" (EApp (EVar "atEnd") (EVar "st")) (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EVar "cur") (EVar "st"))))) (EVar "None") (EApp (EApp (EVar "digitsGo") (EVar "st")) (ELit (LInt 0)))))
 (DTypeSig false "digitsGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "digitsGo" ((PVar "st") (PVar "acc")) (EIf (EBinOp "||" (EApp (EVar "atEnd") (EVar "st")) (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EVar "cur") (EVar "st"))))) (EApp (EVar "Some") (EVar "acc")) (EIf (EBinOp ">" (EVar "acc") (EVar "repeatCap")) (EApp (EVar "Some") (EVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EVar "charCode") (EApp (EVar "cur") (EVar "st"))) (ELit (LInt 48)))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "digitsGo") (EVar "st")) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))))))))
+(DFunDef false "digitsGo" ((PVar "st") (PVar "acc")) (EIf (EBinOp "||" (EApp (EVar "atEnd") (EVar "st")) (EApp (EVar "not") (EApp (EVar "isDigit") (EApp (EVar "cur") (EVar "st"))))) (EApp (EVar "Some") (EVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EVar "charCode") (EApp (EVar "cur") (EVar "st"))) (ELit (LInt 48)))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "digitsGo") (EVar "st")) (EIf (EBinOp ">" (EVar "acc") (EVar "repeatCap")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))))))))
 (DTypeSig false "finishRepeat" (TyFun (TyCon "PState") (TyFun (TyCon "Node") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Node"))))))
 (DFunDef false "finishRepeat" ((PVar "st") (PVar "node") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp ">" (EVar "lo") (EVar "repeatCap")) (EBinOp ">" (EVar "hi") (EVar "repeatCap"))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "repetition bound is larger than the maximum of 1000")))) (DoExpr (EVar "node"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "hi") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "repetition bounds are out of order")))) (DoExpr (EVar "node"))) (EIf (EBinOp ">" (EBinOp "*" (EApp (EApp (EVar "repeatWidth") (EVar "lo")) (EVar "hi")) (EApp (EVar "nodeSize") (EVar "node"))) (EVar "progCap")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "pattern compiles to more than 20000 instructions")))) (DoExpr (EVar "node"))) (EBlock (DoLet false false (PVar "greedy") (EApp (EVar "greedFlag") (EVar "st"))) (DoExpr (EApp (EApp (EVar "parseQuant") (EVar "st")) (EApp (EApp (EApp (EApp (EVar "expandRepeat") (EVar "greedy")) (EVar "node")) (EVar "lo")) (EVar "hi")))))))))
 (DTypeSig false "repeatWidth" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -2968,6 +2974,7 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "groupText" ((PVar "m") (PLit (LInt 0))) (EFieldAccess (EVar "m") "text"))
 (DFunDef false "groupText" ((PVar "m") (PVar "k")) (EMatch (EApp (EApp (EVar "get") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EFieldAccess (EVar "m") "groups")) (arm (PCon "Some" (PCon "Some" (PVar "g"))) () (EFieldAccess (EVar "g") "text")) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "split" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "split" (PWild (PLit (LString ""))) (EListLit (ELit (LString ""))))
 (DFunDef false "split" ((PVar "re") (PVar "s")) (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EVar "splitGo") (EVar "s")) (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))))
 (DTypeSig false "splitGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "splitGo" ((PVar "s") (PList) (PVar "beg") (PVar "lastStart") (PVar "acc")) (EIf (EBinOp "/=" (EVar "lastStart") (EApp (EVar "stringLength") (EVar "s"))) (EBinOp "::" (EApp (EApp (EApp (EVar "sliceClamped") (EVar "beg")) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "acc")) (EVar "acc")))
