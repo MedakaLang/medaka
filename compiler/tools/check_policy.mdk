@@ -10,7 +10,6 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
-import driver.link_libraries.{ForeignLib(..)}
 import string.{
   chars, contains as hasText, lines, split, splitOnce, trimAscii, trimLeft,
   unlines
@@ -567,13 +566,23 @@ unitSteps u =
 stepText : (String, String) -> String
 stepText (mid, name) = "\{mid}\t\{name}"
 
+-- A C library the native link of a program carries: its name, the directory
+-- it is looked for in first (`""` for none), and the manifest line that asked
+-- for it, as the package graph spells that manifest.
+public export data LinkedLibrary = LinkedLibrary {
+  llName : String,
+  llDir : String,
+  llManifest : String,
+  llLine : Int,
+}
+
 -- [eaLinked] are the C libraries the native link of the program's packages
 -- carries, none for a caller that judges a program nothing is linked into.
 public export data EntryAnalysis = EntryAnalysis {
   eaElab : ElabResult,
   eaStdlibDecls : List (String, List Decl),
   eaTarget : TargetInputs,
-  eaLinked : List ForeignLib,
+  eaLinked : List LinkedLibrary,
 }
 
 -- [inputs] is the drive's configuration, which the caller decided.  [valueMain]
@@ -983,7 +992,7 @@ hostManifest analysis name =
 -- the program names it: the manifest states it and a policy grants it like
 -- any other `FFI` element.
 withLinked : Param ->
-  List ForeignLib ->
+  List LinkedLibrary ->
   CapabilityManifest ->
   CapabilityManifest
 withLinked _ [] manifest = manifest
@@ -1013,18 +1022,18 @@ withLinked top linked manifest =
 -- For each library of [linked], where the `FFI` element that stands for it
 -- comes from: no row of the program need name it.
 export
-linkedRemarks : List ForeignLib -> List String
+linkedRemarks : List LinkedLibrary -> List String
 linkedRemarks linked =
   map
     (lib =>
       let found =
-        if lib.flDir == "" then "" else ", looked for in `\{lib.flDir}` first"
-      "`FFI\{drender (libraryElement lib)}` is the C library `\{lib.flName}`\{found}, which \{lib.flManifest}:\{intToString lib.flLine} has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything")
+        if lib.llDir == "" then "" else ", looked for in `\{lib.llDir}` first"
+      "`FFI\{drender (libraryElement lib)}` is the C library `\{lib.llName}`\{found}, which \{lib.llManifest}:\{intToString lib.llLine} has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything")
     linked
 
 -- The `FFI` element that stands for the linked library [lib].
-libraryElement : ForeignLib -> Param
-libraryElement lib = PPrefix (Some "c/\{lib.flName}")
+libraryElement : LinkedLibrary -> Param
+libraryElement lib = PPrefix (Some "c/\{lib.llName}")
 
 isHostOrigin : TyConOrigin -> Bool
 isHostOrigin OriginBuiltin = True

@@ -1,5 +1,5 @@
 # META
-source_lines=1216
+source_lines=1225
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -14,7 +14,6 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
-import driver.link_libraries.{ForeignLib(..)}
 import string.{
   chars, contains as hasText, lines, split, splitOnce, trimAscii, trimLeft,
   unlines
@@ -571,13 +570,23 @@ unitSteps u =
 stepText : (String, String) -> String
 stepText (mid, name) = "\{mid}\t\{name}"
 
+-- A C library the native link of a program carries: its name, the directory
+-- it is looked for in first (`""` for none), and the manifest line that asked
+-- for it, as the package graph spells that manifest.
+public export data LinkedLibrary = LinkedLibrary {
+  llName : String,
+  llDir : String,
+  llManifest : String,
+  llLine : Int,
+}
+
 -- [eaLinked] are the C libraries the native link of the program's packages
 -- carries, none for a caller that judges a program nothing is linked into.
 public export data EntryAnalysis = EntryAnalysis {
   eaElab : ElabResult,
   eaStdlibDecls : List (String, List Decl),
   eaTarget : TargetInputs,
-  eaLinked : List ForeignLib,
+  eaLinked : List LinkedLibrary,
 }
 
 -- [inputs] is the drive's configuration, which the caller decided.  [valueMain]
@@ -987,7 +996,7 @@ hostManifest analysis name =
 -- the program names it: the manifest states it and a policy grants it like
 -- any other `FFI` element.
 withLinked : Param ->
-  List ForeignLib ->
+  List LinkedLibrary ->
   CapabilityManifest ->
   CapabilityManifest
 withLinked _ [] manifest = manifest
@@ -1017,18 +1026,18 @@ withLinked top linked manifest =
 -- For each library of [linked], where the `FFI` element that stands for it
 -- comes from: no row of the program need name it.
 export
-linkedRemarks : List ForeignLib -> List String
+linkedRemarks : List LinkedLibrary -> List String
 linkedRemarks linked =
   map
     (lib =>
       let found =
-        if lib.flDir == "" then "" else ", looked for in `\{lib.flDir}` first"
-      "`FFI\{drender (libraryElement lib)}` is the C library `\{lib.flName}`\{found}, which \{lib.flManifest}:\{intToString lib.flLine} has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything")
+        if lib.llDir == "" then "" else ", looked for in `\{lib.llDir}` first"
+      "`FFI\{drender (libraryElement lib)}` is the C library `\{lib.llName}`\{found}, which \{lib.llManifest}:\{intToString lib.llLine} has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything")
     linked
 
 -- The `FFI` element that stands for the linked library [lib].
-libraryElement : ForeignLib -> Param
-libraryElement lib = PPrefix (Some "c/\{lib.flName}")
+libraryElement : LinkedLibrary -> Param
+libraryElement lib = PPrefix (Some "c/\{lib.llName}")
 
 isHostOrigin : TyConOrigin -> Bool
 isHostOrigin OriginBuiltin = True
@@ -1229,7 +1238,6 @@ frozenAxisText authority =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
-(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "unlines" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "AxisGrants" false) (mem "Grant" true) (mem "RunPolicy" true) (mem "decidingEntries" false) (mem "grantEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false) (mem "readGrantLines" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
@@ -1329,7 +1337,8 @@ frozenAxisText authority =
 (DFunDef false "unitSteps" ((PVar "u")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "zipL") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EFieldAccess (EVar "u") "unitId") (EVar "n")))) (EApp (EVar "topNames") (EVar "d")))) (EApp (EVar "topNames") (EApp (EFieldAccess (EVar "u") "scopeDecl") (EVar "d")))))) (EFieldAccess (EVar "u") "unitDecls")))
 (DTypeSig false "stepText" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))
 (DFunDef false "stepText" ((PTuple (PVar "mid") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
-(DData Public "EntryAnalysis" () ((variant "EntryAnalysis" (ConNamed (field "eaElab" (TyCon "ElabResult")) (field "eaStdlibDecls" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "eaTarget" (TyCon "TargetInputs")) (field "eaLinked" (TyApp (TyCon "List") (TyCon "ForeignLib")))))) ())
+(DData Public "LinkedLibrary" () ((variant "LinkedLibrary" (ConNamed (field "llName" (TyCon "String")) (field "llDir" (TyCon "String")) (field "llManifest" (TyCon "String")) (field "llLine" (TyCon "Int"))))) ())
+(DData Public "EntryAnalysis" () ((variant "EntryAnalysis" (ConNamed (field "eaElab" (TyCon "ElabResult")) (field "eaStdlibDecls" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "eaTarget" (TyCon "TargetInputs")) (field "eaLinked" (TyApp (TyCon "List") (TyCon "LinkedLibrary")))))) ())
 (DTypeSig true "analyzeProgram" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "EntryAnalysis"))))))
 (DFunDef false "analyzeProgram" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) (arm (PTuple (PVar "analysis") PWild PWild) () (EVar "analysis"))))
 (DTypeSig true "analyzeProgramReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
@@ -1396,13 +1405,13 @@ frozenAxisText authority =
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EVar "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
 (DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "named") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoLet false false (PVar "executed") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol")))) (EVar "named"))) (DoLet false false (PVar "selected") (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "executed")))) (EVar "executed") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol"))))) (EVar "named")))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "withLinked") (EApp (EApp (EVar "dtopIn") (EFieldAccess (EVar "outputs") "doEffectDomains")) (EApp (EApp (EVar "EffLabel") (ELit (LString "FFI"))) (EVar "OriginBuiltin")))) (EFieldAccess (EVar "analysis") "eaLinked")) (EVar "manifest")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
-(DTypeSig false "withLinked" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyFun (TyCon "CapabilityManifest") (TyCon "CapabilityManifest")))))
+(DTypeSig false "withLinked" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "LinkedLibrary")) (TyFun (TyCon "CapabilityManifest") (TyCon "CapabilityManifest")))))
 (DFunDef false "withLinked" (PWild (PList) (PVar "manifest")) (EVar "manifest"))
 (DFunDef false "withLinked" ((PVar "top") (PVar "linked") (PVar "manifest")) (EBlock (DoLet false false (PVar "elements") (EApp (EApp (EVar "map") (EVar "libraryElement")) (EVar "linked"))) (DoLet false true (PVar "hostFfi") (ELam ((PVar "a")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "label") (ELit (LString "FFI"))) (EApp (EVar "isHostOrigin") (EFieldAccess (EVar "a") "origin"))))) (DoLet false false (PVar "atoms") (EIf (EApp (EApp (EVar "anyList") (EVar "hostFfi")) (EFieldAccess (EVar "manifest") "atoms")) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EIf (EApp (EVar "hostFfi") (EVar "a")) (ERecordUpdate (EVar "a") ((fa "authority" (EApp (EApp (EVar "linkedInto") (EFieldAccess (EVar "a") "authority")) (EVar "elements"))))) (EVar "a")))) (EFieldAccess (EVar "manifest") "atoms")) (EApp (EApp (EVar "insertByLabel") (ERecordCreate "FrozenAtom" ((fa "label" (ELit (LString "FFI"))) (fa "origin" (EVar "OriginBuiltin")) (fa "domainTop" (EVar "top")) (fa "authority" (EApp (EVar "FrozenJoin") (EApp (EApp (EVar "map") (EVar "FrozenConst")) (EVar "elements"))))))) (EFieldAccess (EVar "manifest") "atoms")))) (DoExpr (ERecordUpdate (EVar "manifest") ((fa "atoms" (EVar "atoms")))))))
-(DTypeSig true "linkedRemarks" (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "linkedRemarks" ((PVar "linked")) (EApp (EApp (EVar "map") (ELam ((PVar "lib")) (EBlock (DoLet false false (PVar "found") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", looked for in `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flDir"))) (ELit (LString "` first"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FFI")) (EApp (EVar "$core.display") (EApp (EVar "drender") (EApp (EVar "libraryElement") (EVar "lib"))))) (ELit (LString "` is the C library `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ", which "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "flLine")))) (ELit (LString " has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything"))))))) (EVar "linked")))
-(DTypeSig false "libraryElement" (TyFun (TyCon "ForeignLib") (TyCon "Param")))
-(DFunDef false "libraryElement" ((PVar "lib")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "c/")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString ""))))))
+(DTypeSig true "linkedRemarks" (TyFun (TyApp (TyCon "List") (TyCon "LinkedLibrary")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "linkedRemarks" ((PVar "linked")) (EApp (EApp (EVar "map") (ELam ((PVar "lib")) (EBlock (DoLet false false (PVar "found") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "llDir") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", looked for in `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llDir"))) (ELit (LString "` first"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FFI")) (EApp (EVar "$core.display") (EApp (EVar "drender") (EApp (EVar "libraryElement") (EVar "lib"))))) (ELit (LString "` is the C library `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llName"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ", which "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "llLine")))) (ELit (LString " has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything"))))))) (EVar "linked")))
+(DTypeSig false "libraryElement" (TyFun (TyCon "LinkedLibrary") (TyCon "Param")))
+(DFunDef false "libraryElement" ((PVar "lib")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "c/")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llName"))) (ELit (LString ""))))))
 (DTypeSig false "isHostOrigin" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isHostOrigin" ((PCon "OriginBuiltin")) (EVar "True"))
 (DFunDef false "isHostOrigin" (PWild) (EVar "False"))
@@ -1476,7 +1485,6 @@ frozenAxisText authority =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
-(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "unlines" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "AxisGrants" false) (mem "Grant" true) (mem "RunPolicy" true) (mem "decidingEntries" false) (mem "grantEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false) (mem "readGrantLines" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
@@ -1576,7 +1584,8 @@ frozenAxisText authority =
 (DFunDef false "unitSteps" ((PVar "u")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "zipL") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EFieldAccess (EVar "u") "unitId") (EVar "n")))) (EApp (EVar "topNames") (EVar "d")))) (EApp (EVar "topNames") (EApp (EFieldAccess (EVar "u") "scopeDecl") (EVar "d")))))) (EFieldAccess (EVar "u") "unitDecls")))
 (DTypeSig false "stepText" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))
 (DFunDef false "stepText" ((PTuple (PVar "mid") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
-(DData Public "EntryAnalysis" () ((variant "EntryAnalysis" (ConNamed (field "eaElab" (TyCon "ElabResult")) (field "eaStdlibDecls" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "eaTarget" (TyCon "TargetInputs")) (field "eaLinked" (TyApp (TyCon "List") (TyCon "ForeignLib")))))) ())
+(DData Public "LinkedLibrary" () ((variant "LinkedLibrary" (ConNamed (field "llName" (TyCon "String")) (field "llDir" (TyCon "String")) (field "llManifest" (TyCon "String")) (field "llLine" (TyCon "Int"))))) ())
+(DData Public "EntryAnalysis" () ((variant "EntryAnalysis" (ConNamed (field "eaElab" (TyCon "ElabResult")) (field "eaStdlibDecls" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "eaTarget" (TyCon "TargetInputs")) (field "eaLinked" (TyApp (TyCon "List") (TyCon "LinkedLibrary")))))) ())
 (DTypeSig true "analyzeProgram" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "EntryAnalysis"))))))
 (DFunDef false "analyzeProgram" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) (arm (PTuple (PVar "analysis") PWild PWild) () (EVar "analysis"))))
 (DTypeSig true "analyzeProgramReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
@@ -1643,13 +1652,13 @@ frozenAxisText authority =
 (DFunDef false "runManifest" ((PVar "analysis") (PVar "fnName")) (EApp (EApp (EMethodRef "map") (EVar "frozenManifestToml")) (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName"))))
 (DTypeSig false "hostManifest" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "CapabilityManifest")))))
 (DFunDef false "hostManifest" ((PVar "analysis") (PVar "name")) (EBlock (DoLet false false (PVar "outputs") (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs")) (DoLet false false (PVar "named") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "r") "entry") "binding") (EVar "name")))) (EFieldAccess (EVar "outputs") "doManifestRequests"))) (DoLet false false (PVar "executed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol")))) (EVar "named"))) (DoLet false false (PVar "selected") (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "executed")))) (EVar "executed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "isExecuted") (EFieldAccess (EVar "r") "protocol"))))) (EVar "named")))) (DoExpr (EMatch (EVar "selected") (arm (PList (PVar "request")) () (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "withLinked") (EApp (EApp (EVar "dtopIn") (EFieldAccess (EVar "outputs") "doEffectDomains")) (EApp (EApp (EVar "EffLabel") (ELit (LString "FFI"))) (EVar "OriginBuiltin")))) (EFieldAccess (EVar "analysis") "eaLinked")) (EVar "manifest")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "missing checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'"))))))) (arm (PList) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' entry requested"))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous checked manifest for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))))
-(DTypeSig false "withLinked" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyFun (TyCon "CapabilityManifest") (TyCon "CapabilityManifest")))))
+(DTypeSig false "withLinked" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "LinkedLibrary")) (TyFun (TyCon "CapabilityManifest") (TyCon "CapabilityManifest")))))
 (DFunDef false "withLinked" (PWild (PList) (PVar "manifest")) (EVar "manifest"))
 (DFunDef false "withLinked" ((PVar "top") (PVar "linked") (PVar "manifest")) (EBlock (DoLet false false (PVar "elements") (EApp (EApp (EMethodRef "map") (EVar "libraryElement")) (EVar "linked"))) (DoLet false true (PVar "hostFfi") (ELam ((PVar "a")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "label") (ELit (LString "FFI"))) (EApp (EVar "isHostOrigin") (EFieldAccess (EVar "a") "origin"))))) (DoLet false false (PVar "atoms") (EIf (EApp (EApp (EVar "anyList") (EVar "hostFfi")) (EFieldAccess (EVar "manifest") "atoms")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EIf (EApp (EVar "hostFfi") (EVar "a")) (ERecordUpdate (EVar "a") ((fa "authority" (EApp (EApp (EVar "linkedInto") (EFieldAccess (EVar "a") "authority")) (EVar "elements"))))) (EVar "a")))) (EFieldAccess (EVar "manifest") "atoms")) (EApp (EApp (EVar "insertByLabel") (ERecordCreate "FrozenAtom" ((fa "label" (ELit (LString "FFI"))) (fa "origin" (EVar "OriginBuiltin")) (fa "domainTop" (EVar "top")) (fa "authority" (EApp (EVar "FrozenJoin") (EApp (EApp (EMethodRef "map") (EVar "FrozenConst")) (EVar "elements"))))))) (EFieldAccess (EVar "manifest") "atoms")))) (DoExpr (ERecordUpdate (EVar "manifest") ((fa "atoms" (EVar "atoms")))))))
-(DTypeSig true "linkedRemarks" (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "linkedRemarks" ((PVar "linked")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lib")) (EBlock (DoLet false false (PVar "found") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", looked for in `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flDir"))) (ELit (LString "` first"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FFI")) (EApp (EVar "$core.display") (EApp (EVar "drender") (EApp (EVar "libraryElement") (EVar "lib"))))) (ELit (LString "` is the C library `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ", which "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "flLine")))) (ELit (LString " has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything"))))))) (EVar "linked")))
-(DTypeSig false "libraryElement" (TyFun (TyCon "ForeignLib") (TyCon "Param")))
-(DFunDef false "libraryElement" ((PVar "lib")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "c/")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString ""))))))
+(DTypeSig true "linkedRemarks" (TyFun (TyApp (TyCon "List") (TyCon "LinkedLibrary")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "linkedRemarks" ((PVar "linked")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lib")) (EBlock (DoLet false false (PVar "found") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "llDir") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString ", looked for in `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llDir"))) (ELit (LString "` first"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FFI")) (EApp (EVar "$core.display") (EApp (EVar "drender") (EApp (EVar "libraryElement") (EVar "lib"))))) (ELit (LString "` is the C library `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llName"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ", which "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "llLine")))) (ELit (LString " has the program linked with; a linked library can run code when the program is loaded, before `main` and before the kernel holds a built binary to anything"))))))) (EVar "linked")))
+(DTypeSig false "libraryElement" (TyFun (TyCon "LinkedLibrary") (TyCon "Param")))
+(DFunDef false "libraryElement" ((PVar "lib")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "c/")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llName"))) (ELit (LString ""))))))
 (DTypeSig false "isHostOrigin" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isHostOrigin" ((PCon "OriginBuiltin")) (EVar "True"))
 (DFunDef false "isHostOrigin" (PWild) (EVar "False"))

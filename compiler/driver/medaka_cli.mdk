@@ -52,10 +52,9 @@ import driver.build_cmd.{
   emitPreludeObj,
   defaultMedakaRoot,
   readPreludeSources,
-  linkedLibraries,
 }
 import types.serve_policy.{ServedLibraries(..)}
-import driver.link_libraries.{ForeignLib(..)}
+import driver.linked_manifest.{linkedFor}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
@@ -3210,31 +3209,9 @@ analyzeTarget verb target fn =
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => Err (loadFailureText stdlibDir tsrc target lerr)
     Ok modsWithPath => do
-      linked <- linkedOf stdlibDir target
+      linked <- linkedFor stdlibDir target
       analysis <- analyzeLoaded prelude target roots stdlibDir fn modsWithPath
       Ok ({ analysis | eaLinked = linked })
-
--- The C libraries the program at [target] is linked with: those of a native
--- build of it, and none under a profile of another backend, which links none.
--- The verbs that call this judge the project's profile and take no `--target`,
--- so under such a profile a note names what `build --target native` of the
--- same file would link, which the manifest does not show.
-linkedOf : String -> String -> <IO> Result String (List ForeignLib)
-linkedOf stdlibDir target = do
-  linked <- linkedLibraries stdlibDir target
-  match !selectedProfile
-    Some profile if profileBackend profile /= BackendLlvm =>
-      let _ = match linked
-        [] => ()
-        _ =>
-          ePutStrLn
-            (displayText
-              "note: judged for this project's profile `\{profileName profile}`, which links no C library; a native build of it (`medaka build --target native`) is linked with \{joinWith ", " (map nativeOnly linked)}, and this verdict does not cover that binary")
-      Ok []
-    _ => Ok linked
-
-nativeOnly : ForeignLib -> String
-nativeOnly lib = "`\{lib.flName}` (\{lib.flManifest}:\{intToString lib.flLine})"
 
 -- The drive's inputs for the entry `fn`.  `main` is the binding `run` and a
 -- built binary execute, so its manifest is asked for as they judge it: a `main`
