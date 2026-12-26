@@ -95,7 +95,6 @@ import types.tc_mono.{
   findTvarInMono,
   headTyconMono,
   isBareTyvarMono,
-  locEq,
   matchTyMono,
   groupArgUnboundIds,
   monoArgUnboundIds,
@@ -3098,8 +3097,9 @@ numlitMismatchPush mctx args loc =
 -- literal was recorded at [loc] and that loc was NOT operator-tainted.
 numlitReframeLoc : ModuleCtx -> Option Loc -> Bool
 numlitReframeLoc mctx (Some l) =
-  anyList (p => locEq (snd p) l) mctx.mcCells.numlitVarLocs.value
-    && not (anyList (ol => locEq ol l) mctx.mcCells.numlitOpLocs.value)
+  let span = locSpanKey l
+  IdMap.has span mctx.mcCells.numlitVarLocs.value
+    && not (IdMap.has span mctx.mcCells.numlitOpLocs.value)
 numlitReframeLoc _mctx None = False
 
 -- site-specific reframe wording (if / list / cons) when the context is known, else

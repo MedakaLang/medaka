@@ -25,6 +25,7 @@ argOnlyEffVarMsg : String -> String -> String -> String
 argumentCount : Int -> String
 argumentInParens : String
 argumentNoun : Int -> String
+argumentTypes : String -> Option (String, String)
 arrayListHint : Mono -> Mono -> Option String
 authorityAsTypeMsg : String -> String
 authorityCoverMsg : Authority -> Authority -> String
@@ -58,6 +59,7 @@ builtinHeadIs : String -> Mono -> Bool
 calleeLabel : Option String -> String
 calleeSpelling : String -> String
 charHint : Mono -> Mono -> Option String
+clashingTypes : DiagCode -> String -> Option Clashing
 closedJoinMismatchMsg : String -> String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String
@@ -105,6 +107,7 @@ exactInPatternSlotMsg : String -> String -> String -> String
 existentialEscapeMsg : Option String -> String
 existentialFieldReadMsg : String -> String -> String
 existentialScopeMsg : Option String -> String
+exportedIntHelp : String -> String -> String
 fieldBinderMsg : String -> String
 fieldDeclDescr : (String, RecordInfo) -> String
 fieldDeclTypeName : (String, RecordInfo) -> String
@@ -246,7 +249,6 @@ shapeMismatchHint : Mono -> Mono -> Option String
 shapeOfGoalHint : String -> Mono -> Option String
 sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
 sharedLabelClause : String -> List Atom -> String -> List Atom -> String
-sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
 sharesLabelSpelling : Atom -> Atom -> Bool
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> Option String -> String

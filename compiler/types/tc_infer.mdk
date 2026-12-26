@@ -2506,7 +2506,7 @@ inferApp env appExpr ft xt =
   -- the poisoned-var set).  Fires ONLY on a ground non-arrow head: a real
   -- function (`TFun`) or an as-yet-unresolved var (`TVar`) is unaffected.
   match headTyconNameMono ft
-    Some _ => inferAppNotFunction env.teDyn.dcModule appExpr ft r
+    Some _ => inferAppNotFunction env.teDyn.dcModule appExpr ft xt r
     None => match containerParamScalarArg ft xt
       Some scalarTy =>
         -- Batch B #6: container-consuming HOF handed a scalar.  Reframe here
@@ -2697,9 +2697,10 @@ inBodyOf _ env =
 -- The applied head is a ground non-function.  If the spine over-applies
 -- a named function (callee name known AND at least one arg was consumed before
 -- the type went non-arrow) use the arity-aware wording; otherwise fall back to
--- naming the non-function type.  Poison `r` to suppress downstream cascade.
-inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono
-inferAppNotFunction mctx appExpr ft r =
+-- naming the non-function type.  No parameter will ever say what the argument's open
+-- variables are, and no result what `r` is, so the error explains both.
+inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono -> Mono
+inferAppNotFunction mctx appExpr ft xt r =
   let applied = appSpineArgCount appExpr
   let takes = applied - 1
   -- Reported at the application, not at a construct around it.
@@ -2728,7 +2729,7 @@ inferAppNotFunction mctx appExpr ft r =
         (notAFunctionMsg (ppTypeHere mctx ft))
         (wordOperatorOf appExpr |> optionOrElse (_ => notAFunctionHint None))
         None
-  poisonMismatchVars mctx r r
+  poisonMismatchVars mctx r xt
   r
 
 -- The help for `a and b`, which is `a` applied to the function `and`.
@@ -3359,7 +3360,8 @@ checkRedundantGo mctx oracle col0 width p0 h0 l0 = go p0 h0 l0
       let dp = desugarPat mctx.mcCells.matchOracle.value pat
       let here = orElseLoc (patLoc pat) (orElseLoc (exprLoc body) mctx.mcLoc)
       let warn loc = pushMatchWarning mctx (orElseLoc loc here)
-      if armUnreachable oracle col0 width prec heads dp then
+      let dead = armUnreachable oracle col0 width prec heads dp
+      if dead then
         warn None WUnreachableArm unreachableArmWarning
       else if not (patHasRange pat)
         && (heads.hrUnkeyed || not (eachNewHead heads.hrKeys dp)) then
@@ -3370,8 +3372,9 @@ checkRedundantGo mctx oracle col0 width p0 h0 l0 = go p0 h0 l0
           (unreachableAlts oracle col0 prec (armIsUnguarded gs) pat)
       -- Only UNGUARDED, range-free arms contribute to the covered set: a guarded arm
       -- may not fire, and a range covers part of its type that the matrix cannot name
-      -- (patHasRange) — either would produce a false "redundant" on a later arm.
-      let contributes = armIsUnguarded gs && not (patHasRange pat)
+      -- (patHasRange) — either would produce a false "redundant" on a later arm.  An
+      -- unreachable arm covers nothing that the ones before it do not.
+      let contributes = not dead && armIsUnguarded gs && not (patHasRange pat)
       let prec2 = if contributes then [dp] :: prec else prec
       let heads2 = if contributes then noteHeads dp heads else heads
       go prec2 heads2 rest

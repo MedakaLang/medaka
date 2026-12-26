@@ -61,6 +61,9 @@ export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
 import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
 import types.registry.{HeadKey(..)}
+import types.report_sites.{
+  ReportSite, ReportSites, addSite, noSites, sharesSite
+}
 import types.tc_diag_text.{
   appliedArgs,
   listElementHint,
@@ -73,7 +76,6 @@ import types.tc_diag_text.{
   msgAtKey,
   noImplAdvice,
   noImplFoundMsg,
-  sharesExpr,
   startKey,
   noImplImportAdvice,
   otherIfaceNote,
@@ -160,9 +162,13 @@ indexTypeError mctx (TcDiag _ _ at msg help _) =
   mctx.mcCells.typeErrorSitesRef :=
     omInsert
       key
-      (reportSite mctx at
-        :: optionOr [] (omLookup key mctx.mcCells.typeErrorSitesRef.value))
+      (addSite (reportSite mctx at) (sitesOf mctx key))
       mctx.mcCells.typeErrorSitesRef.value
+
+-- Where the text [key] (`helpedKey`) was reported.
+sitesOf : ModuleCtx -> String -> ReportSites
+sitesOf mctx key =
+  optionOr noSites (omLookup key mctx.mcCells.typeErrorSitesRef.value)
 
 -- The counter's ONLY incrementing statement, so "an error was
 -- detected" is written in one place whether or not the diagnostic is stored.
@@ -380,14 +386,11 @@ pushBoundaryAmbiguity mctx rigidIds args loc iface heads =
 -- another, so it folds with any.
 pushTypeErrorOncePerExpr : ModuleCtx -> TcDiag -> Unit
 pushTypeErrorOncePerExpr mctx (d@(TcDiag _ _ at msg help _)) =
-  let reported =
-    optionOr
-      []
-      (omLookup (helpedKey msg help) mctx.mcCells.typeErrorSitesRef.value)
-  recordUnlessSeen mctx (anyList (sharesExpr (reportSite mctx at)) reported) d
+  let reported = sitesOf mctx (helpedKey msg help)
+  recordUnlessSeen mctx (sharesSite (reportSite mctx at) reported) d
 
 -- A report's span with that of the expression it is part of.
-reportSite : ModuleCtx -> Option Loc -> Option (Loc, Loc)
+reportSite : ModuleCtx -> Option Loc -> ReportSite
 reportSite mctx = map (at => (at, wholeExprOf mctx at))
 
 -- Notes that the span [part] poses its goals together with [whole], a span that stands
@@ -550,6 +553,7 @@ implModules mctx iface arg =
 -- Either side owned by the program leaves a remedy of `noImplAdvice` open.
 -- The prelude is the stdlib's whatever the driver knows of the other modules.
 -- A type or interface with no resolved identity is taken as the program's.
+export
 stdlibOwnsModule : GraphCtx -> String -> Bool
 stdlibOwnsModule gctx mid =
   mid == preludeModuleId || omHasKey mid gctx.config.value.tcStdlibOwned

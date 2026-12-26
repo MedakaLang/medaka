@@ -3,6 +3,9 @@
 import string.*
 
 f : List String -> List String
-f xs = take (length xs - 1) xs
+f xs = take 1 xs
+
+g : List String -> Int
+g xs = length xs
 
 main = f ["a", "b"]

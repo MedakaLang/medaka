@@ -166,10 +166,11 @@ import types.tc_global.{
   numCallObls
 }
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
+import types.tc_error_causes.{importedInt, reportsByCause}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  generalize, qualConstraintKey, resolvePendingJoins, rowInto, settleFieldReads,
-  settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
+  generalize, isPoisoned, qualConstraintKey, resolvePendingJoins, rowInto,
+  settleFieldReads, settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, implHeadStands, kindScopeOf,
@@ -1458,9 +1459,9 @@ noteLiveMembers mctx monos = match filterList (isLiveMember mctx) monos
 -- quantifies in the types of the top-level members closed so far
 -- (`noteLiveMembers`).  A member grounded since is dropped: a binding is final and the
 -- quantified variables only grow, so it cannot come back.  The walk is over every such
--- member, so a group with no goal to judge does not make it.  A variable that stands
--- for a refused type (`refusedVar`) is no group's to ground: its error explains every goal
--- on it, in this module and in an importer.
+-- member, so a group with no goal to judge does not make it.  A variable that an
+-- error explains (`isPoisoned`) is no group's to ground: the error explains every goal on
+-- it, in this module and in an importer.
 liveMemberIds : ModuleCtx -> OrdMap Unit
 liveMemberIds mctx =
   let open =
@@ -1476,7 +1477,9 @@ isLiveMember mctx m = isNonEmptyL (liveVarIdsOf mctx m)
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 liveVarIdsOf mctx m =
   filterList
-    (i => i >= 0 && not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
+    (i =>
+      not (isPoisoned mctx i)
+        && not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
     (monoUnboundIds m)
 
 -- The DECLARATION-site sibling of `externSchemes` (#2072).
@@ -3277,7 +3280,10 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
   (
     schemes,
     marked,
-    reverseL mctx.mcCells.typeErrors.items.value,
+    reportsByCause
+      (importedInt mctx seedVars)
+      marked
+      (reverseL mctx.mcCells.typeErrors.items.value),
     reverseL mctx.mcCells.matchWarnings.value,
     mctx,
   )

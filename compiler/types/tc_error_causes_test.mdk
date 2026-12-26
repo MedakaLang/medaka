@@ -1,0 +1,340 @@
+-- Tests of `types.tc_error_causes`: what `check` reports of a program with one mistake
+-- behind several clashes, and of one with two.  Each program is checked whole, since the
+-- causes are read from the tree and the errors a module's check leaves.
+
+import driver.diagnostic_value.{Diag(..), Severity(..)}
+import driver.diagnostics.{
+  analyzeProjectReport, freshLoad, noStdlibExports, openQuery
+}
+import frontend.ast.{Loc(..)}
+import support.util.{joinNl}
+import list.{sort}
+import test_process.{withScratchDir}
+import test.{Expectation, expectAll, expectEqual, fail}
+
+-- [judge] of the errors of the program [ls], checked beside a module `prices`: each as
+-- (line, message, help), by line.
+withErrorsOf : List String ->
+  (List (Int, String, Option String) -> Expectation) ->
+  <IO> Expectation
+withErrorsOf ls judge = withScratchDir (dir => match errorsIn dir ls
+  Err e => fail e
+  Ok errs => judge errs)
+
+errorsIn : String ->
+  List String ->
+  <IO> Result String (List (Int, String, Option String))
+errorsIn dir ls = do
+  writeFile "\{dir}/main.mdk" (joinNl ls)
+  writeFile "\{dir}/prices.mdk" prices
+  runtime <- readFile "stdlib/runtime.mdk"
+  core <- readFile "stdlib/core.mdk"
+  let (_, results) =
+    analyzeProjectReport
+      noStdlibExports
+      (openQuery
+        (freshLoad (_ => None) "\{dir}/main.mdk" [dir, "stdlib"] runtime core))
+  Ok (sort (map errorRow (filter isError (flatMap snd results))))
+
+isError : Diag -> Bool
+isError (Diag severity _ _ _ _ _) = severity == SevError
+
+errorRow : Diag -> (Int, String, Option String)
+errorRow (Diag _ _ msg loc help _) = match loc
+  Some (Loc _ line _ _ _) => (line, msg, help)
+  None => (0, msg, help)
+
+prices : String
+prices = "export rate = 3\n\nexport half = 0.5\n"
+
+-- [wanted] is the line and the message of each error of the program [ls].
+reports : List String -> List (Int, String) -> <IO> Expectation
+reports ls wanted = withErrorsOf ls (errs =>
+  expectEqual wanted (map ((line, msg, _) => (line, msg)) errs))
+
+test "a binding of the wrong type is one report at its first use" =
+  reports
+    [
+      "count = \"3\"", "", "next = count + 1", "", "twice : Int",
+      "twice = count * 2"
+    ]
+    [(3, "no impl of Num for String, and again on line 6")]
+
+test "a wrong signature is one report in the body it types" =
+  reports
+    [
+      "total = 1 + area 2 3",
+      "",
+      "area : Int -> Int -> String",
+      "area w h =",
+      "  if w > h then",
+      "    w * h",
+      "  else",
+      "    h * h",
+    ]
+    [(5, "type mismatch: String vs Int, and again on line 1")]
+
+test "arguments in the wrong order are one report for each call" =
+  reports
+    [
+      "repeatText : Int -> String -> String",
+      "repeatText n s = if n == 0 then \"\" else s ++ repeatText (n - 1) s",
+      "",
+      "a = repeatText \"x\" 3",
+      "",
+      "b = repeatText \"y\" 4",
+    ]
+    [
+      (4, "type mismatch: Int vs String"),
+      (6, "type mismatch: Int vs String"),
+    ]
+
+test "a type without an impl is one report for each interface" =
+  reports
+    [
+      "data Colour = Red | Green",
+      "",
+      "a = Red == Green",
+      "",
+      "b = [Red] == [Green]",
+      "",
+      "c = Red < Green",
+    ]
+    [
+      (3, "no impl of Eq for Colour, and again on line 5"),
+      (7, "no impl of Ord for Colour"),
+    ]
+
+test "two bindings of the wrong type are two reports" =
+  reports
+    [
+      "count = \"3\"",
+      "",
+      "width = \"4\"",
+      "",
+      "next = count + 1",
+      "",
+      "wide = width + 1",
+    ]
+    [
+      (5, "no impl of Num for String"),
+      (7, "no impl of Num for String"),
+    ]
+
+test "two mistakes in the calls of a function whose body is right are two reports" =
+  reports
+    [
+      "double : Int -> Int",
+      "double n = n * 2",
+      "",
+      "a = double \"x\"",
+      "",
+      "b = double \"y\"",
+    ]
+    [
+      (4, "type mismatch: Int vs String"),
+      (6, "type mismatch: Int vs String"),
+    ]
+
+-- The help of the only error of the program [ls].
+helps : List String -> Option String -> <IO> Expectation
+helps ls wanted = withErrorsOf ls (errs =>
+  expectEqual [wanted] (map ((_, _, help) => help) errs))
+
+test "an exported whole number used as a `Float` is named with its module" =
+  helps
+    ["import prices.{rate}", "", "a = rate + 1.5"]
+    (Some
+      "`rate` is an `Int` in `prices`, as a whole number declared with no type is; write `rate : Float` there, or `intToFloat rate` here")
+
+test "a number of the module's own keeps the general help" =
+  helps
+    ["rate : Int", "rate = 3", "", "a = rate + 1.5"]
+    (Some
+      "an `Int` is not converted to a `Float` by itself; write `intToFloat n`, or `floatToInt x` to drop a fraction")
+
+test "a branch of the wrong type is reported against the type its signature gives" =
+  reports
+    ["f : Int -> String", "f x =", "  if x > 0 then x else \"n\""]
+    [(3, "type mismatch: String vs Int")]
+
+test "an impl with the wrong number of head types is one report" =
+  reports
+    [
+      "impl Eq f a where",
+      "  eq x y = True",
+      "",
+      "same = 1 == 2",
+    ]
+    [(1, "`Eq` expects 1 type argument, got 2; remove the extra argument")]
+
+test "a type an impl with too many heads does not name still lacks its impl" =
+  reports
+    [
+      "data Colour = Red | Green",
+      "",
+      "data Shape = Round | Flat",
+      "",
+      "impl Eq Colour Int where",
+      "  eq x y = True",
+      "",
+      "a = Red == Green",
+      "",
+      "b = Round == Flat",
+    ]
+    [
+      (5, "`Eq` expects 1 type argument, got 2; remove the extra argument"),
+      (10, "no impl of Eq for Shape"),
+    ]
+
+-- `Pair Int Int` has two impls of `Named`, neither more specific, so what its impl of
+-- `Sub` requires is ambiguous at the impl, whether or not anything uses it.
+ambiguousSuper : List String
+ambiguousSuper = [
+  "data Pair a b = Pair a b",
+  "",
+  "interface Named a where",
+  "  name : a -> String",
+  "",
+  "interface Sub a requires Named a where",
+  "  sub : a -> String",
+  "",
+  "impl Named (Pair Int b) where",
+  "  name _ = \"left\"",
+  "",
+  "impl Named (Pair a Int) where",
+  "  name _ = \"right\"",
+  "",
+  "impl Sub (Pair Int Int) where",
+  "  sub _ = \"sub\"",
+]
+
+ambiguousNamed : String
+ambiguousNamed =
+  "ambiguous instance for `Named`: the goal `Named (Pair Int Int)` matches `impl Named (Pair Int b)` and `impl Named (Pair a Int)`, and neither is more specific than the other; make them disjoint, or annotate this expression with a type only one of them matches"
+
+test "an ambiguous superinterface instance is reported at the impl that requires it" = expectAll
+  [
+    reports ambiguousSuper [(15, ambiguousNamed)],
+    reports (ambiguousSuper
+      ++ ["", "main = println (name (Pair 1 2 : Pair Int Int))"]) [
+      (15, "\{ambiguousNamed}, and again on line 18"),
+    ],
+  ]
+
+test "calls that take one argument and are each of the wrong module are two reports" =
+  reports
+    [
+      "import string.{take, length}",
+      "",
+      "f : List String -> List String",
+      "f xs = take (length xs - 1) xs",
+    ]
+    [
+      (4, "type mismatch: List String vs String"),
+      (4, "type mismatch: String vs List String"),
+      (4, "type mismatch: String vs List String"),
+    ]
+
+test "a function of the wrong type and a list of the wrong type are two mistakes" =
+  reports
+    [
+      "each2 : (Int -> Int) -> String -> Int",
+      "each2 f s = f 1",
+      "",
+      "size : String -> Int",
+      "size s = 1",
+      "",
+      "f : Unit -> Int",
+      "f () = each2 size [True]",
+    ]
+    [
+      (
+        8,
+        "type mismatch: Int vs String; the argument is `String -> Int` where `each2` takes `Int -> Int`",
+      ),
+      (8, "type mismatch: String vs List Bool"),
+    ]
+
+test "swapped lists are one mistake" =
+  reports
+    [
+      "pair : List Int -> List String -> Int",
+      "pair a b = 1",
+      "",
+      "f : List Int -> List String -> Int",
+      "f a b = pair b a",
+    ]
+    [
+      (
+        5,
+        "type mismatch: Int vs String; the argument is `List String` where `pair` takes `List Int`",
+      ),
+    ]
+
+test "wrong arguments that are in no other's place are a report each" = expectAll
+  [
+    reports
+      [
+        "three : Int -> String -> Bool -> Int",
+        "three a b c = a",
+        "",
+        "f : String -> Int",
+        "f s = three True s",
+        "  s",
+      ]
+      [
+        (5, "type mismatch: Int vs Bool"),
+        (6, "type mismatch: Bool vs String"),
+      ],
+    reports
+      [
+        "pair : Int -> String -> Int",
+        "pair a b = a",
+        "",
+        "f : String -> Int",
+        "f s = pair s",
+        "  True",
+      ]
+      [
+        (5, "type mismatch: Int vs String"),
+        (6, "type mismatch: String vs Bool"),
+      ],
+  ]
+
+test "arguments in a ring of places are one mistake, and one outside it another" = expectAll
+  [
+    reports
+      [
+        "three : Int -> String -> Bool -> Int",
+        "three a b c = a",
+        "",
+        "f : Int -> String -> Bool -> Int",
+        "f n s b = three s b n",
+      ]
+      [(5, "type mismatch: Int vs String")],
+    reports
+      [
+        "three : Int -> String -> Bool -> Int",
+        "three a b c = a",
+        "",
+        "f : Int -> String -> Int",
+        "f n s = three s n",
+        "  n",
+      ]
+      [
+        (5, "type mismatch: Int vs String"),
+        (6, "type mismatch: Bool vs Int"),
+      ],
+  ]
+
+test "arguments moved along by a missing one are one mistake" =
+  reports
+    [
+      "three : Int -> String -> Bool -> Int",
+      "three a b c = a",
+      "",
+      "f : String -> Bool -> Int",
+      "f s b = three s b",
+    ]
+    [(5, "type mismatch: Int vs String")]

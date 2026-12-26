@@ -281,14 +281,15 @@ declEnvAccOf gctx (m :: rest) a =
   -- `deAmbigValues` records the names that carry two of them -- so computing them
   -- apart would walk `modulePubDefiners` twice and let the two disagree.
   let definers = declEnvDefinerIndex a.daDefiners a.daAmbig [m]
+  let ifaces =
+    buildClassEnvGo gctx a.daSeeds.dsKAcc a.daSeeds.dsNAcc [m] a.daIfaces
   declEnvAccOf gctx rest DeclEnvAcc {
     daOrdIndex = declEnvOrdIndex a.daOrdIndex [m],
     daDefiners = fst definers,
     daAmbig = snd definers,
     daData = dataEnvFromRowsGo [m] a.daData,
-    daImpls = buildImplEnvGo [m] a.daImpls,
-    daIfaces =
-      buildClassEnvGo gctx a.daSeeds.dsKAcc a.daSeeds.dsNAcc [m] a.daIfaces,
+    daImpls = buildImplEnvGo ifaces [m] a.daImpls,
+    daIfaces = ifaces,
     daMethods = methodEnvGo gctx [m] a.daMethods,
     daSeeds = declEnvSeedChain gctx [m] a.daSeeds,
     daPolarity = declEnvPolarityChain [m] a.daPolarity,

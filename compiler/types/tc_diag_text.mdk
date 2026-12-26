@@ -80,8 +80,8 @@ import types.tc_types.{
   MethodBodyKind(..),
   RecordInfo,
 }
-import list.{filterMap, findMap, take}
-import string.{trimLeft}
+import list.{filterMap, findMap, last, take}
+import string.{split, splitOnce, stripPrefix, stripSuffix, takeWhile, trimLeft}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
@@ -737,6 +737,52 @@ typeMismatchMsg : TypeScope -> Mono -> Mono -> String
 typeMismatchMsg scope a b =
   let (left, right) = mismatchSides scope a b
   "type mismatch: \{left} vs \{right}"
+
+-- What a type error says cannot be: two types that are one, an impl of an interface for
+-- a type, or a choice between the impls that a goal matches.
+public export data Clashing =
+  | Mismatched String String
+  | MissingImpl String String
+  | AmbiguousGoal String
+  deriving (Eq, Debug)
+
+-- What a message of `typeMismatchMsg`, `noImplFoundMsg` or `ambiguousGoalMsg` says, read
+-- back from it: a report keeps its text alone.  A note starts at a `;`, which no type holds.
+-- A mismatch names the wanted type first, but for `Int literal`, which is the given one.
+export
+clashingTypes : DiagCode -> String -> Option Clashing
+clashingTypes TTypeMismatch msg = do
+  types <- stripPrefix "type mismatch: " msg
+  (a, b) <- splitOnce " vs " (takeWhile (/= ';') types)
+  pure
+    (optionOr (Mismatched a b) (map (Mismatched b) (stripSuffix " literal" a)))
+clashingTypes TNoImpl msg = do
+  wanted <- stripPrefix "no impl of " msg
+  (iface, t) <- splitOnce " for " (takeWhile (/= ';') wanted)
+  pure (MissingImpl iface t)
+clashingTypes TAmbiguousInstance msg =
+  map (_ => AmbiguousGoal msg) (splitOnce ": the goal `" msg)
+clashingTypes _ _ = None
+
+-- The whole types of an argument whose mismatch is of a part of them, as the note of
+-- `typeMismatchMsg`'s caller gives them: the type its place wants, and its own.
+export
+argumentTypes : String -> Option (String, String)
+argumentTypes msg =
+  match map (split "`" << snd) (splitOnce "; the argument is `" msg)
+    Some (given :: " where " :: _ :: " takes " :: wanted :: _) =>
+      Some (wanted, given)
+    Some (given :: " where " :: wanted :: _) => Some (wanted, given)
+    _ => None
+
+-- The help for a mismatch of `Int` with `Float` at [n], an `Int` of the module [mid] that
+-- another imports.  A module that its file's path names is called by the file.
+export
+exportedIntHelp : String -> String -> String
+exportedIntHelp n mid =
+  let file = optionOr mid (last (split "/" mid))
+  let bare = optionOr n (last (split "." n))
+  "`\{n}` is an `Int` in `\{file}`, as a whole number declared with no type is; write `\{bare} : Float` there, or `intToFloat \{n}` here"
 
 -- The two sides of a mismatch as a message prints them (`qualifyTypes`).
 export
@@ -2331,23 +2377,12 @@ locKey (Some (Loc file line col _ _)) =
   "\{file}:\{intToString line}:\{intToString col}"
 
 -- Is the second span inside the first, or the same one?
---
--- PERF: asked of every pair of reports with one text, so the positions are compared
--- without building pairs of them.
 export
 locWithin : Loc -> Loc -> Bool
 locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
   (l1 < la || l1 == la && c1 <= ca)
     && (lb < l2 || lb == l2 && cb <= c2)
     && outerFile == file
-
--- Whether two reports, each a span with that of the expression it is part of, stand in
--- one expression.  An unlocated one may stand in any.
-export
-sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
-sharesExpr (Some (a, wholeA)) (Some (b, wholeB)) =
-  locWithin a b || locWithin b a || wholeA == wholeB
-sharesExpr _ _ = True
 
 -- Spans with different keys differ.
 export

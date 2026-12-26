@@ -101,7 +101,11 @@ A good error is:
 2. **Correct** — the diagnosis is actually true of the program.
 3. **Root-cause-honest** — names the *real* source of the problem, not the first
    place the compiler happened to notice it, and does not spray cascade errors
-   from one root cause.
+   from one root cause. Errors that share a cause are one report, at the place nearest
+   to it, and its text lists the lines of the others (`, and again on lines 8 and 9`):
+   `foldRepeats` in `compiler/frontend/resolve_repeats.mdk` for names, `reportsByCause` in
+   `compiler/types/tc_error_causes.mdk` for types. A place may be left out only if the
+   report names its line, so a second mistake is never hidden.
 4. **In the user's vocabulary** — talks about the names, types, and constructs
    *in this program*, not compiler internals (`TApp`, `Scheme`, `RDictFwd`,
    internal tyvar ids).

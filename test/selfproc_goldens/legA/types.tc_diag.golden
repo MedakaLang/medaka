@@ -43,6 +43,7 @@ recordUnlessSeen : ModuleCtx -> Bool -> TcDiag -> Unit
 replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
 reportSite : ModuleCtx -> Option Loc -> Option (Loc, Loc)
 sameMethodElsewhere : ModuleCtx -> IfaceRef -> List Mono -> Option (IfaceRef, String)
+sitesOf : ModuleCtx -> String -> ReportSites
 stdlibOwnsModule : GraphCtx -> String -> Bool
 tracedError : ModuleCtx -> TcDiag -> (String, String)
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
