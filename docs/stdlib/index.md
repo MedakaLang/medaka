@@ -202,9 +202,9 @@ Measures how long a function takes to run and how much it allocates.
 - [`Options`](benchmark.md#options): `data Options`
 - [`options`](benchmark.md#options-1): `Options`
 - [`Measurement`](benchmark.md#measurement): `data Measurement`
-- [`run`](benchmark.md#run): `String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement`
-- [`runWith`](benchmark.md#runwith): `Options -> String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement`
-- [`allocated`](benchmark.md#allocated): `Int -> (Unit -> <e> a) -> <IO | e> Float`
+- [`run`](benchmark.md#run): `String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement`
+- [`runWith`](benchmark.md#runwith): `Options -> String -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Measurement`
+- [`allocated`](benchmark.md#allocated): `Int -> (Unit -> <e> a) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout | e> Float`
 - [`table`](benchmark.md#table): `List Measurement -> String`
 - [`json`](benchmark.md#json): `Measurement -> Json`
 

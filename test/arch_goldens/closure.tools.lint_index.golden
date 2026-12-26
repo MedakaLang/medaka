@@ -7,6 +7,7 @@ frontend.lex_token
 frontend.lexer
 frontend.parse_diagnostic
 frontend.parse_engine
+frontend.parse_foreign
 frontend.parse_hints
 frontend.parse_locate
 frontend.parse_positions

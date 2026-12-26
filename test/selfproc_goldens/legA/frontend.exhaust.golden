@@ -1,7 +1,7 @@
 addAbsent : Map String a -> List (String, a) -> Map String a
 addAbsentTab : Map TabKey a -> List (TabKey, a) -> Map TabKey a
 allCovered : List String -> Map String (List (List Pat)) -> Bool
-anyNewHead : List Pat -> List (Map String Unit, Bool) -> Bool
+anyEscapes : List HeadRows -> List Pat -> Bool
 anyWildHead : List (List Pat) -> Bool
 bindingSite : String -> Decl -> Option Loc
 boolAlwaysTrue : (Unit -> Bool) -> Expr -> Bool
@@ -32,6 +32,7 @@ collectLetBindInner : LetBind -> List LetBind
 collectLetBinds : Expr -> List LetBind
 columnCtors : Oracle -> Option TabKey -> List (List Pat) -> Option (List String)
 coversWhatItMatches : Oracle -> Pat -> Bool
+ctorArgs : Pat -> List Pat
 ctorKey : TyConOrigin -> String -> String
 dataArity : Decl -> List (String, Int)
 dataCtorFields : Decl -> List (String, List String)
@@ -47,6 +48,7 @@ desugarPat : Oracle -> Pat -> Pat
 desugarRecPat : Oracle -> String -> TyConOrigin -> List RecPatField -> Pat
 digitVal : Char -> Int
 doStmtBinds : DoStmt -> List LetBind
+escapesHeads : HeadRows -> Pat -> Bool
 exhaustToLines : List Decl -> String
 exhaustToLinesWith : (Unit -> Bool) -> List Decl -> List Decl -> String
 expandOrHeads : Oracle -> List (List Pat) -> List (List Pat)
@@ -84,7 +86,6 @@ interpBinds : InterpPart -> List LetBind
 isDigitC : Char -> Bool
 isEmptyArgs : List Pat -> Bool
 isIrrefutablePat : Pat -> Bool
-isKeyedPat : Pat -> Bool
 isOrHead : List Pat -> Bool
 keyedByName : Decl -> Decl
 knownFields : Oracle -> (TyConOrigin, String) -> Bool
@@ -98,13 +99,13 @@ locatedAt : (Unit -> Option Loc) -> (DiagCode, String, Option Loc) -> (DiagCode,
 lookupRecField : Oracle -> Map String (Option Pat) -> String -> Pat
 missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
 nestedSites : (Pat -> Pat) -> Pat -> List OrSite
-newHead : Map String Unit -> Option String -> Bool
 newtypeArity : Decl -> List (String, Int)
 newtypeSiblings : Decl -> List (String, List String)
 newtypeTypeCtors : Decl -> List (TabKey, List String)
+noHeadRows : HeadRows
 nonExhaustiveClausesMsg : Oracle -> String -> Int -> List (List Pat) -> String
-noteColumn : Pat -> (Map String Unit, Bool) -> (Map String Unit, Bool)
-noteHeadCtor : Pat -> Map String Unit -> Map String Unit
+noteArgs : List Pat -> List HeadRows -> List HeadRows
+noteHeads : Pat -> HeadRows -> HeadRows
 oGetArity : Oracle -> String -> Int
 oGetCtorFields : Oracle -> String -> Option (List String)
 oGetCtorSiblings : Oracle -> String -> Option (List String)

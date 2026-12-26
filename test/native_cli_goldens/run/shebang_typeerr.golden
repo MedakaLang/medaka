@@ -2,3 +2,4 @@ error: test/native_cli_fixtures/run/shebang_typeerr.mdk:3:16: no impl of Num for
   |
 3 | main = println (1 + "a")
   |                 ^
+  help: `+` adds numbers; join strings with `++`, and put a number in one as `"total: \{n}"`

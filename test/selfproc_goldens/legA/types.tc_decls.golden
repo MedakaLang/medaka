@@ -153,7 +153,7 @@ sigToScheme : ModuleCtx -> Ty -> Scheme
 sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono), SigVars)
 sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> (Scheme, List (String, Mono), SigVars)
 sigTyVarNames : Ty -> List String -> List String -> List String
-sigVarsForWith : ModuleCtx -> Ty -> List String -> List (String, Param) -> SigVars
+sigVarsForWith : ModuleCtx -> List (String, List Kind) -> Ty -> List String -> List (String, Param) -> SigVars
 sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
 signatureNames : ModuleCtx -> List (String, List Kind) -> Ty -> (List String, List String, List (String, Param))
 signatureTypes : Ty -> List Ty

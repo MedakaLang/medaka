@@ -1,5 +1,5 @@
 # META
-source_lines=4675
+source_lines=4682
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -43,7 +43,7 @@ import frontend.ast.{
   useMemberLocal, useMemberOrigin
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), normalize, tupleTagArity}
-import types.effect_param_decode.{dtopIn}
+import types.effect_param_decode.{domainTop}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffLabel(..), labelKey}
 import types.effect_infer.{AlphaBinder(..)}
@@ -239,7 +239,8 @@ graphAmbigValues gctx mid =
 -- labels with no Prefix entry are atomic ⇒ PUnit.
 export
 dtopFor : GraphCtx -> EffLabel -> Param
-dtopFor gctx label = dtopIn gctx.effectDomains.value label
+dtopFor gctx label =
+  domainTop (omLookup (labelKey label) gctx.effectDomainIndex.value)
 
 -- A pattern-ranging binder needs a domain whose patterns are more than its
 -- top and bottom: a Prefix domain, or a Product whose primary axis is one.
@@ -351,7 +352,7 @@ tyTabKey o n = tabKeyOf NsType o n
 --     (`R-*`), so a second complaint here would be a worse-worded duplicate.
 --   * `checkGradedImplTys`' `_ =>` arm is `()`, and its own doc-comment
 --     already names the legitimate miss (a NON-graded interface, which
---     records an all-`KType` row and is filtered by `anyKRow`).
+--     records an all-`KType` row and is filtered by `kindIsIndex`).
 -- "Miss ⇒ hard diagnostic" is therefore not available for either, and it is
 -- not a residual: with an identity key the ONLY new miss is "this impl's
 -- interface resolved to a module that declares no such interface", which
@@ -2728,6 +2729,12 @@ anyKRow [] = False
 anyKRow (KRow :: _) = True
 anyKRow (_ :: rest) = anyKRow rest
 
+-- Whether a slot of kind [k] is an index, an effect row or an authority.
+export
+kindIsIndex : Kind -> Bool
+kindIsIndex (KRow | KAuth _ _) = True
+kindIsIndex (KType | KArrow _ _) = False
+
 -- ── the slot key shape ──────────
 -- Stage K's `CE` keys a slot as an (identity, slot) pair: `ceRowKey` is
 -- `regKeyOfTab (ifaceTabKey o name)` and the slot is supplied POSITIONALLY by
@@ -2764,7 +2771,7 @@ anyKRow (_ :: rest) = anyKRow rest
 -- lookup — structurally unforgeable.
 -- EFFECTS-SEMANTICS §6.3 / §6.8: the graded scope is now DECLARED — an
 -- interface parameter is graded iff its head writes an arrow kind with an
--- `Effect` in it (`(f : Effect -> Type -> Type)`).  The co-occurrence inference
+-- `Effect` or an `Authority` in it (`(f : Effect -> Type -> Type)`).  The co-occurrence inference
 -- (`ifaceParamKindsOf`) is retired as a SOURCE of kinds and survives only as
 -- the evidence `checkDeclaredKinds` uses to tell the author which parameter
 -- needed the annotation.  [anns] is positional with [typarams].
@@ -2832,7 +2839,7 @@ declGradedScopeAdd : String ->
   List (String, List Kind) ->
   List (String, List Kind)
 declGradedScopeAdd p kinds rest
-  | anyKRow kinds = (p, kinds) :: rest
+  | anyList kindIsIndex kinds = (p, kinds) :: rest
   | otherwise = rest
 
 -- Slot kinds of interface typaram [p].  Arity is the FIRST application's; an
@@ -4683,7 +4690,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "tupleTagArity" false))))
-(DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
+(DUse false (UseGroup ("types" "effect_param_decode") ((mem "domainTop" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
@@ -4716,7 +4723,7 @@ methodRowSameNameView rows =
 (DTypeSig true "graphAmbigValues" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "graphAmbigValues" ((PVar "gctx") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deAmbigValues")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "rows")) () (EVar "rows"))))
 (DTypeSig true "dtopFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyCon "Param"))))
-(DFunDef false "dtopFor" ((PVar "gctx") (PVar "label")) (EApp (EApp (EVar "dtopIn") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EVar "label")))
+(DFunDef false "dtopFor" ((PVar "gctx") (PVar "label")) (EApp (EVar "domainTop") (EApp (EApp (EVar "omLookup") (EApp (EVar "labelKey") (EVar "label"))) (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomainIndex") "value"))))
 (DTypeSig true "domainHasPatterns" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "domainHasPatterns" ((PCon "PPrefix" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PPath" PWild)) (EVar "True"))
@@ -5261,6 +5268,9 @@ methodRowSameNameView rows =
 (DFunDef false "anyKRow" ((PList)) (EVar "False"))
 (DFunDef false "anyKRow" ((PCons (PCon "KRow") PWild)) (EVar "True"))
 (DFunDef false "anyKRow" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyKRow") (EVar "rest")))
+(DTypeSig true "kindIsIndex" (TyFun (TyCon "Kind") (TyCon "Bool")))
+(DFunDef false "kindIsIndex" ((POr (PCon "KRow") (PCon "KAuth" PWild PWild))) (EVar "True"))
+(DFunDef false "kindIsIndex" ((POr (PCon "KType") (PCon "KArrow" PWild PWild))) (EVar "False"))
 (DTypeSig true "declGradedScope" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))
 (DFunDef false "declGradedScope" ((PVar "gctx") (PVar "ps0") (PVar "anns0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons (PVar "p") (PVar "ps")) (PList)) (EApp (EApp (EVar "go") (EBinOp "::" (EVar "p") (EVar "ps"))) (EListLit (EVar "None")))) (clause ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "a") (PVar "anns"))) (EApp (EApp (EApp (EVar "declGradedScopeAdd") (EVar "p")) (EApp (EApp (EVar "declaredSlotKinds") (EVar "gctx")) (EVar "a"))) (EApp (EApp (EVar "go") (EVar "ps")) (EVar "anns")))))) (EApp (EApp (EVar "go") (EVar "ps0")) (EVar "anns0"))))
 (DTypeSig false "declaredSlotKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyApp (TyCon "List") (TyCon "Kind")))))
@@ -5274,7 +5284,7 @@ methodRowSameNameView rows =
 (DTypeSig false "superParamKinds" (TyFun (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyCon "String") (TyFun (TyCon "Super") (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "superParamKinds" ((PVar "ifaces") (PVar "p") (PRec "Super" ((rf "superHead" (PVar "n")) (rf "superParams" (PVar "ps")) (rf "superOrigin" (PVar "o"))) false)) (EMatch (EApp (EApp (EVar "ifaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "kinds")) () (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "pk")) (EBinOp "==" (EApp (EVar "fst") (EVar "pk")) (EVar "p")))) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "kinds"))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "declGradedScopeAdd" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))
-(DFunDef false "declGradedScopeAdd" ((PVar "p") (PVar "kinds") (PVar "rest")) (EIf (EApp (EVar "anyKRow") (EVar "kinds")) (EBinOp "::" (ETuple (EVar "p") (EVar "kinds")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "rest") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "declGradedScopeAdd" ((PVar "p") (PVar "kinds") (PVar "rest")) (EIf (EApp (EApp (EVar "anyList") (EVar "kindIsIndex")) (EVar "kinds")) (EBinOp "::" (ETuple (EVar "p") (EVar "kinds")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "rest") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "ifaceParamKindsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "Kind")))))
 (DFunDef false "ifaceParamKindsOf" ((PVar "p") (PVar "methods")) (EMatch (EApp (EApp (EVar "flatMap") (EApp (EVar "ifaceMethodVarApps") (EVar "p"))) (EVar "methods")) (arm (PList) () (EListLit)) (arm (PAs "apps" (PCons (PTuple (PVar "args0") PWild) PWild)) () (EApp (EApp (EApp (EVar "ifaceSlotKinds") (EApp (EVar "listLen") (EVar "args0"))) (ELit (LInt 0))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "listLen") (EVar "args0"))))) (EVar "apps"))))))
 (DTypeSig false "ifaceMethodVarApps" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "String")))))))
@@ -5596,7 +5606,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "tupleTagArity" false))))
-(DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
+(DUse false (UseGroup ("types" "effect_param_decode") ((mem "domainTop" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
@@ -5629,7 +5639,7 @@ methodRowSameNameView rows =
 (DTypeSig true "graphAmbigValues" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "graphAmbigValues" ((PVar "gctx") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deAmbigValues")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "rows")) () (EVar "rows"))))
 (DTypeSig true "dtopFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyCon "Param"))))
-(DFunDef false "dtopFor" ((PVar "gctx") (PVar "label")) (EApp (EApp (EVar "dtopIn") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EVar "label")))
+(DFunDef false "dtopFor" ((PVar "gctx") (PVar "label")) (EApp (EVar "domainTop") (EApp (EApp (EVar "omLookup") (EApp (EVar "labelKey") (EVar "label"))) (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomainIndex") "value"))))
 (DTypeSig true "domainHasPatterns" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "domainHasPatterns" ((PCon "PPrefix" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PPath" PWild)) (EVar "True"))
@@ -6174,6 +6184,9 @@ methodRowSameNameView rows =
 (DFunDef false "anyKRow" ((PList)) (EVar "False"))
 (DFunDef false "anyKRow" ((PCons (PCon "KRow") PWild)) (EVar "True"))
 (DFunDef false "anyKRow" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyKRow") (EVar "rest")))
+(DTypeSig true "kindIsIndex" (TyFun (TyCon "Kind") (TyCon "Bool")))
+(DFunDef false "kindIsIndex" ((POr (PCon "KRow") (PCon "KAuth" PWild PWild))) (EVar "True"))
+(DFunDef false "kindIsIndex" ((POr (PCon "KType") (PCon "KArrow" PWild PWild))) (EVar "False"))
 (DTypeSig true "declGradedScope" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))
 (DFunDef false "declGradedScope" ((PVar "gctx") (PVar "ps0") (PVar "anns0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons (PVar "p") (PVar "ps")) (PList)) (EApp (EApp (EVar "go") (EBinOp "::" (EVar "p") (EVar "ps"))) (EListLit (EVar "None")))) (clause ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "a") (PVar "anns"))) (EApp (EApp (EApp (EVar "declGradedScopeAdd") (EVar "p")) (EApp (EApp (EVar "declaredSlotKinds") (EVar "gctx")) (EVar "a"))) (EApp (EApp (EVar "go") (EVar "ps")) (EVar "anns")))))) (EApp (EApp (EVar "go") (EVar "ps0")) (EVar "anns0"))))
 (DTypeSig false "declaredSlotKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyApp (TyCon "List") (TyCon "Kind")))))
@@ -6187,7 +6200,7 @@ methodRowSameNameView rows =
 (DTypeSig false "superParamKinds" (TyFun (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyCon "String") (TyFun (TyCon "Super") (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "superParamKinds" ((PVar "ifaces") (PVar "p") (PRec "Super" ((rf "superHead" (PVar "n")) (rf "superParams" (PVar "ps")) (rf "superOrigin" (PVar "o"))) false)) (EMatch (EApp (EApp (EVar "ifaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "kinds")) () (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "pk")) (EBinOp "==" (EApp (EVar "fst") (EVar "pk")) (EVar "p")))) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "kinds"))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "declGradedScopeAdd" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))))
-(DFunDef false "declGradedScopeAdd" ((PVar "p") (PVar "kinds") (PVar "rest")) (EIf (EApp (EVar "anyKRow") (EVar "kinds")) (EBinOp "::" (ETuple (EVar "p") (EVar "kinds")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "rest") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "declGradedScopeAdd" ((PVar "p") (PVar "kinds") (PVar "rest")) (EIf (EApp (EApp (EVar "anyList") (EVar "kindIsIndex")) (EVar "kinds")) (EBinOp "::" (ETuple (EVar "p") (EVar "kinds")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "rest") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "ifaceParamKindsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "Kind")))))
 (DFunDef false "ifaceParamKindsOf" ((PVar "p") (PVar "methods")) (EMatch (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ifaceMethodVarApps") (EVar "p"))) (EVar "methods")) (arm (PList) () (EListLit)) (arm (PAs "apps" (PCons (PTuple (PVar "args0") PWild) PWild)) () (EApp (EApp (EApp (EVar "ifaceSlotKinds") (EApp (EVar "listLen") (EVar "args0"))) (ELit (LInt 0))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "listLen") (EVar "args0"))))) (EVar "apps"))))))
 (DTypeSig false "ifaceMethodVarApps" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "String")))))))

@@ -439,3 +439,39 @@ test "A callback stored in one module is not run by a pure function of another" 
       "stores.mdk:4:13: performs <Stdout> where only <> is allowed",
     ],
   ]
+
+test "A method states the authority index of its interface's constructor" =
+  expectVerbExitStartsWithAndContains
+    "run"
+    [fixture "interface_authority_index_accept.mdk"]
+    0
+    "nonenone\nno_such_dir/b\n"
+    []
+
+test "An impl body that holds at one authority only is refused at the index the caller chooses" = expectCheckReject
+  (fixture "interface_authority_index_reject.mdk")
+  [
+    "interface_authority_index_reject.mdk:14:23: `keep` reaches \"b/x\" where only p is admitted",
+    "interface_authority_index_reject.mdk:15:23: `grow` reaches the whole domain where only p is admitted",
+    "interface_authority_index_reject.mdk:16:45: `load` reaches \"b/x\" where only p is admitted",
+  ]
+
+test "A method call performs its argument's authority on the caller" = expectCheckReject
+  (fixture "interface_authority_index_use_reject.mdk")
+  [
+    "interface_authority_index_use_reject.mdk:14:18: performs <FileRead \"b/x\"> where only <FileRead \"a/*\"> is allowed",
+  ]
+
+test "An instance head of another kind than the authority-indexed one is refused" =
+  let at =
+    line =>
+      "interface_authority_index_head_reject.mdk:\{line}: instance head has the wrong kind for interface `Op`: its type parameter has kind `Authority FileRead -> Type -> Type`, but "
+  expectCheckReject (fixture "interface_authority_index_head_reject.mdk") [
+    at "17:8" ++ "`Later` has kind `Effect -> Type -> Type`",
+    at "20:8" ++ "`Plain` has kind `Type -> Type -> Type`",
+    at "23:8" ++ "`Host` has kind `Authority Net -> Type -> Type`",
+    at "26:8" ++ "`Under` has kind `Authority FileRead* -> Type -> Type`",
+    at "29:9"
+      ++ "this head applies 1 argument to `Dir`, leaving kind `Type -> Type`; an instance covers every index, so write `impl Op Dir` with no arguments",
+    "interface_authority_index_head_reject.mdk:32:9: instance head `(,)` has the wrong kind for interface `Op`: its type parameter has kind `Authority FileRead -> Type -> Type`, but a tuple is kind `Type`; use a type whose parameters have the interface's kinds as the head",
+  ]

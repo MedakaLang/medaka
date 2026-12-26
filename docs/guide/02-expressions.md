@@ -52,10 +52,11 @@ without `else` is for side effects only. Dropping the `else` in the program abov
 a type error:
 
 ```
-error: probe.mdk:3:28: type mismatch: String vs Unit
+error: probe.mdk:3:14: type mismatch: String vs Unit
   |
 3 |   let label = if n > 5 then "big"
-  |                             ^
+  |               ^
+  help: an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit
 ```
 
 ## Bindings are immutable
@@ -71,8 +72,7 @@ int = 5 -- error
 The second line is rejected:
 
 ```
-Duplicate binding 'int': it is already defined in this scope. A value binding has
-exactly one definition — rename this one or remove it
+duplicate definition of `int`; rename or remove this one
 ```
 
 Inside an expression, `let … in` declares a local binding.
@@ -130,7 +130,7 @@ main =
 > applying `!` to a `Bool` is an error:
 >
 > ```
-> error: probe.mdk:1:16: `!` is dereference (Ref), not boolean negation — use `not x`
+> error: probe.mdk:1:15: `!` dereferences a `Ref` and does not negate a `Bool`; use `not x`
 > ```
 
 ## Types you write, and types you don't

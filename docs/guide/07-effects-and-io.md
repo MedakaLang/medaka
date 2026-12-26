@@ -146,24 +146,20 @@ here. Medaka has `do`, and chapter 8 is about it, but it is for chaining `Option
 a `do` block is an error:
 
 ```
-error: probe.mdk:3:12: this `do` block needs a `Thenable` value here, such as `Option` or
+error: probe.mdk:3:4: this `do` block needs a `Thenable` value here, such as `Option` or
 `Result`, but got `Unit`
   |
 3 |     println "step one"
-  |             ^
+  |     ^
   help: a `Unit` statement belongs in a plain block, and inside a `do` block it is written `let _ = …`
 ```
-
-A second error, `Ambiguous instance for Display`, follows it and points at the `do`
-keyword. It is a consequence of the first. Fixing the first clears both.
 
 > ⚠️ **`<-` only works inside `do`.** It is the piece of `do` syntax that most often
 > leaks into a plain block, because it is what other languages build IO blocks from.
 > In a plain block it is an error that names the fix:
 >
 > ```
-> error: probe.mdk:5:16: `<-` bind is only valid inside a `do` block. For IO
-> sequencing use a bare indented block without `<-`
+> error: probe.mdk:5:7: `<-` is only valid inside a `do` block; outside one, bind the value with `let x = ...`
 > ```
 
 ## Mutation is not an effect

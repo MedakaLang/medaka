@@ -1,0 +1,3 @@
+data Pair a a = Pair a a
+
+p = Pair 1 2

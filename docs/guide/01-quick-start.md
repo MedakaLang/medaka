@@ -36,9 +36,7 @@ running the program prints that value, here `7`.
 > and `medaka run` and `medaka build` refuse to go ahead:
 >
 > ```
-> error: hello.mdk:1:10: 'main' must be a value, not a function. Write 'main = …',
-> not 'main () = …' or 'main x = …': a program starts by evaluating 'main', and
-> nothing ever calls it
+> error: hello.mdk:1:10: `main` must be a value, not a function; write `main = ...`, not `main () = ...`
 > ```
 
 ## Doing several things

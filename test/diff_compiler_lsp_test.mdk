@@ -7382,7 +7382,7 @@ test "the readers of a change are analysed after the changed document, the most 
 unknownImportSrc : String
 unknownImportSrc = """
   -- entry
-  import nosuch.mod as N
+  import nosuch as N
 
   main = 1
   """
@@ -7416,7 +7416,7 @@ name = "app"
             (
               "the message names the available modules",
               expectTextContainsAll
-                ["unknown module: nosuch.mod; available modules:"]
+                ["unknown module: nosuch; available modules:"]
                 (render (jArray diags)),
             ),
             (
@@ -7441,7 +7441,7 @@ test "an open link importing an unknown module is published at its import line" 
           uri
           """
             -- c
-            import nosuch.mod as N
+            import nosuch as N
             import helper.{who}
 
             main = println who
@@ -7458,7 +7458,7 @@ test "an open link importing an unknown module is published at its import line" 
             (
               "the message names the available modules",
               expectTextContainsAll
-                ["unknown module: nosuch.mod; available modules:"]
+                ["unknown module: nosuch; available modules:"]
                 (render (jArray diags)),
             ),
             (
@@ -7663,7 +7663,8 @@ main = println (1 + "a")
             [
               Reported {
                 code = "T-NO-IMPL",
-                message = "no impl of Num for String",
+                message =
+                  "no impl of Num for String\nhelp: `+` adds numbers; join strings with `++`, and put a number in one as `\"total: \\{n}\"`",
                 from = "3:16",
                 to = "3:23",
               },

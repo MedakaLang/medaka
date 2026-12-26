@@ -16,6 +16,7 @@ noImplHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
 noImplHint : ModuleCtx -> IfaceRef -> List Mono -> Option String
 noImplHintFor : ModuleCtx -> IfaceRef -> String -> Int -> List String -> Option String
 noImplHintNamed : ModuleCtx -> IfaceRef -> Mono -> Option String
+noImplShapeHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
 noteExprPart : ModuleCtx -> Loc -> Loc -> Unit
 noteMalformedImplAnswer : ModuleCtx -> Option Loc -> Unit
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit

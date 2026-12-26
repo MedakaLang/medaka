@@ -96,11 +96,11 @@ import support.path.{
 }
 import support.display_text.{displayText}
 import support.pinned_paths.{pinnedRefusal}
-import support.replace_file.{rewriteSource}
+import support.replace_file.{placePages, rewriteSource}
 import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
-import list.{sortOn, last, zipWith}
+import list.{sortOn, last, uniqueOn, zipWith}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import types.target_profile.{
@@ -247,6 +247,7 @@ import tools.lint_cache.{storeEntries}
 import tools.lint_baseline.{
   LintBaseline,
   LintExempt,
+  writeBaseline,
   noExempt,
   readLintBaseline,
   readLintExempt,
@@ -295,9 +296,10 @@ import tools.check_policy.{
   samplePolicyEnv,
   askedPolicy,
   runManifest,
-  ManifestArgs(..),
   analyzeProgramReport,
   EntryAnalysis(..),
+  checkPolicyHelpText,
+  manifestHelpText,
 }
 
 -- Full version string: version + commit + build date, from the ONE stamping
@@ -600,8 +602,8 @@ usage _ =
       "  medaka repl               Start an interactive REPL (reads stdin until EOF or :quit)\n",
       "  medaka lsp                Run the language server over stdio\n",
       "  medaka mcp                Run the MCP server over stdio (JSON-RPC for agents)\n",
-      "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]  Check a plugin's inferred effects against a policy\n",
-      "  medaka manifest <file.mdk> [--fn name]  Emit the verified capability manifest as TOML\n",
+      "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]  Check a plugin's inferred effects against a policy\n",
+      "  medaka manifest <file.mdk> [--fn name] [--target <profile>]  Emit the verified capability manifest as TOML\n",
       "  medaka gate list [<selector>...] [--json]  Query the gate registry (test/gates.toml)\n",
       "  medaka gate run [<selector>...] [--dry-run]  Run the selected gates\n",
       "  medaka interface write|verify <module.mdk>, show <file.mdki>  Write, show or verify the prelude interface file\n",
@@ -2059,7 +2061,9 @@ runCodemodCmd (name :: rest) = match findCodemod name
     Ok (mode, cargs, targets) => match codemodMk cm cargs
       Err msg => dieMsg "medaka codemod \{name}: \{msg}"
       Ok xf =>
-        let files = flatMap expandLintTarget targets
+        -- A codemod is not idempotent (`--rename A=B --rename B=A`), so a file
+        -- two targets name is rewritten once.
+        let files = uniqueOn canonicalOrSelf (flatMap expandLintTarget targets)
         match files
           [] => dieMsg "medaka codemod: no .mdk files found"
           _ => match mode
@@ -2099,6 +2103,8 @@ splitCodemodArgv : List String ->
   List String ->
   Result String (CodeMode, List String, List String)
 splitCodemodArgv [] mode cargs paths = Ok (mode, reverseL cargs, reverseL paths)
+splitCodemodArgv ("--write" :: _) CmStdout _ _ = codemodModesClash
+splitCodemodArgv ("--stdout" :: _) CmWrite _ _ = codemodModesClash
 splitCodemodArgv ("--write" :: rest) _ cargs paths =
   splitCodemodArgv rest CmWrite cargs paths
 splitCodemodArgv ("--stdout" :: rest) _ cargs paths =
@@ -2116,6 +2122,10 @@ splitCodemodArgv (tok :: rest) mode cargs paths =
       [] => Err "medaka codemod: flag `\{tok}` requires a value"
   else
     splitCodemodArgv rest mode cargs (tok :: paths)
+
+codemodModesClash : Result String a
+codemodModesClash =
+  Err "medaka codemod: --stdout --write are mutually exclusive; pass one"
 
 -- `--flag=value` split for a codemod flag: ANY `--`-shaped token with an `=`,
 -- since the name set is per-codemod (unlike the shared flag splitter, which is told
@@ -2989,11 +2999,9 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
 
 -- A library page is named for its module's DERIVED name (`mdName`: a stdlib
 -- module's import id, otherwise the basename minus `.mdk`), so two non-stdlib
--- targets in different directories that share a basename claim the SAME page: `writeLibraryPages` wrote one and then
--- overwrote it with the other, the index grew a dead link plus two
--- identically-titled sections, and `inventory.json` filed both modules' entries
--- under one name — all silently, at exit 0.  Refuse instead, BEFORE writing
--- anything, so a half-written output tree is never left behind.
+-- targets in different directories that share a basename claim one page, one
+-- index link and one name in `inventory.json`.  They are refused before anything
+-- is written.
 checkDistinctModuleNames : List ModuleDoc -> <IO> Unit
 checkDistinctModuleNames mds = checkDistinctGo mds []
 
@@ -3017,21 +3025,18 @@ elemStrCli x (y :: ys) = x == y || elemStrCli x ys
 writeLibraryOutputs : String -> List ModuleDoc -> <IO> Unit
 writeLibraryOutputs outDir mds =
   checkDistinctModuleNames mds
-  writeLibraryPages outDir mds
-  writeLibraryFile outDir "index.md" (renderIndex mds)
-  writeLibraryFile outDir "inventory.json" (renderInventory mds)
-
-writeLibraryPages : String -> List ModuleDoc -> <IO> Unit
-writeLibraryPages _ [] = ()
-writeLibraryPages outDir (md :: rest) =
-  writeLibraryFile outDir (mdName md ++ ".md") (renderModulePage md)
-  writeLibraryPages outDir rest
-
-writeLibraryFile : String -> String -> String -> <IO> Unit
-writeLibraryFile outDir name contents =
-  match writeFile (joinPath outDir name) contents
+  let page = md => ("\{mdName md}.md", renderModulePage md)
+  let outputs =
+    map
+      ((name, text) => (joinPath outDir name, text))
+      (map page mds
+        ++ [
+          ("index.md", renderIndex mds),
+          ("inventory.json", renderInventory mds),
+        ])
+  match placePages outputs
     Ok _ => ()
-    Err msg => dieMsg (pathFailure "medaka doc:" (joinPath outDir name) msg)
+    Err (path, why) => dieMsg (pathFailure "medaka doc:" path why)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
 -- Parse `--allow L1,L2,… | --policy FILE / --fn name / <file>`, load and analyze the
@@ -3039,23 +3044,6 @@ writeLibraryFile outDir name contents =
 -- effect row, and accept (+ run on a sample request) or reject (+ print the
 -- call chain) per the policy.  We print the report and exit 0 (accept) / 1
 -- (reject).  Defaults are allow "Cache,Log" and fn "transform".
-checkPolicyHelpText : String
-checkPolicyHelpText = stringConcat [
-  "medaka check-policy — Check a plugin's inferred effects against an allow-list\n",
-  "\n", "Usage:\n",
-  "  medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]\n",
-  "\n",
-  "  --allow L1,L2,...  effect labels the plugin is permitted to use, each\n",
-  "                     granted whole (default: Cache,Log)\n",
-  "  --policy FILE      the policy file the plugin must fit, as `medaka run\n",
-  "                     --policy` reads it; a grant with a value goes here\n",
-  "  --fn name          the function whose inferred effect row is checked\n",
-  "                     (default: transform)\n", "\n",
-  "Prints an accept/reject header; on accept, also runs the plugin on a\n",
-  "sample request, unless the plugin reaches a function the sample run does\n",
-  "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n",
-  "sample is still accepted: one line after the header gives its error.\n"
-]
 
 -- `--allow`, `--policy` and `--fn` take values; only the space form would be
 -- read, so `--allow=IO` would fall through as the first positional and become
@@ -3069,6 +3057,7 @@ policyArgSpec =
       value ["--allow"] "L1,L2,..." "effect labels the plugin may use",
       value ["--policy"] "FILE" "the policy file the plugin must fit",
       value ["--fn"] "NAME" "the function whose effect row is checked",
+      value ["--target"] "NAME" "target profile the row is read under",
     ])
 
 runCheckPolicyCmd : List String -> <IO> Unit
@@ -3076,14 +3065,14 @@ runCheckPolicyCmd argv0 =
   let a = requireArgs policyArgSpec argv0
   -- Last wins on each value, the first positional is the file, and the
   -- defaults are the documented ones (Cache,Log / transform).
-  let fn = optDefault (lastValue "--fn" a) "transform"
+  let entry = entryAsked a "transform"
   let refuse msg =
     ePutStrLn "medaka check-policy: \{msg}"
     stageExit 1
   match (firstPositional a, flagValues "--allow" a, flagValues "--policy" a)
     (None, _, _) =>
       ePutStrLn
-        "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name]"
+        "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]"
       stageExit 1
     (_, _ :: _, _ :: _) =>
       refuse "`--allow` and `--policy` each state the whole policy; give one"
@@ -3105,12 +3094,16 @@ runCheckPolicyCmd argv0 =
         target
         (["--policy", path], Some text)
         (PolicyFile path text)
-        fn
+        entry
     (Some target, allow, _) =>
       let labels = match allow
         [named] => named
         _ => "Cache,Log"
-      checkPolicyOf target (["--allow", labels], None) (AllowLabels labels) fn
+      checkPolicyOf
+        target
+        (["--allow", labels], None)
+        (AllowLabels labels)
+        entry
 
 -- The first positional, or `None` — keeps the first bare token and ignores
 -- every later one.
@@ -3123,23 +3116,42 @@ optDefault : Option String -> String -> String
 optDefault (Some v) _ = v
 optDefault None d = d
 
--- Judges [fn] of [target] against the policy [asked], which the flags of
--- [given] state: the sample run is this command again with them, and with the
--- text of a policy file, where one was read, in `samplePolicyEnv`.
+-- The function whose row `manifest` or `check-policy` reads, and the profile
+-- `--target` names.
+data EntryAsked = EntryAsked { enFn : String, enProfile : Option String }
+
+-- What the flags [a] ask of a verb whose `--fn` defaults to [fallback].
+entryAsked : Args -> String -> EntryAsked
+entryAsked a fallback = EntryAsked {
+  enFn = optDefault (lastValue "--fn" a) fallback,
+  enProfile = lastValue "--target" a,
+}
+
+-- The flags that ask another command for the profile [entry] was asked under.
+profileFlags : EntryAsked -> List String
+profileFlags entry = match entry.enProfile
+  Some name => ["--target", name]
+  None => []
+
+-- Judges the function [entry] names in [target] against the policy [asked],
+-- which the flags of [given] state: the sample run is this command again with
+-- them, and with the text of a policy file, where one was read, in
+-- `samplePolicyEnv`.
 checkPolicyOf : String ->
   (List String, Option String) ->
   PolicyAsked ->
-  String ->
+  EntryAsked ->
   <IO> Unit
-checkPolicyOf target (given, text) asked fn =
-  match analyzeTarget "check-policy" target fn
+checkPolicyOf target (given, text) asked entry =
+  let fn = entry.enFn
+  match analyzeTarget "check-policy" target entry
     Err diags if diags == "no '\{fn}' entry found" =>
       dieMsg ("rejected. " ++ diags)
     -- A target `check` refuses has no row to judge: the refusal names what
     -- failed and carries `check`'s own diagnostics.
     Err diags =>
       ePutStrLn
-        "rejected. compiler analysis failed before policy evaluation; `medaka check \{target}` reports:"
+        "rejected. compiler analysis failed before policy evaluation; `medaka \{joinWith " " (["check"] ++ profileFlags entry ++ [target])}` reports:"
       dieMsg diags
     Ok analysis =>
       -- A policy file is read as a run reads it, so what a run would say of
@@ -3148,7 +3160,12 @@ checkPolicyOf target (given, text) asked fn =
         (PolicyFile _ _, Ok policy) if envOr sampleRunEnv "" /= target =>
           remarkJudged target analysis.eaTarget.tiModules policy
         _ => ()
-      judgedPolicy target given text fn (runCheckPolicy analysis asked fn)
+      judgedPolicy
+        target
+        (given ++ profileFlags entry)
+        text
+        fn
+        (runCheckPolicy analysis asked fn)
 
 -- Prints the verdict [outcome] and sets the exit status.  C4
 -- (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the answer and stderr
@@ -3195,11 +3212,14 @@ judgedPolicy target given text fn (PolicyAccept header (Sample run))
 -- (`analyzeProgramReport`), refusing on any error `check` would report for it.  The
 -- two verbs therefore read the entry's row from the same analysis, and a
 -- manifest's claim is one `check-policy` can verify.
-analyzeTarget : String -> String -> String -> <IO> Result String EntryAnalysis
-analyzeTarget verb target fn =
+analyzeTarget : String ->
+  String ->
+  EntryAsked ->
+  <IO> Result String EntryAnalysis
+analyzeTarget verb target entry =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  carryTargetProfile None stdlibDir target
+  carryTargetProfile entry.enProfile stdlibDir target
   let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
@@ -3207,7 +3227,7 @@ analyzeTarget verb target fn =
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => Err (loadFailureText stdlibDir tsrc target lerr)
     Ok modsWithPath =>
-      analyzeLoaded prelude target roots stdlibDir fn modsWithPath
+      analyzeLoaded prelude target roots stdlibDir entry.enFn modsWithPath
 
 -- The drive's inputs for the entry `fn`.  `main` is the binding `run` and a
 -- built binary execute, so its manifest is asked for as they judge it: a `main`
@@ -3304,20 +3324,6 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
 --
 -- The manifest is not embedded in a Wasm binary (see
 -- compiler/tools/check_policy.mdk comment + EFFECTS-SEMANTICS.md §7).
-manifestHelpText : String
-manifestHelpText = stringConcat [
-  "medaka manifest — Emit a module's verified capability manifest as TOML\n",
-  "\n",
-  "Usage:\n",
-  "  medaka manifest <file.mdk> [--fn name]\n",
-  "\n",
-  "  --fn name  the function whose inferred effect row is emitted\n",
-  "             (default: main)\n",
-  "\n",
-  "Prints a [package.capabilities] TOML block: one entry per effect label\n",
-  "in the function's inferred effect row (a prefix-param becomes a string\n",
-  "value; a Unit/top param becomes `true`).\n",
-]
 
 -- As in check-policy, `--fn=main` would otherwise become the filename.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
@@ -3327,23 +3333,26 @@ manifestArgSpec =
   withStrictDash
     (spec "manifest" [
       value ["--fn"] "NAME" "the function whose effect row is emitted",
+      value ["--target"] "NAME" "target profile the row is read under",
     ])
 
 runManifestCmd : List String -> <IO> Unit
 runManifestCmd argv0 =
   let a = requireArgs manifestArgSpec argv0
-  runManifestArgs
-    (ManifestArgs (firstPositional a) (optDefault (lastValue "--fn" a) "main"))
+  match firstPositional a
+    None =>
+      dieMsg
+        "usage: medaka manifest <file.mdk> [--fn name] [--target <profile>]"
+    Some target => printManifest target (entryAsked a "main")
 
 -- `medaka manifest` loads and analyzes the target exactly as `medaka check`
 -- does (`analyzeTarget`), refusing on anything `check` would refuse — an
 -- ill-typed target or import, an unresolvable import, or a missing `--fn`
 -- binding — all to STDERR at exit 1, nothing on stdout.
-runManifestArgs : ManifestArgs -> <IO> Unit
-runManifestArgs (ManifestArgs None _) =
-  dieMsg "usage: medaka manifest <file.mdk> [--fn name]"
-runManifestArgs (ManifestArgs (Some target) fn) =
-  match analyzeTarget "manifest" target fn
+printManifest : String -> EntryAsked -> <IO> Unit
+printManifest target entry =
+  let fn = entry.enFn
+  match analyzeTarget "manifest" target entry
     Err diags => dieMsg diags
     -- `main` is judged as `run` judges it: one it would refuse to start has no
     -- manifest to grant.
@@ -3821,7 +3830,7 @@ runLintWriteBaselineCmd idx internalFlag exempt disableNames onlyNames denyNames
     stageExit 1
   else
     let perFile = map (t => baselineFileCodes cwd t) triples
-    match writeFile out (renderLintBaseline perFile)
+    match writeBaseline out (renderLintBaseline perFile)
       Err msg =>
         dieMsg "medaka lint: cannot write `\{out}`: \{hostTextAt out msg}"
       Ok _ =>

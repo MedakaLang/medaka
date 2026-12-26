@@ -221,9 +221,8 @@ a `Display` implementation can be interpolated.
 > characters themselves, convert with `string.toChars` first. The compiler says so:
 >
 > ```
-> error: probe.mdk:2:18: 'length' expects a container (like List or Array) here, but
-> got String. Pass a List or Array; to work over a string's characters, convert it
-> with `string.toChars` first.
+> error: probe.mdk:2:18: `length` expects a container such as `List` here but got `String`
+>   help: a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`
 > ```
 
 > **Coming from Haskell?** `String` is not `[Char]`. None of the list vocabulary

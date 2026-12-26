@@ -1,1 +1,1 @@
-TYPE ERROR: method `name` of interface `Phantom` does not mention the interface parameter '`a`', so it cannot be dispatched
+TYPE ERROR: method `name` of interface `Phantom` does not mention the interface parameter `a`, so it cannot be dispatched

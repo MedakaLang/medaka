@@ -1,0 +1,34 @@
+-- An interface over a constructor with an authority index uses the index in its
+-- methods as a signature does: `p` is bound by the argument's type, and a method
+-- states it in its result, its qualifier and its row.
+import fs
+
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+data Pair2 (p : Authority FileRead) a = Pair2 (String @p) (String @p) a
+
+interface Op (f : Authority FileRead -> Type -> Type) where
+  keep : f p Int -> f p Int
+  path : f p a -> String @p
+  load : f p Int -> <FileRead p> String
+  again : f p Int -> <FileRead p> String
+  again x = load (keep x)
+
+impl Op Dir where
+  keep (Dir s x) = Dir s (x + 1)
+  path (Dir s _) = s
+  load (Dir s _) = resultOr "none" (readFile s)
+
+impl Op Pair2 where
+  keep (Pair2 s t x) = Pair2 t s x
+  path (Pair2 s _ _) = s
+  load (Pair2 s t _) =
+    resultOr "none" (readFile s) ++ resultOr "none" (readFile t)
+
+both : Op f => f p Int -> <FileRead p> String
+both v = load v ++ again v
+
+main : <FileRead "no_such_dir/*", Stdout> Unit
+main =
+  println (both (Dir "no_such_dir/a" 1))
+  println (path (keep (Pair2 "no_such_dir/a" "no_such_dir/b" 1)))

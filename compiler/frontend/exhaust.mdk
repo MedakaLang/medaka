@@ -770,18 +770,59 @@ patUnreachable _ _ _ (PVar _ _ _) = False
 patUnreachable oracle col0 precMatrix qpat =
   not (useful oracle col0 precMatrix [qpat])
 
--- [heads] with the head keys of [p] added.
-export
-noteHeadCtor : Pat -> OrdMap Unit -> OrdMap Unit
-noteHeadCtor (POr alts) heads = fold (h a => noteHeadCtor a h) heads alts
-noteHeadCtor p heads = match headKey p
-  Some key => omInsert key () heads
-  None => heads
+-- The head keys (`headKey`) that rows of patterns have at one position, each with those
+-- of the rows it heads at every argument of its constructor, and whether some row's
+-- pattern there has none.
+public export data HeadRows = HeadRows {
+  hrKeys : OrdMap (List HeadRows),
+  hrUnkeyed : Bool,
+}
 
 export
-isKeyedPat : Pat -> Bool
-isKeyedPat (POr alts) = allList isKeyedPat alts
-isKeyedPat p = isSome (headKey p)
+noHeadRows : HeadRows
+noHeadRows = HeadRows { hrKeys = omEmpty, hrUnkeyed = False }
+
+-- [heads] with the row [p] added; an or-pattern is a row for each alternative.
+export
+noteHeads : Pat -> HeadRows -> HeadRows
+noteHeads (POr alts) heads = fold (h a => noteHeads a h) heads alts
+noteHeads p heads = match headKey p
+  None => { heads | hrUnkeyed = True }
+  Some key =>
+    let args = ctorArgs p
+    let below = match omLookup key heads.hrKeys
+      Some rows => rows
+      None => map (_ => noHeadRows) args
+    { heads | hrKeys = omInsert key (noteArgs args below) heads.hrKeys }
+
+-- A row that lacks an argument others have says nothing of it.
+noteArgs : List Pat -> List HeadRows -> List HeadRows
+noteArgs _ [] = []
+noteArgs [] below = map (h => { h | hrUnkeyed = True }) below
+noteArgs (p :: ps) (h :: hs) = noteHeads p h :: noteArgs ps hs
+
+ctorArgs : Pat -> List Pat
+ctorArgs (PCon _ _ args) = args
+ctorArgs _ = []
+
+-- Whether [p] matches a value that no row of [heads] does because at one position, whose
+-- key and those above it every row states, no row the keys above lead to has [p]'s.
+-- PERF: the exact test (`patUnreachable`) reads every row for each arm.
+export
+escapesHeads : HeadRows -> Pat -> Bool
+escapesHeads heads p
+  | heads.hrUnkeyed = False
+  | otherwise = match p
+    POr alts => anyList (escapesHeads heads) alts
+    _ => match headKey p
+      None => False
+      Some key => match omLookup key heads.hrKeys
+        None => True
+        Some below => anyEscapes below (ctorArgs p)
+
+anyEscapes : List HeadRows -> List Pat -> Bool
+anyEscapes (h :: hs) (p :: ps) = escapesHeads h p || anyEscapes hs ps
+anyEscapes _ _ = False
 
 -- What a value must be headed by to match [p].  A float literal has none: `0.0` and
 -- `-0.0` match each other and do not print alike.
@@ -1140,7 +1181,7 @@ unreachableClauses : Oracle ->
   List (DiagCode, String, Option Loc)
 unreachableClauses oracle name clauses
   | groupArity clauses == 0 = []
-  | otherwise = go [] (replicate (groupArity clauses) (omEmpty, False)) clauses
+  | otherwise = go [] (replicate (groupArity clauses) noHeadRows) clauses
   where
     -- [prec] is the rows of the clauses passed, newest first (`useful` reads
     -- them as a set), and [cols] what heads each of their columns.
@@ -1152,10 +1193,11 @@ unreachableClauses oracle name clauses
           && allList (coversWhatItMatches oracle) pats
       let later =
         if covers then
-          go (row :: prec) (zipWith noteColumn row cols) rest
+          go (row :: prec) (zipWith noteHeads row cols) rest
         else
           go prec cols rest
-      if anyNewHead row cols || useful oracle None prec row then
+      -- PERF: `useful` scans every row of [prec].
+      if anyEscapes cols row || useful oracle None prec row then
         later
       else
         (
@@ -1196,25 +1238,6 @@ recFieldCtors : RecPatField -> List (TyConOrigin, String)
 recFieldCtors (RecPatField _ _ _ mPat) = match mPat
   Some p => patRecCtors p
   None => []
-
--- PERF: `useful` scans every row of [prec].  A clause with a column whose head no
--- earlier row has there is reachable without asking it, which keeps a group with
--- one constructor or literal per clause linear.
-anyNewHead : List Pat -> List (OrdMap Unit, Bool) -> Bool
-anyNewHead (p :: ps) ((heads, unkeyed) :: cols) =
-  not unkeyed && newHead heads (headKey p) || anyNewHead ps cols
-anyNewHead _ _ = False
-
-newHead : OrdMap Unit -> Option String -> Bool
-newHead heads (Some key) = not (omHasKey key heads)
-newHead _ None = False
-
--- A column's heads with [p] added, and whether one of them has no key.
-noteColumn : Pat -> (OrdMap Unit, Bool) -> (OrdMap Unit, Bool)
-noteColumn p (heads, unkeyed) = (
-  noteHeadCtor p heads,
-  unkeyed || not (isKeyedPat p),
-)
 
 checkGroupCovered : Oracle ->
   List (List Pat, Expr) ->

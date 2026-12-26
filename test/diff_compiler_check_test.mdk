@@ -131,8 +131,11 @@ import test_process.{
      the output, order-independent. Output lines with no golden counterpart
      are deliberately unpinned.
    - `SortedEqual` — the two line sets must be equal once sorted. An extra
-     output line is a failure. -}
-data Grade = SubsetOfOutput | SortedEqual
+     output line is a failure.
+   - `SortedMessages` — `SortedEqual` without the output's `help:` lines. The
+     resolve probes print a message alone and the check probes its help too,
+     and both are held to one golden. -}
+data Grade = SubsetOfOutput | SortedEqual | SortedMessages
 
 {- | Where one fixture's golden lives, relative to the fixture.
 
@@ -220,8 +223,8 @@ resolveLeg = Leg {
   shape = FileFixture,
   pairedWith = None,
   golden = SiblingExpected,
-  grade = SortedEqual,
-  fixtures = 22,
+  grade = SortedMessages,
+  fixtures = 26,
 }
 
 -- | The multi-module resolve fixtures: each directory's own `order` file
@@ -449,6 +452,11 @@ gradeAgainst SortedEqual expected actual =
     None
   else
     Some "expected \{debug (joinLines want)}, got \{debug (joinLines got)}"
+gradeAgainst SortedMessages expected actual =
+  gradeAgainst
+    SortedEqual
+    expected
+    (joinLines (filter (l => not (startsWith "  help: " l)) (lines actual)))
 gradeAgainst SubsetOfOutput expected actual =
   let printed = gradedLines actual
   match filter (l => not (elem l printed)) (gradedLines expected)
@@ -755,13 +763,13 @@ test "an unknown module located by check --json carries the available modules in
   cycleTreeRun
     "unknown_json"
     [("e.mdk", """
-import nosuch.mod as N
+import nosuch as N
 
 main = 1
 """)]
     ["check", "--json", "@e.mdk"]
     [
-      "\"message\":\"unknown module: nosuch.mod; available modules:",
+      "\"message\":\"unknown module: nosuch; available modules:",
       "\"help\":\"available modules:",
       "\"range\":{\"end\"",
     ]

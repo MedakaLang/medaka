@@ -437,8 +437,8 @@ extern indexErrorAtSite : Int -> Int -> a
 extern panicAt : Int -> String -> a
 
 -- Args are `(lo, hiIncl)`, the original low bound and the INCLUSIVE upper
--- bound (adjusted end - 1), so the message reads `slice [lo..hiIncl] out of
--- bounds`, byte-identical to the interpreter's `sliceArray` abort.  Reuses
+-- bound (adjusted end - 1); the message has the exclusive one, `slice [lo..hi]
+-- out of bounds`, as `..` reads in a program.  Reuses
 -- the E-SLICE-OOB abort machinery every backend already has.
 
 -- | Aborts the program with a slice error for the inclusive range between

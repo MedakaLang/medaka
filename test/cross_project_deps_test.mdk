@@ -6998,7 +6998,7 @@ test "doors: medaka test refuses a target's load fault as check does" = expectAl
       "Add `sub = \"./sub\"` under `[dependencies]`",
     ],
     testDoorRejects (doorEntry "m2/app/u_test.mdk") [
-      "unknown module: nosuch.mod; available modules:",
+      "unknown module: nosuch.mod; this project has no file `nosuch/mod.mdk`",
     ],
   ]
 

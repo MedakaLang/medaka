@@ -1,8 +1,8 @@
 # META
-source_lines=1560
+source_lines=1581
 stages=DESUGAR,MARK
 # SOURCE
-import support.path.{hostTextAt, chopExt, baseOf}
+import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -175,6 +175,7 @@ import frontend.parser.{
   declPosLine,
   declPosEndLine,
 }
+import support.replace_file.{writeWhole}
 import tools.printer.{programToString}
 import frontend.resolve.{fileDriveName, userModuleId, openWalk, resolveFile}
 import frontend.desugar.{desugarPrelude, desugarStamped}
@@ -241,6 +242,7 @@ import string.{
   toUpperAscii,
 }
 import int as Int
+import list.{sortOn}
 
 -- ── section vocabulary ───────────────────────────────────────────────────────
 
@@ -993,14 +995,33 @@ runSnapshotSupervisor : String ->
   List String ->
   List String ->
   <IO> Bool
-runSnapshotSupervisor root mode forceIsolate outDir cli files =
-  let results =
-    superviseChunks
-      root
-      mode
-      outDir
-      (chunksOf root outDir forceIsolate cli files)
-  reportResults results
+runSnapshotSupervisor root mode forceIsolate outDir cli files = match (
+  mode,
+  sharedSnapshot (map (f => (snapPathOf root outDir f, f)) files),
+)
+  (SnapNew, Some why) | (SnapBless, Some why) =>
+    ePutStrLn "medaka snapshot: \{why}"
+    False
+  _ =>
+    reportResults
+      (superviseChunks
+        root
+        mode
+        outDir
+        (chunksOf root outDir forceIsolate cli files))
+
+-- Two of the fixtures, each beside the path of its snapshot, that would be
+-- written to one path: the second would take the place of the first.
+sharedSnapshot : List (String, String) -> <IO> Option String
+sharedSnapshot pairs = go (sortOn fst pairs)
+  where
+    go ((p, f) :: (q, g) :: rest) =
+      if p == q && canonicalOrSelf f /= canonicalOrSelf g then
+        Some
+          "`\{f}` and `\{g}` have one snapshot, \{p}; give each its own run and --out"
+      else
+        go ((q, g) :: rest)
+    go _ = None
 
 -- Group into chunks, but give any fixture whose META says `isolate=true` a chunk of its
 -- own — a known crasher then costs ZERO respawns in steady state.
@@ -1416,9 +1437,11 @@ settleVerdict root mode outDir sel path secs = match badSections secs
     "FAIL section \{n} contains a line matching the section-header grammar"
   [] =>
     let snapPath = snapPathOf root outDir path
-    match readOpt snapPath
-      None => verdictMissing mode snapPath sel secs
-      Some prev => verdictExisting mode snapPath sel secs prev
+    if not (fileExists snapPath) then
+      verdictMissing mode snapPath sel secs
+    else match readFile snapPath
+      Err e => "ERROR cannot read \{snapPath}: \{hostTextAt snapPath e}"
+      Ok prev => verdictExisting mode snapPath sel secs prev
 
 -- No snapshot on disk yet.
 --   --check  a fixture with no expectation FAILS — never a silent pass.  It reports the
@@ -1448,6 +1471,9 @@ verdictExisting SnapCheck _ _ secs prev = compareSnap prev secs
 -- `--new` NEVER overwrites: rewriting an existing snapshot from the current compiler IS
 -- blessing, and blessing has a door of its own, with locks on it.
 verdictExisting SnapNew snapPath _ _ _ = "SKIP exists (\{snapPath})"
+verdictExisting SnapBless snapPath _ _ prev
+  | not (hasSection "META" (parseSnapshot prev)) =
+    "FAIL \{snapPath} is not a snapshot (it has no `# META` section), so --bless does not write over it; name the snapshot directory with --out"
 verdictExisting SnapBless snapPath sel secs prev =
   let prevSecs = parseSnapshot prev
   match diffSections prevSecs (secPairs secs)
@@ -1490,7 +1516,7 @@ diagRefusal snapPath names =
 
 writeSnap : String -> List String -> List RunSec -> <IO> Result String Unit
 writeSnap snapPath sel secs =
-  writeFile snapPath (renderSnapshot (metaLinesFor sel secs) (secPairs secs))
+  writeWhole snapPath (renderSnapshot (metaLinesFor sel secs) (secPairs secs))
 
 badSections : List RunSec -> List String
 badSections secs =
@@ -1507,11 +1533,6 @@ diffSections : List (String, String) -> List (String, String) -> List String
 diffSections want got =
   let names = filterList (/= "META") snapSections
   filterList (n => sectionOf n want /= sectionOf n got) names
-
-readOpt : String -> <IO> Option String
-readOpt p = match readFile p
-  Err _ => None
-  Ok s => Some s
 
 -- ── reporting ────────────────────────────────────────────────────────────────
 
@@ -1564,7 +1585,7 @@ mapUnit f (x :: rest) =
   mapUnit f rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
@@ -1576,6 +1597,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenize" false) (mem "tokenToString" false) (mem "collectComments" false) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false) (mem "parseWithPositions" false) (mem "Positions" false) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeWhole" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "programToString" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "fileDriveName" false) (mem "userModuleId" false) (mem "openWalk" false) (mem "resolveFile" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarPrelude" false) (mem "desugarStamped" false))))
@@ -1603,6 +1625,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toUpperAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
+(DUse false (UseGroup ("list") ((mem "sortOn" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
 (DTypeSig true "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1748,7 +1771,9 @@ mapUnit f (x :: rest) =
 (DFunDef false "chunkSize" () (ELit (LInt 25)))
 (DTypeAlias false "Chunk" () (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DTypeSig true "runSnapshotSupervisor" (TyFun (TyCon "String") (TyFun (TyCon "SnapMode") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
-(DFunDef false "runSnapshotSupervisor" ((PVar "root") (PVar "mode") (PVar "forceIsolate") (PVar "outDir") (PVar "cli") (PVar "files")) (EBlock (DoLet false false (PVar "results") (EApp (EApp (EApp (EApp (EVar "superviseChunks") (EVar "root")) (EVar "mode")) (EVar "outDir")) (EApp (EApp (EApp (EApp (EApp (EVar "chunksOf") (EVar "root")) (EVar "outDir")) (EVar "forceIsolate")) (EVar "cli")) (EVar "files")))) (DoExpr (EApp (EVar "reportResults") (EVar "results")))))
+(DFunDef false "runSnapshotSupervisor" ((PVar "root") (PVar "mode") (PVar "forceIsolate") (PVar "outDir") (PVar "cli") (PVar "files")) (EMatch (ETuple (EVar "mode") (EApp (EVar "sharedSnapshot") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EApp (EVar "snapPathOf") (EVar "root")) (EVar "outDir")) (EVar "f")) (EVar "f")))) (EVar "files")))) (arm (POr (PTuple (PCon "SnapNew") (PCon "Some" (PVar "why"))) (PTuple (PCon "SnapBless") (PCon "Some" (PVar "why")))) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka snapshot: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (DoExpr (EVar "False")))) (arm PWild () (EApp (EVar "reportResults") (EApp (EApp (EApp (EApp (EVar "superviseChunks") (EVar "root")) (EVar "mode")) (EVar "outDir")) (EApp (EApp (EApp (EApp (EApp (EVar "chunksOf") (EVar "root")) (EVar "outDir")) (EVar "forceIsolate")) (EVar "cli")) (EVar "files")))))))
+(DTypeSig false "sharedSnapshot" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "sharedSnapshot" ((PVar "pairs")) (ELetGroup ((lgb "go" (clause ((PCons (PTuple (PVar "p") (PVar "f")) (PCons (PTuple (PVar "q") (PVar "g")) (PVar "rest")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "p") (EVar "q")) (EBinOp "/=" (EApp (EVar "canonicalOrSelf") (EVar "f")) (EApp (EVar "canonicalOrSelf") (EVar "g")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EVar "g"))) (ELit (LString "` have one snapshot, "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "; give each its own run and --out")))) (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "q") (EVar "g")) (EVar "rest"))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EVar "pairs")))))
 (DTypeSig false "chunksOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Chunk")))))))))
 (DFunDef false "chunksOf" ((PVar "root") (PVar "outDir") (PVar "forceIsolate") (PVar "cli") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "f") (PVar "rest"))) (EBlock (DoLet false false (PVar "meta") (EApp (EApp (EApp (EVar "metaOf") (EVar "root")) (EVar "outDir")) (EVar "f"))) (DoLet false false (PVar "sel") (EApp (EApp (EVar "stagesIn") (EVar "cli")) (EVar "meta"))) (DoExpr (EIf (EBinOp "||" (EVar "forceIsolate") (EApp (EVar "isIsolatedIn") (EVar "meta"))) (EBinOp "::" (ETuple (EVar "sel") (EListLit (EVar "f"))) (EApp (EVar "go") (EVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "grp") (PVar "tail2")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "takeRun") (EVar "root")) (EVar "outDir")) (EVar "forceIsolate")) (EVar "cli")) (EVar "sel")) (EBinOp "-" (EVar "chunkSize") (ELit (LInt 1)))) (EVar "rest"))) (DoExpr (EBinOp "::" (ETuple (EVar "sel") (EBinOp "::" (EVar "f") (EVar "grp"))) (EApp (EVar "go") (EVar "tail2"))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "takeRun" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))))
@@ -1859,7 +1884,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "settle" (TyFun (TyCon "String") (TyFun (TyCon "SnapMode") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "RunSec"))) (TyEffect ("IO") None (TyCon "SnapResult"))))))))
 (DFunDef false "settle" ((PVar "root") (PVar "mode") (PVar "outDir") (PVar "sel") (PTuple (PVar "path") (PVar "secs"))) (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "settleVerdict") (EVar "root")) (EVar "mode")) (EVar "outDir")) (EVar "sel")) (EVar "path")) (EVar "secs")) (EVar "False")))
 (DTypeSig false "settleVerdict" (TyFun (TyCon "String") (TyFun (TyCon "SnapMode") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyEffect ("IO") None (TyCon "String")))))))))
-(DFunDef false "settleVerdict" ((PVar "root") (PVar "mode") (PVar "outDir") (PVar "sel") (PVar "path") (PVar "secs")) (EMatch (EApp (EVar "badSections") (EVar "secs")) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL section ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " contains a line matching the section-header grammar")))) (arm (PList) () (EBlock (DoLet false false (PVar "snapPath") (EApp (EApp (EApp (EVar "snapPathOf") (EVar "root")) (EVar "outDir")) (EVar "path"))) (DoExpr (EMatch (EApp (EVar "readOpt") (EVar "snapPath")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "verdictMissing") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs"))) (arm (PCon "Some" (PVar "prev")) () (EApp (EApp (EApp (EApp (EApp (EVar "verdictExisting") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (EVar "prev")))))))))
+(DFunDef false "settleVerdict" ((PVar "root") (PVar "mode") (PVar "outDir") (PVar "sel") (PVar "path") (PVar "secs")) (EMatch (EApp (EVar "badSections") (EVar "secs")) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL section ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " contains a line matching the section-header grammar")))) (arm (PList) () (EBlock (DoLet false false (PVar "snapPath") (EApp (EApp (EApp (EVar "snapPathOf") (EVar "root")) (EVar "outDir")) (EVar "path"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "snapPath"))) (EApp (EApp (EApp (EApp (EVar "verdictMissing") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (EMatch (EApp (EVar "readFile") (EVar "snapPath")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ERROR cannot read ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "snapPath")) (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PVar "prev")) () (EApp (EApp (EApp (EApp (EApp (EVar "verdictExisting") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (EVar "prev"))))))))))
 (DTypeSig false "verdictMissing" (TyFun (TyCon "SnapMode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "verdictMissing" ((PCon "SnapCheck") (PVar "snapPath") PWild PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL no snapshot at ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString " — that is the resolved --out location, not the committed golden's. The goldens live under test/snapshots/<family>/; a bare --check cannot know which family a path belongs to, so it looks in the wrong place. Run the gate (`medaka test --native test/diff_compiler_snapshot_frontend_test.mdk`) or the write tool (`sh test/snapshot_bless.sh --new`), either of which routes --out for you, or pass --out <dir> yourself. (NOT --new — that WRITES a golden from the current output, blessing a possible regression as correct.)"))))
 (DFunDef false "verdictMissing" ((PCon "SnapBless") (PVar "snapPath") PWild PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL no snapshot (")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString "); --bless never creates one — run `medaka snapshot --new` first"))))
@@ -1867,21 +1892,20 @@ mapUnit f (x :: rest) =
 (DTypeSig false "verdictExisting" (TyFun (TyCon "SnapMode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))))
 (DFunDef false "verdictExisting" ((PCon "SnapCheck") PWild PWild (PVar "secs") (PVar "prev")) (EApp (EApp (EVar "compareSnap") (EVar "prev")) (EVar "secs")))
 (DFunDef false "verdictExisting" ((PCon "SnapNew") (PVar "snapPath") PWild PWild PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "SKIP exists (")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ")"))))
+(DFunDef false "verdictExisting" ((PCon "SnapBless") (PVar "snapPath") PWild PWild (PVar "prev")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "hasSection") (ELit (LString "META"))) (EApp (EVar "parseSnapshot") (EVar "prev")))) (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString " is not a snapshot (it has no `# META` section), so --bless does not write over it; name the snapshot directory with --out"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "verdictExisting" ((PCon "SnapBless") (PVar "snapPath") (PVar "sel") (PVar "secs") (PVar "prev")) (EBlock (DoLet false false (PVar "prevSecs") (EApp (EVar "parseSnapshot") (EVar "prev"))) (DoExpr (EMatch (EApp (EApp (EVar "diffSections") (EVar "prevSecs")) (EApp (EVar "secPairs") (EVar "secs"))) (arm (PList) () (ELit (LString "PASS"))) (arm (PVar "ds") () (EMatch (EApp (EApp (EApp (EVar "blockedDiags") (EVar "prevSecs")) (EVar "secs")) (EVar "ds")) (arm (PCons (PVar "b") (PVar "bs")) () (EApp (EApp (EVar "diagRefusal") (EVar "snapPath")) (EBinOp "::" (EVar "b") (EVar "bs")))) (arm (PList) () (EMatch (EApp (EApp (EApp (EVar "writeSnap") (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ERROR cannot write ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "snapPath")) (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "BLESS ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "ds")))) (ELit (LString ")"))))))))))))
 (DTypeSig false "blockedDiags" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "blockedDiags" ((PVar "prevSecs") (PVar "secs") (PVar "ds")) (EBlock (DoLet false false (PVar "diags") (EBinOp "++" (EApp (EVar "metaDiagsOf") (EVar "prevSecs")) (EApp (EVar "diagNamesOf") (EVar "secs")))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "diags")))) (EVar "ds")))))
 (DTypeSig false "diagRefusal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "diagRefusal" ((PVar "snapPath") (PVar "names")) (EBlock (DoLet false false (PVar "what") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "names"))) (DoLet false false (PVar "why") (ELit (LString "diagnostic text is never auto-blessable (compiler/ERROR-QUALITY.md grades it)."))) (DoLet false false (PVar "how") (EBinOp "++" (EBinOp "++" (ELit (LString "READ the new message; if it is genuinely better, `rm ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString "` and re-cut it with `medaka snapshot --new`.")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL refusing to bless diagnostic section(s) ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " in "))) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "how"))) (ELit (LString ""))))))
 (DTypeSig false "writeSnap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "writeSnap" ((PVar "snapPath") (PVar "sel") (PVar "secs")) (EApp (EApp (EVar "writeFile") (EVar "snapPath")) (EApp (EApp (EVar "renderSnapshot") (EApp (EApp (EVar "metaLinesFor") (EVar "sel")) (EVar "secs"))) (EApp (EVar "secPairs") (EVar "secs")))))
+(DFunDef false "writeSnap" ((PVar "snapPath") (PVar "sel") (PVar "secs")) (EApp (EApp (EVar "writeWhole") (EVar "snapPath")) (EApp (EApp (EVar "renderSnapshot") (EApp (EApp (EVar "metaLinesFor") (EVar "sel")) (EVar "secs"))) (EApp (EVar "secPairs") (EVar "secs")))))
 (DTypeSig false "badSections" (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "badSections" ((PVar "secs")) (EApp (EApp (EVar "map") (EVar "secName")) (EApp (EApp (EVar "filterList") (ELam ((PVar "s")) (EApp (EVar "sectionCollides") (EApp (EVar "secBody") (EVar "s"))))) (EVar "secs"))))
 (DTypeSig false "compareSnap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyCon "String"))))
 (DFunDef false "compareSnap" ((PVar "prev") (PVar "secs")) (EMatch (EApp (EApp (EVar "diffSections") (EApp (EVar "parseSnapshot") (EVar "prev"))) (EApp (EVar "secPairs") (EVar "secs"))) (arm (PList) () (ELit (LString "PASS"))) (arm (PVar "ds") () (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL differing sections: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "ds")))) (ELit (LString ""))))))
 (DTypeSig false "diffSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "diffSections" ((PVar "want") (PVar "got")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "META"))))) (EVar "snapSections"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp "/=" (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "want")) (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "got"))))) (EVar "names")))))
-(DTypeSig false "readOpt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "readOpt" ((PVar "p")) (EMatch (EApp (EVar "readFile") (EVar "p")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "s")) () (EApp (EVar "Some") (EVar "s")))))
 (DTypeSig false "reportResults" (TyFun (TyApp (TyCon "List") (TyCon "SnapResult")) (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "reportResults" ((PVar "results")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isBad") (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (ELit (LString "BLESS"))) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results")))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EVar "bad"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "summaryLine") (EVar "results")))) (DoExpr (EApp (EVar "isEmpty") (EVar "bad")))))
 (DTypeSig false "verdictOf" (TyFun (TyCon "SnapResult") (TyCon "String")))
@@ -1901,7 +1925,7 @@ mapUnit f (x :: rest) =
 (DFunDef false "mapUnit" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false PWild (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "f")) (EVar "rest")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
@@ -1913,6 +1937,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenize" false) (mem "tokenToString" false) (mem "collectComments" false) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false) (mem "parseWithPositions" false) (mem "Positions" false) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeWhole" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "programToString" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "fileDriveName" false) (mem "userModuleId" false) (mem "openWalk" false) (mem "resolveFile" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarPrelude" false) (mem "desugarStamped" false))))
@@ -1940,6 +1965,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toUpperAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
+(DUse false (UseGroup ("list") ((mem "sortOn" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
 (DTypeSig true "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2085,7 +2111,9 @@ mapUnit f (x :: rest) =
 (DFunDef false "chunkSize" () (ELit (LInt 25)))
 (DTypeAlias false "Chunk" () (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DTypeSig true "runSnapshotSupervisor" (TyFun (TyCon "String") (TyFun (TyCon "SnapMode") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
-(DFunDef false "runSnapshotSupervisor" ((PVar "root") (PVar "mode") (PVar "forceIsolate") (PVar "outDir") (PVar "cli") (PVar "files")) (EBlock (DoLet false false (PVar "results") (EApp (EApp (EApp (EApp (EVar "superviseChunks") (EVar "root")) (EVar "mode")) (EVar "outDir")) (EApp (EApp (EApp (EApp (EApp (EVar "chunksOf") (EVar "root")) (EVar "outDir")) (EVar "forceIsolate")) (EVar "cli")) (EVar "files")))) (DoExpr (EApp (EVar "reportResults") (EVar "results")))))
+(DFunDef false "runSnapshotSupervisor" ((PVar "root") (PVar "mode") (PVar "forceIsolate") (PVar "outDir") (PVar "cli") (PVar "files")) (EMatch (ETuple (EVar "mode") (EApp (EVar "sharedSnapshot") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EApp (EVar "snapPathOf") (EVar "root")) (EVar "outDir")) (EVar "f")) (EVar "f")))) (EVar "files")))) (arm (POr (PTuple (PCon "SnapNew") (PCon "Some" (PVar "why"))) (PTuple (PCon "SnapBless") (PCon "Some" (PVar "why")))) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka snapshot: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (DoExpr (EVar "False")))) (arm PWild () (EApp (EVar "reportResults") (EApp (EApp (EApp (EApp (EVar "superviseChunks") (EVar "root")) (EVar "mode")) (EVar "outDir")) (EApp (EApp (EApp (EApp (EApp (EVar "chunksOf") (EVar "root")) (EVar "outDir")) (EVar "forceIsolate")) (EVar "cli")) (EVar "files")))))))
+(DTypeSig false "sharedSnapshot" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "sharedSnapshot" ((PVar "pairs")) (ELetGroup ((lgb "go" (clause ((PCons (PTuple (PVar "p") (PVar "f")) (PCons (PTuple (PVar "q") (PVar "g")) (PVar "rest")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "p") (EVar "q")) (EBinOp "/=" (EApp (EVar "canonicalOrSelf") (EVar "f")) (EApp (EVar "canonicalOrSelf") (EVar "g")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString "` and `"))) (EApp (EVar "$core.display") (EVar "g"))) (ELit (LString "` have one snapshot, "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "; give each its own run and --out")))) (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "q") (EVar "g")) (EVar "rest"))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EVar "pairs")))))
 (DTypeSig false "chunksOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Chunk")))))))))
 (DFunDef false "chunksOf" ((PVar "root") (PVar "outDir") (PVar "forceIsolate") (PVar "cli") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "f") (PVar "rest"))) (EBlock (DoLet false false (PVar "meta") (EApp (EApp (EApp (EVar "metaOf") (EVar "root")) (EVar "outDir")) (EVar "f"))) (DoLet false false (PVar "sel") (EApp (EApp (EVar "stagesIn") (EVar "cli")) (EVar "meta"))) (DoExpr (EIf (EBinOp "||" (EVar "forceIsolate") (EApp (EVar "isIsolatedIn") (EVar "meta"))) (EBinOp "::" (ETuple (EVar "sel") (EListLit (EVar "f"))) (EApp (EVar "go") (EVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "grp") (PVar "tail2")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "takeRun") (EVar "root")) (EVar "outDir")) (EVar "forceIsolate")) (EVar "cli")) (EVar "sel")) (EBinOp "-" (EVar "chunkSize") (ELit (LInt 1)))) (EVar "rest"))) (DoExpr (EBinOp "::" (ETuple (EVar "sel") (EBinOp "::" (EVar "f") (EVar "grp"))) (EApp (EVar "go") (EVar "tail2"))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "takeRun" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))))
@@ -2196,7 +2224,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "settle" (TyFun (TyCon "String") (TyFun (TyCon "SnapMode") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "RunSec"))) (TyEffect ("IO") None (TyCon "SnapResult"))))))))
 (DFunDef false "settle" ((PVar "root") (PVar "mode") (PVar "outDir") (PVar "sel") (PTuple (PVar "path") (PVar "secs"))) (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "settleVerdict") (EVar "root")) (EVar "mode")) (EVar "outDir")) (EVar "sel")) (EVar "path")) (EVar "secs")) (EVar "False")))
 (DTypeSig false "settleVerdict" (TyFun (TyCon "String") (TyFun (TyCon "SnapMode") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyEffect ("IO") None (TyCon "String")))))))))
-(DFunDef false "settleVerdict" ((PVar "root") (PVar "mode") (PVar "outDir") (PVar "sel") (PVar "path") (PVar "secs")) (EMatch (EApp (EVar "badSections") (EVar "secs")) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL section ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " contains a line matching the section-header grammar")))) (arm (PList) () (EBlock (DoLet false false (PVar "snapPath") (EApp (EApp (EApp (EVar "snapPathOf") (EVar "root")) (EVar "outDir")) (EVar "path"))) (DoExpr (EMatch (EApp (EVar "readOpt") (EVar "snapPath")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "verdictMissing") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs"))) (arm (PCon "Some" (PVar "prev")) () (EApp (EApp (EApp (EApp (EApp (EVar "verdictExisting") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (EVar "prev")))))))))
+(DFunDef false "settleVerdict" ((PVar "root") (PVar "mode") (PVar "outDir") (PVar "sel") (PVar "path") (PVar "secs")) (EMatch (EApp (EVar "badSections") (EVar "secs")) (arm (PCons (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL section ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " contains a line matching the section-header grammar")))) (arm (PList) () (EBlock (DoLet false false (PVar "snapPath") (EApp (EApp (EApp (EVar "snapPathOf") (EVar "root")) (EVar "outDir")) (EVar "path"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "snapPath"))) (EApp (EApp (EApp (EApp (EVar "verdictMissing") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (EMatch (EApp (EVar "readFile") (EVar "snapPath")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ERROR cannot read ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "snapPath")) (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" (PVar "prev")) () (EApp (EApp (EApp (EApp (EApp (EVar "verdictExisting") (EVar "mode")) (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (EVar "prev"))))))))))
 (DTypeSig false "verdictMissing" (TyFun (TyCon "SnapMode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "verdictMissing" ((PCon "SnapCheck") (PVar "snapPath") PWild PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL no snapshot at ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString " — that is the resolved --out location, not the committed golden's. The goldens live under test/snapshots/<family>/; a bare --check cannot know which family a path belongs to, so it looks in the wrong place. Run the gate (`medaka test --native test/diff_compiler_snapshot_frontend_test.mdk`) or the write tool (`sh test/snapshot_bless.sh --new`), either of which routes --out for you, or pass --out <dir> yourself. (NOT --new — that WRITES a golden from the current output, blessing a possible regression as correct.)"))))
 (DFunDef false "verdictMissing" ((PCon "SnapBless") (PVar "snapPath") PWild PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL no snapshot (")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString "); --bless never creates one — run `medaka snapshot --new` first"))))
@@ -2204,21 +2232,20 @@ mapUnit f (x :: rest) =
 (DTypeSig false "verdictExisting" (TyFun (TyCon "SnapMode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))))
 (DFunDef false "verdictExisting" ((PCon "SnapCheck") PWild PWild (PVar "secs") (PVar "prev")) (EApp (EApp (EVar "compareSnap") (EVar "prev")) (EVar "secs")))
 (DFunDef false "verdictExisting" ((PCon "SnapNew") (PVar "snapPath") PWild PWild PWild) (EBinOp "++" (EBinOp "++" (ELit (LString "SKIP exists (")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ")"))))
+(DFunDef false "verdictExisting" ((PCon "SnapBless") (PVar "snapPath") PWild PWild (PVar "prev")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "hasSection") (ELit (LString "META"))) (EApp (EVar "parseSnapshot") (EVar "prev")))) (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString " is not a snapshot (it has no `# META` section), so --bless does not write over it; name the snapshot directory with --out"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "verdictExisting" ((PCon "SnapBless") (PVar "snapPath") (PVar "sel") (PVar "secs") (PVar "prev")) (EBlock (DoLet false false (PVar "prevSecs") (EApp (EVar "parseSnapshot") (EVar "prev"))) (DoExpr (EMatch (EApp (EApp (EVar "diffSections") (EVar "prevSecs")) (EApp (EVar "secPairs") (EVar "secs"))) (arm (PList) () (ELit (LString "PASS"))) (arm (PVar "ds") () (EMatch (EApp (EApp (EApp (EVar "blockedDiags") (EVar "prevSecs")) (EVar "secs")) (EVar "ds")) (arm (PCons (PVar "b") (PVar "bs")) () (EApp (EApp (EVar "diagRefusal") (EVar "snapPath")) (EBinOp "::" (EVar "b") (EVar "bs")))) (arm (PList) () (EMatch (EApp (EApp (EApp (EVar "writeSnap") (EVar "snapPath")) (EVar "sel")) (EVar "secs")) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ERROR cannot write ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "snapPath")) (EVar "e")))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "BLESS ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "ds")))) (ELit (LString ")"))))))))))))
 (DTypeSig false "blockedDiags" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "blockedDiags" ((PVar "prevSecs") (PVar "secs") (PVar "ds")) (EBlock (DoLet false false (PVar "diags") (EBinOp "++" (EApp (EVar "metaDiagsOf") (EVar "prevSecs")) (EApp (EVar "diagNamesOf") (EVar "secs")))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "diags")))) (EVar "ds")))))
 (DTypeSig false "diagRefusal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "diagRefusal" ((PVar "snapPath") (PVar "names")) (EBlock (DoLet false false (PVar "what") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "names"))) (DoLet false false (PVar "why") (ELit (LString "diagnostic text is never auto-blessable (compiler/ERROR-QUALITY.md grades it)."))) (DoLet false false (PVar "how") (EBinOp "++" (EBinOp "++" (ELit (LString "READ the new message; if it is genuinely better, `rm ")) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString "` and re-cut it with `medaka snapshot --new`.")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL refusing to bless diagnostic section(s) ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " in "))) (EApp (EVar "$core.display") (EVar "snapPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "how"))) (ELit (LString ""))))))
 (DTypeSig false "writeSnap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "writeSnap" ((PVar "snapPath") (PVar "sel") (PVar "secs")) (EApp (EApp (EVar "writeFile") (EVar "snapPath")) (EApp (EApp (EVar "renderSnapshot") (EApp (EApp (EVar "metaLinesFor") (EVar "sel")) (EVar "secs"))) (EApp (EVar "secPairs") (EVar "secs")))))
+(DFunDef false "writeSnap" ((PVar "snapPath") (PVar "sel") (PVar "secs")) (EApp (EApp (EVar "writeWhole") (EVar "snapPath")) (EApp (EApp (EVar "renderSnapshot") (EApp (EApp (EVar "metaLinesFor") (EVar "sel")) (EVar "secs"))) (EApp (EVar "secPairs") (EVar "secs")))))
 (DTypeSig false "badSections" (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "badSections" ((PVar "secs")) (EApp (EApp (EMethodRef "map") (EVar "secName")) (EApp (EApp (EVar "filterList") (ELam ((PVar "s")) (EApp (EVar "sectionCollides") (EApp (EVar "secBody") (EVar "s"))))) (EVar "secs"))))
 (DTypeSig false "compareSnap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyCon "String"))))
 (DFunDef false "compareSnap" ((PVar "prev") (PVar "secs")) (EMatch (EApp (EApp (EVar "diffSections") (EApp (EVar "parseSnapshot") (EVar "prev"))) (EApp (EVar "secPairs") (EVar "secs"))) (arm (PList) () (ELit (LString "PASS"))) (arm (PVar "ds") () (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL differing sections: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "ds")))) (ELit (LString ""))))))
 (DTypeSig false "diffSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "diffSections" ((PVar "want") (PVar "got")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "META"))))) (EVar "snapSections"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp "/=" (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "want")) (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "got"))))) (EVar "names")))))
-(DTypeSig false "readOpt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "readOpt" ((PVar "p")) (EMatch (EApp (EVar "readFile") (EVar "p")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "s")) () (EApp (EVar "Some") (EVar "s")))))
 (DTypeSig false "reportResults" (TyFun (TyApp (TyCon "List") (TyCon "SnapResult")) (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "reportResults" ((PVar "results")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isBad") (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (ELit (LString "BLESS"))) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results")))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EVar "bad"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "summaryLine") (EVar "results")))) (DoExpr (EApp (EMethodRef "isEmpty") (EVar "bad")))))
 (DTypeSig false "verdictOf" (TyFun (TyCon "SnapResult") (TyCon "String")))

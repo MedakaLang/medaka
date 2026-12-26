@@ -1,5 +1,5 @@
 # META
-source_lines=413
+source_lines=434
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
@@ -31,6 +31,7 @@ stages=DESUGAR,MARK
 -- of the invariant above, not a wrong answer.
 
 import support.path.{hostTextAt}
+import support.replace_file.{writeWhole}
 import driver.diagnostics.{Diag(..), diagIdText, Severity(..)}
 import tools.lint.{Finding(..), applyFindingDeny}
 import support.util.{
@@ -45,7 +46,7 @@ import support.util.{
   reverseL,
 }
 import list.{sortOn}
-import string.{trim}
+import string.{contains as holds, trim}
 import hash_map.{HashMap, new, insertInPlace, getOr}
 import toml.{Toml, parse, getArray, getString, getInt, tableEntries}
 
@@ -283,9 +284,29 @@ renderBaselineRow : BaselineRow -> String
 renderBaselineRow r =
   "[[entry]]\nfile = \"\{r.file}\"\nrule = \"\{r.rule}\"\ncount = \{intToString r.count}\n"
 
+-- Whether [text] is a baseline, one that a merge left unreadable included: it
+-- has a row or the header, or nothing at all.
+isBaselineText : String -> Bool
+isBaselineText text =
+  trim text == "" || holds "[[entry]]" text || holds baselineTitle text
+
+-- [text] as the baseline [out], which replaces a baseline and nothing else.
+export
+writeBaseline : String -> String -> <IO> Result String Unit
+writeBaseline out text =
+  if fileExists out && not (any isBaselineText (readFile out)) then
+    Err
+      "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"
+  else
+    writeWhole out text
+
+baselineTitle : String
+baselineTitle = "# lint finding-count baseline"
+
 baselineFileHeader : String
 baselineFileHeader = stringConcat [
-  "# lint finding-count baseline — GENERATED, never hand-edited (#2619).\n",
+  baselineTitle,
+  " — GENERATED, never hand-edited (#2619).\n",
   "#\n",
   "# One [[entry]] per (file, rule) with at least one finding: the number of\n",
   "# findings that file is currently ALLOWED for that rule.  A file may drop\n",
@@ -418,11 +439,12 @@ exemptRulesFor (LintExempt cwd rows) target =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeWhole" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "applyFindingDeny" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
-(DUse false (UseGroup ("string") ((mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "holds") (mem "trim" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "getOr" false))))
 (DUse false (UseGroup ("toml") ((mem "Toml" false) (mem "parse" false) (mem "getArray" false) (mem "getString" false) (mem "getInt" false) (mem "tableEntries" false))))
 (DData Public "BaselineRow" () ((variant "BaselineRow" (ConNamed (field "file" (TyCon "String")) (field "rule" (TyCon "String")) (field "count" (TyCon "Int"))))) ())
@@ -487,8 +509,14 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "baselineRowKey" ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "file"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "rule"))) (ELit (LString ""))))
 (DTypeSig false "renderBaselineRow" (TyFun (TyCon "BaselineRow") (TyCon "String")))
 (DFunDef false "renderBaselineRow" ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[[entry]]\nfile = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "file"))) (ELit (LString "\"\nrule = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "rule"))) (ELit (LString "\"\ncount = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "count")))) (ELit (LString "\n"))))
+(DTypeSig false "isBaselineText" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isBaselineText" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "text")) (ELit (LString ""))) (EApp (EApp (EVar "holds") (ELit (LString "[[entry]]"))) (EVar "text"))) (EApp (EApp (EVar "holds") (EVar "baselineTitle")) (EVar "text"))))
+(DTypeSig true "writeBaseline" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "writeBaseline" ((PVar "out") (PVar "text")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EVar "out")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "isBaselineText")) (EApp (EVar "readFile") (EVar "out"))))) (EApp (EVar "Err") (ELit (LString "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"))) (EApp (EApp (EVar "writeWhole") (EVar "out")) (EVar "text"))))
+(DTypeSig false "baselineTitle" (TyCon "String"))
+(DFunDef false "baselineTitle" () (ELit (LString "# lint finding-count baseline")))
 (DTypeSig false "baselineFileHeader" (TyCon "String"))
-(DFunDef false "baselineFileHeader" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "# lint finding-count baseline — GENERATED, never hand-edited (#2619).\n")) (ELit (LString "#\n")) (ELit (LString "# One [[entry]] per (file, rule) with at least one finding: the number of\n")) (ELit (LString "# findings that file is currently ALLOWED for that rule.  A file may drop\n")) (ELit (LString "# below its count freely; exceeding it is an error, and so is having\n")) (ELit (LString "# findings for a rule with no row here at all.\n")) (ELit (LString "#\n")) (ELit (LString "# Enforced by .githooks/pre-commit (every baselined rule the registry lists, per staged file)\n")) (ELit (LString "# and by test/diff_compiler_lint_baseline.sh (whole tree, so --no-verify\n")) (ELit (LString "# cannot smuggle an increase past the hook).\n")) (ELit (LString "#\n")) (ELit (LString "# Regenerate from the repo root, never by hand:\n")) (ELit (LString "#\n")) (ELit (LString "#   sh test/diff_compiler_lint_baseline.sh --write\n")) (ELit (LString "#\n")) (ELit (LString "# Paths are relative to the directory `medaka lint` runs in (the repo root\n")) (ELit (LString "# for both consumers above).\n")) (ELit (LString "\n")))))
+(DFunDef false "baselineFileHeader" () (EApp (EVar "stringConcat") (EListLit (EVar "baselineTitle") (ELit (LString " — GENERATED, never hand-edited (#2619).\n")) (ELit (LString "#\n")) (ELit (LString "# One [[entry]] per (file, rule) with at least one finding: the number of\n")) (ELit (LString "# findings that file is currently ALLOWED for that rule.  A file may drop\n")) (ELit (LString "# below its count freely; exceeding it is an error, and so is having\n")) (ELit (LString "# findings for a rule with no row here at all.\n")) (ELit (LString "#\n")) (ELit (LString "# Enforced by .githooks/pre-commit (every baselined rule the registry lists, per staged file)\n")) (ELit (LString "# and by test/diff_compiler_lint_baseline.sh (whole tree, so --no-verify\n")) (ELit (LString "# cannot smuggle an increase past the hook).\n")) (ELit (LString "#\n")) (ELit (LString "# Regenerate from the repo root, never by hand:\n")) (ELit (LString "#\n")) (ELit (LString "#   sh test/diff_compiler_lint_baseline.sh --write\n")) (ELit (LString "#\n")) (ELit (LString "# Paths are relative to the directory `medaka lint` runs in (the repo root\n")) (ELit (LString "# for both consumers above).\n")) (ELit (LString "\n")))))
 (DData Public "ExemptRow" () ((variant "ExemptRow" (ConNamed (field "exemptFile" (TyCon "String")) (field "exemptRules" (TyApp (TyCon "List") (TyCon "String"))) (field "exemptReason" (TyCon "String"))))) ())
 (DData Public "LintExempt" () ((variant "LintExempt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "ExemptRow"))))) ())
 (DTypeSig true "noExempt" (TyCon "LintExempt"))
@@ -510,11 +538,12 @@ exemptRulesFor (LintExempt cwd rows) target =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "writeWhole" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "applyFindingDeny" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
-(DUse false (UseGroup ("string") ((mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "holds") (mem "trim" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "getOr" false))))
 (DUse false (UseGroup ("toml") ((mem "Toml" false) (mem "parse" false) (mem "getArray" false) (mem "getString" false) (mem "getInt" false) (mem "tableEntries" false))))
 (DData Public "BaselineRow" () ((variant "BaselineRow" (ConNamed (field "file" (TyCon "String")) (field "rule" (TyCon "String")) (field "count" (TyCon "Int"))))) ())
@@ -579,8 +608,14 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "baselineRowKey" ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "file"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "rule"))) (ELit (LString ""))))
 (DTypeSig false "renderBaselineRow" (TyFun (TyCon "BaselineRow") (TyCon "String")))
 (DFunDef false "renderBaselineRow" ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[[entry]]\nfile = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "file"))) (ELit (LString "\"\nrule = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "rule"))) (ELit (LString "\"\ncount = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "count")))) (ELit (LString "\n"))))
+(DTypeSig false "isBaselineText" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isBaselineText" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "text")) (ELit (LString ""))) (EApp (EApp (EVar "holds") (ELit (LString "[[entry]]"))) (EVar "text"))) (EApp (EApp (EVar "holds") (EVar "baselineTitle")) (EVar "text"))))
+(DTypeSig true "writeBaseline" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "writeBaseline" ((PVar "out") (PVar "text")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EVar "out")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "isBaselineText")) (EApp (EVar "readFile") (EVar "out"))))) (EApp (EVar "Err") (ELit (LString "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"))) (EApp (EApp (EVar "writeWhole") (EVar "out")) (EVar "text"))))
+(DTypeSig false "baselineTitle" (TyCon "String"))
+(DFunDef false "baselineTitle" () (ELit (LString "# lint finding-count baseline")))
 (DTypeSig false "baselineFileHeader" (TyCon "String"))
-(DFunDef false "baselineFileHeader" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "# lint finding-count baseline — GENERATED, never hand-edited (#2619).\n")) (ELit (LString "#\n")) (ELit (LString "# One [[entry]] per (file, rule) with at least one finding: the number of\n")) (ELit (LString "# findings that file is currently ALLOWED for that rule.  A file may drop\n")) (ELit (LString "# below its count freely; exceeding it is an error, and so is having\n")) (ELit (LString "# findings for a rule with no row here at all.\n")) (ELit (LString "#\n")) (ELit (LString "# Enforced by .githooks/pre-commit (every baselined rule the registry lists, per staged file)\n")) (ELit (LString "# and by test/diff_compiler_lint_baseline.sh (whole tree, so --no-verify\n")) (ELit (LString "# cannot smuggle an increase past the hook).\n")) (ELit (LString "#\n")) (ELit (LString "# Regenerate from the repo root, never by hand:\n")) (ELit (LString "#\n")) (ELit (LString "#   sh test/diff_compiler_lint_baseline.sh --write\n")) (ELit (LString "#\n")) (ELit (LString "# Paths are relative to the directory `medaka lint` runs in (the repo root\n")) (ELit (LString "# for both consumers above).\n")) (ELit (LString "\n")))))
+(DFunDef false "baselineFileHeader" () (EApp (EVar "stringConcat") (EListLit (EVar "baselineTitle") (ELit (LString " — GENERATED, never hand-edited (#2619).\n")) (ELit (LString "#\n")) (ELit (LString "# One [[entry]] per (file, rule) with at least one finding: the number of\n")) (ELit (LString "# findings that file is currently ALLOWED for that rule.  A file may drop\n")) (ELit (LString "# below its count freely; exceeding it is an error, and so is having\n")) (ELit (LString "# findings for a rule with no row here at all.\n")) (ELit (LString "#\n")) (ELit (LString "# Enforced by .githooks/pre-commit (every baselined rule the registry lists, per staged file)\n")) (ELit (LString "# and by test/diff_compiler_lint_baseline.sh (whole tree, so --no-verify\n")) (ELit (LString "# cannot smuggle an increase past the hook).\n")) (ELit (LString "#\n")) (ELit (LString "# Regenerate from the repo root, never by hand:\n")) (ELit (LString "#\n")) (ELit (LString "#   sh test/diff_compiler_lint_baseline.sh --write\n")) (ELit (LString "#\n")) (ELit (LString "# Paths are relative to the directory `medaka lint` runs in (the repo root\n")) (ELit (LString "# for both consumers above).\n")) (ELit (LString "\n")))))
 (DData Public "ExemptRow" () ((variant "ExemptRow" (ConNamed (field "exemptFile" (TyCon "String")) (field "exemptRules" (TyApp (TyCon "List") (TyCon "String"))) (field "exemptReason" (TyCon "String"))))) ())
 (DData Public "LintExempt" () ((variant "LintExempt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "ExemptRow"))))) ())
 (DTypeSig true "noExempt" (TyCon "LintExempt"))

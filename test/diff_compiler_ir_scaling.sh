@@ -551,6 +551,21 @@ LOCALGROUP_N="${IR_LOCALGROUP_N:-125}"
 # is quadratic in N and reads r2 = 3.27; kept once per drive it reads 2.17.
 IFACEMODS_N="${IR_IFACEMODS_N:-100}"
 
+# The constraint solver's own axes. Each of the four reads r2 above 3.0 at its band when
+# the work its comment names is repeated.
+# localnest: locals nested N deep, each called twice in the one around it. Every closing
+# boundary goes over the goals of the locals inside it.
+LOCALNEST_N="${IR_LOCALNEST_N:-15}"
+# ring: N pairs of unsigned top-level functions in one recursive group. Every member's
+# context is read off each occurrence of a predicate on the shared variable.
+RING_N="${IR_RING_N:-63}"
+# joinchain: N goals on one variable, each determined by the one before it. Every commit
+# reads the types of all of them to file them again.
+JOINCHAIN_N="${IR_JOINCHAIN_N:-90}"
+# deepgoal: one goal at a type N constructors deep, whose instances select one goal a
+# level. Every commit walks the types of the goals of all levels.
+DEEPGOAL_N="${IR_DEEPGOAL_N:-12}"
+
 # A netting-noise guard, and the `Ir` analogue of perf_scaling's TIME_FLOOR — but
 # justified differently. It is NOT about a stage being too fast to time: `Ir` has
 # no such problem. It is about the SUBTRACTION: if net(N) is a small difference
@@ -700,6 +715,60 @@ gen_localgroup() {
       gi=$((gi + 1))
     done
   } > "$gf"
+}
+
+gen_localnest() {
+  gn=$1; gf=$2
+  awk -v n="$gn" 'BEGIN {
+    pad = "  "
+    print "main = println (f0 1 2)\n\nf0 y0 z ="
+    for (i = 1; i <= n; i++) { print pad "let f" i " y" i " ="; pad = pad "  " }
+    print pad "y" n " + 1"
+    for (i = n; i > 0; i--) {
+      pad = substr(pad, 3)
+      print pad "f" i " (f" i " y" (i - 1) ")"
+    }
+  }' > "$gf"
+}
+
+gen_ring() {
+  gn=$1; gf=$2
+  awk -v n="$gn" 'BEGIN {
+    print "interface A a where\n  nA : Option a -> String\n"
+    print "impl A a where\n  nA _ = \"a\"\n"
+    for (i = 0; i < n; i++) {
+      print "e" i " n x = if n == 0 then nA x else o" i " (n - 1) ()\n"
+      print "o" i " n _ = if n == 7 then e" ((i + 1) % n) " n None else e" i " n None\n"
+    }
+    print "main = println (o0 1 ())"
+  }' > "$gf"
+}
+
+gen_joinchain() {
+  gn=$1; gf=$2
+  awk -v n="$gn" 'BEGIN {
+    print "data Gen a = Gen { val : a, more : List (Gen a) }\n"
+    print "go a b =\n  let v0 = a[0]"
+    for (i = 0; i < n; i++)
+      print "  let v" (i + 1) " = if 1 == 1 then v" i ".more[0] else b[" i "]"
+    print "  v" n ".val\n"
+    print "main = println (go [Gen { val = 1, more = [] }] [])"
+  }' > "$gf"
+}
+
+gen_deepgoal() {
+  gn=$1; gf=$2
+  awk -v n="$gn" 'BEGIN {
+    print "interface Cv a b where\n  cv : a -> b\n"
+    print "impl Cv Int Int where\n  cv x = x\n"
+    print "interface Via k a b where\n  via : List k -> a -> b\n"
+    print "impl Via k a b requires Cv a b where\n  via _ x = cv x\n"
+    print "data Box a = Box a\n"
+    print "impl Cv (Box a) (Box b) requires Cv a b where\n  cv (Box x) = Box (cv x)\n"
+    e = "1"
+    for (i = 0; i < n; i++) e = "(Box " e ")"
+    print "main =\n  let r = via [] " e "\n  println 1"
+  }' > "$gf"
 }
 
 # gen_ifacemods N FILE: FILE imports the last of N modules written beside it.
@@ -1047,6 +1116,10 @@ fan_out diagbucket grade_shape diagbucket "$DIAGBUCKET_N" diags
 fan_out noimpl grade_shape noimpl "$NOIMPL_N" diags
 fan_out localgroup grade_shape localgroup "$LOCALGROUP_N" clean
 fan_out ifacemods grade_shape ifacemods "$IFACEMODS_N" clean
+fan_out localnest grade_shape localnest "$LOCALNEST_N" clean
+fan_out ring grade_shape ring "$RING_N" clean
+fan_out joinchain grade_shape joinchain "$JOINCHAIN_N" clean
+fan_out deepgoal grade_shape deepgoal "$DEEPGOAL_N" clean
 fan_join
 
 echo

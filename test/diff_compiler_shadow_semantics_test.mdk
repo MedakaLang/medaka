@@ -1811,7 +1811,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    diag = "must be contiguous",
+    diag = "duplicate definition of `x`",
   },
   Row {
     entry = "w2_where_split_function.mdk",
@@ -1833,7 +1833,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    diag = "must be contiguous",
+    diag = "duplicate definition of `x`",
   },
   accepts
     "w4_where_contiguous_control.mdk"

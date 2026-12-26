@@ -39,7 +39,7 @@ import frontend.ast.{
   useMemberLocal, useMemberOrigin
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), normalize, tupleTagArity}
-import types.effect_param_decode.{dtopIn}
+import types.effect_param_decode.{domainTop}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffLabel(..), labelKey}
 import types.effect_infer.{AlphaBinder(..)}
@@ -235,7 +235,8 @@ graphAmbigValues gctx mid =
 -- labels with no Prefix entry are atomic ⇒ PUnit.
 export
 dtopFor : GraphCtx -> EffLabel -> Param
-dtopFor gctx label = dtopIn gctx.effectDomains.value label
+dtopFor gctx label =
+  domainTop (omLookup (labelKey label) gctx.effectDomainIndex.value)
 
 -- A pattern-ranging binder needs a domain whose patterns are more than its
 -- top and bottom: a Prefix domain, or a Product whose primary axis is one.
@@ -347,7 +348,7 @@ tyTabKey o n = tabKeyOf NsType o n
 --     (`R-*`), so a second complaint here would be a worse-worded duplicate.
 --   * `checkGradedImplTys`' `_ =>` arm is `()`, and its own doc-comment
 --     already names the legitimate miss (a NON-graded interface, which
---     records an all-`KType` row and is filtered by `anyKRow`).
+--     records an all-`KType` row and is filtered by `kindIsIndex`).
 -- "Miss ⇒ hard diagnostic" is therefore not available for either, and it is
 -- not a residual: with an identity key the ONLY new miss is "this impl's
 -- interface resolved to a module that declares no such interface", which
@@ -2724,6 +2725,12 @@ anyKRow [] = False
 anyKRow (KRow :: _) = True
 anyKRow (_ :: rest) = anyKRow rest
 
+-- Whether a slot of kind [k] is an index, an effect row or an authority.
+export
+kindIsIndex : Kind -> Bool
+kindIsIndex (KRow | KAuth _ _) = True
+kindIsIndex (KType | KArrow _ _) = False
+
 -- ── the slot key shape ──────────
 -- Stage K's `CE` keys a slot as an (identity, slot) pair: `ceRowKey` is
 -- `regKeyOfTab (ifaceTabKey o name)` and the slot is supplied POSITIONALLY by
@@ -2760,7 +2767,7 @@ anyKRow (_ :: rest) = anyKRow rest
 -- lookup — structurally unforgeable.
 -- EFFECTS-SEMANTICS §6.3 / §6.8: the graded scope is now DECLARED — an
 -- interface parameter is graded iff its head writes an arrow kind with an
--- `Effect` in it (`(f : Effect -> Type -> Type)`).  The co-occurrence inference
+-- `Effect` or an `Authority` in it (`(f : Effect -> Type -> Type)`).  The co-occurrence inference
 -- (`ifaceParamKindsOf`) is retired as a SOURCE of kinds and survives only as
 -- the evidence `checkDeclaredKinds` uses to tell the author which parameter
 -- needed the annotation.  [anns] is positional with [typarams].
@@ -2828,7 +2835,7 @@ declGradedScopeAdd : String ->
   List (String, List Kind) ->
   List (String, List Kind)
 declGradedScopeAdd p kinds rest
-  | anyKRow kinds = (p, kinds) :: rest
+  | anyList kindIsIndex kinds = (p, kinds) :: rest
   | otherwise = rest
 
 -- Slot kinds of interface typaram [p].  Arity is the FIRST application's; an
