@@ -1,4 +1,4 @@
-import support.path.{hostTextAt, chopExt, baseOf}
+import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -171,6 +171,7 @@ import frontend.parser.{
   declPosLine,
   declPosEndLine,
 }
+import support.replace_file.{writeWhole}
 import tools.printer.{programToString}
 import frontend.resolve.{fileDriveName, userModuleId, openWalk, resolveFile}
 import frontend.desugar.{desugarPrelude, desugarStamped}
@@ -237,6 +238,7 @@ import string.{
   toUpperAscii,
 }
 import int as Int
+import list.{sortOn}
 
 -- ── section vocabulary ───────────────────────────────────────────────────────
 
@@ -989,14 +991,33 @@ runSnapshotSupervisor : String ->
   List String ->
   List String ->
   <IO> Bool
-runSnapshotSupervisor root mode forceIsolate outDir cli files =
-  let results =
-    superviseChunks
-      root
-      mode
-      outDir
-      (chunksOf root outDir forceIsolate cli files)
-  reportResults results
+runSnapshotSupervisor root mode forceIsolate outDir cli files = match (
+  mode,
+  sharedSnapshot (map (f => (snapPathOf root outDir f, f)) files),
+)
+  (SnapNew, Some why) | (SnapBless, Some why) =>
+    ePutStrLn "medaka snapshot: \{why}"
+    False
+  _ =>
+    reportResults
+      (superviseChunks
+        root
+        mode
+        outDir
+        (chunksOf root outDir forceIsolate cli files))
+
+-- Two of the fixtures, each beside the path of its snapshot, that would be
+-- written to one path: the second would take the place of the first.
+sharedSnapshot : List (String, String) -> <IO> Option String
+sharedSnapshot pairs = go (sortOn fst pairs)
+  where
+    go ((p, f) :: (q, g) :: rest) =
+      if p == q && canonicalOrSelf f /= canonicalOrSelf g then
+        Some
+          "`\{f}` and `\{g}` have one snapshot, \{p}; give each its own run and --out"
+      else
+        go ((q, g) :: rest)
+    go _ = None
 
 -- Group into chunks, but give any fixture whose META says `isolate=true` a chunk of its
 -- own — a known crasher then costs ZERO respawns in steady state.
@@ -1412,9 +1433,11 @@ settleVerdict root mode outDir sel path secs = match badSections secs
     "FAIL section \{n} contains a line matching the section-header grammar"
   [] =>
     let snapPath = snapPathOf root outDir path
-    match readOpt snapPath
-      None => verdictMissing mode snapPath sel secs
-      Some prev => verdictExisting mode snapPath sel secs prev
+    if not (fileExists snapPath) then
+      verdictMissing mode snapPath sel secs
+    else match readFile snapPath
+      Err e => "ERROR cannot read \{snapPath}: \{hostTextAt snapPath e}"
+      Ok prev => verdictExisting mode snapPath sel secs prev
 
 -- No snapshot on disk yet.
 --   --check  a fixture with no expectation FAILS — never a silent pass.  It reports the
@@ -1444,6 +1467,9 @@ verdictExisting SnapCheck _ _ secs prev = compareSnap prev secs
 -- `--new` NEVER overwrites: rewriting an existing snapshot from the current compiler IS
 -- blessing, and blessing has a door of its own, with locks on it.
 verdictExisting SnapNew snapPath _ _ _ = "SKIP exists (\{snapPath})"
+verdictExisting SnapBless snapPath _ _ prev
+  | not (hasSection "META" (parseSnapshot prev)) =
+    "FAIL \{snapPath} is not a snapshot (it has no `# META` section), so --bless does not write over it; name the snapshot directory with --out"
 verdictExisting SnapBless snapPath sel secs prev =
   let prevSecs = parseSnapshot prev
   match diffSections prevSecs (secPairs secs)
@@ -1486,7 +1512,7 @@ diagRefusal snapPath names =
 
 writeSnap : String -> List String -> List RunSec -> <IO> Result String Unit
 writeSnap snapPath sel secs =
-  writeFile snapPath (renderSnapshot (metaLinesFor sel secs) (secPairs secs))
+  writeWhole snapPath (renderSnapshot (metaLinesFor sel secs) (secPairs secs))
 
 badSections : List RunSec -> List String
 badSections secs =
@@ -1503,11 +1529,6 @@ diffSections : List (String, String) -> List (String, String) -> List String
 diffSections want got =
   let names = filterList (/= "META") snapSections
   filterList (n => sectionOf n want /= sectionOf n got) names
-
-readOpt : String -> <IO> Option String
-readOpt p = match readFile p
-  Err _ => None
-  Ok s => Some s
 
 -- ── reporting ────────────────────────────────────────────────────────────────
 

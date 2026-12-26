@@ -25,7 +25,10 @@
 -- the emitter's own diagnostic surfaced.
 
 import support.path.{hostTextAt}
-import fs.{findProgram, makeDirAll}
+import fs.{findProgram, isDir, makeDirAll}
+import path.{dirname}
+import temp.{createDirIn}
+import support.replace_file.{placeFile, placeTexts}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
 import list.{findMap, zip}
@@ -1171,7 +1174,8 @@ runBuild : BuildTarget ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
 runBuild target paths options frontGate =
-  let fault = outputPathFault paths.bpInput paths.bpOut
+  let fault = orElseWith (outputPathFault paths.bpInput paths.bpOut) (_ =>
+    keptIrFault target paths options.boKeepIr)
   match fault
     Some why => buildErr why
     None =>
@@ -1182,26 +1186,51 @@ runBuild target paths options frontGate =
 
 -- Why a program built from [input] cannot be written to [out], or `None`.  An
 -- entry with no `.mdk` suffix, a script, is its own default output, and a link
--- step replaces whatever file it is given.
+-- step replaces whatever file it is given.  A source named `.mdk` alone has no
+-- default output, and the loader refuses it by its name.
 export
 outputPathFault : String -> String -> <IO> Option String
 outputPathFault input out
-  | holdsEntries out =
-    Some
-      "error: cannot write `\{out}`: it is a directory; name a file in it with `-o`"
-  | not (holdsEntries (dirOf out)) =
-    Some
-      "error: cannot write `\{out}`: there is no directory `\{dirOf out}`; create it, or give `-o` another path"
+  | baseOf input == ".mdk" = None
   | canonicalOrSelf out == canonicalOrSelf input =
     Some
       "error: the program would replace its own source `\{input}`; name another file with `-o`"
+  | otherwise = outputFault "-o" out
+
+-- Why nothing can be built at [out], the value of [flag], or `None`.
+export
+outputFault : String -> String -> <IO> Option String
+outputFault flag out
+  | out == "" = Some "error: `\{flag}` is empty; give it the name of a file"
+  | isDir out == Ok True =
+    Some
+      "error: cannot write `\{out}`: it is a directory; name a file in it with `\{flag}`"
+  | isDir (dirname out) /= Ok True =
+    Some
+      "error: cannot write `\{out}`: there is no directory `\{dirname out}`; create it, or give `\{flag}` another path"
   | endsWith ".mdk" out && fileExists out =
     Some
-      "error: `\{out}` is a source file, which the program would replace; name another file with `-o`"
-  | otherwise = None
+      "error: `\{out}` is a source file, which the program would replace; name another file with `\{flag}`"
+  | otherwise = match linkFault out
+    Err why => Some (couldNotWrite out why)
+    Ok _ => None
 
-holdsEntries : String -> <IO> Bool
-holdsEntries dir = isOk (listDir dir)
+-- The refusal of a build whose kept IR would take the place of its own source,
+-- an entry that has no `.mdk` suffix.
+keptIrFault : BuildTarget -> BuildPaths -> Bool -> <IO> Option String
+keptIrFault target paths keepIr =
+  let kept = keptIrPath target paths.bpOut
+  if effectiveKeepIr keepIr
+    && canonicalOrSelf kept == canonicalOrSelf paths.bpInput then
+    Some
+      "error: the kept IR would replace the source `\{paths.bpInput}`; name another file with `-o`"
+  else
+    None
+
+-- Where `--keep-ir` leaves the IR of the program built at [out].
+keptIrPath : BuildTarget -> String -> String
+keptIrPath TNative out = out ++ ".ll"
+keptIrPath TWasm out = out ++ ".wat"
 
 -- ---- native (LLVM/clang) target — the original path ----
 -- Wrapper: the per-invocation scratch dir (see makeTempDir) comes from
@@ -1467,7 +1496,7 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
                   let (keptIr, keepNotes) =
                     if effectiveKeepIr options.boKeepIr then
                       keepIrOutcome
-                        (outPath ++ ".ll")
+                        (keptIrPath TNative outPath)
                         (labelledIr (nativeIrScope ()) ir)
                     else
                       (None, [])
@@ -1706,7 +1735,7 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
                         (wasmAssemble watPath outPath inputAbs)
                     let (keptIr, keepNotes) =
                       if effectiveKeepIr options.boKeepIr then
-                        keepIrOutcome (outPath ++ ".wat") wat
+                        keepIrOutcome (keptIrPath TWasm outPath) wat
                       else
                         (None, [])
                     withEnvelopeOk
@@ -1774,26 +1803,53 @@ wasmToolsRemedy = "install it with `cargo install wasm-tools`"
 -- against the artifact as assembled; gate-consumed WAT/`wasm-tools print` output
 -- never goes through this function, so names stay intact there.
 wasmAssemble : String -> String -> String -> <IO> Result BuildReport BuildReport
-wasmAssemble watPath outPath inputAbs = match ownName outPath
-  Err e => buildErr (couldNotWrite outPath e)
-  Ok _ => wasmAssembled watPath outPath inputAbs
+wasmAssemble watPath outPath inputAbs = finishedAt (dirOf
+  watPath) outPath (made => do
+  _ <- mapErr
+    (e => "error: assembling \{inputAbs} failed\n\{e}")
+    (runCommandOk "wasm-tools" ["parse", watPath, "-o", made])
+  _ <- mapErr
+    (e => "error: validating \{outPath} failed\n\{e}")
+    (runCommandOk "wasm-tools" ["validate", "--features=all", made])
+  _ <- mapErr
+    (e => "error: stripping \{outPath} failed\n\{e}")
+    (runCommandOk "wasm-tools" ["strip", "--all", made, "-o", made])
+  Ok "built \{inputAbs} -> \{outPath}")
 
-wasmAssembled : String ->
+-- Have [make] build a file in the scratch directory [tmpDir], and put it at
+-- [outPath] once it is whole: a step that fails or is killed leaves what was at
+-- [outPath] as it was.  The file is made under [outPath]'s own base name, which a
+-- linker may record in it.  A pipe or a device is no file to replace, so [make]
+-- is given it to write to.
+finishedAt : String ->
   String ->
-  String ->
+  (String -> <IO> Result String String) ->
   <IO> Result BuildReport BuildReport
-wasmAssembled watPath outPath inputAbs =
-  match runCommandOk "wasm-tools" ["parse", watPath, "-o", outPath]
-    Err e => buildErr "error: assembling \{inputAbs} failed\n\{e}"
-    Ok _ =>
-      match runCommandOk "wasm-tools" ["validate", "--features=all", outPath]
-        Err e => buildErr "error: validating \{outPath} failed\n\{e}"
-        Ok _ =>
-          match (runCommandOk "wasm-tools" [
-            "strip", "--all", outPath, "-o", outPath
-          ])
-            Err e => buildErr "error: stripping \{outPath} failed\n\{e}"
-            Ok _ => buildOk "built \{inputAbs} -> \{outPath}"
+finishedAt tmpDir outPath make =
+  let made = if isSpecial outPath then Ok outPath else stagedName tmpDir outPath
+  let result = do
+    path <- mapErr (couldNotWrite outPath) made
+    status <- make path
+    () <- if path == outPath then
+      Ok ()
+    else
+      mapErr (couldNotWrite outPath) (placeFile path outPath)
+    Ok status
+  match result
+    Err why => buildErr why
+    Ok status => buildOk status
+
+-- A new name in [tmpDir] for the file that will be at [outPath].
+stagedName : String -> String -> <IO> Result String String
+stagedName tmpDir outPath = do
+  dir <- mapErr display (createDirIn tmpDir)
+  Ok (joinPath dir (baseOf outPath))
+
+-- Whether something other than a file or a directory has the name [path].
+isSpecial : String -> <IO> Bool
+isSpecial path = match statFile path
+  Ok (_, isDirectory, isFile, _) => not (isDirectory || isFile)
+  Err _ => False
 
 -- An edge build's `-o` is judged before anything is emitted: the loader files are
 -- named from it, so a name that is not `.wasm`, or whose loaders would overwrite
@@ -1824,7 +1880,7 @@ edgeFiles outPath =
   ]
 
 -- The refusal of a build whose loader would take the place of the file [path]
--- that no build wrote.  A link of that name is `ownName`'s to judge.
+-- that no build wrote.  A link of that name is `linkFault`'s to judge.
 edgeTaken : TargetProfile -> (String, String -> Bool) -> <IO> Option String
 edgeTaken p (path, written) =
   let own = match readFile path
@@ -1877,17 +1933,15 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
       firstWriteError
         (zip (map fst (edgeFiles outPath)) [sourceForm, bytesForm, host])
 
--- Removes a symbolic link that has the name [path], which a build is about to
--- write.  An output file is the build's own, as a native binary is, which
--- takes a link's place.  Written through, a link that came with a checkout
--- would choose a file outside the output directory for the build to
--- overwrite.  A link that cannot be removed is an error, since the write that
--- follows would go through it.  So is a link the system keeps and a link to a
+-- Why a build does not take the place of the symbolic link [path].  An output
+-- file is the build's own and takes a link's place.  Written through, a link that
+-- came with a checkout would choose a file outside the output directory for the
+-- build to overwrite.  A link the system keeps stays, and so does a link to a
 -- device, a pipe or a directory: `-o /dev/stdout` names one, whatever the
--- standard output is, and removing it would take the name from every other
+-- standard output is, and replacing it would take the name from every other
 -- program.
-ownName : String -> <IO> Result String Unit
-ownName path = match isSymlink path
+linkFault : String -> <IO> Result String Unit
+linkFault path = match isSymlink path
   Ok True =>
     if keptBySystem (canonicalOrSelf (dirOf path)) then
       Err
@@ -1896,7 +1950,7 @@ ownName path = match isSymlink path
       Ok (_, _, False, _) =>
         Err
           "it is a symbolic link to something other than a file, and a build writes through no link"
-      _ => removeFile path
+      _ => Ok ()
   _ => Ok ()
 
 -- Whether the canonical directory [holder] is one whose entries the system
@@ -1907,11 +1961,15 @@ keptBySystem holder =
     (root => holder == root || startsWith (root ++ "/") holder)
     ["/dev", "/proc"]
 
--- `writeFile` to an output file of the build, never through a link.
+-- [text] at an output path of the build, whole or not at all, and never through a
+-- link.
 writeOutput : String -> String -> <IO> Result String Unit
 writeOutput path text = do
-  ownName path
-  writeFile path text
+  linkFault path
+  if isSpecial path then
+    writeFile path text
+  else
+    mapErr snd (placeTexts [(path, text)])
 
 -- The build error for an artifact that could not be written; [what] names it.
 couldNotWrite : String -> String -> String
@@ -2608,7 +2666,7 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       -- `-pthread` (thread runtime) and `-lm` (math externs) go on every link.
       let sectionsLink = gcSectionsLinkFlag ()
       let argsWith =
-        process libs =>
+        made process libs =>
           [optFlag, "-pthread"]
             ++ ltoLinkFlags lto
             ++ gcSectionsCflags
@@ -2616,32 +2674,35 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
             ++ linkInputs process
             ++ libFlags
             ++ libs
-            ++ [sectionsLink, "-lm", "-o", outPath]
+            ++ [sectionsLink, "-lm", "-o", made]
       -- Bound to a `let` (not matched directly) purely so the stopwatch can be read
       -- ONCE, after the clang child exits, without duplicating the row across three
       -- result arms.  Medaka is strict, so this runs clang exactly where the
       -- `match` would.
-      let ccRes = do
-        process <- runtimeInputs
-        linkWithGcFallback cc (argsWith process) gcLibs
-      let tClang = now ()
-      emitPhase perfOn "clang" (tClang - tRtObj) inputAbs
-      match ccRes
-        Err e => buildErr "error: linking \{inputAbs} failed\n\{e}"
-        Ok _ => match unlinkedOutput cc outPath
-          Some why => buildErr "error: linking \{inputAbs} failed\n\{why}"
-          None => buildOk "built \{inputAbs} -> \{outPath}"
+      finishedAt tmpDir outPath (made =>
+        let ccRes = do
+          process <- runtimeInputs
+          _ <- linkWithGcFallback cc (argsWith made process) gcLibs
+          programThere cc made outPath
+        let tClang = now ()
+        emitPhase perfOn "clang" (tClang - tRtObj) inputAbs
+        match ccRes
+          Err e => Err "error: linking \{inputAbs} failed\n\{e}"
+          Ok _ => Ok "built \{inputAbs} -> \{outPath}")
 
--- What is wrong with [outPath] after a link [cc] reported as done: no file
--- there, or an empty one.  The build would otherwise exit 0 with nothing to
--- run.  A path that is not a regular file (`-o /dev/null`) is left alone.
-unlinkedOutput : String -> String -> <IO> Option String
-unlinkedOutput cc outPath = match statFile outPath
-  Err why => Some "\{cc} exited 0 and left no program at \{outPath}: \{why}"
+-- What is wrong with [made], the program for [outPath], after a link [cc]
+-- reported as done: no file there, or an empty one.  The build would otherwise
+-- exit 0 with nothing to run.  A path that is not a regular file
+-- (`-o /dev/null`) is left alone.
+programThere : String -> String -> String -> <IO> Result String Unit
+programThere cc made outPath = match statFile made
+  Err why =>
+    Err
+      "\{cc} exited 0 and left no program at \{outPath}: \{hostTextAt made why}"
   Ok (0, _, True, _) =>
-    Some
-      "\{cc} exited 0 and left \{outPath} empty (0 bytes). Another process may have written the same path at the same time; if a second run fails the same way, report the command line."
-  Ok _ => None
+    Err
+      "\{cc} exited 0 and left \{outPath} empty (0 bytes); if a second run fails the same way, report the command line."
+  Ok _ => Ok ()
 
 -- A link against libgc.a that fails is retried once against the shared library,
 -- so an archive this toolchain cannot link (non-PIC, or another compiler's LTO
@@ -2789,16 +2850,19 @@ emitPreludeObj : String ->
   String ->
   String ->
   <IO> Result BuildReport BuildReport
-emitPreludeObj cc root medaka outObjPath = match probeClang cc
-  None => buildErr (clangMissingError cc)
-  Some _ => match makeTempDir ()
-    Err e =>
-      buildErr
-        "error: could not create a scratch directory for the prelude compile: \{e}"
-    Ok tmpDir =>
-      let res = emitPreludeObjIn cc root medaka outObjPath tmpDir
-      cleanupTempDir tmpDir
-      res
+emitPreludeObj cc root medaka outObjPath =
+  match outputFault "--emit-prelude-obj" outObjPath
+    Some why => buildErr why
+    None => match probeClang cc
+      None => buildErr (clangMissingError cc)
+      Some _ => match makeTempDir ()
+        Err e =>
+          buildErr
+            "error: could not create a scratch directory for the prelude compile: \{e}"
+        Ok tmpDir =>
+          let res = emitPreludeObjIn cc root medaka outObjPath tmpDir
+          cleanupTempDir tmpDir
+          res
 
 emitPreludeObjIn : String ->
   String ->
@@ -2854,20 +2918,23 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir =
                     -- compared by program output, not bytes.
                     let optFlag = clangOptFlag ()
                     let ccArgs =
-                      [optFlag, "-pthread"]
-                        ++ gcSectionsCflags
-                        ++ gcCflags
-                        ++ ["-c", llPath, "-o", outObjPath]
-                    match runCommandOk cc ccArgs
-                      Err e =>
-                        buildErr
-                          "error: clang failed compiling the prelude object\n\{e}"
-                      Ok _ =>
-                        withBuildNotes
-                          None
-                          emitErr
-                          []
-                          (buildOk "compiled prelude object -> \{outObjPath}")
+                      made =>
+                        [optFlag, "-pthread"]
+                          ++ gcSectionsCflags
+                          ++ gcCflags
+                          ++ ["-c", llPath, "-o", made]
+                    let done = finishedAt
+                      tmpDir
+                      outObjPath
+                      (made => match runCommandOk cc (ccArgs made)
+                        Err e =>
+                          Err
+                            "error: clang failed compiling the prelude object\n\{e}"
+                        Ok _ => Ok "compiled prelude object -> \{outObjPath}")
+                    if isOk done then
+                      withBuildNotes None emitErr [] done
+                    else
+                      done
 
 -- ---- precompile the C runtime object (`medaka build --emit-rt-obj <path>`) ----
 -- Compile runtime/medaka_rt.c to a standalone object with EXACTLY the flags
@@ -2883,12 +2950,14 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir =
 -- the builds that link it.
 export
 emitRtObj : String -> String -> String -> <IO> Result BuildReport BuildReport
-emitRtObj cc root outObjPath =
-  if not (nativeHeaderMatchesAbi root) then
-    buildErr nativeAbiError
-  else match probeClang cc
-    None => buildErr (clangMissingError cc)
-    Some _ => emitRtObjGo cc root outObjPath
+emitRtObj cc root outObjPath = match outputFault "--emit-rt-obj" outObjPath
+  Some why => buildErr why
+  None =>
+    if not (nativeHeaderMatchesAbi root) then
+      buildErr nativeAbiError
+    else match probeClang cc
+      None => buildErr (clangMissingError cc)
+      Some _ => emitRtObjGo cc root outObjPath
 
 emitRtObjGo : String -> String -> String -> <IO> Result BuildReport BuildReport
 emitRtObjGo cc root outObjPath = match makeTempDir ()
@@ -2906,13 +2975,17 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
         -- clangLink's exactly so the prebuilt object is indistinguishable from
         -- an inline compile (test/diff_compiler_rt_obj.sh).
         let ccArgs =
-          [optFlag, "-pthread"]
-            ++ gcSectionsCflags
-            ++ gcCflags
-            ++ ltoCflags (detectLto cc)
-            ++ ["-c", rtC, "-o", outObjPath]
-        match runCommandOk cc ccArgs
-          Err e => buildErr "error: compiling runtime object failed\n\{e}"
-          Ok _ => buildOk "compiled runtime object -> \{outObjPath}"
+          made =>
+            [optFlag, "-pthread"]
+              ++ gcSectionsCflags
+              ++ gcCflags
+              ++ ltoCflags (detectLto cc)
+              ++ ["-c", rtC, "-o", made]
+        finishedAt
+          tmpDir
+          outObjPath
+          (made => match runCommandOk cc (ccArgs made)
+            Err e => Err "error: compiling runtime object failed\n\{e}"
+            Ok _ => Ok "compiled runtime object -> \{outObjPath}")
     cleanupTempDir tmpDir
     res

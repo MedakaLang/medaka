@@ -39,6 +39,7 @@ import json.{
   asInt as jsonAsInt,
 }
 import driver.build_cmd.{defaultMedakaRoot}
+import support.replace_file.{rewriteSource, writeWhole}
 import driver.loader.{
   entrySearchRoots,
   findProjectRootOrSelf,
@@ -1144,7 +1145,7 @@ runEnvFor a =
 -- close.
 writeReport : Option String -> String -> <IO> Bool
 writeReport None _ = True
-writeReport (Some p) body = match writeFile p body
+writeReport (Some p) body = match writeWhole p body
   Err m =>
     ePutStrLn
       "medaka gate run: could not write --report \{p}: \{hostTextAt p m}"
@@ -3978,7 +3979,7 @@ ciNewText root regPath regSrc wfSrc = match parseRegistry regSrc
 ciWrite : String -> String -> String -> <IO> Unit
 ciWrite wfPath wfSrc out
   | out == wfSrc = putStr "medaka gate ci: \{wfPath} already up to date\n"
-  | otherwise = match writeFile wfPath out
+  | otherwise = match rewriteSource wfPath wfSrc out
     Err m =>
       emit
         (Err "medaka gate ci: cannot write \{wfPath}: \{hostTextAt wfPath m}")
@@ -4082,7 +4083,7 @@ balWrite regPath regSrc out head
   | out == regSrc =
     putStr
       "\{head}medaka gate balance: \{regPath} already balanced — no shard assignment changed\n"
-  | otherwise = match writeFile regPath out
+  | otherwise = match rewriteSource regPath regSrc out
     Err m =>
       emit
         (Err

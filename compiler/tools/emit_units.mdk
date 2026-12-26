@@ -35,7 +35,7 @@ import backend.package_plan.{
 }
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
-import driver.prelude_write.{writeAllAtomically}
+import support.replace_file.{writeAllAtomically}
 import frontend.ast.{
   BinderId(..), Decl(..), LetBind(..), Loc(..), Pat(..), RecPatField(..),
   bareDecl, noBinderId, noDeclLoc, unminted
